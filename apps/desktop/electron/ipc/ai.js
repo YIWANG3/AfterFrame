@@ -7,6 +7,7 @@
 
 const path = require("path");
 const fs = require("fs");
+const { applyAiPreference } = require("../../shared/aiPreferences.mjs");
 const { jobStatusHandler } = require("./guard");
 
 function register({
@@ -56,8 +57,12 @@ function register({
     return settings?.aiPreferences ?? {};
   });
 
-  ipcMain.handle("workspace:save-ai-preferences", async (_event, prefs) => {
-    await updateAppSettings((settings) => ({ ...settings, aiPreferences: prefs }));
+  ipcMain.handle("workspace:update-ai-preferences", async (_event, change) => {
+    const next = await updateAppSettings((settings) => ({
+      ...settings,
+      aiPreferences: applyAiPreference(settings.aiPreferences, change),
+    }));
+    return next.aiPreferences;
   });
 
   ipcMain.handle("workspace:get-ai-provider-token", async (_event, provider) => {

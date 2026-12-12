@@ -1,0 +1,167 @@
+// While an import runs, a grid scrolled far down follows it without every row
+// being built again (docs/review/2026-12-05-前后台资源争用梳理.md, B10). Every
+// few seconds it asked the sidecar for every row whole, from the top down to
+// where it was scrolled: half a second each time far down a large library, in
+// the process that answers a click on a photo, which waited behind it. Now it
+// asks for whole rows only around the cards on screen, for every other photo
+// its place alone, and then, whole, for the photos it hasn't got.
+//
+// The library is 1,500 clones (helpers/clone-assets.js), and
+// AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS makes each whole row the sidecar sends
+// slow, standing in for tens of thousands of photos on a slower Mac.
+// AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS keeps the import running meanwhile.
+
+const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { cloneAssets } = require("./helpers/clone-assets");
+const { writeUniqueJpeg } = require("./helpers/images");
+
+const BULK = 1_500;
+const ROW_DELAY_MS = 2; // every row whole: 3 s and more
+const FILE_DELAY_MS = 2_000;
+const FILES = 16;
+
+test.describe.configure({ mode: "serial" });
+
+let ctx;
+let root;
+let shoot;
+let files;
+const answered = []; // { at, command, ran } for each command the resident sidecar answered
+
+const w = () => ctx.window;
+const scroller = () => w().locator("[data-testid='gallery-scroll']");
+const cardOf = (assetId) => w().locator(`[data-gallery-item='true'][data-asset-id='${assetId}']`);
+const running = () => w().evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running));
+const after = (command, from) => answered.filter((entry) => entry.command === command && entry.at > from);
+
+// The card nearest the top of the grid's viewport.
+const topCardInView = () => scroller().evaluate((el) => {
+  const top = el.getBoundingClientRect().top;
+  const cards = [...el.querySelectorAll("[data-gallery-item='true']")]
+    .map((card) => ({ id: card.dataset.assetId, rect: card.getBoundingClientRect() }))
+    .filter(({ rect }) => rect.top >= top)
+    .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+  return cards[0]?.id || null;
+});
+// How far the grid is from the end of what it has loaded, and how tall that is.
+const distanceFromEnd = () => scroller().evaluate((el) => ({ fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight, height: el.scrollHeight }));
+// The image paths of the cards the grid shows in its first `depth` pixels,
+// scrolled through: it renders only the cards near its viewport.
+const pathsNearTop = (depth) => scroller().evaluate(async (el, until) => {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const seen = new Set();
+  for (let top = 0; top <= Math.min(el.scrollHeight, until); top += Math.max(100, el.clientHeight / 2)) {
+    el.scrollTop = top;
+    await frame();
+    for (const card of el.querySelectorAll("[data-gallery-item='true']")) seen.add(card.dataset.imagePath);
+  }
+  el.scrollTop = 0;
+  return [...seen];
+}, depth);
+const inView = (assetId) => scroller().evaluate((el, id) => {
+  const card = el.querySelector(`[data-asset-id='${id}']`);
+  if (!card) return false;
+  const box = el.getBoundingClientRect();
+  const rect = card.getBoundingClientRect();
+  return rect.bottom > box.top && rect.top < box.bottom;
+}, assetId);
+
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-import-window-")));
+  shoot = path.join(root, "Shoot");
+  fs.mkdirSync(shoot);
+  files = [];
+  for (let index = 0; index < FILES; index += 1) files.push(await writeUniqueJpeg(path.join(shoot, `LiveWindow_${String(index).padStart(2, "0")}.jpg`)));
+  ctx = await launchApp({
+    testName: "import-refresh-window",
+    prepareCatalog: (dir) => cloneAssets(dir, Array.from({ length: BULK }, (_, index) => `bulk-${String(index + 1).padStart(4, "0")}`)),
+    env: {
+      AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS: String(ROW_DELAY_MS),
+      AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS),
+    },
+  });
+  ctx.app.process().stdout.on("data", (chunk) => {
+    for (const line of String(chunk).split("\n")) {
+      const match = /\[sidecar:resident\] done (\S+) in \d+ms \(\w+, ran (\d+)ms/.exec(line);
+      if (match) answered.push({ at: Date.now(), command: match[1], ran: Number(match[2]) });
+    }
+  });
+  await expect(galleryCards(w()).first()).toBeVisible({ timeout: 30_000 });
+});
+
+test.afterAll(async () => {
+  if (ctx) await closeApp(ctx.app, ctx.userDataDir);
+  if (root) fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("a grid scrolled far down follows an import with whole rows only around the cards on screen", async () => {
+  test.setTimeout(180_000);
+  await importThroughToolbar(ctx.app, w(), [shoot]);
+  await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
+
+  // Down to the end of the library, every page loaded. Imported photos come
+  // first (newest first), so the last photo stays the last.
+  const total = await w().evaluate(() => window.mediaWorkspace.getSummary().then((s) => s.browse_assets));
+  const [last] = await w().evaluate((offset) => window.mediaWorkspace.browseImages({ status: "all", sort: "imported-desc", limit: 1, offset }), total - 1);
+  await expect.poll(async () => {
+    await scroller().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    return inView(last.asset_id);
+  }, { timeout: 60_000, intervals: [500] }).toBe(true);
+  const deepAt = Date.now();
+  const anchor = await topCardInView();
+  expect(anchor).toBeTruthy();
+
+  // A photo's detail, asked again and again while the grid follows the
+  // import: never behind a whole-library rebuild of the grid.
+  const details = [];
+  while (Date.now() - deepAt < 10_000) {
+    details.push(await w().evaluate(async (assetId) => {
+      const started = performance.now();
+      await window.mediaWorkspace.getAssetDetailById(assetId);
+      return Math.round(performance.now() - started);
+    }, anchor));
+    await w().waitForTimeout(250);
+  }
+  expect(await running(), "the import still running").toBe(true);
+
+  // The grid did follow it: asked again, at a fraction of every row's cost.
+  const pages = after("browse-images", deepAt);
+  console.log(`[e2e 160] grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}; detail max ${Math.max(...details)} ms of ${details.length}`);
+  expect(pages.length, "grid answers while scrolled to the end").toBeGreaterThanOrEqual(2);
+  for (const page of pages) expect(page.ran, `grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
+  expect(Math.max(...details), `detail, ms: ${details.join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
+
+  // And it stayed where it was, at the end of the library. The photos came in
+  // at the top, far above, and pushed it down a row now and then, as they
+  // always did; a jump would be the whole library.
+  const { fromEnd, height } = await distanceFromEnd();
+  expect(fromEnd, `px from the end of ${height}`).toBeLessThan(height / 10);
+
+  // The photos imported so far are in the grid already, though they are far
+  // outside the cards on screen: asked for whole once the grid saw their ids.
+  // One that is in the catalog, then the next refresh after that, and up:
+  // there, before any further refresh.
+  const rows = await w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", sort: "imported-desc", limit: 40 }));
+  const imported = rows.find((row) => files.includes(row.image_path));
+  expect(imported, "a photo the import brought in").toBeTruthy();
+  const seenAt = Date.now();
+  await expect.poll(() => {
+    const counts = after("summary", seenAt);
+    return counts.length ? after("browse-images", counts[0].at).length : 0;
+  }, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await scroller().evaluate((el) => { el.scrollTop = 0; });
+  await expect(cardOf(imported.asset_id)).toBeVisible({ timeout: 1_000 });
+  expect(await running(), "the import still running").toBe(true);
+
+  // When it ends, every photo it brought in, at the top of the grid.
+  await expect.poll(running, { timeout: 90_000, intervals: [500] }).toBe(false);
+  await expect.poll(async () => {
+    const shown = new Set(await pathsNearTop(8_000));
+    return files.filter((file) => !shown.has(file)).map((file) => path.basename(file));
+  }, { timeout: 20_000, intervals: [1_000] }).toEqual([]);
+});

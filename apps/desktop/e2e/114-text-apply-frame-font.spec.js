@@ -1,8 +1,8 @@
-// The Text tool's Apply and an agent's apply_frame draw text in its own font
-// even when nothing has loaded that font yet. A canvas draws text whose face
-// has not loaded in a system fallback and only starts the load, and the frame
-// renders measure the text to place it as well: the editor's save waits for
-// the fonts (112-text-save-font), these two did not. apply_frame waited for
+// An agent's apply_frame draws text in its own font even when nothing has
+// loaded that font yet. A canvas draws text whose face has not loaded in a
+// system fallback and only starts the load, and the frame renders measure the
+// text to place it as well: the editor's save waits for the fonts
+// (112-text-save-font), this did not. apply_frame waited for
 // document.fonts.ready, which only waits for loads already going, so a user
 // template's text in a font the app's chrome never shows, and the Magazine
 // cover preset's camera name in Outfit Light, came out in the fallback the
@@ -13,27 +13,11 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, waitForMcp, callToolOk } = require("./helpers/app");
+const { launchApp, closeApp, waitForMcp, callToolOk } = require("./helpers/app");
 
-const W = 1600;
-const H = 1000;
 const CANON = "0Y1A6707-9"; // Canon EOS R6m2: frame text "Canon EOS R6 Mark II"
 let ctx;
 let tmp;
-let fixturePath;
-
-async function writeFixture(file) {
-  const buf = Buffer.alloc(W * H * 3);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = (y * W + x) * 3;
-      buf[i] = Math.round(40 + (y / H) * 100);
-      buf[i + 1] = Math.round(60 + (x / W) * 80);
-      buf[i + 2] = 110;
-    }
-  }
-  await sharp(buf, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 92 }).toFile(file);
-}
 
 // Pixels that differ between two pictures, and the widest difference.
 async function pixelDiff(a, b) {
@@ -70,56 +54,13 @@ async function applyFrame(assetId, template, name) {
 
 test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-apply-frame-font-"));
-  fixturePath = path.join(tmp, "gradient.jpg");
-  await writeFixture(fixturePath);
   ctx = await launchApp({ testName: "text-apply-frame-font" });
-  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
-  await expect.poll(
-    () => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((d) => d?.asset_id || null), fixturePath),
-    { timeout: 10_000 },
-  ).toBeTruthy();
   await waitForMcp(ctx.mcpPort);
 });
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
-});
-
-// The editor on the fixture: a new text layer, baked in by Apply, then saved.
-async function bakeAndSave(file) {
-  await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
-  await waitForEditor(ctx.window, { preview: true });
-  // Crop shows no layers, so nothing on screen loads the new layer's font.
-  expect(await ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("crop");
-  await ctx.window.evaluate(() => window.__afterframeTest.addTextLayer("AfterFrame"));
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(1);
-  await ctx.window.evaluate(() => window.__afterframeTest.applyText());
-  // Baked: the layer is gone, the text is in the picture.
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getLayerCount())).toBe(0);
-  await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
-  await ctx.window.evaluate(() => window.__afterframeTest.closeEditor());
-  await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen?.() ?? false)).toBe(false);
-}
-
-test("Apply bakes text in its own font when nothing has loaded it yet", async () => {
-  // The default font, as a new text layer has it (textState.createDefaultLayer).
-  const font = 'normal 400 120px "Plus Jakarta Sans"';
-  expect(await fontReady(font, "AfterFrame"), "the font should not have loaded yet").toBe(false);
-  const first = path.join(tmp, "apply-first.png");
-  await bakeAndSave(first);
-  // The font loaded for certain, then the same bake once more.
-  expect(await loadFont(font, "AfterFrame")).toBe(true);
-  const settled = path.join(tmp, "apply-settled.png");
-  await bakeAndSave(settled);
-
-  expect(await pixelDiff(first, settled)).toEqual({ n: 0, max: 0 });
-  // And the text is there at all.
-  const { data, info } = await sharp(settled).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  let white = 0;
-  for (let i = 0; i < data.length; i += info.channels) if (data[i] > 230 && data[i + 1] > 230 && data[i + 2] > 230) white++;
-  expect(white).toBeGreaterThan(1000);
 });
 
 // A text layer of a user template, as the editor saves one (frameUserTemplates

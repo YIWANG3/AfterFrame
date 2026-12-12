@@ -11,6 +11,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("./sharp");
+const { writeNew } = require("./atomicReplace");
 
 const { buildExifPayload } = require("./exif");
 const {
@@ -24,15 +25,23 @@ const {
 const { exportFormatForTarget } = require("../shared/formats.mjs");
 
 // The source's EXIF (as a withExif payload) and XMP packet, each null when
-// there is none or it can't be read.
-async function readSourceParts(readSourceMetadata, sourceMetadataPath) {
-  if (!sourceMetadataPath) return { exif: null, xmp: null };
+// there is none or it can't be read. `strict`: what can't be read is an error.
+// `exifPath`: the EXIF is that file's (a RAW, for the picture it is edited as),
+// the XMP the source's all the same: a RAW's XMP holds the develop settings and
+// crop of another program, which would be applied again to pixels that are
+// already the result (as saveFile's exifOf takes the EXIF alone).
+async function readSourceParts(readSourceMetadata, sourceMetadataPath, { strict = false, exifPath = null } = {}) {
+  const exifFrom = exifPath || sourceMetadataPath;
+  if (!exifFrom) return { exif: null, xmp: null };
   // Settled independently: a source sharp can't open (HEIC, most RAW) still
   // gets its EXIF, and a sidecar failure still keeps the XMP.
   const [structured, sourceSharpMeta] = await Promise.allSettled([
-    Promise.resolve().then(() => readSourceMetadata(sourceMetadataPath)),
-    sharp(sourceMetadataPath, { limitInputPixels: false }).metadata(),
+    Promise.resolve().then(() => readSourceMetadata(exifFrom)),
+    sourceMetadataPath ? sharp(sourceMetadataPath, { limitInputPixels: false }).metadata() : Promise.resolve({ xmp: null }),
   ]);
+  if (strict) {
+    for (const part of [structured, sourceSharpMeta]) if (part.status === "rejected") throw part.reason;
+  }
   let exif = null;
   let xmp = null;
   if (structured.status === "fulfilled") {
@@ -87,21 +96,16 @@ async function spliceIntoJpeg(buffer, parts) {
   return replaceAppSegments(buffer, header, appSegments);
 }
 
-async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, { quality } = {}) {
-  const format = exportFormatForTarget(targetPath);
-  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath);
-  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
-
+// The image as it goes to disk: `bytes` when the renderer's own JPEG is kept,
+// else the `pipeline` that encodes it.
+async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
   // A JPEG for a JPEG target (the editor's canvas save, a split panel cut by
   // canvas) is written as the renderer encoded it, the metadata spliced in:
   // decoding it and encoding it again took 0.4 s and 250 MB for 45 MP, and
   // cost the photo a second lossy generation.
   if (format === "jpeg") {
-    const spliced = await spliceIntoJpeg(outputBuffer, parts);
-    if (spliced) {
-      await fs.promises.writeFile(targetPath, spliced);
-      return { path: targetPath };
-    }
+    const bytes = await spliceIntoJpeg(outputBuffer, parts);
+    if (bytes) return { bytes };
   }
 
   // Everything else is encoded here: a PNG for a PNG target stays lossless, a
@@ -114,16 +118,46 @@ async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outp
   } else {
     pipeline = pipeline.jpeg(quality ? { quality } : undefined);
   }
-  await pipeline.toFile(targetPath);
+  return { pipeline };
+}
+
+// options: { quality, exifPath } (readSourceParts); `parts`: what readSourceParts gave for
+// this source already, where many files are written from it (the split's panels).
+async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
+  const parts = options?.parts
+    ?? await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
+  if (!options?.unique) await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+  const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
+  const write = (file) => bytes ? fs.promises.writeFile(file, bytes) : pipeline.toFile(file);
+  if (options?.unique) {
+    const saved = await writeNew(targetPath, write);
+    return { path: saved.path };
+  }
+  await write(targetPath);
   return { path: targetPath };
 }
 
+// The same image as bytes, for replacing the source itself. Nothing else has
+// the source's metadata then, so a source that can't be read is an error and
+// not a photo without its EXIF.
+async function encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { strict: true });
+  const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
+  return bytes || pipeline.toBuffer();
+}
+
 // readSourceMetadata(path) → Promise<structured fields | null>: the sidecar's
-// read-image-metadata (main.js binds it to sidecarCommands).
+// read-image-metadata (main.js binds it to sidecarCommands). readSourceParts: the
+// metadata a write takes, read once for the many files cut from one source (review
+// 2026-11-28, B6), and handed to each as `parts`.
 function createImageMetadataWriter({ readSourceMetadata }) {
   return {
     writeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
       writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
+    encodeImageWithSourceMetadata: (targetPath, outputBuffer, sourceMetadataPath, options) =>
+      encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options),
+    readSourceParts: (sourceMetadataPath, { exifPath = null } = {}) =>
+      readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath }),
   };
 }
 

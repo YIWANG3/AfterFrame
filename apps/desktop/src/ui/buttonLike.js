@@ -18,6 +18,7 @@ export const BUTTON_LIKE = [
   '[role="menuitem"]',
   '[role="menuitemcheckbox"]',
   '[role="menuitemradio"]',
+  '[role="treeitem"]',
 ].join(", ");
 
 // Set by ui/pointerFocus.js on an element the pointer focused, until it loses

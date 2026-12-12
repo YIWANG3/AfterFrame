@@ -1,235 +1,191 @@
-// Seamless split tool (docs/split-carousel-plan.md). Owns the region-drag
-// interactions (corner resize with the aspect locked, move) and the commit
-// operations (panel aspect, panel count, reset), all recorded into the shared
-// editor history through the `split` slot of the transform state.
+// The split tool (docs/split-carousel-plan.md): the panels' ratio and count, the region
+// the panels are cut from, and its drag (a corner with the ratio locked, or the whole of
+// it). All of it is the artboard's slices (doc/slices.js), written into the document:
+// a ratio, a count and Reset are a step each, a drag is live and a step as it is let go.
 //
-// The region is STORED normalized to the transformed photo and displayed on a
-// zoom-free photo rect (`splitImageRect`): the crop tool's zoom/pan never
-// affects where the split region lands, and a viewport resize needs no remap.
+// The region is normalized to the artboard and shown on `box`, the whole artboard fitted
+// to the stage (editorView.splitBoxOf). The default one is not written: it is worked out
+// of the artboard whenever it is read, so looking at it is no edit. Everything here reads
+// the slices through resolveSlices, as the export does: one count and one region.
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getImageRect } from "../imageMath";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { docEquals } from "../../../../shared/editDocument.mjs";
+import { boardOf } from "../doc/commands";
 import {
-  createDefaultSplitRect, denormalizeSplitRect, fitSplitRect, getSplitPanelAspect,
-  moveSplitRect, normalizeSplitRect, reshapeSplitRect, resizeSplitRect, resolveSplitCount,
-  CUSTOM_SPLIT_ASPECT_KEY, SPLIT_ASPECT_KEYS, isValidCustomAspect,
-} from "../splitMath";
-import { BASE_STATE, cloneState } from "./editorStateModel";
+  initialSlices, panelAspectOf, resetSliceRegion, resolveSlices, setSliceAspect, setSliceCount, setSliceRegion,
+  sliceWindows, slicesOf,
+} from "../doc/slices";
+import { denormalizeSplitRect, moveSplitRect, normalizeSplitRect, resizeSplitRect } from "../splitMath";
 import { readPref, writePref } from "../../../utils/prefs";
 
-const ZOOM_FREE = { imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 };
-
-// The panel ratio is remembered (utils/prefs.js): a photo opens with the one
-// last picked. The panel count and the region belong to that photo.
+// The panel ratio is remembered (utils/prefs.js): a photo opens with the one last picked.
+// The panel count and the region belong to that photo.
 const ASPECT_PREF = "split.aspect";
 
-function checkSplitAspect(value) {
-  if (!value || typeof value !== "object") return undefined;
-  if (value.aspectKey !== CUSTOM_SPLIT_ASPECT_KEY && !SPLIT_ASPECT_KEYS.includes(value.aspectKey)) return undefined;
-  const custom = isValidCustomAspect(value.custom)
-    ? { width: value.custom.width, height: value.custom.height }
-    : BASE_STATE.split.custom;
-  return { aspectKey: value.aspectKey, custom };
+/** The slices a photo opens with: the ratio last picked (doc/slices.initialSlices). */
+export function rememberedSlices() {
+  return initialSlices(readPref(ASPECT_PREF, null, (value) => (value && typeof value === "object" ? value : undefined)));
 }
 
-// The split slot a photo starts with.
-export function initialSplitState() {
-  const remembered = readPref(ASPECT_PREF, null, checkSplitAspect);
-  return remembered ? { ...BASE_STATE.split, ...remembered } : BASE_STATE.split;
-}
+const asRect = (region) => region && { x: region.x, y: region.y, width: region.w, height: region.h };
+const asRegion = (rect) => rect && { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+const sameBox = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+// Two normalized regions, a rounding error apart at most: one held at the artboard's edge
+// comes back from a drag 2e-16 from where it was.
+const sameRegion = (a, b) => !!a && !!b && ["x", "y", "w", "h"].every((side) => Math.abs(a[side] - b[side]) < 1e-9);
 
-function nearlyEqualRect(a, b, epsilon = 0.5) {
-  if (!a || !b) return a === b;
-  return Math.abs(a.x - b.x) < epsilon && Math.abs(a.y - b.y) < epsilon
-    && Math.abs(a.width - b.width) < epsilon && Math.abs(a.height - b.height) < epsilon;
-}
-
-// Two normalized regions, a rounding error apart at most: one held at the
-// photo's edge comes back from a drag 2e-16 from where it was.
-const sameRegion = (a, b) => nearlyEqualRect(a, b, 1e-9);
-
-// Whether there is a region and it was made for the photo as it is turned now.
-function regionIsFor(split, preview) {
-  return !!split.rect && split.basis?.width === preview.width && split.basis?.height === preview.height;
-}
-
-export function useSplitTool({
-  active, transformedPreview, placement, sourceDims,
-  editorState, editorStateRef, pointFromClient,
-  apply, record, commitCurrent,
-}) {
+/**
+ * @param {object} options
+ *   active: the split tool is the one in use
+ *   doc, layout: the live document and its layout (doc/layout.js)
+ *   board: the artboard's whole pixels at the photo's own size ({ w, h },
+ *     exportPixelsOf(…, { native: true })), which the panels are cut on; or null
+ *   box: the artboard on screen ({ x, y, width, height }), or null
+ *   history: command, applyDoc, commitCurrent (doc/editHistory.js), live(): the live
+ *     { doc, transition }, and index(): the step it is on
+ *   pointFromClient: (clientX, clientY) => the point on the stage
+ */
+export function useSplitTool({ active, doc, layout, board, box, history, pointFromClient }) {
   const pointerStateRef = useRef(null);
   const [activeInteraction, setActiveInteraction] = useState(null);
 
-  // Photo rect on screen with zoom 1 / no pan — the split region's frame.
-  const splitImageRect = useMemo(
-    () => (transformedPreview && placement ? getImageRect(ZOOM_FREE, transformedPreview, placement) : null),
-    [transformedPreview, placement],
-  );
+  const slices = doc ? slicesOf(boardOf(doc)) : initialSlices(null);
+  const custom = slices.custom ?? initialSlices(null).custom;
+  const resolved = useMemo(() => (doc && layout ? resolveSlices(doc, layout) : { region: null, count: null }), [doc, layout]);
+  const { region, count } = resolved;
+  const windows = useMemo(() => sliceWindows(region, count, board), [region, count, board?.w, board?.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rectPx = useMemo(() => (region && box ? denormalizeSplitRect(asRect(region), box) : null), [region, box]);
+  const regionAspect = panelAspectOf(slices) * (count ?? 1);
 
-  // The region's frame: the on-screen photo rect, but with the FULL-RES photo's
-  // exact aspect. The preview is downsampled to whole pixels (2200×733 for a
-  // 2400×800 photo), so locking the aspect against the preview rect would
-  // export panels a pixel short; against this frame the fractions are exact.
-  // The visual difference is well under a pixel.
-  const bounds = useMemo(() => {
-    if (!splitImageRect) return null;
-    if (!sourceDims?.width || !sourceDims?.height) return splitImageRect;
-    const height = (splitImageRect.width * sourceDims.height) / sourceDims.width;
-    return { ...splitImageRect, y: splitImageRect.y + (splitImageRect.height - height) / 2, height };
-  }, [splitImageRect, sourceDims?.width, sourceDims?.height]);
+  // The end of a drag does not get here once the editor is closed or another tool is
+  // picked: the viewport's pointer is the crop tool's then. What was held is let go of,
+  // or the next photo's region would be moved by the mouse with no button down; where it
+  // was moved to is a step (commitCutOff).
+  useEffect(() => {
+    if (active) return;
+    const drag = pointerStateRef.current;
+    letGo();
+    commitCutOff(drag);
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const split = editorState.split || BASE_STATE.split;
-  const freeAngle = editorState.freeAngle || 0;
-  const panelAspect = getSplitPanelAspect(split.aspectKey, split.custom);
-  const count = resolveSplitCount(sourceDims?.width || transformedPreview?.width, sourceDims?.height || transformedPreview?.height, panelAspect, split.count);
-  const regionAspect = panelAspect * count;
-  const rectPx = useMemo(
-    () => (split.rect && bounds ? denormalizeSplitRect(split.rect, bounds) : null),
-    [split.rect, bounds],
-  );
+  // A command on the live document, with its own layout.
+  const command = (make) => history.command((now) => make(now, history.live().transition.layoutOf(now)));
 
-  // Seed the default region the first time the tool is used on this photo
-  // basis, regenerate it after a quarter turn (basis changed), and re-fit it
-  // when a straighten angle set in the crop tool pushed its extent outside (a
-  // default one is made again for the angle).
-  // An undo or redo can land on a step from before the region was made, or
-  // from before the photo was turned or straightened, with nothing else here
-  // changed: split.rect.
-  // Before paint, so no frame is drawn without the region. Live `apply`: the
-  // default region is not an undoable edit.
-  useLayoutEffect(() => {
-    if (!active || !bounds || !transformedPreview) return;
-    const s = editorStateRef.current;
-    const current = s.split || BASE_STATE.split;
-    const defaultPx = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-    if (!regionIsFor(current, transformedPreview)) {
-      const basis = { width: transformedPreview.width, height: transformedPreview.height };
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(defaultPx, bounds), basis, auto: true } });
-      return;
-    }
-    const px = denormalizeSplitRect(current.rect, bounds);
-    const fitted = current.auto ? defaultPx : fitSplitRect(px, bounds, s.freeAngle || 0);
-    if (!nearlyEqualRect(px, fitted)) {
-      apply({ ...s, split: { ...current, rect: normalizeSplitRect(fitted, bounds) } });
-    }
-  }, [active, bounds, transformedPreview, regionAspect, freeAngle, split.rect]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const countFor = (aspect, requested) => resolveSplitCount(
-    sourceDims?.width || transformedPreview?.width, sourceDims?.height || transformedPreview?.height, aspect, requested,
-  );
-
-  function withRegion(nextSplit, nextPx) {
-    const s = editorStateRef.current;
-    const basis = transformedPreview ? { width: transformedPreview.width, height: transformedPreview.height } : null;
-    return { ...s, split: { ...(s.split || BASE_STATE.split), ...nextSplit, rect: normalizeSplitRect(nextPx, bounds), basis } };
+  /** Panels of another ratio. `custom` ({ width, height }) with "custom": the panel's W:H. */
+  function commitAspect(aspectKey, given) {
+    if (!doc) return;
+    command((now, nowLayout) => setSliceAspect(now, aspectKey, given ? { w: given.width, h: given.height } : null, nowLayout));
+    writePref(ASPECT_PREF, { aspectKey, custom: given ?? { width: custom.w, height: custom.h } });
   }
 
-  // `custom` (optional { width, height }) is stored alongside; passing it with
-  // aspectKey "custom" is how the panel's W:H inputs commit.
-  function commitAspect(aspectKey, custom) {
-    if (!bounds) return;
-    const s = editorStateRef.current;
-    const nextCustom = custom || s.split?.custom || BASE_STATE.split.custom;
-    const nextAspect = getSplitPanelAspect(aspectKey, nextCustom);
-    const nextCount = countFor(nextAspect, s.split?.count);
-    const px = reshapeSplitRect(rectPx, bounds, nextAspect * nextCount, s.freeAngle || 0);
-    record(withRegion({ aspectKey, custom: nextCustom }, px));
-    writePref(ASPECT_PREF, { aspectKey, custom: nextCustom });
-  }
-
-  // `nextCount` null = back to automatic.
+  /** So many panels, or null: as many as fit. */
   function commitCount(nextCount) {
-    if (!bounds) return;
-    const s = editorStateRef.current;
-    const resolved = countFor(panelAspect, nextCount);
-    const px = reshapeSplitRect(rectPx, bounds, panelAspect * resolved, s.freeAngle || 0);
-    record(withRegion({ count: nextCount == null ? null : resolved }, px));
+    if (!doc) return;
+    command((now, nowLayout) => setSliceCount(now, nextCount, nowLayout));
   }
 
   function resetRegion() {
-    if (!bounds) return;
-    const s = editorStateRef.current;
-    const px = createDefaultSplitRect(bounds, regionAspect, s.freeAngle || 0);
-    record(withRegion({ auto: true }, px));
+    if (!doc) return;
+    command((now) => resetSliceRegion(now));
   }
 
-  function beginResize(handle, event) {
+  function begin(mode, handle, event) {
     event.preventDefault();
     event.stopPropagation();
-    if (!rectPx) return;
+    if (!rectPx || !box) return;
     pointerStateRef.current = {
-      mode: "split-resize",
-      handle,
-      pointerId: event.pointerId,
-      startState: cloneState(editorStateRef.current),
-      startRect: rectPx,
-    };
-    setActiveInteraction("split-resize");
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }
-
-  function beginMove(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (!rectPx) return;
-    pointerStateRef.current = {
-      mode: "split-move",
-      pointerId: event.pointerId,
+      mode, handle, pointerId: event.pointerId, box, aspect: regionAspect,
       startPoint: pointFromClient(event.clientX, event.clientY),
-      startState: cloneState(editorStateRef.current),
-      startRect: rectPx,
+      index: history.index(), startDoc: history.live().doc, at: history.live().doc, startRect: rectPx, startRegion: region, moved: false,
     };
-    setActiveInteraction("split-move");
+    setActiveInteraction(mode);
     event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+  const beginResize = (handle, event) => begin("split-resize", handle, event);
+  const beginMove = (event) => begin("split-move", null, event);
+
+  function letGo() {
+    pointerStateRef.current = null;
+    setActiveInteraction(null);
+  }
+
+  // Whether the history is where the drag left it: on the step it was pressed on, with
+  // the document it last showed (`drag.at`). An undo, a redo or a step of something else
+  // while it is held is another step, even one of the same document, and stands; another
+  // rendition of another shape is another document. Equal, not the same object: one of
+  // the same shape makes the same document anew.
+  const stillOwn = (drag) => history.index() === drag.index && docEquals(history.live().doc, drag.at);
+
+  // A drag cut off before its release: where it moved the region to is a step, as at its
+  // release, while the history is on the step it was pressed on (the document may be
+  // another rendition's by now, the region still the drag's). After an undo, a redo or a
+  // step of something else the document is that step's, which stands; once the history
+  // has ended it is on no step.
+  function commitCutOff(drag) {
+    if (drag?.moved && history.index() === drag.index) history.commitCurrent();
   }
 
   function handlePointerMove(event) {
     const drag = pointerStateRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || !bounds) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    // The artboard is elsewhere on the stage or of another shape (another rendition of
+    // the photo came, the window was resized), or the history is not where the drag left
+    // it (an undo or a redo while it is held): the drag is over, the region as it is.
+    if (!sameBox(drag.box, box) || !stillOwn(drag)) {
+      letGo();
+      commitCutOff(drag);
+      return;
+    }
     const point = pointFromClient(event.clientX, event.clientY);
-    const angle = drag.startState.freeAngle || 0;
+    // Where it was pressed, the region is as it was.
+    if (point.x === drag.startPoint.x && point.y === drag.startPoint.y) {
+      if (!drag.moved) return;
+      history.applyDoc(() => drag.startDoc);
+      drag.at = history.live().doc;
+      drag.moved = false;
+      return;
+    }
     const nextPx = drag.mode === "split-move"
-      ? moveSplitRect(drag.startRect, bounds, point.x - drag.startPoint.x, point.y - drag.startPoint.y, angle)
-      : resizeSplitRect(drag.startRect, drag.handle, point, bounds, regionAspect, angle);
-    // Fitted once more: the 2px a turned region keeps clear do not shrink with
-    // it, so one that had to shrink still sticks out by up to that. The effect
-    // above would see to it only after the drag was recorded.
-    const nextRect = normalizeSplitRect(fitSplitRect(nextPx, bounds, angle), bounds);
-    if (sameRegion(nextRect, editorStateRef.current.split?.rect)) return;
+      ? moveSplitRect(drag.startRect, box, point.x - drag.startPoint.x, point.y - drag.startPoint.y)
+      : resizeSplitRect(drag.startRect, drag.handle, point, box, drag.aspect);
+    const next = asRegion(normalizeSplitRect(nextPx, box));
+    const now = slicesOf(boardOf(history.live().doc));
+    if (!now.auto && sameRegion(now.region, next)) return;
     drag.moved = true;
-    apply({ ...drag.startState, split: { ...drag.startState.split, rect: nextRect, auto: false } });
+    history.applyDoc((live) => setSliceRegion(live, next));
+    drag.at = history.live().doc;
   }
 
   function handlePointerEnd(event) {
     const drag = pointerStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    pointerStateRef.current = null;
-    setActiveInteraction(null);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    letGo();
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    // An undo or a redo while it was held, or another rendition of another shape: as a
+    // drag cut off.
+    if (!stillOwn(drag)) {
+      commitCutOff(drag);
+      return;
     }
-    // Nothing to record or put back: the region was pressed and not moved, or
-    // an undo while it was held left the default one, which no drag does.
-    const s = editorStateRef.current;
-    if (!drag.moved || s.split.auto) return;
-    const { rect, auto } = drag.startState.split;
-    if (sameRegion(rect, s.split.rect)) {
-      apply({ ...s, split: { ...s.split, rect, auto } });
-    } else {
-      commitCurrent();
-    }
+    // Nothing to make a step of: the region was pressed and not moved.
+    const now = slicesOf(boardOf(history.live().doc));
+    if (!drag.moved || now.auto) return;
+    // Back where it began: as it was, the default one too, and no step.
+    if (sameRegion(now.region, drag.startRegion)) history.applyDoc(() => drag.startDoc);
+    else history.commitCurrent();
   }
 
   return {
-    splitImageRect,
-    rect: split.rect,
-    rectPx,
-    aspectKey: split.aspectKey,
-    custom: split.custom || BASE_STATE.split.custom,
-    panelAspect,
+    aspectKey: slices.aspectKey,
+    custom: { width: custom.w, height: custom.h },
     count,
-    isAutoCount: split.count == null,
+    isAutoCount: slices.count == null,
+    auto: !(slices.auto === false && slices.region),
+    region,
+    rect: asRect(region),
+    rectPx,
+    windows,
+    board,
     activeInteraction,
     commitAspect, commitCount, resetRegion,
     beginResize, beginMove,

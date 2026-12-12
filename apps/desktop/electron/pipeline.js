@@ -5,13 +5,13 @@
 // while the app quit, left its photos without them; and background analysis
 // ran on top of imports, every job for itself.
 //
-// A sweep, run when a job's runner exits, when a catalog opens and every
-// half minute (an import a previous run of the app started ends unseen):
-//   1. starts the next import queued here, when none runs. The window keeps
-//      its own queue (useImportPipeline's pendingImport, which also files
-//      what arrives into folders); this one is for the agent's
-//      import_directory and the sample catalog, which used to be refused or
-//      dropped while an import ran;
+// A sweep, run when a job's runner exits, when a catalog opens, and every
+// half minute while any job or follow-up is active (an import a previous run
+// of the app started can end unseen; once idle the timer disarms until work
+// arrives again, docs/review/2026-12-05-前后台资源争用梳理.md C3):
+//   1. files arrivals from a sidebar drop and starts the next import in
+//      order, whether asked for by a window, a watcher, an agent or the
+//      sample catalog;
 //   2. while an import runs, pauses the people scan (a core a worker, and an
 //      import keeps most of the cores busy), the app's own pause, which it
 //      lifts once imports are over (pause_requested 2, db/jobs.py); the
@@ -49,11 +49,16 @@ function createImportPipeline({
   readAppSettings,
   getCatalogPath,
   announce = () => {},
+  filed = () => {},
+  importFailed = () => {},
   log = console,
   sweepEveryMs = SWEEP_EVERY_MS,
   sweepSoonMs = SWEEP_SOON_MS,
 }) {
   let queue = [];
+  let behind = null;
+  let starting = Promise.resolve();
+  const filings = new Map();
   const deferred = new Map();
   // Scans the user resumed while an import ran: left to run until imports end.
   const resumedByUser = new Set();
@@ -61,6 +66,26 @@ function createImportPipeline({
   let again = false;
   let soon = null;
   let timer = null;
+  let timerInterval;
+  let running = false;
+
+  function armTimer() {
+    if (!running) return;
+    // A dropped folder fills at the live grid's pace. Only imports into
+    // folders need this while running, even with no window open.
+    const interval = filings.size ? Math.min(4000, sweepEveryMs) : sweepEveryMs;
+    if (timer && interval === timerInterval) return;
+    timerInterval = interval;
+    if (timer) clearInterval(timer);
+    timer = setInterval(sweepSoon, interval);
+    timer.unref?.();
+  }
+
+  function disarmTimer() {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = null;
+  }
 
   const startDeferred = {
     colors: (options) => tasks.startColorsTask(options),
@@ -71,13 +96,119 @@ function createImportPipeline({
 
   // ── imports ──────────────────────────────────────────────────────────────
 
-  // An import for a caller without a queue of its own: started now, or
-  // queued behind the one running (`queued: true`, and that import's status).
-  async function startImport(options) {
-    const status = await tasks.startImportTask(options);
-    if (!status?.busy) return status;
-    queue.push({ ...options });
-    return { ...status, queued: true, queuedImports: queue.length };
+  // Checking for a running job and creating its row are two separate
+  // sidecar calls. Serialize them with the sweep that takes the next
+  // request, so two callers can't both find the lane empty. A switch
+  // replaces the queue, invalidating callers still waiting for their turn.
+  function inOrder(run) {
+    const owner = queue;
+    const path = getCatalogPath();
+    const check = () => {
+      if (queue !== owner || getCatalogPath() !== path) throw new Error("Catalog changed during import.");
+    };
+    const result = starting.then(() => {
+      check();
+      return run(check);
+    });
+    starting = result.catch(() => {});
+    return result;
+  }
+
+  // A drop also takes photos already in the catalog. Match by path now,
+  // during the import, and once more on its own job's exit (also on cancel).
+  // Never keep filing those paths during a later, unrelated import.
+  async function fileArrivals(targets, check) {
+    let added = 0;
+    for (const { collectionId, paths, mirror } of targets) {
+      try {
+        const result = await commands.collectionAddPaths(collectionId, paths, { mirror: Boolean(mirror) });
+        added += result?.added || 0;
+      } catch (error) {
+        // The user may have deleted the target folder during import.
+        log.warn?.("[pipeline] filing imported photos failed:", error?.message || error);
+      }
+      check();
+    }
+    if (added) filed();
+  }
+
+  async function tryStart(options, check) {
+    const status = await tasks.startImportTask(options, check);
+    check();
+    behind = status.jobId;
+    if (!status.busy && options.fileInto?.length) filings.set(status.jobId, options.fileInto);
+    return status;
+  }
+
+  function startImport(options, { fromWindow = false } = {}) {
+    const owner = queue;
+    return inOrder(async (check) => {
+      if (fromWindow && options.catalogPath && options.catalogPath !== getCatalogPath()) return null;
+      if (options.fileInto?.length) await fileArrivals(options.fileInto, check);
+      // During the gap between a runner exiting and its sweep, don't
+      // let a new arrival jump past folders that are already waiting.
+      const status = queue.length ? { jobId: behind, busy: true } : await tryStart(options, check);
+      if (!status.busy) return status;
+      // Each request keeps its own roots, mode, folders and tombstone
+      // policy. A watcher must never change a manual re-import into auto.
+      queue.push({ options, fromWindow });
+      armTimer();
+      return { ...status, queued: true, queuedImports: queue.length };
+    }).catch((error) => {
+      // A window that switched catalogs has no use for the old reply.
+      // An agent awaiting the result still needs an explicit failure.
+      if (fromWindow && owner !== queue) return null;
+      throw error;
+    });
+  }
+
+  function queuedChanges(jobId) {
+    if (jobId !== behind || !queue.length) return null;
+    return queue.reduce((counts, { options }) => ({
+      media: counts.media + (options.imageDirs?.length || 0),
+      sources: counts.sources + (options.rawDirs?.length || 0),
+    }), { media: 0, sources: 0 });
+  }
+
+  async function advanceImports(check) {
+    let active = await commands.listActiveJobs();
+    check();
+    for (const [jobId, targets] of filings) {
+      await fileArrivals(targets, check);
+      if (!active.some((job) => job.job_id === jobId)) filings.delete(jobId);
+    }
+    if (active.some(isActiveImport) || !queue.length) return active;
+
+    // As before, cancelling an import stops the window's queued changes
+    // too. An independent request an agent was promised stays queued.
+    const previous = await commands.getJob(behind);
+    check();
+    if (previous?.status === "cancelled") {
+      for (let i = queue.length - 1; i >= 0; --i) {
+        if (queue[i].fromWindow) queue.splice(i, 1);
+      }
+    }
+    while (queue.length) {
+      let status;
+      try {
+        status = await tryStart(queue[0].options, check);
+      } catch (error) {
+        check();
+        // A rejected request must not strand the ones behind it.
+        queue.shift();
+        log.warn?.("[pipeline] queued import failed to start:", error?.message || error);
+        importFailed();
+        continue;
+      }
+      if (!status.busy) {
+        queue.shift();
+        announce(status.jobId, "import");
+      }
+      active = await commands.listActiveJobs();
+      check();
+      break;
+    }
+    return active;
   }
 
   function importStarted() {
@@ -85,7 +216,10 @@ function createImportPipeline({
   }
 
   function deferUntilImportsEnd(type, options) {
-    if (startDeferred[type]) deferred.set(type, { ...(options || {}) });
+    if (startDeferred[type]) {
+      deferred.set(type, { ...(options || {}) });
+      armTimer();
+    }
   }
 
   function jobResumed(jobId) {
@@ -125,18 +259,12 @@ function createImportPipeline({
   }
 
   async function sweepOnce() {
-    if (!getCatalogPath()) return;
-    let active = await commands.listActiveJobs();
-    let importing = active.some(isActiveImport);
-
-    if (!importing && queue.length) {
-      const next = queue.shift();
-      const status = await tasks.startImportTask(next);
-      if (status?.busy) queue.unshift(next);
-      else if (status?.jobId) announce(status.jobId, "import");
-      active = await commands.listActiveJobs();
-      importing = active.some(isActiveImport);
+    if (!getCatalogPath()) {
+      disarmTimer();
+      return;
     }
+    let active = await inOrder(advanceImports);
+    const importing = active.some(isActiveImport);
 
     if (importing) {
       for (const job of active) {
@@ -147,21 +275,26 @@ function createImportPipeline({
       }
     } else {
       resumedByUser.clear();
+      let startedAny = false;
       for (const job of active) {
         if (job.job_type === PEOPLE && job.status === "paused" && job.paused_for_import && !job.cancel_requested) {
           const resumed = await people.resumePeopleIndexJob(job.job_id);
           announce(resumed?.jobId || job.job_id, PEOPLE);
+          startedAny = true;
         }
       }
       for (const [type, options] of [...deferred]) {
         deferred.delete(type);
         const status = await startDeferred[type](options);
         if (status?.jobId && status.running) announce(status.jobId, type);
+        startedAny = true;
       }
-      active = await commands.listActiveJobs();
+      if (startedAny) active = await commands.listActiveJobs();
     }
 
-    await followUp(active, importing);
+    const pendingLeft = await followUp(active, importing);
+    if (active.length > 0 || pendingLeft || queue.length > 0 || filings.size || deferred.size > 0) armTimer();
+    else disarmTimer();
   }
 
   // The ended imports' people scan and annotation. One scan covers them all
@@ -171,7 +304,7 @@ function createImportPipeline({
   // start yet is left unrecorded and tried on the next sweep.
   async function followUp(active, importing) {
     const pending = await commands.pendingImportFollowups();
-    if (!pending.length) return;
+    if (!pending.length) return false;
     const settings = readAppSettings() || {};
     const marks = new Map(pending.map((item) => [item.job_id, {}]));
     const withPhotos = pending.filter((item) => item.new_assets > 0);
@@ -224,34 +357,36 @@ function createImportPipeline({
       if (state) for (const item of forAnnotation) marks.get(item.job_id).annotation = state;
     }
 
+    let pendingLeft = false;
     for (const item of pending) {
       const mark = marks.get(item.job_id);
-      if (!Object.keys(mark).length) continue;
       const done = Boolean((mark.people || item.followups.people) && (mark.annotation || item.followups.annotation));
+      if (!done) pendingLeft = true;
+      if (!Object.keys(mark).length) continue;
       await commands.markImportFollowups(item.job_id, { ...mark, done });
     }
+    return pendingLeft;
   }
 
   // ── life cycle ───────────────────────────────────────────────────────────
 
   function start() {
-    if (!timer) {
-      timer = setInterval(sweepSoon, sweepEveryMs);
-      timer.unref?.();
-    }
+    running = true;
     sweepSoon();
   }
 
   function stop() {
-    if (timer) clearInterval(timer);
+    running = false;
+    disarmTimer();
     if (soon) clearTimeout(soon);
-    timer = null;
     soon = null;
   }
 
   // What was queued or noted belongs to the catalog it was asked for in.
   function catalogChanged() {
     queue = [];
+    behind = null;
+    filings.clear();
     deferred.clear();
     resumedByUser.clear();
     sweepSoon();
@@ -259,6 +394,7 @@ function createImportPipeline({
 
   return {
     startImport,
+    queuedChanges,
     importStarted,
     deferUntilImportsEnd,
     jobResumed,

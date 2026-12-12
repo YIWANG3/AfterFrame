@@ -996,6 +996,7 @@ def run_import_job(
                         connection, kind="preview", paths=paths, force_paths=changed,
                         analyze_colors=analyze_colors,
                         progress_callback=lambda _update: _check_cancel(connection, job_id),
+                        paths_are_files=True,
                     ))
 
             resolve_result = resolve_image_batch(
@@ -1010,6 +1011,11 @@ def run_import_job(
                 # that didn't is still matched against the RAW sources, from
                 # the metadata the catalog holds ("Match with RAW").
                 skip_unchanged=True,
+                # One the user asked for fails on a folder that isn't there
+                # (a drive that isn't connected) rather than "succeeding" with
+                # nothing; an automatic one (watched folders, the catch-up)
+                # passes it over (#518).
+                require_sources=not respect_tombstones,
             )
             batched_thumbnails = batch_previews is not None
             changed_paths = [Path(path) for path in resolve_result.get("changed_paths", [])]
@@ -1448,6 +1454,91 @@ def run_orientation_job(connection, catalog_path: Path, job_id: str) -> dict[str
     return _run_single_phase_job(
         connection, job_id, phase_key="read_orientation", phase_label="Read Orientation", work=work,
         commit_on_cancel=True,
+    )
+
+
+# For the end-to-end specs only, like AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS:
+# how long the watched-folder catch-up takes over each folder, standing in for
+# a network share that lists slowly.
+def _e2e_folder_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_WATCHED_FOLDER_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
+def run_watched_scan_job(connection, job_id: str) -> dict[str, Any]:
+    """The catch-up on opening a catalog: which files landed in its watched
+    folders while the app was closed (watched.scan_new_media), a folder at a
+    time. The app imports the ones it finds.
+
+    A job, not a sidecar request: with the folders on a network share the
+    listing takes a minute and more, which no request may hold the resident
+    sidecar for. As one it timed out after 30 s, every time, and the photos
+    added while the app was closed never came in
+    (docs/review/2026-12-05-前后台资源争用梳理.md, A1)."""
+    from .watched import scan_new_media
+
+    job = get_job(connection, job_id) or {}
+    directories = [str(entry) for entry in _as_dict(job.get("payload")).get("dirs") or [] if entry]
+    _lower_priority()
+    delay = _e2e_folder_delay()
+
+    def work(progress: ProgressCallback) -> dict[str, Any]:
+        progress({"processed": 0, "total": len(directories)})
+
+        def each_folder(update: dict[str, Any]) -> None:
+            if delay:
+                time.sleep(delay)
+            progress(update)
+
+        return scan_new_media(connection, [Path(entry) for entry in directories], progress=each_folder)
+
+    return _run_single_phase_job(
+        connection, job_id, phase_key="check_watched_folders", phase_label="Check Watched Folders", work=work,
+        payload_extra={"dirs": directories},
+    )
+
+
+# For the end-to-end specs only, like AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS:
+# how long Verify Files takes over each chunk of files, standing in for a
+# large library on a network share.
+def _e2e_chunk_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_VERIFY_CHUNK_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
+def run_verify_job(connection, catalog_path: Path, job_id: str) -> dict[str, Any]:
+    """File ▸ Verify Files: every original statted and assets.exists_on_disk
+    reconciled (db.maintenance.verify_assets), waiting for a slow network
+    share rather than writing it off (source_presence.verify_all).
+
+    A job, not a sidecar request: on a network share a large library takes
+    half a minute and more, and as a request it held up every grid page and
+    every click in the Inspector for as long
+    (docs/review/2026-12-05-前后台资源争用梳理.md, B3). Nothing is written
+    until every file has answered, so a cancel changes nothing."""
+    from .db.maintenance import verify_assets
+
+    job = get_job(connection, job_id) or {}
+    scope = str(_as_dict(job.get("payload")).get("scope") or "all")
+    catalog = ensure_catalog(catalog_path)
+    _lower_priority()
+    delay = _e2e_chunk_delay()
+
+    def work(progress: ProgressCallback) -> dict[str, Any]:
+        def each_chunk(update: dict[str, Any]) -> None:
+            if delay:
+                time.sleep(delay)
+            progress(update)
+
+        return verify_assets(connection, scope=scope, catalog_root=catalog.root, patient=True, progress=each_chunk)
+
+    return _run_single_phase_job(
+        connection, job_id, phase_key="verify_files", phase_label="Check Files", work=work,
+        payload_extra={"scope": scope},
     )
 
 

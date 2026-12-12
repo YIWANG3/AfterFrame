@@ -1,7 +1,8 @@
 // Seamless split tool panel: panel aspect presets, panel count stepper,
 // coverage readout, the N-panel carousel preview, the output folder, and the
 // export button. Presentational — EditorOverlay owns the state and passes the
-// commit handlers (mirrors CropPanel).
+// commit handlers (mirrors CropPanel). The readouts are of the panels' whole
+// pixels the files are cut on (`windows`), the previews of the stage picture.
 
 import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, Undo2, Redo2, RotateCcw, FolderOpen } from "lucide-react";
@@ -9,10 +10,11 @@ import { ASPECT_PRESETS } from "../cropMath";
 import FooterButton from "./FooterButton";
 import {
   SPLIT_ASPECT_KEYS, CUSTOM_SPLIT_ASPECT_KEY, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT,
-  MIN_CUSTOM_ASPECT_SIDE, MAX_CUSTOM_ASPECT_SIDE, isValidCustomAspect, splitRectToPanels,
+  MIN_CUSTOM_ASPECT_SIDE, MAX_CUSTOM_ASPECT_SIDE, isValidCustomAspect, panelSizeLabel,
 } from "../splitMath";
 import { AspectButton } from "./CropPanel";
 import api from "../../../api";
+import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 
 // Long paths keep their head and tail (the folder name is what matters).
@@ -82,12 +84,17 @@ function CustomAspectTile({ t, active, custom, onCommit }) {
   );
 }
 
-// One panel of the carousel preview, drawn from the transformed preview raster.
+// One panel of the carousel preview, drawn from the stage picture (useSplitPicture):
+// `panel` is its window there. Empty while there is none.
 function PanelThumb({ source, panel, index }) {
   const ref = useRef(null);
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas || !source || !panel?.width || !panel?.height) return;
+    if (!canvas) return;
+    if (!source?.width || !source?.height || !panel?.width || !panel?.height) {
+      canvas.width = 0;
+      return;
+    }
     const maxEdge = 160;
     const scale = Math.min(1, maxEdge / Math.max(panel.width, panel.height));
     canvas.width = Math.max(1, Math.round(panel.width * scale));
@@ -109,23 +116,24 @@ export default function SplitPanel({
   t,
   aspectKey, customAspect, onCommitAspect,
   count, isAutoCount, onCommitCount,
-  rect, previewSource, sourceDims,
+  board, windows, region, picture,
   onResetRegion,
-  outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
+  preset, choosing, outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
   folder, addToFolder, onAddToFolderChange,
-  blockedReason, canExport,
+  canExport,
   exporting, progress, onExport,
   onUndo, canUndo, onRedo, canRedo,
 }) {
+  useShortcuts();
+  const exportKey = shortcutLabel("app.export");
   const presets = SPLIT_ASPECT_KEYS.map((key) => ASPECT_PRESETS.find((p) => p.key === key)).filter(Boolean);
-  const previewPanels = rect && previewSource
-    ? splitRectToPanels(rect, count, previewSource.width, previewSource.height)
-    : [];
-  const outputPanels = rect && sourceDims?.width
-    ? splitRectToPanels(rect, count, sourceDims.width, sourceDims.height)
-    : [];
-  const coverage = rect ? `${Math.round(rect.width * 100)}% × ${Math.round(rect.height * 100)}%` : "–";
-  const panelSize = outputPanels[0] ? `${outputPanels[0].width} × ${outputPanels[0].height}` : "–";
+  // Each panel's window on the stage picture, which is the artboard drawn smaller.
+  const scaled = picture?.size && board?.w ? { x: picture.size.w / board.w, y: picture.size.h / board.h } : null;
+  const previewPanels = (windows ?? []).map(({ left, top, width, height }) => (scaled
+    ? { x: left * scaled.x, y: top * scaled.y, width: width * scaled.x, height: height * scaled.y }
+    : { x: 0, y: 0, width, height }));
+  const coverage = region ? `${Math.round(region.w * 100)}% × ${Math.round(region.h * 100)}%` : "–";
+  const panelSize = panelSizeLabel(windows) ?? "–";
   // The web bridge has no file system: panels arrive as browser downloads.
   const hasFileSystem = api.can("fileSystem");
 
@@ -197,16 +205,13 @@ export default function SplitPanel({
             <span>{t("split.region")}</span><span className="text-right text-text tabular-nums">{coverage}</span>
             <span>{t("split.panelOutput")}</span><span className="text-right text-text tabular-nums" data-testid="split-panel-size">{panelSize}</span>
           </div>
-          <button type="button" className="mt-1 text-[11px] text-accent hover:underline" onClick={onResetRegion}>
-            {t("split.resetRegion")}
-          </button>
         </div>
 
         <div className="border-b border-border/60 px-4 py-3">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("split.preview")}</div>
           <div className="mt-2 flex h-16 gap-1.5" data-testid="split-preview-strip">
             {previewPanels.map((panel, i) => (
-              <PanelThumb key={i} source={previewSource} panel={panel} index={i} />
+              <PanelThumb key={i} source={scaled ? picture.canvas : null} panel={panel} index={i} />
             ))}
           </div>
         </div>
@@ -215,42 +220,51 @@ export default function SplitPanel({
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("split.output")}</div>
           {hasFileSystem ? (
             <>
-              <div className="mt-2 flex items-center gap-1.5">
-                <div
-                  className="min-w-0 flex-1 whitespace-nowrap rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
-                  title={outputDir || ""}
-                  data-testid="split-output-dir"
-                  data-path={outputDir || ""}
-                >
-                  {middleEllipsis(outputDir, 36) || "–"}
+              {preset ? (
+                <div className="mt-2 break-all rounded-md bg-app px-2.5 py-2 text-[11px] text-muted">
+                  {preset.destination === "fixed" ? preset.folder : t(`exports.${preset.destination}`, { ns: "settings" })}
+                  {preset.destination === "source" && preset.subfolder ? ` / ${preset.subfolder}` : ""}
                 </div>
-                <Button
-                  variant="icon"
-                  className="shrink-0 bg-app"
-                  onClick={onChooseFolder}
-                  title={t("split.chooseFolder")}
-                  aria-label={t("split.chooseFolder")}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              {onUseOriginalFolder ? (
-                <button
-                  type="button"
-                  className="mt-1 text-[11px] text-accent hover:underline"
-                  data-testid="split-use-original-folder"
-                  onClick={onUseOriginalFolder}
-                >
-                  {t("split.useOriginalFolder")}
-                </button>
-              ) : null}
-              <Checkbox
-                className="mt-2"
-                label={t("split.subfolder")}
-                checked={subfolder}
-                onChange={onSubfolderChange}
-                testId="split-subfolder"
-              />
+              ) : (
+                <>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <div
+                      className="min-w-0 flex-1 whitespace-nowrap rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
+                      title={outputDir || ""}
+                      data-testid="split-output-dir"
+                      data-path={outputDir || ""}
+                    >
+                      {middleEllipsis(outputDir, 36) || "–"}
+                    </div>
+                    <Button
+                      variant="icon"
+                      className="shrink-0 bg-app"
+                      onClick={onChooseFolder}
+                      title={t("split.chooseFolder")}
+                      aria-label={t("split.chooseFolder")}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  {onUseOriginalFolder ? (
+                    <button
+                      type="button"
+                      className="mt-1 text-[11px] text-accent hover:underline"
+                      data-testid="split-use-original-folder"
+                      onClick={onUseOriginalFolder}
+                    >
+                      {t("split.useOriginalFolder")}
+                    </button>
+                  ) : null}
+                  <Checkbox
+                    className="mt-2"
+                    label={t("split.subfolder")}
+                    checked={subfolder}
+                    onChange={onSubfolderChange}
+                    testId="split-subfolder"
+                  />
+                </>
+              )}
               {folder ? (
                 <Checkbox
                   className="mt-2"
@@ -266,24 +280,22 @@ export default function SplitPanel({
               {t("split.webDownloads", { count })}
             </div>
           )}
-          {blockedReason ? (
-            <div className="mt-3 rounded-md bg-app px-2.5 py-2 text-[11px] leading-snug text-muted" data-testid="split-blocked">{blockedReason}</div>
-          ) : null}
         </div>
       </div>
 
       <div className="flex items-center gap-1 border-t border-border/60 px-3 py-2">
-        <FooterButton icon={RotateCcw} label="" onClick={onResetRegion} />
+        <FooterButton icon={RotateCcw} label="" onClick={onResetRegion} title={t("split.resetRegion")} testId="split-reset" />
         <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
         <FooterButton
-          label={exporting && progress
+          label={choosing ? t("exports.waiting", { ns: "settings" }) : exporting && progress
             ? t("split.exporting", { done: progress.done, total: progress.total })
             : t("split.exportN", { count })}
           onClick={onExport}
           disabled={!canExport}
           primary
+          title={exportKey && !exporting ? [t("split.exportN", { count }), exportKey].join(" · ") : undefined}
           testId="split-export"
         />
       </div>

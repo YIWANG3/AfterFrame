@@ -62,3 +62,62 @@ test("a failed roots load is retried on the next request", async () => {
   fail = false;
   assert.equal(await gate.isAllowedMediaPathLoaded("/photos/a.jpg"), true);
 });
+
+// docs/review/2026-12-05-前后台资源争用梳理.md, B12: a synchronous realpath of
+// an original on a busy share stopped the main process for seconds.
+test("a server's check resolves the asked path and the roots on disk, never in step", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-allowlist-")));
+  const photo = path.join(dir, "Shoot", "a.jpg");
+  fs.mkdirSync(path.dirname(photo));
+  fs.writeFileSync(photo, "x");
+  const linked = path.join(dir, "linked");
+  fs.symlinkSync(path.join(dir, "Shoot"), linked);
+  const extra = path.join(dir, "Extra");
+  const extraPhoto = path.join(extra, "b.jpg");
+  fs.mkdirSync(extra);
+  fs.writeFileSync(extraPhoto, "x");
+  const linkedExtra = path.join(dir, "linked-extra");
+  fs.symlinkSync(extra, linkedExtra);
+  const inStep = [];
+  const realpathSyncNative = fs.realpathSync.native;
+  const statSync = fs.statSync;
+  fs.realpathSync.native = (p, ...rest) => { inStep.push(String(p)); return realpathSyncNative(p, ...rest); };
+  fs.statSync = (p, ...rest) => { inStep.push(String(p)); return statSync(p, ...rest); };
+  try {
+    const gate = createMediaAllowlist({
+      getCatalogPath: () => path.join(dir, "lib.afcatalog"),
+      catalogHasDb: () => true,
+      loadCatalogRoots: async () => [{ path: photo }],
+    });
+    assert.equal(await gate.isAllowedMediaPathLoaded(path.join(linked, "a.jpg")), true, "through a symlink to a file root");
+    assert.equal(await gate.isAllowedMediaPathLoaded(path.join(dir, "elsewhere.jpg")), false);
+    assert.equal(await gate.isAllowedMediaPathLoaded(extraPhoto), false);
+    gate.addAllowedMediaDir(linkedExtra);
+    assert.equal(await gate.isAllowedMediaPathLoaded(extraPhoto), true, "addAllowedMediaDir resolves symlinks off the main thread");
+    assert.deepEqual(inStep, []);
+  } finally {
+    fs.realpathSync.native = realpathSyncNative;
+    fs.statSync = statSync;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a roots load the catalog changed under adds nothing to the next one", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let catalog = "/one";
+  const gate = createMediaAllowlist({
+    getCatalogPath: () => catalog, catalogHasDb: () => true,
+    loadCatalogRoots: async () => { const roots = [{ path: `${catalog}-photos` }]; await held; return roots; },
+    realpath: (p) => p, isDirectory: () => true,
+  });
+  const first = gate.ensureMediaRootsLoaded();
+  catalog = "/two";
+  gate.resetMediaAllowlist();
+  release();
+  await first;
+  assert.equal(gate.isAllowedMediaPath("/one-photos/a.jpg"), false, "the first catalog's root");
+  assert.equal(await gate.isAllowedMediaPathLoaded("/two-photos/a.jpg"), true);
+});

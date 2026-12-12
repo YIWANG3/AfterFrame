@@ -1,6 +1,6 @@
 // Background-task starters: turn a UI/MCP request into a job row plus a
 // detached sidecar runner (import / enrichment / previews / AI repaint /
-// text-to-image), and the one job-status shape every surface reads.
+// text-to-image / the watched-folder catch-up), and the one job-status shape every surface reads.
 // Extracted from main.js (review 2026-09-16 §2). Injected rather than
 // imported so tests can drive it with fakes:
 //   app                              userData path for the handwriting cache
@@ -45,6 +45,7 @@ function createTaskStarters({
   onImportStarted = () => {},
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
+  pinRepaintInput = () => {},
 }) {
   function formatJobStatus(job) {
     if (!job) {
@@ -172,10 +173,9 @@ function createTaskStarters({
     return formatJobStatus(job);
   }
 
-  // A request made while an import runs is not imported here: the caller
-  // gets that import back, marked `busy`, and queues its own (the window's
-  // pendingImport; ./pipeline.js for the agent and the sample catalog).
-  async function startImportTask(options) {
+  // The pipeline serializes this check and the launch, and keeps a busy
+  // request in its queue until the current import ends.
+  async function startImportTask(options, checkCatalog = () => {}) {
     const mode = String(options?.mode || "combined");
     const rawDirs = [...new Set((options?.rawDirs || []).filter(Boolean))];
     const imageDirs = [...new Set((options?.imageDirs || []).filter(Boolean))];
@@ -188,11 +188,13 @@ function createTaskStarters({
       throw new Error("choose at least one image folder");
     }
     const current = await latestJobStatus("import");
+    checkCatalog();
     if (current.running) {
       return { ...current, busy: true };
     }
     const job = await createJob("import", { raw_dirs: rawDirs, image_dirs: imageDirs, mode },
       { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
+    checkCatalog();
     launchSidecarJob(jobArgv.importJob({
       jobId: job.job_id,
       mode,
@@ -297,6 +299,36 @@ function createTaskStarters({
     return { ...formatJobStatus(job), missing: count };
   }
 
+  // The catch-up on opening a catalog: which files landed in its watched
+  // folders while the app was closed. The renderer imports what it finds,
+  // once the job is over (App.jsx). A job of its own, not a sidecar request:
+  // listing watched folders on a network share takes longer than a request
+  // may hold the resident sidecar (docs/review/2026-12-05-前后台资源争用梳理.md,
+  // A1). One at a time: a run that is still going, from before the app was
+  // last quit even, is the one the renderer follows.
+  async function startWatchedScanTask(dirs) {
+    const list = [...new Set((Array.isArray(dirs) ? dirs : []).map(String).filter(Boolean))];
+    const current = await latestJobStatus("watched_scan");
+    if (current.running) return { ...current, alreadyRunning: true };
+    if (!list.length) return current;
+    const job = await createJob("watched_scan", { dirs: list }, { priority: PRIORITY.auto });
+    launchSidecarJob(jobArgv.watchedScanJob({ jobId: job.job_id }));
+    return formatJobStatus(job);
+  }
+
+  // File ▸ Verify Files: every original statted, the missing ones marked.
+  // A job of its own, not a sidecar request: on a network share a large
+  // library takes half a minute and more, and the grid and the Inspector
+  // waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md, B3).
+  // One at a time: asked again while one runs, the running one is the answer.
+  async function startVerifyTask({ scope = "all" } = {}) {
+    const current = await latestJobStatus("verify");
+    if (current.running) return current;
+    const job = await createJob("verify", { scope: ["image", "raw"].includes(scope) ? scope : "all" });
+    launchSidecarJob(jobArgv.verifyJob({ jobId: job.job_id }));
+    return formatJobStatus(job);
+  }
+
   function deriveAiRepaintOutputPath(sourcePath) {
     const source = path.resolve(sourcePath);
     const ext = ".png";
@@ -313,6 +345,10 @@ function createTaskStarters({
     if (!sourcePath) {
       throw new Error("Missing source image");
     }
+    // The job may outlive the editor, whose copy of a photo it is overwriting
+    // would go with it (./heldOriginals.js). Before anything is awaited: the
+    // editor can close meanwhile.
+    pinRepaintInput(sourcePath);
     const model = String(options?.model || "");
     const isUpscale = model === "jimeng_i2i_seed3_tilesr_cvtob";
     if (!prompt.trim() && !isUpscale) {
@@ -510,6 +546,8 @@ function createTaskStarters({
     startAiRepaintTask,
     startColorsTask, startVisualTask,
     startOrientationTask,
+    startWatchedScanTask,
+    startVerifyTask,
     startTextImageTask,
     resolveProviderCredentials,
   };

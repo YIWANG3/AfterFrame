@@ -60,14 +60,24 @@ the Mac, three on Windows; each check waits for its shards): a new
 `e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
 part locally: `npx playwright test --shard=2/4` in `apps/desktop`.
 
-GitHub gives the account five Macs at a time, so two things keep CI off them:
-a push to a PR cancels the run of its previous commit, and a PR that leaves the
-app alone (only `docs/`, `site/`, the root `scripts/`, the Markdown at the root
-and `LICENSE`: `.github/scripts/outside-app.mjs`) runs `core` alone, with the
-other three required checks reporting green. One other file in the PR, or a
-list of changes that can't be had, runs everything; so does every push to
-`main`, where nothing is cancelled. A push cancels whatever the PR still has
-running, so wait for a run you want the result of.
+The web suite is `npm run e2e:web` in `apps/desktop`. It reuses whatever server
+is on port 5190, so run from a worktree it can test another worktree's code.
+Check first: `lsof -nP -iTCP:5190 -sTCP:LISTEN` prints nothing, or for the PID
+it prints `lsof -a -p <pid> -d cwd` shows this worktree's `apps/desktop`. Or
+run `CI=1 npm run e2e:web`, which never reuses a server and fails if the port
+is taken.
+
+GitHub gives the account five Macs at a time, so three things keep CI off them:
+
+- A push to a PR cancels the run of its previous commit, so wait for a run you
+  want the result of.
+- A PR that leaves the app alone (only `docs/`, `site/`, the root `scripts/`,
+  the Markdown at the root and `LICENSE`: `.github/scripts/outside-app.mjs`)
+  runs `core` alone, with the other three required checks reporting green. One
+  other file in the PR, or a list of changes that can't be had, runs everything.
+- On `main` one run goes at a time, always in full, and only the newest of the
+  ones waiting is kept. A commit merged in between shows its run as cancelled;
+  when the next run is red, look at every commit since the last green one.
 
 A spec for a feature a
 build locks (macOS-only for now, or off in the macOS 12 builds) skips there with
@@ -76,6 +86,116 @@ cannot run on the GitHub VMs (no GPU/WebGL, fs-watch timing) opts out in the
 file itself with `test.skip(!!process.env.CI, "why")` and runs locally only;
 the PR job fetches the depth model, and the nightly (`e2e-nightly.yml`) adds the
 face model, one retry and coverage.
+The editor's layers panel narrows the stage when it is open, so `launchApp`
+in `e2e/helpers/app.js` writes its preference before the first photo opens:
+`launchApp({ layersPanel })` is `"collapsed"` by default (a spec written
+before the panel keeps the stage it was written for), `"open"` opens it, and
+`null` writes nothing (a first run, or a relaunch that must see what was
+remembered). Two environment variables change a whole local run:
+`AFTERFRAME_E2E_LAYERS_PANEL=open` makes `"open"` the default, and
+`AFTERFRAME_E2E_WINDOW=1024x684` launches every app in a window of that size,
+which is also its minimum, as on CI's runners. In a spec, `atCiWindow(ctx,
+check)` runs `check` in CI's 1024×684 window and puts the window back after
+it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
+on the page and `clear`, the part of the viewport right of the panel; point
+at the photo through it rather than at fixed offsets from the viewport.
+A selection made through the editor's test API (`selectLayers`) comes from
+outside any event, so React draws it a task later and a key pressed at once
+can get there first (the dev build showed it in `150`). Wait for the row to
+show it (`aria-selected="true"`) before pressing a key. `tabindex="0"` is no
+sign on its own: with nothing selected the first row, the artboard, already
+has it.
+
+A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
+specs that hold a save to what it must be (`159-save-document` and the frame
+specs), for the specs of the right card (`161-instance-overrides`,
+`162-artboard-inspector`), and for the split's (`164-split-artboard`):
+
+| Backdoor | What it does |
+| --- | --- |
+| `loadDocument(doc)` | Writes a whole document of the open photo as one step, once rendered: for what no other backdoor sets to the decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). Its sources must be the open photo's (`getDocument()`'s) and it must be sound (`validateDoc`), or it throws and nothing changes. |
+| `loadRecipe(recipe)` | An `edit_asset` recipe made into a document the way the agent's save makes it (`src/agent/editRecipe.js`), then `loadDocument`: what the agent's save draws, in the editor. |
+| `failNextDecode()` | Set before the editor opens: the next photo loaded is taken for one the full decode fails on, once, so a spec reaches the smaller picture without a photo Chromium cannot decode. |
+| `setCanvasAreaLimit(n)` | The canvas area the next save goes by, once, in place of 16384 × 16384, so a spec need not make a photo of 268 million pixels to see Save As drawn smaller and Overwrite refused. |
+| `loadTestDepth(url)` | A depth field of the spec's own, in place of the depth engine's. It also stands in for the engine: a build that declares no depth (Windows, the macOS 12 builds) then saves the depth it was given, where a document with a depth mask is otherwise not drawn (`mask-unavailable`, as `normalizeDoc` has it). |
+| `getFrameThumbsMade()` | How many sets of the Frame panel's thumbnails were made and shown: one more each time they are all drawn again. |
+| `openTool(key)` | Opens a tool the way a click on the rail does (`selectTool`), by its key (`inspect`, `crop`, `lut`, `split`, `text`, `frame`, `sticker`, `ai`), or one of two intents: `image` selects the photo and opens Properties, `artboard` selects the artboard and opens Properties. It resolves `{ tool, panel }` once `[data-editor-panel]` of that panel is on the page. It throws on a label (the rail's names follow the language), on a key it does not know, on a tool this build lacks (LUT, Sticker, AI, by the rail's own rule), and after 5 s, naming the tool and panel there are then. `setTool` stays the bare switch, with no wait, and none of what `selectTool` does on the way: it does not make a run of layer edits still waiting a step before Split (R3). Use `openTool("split")` to go into Split as the rail does. |
+| `getState().panel` | The right card's panel now: the tool's key outside Properties, and in Properties `artboard`, `image`, `instance`, `layer` or `multi`. |
+| `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
+| `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
+| `getState().layersLocked` | Whether the layers are locked in the tool now (`editorTools.locksLayers`: Split only, R3). |
+| `getSplitState()` | The split tool's slices as it reads them: `aspectKey`, `count`, `isAutoCount`, `auto` (the region is the default one), `rect` (the region normalized to the artboard, `{ x, y, width, height }`, trimmed to exactly its panels' shape as it is read, so it moves a little when a margin does: to check that a region stayed, compare `getDocument().artboards[0].slices` and `auto`, not `rect`), `rectPx`, `boardRect` (the artboard's box on the stage), `board` (the artboard's whole pixels at the photo's own size, which the panels are cut on), `windows` (each panel on it, `{ left, top, width, height }`, as the panel and the header read them; null where a panel is under a pixel), `picture` (the stage picture's `{ status, generation }`), `custom` (`{ width, height }`), and the output folder. |
+| `lastSplitExport()` | The last split export: `{ route: "sharp" \| "canvas", paths, windows, board, smaller }`, where `windows` and `board` are the grid the files were cut on (the main process's on the sharp route); null before one and while one runs. Read the files to check their sizes, not this. |
+
+The split tool's stage is a picture of the artboard drawn after the document
+changes: wait for `[data-split-picture="ready"]` (and a `data-split-picture-gen`
+past the one before) before reading the stage or the thumbnails.
+`e2e/helpers/slices.js` has what the split specs compare files with (`stitch`,
+`sameRaster`, `meanDiff`, `markCentroids`, `windowOf`) and the striped and wave
+photos they make at test time.
+
+A selection made through `selectLayers` never makes the right card follow: only
+the user's own picks in the layers panel do (click, ⇧ or ⌘ click, the row menu,
+the arrows in the tree). In `e2e/helpers/app.js`, `openTool(window, key)` and
+`panelOf(window)` wrap the first two.
+
+`openEditor(path)` gives the frame layout no EXIF, so a template has no
+camera and its texts and logo come out empty (`bar-id`'s bar is blank on the
+stage and in the file): a spec that needs them opens the photo by its catalog
+row (`getAssetDetail`), as 140, 159 and 164 do. To compare saved files, use
+`e2e/helpers/pixels.js` (`readRaw`, `pixelAt`, `difference`, `bestOffset`,
+`meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`): every file reads
+as RGBA, one with no alpha as opaque.
+
+The editor's save is held by a unit test, not only by e2e:
+`src/components/editor/render/saveDocument.parity.test.js` saves a fixed
+corpus of edits (`render/testing/saveCorpus.js`, about 380) on canvases that
+write down every call, both with `saveDocument` and with the frozen copy of
+the save before the render plan (`render/testing/legacySave.js`), and expects
+the same calls to 1e-6, except where a row of its `KNOWN` table names a
+difference a commit meant (each row has a witness document the difference
+must show on). The frozen side's calls are kept as hashes in
+`render/testing/saveCorpus.calls.json`, so a change to what the save draws
+with fails there too. `R2_PARITY_UPDATE=1` writes the hashes anew (only when
+the change was meant, and say so in the PR); `R2_PARITY_RUNS=n` adds n long
+random edits (one by default, as on CI), e.g. `R2_PARITY_RUNS=40 npx vitest
+run src/components/editor/render/saveDocument.parity.test.js` in
+`apps/desktop`. Above 518 it also runs seeds 519 and 548, which fail inside the
+random edits themselves (`runEdit` in `doc/testing/editOperations.js`, on main
+too), before any save is compared: an editor bug recorded in
+`docs/review/2026-12-01-编辑管线梳理.md` ("R2 的记录"), not a save's.
+
+To click through the editor by hand without the dev server (port 5173 is
+`strictPort`, and a dev app may already be on it), build and start Electron on
+`dist/` with a throwaway user-data folder, as the e2e launcher does:
+
+```bash
+cd apps/desktop && npm run build
+AFTERFRAME_USER_DATA="$(mktemp -d)" AFTERFRAME_MCP_PORT=41799 \
+  AFTERFRAME_AGENT_HOME="$(mktemp -d)" npx electron .
+```
+
+A fresh user-data folder remembers no catalog, so it opens the repository's
+scratch catalog (`data/ui-import-scratch.afcatalog`), never the one your own
+app last had; `MEDIA_WORKSPACE_CATALOG=<path>` opens another (a copy of
+`e2e/fixtures/test-catalog.afcatalog`, say). The MCP port and the agent home
+keep it off a running app's server and off your agent configs.
+
+At `AFTERFRAME_E2E_WINDOW=1024x684` a few specs CI skips cannot pass locally:
+`17-watched-dirs` counts the cards of the virtualised gallery, which draws
+fewer of them in that window, and `23-map` and `60-map-cluster-covers` click
+the map button, which is hidden while the toolbar is under 640 px wide. Run
+them in the default window (`npm run e2e:ci-skipped`).
+`90-edit-survives-window-blur` fails while the Mac's screen is locked: the
+window's blur never reaches the page. It also failed in a local run of the
+whole suite at 1024×684 (2026-12-07), on `main` too: `document.hasFocus()`
+stayed true after the blur.
+
+`launchApp` drops `VITE_DEV_SERVER_URL`, so the specs always run against
+`dist/`. To run one against the Vite dev server (React StrictMode runs every
+effect twice on mount), pass it through in a local change to the launcher and
+leave that change out of the commit.
+
 ESLint has no suppression file any more (the last entry went in #54): every
 `no-unused-vars` and `react-hooks/exhaustive-deps` finding is a hard error
 locally and in CI.
@@ -269,7 +389,7 @@ is also copied to a Tencent Cloud COS bucket in Hong Kong (`scripts/lib/cos.mjs`
 
 - `v<version>/<file>`: each release's installers, kept. Release notes link here.
 - `latest/AfterFrame-<build>.dmg` and `latest/AfterFrame-x64-setup.exe`: the current release under
-  names without the version. `site/download-zh.html` links here, so the site never changes; the
+  names without the version. The download pages (`site/download.html`, `download-zh.html`) link here, so they never change; the
   browser still saves the file under its versioned name.
 
 Only the four installers go up. Installed apps still update from GitHub.

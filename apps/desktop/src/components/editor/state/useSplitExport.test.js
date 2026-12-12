@@ -1,0 +1,201 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn() }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
+vi.mock("../../../api", () => ({ default: api }));
+// The document's count of panels: what the edit says (doc/slices.test.js has the rest).
+vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
+
+import { effectHost } from "../../../testing/effectHost";
+import { useHeldOriginal } from "./useHeldOriginal";
+import { useSplitExport } from "./useSplitExport";
+
+const PHOTO = "/photos/a.jpg";
+const panel = (left) => ({ left, top: 0, width: 40, height: 60 });
+const WINDOWS = [panel(0), panel(40)];
+const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+const t = (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key);
+
+// What saveDocument gives of the slices: its files, registered, and how they were cut.
+const madeOf = ({ savePaths }, patch = {}) => ({
+  files: savePaths.map((path, index) => ({ path, width: 40, height: 60, index, assetId: `a${index}` })),
+  route: "sharp", windows: savePaths.map((_, i) => panel(i * 40)), board: { w: 40 * savePaths.length, h: 60 }, smaller: null, ...patch,
+});
+
+let edits; // what buildSave gave, in order
+let edit; // what it gives next
+let ready;
+let writeSlices;
+let toasts;
+let joined;
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.holdOriginal.mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
+  api.releaseOriginal.mockResolvedValue(undefined);
+  edits = [];
+  edit = { doc: { count: 2 }, env: { layout: {} }, photo: { sid: "s1" } };
+  ready = vi.fn(async () => true);
+  writeSlices = vi.fn(async (save, slices) => madeOf(slices));
+  toasts = [];
+  joined = [];
+});
+
+// The editor around the hook. An owner of null is the editor closed.
+function mount(patch = {}) {
+  return effectHost(({ owner }) => {
+    const original = useHeldOriginal(owner);
+    return {
+      original,
+      ...useSplitExport({
+        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        buildSave: () => {
+          edits.push(edit);
+          return edit;
+        },
+        getWindows: () => WINDOWS, t,
+        pushToast: (toast) => toasts.push(toast), joinFolder: async (ids) => { joined.push(ids); },
+        ...patch,
+      }),
+    };
+  }, { owner: "a" });
+}
+
+describe("a split export", () => {
+  it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
+    const host = mount();
+    const pressed = edit;
+    // A font came while it waited, and with it another count.
+    ready = vi.fn(async () => {
+      edit = { ...edit, doc: { count: 3 } };
+      return true;
+    });
+    const files = await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(edits).toEqual([pressed, edit]);
+    expect(ready.mock.calls[0][1]).toBe("split.notReady");
+    const [[save, { savePaths }]] = writeSlices.mock.calls;
+    expect(save).toBe(edit);
+    expect(savePaths).toEqual(["/out/a_split_01.jpg", "/out/a_split_02.jpg", "/out/a_split_03.jpg"]);
+    expect(files).toEqual(savePaths.map((path, index) => ({ path, width: 40, height: 60, index })));
+    expect(joined).toEqual([["a0", "a1", "a2"]]);
+    expect(toasts).toEqual([expect.objectContaining({ title: 'split.done {"count":3}', message: "/out" })]);
+  });
+
+  it("says the progress as each panel is written", async () => {
+    const seen = [];
+    writeSlices = vi.fn(async (save, slices) => {
+      slices.onProgress(1);
+      seen.push(host.result.progress);
+      return madeOf(slices);
+    });
+    const host = mount();
+    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(seen).toEqual([{ done: 1, total: 2 }]);
+    expect(host.result.progress).toBe(null);
+  });
+
+  it("is one at a time, from the press: another while it waits is none", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const host = mount();
+    const first = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    go(true);
+    expect(await first).toHaveLength(2);
+    expect(writeSlices).toHaveBeenCalledTimes(1);
+  });
+
+  // The full-size picture is what the wait is for: the render it comes in has another
+  // buildSave, which the export is of, not the one of the render Export was pressed in.
+  it("is of the edit as the render after the wait has it", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const preview = { ...edit, picture: "preview" };
+    const fullSize = { ...edit, picture: "full-size" };
+    const host = effectHost(({ owner, buildSave }) => {
+      const original = useHeldOriginal(owner);
+      return useSplitExport({
+        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        buildSave, getWindows: () => WINDOWS, t,
+      });
+    }, { owner: "a", buildSave: () => preview });
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    host.render({ buildSave: () => fullSize });
+    go(true);
+    expect(await exporting).toHaveLength(2);
+    expect(writeSlices.mock.calls[0][0].picture).toBe("full-size");
+  });
+
+  it("of an editor closed while it waited is of the edit as it was pressed on", async () => {
+    let go;
+    ready = vi.fn(() => new Promise((resolve) => { go = resolve; }));
+    const host = mount();
+    const pressed = edit;
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    host.render({ owner: null });
+    edit = { ...edit, doc: { count: 5 } };
+    go(false);
+    expect(await exporting).toHaveLength(2);
+    expect(writeSlices.mock.calls[0][0]).toBe(pressed);
+    expect(edits).toEqual([pressed]);
+  });
+
+  it("is not where what the edit is drawn with took too long (ready says so)", async () => {
+    ready = vi.fn(async () => false);
+    const host = mount();
+    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    expect(writeSlices).not.toHaveBeenCalled();
+    expect(toasts).toEqual([]);
+    expect(host.result.exporting).toBe(false);
+  });
+
+  it("is not where it may not be", async () => {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { saveBasePath: null }]) {
+      expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
+    }
+    expect(ready).not.toHaveBeenCalled();
+  });
+
+  it("drawn smaller says each panel's size, and why", async () => {
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, {
+      route: "canvas", windows: [{ left: 0, top: 0, width: 1080, height: 1440 }, { left: 1080, top: 0, width: 1081, height: 1440 }], smaller: { w: 2161, h: 1440 },
+    }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(toasts).toEqual([expect.objectContaining({ title: 'split.doneSmaller {"count":2,"size":"1080–1081 × 1440"}', message: "overlay.savedSmallerMsg" })]);
+  });
+
+  it("is recorded for the e2e backdoor, and forgotten as another begins: one that fails leaves none, and says so", async () => {
+    const host = mount();
+    expect(host.result.lastExportRef.current).toBe(null);
+    await host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(host.result.lastExportRef.current).toEqual({
+      route: "sharp", paths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], windows: WINDOWS, board: { w: 80, h: 60 }, smaller: null,
+    });
+    let fail;
+    writeSlices = vi.fn(() => new Promise((resolve, reject) => { fail = reject; }));
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(host.result.lastExportRef.current).toBe(null); // while it runs
+    await settled();
+    fail(new Error("disk full"));
+    expect(await exporting).toBe(null);
+    expect(host.result.lastExportRef.current).toBe(null);
+    expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
+  });
+});
+
+describe("a split export after an overwrite", () => {
+  it("keeps the copy of the photo as it was while the editor closes", async () => {
+    const host = mount();
+    await host.result.original.overwrite(host.result.original.stay, PHOTO, "as loaded", async () => {});
+    let finish;
+    writeSlices = vi.fn((save, slices) => new Promise((resolve) => { finish = () => resolve(madeOf(slices)); }));
+    const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    await settled();
+    host.render({ owner: null });
+    await settled();
+    expect(api.releaseOriginal).not.toHaveBeenCalled();
+    finish();
+    expect(await exporting).toHaveLength(2);
+    await settled();
+    expect(api.releaseOriginal.mock.calls).toEqual([["1"]]);
+  });
+});

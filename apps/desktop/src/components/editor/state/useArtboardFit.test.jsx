@@ -1,0 +1,207 @@
+// When the artboard's view is fitted anew, with the hooks in the order the editor has
+// them, and what of it there is to be seen on the way.
+
+import { setImmediate } from "node:timers";
+import { useLayoutEffect, useMemo } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getBasePlacement, transformOutputView } from "../imageMath";
+import { carryCrop, turnedSize } from "./cropGestures";
+import { BASE_STATE } from "./editorStateModel";
+import { fitTransformFor, placeEdit } from "./editorView";
+import { useArtboardFit } from "./useArtboardFit";
+import { useCarriedCrop } from "./useCarriedCrop";
+import { useEditDocument } from "./useEditDocument";
+import { useEditorView } from "./useEditorView";
+import { useEditorViewport } from "./useEditorViewport";
+
+const LARGE = { width: 1440, height: 860 };
+const SMALL = { width: 1140, height: 700 };
+// A RAW's embedded JPEG, and its own render of another shape.
+const EMBEDDED = { width: 2200, height: 1238 };
+const RENDER = { width: 2200, height: 1650 };
+const CROPPED = { ...BASE_STATE, crop: { cx: 0.4, cy: 0.5, w: 0.2, h: 0.6 } };
+
+const on = { addEventListener: () => {}, removeEventListener: () => {}, appendChild: () => {}, removeChild: () => {}, insertBefore: () => {} };
+let root, editor, measure, turn, commits;
+beforeEach(() => {
+  const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
+  const document = { ...on, nodeType: 9, createElement: () => ({ ...node, ownerDocument: document, setAttribute: () => {} }) };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(run) { measure = (size) => run([{ contentRect: size }]); }
+    observe() {}
+    disconnect() {}
+  });
+  commits = [];
+  turn = 0;
+  root = createRoot({ ...node, ownerDocument: document });
+});
+afterEach(async () => {
+  root.unmount();
+  await rest();
+  vi.unstubAllGlobals();
+});
+
+// What has been asked of React is done, and everything that follows from it; `turn`
+// counts the tasks of the event loop it takes. The browser paints between two of them,
+// never in the middle of one.
+async function rest() {
+  for (let i = 0; i < 30; i += 1) {
+    turn += 1;
+    await new Promise((done) => setImmediate(done));
+  }
+}
+
+function Editor({ source, kind, inset = 0 }) {
+  const view = useEditorView();
+  const edits = useEditDocument(view);
+  const { editorState, editorStateRef, apply, mapHistory } = edits;
+  const { quarterTurns } = editorState;
+  const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
+  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, inset });
+  const { viewportSize, placement, outputView } = viewport;
+  const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+  useArtboardFit({
+    kind, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1, editorState, editorStateRef,
+    fit: (state) => view.setArtboardView(fitTransformFor(kind, state, { transformedPreview, viewportSize, placement })),
+  });
+  useLayoutEffect(() => {
+    commits.push({ turn, rect: outputView && transformOutputView(outputView, view.artboardView).rect });
+  });
+  editor = { ...view, ...edits, ...viewport, carried };
+  return <div ref={viewport.viewportRef} />;
+}
+const show = (source = EMBEDDED, kind = "artboard", inset = 0) => root.render(<Editor source={source} kind={kind} inset={inset} />);
+const fitted = (state, source, viewportSize) => {
+  const transformedPreview = turnedSize(state, source);
+  const placement = getBasePlacement(viewportSize, transformedPreview);
+  return transformOutputView(
+    placeEdit(state, 1, transformedPreview, placement).outputView,
+    fitTransformFor("artboard", state, { transformedPreview, viewportSize, placement }),
+  ).rect;
+};
+
+// Opened and cropped, in this tool.
+async function open(kind) {
+  show(EMBEDDED, kind);
+  await rest();
+  measure(LARGE);
+  await rest();
+  editor.record(CROPPED, { zoom: 4 });
+  editor.carried.begin(EMBEDDED);
+  await rest();
+  commits.length = 0;
+}
+
+describe("the artboard's view", () => {
+  it("of a window made another size is fitted before anything of it is seen", async () => {
+    await open("workspace");
+    show(EMBEDDED, "artboard");
+    await rest();
+    expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+    for (const size of [SMALL, LARGE]) {
+      commits.length = 0;
+      measure(size);
+      await rest();
+      expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, size));
+      // The photo in its new place and the view as it was are one commit, the fit the
+      // next: in the same task.
+      expect([...new Set(commits.map((commit) => commit.turn))]).toHaveLength(1);
+    }
+  });
+
+  it("of the layers panel opened or closed is fitted as for a window made another size", async () => {
+    await open("artboard");
+    editor.setArtboardView({ scale: 3, x: 9, y: 9 });
+    await rest();
+    for (const inset of [264, 0]) {
+      commits.length = 0;
+      show(EMBEDDED, "artboard", inset);
+      await rest();
+      expect(editor.viewportSize).toEqual({ ...LARGE, left: inset });
+      expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, { ...LARGE, left: inset }));
+      expect([...new Set(commits.map((commit) => commit.turn))]).toHaveLength(1);
+    }
+    // Open, it is right of the panel: as wide as a window 264 px narrower, as far right.
+    const narrower = fitted(CROPPED, EMBEDDED, { ...LARGE, width: LARGE.width - 264 });
+    const opened = fitted(CROPPED, EMBEDDED, { ...LARGE, left: 264 });
+    expect(opened.width).toBeCloseTo(narrower.width, 9);
+    expect(opened.x - narrower.x).toBeCloseTo(264, 9);
+  });
+
+  it("of another tool is fitted in the commit that shows it", async () => {
+    await open("workspace");
+    editor.setArtboardView({ scale: 3, x: 9, y: 9 });
+    await rest();
+    commits.length = 0;
+    show(EMBEDDED, "artboard");
+    await rest();
+    expect(commits[0].rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+  });
+
+  // The undo in the press of a key, the tool picked later in no event at all, as once a
+  // template is there that was awaited.
+  it("of another tool is fitted after an undo and a redo of nothing too", async () => {
+    await open("workspace");
+    expect(editor.history).toHaveLength(1);
+    for (const step of [editor.undo, editor.redo]) {
+      window.event = { type: "keydown" };
+      editor.stepWithView(step, editor.editorStateRef, () => { throw new Error("nothing to fit"); });
+      window.event = undefined;
+      await rest();
+    }
+    show(EMBEDDED, "artboard");
+    await rest();
+    expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
+  });
+
+  it("is fitted to the crop an undo and a redo bring back", async () => {
+    await open("artboard");
+    const wide = { ...CROPPED, crop: { cx: 0.5, cy: 0.5, w: 0.9, h: 0.3 } };
+    editor.record(wide);
+    await rest();
+    for (const [step, state] of [["undo", CROPPED], ["redo", wide]]) {
+      const geometry = { transformedPreview: EMBEDDED, viewportSize: LARGE, placement: editor.placement };
+      editor.stepWithView(editor[step], editor.editorStateRef, (s) => fitTransformFor("artboard", s, geometry));
+      await rest();
+      expect(commits.at(-1).rect).toEqual(fitted(state, EMBEDDED, LARGE));
+    }
+  });
+
+  it("of a photo turned onto its side is fitted to that", async () => {
+    await open("artboard");
+    const turned = { ...CROPPED, quarterTurns: 1 };
+    editor.apply(turned);
+    await rest();
+    expect(commits.at(-1).rect).toEqual(fitted(turned, EMBEDDED, LARGE));
+  });
+
+  // The state has a mirror top to bottom as one left to right and half a turn.
+  it("of a photo mirrored, or turned upside down, is where it was: the picture is as large as before", async () => {
+    await open("artboard");
+    const moved = { scale: 3, x: 9, y: 9 };
+    for (const [from, to] of [[[0, false], [2, true]], [[0, false], [2, false]], [[1, false], [3, true]]]) {
+      const at = ([quarterTurns, flipX]) => ({ ...CROPPED, quarterTurns, flipX });
+      editor.apply(at(from));
+      await rest();
+      editor.setArtboardView(moved);
+      await rest();
+      editor.apply(at(to));
+      await rest();
+      expect(editor.artboardView).toEqual(moved);
+    }
+  });
+
+  it("of another rendition is fitted to the crop as it is on that", async () => {
+    await open("artboard");
+    show(null);
+    await rest();
+    show(RENDER);
+    await rest();
+    const carried = carryCrop(CROPPED, EMBEDDED, RENDER, true);
+    expect(carried.crop).not.toEqual(CROPPED.crop);
+    expect(commits.at(-1).rect).toEqual(fitted(carried, RENDER, LARGE));
+  });
+});

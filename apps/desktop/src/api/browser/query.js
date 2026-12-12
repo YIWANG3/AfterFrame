@@ -13,10 +13,13 @@ export function sortAssets(list, sort) {
   else if (sort === "name-desc") sorted.sort((a, b) => b.stem.localeCompare(a.stem));
   else if (sort === "rating-desc") sorted.sort((a, b) => b.app_rating - a.app_rating);
   else if (sort === "captured-asc" || sort === "captured-desc") {
-    // ISO strings compare lexicographically; missing capture_time sinks last.
-    const key = (a) => a.image_metadata?.capture_time || "￿";
-    sorted.sort((a, b) => key(a).localeCompare(key(b)));
-    if (sort === "captured-desc") sorted.reverse();
+    // db/browse.py orders NULL before ISO times. Only the time changes
+    // direction: ties stay in ascending stem and asset id order.
+    const direction = sort === "captured-asc" ? 1 : -1;
+    const time = (photo) => photo.image_metadata?.capture_time ?? "";
+    const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    sorted.sort((a, b) => direction * compare(time(a), time(b))
+      || compare(a.stem, b.stem) || compare(a.asset_id, b.asset_id));
   } else if (!sort || sort.endsWith("-desc")) sorted.reverse(); // imported desc
   return sorted;
 }
@@ -144,7 +147,7 @@ function matchesFacetConditions(asset, filters) {
   // Nor files on a disk to go missing: "missing" matches nothing, "on disk" everything.
   const missingWanted = facetValues(filters.missing).map((v) => String(v).toLowerCase());
   if (missingWanted.length && !missingWanted.some((v) => ["false", "0", "no", "without"].includes(v))) return false;
-  if (filters.person_group) return false;
+  if (filters.person_group && !asset.person_groups?.includes(filters.person_group)) return false;
   // Web locations only ever come from EXIF.
   const sources = facetValues(filters.location_source);
   if (sources.length) {

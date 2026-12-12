@@ -9,7 +9,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
 
 const SRC_W = 1600, SRC_H = 1200; // small enough that sourceImage == full res
 const FIX = path.join(__dirname, "fixtures", "canvas-pad-1600.jpg");
@@ -32,11 +32,12 @@ test.describe("Canvas margin (pad) save", () => {
     await makeFixture();
     ({ app, window, userDataDir } = await launchApp({ testName: "canvas-pad" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
     await window.evaluate(() => window.__afterframeTest.addTextLayer("pad"));
   });
+  test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -196,14 +197,20 @@ test.describe("Canvas margin (pad) save", () => {
     await expect
       .poll(() => window.evaluate(() => window.__afterframeTest.getState().outputRect.width), { timeout: 5_000 })
       .not.toBeCloseTo(before, 3);
-    await expect
-      .poll(() => window.evaluate(() => window.__afterframeTest.getState().historyLength), { timeout: 5_000 })
-      .toBe(historyBefore + 1);
+    // The view's alone: no step, and undo takes back the border. A step of it would be
+    // recorded some time after the last notch.
+    await window.waitForTimeout(300);
+    expect(await window.evaluate(() => window.__afterframeTest.getState().historyLength)).toBe(historyBefore);
+    await window.evaluate(() => window.__afterframeTest.undo());
+    expect(await window.evaluate(() => window.__afterframeTest.getState().canvasPad?.bottom)).toBe(0);
+    // Redone, so that no step is left to redo: the next test counts the steps, and its
+    // first edit would drop it.
+    await window.evaluate(() => window.__afterframeTest.redo());
     await window.evaluate(() => window.__afterframeTest.setPad({}));
   });
 
   // Recording the same state twice must not burn an undo step (idle blur /
-  // repeated commit dedup in useEditorHistory.record).
+  // repeated commit dedup in useEditDocument.record).
   test("recording an identical state does not append a duplicate history entry", async () => {
     await window.evaluate(() => window.__afterframeTest.setPad({}));
     const len0 = await window.evaluate(() => window.__afterframeTest.getState().historyLength);

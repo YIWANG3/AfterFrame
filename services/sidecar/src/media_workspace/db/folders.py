@@ -14,6 +14,7 @@ import posixpath
 import sqlite3
 from pathlib import Path
 
+from ..source_presence import probe
 from .raw_pairs import HIDDEN_RAW_CLAUSE
 
 # The photos the gallery's All Assets shows: a merged pair's RAW is not one
@@ -91,6 +92,14 @@ def list_folders(connection: sqlite3.Connection, *, exclude_under: Path | str | 
     themselves and lead to a single child are folded away: photos all under
     /Users/me/Pictures/2024/… show "2024" at the top, not a chain from /.
     Only directories that hold photos (themselves or below) appear.
+
+    `exists` is whether the folder answered on disk. They are asked in
+    parallel and within source_presence's time budget, as the cards in view
+    are: one by one, a library's folders on a busy network share took 5 to
+    13 s (docs/review/2026-12-05-前后台资源争用梳理.md, B4). A folder on a
+    drive that isn't connected is not there; one on a share that didn't
+    answer in time is not known to be gone, so it is taken to be there (a
+    photo's original is never missing for that either, #518).
 
     `exclude_under` is the catalog's own folder: the versions the app writes
     there (crops, text, frames in derived/) are its own files, not a folder
@@ -183,7 +192,7 @@ def list_folders(connection: sqlite3.Connection, *, exclude_under: Path | str | 
             "volume_root": root,
             "direct": direct.get(node, 0),
             "total": total.get(node, 0),
-            "exists": os.path.isdir(node),
+            "exists": True,  # asked below, all at once
             "missing": missing.get(node, 0),
             "captured_from": captured_from.get(node),
             "captured_to": captured_to.get(node),
@@ -195,6 +204,9 @@ def list_folders(connection: sqlite3.Connection, *, exclude_under: Path | str | 
 
     for top in sorted(tops, key=lambda value: (volume_of[value][1].lower(), value.lower())):
         walk(top, None)
+    answers = probe([str(folder["path"]) for folder in folders])
+    for folder in folders:
+        folder["exists"] = answers[str(folder["path"])][0] in ("present", "unknown")
     return {"folders": folders}
 
 

@@ -122,9 +122,9 @@ export function angledLinearGradient(ctx, g, W, H, opts) {
   return grad;
 }
 
-// Canvas background (the border area) → a CSS value. Solid color or a linear
-// gradient (same angle convention as text gradients: 0deg = up). Shared by
-// the live preview and the border-controls swatch so they can't diverge.
+// Canvas background (the border area) → a CSS value, for the border controls'
+// swatch. Solid color or a linear gradient (same angle convention as text
+// gradients: 0deg = up).
 export function bgToCss(bg) {
   if (bg?.mode === "gradient" && bg.gradient) {
     return gradientToCss(bg.gradient, { fromDefault: "#ffffff", toDefault: "#000000" });
@@ -234,6 +234,29 @@ export function getSourceDimensions(source) {
   };
 }
 
+// Reading a canvas's pixels (toDataURL, getImageData, drawing it on a canvas
+// kept in memory) waits for the GPU process, on the thread that asks. These
+// context options keep a canvas in memory instead, and its pixels are just
+// there, so long as what was drawn on it is in memory too: an image, or another
+// canvas made with them.
+export const IN_MEMORY = { willReadFrequently: true };
+
+/** A canvas to draw on `ctx` from, kept where ctx's own canvas is: one on the
+ *  GPU drawn on one in memory would have to be read back first. */
+export function scratchCanvas(ctx, width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d", ctx.getContextAttributes?.()?.willReadFrequently ? IN_MEMORY : undefined);
+  return canvas;
+}
+
+/** Whether a picture is a canvas kept in memory (IN_MEMORY): its pixels are read
+ *  without the GPU. Of a canvas drawn on: one without a context is given one. */
+export function isInMemory(picture) {
+  return typeof picture?.getContext === "function" && !!picture.getContext("2d")?.getContextAttributes?.()?.willReadFrequently;
+}
+
 export function releaseCanvasImage(source) {
   if (!source || typeof source.width !== "number") return;
   if (typeof HTMLImageElement !== "undefined" && source instanceof HTMLImageElement) return;
@@ -259,68 +282,16 @@ export function buildPreviewSource(image) {
   return canvas;
 }
 
-// Field-resolution alpha mask off the depth field.
-// White (alpha 255) where the depth field is < zPosition (text shows through);
-// transparent where depth is > zPosition (text is hidden behind nearer pixels).
-// `depthCanvas` is the 518×392 grayscale depth field (R=G=B=depth, 0=far, 255=near).
-export function buildDepthAlphaMask(depthCanvas, zPosition, feather) {
-  const dW = depthCanvas.width;
-  const dH = depthCanvas.height;
-  const data = depthCanvas.getContext("2d").getImageData(0, 0, dW, dH).data;
-  const z = Math.max(0, Math.min(1, zPosition));
-  const f = Math.max(0, Math.min(0.5, feather));
-  // Clamp the feather window to [0,1] so the ramp doesn't extend past the
-  // valid depth range — otherwise pixels at depth 0 (or 1) land in the middle
-  // of the ramp and get partial alpha. Must match TextCanvas.getMaskUrl.
-  const lo = Math.max(0, z - f / 2);
-  const hi = Math.min(1, z + f / 2);
-  const small = document.createElement("canvas");
-  small.width = dW;
-  small.height = dH;
-  const sCtx = small.getContext("2d");
-  const out = sCtx.createImageData(dW, dH);
-  for (let i = 0; i < dW * dH; i++) {
-    const d = data[i * 4] / 255;
-    let alpha;
-    if (d <= lo) alpha = 1;
-    else if (d >= hi) alpha = 0;
-    else alpha = 1 - (d - lo) / (hi - lo);
-    const p = i * 4;
-    out.data[p] = 255;
-    out.data[p + 1] = 255;
-    out.data[p + 2] = 255;
-    out.data[p + 3] = Math.round(alpha * 255);
-  }
-  sCtx.putImageData(out, 0, 0);
-  return small;
-}
-
-// Full-output depth mask: the photo's depth field is stretched over the given
-// canvas size. Valid when the output IS the photo (pad=0, no crop) — padded /
-// cropped outputs must map the field onto the photo sub-rect instead (see
-// saveImage's composed mask).
-export function buildDepthMaskCanvas(depthCanvas, outW, outH, zPosition, feather) {
-  const small = buildDepthAlphaMask(depthCanvas, zPosition, feather);
-  const big = document.createElement("canvas");
-  big.width = outW;
-  big.height = outH;
-  const bCtx = big.getContext("2d");
-  bCtx.imageSmoothingEnabled = true;
-  bCtx.imageSmoothingQuality = "high";
-  bCtx.drawImage(small, 0, 0, outW, outH);
-  return big;
-}
-
 // The photo with the user's flips and quarter turns: S1 → S2 in
 // shared/editGeometry.mjs. The matrix is whole numbers, so every pixel is
-// copied, none resampled.
-export function buildTransformedCanvas(source, width, height, rotationDeg, flipX, flipY) {
+// copied, none resampled. `attrs`: the canvas's context options (IN_MEMORY).
+export function buildTransformedCanvas(source, width, height, rotationDeg, flipX, flipY, attrs) {
   const orient = d4FromLegacy({ quarterTurns: rotationDeg / 90, flipX, flipY });
   const bounds = rotatedBounds(width, height, rotationDeg);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, bounds.width);
   canvas.height = Math.max(1, bounds.height);
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", attrs);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   if (Number.isInteger(orient.q)) {
@@ -349,14 +320,14 @@ export function buildTransformedCanvas(source, width, height, rotationDeg, flipX
 // off the crop box's. It is issued as calls, not as that matrix: ctx.rotate works
 // in float32, so setTransform with Math.cos / Math.sin, or with the box's origin
 // folded into the translation, resamples a straightened photo to slightly
-// different pixels.
-export function cutRotatedCrop(source, rect, angleDeg = 0) {
+// different pixels. `attrs`: the canvas's context options (IN_MEMORY).
+export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", attrs);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   if (!angleDeg) {
@@ -398,12 +369,13 @@ export function encodeQuality(mimeType) {
 // only moves work off the main thread, and the draw decodes the photo itself
 // if it has to. Resolves true once decoded, false when the decode failed or
 // is still going. On CI a save twice waited until the test gave up, stuck
-// before it wrote anything (2026-11-30, 12-01): a save must end.
+// before it wrote anything (2026-11-30, 12-01): a save must end. `label` says
+// in the log whose draw it is ahead of.
 export const DECODE_DEADLINE_MS = 3000;
-export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
+export function decodeWithin(image, label, ms = DECODE_DEADLINE_MS) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      console.warn(`[saveImage] the photo had not decoded after ${ms} ms; drawing it anyway`);
+      console.warn(`[${label}] the picture had not decoded after ${ms} ms; not waiting for it any more`);
       resolve(false);
     }, ms);
     image.decode().then(() => true, () => false).then((decoded) => {
@@ -413,7 +385,8 @@ export function decodeWithin(image, ms = DECODE_DEADLINE_MS) {
   });
 }
 
-export function canvasToBlob(canvas, mimeType) {
+// `quality`: 0..1, the editor's where it is not given (encodeQuality).
+export function canvasToBlob(canvas, mimeType, quality = encodeQuality(mimeType)) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {
@@ -421,6 +394,6 @@ export function canvasToBlob(canvas, mimeType) {
         return;
       }
       reject(new Error("Failed to encode canvas"));
-    }, mimeType, encodeQuality(mimeType));
+    }, mimeType, quality);
   });
 }

@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, mcpCall, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, expectSoundDocument, importAndWait, mcpCall, openEditorOn, waitForEditor, galleryCards } = require("./helpers/app");
 const { writeSyntheticDng } = require("./helpers/images");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,7 +32,7 @@ async function openEditorOnFirstAsset(window) {
   await galleryCards(window).first().waitFor({ timeout: 15_000 });
   await galleryCards(window).first().click();
   await window.keyboard.press("e");
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
 }
 
@@ -43,6 +43,20 @@ const near = (a, b, tolerance) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i
 // pack's or folder's cell is the one whose group key is "source|root|group".
 const PACK_CELL = "[data-lut-cell][data-lut-group-key*='|']";
 const cell = (name) => ctx.window.locator(`${PACK_CELL}[data-lut-name='${name}']`);
+// The cells in view: each one's name, and its thumbnail's width over its
+// height (null: no thumbnail yet).
+const thumbsInView = () => ctx.window.getByTestId("lut-list").evaluate((list) => {
+  const box = list.getBoundingClientRect();
+  const inView = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.bottom > box.top && r.top < box.bottom;
+  };
+  return [...list.querySelectorAll("[data-lut-cell]")].filter(inView).map((el) => {
+    const img = el.querySelector("img");
+    return { name: el.dataset.lutName, aspect: img?.naturalWidth ? img.naturalWidth / img.naturalHeight : null };
+  });
+});
+const blankInView = async () => (await thumbsInView()).filter((c) => c.aspect === null).map((c) => c.name);
 
 test.describe("LUT tool (macOS)", () => {
   test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
@@ -68,7 +82,7 @@ test.describe("LUT tool (macOS)", () => {
     await openEditorOnFirstAsset(ctx.window);
     // The untouched save, for the graded one to be checked against.
     await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), path.join(work, "plain.jpg"));
-    // Second in the rail, right after Crop; its icon is the word LUT in a
+    // Third in the rail, after Properties and Crop; its icon is the word LUT in a
     // rounded frame (a badge, not a pictogram), and it's named on hover.
     const tab = ctx.window.getByTestId("tool-lut");
     await expect(tab).toHaveText("LUT");
@@ -76,7 +90,7 @@ test.describe("LUT tool (macOS)", () => {
     const rail = await ctx.window.locator("[data-editor-wheel-scope='toolbar'] [data-testid^='tool-']").evaluateAll(
       (els) => els.map((el) => el.dataset.testid),
     );
-    expect(rail.slice(0, 2)).toEqual(["tool-crop", "tool-lut"]);
+    expect(rail.slice(0, 3)).toEqual(["tool-properties", "tool-crop", "tool-lut"]);
     const badge = await tab.locator("span").first().evaluate((el) => {
       const s = getComputedStyle(el);
       return { border: parseFloat(s.borderTopWidth), radius: parseFloat(s.borderTopLeftRadius), height: el.getBoundingClientRect().height };
@@ -256,7 +270,7 @@ test.describe("LUT tool (macOS)", () => {
     await tool("show_in_app", { asset_ids: [raw.asset_id] });
     await ctx.window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
     await ctx.window.keyboard.press("e");
-    await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
     await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
     // The last test closed the editor in the LUT tool: this one opens on Crop
     // and asks nothing of Apple's engine until the LUT tool is opened.
@@ -298,6 +312,10 @@ test.describe("LUT tool (macOS)", () => {
     const state = await ctx.window.evaluate(() => window.__afterframeTest.getState());
     expect(state.tool).toBe("lut");
     expect(state.aspectKey).toBe("1:1");
+    // The cells asked for their thumbnails while the render was on its way:
+    // they get them now, without being scrolled out of view and back.
+    expect((await thumbsInView()).length).toBeGreaterThan(0);
+    await expect.poll(blankInView, { timeout: 15_000 }).toEqual([]);
 
     await cell("Swap RB").click();
     await expect.poll(async () => (await lutState()).gradedReady, { timeout: 15_000 }).toBe(true);
@@ -306,6 +324,22 @@ test.describe("LUT tool (macOS)", () => {
     await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
     // The 1:1 crop of the RAW's full 2048×1152.
     expect(await sharp(out).metadata()).toMatchObject({ width: 1152, height: 1152 });
+
+    // Out to the crop and back by Done: still the same render of the RAW, graded.
+    const { base, sourcePath } = await lutState();
+    const history = () => ctx.window.evaluate(() => {
+      const { historyIndex, historyLength } = window.__afterframeTest.getState();
+      return [historyIndex, historyLength];
+    });
+    const before = await history();
+    await ctx.window.getByTestId("tool-crop").click();
+    await ctx.window.getByTestId("crop-done").click();
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("lut");
+    await expect(ctx.window.getByTestId("lut-base")).toBeVisible();
+    expect(await lutState()).toMatchObject({ base, sourcePath, gradedReady: true });
+    expect(["apple", "libraw"]).toContain(base);
+    expect(await history()).toEqual(before);
+
     await ctx.window.keyboard.press("Escape");
     await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
   });
@@ -508,6 +542,189 @@ test.describe("LUT tool (macOS)", () => {
     await expect(info).toHaveAttribute("title", /Test Pack\/STANDARD\/Swap RB\.cube$/);
     await ctx.window.getByTestId("lut-clear").click();
     await ctx.window.keyboard.press("Escape");
+  });
+
+  test("a crop of the camera's JPEG is over the same of Apple's rendering, of another shape: no step, undo and Reset with it", async () => {
+    test.setTimeout(150_000);
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+    // 16:9 out of the camera, 3:2 on the sensor: as wide, so the editor opens on the
+    // JPEG, and the rendering has more above and below.
+    const [width, height, jpegHeight] = [2048, 1366, 1152];
+    const black = { x: 600, y: 240, width: 160, height: 120 };
+    const dir = path.join(work, "raw-shape");
+    fs.mkdirSync(dir);
+    await writeSyntheticDng(path.join(dir, "wide-preview.dng"), { width, height, previewWidth: width, previewHeight: jpegHeight, black });
+    expect(await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).toMatchObject({ status: "succeeded" });
+    const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 200 }));
+    const raw = (rows.items || rows).find((r) => (r.image_path || "").endsWith("wide-preview.dng"));
+    expect(raw).toBeTruthy();
+    await ctx.window.evaluate((it) => window.__afterframeTest.openEditor(it), raw);
+    await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
+    expect(await lutState()).toMatchObject({ base: "embedded" });
+
+    const rendered = async () => {
+      await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+      return ctx.window.evaluate(() => window.__afterframeTest.getState());
+    };
+    const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+    const steps = ({ historyIndex, historyLength }) => [historyIndex, historyLength];
+    const expectCrop = (crop, expected) => {
+      for (const key of ["cx", "cy", "w", "h"]) expect(crop[key], key).toBeCloseTo(expected[key], 6);
+    };
+    // The document is of the RAW itself, whichever picture of it is shown, in that one's shape.
+    const expectPhoto = async (aspect) => expect(Object.values((await call("getDocument")).sources)).toMatchObject([
+      { assetId: raw.asset_id, path: raw.image_path, s1Aspect: expect.closeTo(aspect, 2) },
+    ]);
+    // The same of the picture, as fractions of the rendering.
+    const carried = ({ cx, cy, w, h }) => ({ cx, cy: 0.5 + ((cy - 0.5) * jpegHeight) / height, w, h: (h * jpegHeight) / height });
+
+    const whole = await rendered();
+    expectCrop(whole.crop, { cx: 0.5, cy: 0.5, w: 1, h: 1 });
+    await expectPhoto(width / jpegHeight);
+    await call("setAspect", "1:1");
+    const square = await rendered();
+    expectCrop(square.crop, { cx: 0.5, cy: 0.5, w: jpegHeight / width, h: 1 });
+    // Its lower right corner half way in: off centre, over the black box.
+    const handle = await ctx.window.locator('[data-crop-handle="se"]').boundingBox();
+    const at = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 };
+    const by = square.cropRectRendered.height * 0.24;
+    await ctx.window.mouse.move(at.x, at.y);
+    await ctx.window.mouse.down();
+    await ctx.window.mouse.move(at.x - by, at.y - by, { steps: 10 });
+    await ctx.window.mouse.up();
+    await expect.poll(async () => (await rendered()).historyLength).toBe(square.historyLength + 1);
+    const cropped = await rendered();
+    expect(cropped.crop.h).toBeLessThan(0.6);
+    expect(cropped.crop.cy).toBeLessThan(0.4);
+    await expectPhoto(width / jpegHeight);
+
+    await ctx.window.getByTestId("tool-lut").click();
+    await expect.poll(async () => (await lutState()).sourcePath, { timeout: 60_000 }).toMatch(/raw-edit-cache/);
+    await expect.poll(async () => ["apple", "libraw"].includes((await lutState()).base), { timeout: 10_000 }).toBe(true);
+    // Once the rendering is decoded too.
+    await expect.poll(async () => (await rendered()).crop.h, { timeout: 60_000 }).toBeCloseTo(carried(cropped.crop).h, 6);
+    const swapped = await rendered();
+    expectCrop(swapped.crop, carried(cropped.crop));
+    expect(steps(swapped)).toEqual(steps(cropped));
+    expect(swapped.aspectKey).toBe("1:1");
+    await expectPhoto(width / height);
+
+    // The saved file is that part of the rendering, square: the black box is where it
+    // is in the RAW.
+    const out = path.join(work, "raw-shape.png");
+    await call("saveAs", out);
+    await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
+    const { data, info } = await sharp(out).removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+    const { cx, cy, w, h } = swapped.crop;
+    expect(Math.abs(info.width - w * width)).toBeLessThan(2);
+    expect(Math.abs(info.width - info.height)).toBeLessThan(2);
+    const found = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
+    for (let y = 0; y < info.height; y++) {
+      for (let x = 0; x < info.width; x++) {
+        const i = (y * info.width + x) * info.channels;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) > 60) continue;
+        found.left = Math.min(found.left, x);
+        found.top = Math.min(found.top, y);
+        found.right = Math.max(found.right, x + 1);
+        found.bottom = Math.max(found.bottom, y + 1);
+      }
+    }
+    const [left, top] = [(cx - w / 2) * width, (cy - h / 2) * height];
+    const expected = { left: black.x - left, top: black.y - top, right: black.x + black.width - left, bottom: black.y + black.height - top };
+    for (const side of Object.keys(found)) expect(Math.abs(found[side] - expected[side]), `${side}: ${found[side]} for ${expected[side]}`).toBeLessThan(5);
+
+    // Every step of the JPEG's is the rendering's now, and Reset's whole photo.
+    await call("undo");
+    expectCrop((await rendered()).crop, carried(square.crop));
+    await expectPhoto(width / height);
+    await call("undo");
+    const first = await rendered();
+    expectCrop(first.crop, carried(whole.crop));
+    await expectPhoto(width / height);
+    expect(first.historyIndex).toBe(whole.historyIndex);
+    await call("redo");
+    await call("redo");
+    const redone = await rendered();
+    expect(redone.crop).toEqual(swapped.crop);
+    expect(steps(redone)).toEqual(steps(cropped));
+    await expectPhoto(width / height);
+    await ctx.window.getByTestId("tool-crop").click();
+    await ctx.window.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect.poll(async () => (await rendered()).crop.w).toBeCloseTo(1, 6);
+    expectCrop((await rendered()).crop, carried(whole.crop));
+    await expect(ctx.window.getByText("Edited", { exact: true })).toHaveCount(0);
+    await expectSoundDocument(ctx.window);
+    await closeEditor(ctx.window);
+  });
+
+  // Last: it answers for the LUT library from here on.
+  test("the picture turned while the thumbnails are still being made: every cell in view gets one, of the turned picture", async () => {
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
+    // Enough LUTs that most wait behind the workers; no two alike (a copy of
+    // one already there is skipped). Every one is a favourite, so each is in
+    // the list twice: in Favorites, which fills the view, and in its pack
+    // below, whose cells out of view mustn't give up what those in view want.
+    const pack = path.join(work, "Queue Pack");
+    fs.mkdirSync(pack);
+    const count = 30;
+    for (let i = 1; i <= count; i++) {
+      fs.writeFileSync(path.join(pack, `Queue ${i}.cube`), cubeText(5, (r, g, b) => [r * (1 - i / 50), g, b]));
+    }
+    const imported = await ctx.window.evaluate((p) => window.mediaWorkspace.importLuts([p]), pack);
+    expect(imported.imported).toHaveLength(count);
+    await ctx.window.evaluate(async (ids) => {
+      for (const id of ids) await window.mediaWorkspace.setLutFavorite(id, true);
+    }, imported.imported);
+    // The LUTs' text is held back until the spec lets it go (main process
+    // only): no thumbnail can be finished before that.
+    await ctx.app.evaluate(({ ipcMain }, text) => {
+      const gate = { reads: 0 };
+      globalThis.__lutGate = gate;
+      const opened = new Promise((resolve) => { gate.open = resolve; });
+      ipcMain.removeHandler("app:read-lut");
+      ipcMain.handle("app:read-lut", async () => {
+        gate.reads += 1;
+        await opened;
+        return { text };
+      });
+    }, cubeText(5, (r, g, b) => [b, g, r]));
+
+    // A 4:3 photo, turned upright, then the LUT tool on it.
+    await openEditorOn(ctx.window, path.join(__dirname, "fixtures", "test-image.jpg"), "crop");
+    const quarterTurns = () => ctx.window.evaluate(() => window.__afterframeTest.getState().quarterTurns);
+    await ctx.window.getByRole("button", { name: /90° L/ }).click();
+    await expect.poll(quarterTurns).not.toBe(0);
+    await ctx.window.getByTestId("tool-lut").click();
+    await ctx.window.getByTestId("lut-search").fill("Queue");
+    await expect(ctx.window.locator("[data-lut-cell]")).toHaveCount(2 * count, { timeout: 10_000 });
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__lutGate.reads)).toBeGreaterThan(0);
+    // Every cell in view has asked (its observer reports after a frame) and
+    // still waits; none of the pack's has (they ask from 200 px away).
+    const allBlank = async () => {
+      const cells = await thumbsInView();
+      expect(cells.length).toBeGreaterThan(0);
+      for (const c of cells) expect(c.aspect, c.name).toBe(null);
+      const list = await ctx.window.getByTestId("lut-list").boundingBox();
+      const twin = await cell("Queue 1").boundingBox();
+      expect(twin.y - (list.y + list.height)).toBeGreaterThan(200);
+    };
+    await ctx.window.evaluate(() => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)));
+    }));
+    await allBlank();
+
+    // The turn undone, with the LUT tool still open: another picture.
+    await ctx.window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(quarterTurns).toBe(0);
+    await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+    expect(await ctx.window.evaluate(() => window.__afterframeTest.getTool())).toBe("lut");
+    await allBlank();
+
+    await ctx.app.evaluate(() => globalThis.__lutGate.open());
+    await expect.poll(blankInView, { timeout: 15_000 }).toEqual([]);
+    for (const c of await thumbsInView()) expect(c.aspect, c.name).toBeCloseTo(4 / 3, 1);
+    await ctx.window.evaluate(() => window.__afterframeTest.closeEditor());
+    await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
   });
 });
 

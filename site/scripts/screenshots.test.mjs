@@ -43,7 +43,8 @@ for (const file of ['README.md', 'README.zh-CN.md']) {
   });
 }
 
-for (const file of ['index.html', 'workspace-zh.html', 'guide.html', 'guide-zh.html']) {
+// The home pages have no screenshots: they are the scroll film (film.test.mjs).
+for (const file of ['guide.html', 'guide-zh.html']) {
   test(`${file}: screenshot paths and intrinsic dimensions match`, async () => {
     const html = await readFile(new URL(`site/${file}`, root), 'utf8');
     const images = [...html.matchAll(/<img\b[^>]*>/gs)].map(([tag]) => tag);
@@ -53,7 +54,8 @@ for (const file of ['index.html', 'workspace-zh.html', 'guide.html', 'guide-zh.h
       assert.ok(src?.startsWith('assets/'));
       const path = new URL(`docs/${src}`, root);
       await access(path);
-      if (!src.endsWith('.webp')) continue;
+      // The icon in the bar is no screenshot: it is small, and its name is beside it.
+      if (!src.endsWith('.webp') || src.startsWith('assets/brand/')) continue;
       const metadata = await sharp(fileURLToPath(path)).metadata();
       assert.equal(Number(tag.match(/width="(\d+)"/)?.[1]), metadata.width, src);
       assert.equal(Number(tag.match(/height="(\d+)"/)?.[1]), metadata.height, src);
@@ -62,7 +64,7 @@ for (const file of ['index.html', 'workspace-zh.html', 'guide.html', 'guide-zh.h
   });
 }
 
-for (const file of ['index.html', 'workspace-zh.html', 'guide.html', 'guide-zh.html']) {
+for (const file of ['guide.html', 'guide-zh.html']) {
   test(`${file}: every UI screenshot has a light source with matching dimensions`, async () => {
     const html = await readFile(new URL(`site/${file}`, root), 'utf8');
     const pictures = [...html.matchAll(/<picture class="themed-shot">(.*?)<\/picture>/gs)];
@@ -92,13 +94,5 @@ test('all screenshot variants retain native PNG resolution', async () => {
         assert.ok(png.width >= 2640, `${language}${variant}/${name} must be a native HD capture`);
       }
     }
-  }
-});
-
-test('home pages have a separate white-ground logo for light mode', async () => {
-  for (const file of ['index.html', 'workspace-zh.html']) {
-    const html = await readFile(new URL(`site/${file}`, root), 'utf8');
-    assert.match(html, /data-theme-light[^>]+logo-backdrop-white\.webp/);
-    assert.match(html, /src="assets\/brand\/logo-backdrop-black\.webp(?:\?[^"]*)?"/);
   }
 });

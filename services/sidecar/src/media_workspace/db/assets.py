@@ -346,10 +346,11 @@ def upsert_registry(connection: sqlite3.Connection, decision: MatchDecision, com
         connection.commit()
 
 
-def get_registry(connection: sqlite3.Connection, image_path: Path) -> sqlite3.Row | None:
+def get_registry(connection: sqlite3.Connection, image_path: Path, *, resolved: bool = False) -> sqlite3.Row | None:
+    key = str(image_path) if resolved else str(image_path.resolve())
     return connection.execute(
         "SELECT * FROM image_lookup_registry WHERE image_path = ?",
-        (str(image_path.resolve()),),
+        (key,),
     ).fetchone()
 
 
@@ -558,6 +559,7 @@ def list_assets_for_preview(
     kind: str = "preview",
     limit: int | None = None,
     paths: list[Path] | None = None,
+    paths_are_files: bool = False,
 ):
     query = [
         """
@@ -585,18 +587,29 @@ def list_assets_for_preview(
         query.append("AND assets.asset_type = ?")
         params.append(asset_type)
     if paths:
-        path_clauses: list[str] = []
-        for target_path in paths:
-            resolved = target_path.resolve()
-            if resolved.is_dir():
-                path_clauses.append("(assets.canonical_path = ? OR assets.canonical_path LIKE ?)")
-                params.append(str(resolved))
-                params.append(f"{resolved}{os.sep}%")
-            else:
-                path_clauses.append("assets.canonical_path = ?")
-                params.append(str(resolved))
-        if path_clauses:
-            query.append(f"AND ({' OR '.join(path_clauses)})")
+        if paths_are_files:
+            names = list(dict.fromkeys(str(target_path) for target_path in paths))
+            if names:
+                chunks = [names[i : i + 500] for i in range(0, len(names), 500)]
+                clauses = [f"assets.canonical_path IN ({', '.join('?' * len(chunk))})" for chunk in chunks]
+                query.append(f"AND ({' OR '.join(clauses)})")
+                for chunk in chunks:
+                    params.extend(chunk)
+        else:
+            path_clauses: list[str] = []
+            for target_path in paths:
+                resolved = target_path.resolve()
+                if resolved.is_dir():
+                    path_clauses.append("(assets.canonical_path = ? OR assets.canonical_path LIKE ?)")
+                    params.append(str(resolved))
+                    params.append(f"{resolved}{os.sep}%")
+                else:
+                    # As the catalog has it: a folder on the way can be a link by now.
+                    names = list(dict.fromkeys((str(target_path), str(resolved))))
+                    path_clauses.append(f"assets.canonical_path IN ({', '.join('?' * len(names))})")
+                    params.extend(names)
+            if path_clauses:
+                query.append(f"AND ({' OR '.join(path_clauses)})")
     query.append(
         """
         ORDER BY

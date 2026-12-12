@@ -9,11 +9,11 @@ once; browse.py cannot import assets.py (locations.py sits between them).
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ..source_presence import is_local_path, probe
 from .assets import get_duplicate_assets, list_collage_sources, list_collages_using_asset
 from .browse import (
     description_fields,
@@ -45,9 +45,17 @@ def asset_detail(
     *,
     asset_id: str | None = None,
     image_path: str | None = None,
+    live_source: bool = True,
 ) -> dict[str, Any] | None:
     """The detail payload for the asset with `asset_id`, or the one registered
-    under `image_path`; None when there is no such photo."""
+    under `image_path`; None when there is no such photo.
+
+    Without `live_source` (the app's Inspector), an original off the system
+    disk isn't statted: its state is the catalog's, and `source_pending`
+    says the app is to ask check-sources about it, as it does for the cards
+    in view. On a network share that stat was a round trip every click
+    waited for, 0.5 to 0.8 s while the link was busy and up to 2 s
+    (docs/review/2026-12-05-前后台资源争用梳理.md, B5)."""
     if image_path:
         row = get_image_asset_detail_by_path(connection, image_path)
     else:
@@ -56,8 +64,15 @@ def asset_detail(
         return None
     asset_id = str(row["asset_id"])
     set_id = row["resource_set_id"]
-    # Read-only live stat (as browse does) — no write-back on this path.
-    present = os.path.exists(row["image_path"]) if row["image_path"] else True
+    # Read-only live stat of the one photo shown (browse leaves this to the
+    # grid's check-sources, for the cards in view) — no write-back here. On a
+    # drive that isn't connected it is offline, not missing (#518); with no
+    # answer in time, the stored flag stands. On the system disk a stat costs
+    # nothing and can't hang, so it is always made.
+    path = row["image_path"]
+    pending = bool(path) and not live_source and not is_local_path(path)
+    state = "unknown" if pending else probe([path])[path][0] if path else "present"
+    present = state == "present" if state != "unknown" else bool(row["exists_on_disk"])
     return {
         "asset_id": asset_id,
         "asset_type": row["asset_type"],
@@ -70,6 +85,8 @@ def asset_detail(
         "tags": row_tags(row),
         **description_fields(row),
         "exists_on_disk": present,
+        "source_offline": state == "offline",
+        "source_pending": pending,
         "imported_at": row["imported_at"],
         "match_status": row["match_status"],
         "score": row["score"],

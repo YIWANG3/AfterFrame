@@ -52,6 +52,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "photo.addTags", group: "organize", scope: "library", defaults: ["KeyT"] },
   { id: "photo.removeTags", group: "organize", scope: "library", defaults: ["Shift+KeyT"] },
   { id: "photo.edit", group: "organize", scope: "library", defaults: ["KeyE"] },
+  { id: "photo.openExternal", group: "organize", scope: "library", defaults: ["Mod+KeyE"], desktop: true, yields: true },
   { id: "photo.compare", group: "organize", scope: "gallery", defaults: ["KeyC"] },
   { id: "photo.reveal", group: "organize", scope: "library", defaults: ["Mod+Enter"] },
   { id: "photo.delete", group: "organize", scope: "library", defaults: ["Backspace", "Delete"] },
@@ -77,6 +78,9 @@ export const SHORTCUT_ACTIONS = [
 
   { id: "app.settings", group: "app", scope: "global", defaults: ["Mod+Comma"], menu: "app:open-settings" },
   { id: "app.shortcuts", group: "app", scope: "global", defaults: ["Mod+Slash"] },
+  // One key across the library, editor and collage. Only the front surface
+  // handles it, and a shortcut the user set there first keeps the key.
+  { id: "app.export", group: "app", scope: "global", defaults: ["Mod+Shift+KeyE"], yields: true },
   { id: "catalog.new", group: "app", scope: "global", defaults: ["Mod+KeyN"], menu: "catalog:new", desktop: true },
   { id: "catalog.open", group: "app", scope: "global", defaults: ["Mod+KeyO"], menu: "catalog:open", desktop: true },
   { id: "import.run", group: "app", scope: "global", defaults: ["Mod+KeyI"], menu: "import:start", desktop: true },
@@ -89,7 +93,16 @@ export const SHORTCUT_ACTIONS = [
     defaults: { darwin: ["Mod+Ctrl+KeyF"], other: ["F11"] },
   },
 
+  // Overwrite, or Save As for a photo that can't be overwritten (useEditorSave).
   { id: "editor.save", group: "editor", scope: "editor", defaults: ["Mod+KeyS"] },
+  { id: "editor.saveAs", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyS"], desktop: true, yields: true },
+  // The layers panel's, on what is selected, in every tool but Split (docs/edit-document.md
+  // 8.11). Not in the menu: a menu's key would reach the library too. They give way to keys
+  // the user gave an action of the whole app before there were these.
+  { id: "editor.bringForward", group: "editor", scope: "editor", defaults: ["Mod+BracketRight"], yields: true },
+  { id: "editor.sendBackward", group: "editor", scope: "editor", defaults: ["Mod+BracketLeft"], yields: true },
+  { id: "editor.toggleVisible", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyH"], yields: true },
+  { id: "editor.toggleLock", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyL"], yields: true },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));
@@ -107,8 +120,16 @@ export const FIXED_SHORTCUTS = [
   { id: "fixed.redo", group: "editor", scope: "editor", keys: ["Mod+Shift+KeyZ"] },
   { id: "fixed.copyLayers", group: "editor", scope: "editor", keys: ["Mod+KeyC", "Mod+KeyV"] },
   { id: "fixed.deleteLayer", group: "editor", scope: "editor", keys: ["Delete", "Backspace"] },
-  { id: "fixed.apply", group: "editor", scope: "editor", keys: ["Enter"] },
+  { id: "fixed.done", group: "editor", scope: "editor", keys: ["Enter"] },
   { id: "fixed.pan", group: "editor", scope: "editor", keys: ["Space"] },
+  // What is selected moved by a screen pixel, ten with Shift (docs/edit-document.md 8.11).
+  // Fixed: the bare arrows are no one's to give, and Shift with them goes with them.
+  // Settings shows the arrows alone (`shown`): the row's name says what Shift does.
+  {
+    id: "fixed.nudge", group: "editor", scope: "editor",
+    keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Shift+ArrowLeft", "Shift+ArrowRight", "Shift+ArrowUp", "Shift+ArrowDown"],
+    shown: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
+  },
   { id: "fixed.copyPaste", group: "app", scope: "global", keys: ["Mod+KeyC", "Mod+KeyV", "Mod+KeyX"] },
   { id: "fixed.quit", group: "app", scope: "global", keys: ["Mod+KeyQ"], platforms: ["darwin"] },
 ];
@@ -261,20 +282,29 @@ function keyLabel(code, mac, names) {
   return (mac ? KEY_LABELS_MAC : KEY_LABELS_PC)[code] || code;
 }
 
-// "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere. `names` overrides a key's label
-// (the renderer passes the translated "Space"). A partial binding ("Mod+")
-// shows its modifiers alone.
-export function formatBinding(binding, platform, names) {
+// A binding's keys in the order they are shown, each { key, label }: key is the
+// modifier's name ("Mod") or the code ("KeyP"), label what that platform calls
+// it. `names` overrides a key's label (the renderer passes the translated
+// "Space"). A partial binding ("Mod+") has its modifiers alone.
+export function bindingKeys(binding, platform, names) {
   const parsed = parseBinding(binding);
-  if (!parsed) return "";
+  if (!parsed) return [];
   const mac = platform === "darwin";
-  if (mac) {
-    const mods = MAC_MODIFIER_ORDER.filter((m) => parsed.modifiers.includes(m)).map((m) => MAC_MODIFIER_GLYPHS[m]).join("");
-    return parsed.code ? `${mods}${keyLabel(parsed.code, true, names)}` : mods;
-  }
-  const mods = MODIFIER_ORDER.filter((m) => parsed.modifiers.includes(m)).map((m) => PC_MODIFIER_NAMES[m]);
-  const unique = [...new Set(mods)];
-  return parsed.code ? [...unique, keyLabel(parsed.code, false, names)].join("+") : unique.map((m) => `${m}+`).join("");
+  const labels = mac ? MAC_MODIFIER_GLYPHS : PC_MODIFIER_NAMES;
+  const keys = (mac ? MAC_MODIFIER_ORDER : MODIFIER_ORDER)
+    .filter((m) => parsed.modifiers.includes(m))
+    .map((m) => ({ key: m, label: labels[m] }))
+    .filter((entry, i, list) => list.findIndex((other) => other.label === entry.label) === i);
+  if (parsed.code) keys.push({ key: parsed.code, label: keyLabel(parsed.code, mac, names) });
+  return keys;
+}
+
+// The same in one string: "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere ("Ctrl+"
+// for a partial one).
+export function formatBinding(binding, platform, names) {
+  const labels = bindingKeys(binding, platform, names).map((entry) => entry.label);
+  if (platform === "darwin") return labels.join("");
+  return parseBinding(binding)?.code ? labels.join("+") : labels.map((label) => `${label}+`).join("");
 }
 
 // ── Electron accelerators ────────────────────────────────────────────────

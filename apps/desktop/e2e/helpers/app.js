@@ -82,12 +82,18 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  * @param {object} opts
  * @param {string} [opts.testName] - used to prefix the temp dir for debugging
  * @param {boolean} [opts.withCatalog=true] - load the seeded e2e catalog
- *   (10 gradient images). Set false for tests that want a blank-state app.
+ *   (10 gradient images). False opens what the app would open by itself: the
+ *   shell's MEDIA_WORKSPACE_CATALOG if it sets one, else on a fresh userData
+ *   dev's scratch catalog in the repository's data/, shared and not thrown
+ *   away. For an empty library use catalogFixture: "empty".
  * @param {boolean} [opts.noCatalog=false] - a packaged first run: no seeded
  *   catalog and AFTERFRAME_NO_DEFAULT_CATALOG set, so the app shows the
  *   no-catalog welcome state instead of creating dev's scratch catalog.
- * @param {"default"|"people"} [opts.catalogFixture="default"] - which seeded
- *   catalog to copy in; "people" loads people-catalog.afcatalog.
+ * @param {"default"|"people"|"empty"} [opts.catalogFixture="default"] - which
+ *   seeded catalog to copy in; "people" loads people-catalog.afcatalog.
+ *   "empty" is a new catalog with no photos, as New Catalog makes one, for a
+ *   spec whose result depends on everything in the library: the seeded ones'
+ *   photos are in the checkout, wherever that is (e2e/95's folder tree).
  * @param {(catalogDir: string) => void} [opts.prepareCatalog] - runs against
  *   the private working copy before Electron starts — for specs that need the
  *   fixture in a specific state (e.g. HD previews stripped so lazy generation
@@ -105,6 +111,11 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  *   (docs/pet-recognition-design.md), the same three ways; "real" =
  *   native/PetEmbedding.mlpackage.
  * @param {object} [opts.env] - extra environment for the app, e.g. { TZ }.
+ * @param {"open"|"collapsed"|null} [opts.layersPanel="collapsed"] - the editor's layers
+ *   panel as the user left it (the editor.layersPanel preference), written once the app
+ *   has mounted. Collapsed, so a spec written before there was one has the stage it was
+ *   written for; null writes nothing (a first run, or a relaunch that must see what was
+ *   remembered). AFTERFRAME_E2E_LAYERS_PANEL=open makes "open" the default.
  * @returns {Promise<{ app: import('playwright').ElectronApplication, window: import('playwright').Page, userDataDir: string }>}
  */
 // Each launch gets its own MCP port: the dev app holds the default 41706, and
@@ -157,7 +168,29 @@ async function collectCoverage(app) {
   }
 }
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", env: extraEnv = {} } = {}) {
+// The editor's layers panel, which a launch leaves collapsed unless told otherwise.
+const LAYERS_PANEL_PREF = "afterframe.pref.editor.layersPanel";
+const LAYERS_PANEL_STATES = ["open", "collapsed"];
+const DEFAULT_LAYERS_PANEL = process.env.AFTERFRAME_E2E_LAYERS_PANEL || "collapsed";
+
+// The window CI's runners give the app: their display's work area, which
+// electron/windowChrome.js's sizeFor makes its minimum too.
+const CI_WINDOW = [1024, 684];
+
+// AFTERFRAME_E2E_WINDOW=1024x684: every launch in a window of that size, the
+// smallest the window can be with it, for running locally what CI sees.
+const E2E_WINDOW = (() => {
+  const value = process.env.AFTERFRAME_E2E_WINDOW;
+  if (!value) return null;
+  const match = /^(\d+)x(\d+)$/.exec(value);
+  if (!match) throw new Error(`AFTERFRAME_E2E_WINDOW is <width>x<height>, like 1024x684, not ${value}`);
+  return [Number(match[1]), Number(match[2])];
+})();
+
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+  if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
+    throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
+  }
   // Fresh userData so each run starts from a clean slate
   if (reuseUserDataDir && (!path.basename(reuseUserDataDir).startsWith("afterframe-e2e-")
     || fs.realpathSync(path.dirname(reuseUserDataDir)) !== fs.realpathSync(os.tmpdir()))) {
@@ -191,6 +224,11 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   // no-catalog welcome state, which dev's scratch catalog would otherwise hide.
   if (noCatalog) env.AFTERFRAME_NO_DEFAULT_CATALOG = "1";
 
+  // false: the lightbox as a build without the GPU decoder shows photos (Intel,
+  // macOS 12, Windows, and a Mac's fallback): the original is an <img>. On by
+  // default, so a spec sees what the user sees; e2e/127 is the GPU path's.
+  if (!lightboxGpu) env.AFTERFRAME_LARGE_IMAGE_ADDON = "none";
+
   // The bundled face model, independent of whether this checkout fetched it:
   // "none" (default) = a build without it, "stub" = an empty package that
   // satisfies the UI but can't run a scan, "real" = native/ as fetched.
@@ -215,14 +253,22 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   // contaminate the version-controlled fixture between runs.
   let workCatalog = null;
   if (withCatalog && !noCatalog) {
-    const seeded = catalogFixture === "people" ? SEEDED_PEOPLE_CATALOG : SEEDED_CATALOG;
-    workCatalog = path.join(userDataDir, path.basename(seeded));
+    const seeded = { default: SEEDED_CATALOG, people: SEEDED_PEOPLE_CATALOG, empty: null }[catalogFixture];
+    if (seeded === undefined) {
+      throw new Error(`launchApp: catalogFixture is "default", "people" or "empty", not ${JSON.stringify(catalogFixture)}`);
+    }
+    workCatalog = path.join(userDataDir, seeded ? path.basename(seeded) : "empty.afcatalog");
     // keepCatalog: a relaunch that must see what the previous run wrote to the
     // catalog (with reuseUserDataDir). Without it every launch starts from the
     // seeded fixture again.
     if (!(keepCatalog && fs.existsSync(workCatalog))) {
-      fs.cpSync(seeded, workCatalog, { recursive: true });
-      relocateFixturePaths(workCatalog);
+      if (seeded) {
+        fs.cpSync(seeded, workCatalog, { recursive: true });
+        relocateFixturePaths(workCatalog);
+      } else {
+        // What New Catalog makes: an empty folder the sidecar fills on first use.
+        fs.mkdirSync(workCatalog, { recursive: true });
+      }
       prepareCatalog?.(workCatalog);
     }
     env.MEDIA_WORKSPACE_CATALOG = workCatalog;
@@ -240,7 +286,41 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
   await waitForAppMounted(window);
+  if (layersPanel !== null) {
+    // Read as the editor opens, so it holds from the first photo on.
+    await window.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [LAYERS_PANEL_PREF, layersPanel]);
+  }
+  if (E2E_WINDOW) await sizeWindow(app, window, E2E_WINDOW);
   return { app, window, userDataDir, catalogDir: workCatalog, mcpPort };
+}
+
+// The app's window at `size` ([width, height]) and no smaller than `minimum`, once
+// the page has been laid out at it.
+async function sizeWindow(app, window, size, minimum = size) {
+  const win = await app.browserWindow(window);
+  const page = await win.evaluate((w, [to, least]) => {
+    w.setMinimumSize(...least);
+    w.setSize(...to);
+    const [width, height] = w.getContentSize();
+    const zoom = w.webContents.getZoomFactor();
+    return [width / zoom, height / zoom];
+  }, [size, minimum]);
+  await window.waitForFunction(
+    ([width, height]) => Math.abs(window.innerWidth - width) <= 1 && Math.abs(window.innerHeight - height) <= 1,
+    page,
+  );
+}
+
+// `check` in the window CI's runners give the app, and the window put back after it.
+async function atCiWindow({ app, window }, check) {
+  const win = await app.browserWindow(window);
+  const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+  try {
+    await sizeWindow(app, window, CI_WINDOW);
+    return await check();
+  } finally {
+    await sizeWindow(app, window, was.size, was.minimum);
+  }
 }
 
 // firstWindow() resolves once the BrowserWindow exists, before its page has
@@ -461,11 +541,12 @@ async function closeApp(app, userDataDir) {
 // slow runner a spec that calls setTool right after it hits
 // `__afterframeTest.setTool is not a function` (CI, 2026-09-16). Waits for the
 // merged backdoor; pass { preview: true } to also wait until the editor is
-// ready to edit (getEditReady): preview decoded (commitTransform is a no-op
+// ready to edit (getEditReady): preview decoded (commitTurn is a no-op
 // while the image is still decoding) AND the initial snapshot recorded (an
 // edit made before it lands cannot be undone — history index 0). Transform /
-// layer specs need it; sticker/handwriting specs don't, and 18-editor-
-// transform polls getPreviewReady itself because it holds measurements back.
+// layer specs need it, and so does one that detects subjects (it looks at the
+// decoded photo); 18-editor-transform polls getPreviewReady itself because it
+// holds measurements back.
 async function waitForEditor(window, { preview = false, timeout = 15_000, previewTimeout = 10_000 } = {}) {
   await window.waitForFunction(
     () => typeof window.__afterframeTest?.setTool === "function", null, { timeout },
@@ -482,13 +563,30 @@ async function waitForEditor(window, { preview = false, timeout = 15_000, previe
 // gone once its Save button is.
 async function openEditorOn(window, item, tool) {
   await window.evaluate((it) => window.__afterframeTest.openEditor(it), item);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
   if (tool) await window.evaluate((t) => window.__afterframeTest.setTool(t), tool);
 }
+// The editor's tool `key` (src/components/editor/editorTools.js: crop, lut, split, text,
+// frame, sticker, ai), opened as a click on the tool rail opens it, once its panel is
+// there: { tool, panel }. A tool this build lacks, or a label, throws.
+async function openTool(window, key) {
+  return window.evaluate((k) => window.__afterframeTest.openTool(k), key);
+}
+// What the editor's right card shows: the panel's data-editor-panel.
+async function panelOf(window) {
+  return (await window.evaluate(() => window.__afterframeTest.getState())).panel;
+}
 async function closeEditor(window) {
   await window.evaluate(() => window.__afterframeTest.closeEditor());
-  await expect(window.getByRole("button", { name: /^Save$/i })).toHaveCount(0);
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
+}
+
+// Every step of the edit that is open is a sound document (validateDoc). What was
+// wrong with one is forgotten as the photo is closed, so a spec asks after each test,
+// and before it closes the editor in one. Nothing is asked of a closed editor.
+async function expectSoundDocument(window) {
+  expect(await window.evaluate(() => window.__afterframeTest?.getDocumentProblems?.() ?? [])).toEqual([]);
 }
 
 // The filter bar shows eight facets out of the box (src/components/filters/
@@ -506,6 +604,6 @@ async function showFacet(window, id) {
 
 module.exports = {
   showFacet,
-  launchApp, closeApp, collectCoverage, waitForEditor, openEditorOn, closeEditor, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
-  byImagePath, galleryCards, importThroughToolbar,
+  launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

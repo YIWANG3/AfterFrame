@@ -11,10 +11,12 @@ import {
   formatBytes,
   formatDayRange,
   formatTimestamp,
+  localFileUrl,
   mergeRoots,
   navItems,
   pathSeparator,
 } from "./format";
+import { filesReplaced, timesReplaced } from "./replacedFiles";
 
 describe("path helpers", () => {
   it("collapses duplicate and nested roots without collapsing sibling prefixes", () => {
@@ -54,6 +56,39 @@ describe("path helpers", () => {
     expect(pathSeparator("/Users/me/Pictures")).toBe("/");
     expect(pathSeparator("C:/Users/me")).toBe("/");
     expect(pathSeparator("")).toBe("/");
+  });
+});
+
+describe("localFileUrl", () => {
+  it("is the file over media://, each part of the path encoded", () => {
+    expect(localFileUrl("/photos/a b/#1?.jpg")).toBe("media:///photos/a%20b/%231%3F.jpg");
+    expect(localFileUrl("")).toBe("");
+    expect(localFileUrl(null)).toBe("");
+  });
+
+  it("leaves what the browser can load as it is", () => {
+    for (const url of ["blob:http://x/1#a.jpg", "data:image/png;base64,AA==", "https://x/a.jpg", "media:///a.jpg"]) {
+      expect(localFileUrl(url)).toBe(url);
+    }
+  });
+
+  it("carries the revision it is given", () => {
+    expect(localFileUrl("/a.jpg", "2026-12-03 10:00:00")).toBe("media:///a.jpg?r=2026-12-03%2010%3A00%3A00");
+    expect(localFileUrl("/a.jpg", undefined)).toBe("media:///a.jpg");
+    expect(localFileUrl("blob:http://x/1#a.jpg", 7)).toBe("blob:http://x/1#a.jpg?r=7");
+  });
+
+  it("is another URL each time this session replaced the file, with a revision and without", () => {
+    const file = "/photos/replaced.jpg";
+    const urls = new Set([localFileUrl(file), localFileUrl(file, "t1")]);
+    filesReplaced([file, file, null, undefined]);
+    expect(timesReplaced(file)).toBe(1);
+    expect(localFileUrl(file)).toBe("media:///photos/replaced.jpg?r=1");
+    urls.add(localFileUrl(file)).add(localFileUrl(file, "t1"));
+    filesReplaced([file]);
+    urls.add(localFileUrl(file)).add(localFileUrl(file, "t1"));
+    expect(urls.size).toBe(6);
+    expect(localFileUrl("/photos/another.jpg")).toBe("media:///photos/another.jpg");
   });
 });
 

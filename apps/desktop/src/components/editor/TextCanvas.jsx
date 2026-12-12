@@ -1,10 +1,17 @@
 import { useRef, useCallback, useState, memo, useEffect, useMemo, useLayoutEffect } from "react";
 import { getBgPadding, measureTextWidthDOM, getDisplayText } from "./textState";
 import { stickerSrc } from "../../utils/format";
+import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
-import { buildDepthAlphaMask, hexToRgba, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
+import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
+import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
 import { textBgRadius } from "./render/frameBackdrop";
+import { togglesSelection } from "./state/useLayerSelection";
+
+// How many depth masks are kept, each about 130 KB of data URL: those shown, and
+// what there was before them (see maskUrls). More where more layers are shown.
+const KEPT_MASKS = 16;
 
 // A text layer's background box (solid or gradient), sized by the inset
 // around the text. It measures itself for the corner radius (a share of its
@@ -77,11 +84,13 @@ function layerHalfFrac(layer, imageRect) {
    useEffect on mount; final text is read from the DOM on blur. */
 const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCancel }) {
   const ref = useRef(null);
+  const enteredRef = useRef(null); // the text on entry, as it reads back from the DOM
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.textContent = initialText;
+    enteredRef.current = el.innerText;
     el.focus();
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -100,7 +109,12 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
       contentEditable="plaintext-only"
       suppressContentEditableWarning
       style={style}
-      onBlur={(e) => onDone((e.currentTarget.innerText || "").replace(/\n$/, ""))}
+      onBlur={(e) => {
+        const text = e.currentTarget.innerText || "";
+        // Left as it was entered: not an edit (and a last line break stays).
+        if (text === enteredRef.current) onCancel();
+        else onDone(text.replace(/\n$/, ""));
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
@@ -116,36 +130,70 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
 }, () => true);
 
 const ACCENT = "rgb(210, 160, 90)";
+// A layer the pointer is over, here or on its row in the layers panel: a hint, not a
+// control, so it takes no pointer.
+const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
+
+/**
+ * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
+ * that edge stays where it is as the words get longer or shorter, and where the layout
+ * puts the box once they are in. One turned at an angle, or pinned to its middle, grows
+ * from its middle.
+ * @param {object} of
+ *   px: the middle of the box as editing began
+ *   rotation: its angle
+ *   pinned: "left" | "right" | "center" | null, the edge
+ *   width: the box's, as editing began
+ * @returns {{ left: number, transform: string, transformOrigin?: string }} all three
+ *   together: the translate alone would move the box by half its width
+ */
+export function editBoxPlace({ px, rotation = 0, pinned = null, width = 0 }) {
+  if ((pinned === "left" || pinned === "right") && !rotation && width > 0) {
+    const fromLeft = pinned === "left";
+    return {
+      left: fromLeft ? px - width / 2 : px + width / 2,
+      transform: `translate(${fromLeft ? "0" : "-100%"}, -50%)`,
+      transformOrigin: `${pinned} center`,
+    };
+  }
+  return { left: px, transform: `translate(-50%, -50%) rotate(${rotation}deg)`, transformOrigin: undefined };
+}
 
 export default function TextCanvas({
   layers,
   selectedIds,
   imageRect,
   onSelectionChange,
-  onLayersChange,
+  // What a gesture changes of the layers, by id; onLayersCommit makes a step of it.
+  onPatch,
   onLayersCommit = null,
   tool,
-  depthFieldCanvas,
-  depthFieldVersion,
+  // The photo's depth ({ canvas, fw, fh }) or null, how softly a layer goes behind
+  // something, and where the depth goes on `imageRect` (depthMaskForView).
+  depthField = null,
   depthFeather = 0.08,
+  depthMask = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
   onBackgroundDoubleClick = null,
-  // Composed border view: maps the photo's depth field onto the content
-  // sub-rect of the output ({sx,sy,sw,sh} = crop region of the field,
-  // {dx,dy,dw,dh} = content rect as output fractions). Null = output IS the
-  // photo (pad=0), mask stretches edge-to-edge as before.
-  depthMaskGeom = null,
   // Overlays cover the photo content, not any surrounding canvas margins.
-  // When omitted (pad=0), the output and photo rect are identical.
+  // When omitted, the output and the content rect are identical.
   overlayRect = null,
-  // Layers another tool owns (the frame's, seen from the Text tool, and the
-  // photo's, from the Frame tool) are shown but cannot be picked or dragged.
-  isLocked = null,
+  // The edge a layer on the artboard is pinned to across, by id ("left", "right",
+  // "center"); null for one on the photo. What its box grows from as it is edited.
+  pinnedSide = null,
+  // The ids of the layers that are locked (layerTree.lockedIds): the pointer goes through
+  // them to what is under them, and they show no handles.
+  lockedIds = null,
+  // The layer the pointer is over, here or on the layers panel's row, and what reports it.
+  hoverId = null,
+  onHover = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
   const [editingId, setEditingId] = useState(null);
+  // The edited box's edge and width as editing began: { pinned, width }.
+  const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
 
   const handleBgPointerDown = useCallback((e) => {
@@ -171,16 +219,16 @@ export default function TextCanvas({
   }, [onSelectionChange, onBackgroundPointerDown]);
 
   const startDrag = useCallback((e, layerId, type) => {
-    if (editingId === layerId) return; // don't drag while editing
+    if (editingId === layerId || lockedIds?.has(layerId)) return; // not while editing, nor a locked one
     e.stopPropagation();
     e.preventDefault();
     const layer = layers.find((l) => l.id === layerId);
     if (!layer || !imageRect) return;
 
-    // onSelect has just run for this pointerdown; a shift-click added the
+    // onSelect has just run for this pointerdown; a shift- or cmd-click added the
     // layer to the selection and must not be collapsed back to a single one
     // here (this closure's selectedIds predates that add).
-    if (!selectedIds.has(layerId) && !e.shiftKey) {
+    if (!selectedIds.has(layerId) && !togglesSelection(e)) {
       onSelectionChange(new Set([layerId]));
     }
 
@@ -218,6 +266,10 @@ export default function TextCanvas({
       if (!drag) return;
       const dx = me.clientX - drag.startX;
       const dy = me.clientY - drag.startY;
+      // A press may come with a pointermove that goes nowhere: not a drag, so
+      // it must not snap the layer or round its size.
+      if (!drag.moved && !dx && !dy) return;
+      drag.moved = true;
 
       if (drag.type === "move") {
         let nx = drag.origX + dx / imageRect.width;
@@ -229,18 +281,14 @@ export default function TextCanvas({
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onLayersChange(layers.map((l) =>
-          l.id === drag.layerId ? { ...l, x: nx, y: ny } : l
-        ));
+        onPatch({ [drag.layerId]: { x: nx, y: ny } });
       } else if (drag.type === "rotate") {
         const cx = imageRect.x + layer.x * imageRect.width;
         const cy = imageRect.y + layer.y * imageRect.height;
         const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
         const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
-        onLayersChange(layers.map((l) =>
-          l.id === drag.layerId ? { ...l, rotation: deg } : l
-        ));
+        onPatch({ [drag.layerId]: { rotation: deg } });
       } else if (drag.type === "resize") {
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
@@ -249,16 +297,15 @@ export default function TextCanvas({
         const cy = imageRect.y + layer.y * imageRect.height;
         const ratio = resizeRatio({ x: cx, y: cy }, { x: drag.startX, y: drag.startY }, { x: me.clientX, y: me.clientY });
 
+        // The limits reach as far as the size the drag began with: a crop
+        // with margins can show one past them, and the first move must not
+        // pull it in.
         if (drag.layerType === "sticker") {
-          const newScale = Math.max(0.02, Math.min(2.0, drag.origScale * ratio));
-          onLayersChange(layers.map((l) =>
-            l.id === drag.layerId ? { ...l, scale: newScale } : l
-          ));
+          const newScale = clamp(drag.origScale * ratio, Math.min(0.02, drag.origScale), Math.max(2.0, drag.origScale));
+          onPatch({ [drag.layerId]: { scale: newScale } });
         } else {
-          const newSize = Math.round(Math.max(8, Math.min(2000, drag.origFontSize * ratio)));
-          onLayersChange(layers.map((l) =>
-            l.id === drag.layerId ? { ...l, fontSize: newSize } : l
-          ));
+          const newSize = clamp(Math.round(drag.origFontSize * ratio), Math.min(8, drag.origFontSize), Math.max(2000, drag.origFontSize));
+          onPatch({ [drag.layerId]: { fontSize: newSize } });
         }
       }
     };
@@ -275,75 +322,52 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onLayersChange, onLayersCommit, editingId]);
+  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds]);
 
-  const handleDoubleClick = useCallback((layerId) => {
+  // `width`: the box's, measured as it is double-clicked, before the words are in an
+  // editor of their own.
+  const handleDoubleClick = useCallback((layerId, width = 0) => {
     setEditingId(layerId);
+    setEditFrom({ pinned: pinnedSide?.(layerId) ?? null, width });
     onSelectionChange(new Set([layerId]));
-  }, [onSelectionChange]);
+  }, [onSelectionChange, pinnedSide]);
 
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
     if (newText !== undefined) {
-      onLayersChange(layers.map((l) =>
-        l.id === layerId ? { ...l, text: newText } : l
-      ));
+      onPatch({ [layerId]: { text: newText } });
       onLayersCommit?.(); // text edit is one undoable step
     }
-  }, [layers, onLayersChange, onLayersCommit]);
+  }, [onPatch, onLayersCommit]);
 
-  // Depth mask caching is two-level so the margin slider (geometry changes) stays
-  // cheap and memory stays bounded (review F10):
-  //  • alphaCache — the expensive full-field pixel loop, keyed by zPosition only
-  //    (geometry-independent). Reused across geometry ticks. Uses the shared
-  //    buildDepthAlphaMask so the preview mask matches the save path exactly.
-  //  • urlCache   — the composed data URL, keyed by zPosition + geometry. geomKey
-  //    is in its deps, so a geometry change starts a fresh map and old full-size
-  //    base64 URLs are dropped instead of accumulating forever.
-  const geomKey = depthMaskGeom
-    ? [depthMaskGeom.sx, depthMaskGeom.sy, depthMaskGeom.sw, depthMaskGeom.sh, depthMaskGeom.dx, depthMaskGeom.dy, depthMaskGeom.dw, depthMaskGeom.dh].map((v) => v.toFixed(4)).join(",")
-    : "id";
-  // The dep lists ARE the invalidation keys: a fresh Map whenever any of them
-  // changes, nothing read inside — hence the "unnecessary dependency" opt-outs.
+  // The masks of the layers behind something, as data URLs, by position and by
+  // where the depth goes: not the view's pan and zoom, which move and stretch a
+  // mask with its wrapper. Least recently used first, and the last few are kept:
+  // an undo goes back to the mask there was. The dep list IS what they are of: a
+  // fresh Map whenever any of it changes, nothing read inside, hence the
+  // "unnecessary dependency" opt-out.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const alphaCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const urlCache = useMemo(() => new Map(), [depthFieldCanvas, depthFieldVersion, depthFeather, geomKey]);
-  const getMaskUrl = useCallback((zPosition) => {
-    if (!depthFieldCanvas || zPosition == null || zPosition >= 1) return null;
-    const uKey = `${zPosition.toFixed(3)}|${geomKey}`;
-    if (urlCache.has(uKey)) return urlCache.get(uKey);
-
-    const aKey = zPosition.toFixed(3);
-    let alpha = alphaCache.get(aKey);
-    if (!alpha) {
-      alpha = buildDepthAlphaMask(depthFieldCanvas, zPosition, depthFeather);
-      alphaCache.set(aKey, alpha);
+  const maskUrls = useMemo(() => new Map(), [depthField, depthFeather]);
+  const getMaskUrl = (zPosition) => {
+    if (!depthField || !depthMask || zPosition == null || zPosition >= 1) return null;
+    const key = `${zPosition.toFixed(3)}|${depthMask.key}`;
+    let url = maskUrls.get(key);
+    if (url) {
+      maskUrls.delete(key);
+    } else {
+      const { placement, matrix, clip } = depthMask;
+      const mask = projectDepthMask(buildDepthOcclusion(depthField, zPosition, depthFeather), placement, matrix, depthMask, clip);
+      url = mask.toDataURL();
+      releaseCanvasImage(mask);
     }
-
-    let out = alpha;
-    if (depthMaskGeom) {
-      // Composed output: the field's crop region lands on the content rect;
-      // the margins around it stay fully visible (white). Cheap compose only.
-      const dW = depthFieldCanvas.width;
-      const dH = depthFieldCanvas.height;
-      const { sx, sy, sw, sh, dx, dy, dw, dh } = depthMaskGeom;
-      const OW = Math.max(1, Math.round((sw * dW) / Math.max(dw, 1e-6)));
-      const OH = Math.max(1, Math.round((sh * dH) / Math.max(dh, 1e-6)));
-      out = document.createElement("canvas");
-      out.width = OW; out.height = OH;
-      const oCtx = out.getContext("2d");
-      oCtx.fillStyle = "#ffffff";
-      oCtx.fillRect(0, 0, OW, OH);
-      oCtx.clearRect(dx * OW, dy * OH, dw * OW, dh * OH);
-      oCtx.drawImage(alpha, sx * dW, sy * dH, sw * dW, sh * dH, dx * OW, dy * OH, dw * OW, dh * OH);
-    }
-    const url = out.toDataURL();
-    urlCache.set(uKey, url);
+    maskUrls.set(key, url);
+    const kept = Math.max(KEPT_MASKS, 2 * layers.length);
+    while (maskUrls.size > kept) maskUrls.delete(maskUrls.keys().next().value);
     return url;
-  }, [depthFieldCanvas, depthFieldVersion, depthFeather, alphaCache, urlCache, geomKey, depthMaskGeom]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
 
-  if ((tool !== "text" && tool !== "frame") || !imageRect) return null;
+  // The tools that edit layers on the canvas: Properties, Text and Frame.
+  if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
 
   const scale = imageRect.width / 1920;
 
@@ -416,7 +440,7 @@ export default function TextCanvas({
 
         const onSelect = (e) => {
           e.stopPropagation();
-          if (e.shiftKey) {
+          if (togglesSelection(e)) {
             const next = new Set(selectedIds);
             next.has(layer.id) ? next.delete(layer.id) : next.add(layer.id);
             onSelectionChange(next);
@@ -425,12 +449,19 @@ export default function TextCanvas({
           }
         };
 
+        const locked = !!lockedIds?.has(layer.id);
+        const hovered = hoverId === layer.id && !isSelected;
+        const hover = onHover && {
+          onPointerEnter: () => onHover(layer.id, true),
+          onPointerLeave: () => onHover(layer.id, false),
+        };
+
         return (
           <div
             key={layer.id}
             data-editor-layer-wrapper={layer.id}
-            data-locked={isLocked?.(layer) ? "true" : undefined}
-            className={isLocked?.(layer) ? "[&_*]:!pointer-events-none" : undefined}
+            data-layer-locked={locked ? "true" : undefined}
+            className={locked ? "[&_*]:!pointer-events-none" : undefined}
             style={wrapperStyle}
           >
             {layer.type === "sticker" ? (
@@ -441,6 +472,9 @@ export default function TextCanvas({
                 py={py}
                 imageWidth={imageRect.width}
                 isSelected={isSelected}
+                locked={locked}
+                hovered={hovered}
+                hover={hover}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
                 onSelect={onSelect}
               />
@@ -452,9 +486,13 @@ export default function TextCanvas({
                 px={px}
                 py={py}
                 isSelected={isSelected}
+                locked={locked}
+                hovered={hovered}
+                hover={hover}
                 isEditing={editingId === layer.id}
+                editFrom={editingId === layer.id ? editFrom : null}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
-                onDoubleClick={() => handleDoubleClick(layer.id)}
+                onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
                 onEditBlur={(text) => handleEditBlur(layer.id, text)}
                 onSelect={onSelect}
               />
@@ -497,7 +535,12 @@ function OverlayLayerEl({ layer, rect }) {
   );
 }
 
-function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, onDragStart, onDoubleClick, onEditBlur, onSelect }) {
+function TextLayerEl({
+  layer, fontSize, scale, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
+  onDragStart, onDoubleClick, onEditBlur, onSelect,
+}) {
+  const boxRef = useRef(null);
+  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...(isEditing ? editFrom : null) });
   const fontStyle = layer.italic ? "italic" : "normal";
   const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
 
@@ -577,18 +620,22 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, on
 
   return (
     <div
+      ref={boxRef}
       style={{
         position: "absolute",
-        left: `${px}px`,
+        left: `${place.left}px`,
         top: `${py}px`,
-        transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
+        transform: place.transform,
+        transformOrigin: place.transformOrigin,
         cursor: isEditing ? "text" : "move",
         userSelect: isEditing ? "text" : "none",
         zIndex: isSelected ? 2 : 1,
+        outline: hovered ? HOVER_OUTLINE : undefined,
         // Re-enable pointer events; the parent wrapper sets pointerEvents: none
         // so clicks pass through transparent areas to layers below.
         pointerEvents: "auto",
       }}
+      {...hover}
       onPointerDown={(e) => {
         if (isEditing) { e.stopPropagation(); return; }
         onSelect(e);
@@ -596,7 +643,7 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, on
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onDoubleClick();
+        onDoubleClick(boxRef.current?.offsetWidth ?? 0);
       }}
     >
       {/* Background */}
@@ -685,14 +732,14 @@ function TextLayerEl({ layer, fontSize, scale, px, py, isSelected, isEditing, on
         </svg>
       )}
 
-      {isSelected && !isEditing && (
+      {isSelected && !isEditing && !locked && (
         <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />
       )}
     </div>
   );
 }
 
-function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragStart, onSelect }) {
+function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
   // `scale` (the global preview/export scale) is *not* used to size the
   // sticker — sticker size is `layer.scale * imageWidth`, then scaled to the
   // current preview by virtue of being inside the imageRect-sized wrapper.
@@ -734,8 +781,10 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragSt
         zIndex: isSelected ? 2 : 1,
         opacity: layer.opacity / 100,
         filter: filterCss,
+        outline: hovered ? HOVER_OUTLINE : undefined,
         pointerEvents: "auto",
       }}
+      {...hover}
       onPointerDown={(e) => {
         onSelect(e);
         onDragStart(e, "move");
@@ -777,7 +826,7 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, onDragSt
           style={{ objectFit: "contain", pointerEvents: "none" }}
         />
       )}
-      {isSelected && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
+      {isSelected && !locked && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
     </div>
   );
 }

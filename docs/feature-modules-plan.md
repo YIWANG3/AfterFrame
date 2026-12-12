@@ -1,5 +1,7 @@
 # 编辑功能迁成 feature module：实施计划
 
+> **当前清单为 v2**，字段和变更原因见 §12。下文各次迁移按当时的实现记录。
+
 > **状态（2026-11-02）**：§11 四项已拍板；四个准备 PR 已合入 main（0a #252、0b #255、0c #253、0d #254）；PR 1（LUT）已合入（#257）；PR 2（AI 重绘）已合入（#258）；PR 3（贴纸）已合入（#259），落地形状见 §8 末尾；清单 v1 冻结已合入（#260），见 §12；i18n 搬进各功能自己的 namespace 做在 `feat/feature-i18n`，见 §13。方向和代码地图见 [plugin-architecture-research.md](plugin-architecture-research.md)，本文只讲怎么做：六个 PR，每个零行为变化、可独立合入和回滚。基于 main fa2e8b38（#249）读代码得出，未运行。
 
 ## 0. 范围与规矩
@@ -21,7 +23,7 @@
 ```
 apps/desktop/
   features/
-    manifests.mjs          # 静态数组：所有清单。纯数据 + 懒加载函数，两个进程都能 import
+    manifests.mjs          # 静态数组，列出所有清单。只有纯数据，两个进程都能 import
     index.js               # 渲染层注册表：按 id 给出 Panel（lazy）、useTool、SettingsGroup、testApi
     lut/
       manifest.mjs
@@ -37,36 +39,32 @@ apps/desktop/
     cubeLut.mjs            # 两进程共用的纯函数留在 shared，不进 feature
 ```
 
-### 1.1 清单（第一版只有 PR 1 用得到的字段；冻结后的全貌见 §12 和 `features/README.md`）
+### 1.1 清单示例（v2）
 
 ```js
-// features/lut/manifest.mjs — 纯数据。渲染层代码和主进程代码都不能从这里 import，
-// 只能放懒加载函数，这样 shared/ipcChannels.mjs 才能安全地 import 它。
+// features/lut/manifest.mjs 的节选。两个进程都能读取这份纯数据。
 export default {
+  manifestVersion: 2,
   id: "lut",
-  capability: "lut",            // shared/capabilities.mjs 里的名字
-  platforms: ["darwin"],        // 不在列表里的平台：capability 声明 false
-  helper: null,                 // 需要的 native/bin 名，缺了就声明 false（贴纸是 "extract-sticker"）
-  web: false,                   // 浏览器构建声明 false
-  trust: "bundled",             // 随包的第一方；第三方以后是 "sandboxed"
+  capability: "lut",
+  platforms: ["darwin"],
+  helper: null,
+  web: false,
   contributes: {
-    editorTool: { key: "lut", labelKey: "overlay.tools.lut", hidden: true },  // hidden：不可用时隐藏；默认是锁住显示
+    editorTool: { key: "lut", labelKey: "lut:tool", unavailable: "hidden" },
     settingsGroup: { tab: "library" },
     ipc: [
       ["listLuts", "app:luts", 0],
-      // …那 11 行，从 shared/ipcChannels.mjs 搬来
+      // 其余方法见原清单。
     ],
   },
-  electron: "./electron/luts.js",                   // 主进程入口，相对清单文件的路径；没有这个字段的清单（沙箱插件）主进程跳过
-  renderer: () => import("./renderer/index.js"),
+  electron: "./electron/luts.js",
 };
 ```
 
-字段只在有迁移对象用到时才加。`sidebarView`、`mcpTools`、`layerSource`、`jobTypes` 到 PR 2、PR 3 再加。
-
 ### 1.2 清单怎么被两个进程读
 
-- **主进程**：`electron/features.js` `require("../features/manifests.mjs")`（`.mjs` 的 require 已有先例：`lutLibrary.js` require `shared/cubeLut.mjs`）。主进程对每个清单 `require(path.resolve(featureDir, manifest.electron))`；清单没有 `electron` 字段就跳过（将来的沙箱插件只有渲染层）。入口路径写在清单里，不另立 `index.js` 之类的文件名约定。
+- **主进程**：`electron/features.js` `require("../features/manifests.mjs")`（`.mjs` 的 require 已有先例：`lutLibrary.js` require `shared/cubeLut.mjs`）。主进程对每个清单 `require(path.resolve(featureDir, manifest.electron))`；清单没有 `electron` 字段就跳过。入口路径写在清单里，不另立 `index.js` 之类的文件名约定。
 - **渲染层**：`features/index.js` 静态 import 各 feature 的 `renderer/index.js`，内部用 `lazy()` 拆 chunk（先例：`MapDrawer.jsx`）。
 - **表的拼接**：`shared/ipcChannels.mjs` 导出 `CORE_IPC_METHODS`，再 `import manifests from "../features/manifests.mjs"`，`IPC_METHODS = [...CORE, ...manifests.flatMap(m => m.contributes.ipc ?? [])]`。`IPC_METHOD_NAMES` 照旧派生。preload、facade、`apiSurface.test.js`、`ipcChannels.test.js` 一行不改就能看到新行。shared → features/manifests 这个方向的依赖是允许的，因为 manifests 是纯数据。
 
@@ -160,7 +158,7 @@ export default {
 
 | 类 | 内容 | 去向 |
 |---|---|---|
-| 中性 RAW 渲染 | `neutralItem`、`neutralWanted`、`useNeutralRawRender`、`neutralPath`、`neutralRendering`、`tool === "lut"` 时 `setNeutralItem` 的 effect | 新 hook `useLutSource({ open, active, item, isRaw, available, sourceBaked })`，返回 `{ sourceOverride, rendering, base }`。EditorOverlay 的 `resolvedSourcePath` 用 `sourceOverride` 替掉 `neutralPath` |
+| 中性 RAW 渲染 | `neutralItem`、`neutralWanted`、`useNeutralRawRender`、`neutralPath`、`neutralRendering`、`tool === "lut"` 时 `setNeutralItem` 的 effect | 新 hook `useLutSource({ open, active, item, isRaw, available, sourceBaked })`，返回 `{ sourceOverride, rendering, base }`。EditorOverlay 的 `resolvedSourcePath` 用 `sourceOverride` 替掉 `neutralPath`（2026-12：编辑器不再烘焙，`sourceBaked`、`resolvedSourcePath` 都没有了，`sourceOverride` 直接进 `sourcePath`） |
 | 预览合成 | `lutGradedTransformed`（`useMemo` + `buildTransformedCanvas`）、`lutStrength`、`lutShown`、`lutBase` | 进 `useLutTool` 的返回值：`{ gradedTransformed, shown, strength, base }`。它需要 `discreteRotationDeg / flipX / flipY`，作为参数传入 |
 | 保存 | `saveImage.js` 的 `grade` 参数、`useSplitExport.js` 的 `getGrader` | **已经是钩子**（"The LUT step: async (canvas) => graded canvas, or null"），不动。只把 EditorOverlay 里构造 grader 的那几行搬进 `useLutTool`，返回 `grader` |
 | 测试后门 | `editorTestApi.js` 的 `getLutState` / `refreshLuts`，读 `h.lutTool`、`h.lutGradedTransformed`、`h.lutBase` | `useLutTool` 返回 `testApi: { getLutState, refreshLuts }`；`editorTestApi.js` 改成 `...h.lutTool.testApi`，不再知道 LUT 的字段 |
@@ -244,7 +242,7 @@ export default {
 
 - 搬：`editor/AiRepaintPanel.jsx`、`settings/RepaintSettings.jsx`、`ai/providers.jsx` → `features/repaint/renderer/`；`ipc/ai.js` 里重绘那部分 → `features/repaint/electron/`（text-image 那几条 channel 是手写工具的，留在 `ipc/ai.js` 或另起 `ipc/textImage.js`，PR 里定）；`mcp/tools/assets.js` 的 `repaint_asset` → `features/repaint/electron/mcpTools.js`，`mcp/tools/index.js` 的 `GROUPS` 改成 `[...coreGroups, ...featureGroups]`。
 - Settings tab：清单 `settingsTab: { id: "repaint", labelKey, icon }`，`SettingsOverlay.jsx` 的 `TABS` 改成核心行加清单行（位置固定在 `ai` 之后）。
-- 面板"常驻挂载"的行为保留：清单 `editorTool.mount: "always"`。
+- 迁移时保留面板常驻挂载的行为。
 - 供应商 registry：渲染层 `PROVIDER_TYPES` 和 sidecar `ai_repaint.py` 的 if 链**暂不合并**（跨语言，另开 PR），本 PR 只搬。
 - web 的 `api/browser/ai.js` 不动。
 - `tasks.js` 的 `startAiRepaintTask` 留在宿主：任务系统是宿主的。
@@ -258,7 +256,7 @@ export default {
 - **`dedupeModels`** 被核心的 `HandwritingModal` 和重绘的 `RepaintSettings` 共用，搬到 `src/utils/aiModels.js`；`providers.jsx`（`PROVIDER_TYPES`、`ProviderModal`、`getProviderType`）整体进 `features/repaint/renderer/`，文字工具不读它。
 - **MCP**：`repaint_asset` 原样进 `features/repaint/electron/mcpTools.js`；`electron/features.js` 加 `loadMcpToolGroups()`（清单 `contributes.mcpTools` 相对路径），`mcp/tools/index.js` 的 `GROUPS` 末尾展开它；`toolSchemas.test.js` 从清单读 feature 的工具文件一起扫。工具数仍是 37，`08-mcp-http` 的名单不变。
 - **Settings tab**：清单 `settingsTab: { id: "repaint", key: "repaint" }`（`key` 是 settings 命名空间 `tabs.*` 下的标签键，没另起 labelKey / icon 字段，图标从 `renderer/index.js` 的 `settingsTabIcon` 来）；`features/index.js` 导出 `settingsTabs`；`SettingsOverlay.jsx` 变成 `CORE_TABS` + `settingsTabs` 按 `TAB_ORDER` 排，面板处 `settingsTabs.map(...)`。
-- **面板不懒加载**：`renderer/index.js` 的 `Panel` 是普通 import，因为编辑器一开就挂着它（清单 `editorTool.mount: "always"`），切 chunk 没意义。EditorOverlay 仍手写 `tool === "ai" ? "flex …" : "hidden"`，`mount` 字段先是记录，等 PR 3 看要不要表驱动。
+- **面板挂载**：迁移时由 `EditorOverlay` 直接挂载面板并控制显隐。旧清单的 `editorTool.mount` 只记录了当时的行为，v2 已移除该字段（§12）。
 - `IPC_METHODS` 仍 183 行；供应商注册表和 sidecar 的 if 链没合并（按计划另开 PR）；`api/browser/ai.js` 没动；`tasks.js` 的 `startAiRepaintTask / activeRepaintProvider` 留在宿主。
 - 没做：`e2e:coverage`。
 
@@ -279,7 +277,7 @@ export default {
 
 - **搬了什么**：`ipc/stickers.js` → `features/sticker/electron/stickers.js`（抽图工具路径改从 `host.nativeBin` 取，不再自己判断 `isPackaged`；加 `stickers.test.js` 5 条：channel 和清单一致、save/list/star/delete 往返、缩略图补生成、detect 的三种拒绝、scratch 清理只删自己的目录）；`StickerPanel.jsx`、`StickerRegionOverlay.jsx`、`StickerView.jsx`、`hooks/useStickerViewKeys.js` → `features/sticker/renderer/`。`state/useStickerRegion.js` 搬过去改名 `useStickerTool.js`（只剩选区状态）；旧的 `state/useStickerTool.js` 删了——它只是把 `useStickerImageCache` 和选区拼在一起，而图片层解码缓存是核心的（图层里有贴纸和这个模块在不在无关），现在 EditorOverlay 直接调 `useStickerImageCache(layers)`。
 - **清单新字段**：`helper: "extract-sticker"`（macOS 12 构建缺它就锁，`electron/capabilities.js` 的手写表只剩 depth / people）；`editorTool.overlay: true`；`sidebarView: { id: "stickers", labelKey: "sidebar.stickers", unavailable: "locked" }`（labelKey 在 nav 命名空间）；`layerSource: { id: "stickers", labelKey: "text.addStickerLayer", hideLabelKey: "text.hideStickerPicker" }`（editor 命名空间）。
-- **画布覆盖层**：`features/index.js` 的 `editorToolFeatures` 行多一个 `Overlay`（清单 `overlay: true` 时取 `renderer/index.js` 的 `Overlay`）；EditorOverlay 里 `const featureTools = { lut: lutTool, sticker: stickerTool }` 按 rail key 收各模块的 hook 结果，`ActiveOverlay = editorToolFeatures.find(key === tool)?.Overlay`，渲染 `<ActiveOverlay imageRect tool={featureTools[tool]} />`。覆盖层组件的 props 统一成 `{ imageRect, tool }`（`StickerRegionOverlay` 从 `tool` 里解构 region / drag / setDrag / commit）。**面板没有表驱动**：各工具面板的 props 都不一样，仍是 `tool === "sticker" ? <Suspense><StickerPanel …/></Suspense>`；`mount: "always"` 也还是手写。
+- **画布覆盖层**：`features/index.js` 的 `editorToolFeatures` 行多一个 `Overlay`（清单 `overlay: true` 时取 `renderer/index.js` 的 `Overlay`）；EditorOverlay 里 `const featureTools = { lut: lutTool, sticker: stickerTool }` 按 rail key 收各模块的 hook 结果，`ActiveOverlay = editorToolFeatures.find(key === tool)?.Overlay`，渲染 `<ActiveOverlay imageRect tool={featureTools[tool]} />`。覆盖层组件的 props 统一成 `{ imageRect, tool }`（`StickerRegionOverlay` 从 `tool` 里解构 region / drag / setDrag / commit）。**面板没有表驱动**：各工具面板的 props 都不一样，仍是 `tool === "sticker" ? <Suspense><StickerPanel …/></Suspense>`。
 - **侧栏视图**：`features/index.js` 导出 `sidebarViews`（id、labelKey、icon、cap、unavailable、View、Inspector）。`Sidebar.jsx` 的贴纸按钮变成 `sidebarViews.map(...)`，props 从 `stickerMode / onOpenStickerBrowser` 改成 `activeView / onOpenView(id)`。`App.jsx`：`useView` 的调用仍是显式 import（`useView as useStickerView`），结果放进 `featureViewStates = { stickers: stickerView }`；`featureView = sidebarViews.find(id === viewMode)`，中栏 `<featureView.View view={state}/>`、右栏 `<featureView.Inspector view={state}/>`、Lightbox 的 items / index / onIndexChange / 键盘处理都从 state 取；agent 的 `show_in_app` 的 switch 默认分支查 `sidebarViews`，主进程 `mcp/tools/app.js` 的 `view` 枚举从清单拼（`CORE_VIEWS` + 各清单的 `sidebarView.id`，仍是那 5 个值）。**useView 的约定**（App 的 chrome 需要的）：`refresh`、`selected`、`lightboxItems`、`lightboxIndex`、`onLightboxIndexChange`、`handleKey`；贴纸视图把原来在 App 里的"shape 成 Lightbox items"和 `useStickerViewKeys` 收进了自己的 `useView`。
 - **图层来源**：`features/index.js` 导出 `layerSources`（id、labelKey、hideLabelKey、cap + 模块的 `{ icon, list, thumbUrl }`）。`TextPanel.jsx` 的贴纸按钮变成 `layerSources.map(...)`，打开状态从布尔改成"哪个来源的 picker 开着"；`StickerPickerModal` 收 `source`，用 `source.list()` / `source.thumbUrl(s)`，不再直接碰 `api.stickerList`。`StickerPickerModal.jsx`、`StickerLayerInspector.jsx`、`useStickerImageCache.js`、`drawLayers.js`、`layerStack.js`、`textState.js` 按计划留在核心。
 - **hook 的通用调用方式——拍板：继续显式 import。** 三个样本（LUT、重绘、贴纸）各一行 import、一处调用，`featureTools` / `featureViewStates` 两张小表把结果接回表驱动的部分；`useFeatureTools` 加 eslint 例外留到清单冻结时再看。`editorStateModel` 不动：贴纸选区不进历史栈，没有槽要泛化。
@@ -319,9 +317,18 @@ export default {
 3. ~~`features/<id>/electron/index.js` 这个入口约定，还是在清单里写路径。~~ **已定（2026-11-01）：清单里写 `electron: "./electron/xxx.js"`，不立文件名约定。** 清单本来就有 `renderer` 懒加载函数，入口已经在清单里；再规定 `index.js` 是多一条规则而不是少一个字段。第三方插件的三种形态（沙箱 iframe、CLI 可执行文件、无主进程）也都落在显式字段上。
 4. ~~LUT 的 i18n 字串留在 `editor.json` / `settings.json`，还是 PR 1 就给 feature 自己的 namespace。~~ **已定（2026-11-01）：留着，PR 3 之后看三个样本一起搬一次。** 搬了（2026-11-03，§13）。 三个 feature 的字串分布不同，一个样本定不了格式；`data-testid` 从翻译后的 label 派生，搬 key 连带改 e2e，搬两次不划算。第三方沙箱插件自带字串、走 postMessage 传 locale，不要求核心先拆。
 
-## 12. 清单 v1 冻结（2026-11-02，`feat/feature-manifest-v1`）
+## 12. 清单版本
 
-三个样本迁完，清单字段定形。字段表和每个字段谁读，在 [`apps/desktop/features/README.md`](../apps/desktop/features/README.md) 的 "Manifest v1"，这里只记拍板和没进 v1 的东西。
+### v2（2026-12-11，#524 F7）
+
+LUT、AI 重绘和贴纸提取的内置清单一同改用 `manifestVersion: 2`。[字段表](../apps/desktop/features/README.md#manifest-v2)列出了各字段的用途和读取位置。
+
+- 移除 `trust`。宿主只加载 `features/manifests.mjs` 静态列出的内置模块，权限不由清单决定。
+- 移除 `editorTool.mount`。面板何时挂载仍由 `EditorOverlay` 决定。
+
+校验器拒绝旧版本号，并将这两个字段视为未知字段。平台、原生工具、能力、IPC 和渲染层导出检查保持不变。清单只随应用发布，照片库和用户设置无需迁移。
+
+### v1 冻结记录（2026-11-02，`feat/feature-manifest-v1`）
 
 **做了什么**：
 
@@ -332,14 +339,14 @@ export default {
 **拍板**：
 
 1. **顶层九个字段全部必填（`electron` 除外），未知字段报错。** 可选字段靠默认值会让三个样本各写各的；全写出来，读清单不用翻 schema。
-2. **`trust` 只接受 `"bundled"`。** 沙箱等级还没有任何代码，先接受这个值等于承诺了不存在的东西；第一个第三方插件来的时候升 v2 一起定。
+2. v1 的 `trust` 只接受 `"bundled"`，v2 已移除该字段。
 3. **`unavailable` 两个值，`locked` / `hidden`，`editorTool` 和 `sidebarView` 都必填。** 不设默认，因为两个样本选的不一样（LUT 隐藏、贴纸锁住），强制写出来。
 4. **`settingsGroup.tab` 枚举只有 `"library"`。** 只有 LibrarySettings 渲染 groups；哪天别的 tab 也渲染，再加值。
 5. **`ipc` 行的 arity 0–3**，和核心表的最大值一致；有 `ipc` 必须有 `electron` 入口。
 6. **`useTool` 不是必需导出。** 重绘工具没有自己的 hook；EditorOverlay 反正按名 import。`rendererExportsFor` 只列硬性的。
 7. **hook 继续显式 import（§8 已定），`useFeatureTools` 不做。** 冻结没有改变三个样本的调用方式，就没理由加 eslint 例外。
 
-**没进 v1，留给 v2 的**（各自单独立项，不在本轮）：
+**未纳入清单的提案**
 
 - **处理器型贡献（`processor`）和它的基底格式。** 2026-11-02 讨论过 Lightroom 式 develop 工具：要有序的处理器链、`editorStateModel` 的参数槽、16-bit/float 线性基底（现在 LUT 走 8-bit canvas）、WebGL/WebGPU 实时渲染，RAW 解码和去马赛克留在 sidecar 或 Core Image。用户决定先放一放，把插件做完。LUT 的 `gradeContent` 接法保持手写。
 - **沙箱等级、第三方插件的渲染入口和消息桥。** 下一步是 `examples/plugins/` 的示例插件，写不动的地方回头改契约。

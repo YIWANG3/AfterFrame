@@ -1,5 +1,5 @@
 // Crop / transform tool panel: aspect-ratio presets, quarter-turn + flip
-// buttons, the image-scale slider, and the reset/undo/redo/apply footer.
+// buttons, the image-scale slider, and the reset/undo/redo/done footer.
 // Presentational — the parent (EditorOverlay) owns all state and passes the
 // commit handlers + current values. Extracted from EditorOverlay (Phase 4) so
 // the crop tool matches the <TextPanel>/... shape.
@@ -12,6 +12,9 @@ import { ASPECT_PRESETS, getAspectRatio } from "../cropMath";
 import { MAX_IMAGE_ZOOM } from "../imageMath";
 import FooterButton from "./FooterButton";
 import { SliderRow } from "../../../ui";
+
+// The turns and the mirrors: each press does it once more, so none of them is "on".
+const ACTION_BUTTON = "flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text";
 
 function getAspectPreviewBox(aspectKey) {
   const aspect = getAspectRatio(aspectKey, 1);
@@ -59,12 +62,12 @@ export function AspectButton({ preset, active, onClick }) {
 export default function CropPanel({
   t,
   aspectKey, onCommitAspect,
-  quarterTurns, flipX, flipY, onCommitTransform,
+  onTurn, onMirror,
   imageZoom, minZoom, onZoomChange, onZoomCommit,
   onReset, canReset,
   onUndo, canUndo,
   onRedo, canRedo,
-  onApply, canApply,
+  onDone, canDone,
 }) {
   return (
     <>
@@ -88,38 +91,32 @@ export default function CropPanel({
           <div className="mt-3 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              className="flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
-              onClick={() => onCommitTransform({ quarterTurns: ((quarterTurns - 1) % 4 + 4) % 4, freeAngle: 0 })}
+              className={ACTION_BUTTON}
+              onClick={() => onTurn(-1)}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t("overlay.rotateLeft")}
             </button>
             <button
               type="button"
-              className="flex items-center justify-center gap-2 rounded-md bg-app px-3 py-2 text-[11px] text-muted transition-colors hover:bg-hover hover:text-text"
-              onClick={() => onCommitTransform({ quarterTurns: (quarterTurns + 1) % 4, freeAngle: 0 })}
+              className={ACTION_BUTTON}
+              onClick={() => onTurn(1)}
             >
               <RotateCw className="h-3.5 w-3.5" />
               {t("overlay.rotateRight")}
             </button>
             <button
               type="button"
-              className={[
-                "flex items-center justify-center gap-2 rounded-md px-3 py-2 text-[11px] transition-colors",
-                flipX ? "bg-selected text-accent" : "bg-app text-muted hover:bg-hover hover:text-text",
-              ].join(" ")}
-              onClick={() => onCommitTransform({ flipX: !flipX })}
+              className={ACTION_BUTTON}
+              onClick={() => onMirror("h")}
             >
               <FlipHorizontal2 className="h-3.5 w-3.5" />
               {t("overlay.flipH")}
             </button>
             <button
               type="button"
-              className={[
-                "flex items-center justify-center gap-2 rounded-md px-3 py-2 text-[11px] transition-colors",
-                flipY ? "bg-selected text-accent" : "bg-app text-muted hover:bg-hover hover:text-text",
-              ].join(" ")}
-              onClick={() => onCommitTransform({ flipY: !flipY })}
+              className={ACTION_BUTTON}
+              onClick={() => onMirror("v")}
             >
               <FlipVertical2 className="h-3.5 w-3.5" />
               {t("overlay.flipV")}
@@ -149,7 +146,7 @@ export default function CropPanel({
         <FooterButton icon={Undo2} label="" onClick={onUndo} disabled={!canUndo} />
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
-        <FooterButton label={t("overlay.apply")} onClick={onApply} disabled={!canApply} primary />
+        <FooterButton label={t("overlay.done")} onClick={onDone} disabled={!canDone} primary testId="crop-done" />
       </div>
     </>
   );

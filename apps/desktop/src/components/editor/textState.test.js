@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyPreset, createDefaultLayer, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
+import { applyPreset, createDefaultLayer, createOverlayLayer, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
 
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
@@ -32,5 +32,20 @@ describe("a text layer's remembered style", () => {
     })).toEqual({ italic: true });
     expect(pickTextStyle(null)).toEqual({});
     expect(pickTextStyle("Inter")).toEqual({});
+  });
+});
+
+describe("an overlay layer", () => {
+  // Whose it is, the photo's or the frame's, is where its node is in the document.
+  it("has only its own fields, and nothing of whose it is", () => {
+    const scrim = { edge: "top", from: "rgba(0,0,0,0)", to: "rgba(0,0,0,0.45)", height: 0.3 };
+    const layer = createOverlayLayer({ ...scrim, sourceLabel: "Overlay", fromPreset: true, presetId: "overlay-top", presetKey: "scrim" });
+    expect(layer).toMatchObject({ type: "overlay", edge: "top", coverage: 0.3 });
+    expect(layer).toEqual({ ...createOverlayLayer({ ...scrim, sourceLabel: "Overlay" }), id: layer.id });
+    const own = createOverlayLayer({ sourceLabel: "Overlay", x: 0.5, tokenSource: {} });
+    for (const key of ["fromPreset", "presetId", "presetKey", "x", "tokenSource"]) {
+      expect(layer).not.toHaveProperty(key);
+      expect(own).not.toHaveProperty(key);
+    }
   });
 });

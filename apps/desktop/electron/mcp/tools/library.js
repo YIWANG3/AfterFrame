@@ -2,7 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
-const { compactAsset, smartRulesFrom } = require("./shared");
+const { compactAsset, smartRulesFrom, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const IMPORT_WAIT_MS = 25000;
 
@@ -112,9 +112,10 @@ module.exports = (ctx) => {
           const smart = (await commands.listCollections()).find((c) => c.collection_id === String(args.collection_id) && c.kind === "smart");
           if (smart && !smart.rules) throw new Error("This smart collection's rules cannot be read by this version of AfterFrame.");
           const page = { limit: args.limit || 24, offset: args.offset || 0 };
-          const rows = smart
+          if (smart) await sweepIfAskingForMissing(commands, smart.rules);
+          const rows = await withLiveSources(commands, smart
             ? await commands.browseImages({ status: "all", base: smart.rules, ...page })
-            : await commands.browseCollection(String(args.collection_id), { ...page, includeDescendants: args.include_descendants === true });
+            : await commands.browseCollection(String(args.collection_id), { ...page, includeDescendants: args.include_descendants === true }));
           for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
           return { count: rows.length, assets: rows.map((row) => compactAsset(row, port)) };
         }
@@ -150,7 +151,9 @@ module.exports = (ctx) => {
         }
         const mode = imageDirs.length && rawDirs.length ? "combined" : imageDirs.length ? "processed_only" : "source_only";
         if (rawDirs.length) await registerRoots("raw", rawDirs);
+        if (getCatalogState().currentCatalogPath !== currentCatalogPath) throw new Error("Catalog changed during import.");
         if (imageDirs.length) await registerRoots("image", imageDirs);
+        if (getCatalogState().currentCatalogPath !== currentCatalogPath) throw new Error("Catalog changed during import.");
         // With an import already running these dirs are queued behind it
         // (../../pipeline.js) and the status is that import's: say so, and
         // don't poll a stranger's job as if it were this one.

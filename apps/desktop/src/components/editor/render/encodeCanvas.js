@@ -11,24 +11,32 @@
 //
 // Where a worker, OffscreenCanvas or createImageBitmap is missing, or the
 // worker fails, the canvas is encoded on the main thread as before. So it is
-// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS:
-// twice on CI (2026-11-30, 12-01) a save waited until the test gave up,
-// stuck before it wrote anything, and a save must end. The warning says which
-// of the two did not answer.
+// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS,
+// as a save must end; the warning says which of the two did not answer. (The
+// saves that waited until the test gave up on CI, from 2026-11-30, were not
+// that: the main thread itself was held, where no deadline runs either, by the
+// Frame tool's thumbnails. See useFrameTool and inMemoryCopy.)
+//
+// A block of the canvas (`rect`, R3's slices: one drawn target cut into panels) is encoded
+// as a file of its own: the snapshot is of that block alone, and the main thread's encode
+// copies it onto a canvas its size first.
 
-import { canvasToBlob, encodeQuality } from "./canvasHelpers";
+import { canvasToBlob, encodeQuality, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
 
 // A worker that could not even start (an origin that refuses it): every later
 // save goes straight to the main-thread encode.
 let workerUnavailable = false;
 // How many canvases were encoded, and how the last one was: "worker" or
-// "main" (the e2e reads it).
+// "main", and as what ("jpeg", "png", "webp"). The e2e reads it.
 let encodes = 0;
 let lastPath = null;
+let lastFormat = null;
 
 export function lastEncode() {
-  return { count: encodes, path: lastPath };
+  return { count: encodes, path: lastPath, format: lastFormat };
 }
+
+const formatOf = (mimeType) => mimeType.replace(/^image\//, "");
 
 // Far longer than an encode takes (a 45 MP JPEG is about a second).
 export const ENCODE_DEADLINE_MS = 15_000;
@@ -42,7 +50,7 @@ function canUseWorker() {
 
 // One worker per encode, ended when it answers: a save is seconds apart from
 // the next, and an idle worker would keep its GPU context alive.
-function encodeInWorker(bitmap, mimeType) {
+function encodeInWorker(bitmap, mimeType, quality) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
@@ -71,20 +79,20 @@ function encodeInWorker(bitmap, mimeType) {
       workerUnavailable = true;
       reject(new Error(event.message || "encode worker failed to start"));
     };
-    worker.postMessage({ bitmap, type: mimeType, quality: encodeQuality(mimeType) }, [bitmap]);
+    worker.postMessage({ bitmap, type: mimeType, quality }, [bitmap]);
   });
 }
 
-// A snapshot of the canvas, or an error when there is none in time. One that
-// comes too late is closed.
-function snapshotCanvas(canvas) {
+// A snapshot of the canvas, or of a block of it, or an error when there is none
+// in time. One that comes too late is closed.
+function snapshotCanvas(canvas, rect) {
   return new Promise((resolve, reject) => {
     let late = false;
     const timer = setTimeout(() => {
       late = true;
       reject(new Error(`createImageBitmap did not answer in ${ENCODE_DEADLINE_MS} ms`));
     }, ENCODE_DEADLINE_MS);
-    createImageBitmap(canvas).then((bitmap) => {
+    (rect ? createImageBitmap(canvas, rect.left, rect.top, rect.width, rect.height) : createImageBitmap(canvas)).then((bitmap) => {
       clearTimeout(timer);
       if (late) bitmap.close?.();
       else resolve(bitmap);
@@ -95,22 +103,48 @@ function snapshotCanvas(canvas) {
   });
 }
 
+// The block `rect` of a canvas on a canvas of its own, to the pixel. Released by
+// the caller.
+function blockCanvas(canvas, { left, top, width, height }) {
+  const ctx = canvas.getContext?.("2d") ?? null;
+  const block = ctx ? scratchCanvas(ctx, width, height) : Object.assign(document.createElement("canvas"), { width, height });
+  const out = block.getContext("2d");
+  out.imageSmoothingEnabled = false;
+  out.drawImage(canvas, left, top, width, height, 0, 0, width, height);
+  return block;
+}
+
+async function encodeOnMainThread(canvas, mimeType, quality, rect) {
+  if (!rect) return canvasToBlob(canvas, mimeType, quality);
+  const block = blockCanvas(canvas, rect);
+  try {
+    return await canvasToBlob(block, mimeType, quality);
+  } finally {
+    releaseCanvasImage(block);
+  }
+}
+
 // Resolves to an ArrayBuffer of the encoded file. `canvas` is left as it is:
-// the caller releases it.
-export async function encodeCanvas(canvas, mimeType) {
+// the caller releases it. `quality`: 0..1, the editor's where it is not given
+// (encodeQuality), as toBlob takes it. `rect`: { left, top, width, height } in
+// whole pixels inside the canvas, the block of it the file is of; the whole
+// canvas where it is not given.
+export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null) {
   if (canUseWorker()) {
     try {
-      const bitmap = await snapshotCanvas(canvas);
-      const buffer = await encodeInWorker(bitmap, mimeType);
+      const bitmap = await snapshotCanvas(canvas, rect);
+      const buffer = await encodeInWorker(bitmap, mimeType, quality);
       encodes += 1;
       lastPath = "worker";
+      lastFormat = formatOf(mimeType);
       return buffer;
     } catch (error) {
       console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
     }
   }
-  const blob = await canvasToBlob(canvas, mimeType);
+  const blob = await encodeOnMainThread(canvas, mimeType, quality, rect);
   encodes += 1;
   lastPath = "main";
+  lastFormat = formatOf(mimeType);
   return blob.arrayBuffer();
 }

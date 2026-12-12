@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { awaitingThumbnail, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
+import { addRepair, awaitingThumbnail, cardImagePath, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 
 const raw = (assetId, path, sourceChanged) => ({
   asset_id: assetId,
@@ -40,6 +40,21 @@ describe("stale-source repairs", () => {
   });
 });
 
+describe("repairs waiting for their batch", () => {
+  it("are dropped for a photo the catalog has caught up with, but not for a picture that failed", () => {
+    const pending = new Map();
+    addRepair(pending, "overwritten", "stale-source");
+    addRepair(pending, "still stale", "stale-source");
+    addRepair(pending, "broken", "preview-error");
+    addRepair(pending, "both", "stale-source");
+    addRepair(pending, "both", "preview-error");
+    addRepair(pending, "both, the other way round", "preview-error");
+    addRepair(pending, "both, the other way round", "stale-source");
+    dropHealthyRepairs(pending, ["overwritten", "broken", "both", "both, the other way round", "never queued"]);
+    expect([...pending.keys()]).toEqual(["still stale", "broken", "both", "both, the other way round"]);
+  });
+});
+
 describe("cards awaiting their thumbnail", () => {
   const card = (fields) => ({ asset_id: "a1", asset_type: "image", exists_on_disk: true, ...fields });
 
@@ -54,6 +69,11 @@ describe("cards awaiting their thumbnail", () => {
   it("shows the original itself when Chromium decodes it: a JPEG, a PNG", () => {
     expect(awaitingThumbnail(card({ image_path: "/p/IMG_0001.JPG" }))).toBe(false);
     expect(awaitingThumbnail(card({ image_path: "/p/shot.png" }))).toBe(false);
+  });
+
+  it("awaits the thumbnail of a JPEG on a NAS or an external drive instead of reading the original", () => {
+    expect(awaitingThumbnail(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false }))).toBe(true);
+    expect(awaitingThumbnail(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false, preview_path: "/c/p.jpg" }))).toBe(false);
   });
 
   it("awaits nothing once the thumbnail is there, or when the file is gone", () => {
@@ -78,5 +98,25 @@ describe("thumbnail needs", () => {
     for (const items of [[waiting, gone], [gone, waiting]]) {
       expect(thumbnailNeeds(items)).toEqual({ awaitingIds: ["shared"], settledIds: [] });
     }
+  });
+});
+
+describe("the file a card shows", () => {
+  const card = (fields = {}) => ({ asset_id: "a", asset_type: "image", image_path: "/p/IMG_0001.JPG", ...fields });
+
+  it("the thumbnail when there is one", () => {
+    expect(cardImagePath(card({ preview_path: "/c/previews/a.jpg", source_local: false }))).toBe("/c/previews/a.jpg");
+  });
+
+  it("the original of a file on the system disk while its thumbnail is on the way", () => {
+    expect(cardImagePath(card())).toBe("/p/IMG_0001.JPG");
+    expect(cardImagePath(card({ source_local: true }))).toBe("/p/IMG_0001.JPG");
+  });
+
+  it("never an original on a NAS or external drive, or one that is gone", () => {
+    expect(cardImagePath(card({ image_path: "/Volumes/NAS/IMG_0001.JPG", source_local: false }))).toBeNull();
+    expect(cardImagePath(card({ exists_on_disk: false }))).toBeNull();
+    expect(cardImagePath(card({ image_path: null }))).toBeNull();
+    expect(cardImagePath(null)).toBeNull();
   });
 });

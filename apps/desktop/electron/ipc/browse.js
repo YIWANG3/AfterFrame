@@ -20,6 +20,7 @@ const SIDECAR_QUERIES = [
   ["workspace:summary", "summary", EMPTY_SUMMARY, noArgs],
   ["workspace:roots", "catalogRoots", [], noArgs],
   ["workspace:browse-map-points", "browseMapPoints", []],
+  ["workspace:check-sources", "checkSources", {}, (options) => (options?.assetIds?.length ? [options] : null)],
   ["workspace:find-by-keywords", "findByKeywords", { limit: 0, keywords: [] }, (options) => (options?.keywords?.length ? [options] : null)],
   ["workspace:discover-collections", "discoverCollections", { places: [], memories: [] }, noArgs],
   ["workspace:catalog-stats", "catalogStats", null],
@@ -49,7 +50,7 @@ const PEOPLE_WRITES = [
 
 const uniquePaths = (paths) => [...new Set((paths || []).map(String).filter(Boolean))];
 
-function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
+function register({ ipcMain, commands, catalog: { state: getCatalogState }, heldOriginals = null }) {
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
 
   sidecarQueries(ipcMain, { commands, getCatalogState }, SIDECAR_QUERIES);
@@ -59,8 +60,11 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
 
   ipcMain.handle("workspace:locate-image-asset", guarded({ index: null }, (_event, options) => commands.locateImageAsset(options)));
   ipcMain.handle("workspace:browse", guarded([], (_event, options) => commands.browseImages(options)));
-  ipcMain.handle("workspace:detail", (_event, imagePath) => commands.assetDetail({ imagePath }));
-  ipcMain.handle("workspace:detail-by-id", (_event, assetId) => commands.assetDetail({ assetId }));
+  // The Inspector doesn't wait on a network share: an original off the
+  // system disk comes from the catalog, and the renderer asks check-sources
+  // about it after (docs/review/2026-12-05-前后台资源争用梳理.md, B5).
+  ipcMain.handle("workspace:detail", (_event, imagePath) => commands.assetDetail({ imagePath, catalogSource: true }));
+  ipcMain.handle("workspace:detail-by-id", (_event, assetId) => commands.assetDetail({ assetId, catalogSource: true }));
 
   // On-demand HD previews for specific source paths (collage cells). Skips files
   // that already have an HD preview, so it's cheap to call on every open.
@@ -100,10 +104,15 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState } }) {
   }));
 
   ipcMain.handle("workspace:refresh-assets", guarded(catalogRequired(), async (_event, paths) => {
-    const list = uniquePaths(paths);
-    if (!list.length) return { requested: 0, refreshed: 0, deferred: 0, failed: 0 };
+    const all = uniquePaths(paths);
+    // A photo the editor has just overwritten is taken in by that overwrite
+    // (./overwrite.js): read here it would be matched anew, as another file.
+    const list = all.filter((file) => !heldOriginals?.isTakingIn(file));
+    const later = all.length - list.length;
+    if (!list.length) return { requested: later, refreshed: 0, deferred: later, failed: 0 };
     try {
-      return await commands.refreshAssets(list);
+      const result = await commands.refreshAssets(list);
+      return later ? { ...result, requested: all.length, deferred: Number(result?.deferred || 0) + later } : result;
     } catch (err) {
       console.warn("[workspace:refresh-assets] sidecar error:", err.message);
       throw err;

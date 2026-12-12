@@ -13,7 +13,7 @@ const { createTranscoder } = require("../media/protocol");
 const { cacheName, writeRenderer } = require("../rawEditSource");
 const { d4Dims, d4FromExif } = require("../../shared/editGeometry.mjs");
 const {
-  register, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, fileIdentity, renditionKey, imageHeader, orientationOf, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 } = require("./renditionInfo");
 
 const HEIC = path.join(__dirname, "..", "..", "e2e", "fixtures", "heic", "iphone-style.heic");
@@ -41,11 +41,13 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
   const userData = path.join(dir, "userData");
   fs.mkdirSync(userData);
   const handlers = new Map();
-  register({
+  const held = new Map(); // the editor's copies: path → identity of the original
+  const service = register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg: transcodeToJpeg || (async (file) => assert.fail(`transcoded ${file}`)),
     getUserDataPath: () => userData,
+    heldOriginals: { identityOf: (file) => held.get(file) || null },
   });
   const file = (...segments) => {
     const full = path.join(dir, ...segments);
@@ -57,11 +59,11 @@ function setup(t, { transcodeToJpeg, isAllowed = async () => true } = {}) {
     fs.writeFileSync(full, await content);
     return full;
   };
-  return { dir, userData, file, write, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
+  return { dir, userData, file, write, service, held, info: (options) => handlers.get("workspace:rendition-info")({}, options) };
 }
 
 test("a JPEG tag 6 answers its stored raster and its own tag; the key is the file's identity and the tag", async (t) => {
-  const { write, info } = setup(t);
+  const { write, info, service } = setup(t);
   const photo = await write("IMG_0001.JPG", picture("jpeg", 6));
   const answer = await info({ path: photo });
   assert.deepEqual(answer, {
@@ -69,6 +71,7 @@ test("a JPEG tag 6 answers its stored raster and its own tag; the key is the fil
     orientation: 6, W0: 60, H0: 40, decodedPath: photo,
   });
   assert.deepEqual(await info({ path: photo }), answer, "the same on a second call");
+  assert.deepEqual(await service({ path: photo }), answer, "the same to the main process (host.services)");
 });
 
 test("the key follows the file: its mtime, its bytes, or its tag alone", async (t) => {
@@ -119,6 +122,19 @@ for (const [name, format] of [
     assert.equal(keys.size, 3);
   });
 }
+
+test("the editor's copy of a photo it is overwriting is the same picture, whatever becomes of the photo", async (t) => {
+  const { write, info, held } = setup(t);
+  const photo = await write("a.jpg", picture("jpeg", 6));
+  const before = await info({ path: photo });
+  const copy = await write("held/a.jpg", picture("jpeg", 6));
+  held.set(copy, await fileIdentity(photo));
+  assert.deepEqual(await info({ path: copy }), { ...before, decodedPath: copy });
+
+  fs.writeFileSync(photo, await picture("jpeg", null, 80, 40));
+  assert.equal((await info({ path: copy })).renditionKey, before.renditionKey);
+  assert.notEqual((await info({ path: photo })).renditionKey, before.renditionKey);
+});
 
 test("two paths to one file are one picture", async (t) => {
   const { dir, write, info } = setup(t);
@@ -177,6 +193,14 @@ test("a WebP's tag is not reported: Chromium does not apply it", async (t) => {
   const answer = await info({ path: photo });
   assert.deepEqual([answer.orientation, answer.W0, answer.H0], [1, 60, 40]);
   assert.equal(answer.renditionKey, sha1(`${identity(photo)}|1`));
+});
+
+// The one rule: the main process's saves turn a photo by it too (./saveFile.js).
+test("orientationOf is the tag, but none for a WebP and none that means nothing", () => {
+  assert.equal(orientationOf({ format: "jpeg", orientation: 6 }), 6);
+  assert.equal(orientationOf({ format: "png", orientation: 8 }), 8);
+  assert.equal(orientationOf({ format: "webp", orientation: 6 }), 1);
+  assert.equal(orientationOf({ format: "jpeg" }), 1);
 });
 
 test("an AVIF's container transform is already in W0 × H0", async (t) => {

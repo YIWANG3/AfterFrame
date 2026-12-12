@@ -14,20 +14,15 @@
 // Capability names stay string literals: src/api/capabilities.test.js reads
 // this file as text and holds every cap in it to the shared list.
 
-import { Crop, Type, Columns3, createLucideIcon } from "lucide-react";
+import { Crop, Type, Columns3, SlidersHorizontal } from "lucide-react";
 import { editorToolFeatures } from "../../../features/index.js";
-
-// The Frame tool: a photo in a frame with an info bar below it. (Lucide's
-// Frame is a hash mark that reads as Crop next to it.)
-const PhotoFrame = createLucideIcon("photo-frame", [
-  ["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2", key: "frame" }],
-  ["rect", { x: "7", y: "7", width: "10", height: "7", rx: "1", key: "photo" }],
-  ["path", { d: "M8 17.5h4", key: "bar" }],
-]);
+import { PhotoFrame } from "./photoFrameIcon";
 
 // The tools still in the editor core; LUT, AI Repaint and the Sticker tool
-// are feature modules.
+// are feature modules. Properties (`inspect`) edits whatever is selected: its panel is the
+// one of that (inspect/panelOf.js), the artboard's while nothing is.
 const CORE_TOOLS = [
+  { key: "inspect", icon: SlidersHorizontal, labelKey: "overlay.tools.properties", cap: null, unavailable: null },
   { key: "crop", icon: Crop, labelKey: "overlay.tools.crop", cap: null, unavailable: null },
   { key: "split", icon: Columns3, labelKey: "overlay.tools.split", cap: null, unavailable: null },
   { key: "text", icon: Type, labelKey: "overlay.tools.text", cap: null, unavailable: null },
@@ -36,10 +31,25 @@ const CORE_TOOLS = [
 
 // Top to bottom. Every tool, core or feature, has its place here: a new
 // feature adds its key, or the editor refuses to start.
-const RAIL_ORDER = ["crop", "lut", "split", "text", "frame", "sticker", "ai"];
+const RAIL_ORDER = ["inspect", "crop", "lut", "split", "text", "frame", "sticker", "ai"];
 
 const byKey = new Map([...CORE_TOOLS, ...editorToolFeatures].map((row) => [row.key, row]));
 const unplaced = [...byKey.keys()].filter((key) => !RAIL_ORDER.includes(key));
 if (unplaced.length) throw new Error(`editorTools.js: no place on the rail for ${unplaced.join(", ")} — add it to RAIL_ORDER`);
 
 export const EDITOR_TOOLS = RAIL_ORDER.map((key) => byKey.get(key)).filter(Boolean);
+
+// The tools that edit layers on the composed canvas: Properties (whatever is selected),
+// Text (what is written on the photo) and Frame (the frame around it). The canvas shows
+// the layers to drag in these, and the arrow keys move what is selected.
+export function editsLayers(tool) {
+  return tool === "inspect" || tool === "text" || tool === "frame";
+}
+
+// The tool the layers are locked in: Split cuts the artboard as it is (docs/edit-document.md
+// 8.9). Rows are still selected in the layers panel, and Undo is the one history (D1, D2);
+// what would change a layer is not taken: the rows' buttons, names, drags and menu, the
+// layer keys, a file dropped in. One gate at the editor's ways in, none in the history.
+export function locksLayers(tool) {
+  return tool === "split";
+}

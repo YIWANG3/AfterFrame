@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, protocol, net, safeStorage, clipboard, nativeImage, nativeTheme, screen, sharedTexture } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 
@@ -27,6 +27,7 @@ const browseIpc = require("./ipc/browse");
 const assetsIpc = require("./ipc/assets");
 const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
+const overwriteIpc = require("./ipc/overwrite");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
 const frameLogosIpc = require("./ipc/frameLogos");
@@ -40,6 +41,7 @@ const systemFontsIpc = require("./ipc/systemFonts");
 const videoIpc = require("./ipc/video");
 const nativeDragIpc = require("./ipc/nativeDrag");
 const nativeVideoIpc = require("./ipc/nativeVideo");
+const largeImageIpc = require("./ipc/largeImage");
 const { importableRoots } = require("./importRoots");
 const { createAgentBridge } = require("./agentBridge");
 const watcherModule = require("./watcher");
@@ -51,6 +53,8 @@ const { createCatalogState } = require("./catalog");
 const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 const { createImageMetadataWriter } = require("./imageMetadata");
+const { createHeldOriginals } = require("./heldOriginals");
+const { removeUnfinished } = require("./atomicReplace");
 const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
 const { createTokenStore } = require("./tokens");
@@ -214,8 +218,13 @@ const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, si
 // Image write-back with the original's EXIF/XMP, and the background-task
 // starters — see ./imageMetadata.js and ./tasks.js. Both reach the ipc/mcp
 // modules through the host built below.
-const { writeImageWithSourceMetadata } = createImageMetadataWriter({
+const { writeImageWithSourceMetadata, encodeImageWithSourceMetadata, readSourceParts } = createImageMetadataWriter({
   readSourceMetadata: (sourcePath) => sidecarCommands.readImageMetadata(sourcePath),
+});
+// The files the editor is overwriting, as they were — see ./heldOriginals.js.
+const heldOriginals = createHeldOriginals({
+  dir: path.join(app.getPath("userData"), "edit-originals"),
+  isAllowed: media.isAllowedMediaPathLoaded,
 });
 // The apis registered modules hand to the ones after them — see ./host.js.
 const services = createServices();
@@ -232,13 +241,14 @@ const tasks = createTaskStarters({
   onImportStarted: () => services.pipeline?.importStarted(),
   deferUntilImportsEnd: (type, options) => services.pipeline?.deferUntilImportsEnd(type, options),
   onJobResumed: (jobId) => services.pipeline?.jobResumed(jobId),
+  pinRepaintInput: heldOriginals.pin,
 });
-const { startImportTask } = tasks;
 
-async function registerRoots(rootType, paths) {
+async function registerRoots(rootType, paths, catalogPath = catalog.path()) {
   // A dropped file the catalog doesn't import is no root (the import's
   // summary counts it as skipped); folders are, whatever they hold.
-  const uniquePaths = importableRoots([...new Set((paths || []).filter(Boolean))]);
+  const uniquePaths = await importableRoots([...new Set((paths || []).filter(Boolean))]);
+  if (catalog.path() !== catalogPath) return null;
   if (!uniquePaths.length) {
     return [];
   }
@@ -277,7 +287,7 @@ const sample = createSampleCatalog({
   catalog, source: samplePhotosSource,
   transport: sidecarTransport, commands: sidecarCommands,
   // Through the pipeline: behind an import already running it waits its turn.
-  startImportTask: (options) => (services.pipeline ? services.pipeline.startImport(options) : startImportTask(options)),
+  startImportTask: (options) => services.pipeline.startImport(options),
   switchCatalogTo, registerRoots,
 });
 
@@ -285,12 +295,14 @@ async function switchCatalogTo(nextCatalogPath) {
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
     catalog.set(null);
+    services.pipeline?.catalogChanged();
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
     stopResidentSidecar();
     return true;
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
+  services.pipeline?.catalogChanged();
   services.watcher?.rebuild?.();
   console.log("[ipc:switch-catalog] catalog set to:", catalog.path());
   stopResidentSidecar(); // next sidecar call restarts it bound to the new catalog
@@ -303,7 +315,6 @@ async function switchCatalogTo(nextCatalogPath) {
   services.mcp?.clearPreviewCache();
   await sample.prepareCatalogPath();
   void services.people?.recoverQueuedPeopleJobs?.();
-  services.pipeline?.catalogChanged();
   // Persist last catalog path for next launch
   if (catalog.path()) {
     await updateAppSettings((s) => ({ ...s, lastCatalogPath: catalog.path() }));
@@ -314,7 +325,7 @@ async function switchCatalogTo(nextCatalogPath) {
 ipcMain.handle("workspace:switch-catalog", (_event, nextCatalogPath) => switchCatalogTo(nextCatalogPath));
 ipcMain.handle("workspace:open-sample-catalog", () => sample.openSampleCatalog());
 ipcMain.handle("workspace:reset-sample-catalog", () => sample.openSampleCatalog({ reset: true }));
-ipcMain.handle("workspace:register-roots", (_event, rootType, paths) => registerRoots(rootType, paths));
+ipcMain.handle("workspace:register-roots", (_event, rootType, paths, catalogPath) => registerRoots(rootType, paths, catalogPath));
 
 const dialogs = dialogsIpc.createDialogs({ dialog, BrowserWindow, readAppSettings, updateAppSettings });
 
@@ -331,14 +342,14 @@ const transcodeToJpeg = createTranscoder({
 // is frozen. Built once, here, after every part above exists; the modules
 // below destructure what they use.
 const host = createHost({
-  app, ipcMain, dialog, shell, BrowserWindow, nativeImage, clipboard, sharp,
+  app, ipcMain, dialog, shell, BrowserWindow, nativeImage, clipboard, sharedTexture, sharp,
   platform: process.platform, isPackaged, rootDir, resourcesPath: process.resourcesPath, nativeBin, sidecarSrc,
   getUserDataPath: () => app.getPath("userData"), t,
   getAppSettingsPath, readAppSettings, updateAppSettings, readCatalogSettings, updateCatalogSettings,
   catalog, commands: sidecarCommands, launchSidecarJob, registerRoots,
   tasks, tokens, media, mediaHttp, transcodeToJpeg,
   getMainWindow, appShell, locale, agentBridge,
-  dialogs, writeImageWithSourceMetadata,
+  dialogs, writeImageWithSourceMetadata, encodeImageWithSourceMetadata, readSourceParts, heldOriginals,
   services,
 });
 
@@ -349,8 +360,7 @@ jobsIpc.register(host);
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
 services.set("people", peopleIpc.register(host));
-// What happens around imports: follow-ups, analysis making way, the queue
-// for callers without one (./pipeline.js).
+// The import queue, follow-ups and analysis making way (./pipeline.js).
 services.set("pipeline", createImportPipeline({
   commands: sidecarCommands,
   tasks,
@@ -361,11 +371,13 @@ services.set("pipeline", createImportPipeline({
   announce: (jobId, jobType) => {
     if (jobId) agentBridge.broadcastCatalogChanged("jobs", { jobId, jobType });
   },
+  filed: () => agentBridge.broadcastCatalogChanged("collections", { reason: "import" }),
+  importFailed: () => agentBridge.broadcastCatalogChanged("jobs", { reason: "import", importFailed: true }),
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 browseIpc.register(host);
 assetsIpc.register(host);
-renditionInfoIpc.register(host);
+services.set("renditionInfo", renditionInfoIpc.register(host));
 
 ipcMain.on("app:get-media-port", (event) => {
   event.returnValue = mediaHttp.port();
@@ -377,6 +389,8 @@ settingsTransferIpc.register(host);
 appSettingsIpc.register(host);
 // macOS plays originals with AVPlayer — see ./ipc/nativeVideo.js.
 nativeVideoIpc.register(host);
+// Photos straight to the GPU in the lightbox — see ./ipc/largeImage.js.
+const largeImage = largeImageIpc.register(host);
 // Playback proxy + keyframe filmstrip — see ./ipc/video.js.
 videoIpc.register(host);
 // Dev only: tells the renderer when electron/, shared/, features/ or the
@@ -403,6 +417,7 @@ ipcMain.handle("app:mcp-status", () => services.mcp?.getStatus() ?? { status: "s
 agentClientsIpc.register(host);
 
 services.set("saveFile", saveFileIpc.register(host));
+overwriteIpc.register(host);
 frameLogosIpc.register(host);
 frameTemplatesIpc.register(host);
 // The feature modules (features/<id>/manifest.mjs `electron`): the LUT
@@ -421,7 +436,12 @@ if (devServerUrl) {
 ipcMain.on("workspace:is-packaged", (event) => { event.returnValue = isPackaged; });
 // The preload is sandboxed and cannot require shared/ipcChannels.mjs itself;
 // it asks for the rows synchronously and builds its invoke bindings from them.
-ipcMain.on("app:ipc-methods", (event) => { event.returnValue = IPC_METHODS; });
+// A build without the GPU decoder leaves its methods out, so the lightbox
+// shows an <img> without asking for the GPU first (api.has).
+const OFFERED_IPC_METHODS = largeImage.available
+  ? IPC_METHODS
+  : IPC_METHODS.filter(([, channel]) => !largeImageIpc.CHANNELS.includes(channel));
+ipcMain.on("app:ipc-methods", (event) => { event.returnValue = OFFERED_IPC_METHODS; });
 
 ipcMain.handle("workspace:info", () => catalog.info());
 // The renderer owns the theme (dark / light / system). Mirror it into the
@@ -464,6 +484,9 @@ app.whenReady().then(async () => {
       .then((removed) => { if (removed.length) console.log(`[models] removed ${removed.length} compiled models left in the temp folder`); })
       .catch((err) => console.warn("[models] could not remove compiled models left in the temp folder:", err?.message || err));
   }
+
+  // Copies of overwritten originals that a crash left.
+  void heldOriginals.removeLeftovers();
 
   const catalogPreparation = sample.prepareCatalogPath().finally(() => {
     // A paused task remains paused; only queued durable people tasks are
@@ -517,5 +540,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  removeUnfinished();
+  heldOriginals.releaseAll();
   stopResidentSidecar();
 });

@@ -59,6 +59,7 @@ test("a context menu keeps the arrows from the grid under it; Escape closes the 
   await cards().first().click();
   await expect(cards().first()).toHaveAttribute("data-selected", "true");
   await cards().first().click({ button: "right" });
+  await window.getByRole("button", { name: "File Actions", exact: true }).hover();
   const menuItem = window.getByText("Copy File Path", { exact: true });
   await expect(menuItem).toBeVisible();
 
@@ -221,7 +222,7 @@ test("in the editor, Escape closes the color picker and not the editor", async (
 
   await window.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible();
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
 
   // A press on a canvas layer closes it too (the layer stops the press from
   // bubbling), so the editor has its keys back.
@@ -229,6 +230,44 @@ test("in the editor, Escape closes the color picker and not the editor", async (
   await expect(picker).toBeVisible();
   await window.locator(`[data-editor-layer-wrapper="${layer.id}"]`).click();
   await expect(picker).toHaveCount(0);
+  await closeEditor(window);
+});
+
+test("in the editor, a layer row's menu keeps the arrows and Delete from the layers, Escape closes it alone; in a row's name Escape ends the name alone", async () => {
+  const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1 }).then((rows) => rows[0]));
+  await openEditorOn(window, row, "text");
+  const editor = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+  await editor("setLayersPanel", true);
+  try {
+    const layer = await editor("addTextLayer", "Menu");
+    const panelRow = window.getByTestId("layers-panel").locator(`[data-layer-row="${layer.id}"]`);
+    await expect(panelRow).toBeVisible();
+    await editor("waitForRender");
+    const before = await editor("getState");
+    const held = ({ layers, historyIndex, selectedIds }) => ({ layers: layers.map(({ id, x, y }) => [id, x, y]), historyIndex, selectedIds });
+
+    await panelRow.click({ button: "right" });
+    const menu = window.getByTestId("layer-menu");
+    await expect(menu).toBeVisible();
+    await window.keyboard.press("ArrowRight");
+    await window.keyboard.press("Delete");
+    await window.waitForTimeout(400);
+    expect(held(await editor("getState")), "the layer as it was").toEqual(held(before));
+    await window.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    expect(await editor("getEditorOpen")).toBe(true);
+    expect((await editor("getState")).selectedIds).toEqual([layer.id]);
+
+    await panelRow.dblclick();
+    const field = panelRow.locator("input");
+    await expect(field).toBeFocused();
+    await window.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+    expect(await editor("getEditorOpen")).toBe(true);
+    expect((await editor("getState")).selectedIds).toEqual([layer.id]);
+  } finally {
+    await editor("setLayersPanel", false);
+  }
   await closeEditor(window);
 });
 

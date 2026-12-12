@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cat, Check, Dog, LoaderCircle, PawPrint, RefreshCw, ScanFace, Settings2, Trash2, UsersRound, X } from "lucide-react";
+import { Cat, Check, Dog, GitMerge, LoaderCircle, PawPrint, RefreshCw, ScanFace, Settings2, Trash2, UsersRound, X } from "lucide-react";
 import { Button, cx } from "../ui";
 import { localFileUrl } from "../utils/format";
 import FaceCrop from "./FaceCrop";
@@ -9,6 +9,7 @@ import LibraryToolbar from "./LibraryToolbar";
 import NamePersonPopover from "./NamePersonPopover";
 import { confirm } from "./confirm";
 import { ownsKeys } from "../ui/layers";
+import { draggedPeople, draggedPeopleOrigin, endPeopleDrag, planGroupMerge, startPeopleDrag } from "./peopleDrag";
 
 // Unnamed groups this small sort behind the frequent faces — the two-face
 // fragments are reachable by scrolling, but the people worth naming lead.
@@ -25,7 +26,11 @@ function readDismissed(catalogKey) {
   try { return window.localStorage.getItem(petsPromptKey(catalogKey)) === "1"; } catch { return false; }
 }
 
-function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMenu }) {
+function PersonTile({
+  group, selected, dragging, dropTarget,
+  onSelect, onOpen, onAddName, onContextMenu,
+  onDragStart, onDragEnd, onDragOver, onDragLeave, onDrop,
+}) {
   const { t } = useTranslation("nav");
   const named = !!group.name?.trim();
   const pet = isPet(group);
@@ -34,10 +39,21 @@ function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMen
   const openLabel = t("people.openGroup", { name: group.name || t(pet ? "people.unnamedPet" : "people.unnamed") });
 
   return (
-    <div className="group/tile relative flex flex-col items-center" data-person-group={group.group_id}>
+    <div
+      className={cx("group/tile relative flex flex-col items-center transition-opacity", dragging ? "opacity-45" : "")}
+      data-person-group={group.group_id}
+      data-dragging={dragging ? "true" : undefined}
+      data-merge-target={dropTarget ? "true" : undefined}
+      onDragOver={(event) => onDragOver(group, event)}
+      onDragLeave={(event) => onDragLeave(group, event)}
+      onDrop={(event) => onDrop(group, event)}
+    >
       {/* aria-label: without it a pet tile is named by its paw badge ("Cat"). */}
       <button
         type="button"
+        draggable
+        onDragStart={(event) => onDragStart(group, event)}
+        onDragEnd={onDragEnd}
         onClick={(event) => onSelect(group, event)}
         onDoubleClick={() => onOpen(group)}
         onContextMenu={(event) => onContextMenu(group, event)}
@@ -45,7 +61,7 @@ function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMen
         aria-label={openLabel}
         className={cx(
           "relative block overflow-hidden rounded-xl transition",
-          selected ? "ring-2 ring-accent/80" : "",
+          dropTarget ? "scale-[1.04] ring-2 ring-accent" : selected ? "ring-2 ring-accent/80" : "",
         )}
       >
         <FaceCrop
@@ -54,15 +70,15 @@ function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMen
           alt=""
           className={cx(
             "h-[104px] w-[104px] rounded-xl border shadow-sm transition",
-            selected ? "border-accent/60" : "border-border/50 group-hover/tile:border-accent/45",
+            dropTarget ? "border-accent" : selected ? "border-accent/60" : "border-border/50 group-hover/tile:border-accent/45",
           )}
         />
-        {selected && (
+        {selected && !dropTarget && (
           <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-accent text-app shadow-sm">
             <Check className="h-3.5 w-3.5 stroke-[2.5]" />
           </span>
         )}
-        {pet && (
+        {pet && !dropTarget && (
           <span
             data-testid="pet-badge"
             title={t(`people.${group.subject}`)}
@@ -70,6 +86,15 @@ function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMen
             className="absolute bottom-1.5 left-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white shadow-sm"
           >
             <PawPrint className="h-3 w-3" />
+          </span>
+        )}
+        {dropTarget && (
+          <span
+            data-testid="merge-drop-badge"
+            className="pointer-events-none absolute inset-x-1.5 bottom-1.5 flex items-center justify-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm"
+          >
+            <GitMerge className="h-3 w-3 shrink-0" />
+            <span className="truncate">{t("people.dropToMerge")}</span>
           </span>
         )}
       </button>
@@ -102,7 +127,7 @@ function PersonTile({ group, selected, onSelect, onOpen, onAddName, onContextMen
 export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalogKey }) {
   const { t } = useTranslation("nav");
   const {
-    groups: allGroups, loading, failed, load, selectedId, select, rename, merge, deleteGroups, scan,
+    groups: allGroups, loading, failed, load, selectedId, select, rename, merge, mergeMany, deleteGroups, scan,
     requestScan, modelMissing, modelNeedsMacOS, petsReady,
   } = people;
   const [show, setShow] = useState("all");
@@ -118,10 +143,14 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
   const [naming, setNaming] = useState(null); // { group, anchorRect }
   const [groupMenu, setGroupMenu] = useState(null); // { group, x, y }
   const [selectedIds, setSelectedIds] = useState(() => new Set(selectedId ? [selectedId] : []));
+  const [draggingIds, setDraggingIds] = useState([]);
+  const [dropTargetId, setDropTargetId] = useState(null);
   const selectionAnchorRef = useRef(selectedId || null);
   const scrollRef = useRef(null);
   const sentinelRef = useRef(null);
   const gridRef = useRef(null);
+  const dragScrollSpeed = useRef(0);
+  const mergingRef = useRef(false);
 
   const namedGroups = useMemo(() => allGroups.filter((group) => group.name?.trim()), [allGroups]);
 
@@ -229,6 +258,116 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
       const removed = new Set(ids);
       setSelectedIds((current) => new Set([...current].filter((groupId) => !removed.has(groupId))));
     } catch { /* usePeopleGroups already surfaced the error */ }
+  }
+
+  function endDrag() {
+    endPeopleDrag();
+    setDraggingIds([]);
+    setDropTargetId(null);
+    dragScrollSpeed.current = 0;
+  }
+
+  useEffect(() => {
+    if (!draggingIds.length) return undefined;
+    const end = () => setTimeout(endDrag, 0);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => { window.removeEventListener("dragend", end); window.removeEventListener("drop", end); };
+  }, [draggingIds.length]);
+
+  useEffect(() => {
+    if (!draggingIds.length) return undefined;
+    let frame;
+    const step = () => {
+      if (scrollRef.current && dragScrollSpeed.current) scrollRef.current.scrollTop += dragScrollSpeed.current;
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(frame); dragScrollSpeed.current = 0; };
+  }, [draggingIds.length]);
+
+  async function confirmMerge(plan) {
+    if (!plan || mergingRef.current) return;
+    const { survivor, absorbed, totalCount } = plan;
+    const pet = isPet(survivor);
+    const survivorName = survivor.name?.trim() || "";
+    const absorbedName = absorbed.length === 1 ? (absorbed[0].name?.trim() || "") : "";
+    const groupCount = absorbed.length + 1;
+    const title = survivorName
+      ? absorbed.length > 1
+        ? t("people.mergeManyIntoNamedTitle", { count: absorbed.length, name: survivorName })
+        : absorbedName
+          ? t("people.mergeNamedIntoNamedTitle", { source: absorbedName, target: survivorName })
+          : t("people.mergePrompt", { name: survivorName })
+      : t(pet ? "people.mergeUnnamedPetsTitle" : "people.mergeUnnamedPeopleTitle", { count: groupCount });
+    const approved = await confirm({
+      title,
+      message: t(pet ? "people.mergeDragPetsMessage" : "people.mergeDragFacesMessage", { count: totalCount }),
+      detail: survivorName
+        ? t("people.mergeDragNamedDetail", { name: survivorName })
+        : t("people.mergeDragUnnamedDetail"),
+      icon: GitMerge,
+      confirmLabel: t("people.mergeConfirm"),
+      cancelLabel: t("people.deleteCancel"),
+    });
+    if (!approved) return;
+    mergingRef.current = true;
+    const sourceIds = absorbed.map((item) => item.group_id);
+    const toastTitle = survivorName
+      ? t("people.mergedIntoToast", { name: survivorName })
+      : t("people.mergedCountToast", { count: groupCount });
+    try {
+      if (mergeMany) {
+        await mergeMany(sourceIds, survivor.group_id, toastTitle);
+      } else {
+        for (const sourceId of sourceIds) await merge(sourceId, survivor.group_id);
+      }
+      setSelectedIds(new Set([survivor.group_id]));
+      selectionAnchorRef.current = survivor.group_id;
+      select(survivor.group_id);
+    } catch { /* usePeopleGroups already surfaced the error */ }
+    finally {
+      mergingRef.current = false;
+    }
+  }
+
+  function handleTileDragStart(group, event) {
+    if (naming || mergingRef.current) { event.preventDefault(); return; }
+    const ids = selectedIds.has(group.group_id) ? [...selectedIds] : [group.group_id];
+    setGroupMenu(null);
+    startPeopleDrag(event.dataTransfer, ids, group.group_id);
+    setDraggingIds(ids);
+  }
+
+  function handleTileDragOver(group, event) {
+    const ids = draggingIds.length ? draggingIds : draggedPeople(event);
+    if (!ids.length) return;
+    const plan = planGroupMerge(allGroups, ids, group.group_id, { dragOriginId: draggedPeopleOrigin() });
+    if (!plan) {
+      if (dropTargetId === group.group_id) setDropTargetId(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dropTargetId !== group.group_id) setDropTargetId(group.group_id);
+  }
+
+  function handleTileDragLeave(group, event) {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+      setDropTargetId((current) => (current === group.group_id ? null : current));
+    }
+  }
+
+  function handleTileDrop(group, event) {
+    const ids = draggingIds.length ? draggingIds : draggedPeople(event);
+    const origin = draggedPeopleOrigin();
+    if (!ids.length) return;
+    const plan = planGroupMerge(allGroups, ids, group.group_id, { dragOriginId: origin });
+    endDrag();
+    if (!plan) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void confirmMerge(plan);
   }
 
   // Keyboard selection over the wall, same feel as the sticker grid: arrows
@@ -367,7 +506,20 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
         )}
       />
 
-      <main ref={scrollRef} data-testid="gallery-scroll" className="min-h-0 flex-1 overflow-y-auto p-6">
+      <main
+        ref={scrollRef}
+        data-testid="gallery-scroll"
+        className="min-h-0 flex-1 overflow-y-auto p-6"
+        onDragOver={(event) => {
+          const ids = draggingIds.length ? draggingIds : draggedPeople(event);
+          if (!ids.length) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          dragScrollSpeed.current = event.clientY < rect.top + 48 ? -10 : event.clientY > rect.bottom - 48 ? 10 : 0;
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) dragScrollSpeed.current = 0;
+        }}
+      >
         {showPetsPrompt && (
           <div data-testid="pets-prompt" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-[12px] text-muted">
             <PawPrint className="h-3.5 w-3.5 shrink-0 text-muted2" />
@@ -403,9 +555,16 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                   key={group.group_id}
                   group={group}
                   selected={selectedIds.has(group.group_id)}
+                  dragging={draggingIds.includes(group.group_id)}
+                  dropTarget={dropTargetId === group.group_id}
                   onSelect={handleSelect}
                   onOpen={onOpenGroup}
                   onAddName={(target, anchorRect) => setNaming({ group: target, anchorRect })}
+                  onDragStart={handleTileDragStart}
+                  onDragEnd={endDrag}
+                  onDragOver={handleTileDragOver}
+                  onDragLeave={handleTileDragLeave}
+                  onDrop={handleTileDrop}
                   onContextMenu={(target, event) => {
                     event.preventDefault();
                     let groupIds;

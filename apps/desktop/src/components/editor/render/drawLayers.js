@@ -1,12 +1,15 @@
 // Layer renderer — turns layer state (text + sticker) into pixels on a canvas
 // context. Pure: takes everything it needs as args, no React, no globals
-// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts).
-// Used by both the inline-apply path and the export-to-disk path.
+// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
+// and layerDrawer's loadLayerPictures loads pictures).
+// The render plan's canvas executor draws a document's nodes with it (drawables.js,
+// executors/canvas2d.js): the saves and the Frame panel's thumbnails.
 
-import { drawScrim, hexToRgba } from "./canvasHelpers";
+import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
 import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
+import { loadStickers } from "./stickerPictures";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
@@ -20,13 +23,7 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
   const scale = canvasWidth / 1920;
   for (const layer of layersToRender) {
     if (layer.type === "overlay") {
-      const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
-      drawScrim(ctx, layer, {
-        x: r.x * canvasWidth,
-        y: r.y * canvasHeight,
-        width: r.width * canvasWidth,
-        height: r.height * canvasHeight,
-      });
+      drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
     const px = layer.x * canvasWidth;
@@ -39,6 +36,39 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
 
     drawTextLayer(ctx, scale, px, py, layer);
   }
+}
+
+// A wash over its box (overlayRect), turned about the box's centre by its rotation: a
+// document's wash has one, 0 while the photo cannot be turned as a layer (docs/edit-
+// document.md 13.3, item 24).
+function drawWash(ctx, layer, canvasWidth, canvasHeight) {
+  const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+  const rect = { x: r.x * canvasWidth, y: r.y * canvasHeight, width: r.width * canvasWidth, height: r.height * canvasHeight };
+  if (!layer.rotation) {
+    drawScrim(ctx, layer, rect);
+    return;
+  }
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((layer.rotation * Math.PI) / 180);
+  ctx.translate(-cx, -cy);
+  drawScrim(ctx, layer, rect);
+  ctx.restore();
+}
+
+/** drawLayersOnCanvas for a save that may be drawn later: with the stickers'
+ *  pictures as they are now. One leaves the cache with the last layer that
+ *  shows it (useStickerImageCache), and the save may still have that layer. One
+ *  that was just added, or whose layer an undo brought back, may not be in the
+ *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures). */
+export function layerDrawer(stickerImageCache) {
+  const pictures = new Map(stickerImageCache);
+  return {
+    loadLayerPictures: (layers) => loadStickers(layers, pictures),
+    drawLayersToCtx: (ctx, width, height, layers) => drawLayersOnCanvas(ctx, width, height, layers, pictures),
+  };
 }
 
 function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache) {
@@ -62,17 +92,13 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   const pad = Math.ceil(outlinePx) + 4;
   const offW = Math.ceil(widthPx + pad * 2);
   const offH = Math.ceil(heightPx + pad * 2);
-  const off = document.createElement("canvas");
-  off.width = offW;
-  off.height = offH;
+  const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
 
   if (outlinePx > 0) {
     // Stamp source img at offsets along a circle to dilate alpha, then tint
     // to outline color via source-in compositing.
-    const maskCanvas = document.createElement("canvas");
-    maskCanvas.width = offW;
-    maskCanvas.height = offH;
+    const maskCanvas = scratchCanvas(ctx, offW, offH);
     const mCtx = maskCanvas.getContext("2d");
     const stamps = 24;
     for (let i = 0; i < stamps; i++) {
@@ -206,9 +232,7 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   const offW = Math.ceil(tw + padX * 2);
   const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
 
-  const off = document.createElement("canvas");
-  off.width = offW;
-  off.height = offH;
+  const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
   offCtx.font = ctx.font;
   offCtx.textAlign = layer.align;

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Brain, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
+import { X, Brain, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
 import api from "../api";
 import { DesktopOnlyPane, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { oneOf, readPref, writePref } from "../utils/prefs";
+import ExportSettings from "./settings/ExportSettings";
 import GeneralSettings from "./settings/GeneralSettings";
 import AnnotationSettings from "./settings/AnnotationSettings";
 import { settingsTabs } from "../../features/index.js";
@@ -29,6 +30,7 @@ import useUpdateState, { hasUpdate } from "../hooks/useUpdateState";
 // `settingsTabs`, today AI Repaint), and TAB_ORDER puts them in order.
 const CORE_TABS = [
   { id: "general", key: "general", icon: Languages },
+  { id: "export", key: "export", icon: Download, cap: "fileSystem" },
   { id: "shortcuts", key: "shortcuts", icon: Keyboard },
   { id: "ai", key: "ai", icon: Brain, cap: "annotation" },
   { id: "people", key: "people", icon: UsersRound, cap: "people" },
@@ -40,7 +42,7 @@ const CORE_TABS = [
 
 // Top to bottom. Every tab, core or feature, has its place here: a new
 // feature adds its id, or Settings refuses to open.
-const TAB_ORDER = ["general", "shortcuts", "ai", "repaint", "people", "watermark", "library", "integrations", "about"];
+const TAB_ORDER = ["general", "export", "shortcuts", "ai", "repaint", "people", "watermark", "library", "integrations", "about"];
 
 const tabById = new Map([...CORE_TABS, ...settingsTabs].map((entry) => [entry.id, entry]));
 const unplacedTabs = [...tabById.keys()].filter((id) => !TAB_ORDER.includes(id));
@@ -56,6 +58,8 @@ const rememberedTab = () => readPref(TAB_PREF, "general", oneOf(TABS.map((entry)
 export default function SettingsOverlay({
   open,
   initialTab = null,
+  editors,
+  onEditorsChange,
   onClose,
   theme,
   setTheme,
@@ -135,6 +139,7 @@ export default function SettingsOverlay({
             const pane = (
               <>
                 {tab === "general" && <GeneralSettings theme={theme} setTheme={setTheme} />}
+                {tab === "export" && <ExportSettings />}
                 {tab === "shortcuts" && <ShortcutsSettings />}
                 {tab === "ai" && <AnnotationSettings />}
                 {settingsTabs.map(({ id, Pane }) => (tab === id ? <Pane key={id} /> : null))}
@@ -143,7 +148,7 @@ export default function SettingsOverlay({
                 {tab === "library" && (
                   <LibrarySettings info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} />
                 )}
-                {tab === "integrations" && <IntegrationsSettings />}
+                {tab === "integrations" && <IntegrationsSettings editors={editors} onEditorsChange={onEditorsChange} />}
                 {tab === "about" && <AboutSettings />}
               </>
             );

@@ -4,11 +4,11 @@
 
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Unlink, ScanFace, Flag, FlagOff, Play } from "lucide-react";
+import { Unlink, Unplug, ScanFace, Flag, FlagOff, Play } from "lucide-react";
 import api from "../api";
 import { fileName, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
-import { awaitingThumbnail } from "./galleryRepair";
+import { awaitingThumbnail, cardImagePath } from "./galleryRepair";
 import { CAPTION_HEIGHT } from "./galleryLayout";
 
 // mm:ss (or h:mm:ss) for the video duration badge.
@@ -97,6 +97,7 @@ function createDragPreview(sourceElement, count) {
 const GalleryCard = memo(function GalleryCard({
   item,
   selected,
+  draggable = true,
   onSelect,
   onOpen,
   onContextMenu,
@@ -118,9 +119,8 @@ const GalleryCard = memo(function GalleryCard({
   // on its way: the import makes thumbnails in batches behind its reading.
   const awaiting = awaitingThumbnail(item);
   const totalHeight = height + captionHeight;
-  const previewSrc = item.preview_path || item.image_path
-    ? localFileUrl(item.preview_path || item.image_path) + (bustToken || item.modified_time ? `?r=${encodeURIComponent(bustToken || item.modified_time)}` : "")
-    : null;
+  const cardPath = cardImagePath(item);
+  const previewSrc = cardPath ? localFileUrl(cardPath, bustToken || item.modified_time) : null;
 
   // Video hover-scrub: lazily fetch a keyframe filmstrip on first hover, then
   // map cursor-x → frame so dragging across the card scrubs the clip.
@@ -155,6 +155,11 @@ const GalleryCard = memo(function GalleryCard({
       onDoubleClick={() => onOpen?.(item.asset_id)}
       onContextMenu={(event) => onContextMenu(event, item)}
       onDragStart={(event) => {
+        // The picture in it is one a finger can pick up too.
+        if (!draggable) {
+          event.preventDefault();
+          return;
+        }
         const payload = onPrepareDragSelection?.(item.asset_id) || {
           assetIds: [item.asset_id],
           imagePaths: [item.image_path],
@@ -214,7 +219,7 @@ const GalleryCard = memo(function GalleryCard({
       data-asset-type={item.asset_type}
       data-image-path={item.image_path}
       data-flag={item.app_flag === 1 ? "pick" : item.app_flag === -1 ? "reject" : "none"}
-      draggable
+      draggable={draggable}
       className="group absolute text-left"
       style={{
         width: `${width}px`,
@@ -244,7 +249,7 @@ const GalleryCard = memo(function GalleryCard({
           <div className="flex h-full w-full items-center justify-center text-[11px] text-muted" data-preview-pending={importRunning ? "true" : undefined}>
             {importRunning ? t("gallery.previewPending") : t("gallery.noPreview")}
           </div>
-        ) : item.preview_path || item.image_path ? (
+        ) : previewSrc ? (
           <PreviewImage
             src={previewSrc}
             alt={item.stem}
@@ -274,10 +279,11 @@ const GalleryCard = memo(function GalleryCard({
         {item.exists_on_disk === false ? (
           <div
             className="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[rgba(120,70,8,0.94)] px-1.5 py-0.5 text-[10px] font-medium text-[#FAEEDA]"
-            title={t("gallery.missingTip")}
+            title={item.source_offline ? t("gallery.offlineTip") : t("gallery.missingTip")}
+            data-source-state={item.source_offline ? "offline" : "missing"}
           >
-            <Unlink className="h-2.5 w-2.5" />
-            {t("gallery.missing")}
+            {item.source_offline ? <Unplug className="h-2.5 w-2.5" /> : <Unlink className="h-2.5 w-2.5" />}
+            {item.source_offline ? t("gallery.offline") : t("gallery.missing")}
           </div>
         ) : null}
         {item.has_face ? (

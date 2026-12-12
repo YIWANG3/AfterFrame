@@ -1,44 +1,74 @@
 """What the app asks about a watched folder.
 
 The folder watcher and the startup catch-up report files; before importing
-anything the app asks which of them are new to the catalog (scan_new_media),
+anything the app asks which of them are new to the catalog (scan_new_media,
+which the catch-up runs as a job: job_runner.run_watched_scan_job),
 which reported changes an import would act on (changed_media), and has the
 ones a user re-exported in place re-read (refresh_paths). None of this reads
 EXIF or matches RAWs: a normal start over an unchanged library does nothing
-visible.
+visible. refresh_overwritten is the app's own overwrite of a photo, taken in
+before the folder reports it.
 """
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .catalog import CatalogPaths
-from .db import list_assets_for_preview
+from .db import list_assets_for_preview, upsert_image_asset
+from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
 from .reverse_lookup import iter_image_files, resolve_image_batch, unchanged_asset_id
+from .source_readiness import validate_source_ready, validate_source_unchanged
 
 
-def scan_new_media(connection: sqlite3.Connection, directories: list[Path]) -> dict[str, Any]:
+def scan_new_media(
+    connection: sqlite3.Connection,
+    directories: list[Path],
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     """Which media files under these folders are not yet in the catalog (and
     not user-deleted). A directory walk plus indexed lookups; the caller
-    imports only `new_files`."""
+    imports only `new_files`.
+
+    A folder at a time: `progress` is told after each one, {processed: the
+    folders done, total, files: the files listed so far}. A folder that isn't
+    there, its drive not connected, is passed over and named in
+    `unreachable`."""
     known = {row["path"] for row in connection.execute("SELECT path FROM asset_files")}
     tombstoned = {row["path"] for row in connection.execute("SELECT path FROM deleted_files")}
     new_files: list[str] = []
+    unreachable: list[str] = []
     seen: set[str] = set()  # nested watched dirs (a dir inside another) yield dupes
     scanned = known_hit = tombstoned_hit = 0
-    for path in iter_image_files(directories):
-        scanned += 1
-        key = str(path)
-        if key in tombstoned:
-            tombstoned_hit += 1
-        elif key in known:
-            known_hit += 1
-        elif key not in seen:
-            seen.add(key)
-            new_files.append(key)
-    return {"new_files": new_files, "scanned": scanned, "known": known_hit, "tombstoned": tombstoned_hit}
+    for index, directory in enumerate(directories, start=1):
+        if not os.path.exists(directory):
+            unreachable.append(str(directory))
+        else:
+            for path in iter_image_files([directory]):
+                scanned += 1
+                key = str(path)
+                if key in tombstoned:
+                    tombstoned_hit += 1
+                elif key in known:
+                    known_hit += 1
+                elif key not in seen:
+                    seen.add(key)
+                    new_files.append(key)
+        if progress is not None:
+            progress({"processed": index, "total": len(directories), "files": scanned})
+    return {
+        "new_files": new_files,
+        "scanned": scanned,
+        "known": known_hit,
+        "tombstoned": tombstoned_hit,
+        "unreachable": unreachable,
+    }
 
 
 def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str, Any]:
@@ -85,13 +115,11 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
 _NO_PREVIEWS = {"generated": 0, "skipped": 0, "failed": 0, "deferred": 0, "total": 0}
 
 
-def refresh_paths(connection: sqlite3.Connection, catalog: CatalogPaths, paths: list[Path]) -> dict[str, Any]:
-    """Re-read these files (rewritten in place by an editor): resolve them
-    again and remake their thumbnails. HD previews are remade only where one
-    exists — a disk refresh must not create HD previews for a library that
-    has HD generation off."""
-    paths = list(dict.fromkeys(path.resolve() for path in paths))
-    resolve_result = resolve_image_batch(connection, paths, refresh=True, validate_sources=True, persist_roots=False)
+def _remake_previews(
+    connection: sqlite3.Connection, catalog: CatalogPaths, paths: list[Path]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The thumbnails, with the colours and the look-alike hash read off them,
+    and the HD previews there are."""
     service = PreviewService(catalog)
     preview_result = service.generate_batch(connection, kind="preview", force=True, paths=paths)
     hd_paths = [
@@ -99,18 +127,115 @@ def refresh_paths(connection: sqlite3.Connection, catalog: CatalogPaths, paths: 
         for row in list_assets_for_preview(connection, kind="preview-hd", paths=paths)
         if row["existing_relative_path"] and row["existing_status"] == "ready"
     ]
-    preview_hd_result = (
-        service.generate_batch(connection, kind="preview-hd", force=True, paths=hd_paths) if hd_paths else dict(_NO_PREVIEWS)
-    )
+    if not hd_paths:
+        return preview_result, dict(_NO_PREVIEWS)
+    return preview_result, service.generate_batch(connection, kind="preview-hd", force=True, paths=hd_paths)
+
+
+def refresh_paths(connection: sqlite3.Connection, catalog: CatalogPaths, paths: list[Path]) -> dict[str, Any]:
+    """Re-read these files (rewritten in place by an editor): resolve them
+    again and remake their thumbnails. HD previews are remade only where one
+    exists — a disk refresh must not create HD previews for a library that
+    has HD generation off."""
+    paths = list(dict.fromkeys(path.resolve() for path in paths))
+    resolve_result = resolve_image_batch(connection, paths, refresh=True, validate_sources=True, persist_roots=False)
+    unreadable = int(resolve_result.get("unreadable", {}).get("count", 0))
+    preview_result, preview_hd_result = _remake_previews(connection, catalog, paths)
     return {
         "requested": len(paths),
-        "refreshed": int(resolve_result.get("processed", 0)) - int(resolve_result.get("deferred_files", 0)),
+        "refreshed": int(resolve_result.get("processed", 0)) - int(resolve_result.get("deferred_files", 0)) - unreadable,
         "deferred": max(
             int(resolve_result.get("deferred_files", 0)),
             int(preview_result.get("deferred", 0)),
             int(preview_hd_result.get("deferred", 0)),
         ),
-        "failed": int(preview_result.get("failed", 0)) + int(preview_hd_result.get("failed", 0)),
+        "failed": int(preview_result.get("failed", 0)) + int(preview_hd_result.get("failed", 0)) + unreadable,
+        "preview": preview_result,
+        "preview_hd": preview_hd_result,
+    }
+
+
+# What an edit doesn't change about a photo. The overwritten file may no longer
+# say it: a canvas save keeps the main EXIF fields, not the body's serial
+# number or the fraction of the second that tell one shot from another. The
+# catalog's word for it, then, unless the file said something else by the time
+# it was overwritten.
+_SHOT_FIELDS = (
+    "capture_time", "capture_ids", "camera_make", "camera_model", "lens_make", "lens_model", "lens_specification",
+    "software", "iso", "aperture", "shutter_speed", "focal_length", "flash", "white_balance",
+    "gps_latitude", "gps_longitude",
+)
+
+
+def _catalogued_path(connection: sqlite3.Connection, path: Path) -> Path | None:
+    """The name the catalog has this file under: the one given, also where a
+    folder of it is a link by now, or the real one."""
+    for name in dict.fromkeys((path, path.resolve())):
+        if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (str(name),)).fetchone():
+            return name
+    return None
+
+
+def _shot_of(stored: dict[str, Any], file_size: int | None, as_was: Path | None) -> dict[str, Any]:
+    """What to keep saying about the shot: the record's word when it was read
+    off the file as it was, or when that is gone, else that file's own."""
+    if as_was is None:
+        return stored
+    try:
+        stat = as_was.stat()
+        read_at = datetime.fromisoformat(str(stored.get("modified_time")))
+    except (OSError, ValueError):
+        return stored
+    # The copy keeps the file's time, to the precision of what copied it.
+    if stat.st_size == file_size and abs(stat.st_mtime - read_at.timestamp()) < 0.002:
+        return stored
+    return read_metadata(as_was)
+
+
+def refresh_overwritten(
+    connection: sqlite3.Connection, catalog: CatalogPaths, path: Path, as_was: Path | None = None
+) -> dict[str, Any]:
+    """Take in a photo the editor wrote back over its own file: the record's
+    size, dimensions, fingerprint and time, and its previews. Unlike a
+    re-import, nothing is matched, linked or paired again and the rating
+    stays where the new file lost it: it is the same photo, edited. A file
+    the catalog doesn't hold (removed meanwhile) is not added. `as_was`: a
+    copy of the file before it was overwritten, its size and time too."""
+    catalogued = _catalogued_path(connection, path)
+    if catalogued is None:
+        return {"status": "not_in_catalog", "asset_id": None}
+    path = catalogued
+    row = connection.execute(
+        """
+        SELECT assets.asset_id, assets.asset_type, assets.app_rating, assets.metadata_json, assets.file_size
+        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
+        WHERE asset_files.path = ?
+        """,
+        (str(path),),
+    ).fetchone()
+    if row["asset_type"] != "image":
+        raise ValueError(f"not a photo: {path}")
+
+    marker = validate_source_ready(path)
+    candidate = extract_image_candidate(path)
+    validate_source_unchanged(path, marker)
+    candidate.path = path
+    shot = _shot_of(json.loads(row["metadata_json"] or "{}"), row["file_size"], as_was)
+    for field in _SHOT_FIELDS:
+        if shot.get(field) is not None:
+            setattr(candidate, field, shot[field])
+    upsert_image_asset(connection, candidate, commit=False)
+    if candidate.rating is None:
+        connection.execute("UPDATE assets SET app_rating = ? WHERE asset_id = ?", (row["app_rating"], row["asset_id"]))
+    connection.commit()
+
+    preview_result, preview_hd_result = _remake_previews(connection, catalog, [path])
+    return {
+        "status": "refreshed",
+        "asset_id": row["asset_id"],
+        "width": candidate.width,
+        "height": candidate.height,
+        "file_size": candidate.file_size,
         "preview": preview_result,
         "preview_hd": preview_hd_result,
     }

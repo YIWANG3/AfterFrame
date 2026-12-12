@@ -66,7 +66,7 @@ test.describe("Golden: crop + transform", () => {
       };
     });
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window);
     await window.evaluate(() => window.__afterframeTest.setTool("crop"));
     await waitPreview(window);
@@ -87,14 +87,30 @@ test.describe("Golden: crop + transform", () => {
     expect(m.height).toBe(srcH);
   });
 
-  // Unified-canvas Phase 1 guard: the layer coordinate basis (outputRect) must
-  // be byte-identical to the photo rect (imageRect) while canvas.pad is zero —
-  // otherwise the imageRect→outputRect swap silently shifts every layer.
-  test("outputRect === imageRect at pad=0 (layer basis identity)", async () => {
-    const s = await state(window);
+  // The layer coordinate basis (outputRect) is the photo rect (imageRect) on an
+  // unedited photo, so layers are shown as they are stored; with a crop it is
+  // the crop, and without margins it is never more than that.
+  test("outputRect is the photo unedited, the crop cropped, at pad=0 (layer basis)", async () => {
+    const SIDES = ["x", "y", "width", "height"];
+    const rendered = async () => {
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      return state(window);
+    };
+    const s = await rendered();
     expect(s.imageRect).toBeTruthy();
-    expect(s.outputRect).toEqual(s.imageRect);
+    for (const side of SIDES) expect(Math.abs(s.outputRect[side] - s.imageRect[side]), side).toBeLessThan(1e-6);
+    expect(s.outputRect).toEqual(s.outputContentRect);
     expect(s.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    await window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+    const cropped = await rendered();
+    expect(cropped.cropRectRendered.width).toBeLessThan(cropped.imageRect.width - 10);
+    expect(cropped.outputRect).toEqual(cropped.cropRectRendered);
+    expect(cropped.outputRect).toEqual(cropped.outputContentRect);
+    expect(cropped.canvasPad).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    expect((await rendered()).outputRect).toEqual(s.outputRect);
   });
 
   test("rotate 90° L → dims swap + quarterTurns state; undo/redo reverts", async () => {
@@ -138,10 +154,8 @@ test.describe("Golden: crop + transform", () => {
       }, [originalSize[0], targetHeight]);
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize()[1])).toBe(targetHeight);
       await expect.poll(async () => (await state(window)).imageRect.width).not.toBe(before.width);
-      // The photo rect and the full-photo crop move in separate renders
-      // after a resize; a save between them exports the crop measured
-      // against the old rect (CI once got 507 px of 512). Wait until the
-      // rendered crop hugs the new rect again.
+      // The photo and the crop are put in the new window in one render (in two,
+      // a save between them once gave 507 px of 512 on CI): the crop hugs it.
       await expect.poll(async () => {
         const s = await state(window);
         const r = s.imageRect;
@@ -152,8 +166,8 @@ test.describe("Golden: crop + transform", () => {
       await save(window, out("rot-resize.jpg"));
       const resized = await sharp(out("rot-resize.jpg")).metadata();
       expect([resized.width, resized.height]).toEqual([srcH, srcW]);
-      // History must use the NEW viewport too, not the stage pixels captured
-      // before resize (including a late initial ResizeObserver measurement).
+      // The steps too are the same in every window (and whenever the first
+      // ResizeObserver measurement came).
       await window.evaluate(() => window.__afterframeTest.undo());
       await expect.poll(async () => (await state(window)).quarterTurns).toBe(0);
       await save(window, out("resize-undo.jpg"));
@@ -190,6 +204,32 @@ test.describe("Golden: crop + transform", () => {
 
     await window.getByRole("button", { name: /Flip H/i }).click(); // restore
     await expect.poll(async () => (await state(window)).flipX).toBe(before);
+  });
+
+  // It was of the photo before its turns once: of a turned one Flip H was top to bottom.
+  test("flip H of a turned photo → mirrored left to right, as it is seen; the button is not lit", async () => {
+    const before = await state(window);
+    const turnButton = window.getByRole("button", { name: /90° R/ });
+    await turnButton.click();
+    await expect.poll(async () => (await state(window)).quarterTurns).toBe(1);
+    await window.getByRole("button", { name: /Flip H/i }).click();
+    await expect.poll(async () => (await state(window)).flipX).toBe(true);
+    await expect(window.getByRole("button", { name: /Flip H/i })).toHaveAttribute("class", await turnButton.getAttribute("class"));
+
+    await save(window, out("turned-flip.jpg"));
+    // Small, for the rounding of two JPEGs not to say anything.
+    const pixels = (picture) => sharp(picture).removeAlpha().resize(24, 32, { fit: "fill" }).raw().toBuffer();
+    const turned = await sharp(await ensureFixture()).rotate(90).png().toBuffer();
+    const [saved, mirrored] = await Promise.all([pixels(out("turned-flip.jpg")), pixels(await sharp(turned).flop().png().toBuffer())]);
+    const furthest = saved.reduce((most, value, i) => Math.max(most, Math.abs(value - mirrored[i])), 0);
+    expect(furthest).toBeLessThan(12);
+
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await window.evaluate(() => window.__afterframeTest.undo());
+    await expect.poll(async () => {
+      const s = await state(window);
+      return [s.quarterTurns, s.flipX, s.historyIndex];
+    }).toEqual([0, before.flipX, before.historyIndex]);
   });
 
   test("aspect 1:1 → cropped output is square", async () => {

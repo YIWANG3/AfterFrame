@@ -9,28 +9,22 @@
       content="AfterFrame 隐私政策：本地优先，无需账号，不含遥测，不收集个人数据。"
     />
     <title>AfterFrame — 隐私政策</title>
-    <link rel="icon" href="assets/logo.png" />
-    <script src="theme.js"></script>
-    <link rel="stylesheet" href="workspace-guide.css?v=20261202-download" />
+    <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
+    <script src="theme.js?v=20261204-icons"></script>
+    <link rel="stylesheet" href="workspace-guide.css?v=20261204-lockup" />
   </head>
   <body>
     <a class="skip" href="#main">跳至正文</a>
-    <header>
-      <a class="brand" href="workspace-zh.html"
-        ><img src="assets/logo.png" alt="" width="30" height="30" />AfterFrame</a
-      >
+    <header class="site-bar">
+      <a class="brand" href="workspace-zh.html"><img src="assets/brand/logo-216.webp" alt="" width="22" height="22">AfterFrame</a>
       <nav aria-label="全站导航">
         <a href="try/web.html">在线体验</a>
-        <a href="workspace-zh.html">主页</a><a href="guide-zh.html">使用指南</a
-        ><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a>
+        <a href="guide-zh.html">使用指南</a>
+        <a href="privacy-zh.html" aria-current="page">隐私政策</a>
+        <a class="icon-link" href="https://github.com/YIWANG3/AfterFrame" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></a>
       </nav>
-      <a class="language" href="privacy.html">English</a
-      ><a
-        class="download"
-        data-download
-        href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-        >下载 <span>↓</span></a
-      >
+      <a class="language icon-link" href="privacy.html" hreflang="en" aria-label="English" title="English"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></a>
+      <a class="download" href="download-zh.html">下载</a>
     </header>
     <div class="layout">
       <aside>
@@ -39,7 +33,8 @@
         ><a href="#collection">03 / 数据收集</a
         ><a href="#ai">04 / 可选 AI</a><a href="#mcp">05 / 本地 MCP</a
         ><a href="#website">06 / 网站托管</a><a href="#changes">07 / 政策更新</a
-        ><a href="#contact">08 / 联系方式</a>
+        ><a href="#trademarks">08 / 商标说明</a
+        ><a href="#contact">09 / 联系方式</a>
       </aside>
       <main id="main" class="policy">
         <section class="intro">
@@ -124,7 +119,7 @@
             >。
           </p>
           <p>
-            国内下载页的安装包存放在腾讯云对象存储（香港）。下载时，腾讯云会收到 IP
+            下载页上“国内下载”的安装包存放在腾讯云对象存储（香港）。下载时，腾讯云会收到 IP
             地址等基础请求信息，相关处理适用腾讯云的
             <a class="inline-link" href="https://cloud.tencent.com/document/product/301/11470"
               >隐私保护声明</a
@@ -138,8 +133,16 @@
             如果 AfterFrame 的数据处理方式发生变化，我们会更新本页面及上方生效日期。重大变化也会记录在公开项目仓库中。
           </p>
         </section>
+        <section id="trademarks">
+          <p class="eyebrow">08 / 商标说明</p>
+          <h2>相机名称、标志和图片。</h2>
+          <p>
+            本站出现的相机名称、标志和产品图片归各自权利人所有，只用来展示 AfterFrame
+            的边框功能。AfterFrame 与它们没有关联，也未获其赞助或认可。如果你是权利人并希望移除，请提交 Issue，我们会撤下。
+          </p>
+        </section>
         <section id="contact">
-          <p class="eyebrow">08 / 联系方式</p>
+          <p class="eyebrow">09 / 联系方式</p>
           <h2>隐私问题与请求。</h2>
           <p>
             如对本政策或 AfterFrame 的隐私实践有疑问，请在公开 GitHub
@@ -162,6 +165,5 @@
       </div>
     </footer>
     <script src="site.js" defer></script>
-    <script type="module" src="download.js"></script>
   </body>
 </html>

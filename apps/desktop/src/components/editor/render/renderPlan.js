@@ -1,0 +1,464 @@
+// What drawing a document comes to (docs/edit-document.md, 6.1): its size, the background,
+// the camera, the photo and how it is cut and graded, and every node drawn over it, in the
+// order they are drawn, each where it goes. A pure function of the document, its layout and
+// the sizes of the pictures it has; the executors (render/executors) draw it and
+// saveDocument.js writes what they drew.
+//
+// Its whole pixels are latticeOf's (R2's C4).
+
+import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
+import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
+import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
+import { featherOf, photoOf } from "../doc/commands";
+import { fillToLegacy } from "../doc/legacy";
+import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
+import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
+import { depthMatrixForOutput } from "./depthProjection";
+
+const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+const EDGES = ["top", "right", "bottom", "left"];
+
+// What is planned of a target that only a later step of the plan draws. The slices are no
+// target: an export, cut into panels (saveDocument).
+const LATER = {
+  view: "the preview is planned from R4",
+  layer: "a layer alone is planned from R4",
+};
+
+// A ratio a:b, as a document has it ("4:5", or { w, h }), whose sides compare in whole
+// numbers; null for none.
+function ratioOf(aspect) {
+  if (aspect && typeof aspect === "object") return aspect.w > 0 && aspect.h > 0 ? { a: aspect.w, b: aspect.h } : null;
+  const m = typeof aspect === "string" && aspect.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  const [a, b] = m ? [Number(m[1]), Number(m[2])] : [0, 0];
+  return a > 0 && b > 0 ? { a, b } : null;
+}
+
+// What of the extra a ratio adds to an axis goes to its near side (left, top): half, and
+// where it is odd the odd pixel to the far side, but where only the near side has a margin:
+// a pixel of the background along the photo's far edge would be a line.
+const nearShare = (extra, near, far) => (extra % 2 && far <= 0 && near > 0 ? Math.ceil(extra / 2) : Math.floor(extra / 2));
+
+/**
+ * The whole pixels of the target and where the photo is on it (R2's plan, section 8;
+ * docs/edit-document.md 4.7): from the photo's own whole pixels, an axis at a time, the
+ * same with a camera and without.
+ *   1. k, the photo's scale: 1 for an export at its own pixels; else the export's px to the
+ *      R over the photo's: its short edge saved (a camera's limit, a factor), or as it is
+ *      cut, not rounded (a width, a long edge: what the layout's R is).
+ *   2. The photo: rasterize(frames, k)'s size.
+ *   3. Its margins, the ratio's apart: the user's and the camera's body (layout.pad less
+ *      layout.bands), in R.
+ *   4. An axis is the photo and its two margins rounded as one; the near margin rounded.
+ *   5. A ratio widens the axis the whole numbers say is short, to round(the other × the
+ *      ratio), the extra halved to the near side (nearShare). Not an axis the layout leaves
+ *      without a margin on either side: there the crop is within a pixel of the ratio, the
+ *      photo's edges are the file's, and a part of a pixel of the background would be a
+ *      line along them (imageMath.resolveCanvasPad, the preview).
+ *   6. An export of a width or a long edge in px is that long: the difference goes to that
+ *      axis' far margin, or to the photo where it has none; with a ratio the other axis
+ *      likewise.
+ *   7. The far margins are what is left. None is less than nothing.
+ * The photo is cut as the main process cuts it (sharpLattice), where the crop is inside it.
+ * @param {object} frames  makeFrames() of the photo, of the pixels it is drawn from
+ * @param {object} layout  doc/layout.js's
+ * @param {object} options
+ *   board, the artboard; pxPerR, the export's px to the R (exportOf); scale, the export's
+ *   scale as it is saved (savedScaleOf: a width or a long edge as large as the photo's own
+ *   size or larger is that size), by default the photo's own; shrink, where it is drawn
+ *   smaller than that (saveDocument's, under the canvas's limit), by how much: an export of
+ *   a factor then, its width or long edge not held to the px asked
+ * @returns {{ size, photo, k, cut, short, toTarget }} the target { w, h } and the photo's
+ *   box on it { x, y, w, h }, both in its px; k, the photo's px on the target per px of
+ *   it; cut, what is cut of the turned photo, in its px { x, y, width, height }, turned
+ *   by the photo's angle about its centre (canvasHelpers.cutRotatedCrop); short, the
+ *   photo's short edge on the target; toTarget, M(S3 → target px)
+ */
+export function latticeOf(frames, layout, { board, pxPerR: asked, scale = NATIVE, overflow = false, shrink = 1 }) {
+  const saved = rasterize(frames, 1);
+  const native = Math.min(saved.size.w, saved.size.h);
+  const R3 = Math.min(frames.s3.w, frames.s3.h);
+  const byPx = scale.mode === "width" || scale.mode === "long-edge";
+  const pxPerR = asked * shrink;
+  const k = shrink === 1 && scale.mode === "native" && Math.abs(asked - native) < 1e-9 ? 1 : pxPerR / (byPx ? R3 : native);
+  const photo = { x: 0, y: 0, ...rasterize(frames, k).size };
+
+  const user = { ...NO_PAD, ...board.size.pad };
+  const margin = Object.fromEntries(EDGES.map((edge) => [edge, user[edge] + (layout.pad[edge] - layout.bands[edge])]));
+  let w = photo.w + Math.round((margin.left + margin.right) * pxPerR);
+  let h = photo.h + Math.round((margin.top + margin.bottom) * pxPerR);
+  photo.x = Math.round(margin.left * pxPerR);
+  photo.y = Math.round(margin.top * pxPerR);
+
+  const ratio = ratioOf(board.size.aspect);
+  const bare = (near, far) => layout.pad[near] < 1e-12 && layout.pad[far] < 1e-12;
+  if (ratio && w * ratio.b < h * ratio.a && !bare("left", "right")) {
+    const wider = Math.max(w, Math.round((h * ratio.a) / ratio.b));
+    photo.x += nearShare(wider - w, margin.left, margin.right);
+    w = wider;
+  } else if (ratio && w * ratio.b > h * ratio.a && !bare("top", "bottom")) {
+    const taller = Math.max(h, Math.round((w * ratio.b) / ratio.a));
+    photo.y += nearShare(taller - h, margin.top, margin.bottom);
+    h = taller;
+  }
+
+  if (byPx && shrink === 1) {
+    // An axis made `length` long: its far margin takes the difference, or the photo.
+    const pin = (axis, length) => {
+      const [total, at, side] = axis === "w" ? [w, photo.x, "w"] : [h, photo.y, "h"];
+      const far = total - at - photo[side];
+      if (!(far > 0 && far + length - total >= 0)) photo[side] += length - total;
+      if (axis === "w") w = length;
+      else h = length;
+    };
+    const axis = scale.mode === "width" || layout.size.w >= layout.size.h ? "w" : "h";
+    pin(axis, scale.px);
+    if (ratio) pin(axis === "w" ? "h" : "w", Math.round(axis === "w" ? (scale.px * ratio.b) / ratio.a : (scale.px * ratio.a) / ratio.b));
+  }
+
+  if ([photo.x, photo.y, w - photo.x - photo.w, h - photo.y - photo.h].some((side) => side < 0) || photo.w < 1 || photo.h < 1) {
+    throw new RangeError(`latticeOf: the photo ${photo.w}×${photo.h} at (${photo.x}, ${photo.y}) is not inside ${w}×${h}`);
+  }
+  const cut = cutOf(frames, saved, overflow);
+  const turn = affine.mul(
+    affine.translate(cut.width / 2, cut.height / 2),
+    affine.rotateDeg(frames.angle),
+    affine.translate(-(cut.x + cut.width / 2), -(cut.y + cut.height / 2)),
+  );
+  return {
+    size: { w, h },
+    photo,
+    k,
+    cut,
+    short: Math.min(photo.w, photo.h),
+    toTarget: affine.mul(affine.translate(photo.x, photo.y), affine.scale(photo.w / cut.width, photo.h / cut.height), turn, frames.M("S3", "S2")),
+  };
+}
+
+// What a canvas cuts of the turned photo: where the crop is inside it, the pixels the main
+// process cuts (sharpLattice: whole ones, a box that rounds past an edge moved back, and
+// with an angle turned about the point that samples the same). Else the box on whole
+// pixels, and without an angle moved back inside as the preview has it (previewCutRect),
+// but a box an agent asks for out past the photo (`overflow`), which stays where it is.
+function cutOf(frames, saved, overflow) {
+  const { crop, angle, s2 } = frames;
+  const { w, h } = saved.size;
+  if (saved.sharp) {
+    const { extract, centreS2 } = sharpLattice(frames);
+    return angle
+      ? { x: centreS2.x - w / 2, y: centreS2.y - h / 2, width: w, height: h }
+      : { x: extract.left, y: extract.top, width: extract.width, height: extract.height };
+  }
+  if (angle) return { x: crop.cx - w / 2, y: crop.cy - h / 2, width: w, height: h };
+  const inside = (at, length, whole) => (overflow || length > whole ? at : Math.min(Math.max(at, 0), whole - length));
+  return {
+    x: inside(Math.round(crop.cx - crop.w / 2), w, s2.w),
+    y: inside(Math.round(crop.cy - crop.h / 2), h, s2.h),
+    width: w,
+    height: h,
+  };
+}
+
+// The adjustments drawn, by their slot in the pipeline, then by id: the order they are
+// stored in says nothing.
+const slotOf = ({ kind }) => (Object.hasOwn(ADJUSTMENT_KINDS, kind) ? ADJUSTMENT_KINDS[kind].slot : Infinity);
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const adjustOf = (photo) => photo.adjustments.filter(({ enabled }) => enabled).sort((a, b) => slotOf(a) - slotOf(b) || byId(a, b));
+
+// No command makes a group yet (U3 does), and nothing draws one.
+function refuseGroups(nodes) {
+  for (const node of nodes) {
+    if (node.type === "group") throw new RangeError(`planDocument: "${node.id}" is a group, which is not drawn yet`);
+    if (Array.isArray(node.children)) refuseGroups(node.children);
+  }
+}
+
+// What is drawn of the artboard, in the order of its children: the photo (PHOTO, where it
+// is); of a template's instance, what it has on the photo (under what is attached there,
+// `onPhoto`) and what it puts on the artboard, where the instance is; and what the user put
+// on the artboard. What is hidden is not drawn, and neither is what the save before the
+// plan had nothing like (a node that is no text or picture, a camera's logo this photo's
+// camera has none of), nor what the user moved wholly off the artboard (R2's question 8;
+// what is attached to the photo, in planDocument): none of it is in the file. A template's
+// element is drawn wherever it is. The photo is drawn whatever its `visible` says: nothing
+// hides it (layerCommands).
+const PHOTO = Symbol("photo");
+
+function boardNodesOf(board, photo, layout) {
+  const onPhoto = [];
+  const order = [];
+  for (const node of board.children) {
+    if (node === photo) order.push(PHOTO);
+    else if (!node.visible) continue;
+    else if (node.type === "instance") {
+      for (const part of layout.resolved[node.id] ?? []) {
+        if (part.visible === false) continue;
+        if (part.place) order.push({ op: "node", id: part.id, from: "element", node: part });
+        else onPhoto.push({ id: part.id, from: "element", node: part });
+      }
+    } else if (isLayer(node) && layout.logos[node.id] !== null && !isOffBoard(layout, node.id)) {
+      order.push({ op: "node", id: node.id, from: "placed", node });
+    }
+  }
+  return { onPhoto, order };
+}
+
+/**
+ * Plans the drawing of a document.
+ * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against
+ * @param {object} layout  doc/layout.js's of it
+ * @param {object} target  { kind: "export", native }, or { kind: "thumbnail", maxEdge }:
+ *   an export, at the photo's own size where `native` (the slices: D5 of R3, whatever
+ *   size the artboard is exported at, and whatever the layout was laid out at); a
+ *   template's thumbnail (useFrameTool), at the photo's own size whatever the artboard's
+ *   export scale says, drawn smaller where its long edge would be past `maxEdge` px, with
+ *   nothing behind the subject (a thumbnail has no depth), as a JPEG of quality 82.
+ *   "view" and "layer" are a later step's
+ * @param {object} env
+ *   sources: { [sid]: { w, h, downsampled } } the size of the picture each photo is drawn
+ *     from, and whether it is smaller than the file (useEditorImage); a photo without one
+ *     has no size in the plan, and cannot be drawn on a canvas
+ *   shrink: by how much it is drawn smaller than its export scale says, 1 where it is not
+ *     (latticeOf's; saveDocument's, where a canvas cannot be that large); a thumbnail's
+ *     is its own
+ *   measure: a text's width, as resolveArtboard's env has it, by which what is attached to
+ *     the photo and wholly off the artboard is left out (boardLayers.offBoardIds); without
+ *     it, that is drawn, out of sight. blobs: the document's pixels
+ * @returns {object} DocPlan:
+ *   target; size { w, h } in px, null where the photo's picture is not known
+ *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
+ *     ratio or a camera: canvasActive), and the background as composeArtboard takes it
+ *   ops: the camera { op: "camera", spec, asset } where one is drawn, then the
+ *     artboard's children in their order: the photo { op: "image", … } (imagePlan below),
+ *     first where the document is sound (driver-order), and what is on the artboard
+ *     { op: "node", id, from, node }, from "element" (a template's) or "placed"
+ *   encode { format, quality }: the document's, quality 92 where it says none
+ *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
+ *     (drawables.js)
+ *   exportScale: the artboard's export scale ({ mode, … }) as it is saved: the photo's own
+ *     where a width or a long edge would make it as large or larger (savedScaleOf); shrink:
+ *     env's, 1 where it is not given; need: what an executor needs
+ */
+export function planDocument(doc, layout, target, env = {}) {
+  if (target?.kind !== "export" && target?.kind !== "thumbnail") {
+    throw new RangeError(`planDocument: ${LATER[target?.kind] ?? `there is no target "${target?.kind}"`}`);
+  }
+  const thumbnail = target.kind === "thumbnail";
+  const [board] = doc.artboards;
+  refuseGroups(board.children);
+  const photo = photoOf(doc);
+
+  // The edit as the save before the plan has it (transition.state, savedEdit).
+  const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
+  const normalizedCrop = getNormalizedCrop({ crop: photo.geometry.crop, freeAngle: turns.freeAngle });
+  const { pad, aspect } = board.size;
+  const canvas = {
+    pad: { ...pad },
+    aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect,
+    mockup: layout.camera ?? null,
+  };
+  const drawn = canvasActive(canvas);
+  const asset = canvasMockupAsset(canvas);
+
+  const picture = env.sources?.[photo.source.sid] ?? null;
+  const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
+  const frames = s1 && makeFrames(photo.geometry, { s1 });
+  // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
+  const { scale: saved, pxPerR } = exportOf(doc, layout, s1, { atOwn: !thumbnail && !!target.native });
+  let shrink = env.shrink ?? 1;
+  let lattice;
+  if (thumbnail) {
+    ({ lattice, shrink } = thumbnailLattice(frames, layout, { board, s1, photo, maxEdge: target.maxEdge }));
+  } else {
+    lattice = frames && latticeOf(frames, layout, { board, pxPerR, scale: saved, overflow: !!photo.geometry.overflow, shrink });
+  }
+
+  const { onPhoto, order } = boardNodesOf(board, photo, layout);
+  const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null }) : []);
+  const attached = photo.children.filter(({ visible, id }) => visible && !away.has(id)).map((node) => ({ id: node.id, from: "attached", node }));
+  const children = [...onPhoto, ...attached];
+  const behind = !thumbnail && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
+  const adjust = adjustOf(photo);
+
+  const image = imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children });
+  if (behind) image.masks = { depth: { feather: featherOf(doc), ...(lattice && depthOnTarget(image, drawn)) } };
+
+  return {
+    target,
+    size: lattice?.size ?? null,
+    fill: { drawn, bg: fillToLegacy(board.fill) },
+    ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
+    encode: thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
+    layout,
+    exportScale: thumbnail ? NATIVE : saved,
+    shrink,
+    need: {
+      process: photo.process ?? PROCESS_VERSION,
+      adjustments: adjust.map(({ kind, v }) => ({ kind, v })),
+      masks: behind ? ["depth"] : [],
+    },
+  };
+}
+
+const NATIVE = Object.freeze({ mode: "native" });
+
+// A thumbnail's whole pixels: latticeOf's, at the photo's own px to the R (under the
+// camera's limit), and smaller where the long edge is past `maxEdge`.
+function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity }) {
+  if (!frames) return { lattice: null, shrink: 1 };
+  const native = { ...board, export: { ...board.export, scale: NATIVE } };
+  const pxPerR = nativeScale(photo.geometry, s1, layout.camera ?? null).pxPerR;
+  const at = (shrink) => latticeOf(frames, layout, { board: native, pxPerR, scale: NATIVE, shrink });
+  const whole = at(1);
+  const long = Math.max(whole.size.w, whole.size.h);
+  if (!(long > maxEdge)) return { lattice: whole, shrink: 1 };
+  const shrink = maxEdge / long;
+  return { lattice: at(shrink), shrink };
+}
+
+/**
+ * The photo's op.
+ *   source { sid, tier, edit, sharp, lattice, cut, matrix, exactBlit }: what it is drawn
+ *     from ("full" its own pixels, "preview" a smaller picture of them, null not known), its
+ *     turns, mirrors, angle and crop as renderContent takes them, and as the main process
+ *     does (`sharp`); `lattice`, what the main process cuts of the file: null where it
+ *     cannot cut this crop (out past the photo), else { expected }, its extract and bounds
+ *     (sharpLattice) where the picture is the file's own pixels, null where they are not
+ *     known; the cut in px of the turned picture, M(S1 → target px), and whether it is
+ *     drawn pixel for pixel
+ *   s1, geometry: the picture's size and the photo's geometry, which `frames` are made of
+ *   place { x, y, w, h }: where it is on the target; short, its short edge there; k, the
+ *     target's px per picture px; toTarget, M(S3 → target px) for what is on it
+ *   style: how it is drawn on the background (corners, shadow), where that is drawn
+ *   adjust: its adjustments that are on, by slot; children: what is drawn on it, a
+ *     template's elements on the photo first, then what is attached to it, each
+ *     { id, from, node }; masks: { depth: { feather, matrix, clip } } where something is
+ *     behind the subject (depthOnTarget), else null
+ */
+function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children }) {
+  const tier = s1 ? (picture.downsampled ? "preview" : "full") : null;
+  const { quarterTurns, flipX, flipY, freeAngle } = turns;
+  const toTarget = lattice?.toTarget ?? null;
+  const saved = frames && rasterize(frames, 1);
+  return {
+    op: "image",
+    id: photo.id,
+    source: {
+      sid: photo.source.sid,
+      tier,
+      edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop },
+      sharp: { quarterTurns, freeAngle, flipX, flipY, crop: normalizedCrop },
+      lattice: frames ? fileLattice(frames, saved, tier) : { expected: null },
+      cut: lattice?.cut ?? null,
+      matrix: toTarget && affine.mul(toTarget, frames.M("S1", "S3")),
+      exactBlit: tier === "full" && lattice.k === 1 && !!saved.exactBlit,
+    },
+    s1,
+    geometry: photo.geometry,
+    place: lattice?.photo ?? null,
+    short: lattice?.short ?? null,
+    k: lattice?.k ?? null,
+    toTarget,
+    style: drawn ? photo.style : null,
+    adjust,
+    children,
+    masks: null,
+  };
+}
+
+// What the main process cuts of the photo's file (sharpLattice), as the picture says it
+// does: a crop inside the photo, or a straightened photo not cropped (an agent's, its
+// corners empty), which is the size of the photo all the same. Null for any other crop
+// past the photo's edges (an agent's): the main process cuts that as it did before the
+// plan. `expected` is null where the picture is not the file's own pixels: the main
+// process works them out of the file.
+function fileLattice(frames, saved, tier) {
+  let lattice = saved.sharp;
+  const { crop, s2 } = frames;
+  const uncropped = [crop.cx - s2.w / 2, crop.cy - s2.h / 2, crop.w - s2.w, crop.h - s2.h].every((d) => Math.abs(d) < 1e-6);
+  if (!lattice && frames.angle && uncropped) {
+    const { extract, bounds } = sharpLattice(frames);
+    if (extract.width === saved.size.w && extract.height === saved.size.h) lattice = { extract, bounds };
+  }
+  if (!lattice) return null;
+  const { extract, bounds } = lattice;
+  return { expected: tier === "full" ? { extract: { ...extract }, bounds: { ...bounds } } : null };
+}
+
+// Where the photo's depth is on the target: M(S1 → target px) of the photo's own pixels as
+// they are turned, mirrored, straightened and cut, on its box there, which the margins
+// clip. The frames are made of the edit as the save before the plan had it: its crop by
+// the corner, not rounded.
+function depthOnTarget({ s1, place, source: { edit } }, drawn) {
+  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+  const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
+  const contentRect = { x: place.x, y: place.y, width: place.w, height: place.h };
+  return { matrix: depthMatrixForOutput({ frames, contentRect }), clip: drawn ? contentRect : null };
+}
+
+/** The size a document is exported at, { w, h } px, of its photo's pixels `s1` (the
+ *  rendition edited): latticeOf's. `native`: at the photo's own size, whatever the export's
+ *  scale asks, which is as large as it is ever saved (the artboard's export sizes go no
+ *  further). Null where it is not known (no pixels, an artboard that does not hug a photo). */
+export function exportPixelsOf(doc, layout, s1, { native = false } = {}) {
+  return (native ? ownLattice(doc, layout, s1) : latticeAt(doc, layout, s1, exportOf(doc, layout, s1)))?.size ?? null;
+}
+
+// latticeOf's of the document at `pxPerR` and `scale`, of the photo's pixels `s1`; null where
+// it is not known (no pixels, an artboard that does not hug a photo), and for a photo that is
+// not inside the size (latticeOf's own check), which is the save's to refuse, not a reason to
+// stop drawing what asks for its size.
+function latticeAt(doc, layout, s1, { pxPerR, scale }) {
+  if (!(s1?.w > 0 && s1?.h > 0) || !layout?.photo || !pxPerR) return null;
+  const photo = photoOf(doc);
+  if (!photo?.geometry) return null;
+  try {
+    return latticeOf(makeFrames(photo.geometry, { s1 }), layout, { board: doc.artboards[0], pxPerR, scale });
+  } catch {
+    return null;
+  }
+}
+
+// At the photo's own size, under the camera's limit.
+const ownLattice = (doc, layout, s1) => latticeAt(doc, layout, s1, { pxPerR: s1 && layout?.size ? nativePxPerROf(doc, layout, s1) : null, scale: NATIVE });
+
+/**
+ * The export's scale as it is saved, and its px to the R, of the photo's pixels `s1` (the
+ * rendition edited, or the picture saved from): { scale, pxPerR }. A width or a long edge in
+ * px is the photo's own size, and drawn as that is, to the pixel, where it is not short of the
+ * artboard's there (ownLattice), in whole pixels as the artboard's export sizes are held to it
+ * (layers/exportSize); and where, a few pixels short, it would still put the photo in a box
+ * larger than its own on the file, or the file larger on a side (R and whole pixels round
+ * apart). In whole pixels too: a scale a hair over its own that draws the photo in the same
+ * box is not larger. Else it is that many px. Where the pixels are not known, layout.js's, in
+ * R (savedScaleOf, exportScaleOf). `atOwn`: the photo's own, whatever the export asks and
+ * the layout has: a layout that knows the photo's pixels has the scale it was laid out at
+ * (layout.js scaleOf), and the photo's own at that is the one ownLattice has.
+ */
+function exportOf(doc, layout, s1, { atOwn = false } = {}) {
+  if (atOwn) return { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
+  const asked = doc.artboards[0].export?.scale ?? NATIVE;
+  const byPx = asked.mode === "width" || asked.mode === "long-edge";
+  const own = byPx ? ownLattice(doc, layout, s1) : null;
+  if (!own) return { scale: savedInR(doc, layout, s1), pxPerR: exportScaleOf(doc, layout, s1) };
+  const native = { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
+  const { w, h } = own.size;
+  if (asked.px >= (asked.mode === "width" ? w : Math.max(w, h))) return native;
+  const sized = { scale: asked, pxPerR: exportPxPerR(asked, layout.size, null) };
+  const drawn = latticeAt(doc, layout, s1, sized);
+  return drawn && (drawn.photo.w > own.photo.w || drawn.photo.h > own.photo.h || drawn.size.w > w || drawn.size.h > h) ? native : sized;
+}
+
+/** The export's scale as it is saved (exportOf): the photo's own where a width or a long edge
+ *  would make it as large or larger. What the header, Overwrite and Edited go by. */
+export const savedScaleOf = (doc, layout, s1) => exportOf(doc, layout, s1).scale;
+
+/** The image op of a plan. */
+export const imageOf = (plan) => plan.ops.find(({ op }) => op === "image");
+
+/** What a plan draws over the background, but the photo itself, in the order it is drawn:
+ *  { id, from, node }, what is on the photo where the photo is. */
+export const drawnNodes = (plan) => plan.ops.flatMap((op) => (op.op === "image" ? op.children : op.op === "node" ? [op] : []));
+
+/** Their ids. */
+export const drawOrder = (plan) => drawnNodes(plan).map(({ id }) => id);

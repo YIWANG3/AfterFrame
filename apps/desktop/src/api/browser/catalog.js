@@ -3,16 +3,20 @@
 // description, delete).
 
 import { familyOf, formatLabel } from "../../../shared/formats.mjs";
-import sampleManifest from "../../../sample-photos/manifest.json";
+import { loadSampleLibrary } from "./samples";
 import { assets, collections, folderAssetIds, newAssetId, showDescription } from "./state";
 import { aggregateTags, facetUniverse, groupedTagOptions, matchesFacetFilters, matchesRules, matchesSearch, sortAssets } from "./query";
+import { ensureTagRows } from "./tags";
 
-const samplePhotos = import.meta.glob("../../../sample-photos/*.jpg", { query: "?url", import: "default", eager: true });
-const sampleThumbs = import.meta.glob("../../../sample-photos/previews/*.jpg", { query: "?url", import: "default", eager: true });
 let sampleLoad = null;
 
-async function browseImages({ status = "all", limit = 180, offset = 0, search, sort, filters, base } = {}) {
-  let list = assets;
+// `ids`: only those photos of the view (the grid's refresh during an import
+// asks so for the ones it hasn't got). `fullWindow` is not needed here: every
+// row comes whole, which the grid takes as it is.
+const onlyIds = (list, ids) => (Array.isArray(ids) ? list.filter((a) => ids.includes(a.asset_id)) : list);
+
+async function browseImages({ status = "all", limit = 180, offset = 0, search, sort, filters, base, ids } = {}) {
+  let list = onlyIds(assets, ids);
   // A smart collection's rules are the base set and carry their own status.
   if (base) list = list.filter((a) => matchesRules(a, base));
   else if (status === "rated") list = list.filter((a) => a.app_rating > 0);
@@ -24,11 +28,11 @@ async function browseImages({ status = "all", limit = 180, offset = 0, search, s
 }
 
 // `includeDescendants`: the folders under it too, each photo once.
-async function browseCollection(collectionId, { limit = 180, offset = 0, search, filters, sort, includeDescendants = false } = {}) {
+async function browseCollection(collectionId, { limit = 180, offset = 0, search, filters, sort, includeDescendants = false, ids } = {}) {
   const row = collections.find((c) => c.collection_id === collectionId);
   if (!row) return [];
   const byId = new Map(assets.map((a) => [a.asset_id, a]));
-  let list = folderAssetIds(collectionId, includeDescendants).map((id) => byId.get(id)).filter(Boolean);
+  let list = onlyIds(folderAssetIds(collectionId, includeDescendants).map((id) => byId.get(id)).filter(Boolean), ids);
   if (search) list = list.filter((a) => matchesSearch(a, search));
   if (filters) list = list.filter((a) => matchesFacetFilters(a, filters));
   // asset_ids is in the order photos were added; the sidecar's default is
@@ -53,20 +57,20 @@ export const catalogMethods = {
   openSampleCatalog: () => {
     if (sampleLoad) return sampleLoad;
     sampleLoad = (async () => {
-      for (const [path, url] of Object.entries(samplePhotos).sort()) {
-        const name = path.split("/").pop();
+      for (const { name, url, thumb: thumbUrl, metadata, rating = 0, tags = [] } of await loadSampleLibrary()) {
         if (assets.some(asset => asset.source === "sample" && asset.file_name === name)) continue;
         const original = new URL(url, document.baseURI).href + `#/${name}`;
-        const thumb = new URL(sampleThumbs[path.replace("/sample-photos/", "/sample-photos/previews/")], document.baseURI).href + `#/${name}`;
+        const thumb = new URL(thumbUrl, document.baseURI).href + `#/${name}`;
         assets.push({
           asset_id: newAssetId(), source: "sample", asset_type: "image",
           file_name: name, stem: name.replace(/\.[^.]+$/, ""),
-          exists_on_disk: true, app_rating: 0, annotation: null, tags: [], aiTags: [], description: null, description_source: null, userDescription: null, has_face: false,
-          imported_at: new Date().toISOString(), image_metadata: sampleManifest[name],
+          exists_on_disk: true, app_rating: rating, annotation: null, tags: [...tags], aiTags: [], description: null, description_source: null, userDescription: null, has_face: false,
+          imported_at: new Date().toISOString(), image_metadata: metadata,
           image_path: original, preview_path: thumb, image_preview_path: thumb,
           image_preview_hd_path: original, preview_hd_path: original, _objectUrls: [],
         });
       }
+      ensureTagRows();
       return { path: "/web.afcatalog" };
     })().finally(() => { sampleLoad = null; });
     return sampleLoad;

@@ -25,6 +25,10 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, waitForEditor, galleryCards, showFacet } = require("./helpers/app");
 const { writeSyntheticDng, writeUnknownCameraArw } = require("./helpers/images");
 
+// libvips keeps the files it read open, a JPEG mapped; Windows can't rewrite a held file
+// (the case that rewrites the app's render of a RAW).
+sharp.cache(false);
+
 const RAW_FIXTURES = path.resolve(__dirname, "fixtures", "raw");
 // A media:// URL into the catalog's previews / previews-hd folder; on Windows
 // the separators arrive encoded as %5C.
@@ -265,7 +269,10 @@ test("byte-identical RAW copies are two photos, and their cards hold still", asy
   expect(cards.map((rows) => rows.length)).toEqual([1, 1]);
   const [original, copy] = cards.map(([row]) => row);
   expect(original.asset_id).not.toBe(copy.asset_id);
-  expect([original.source_changed, copy.source_changed]).toEqual([false, false]);
+  // Neither reads as changed on disk, as the grid asks for the cards in view
+  // (browse answers from the catalog alone).
+  const live = await ctx.window.evaluate((ids) => window.mediaWorkspace.checkSources({ assetIds: ids }), [original.asset_id, copy.asset_id]);
+  expect([live[original.asset_id]?.source_changed, live[copy.asset_id]?.source_changed]).toEqual([false, false]);
 
   // Their previews load once and stay put: no repair re-renders them. Cards
   // are found by file, since a shared asset id is the bug.
@@ -363,13 +370,13 @@ test("an export saved from the editor on a RAW names that RAW as its source and 
       "This RAW can't be decoded at full size here, so edits and saves use its 256×144 preview instead of 1024×576.",
     )).toBeVisible();
   }
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 60_000 });
 
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, out);
-  await ctx.window.getByRole("button", { name: /^Save$/ }).click();
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
   await expect(ctx.window.getByText("Saved", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
   expect(fs.existsSync(out)).toBe(true);
   // Untouched, so the RAW's own size: this RAW's HD preview is a full-size
@@ -410,23 +417,33 @@ test("editing a RAW whose embedded preview is smaller than the RAW saves the RAW
   await ctx.window.locator(`[data-gallery-item='true'][data-asset-id="${raw.asset_id}"]`).click();
   await expect(ctx.window.getByTestId("inspector-asset-title")).toHaveText("gfx-like.dng");
   await ctx.window.keyboard.press("e");
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 30_000 });
   await waitForEditor(ctx.window, { preview: true, previewTimeout: 90_000 });
   // The HD preview is the embedded 2000 px JPEG; the editor did not stop there.
   const hd = (await tool("get_asset", { asset_id: raw.asset_id })).image_preview_hd_path;
   expect(await sharp(hd).metadata()).toMatchObject({ width: 2000, height: 1125 });
+  // The render the editor edits is the app's own, and an agent's batch may prune it
+  // before the save: the saved file's EXIF is the RAW's, not the render's. Its EXIF made
+  // another camera's (the sidecar's render keeps the RAW's), as e2e 28 does for agents.
+  const cache = path.join(ctx.userDataDir, "raw-edit-cache");
+  const [render] = fs.readdirSync(cache).filter((name) => name.endsWith(".jpg")).map((name) => path.join(cache, name));
+  const renamed = await sharp(render).withExif({ IFD0: { Make: "Rendition", Model: "Not the RAW" } }).jpeg({ quality: 95 }).toBuffer();
+  fs.writeFileSync(render, renamed);
 
   const out = path.join(fs.realpathSync(work.root), "gfx-like_edited.jpg");
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, out);
-  await ctx.window.getByRole("button", { name: /^Save$/ }).click();
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
   await expect.poll(() => fs.existsSync(out), { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), out))?.raw_path, { timeout: 15_000 })
     .toBe(raw.image_path);
-  expect(await sharp(out).metadata()).toMatchObject({ width: 2048, height: 1152 });
+  const saved = await sharp(out).metadata();
+  expect(saved).toMatchObject({ width: 2048, height: 1152 });
+  const exif = saved.exif?.toString("latin1") ?? "";
+  expect(exif, "the RAW's camera").toContain("Synthetic DNG");
+  expect(exif).not.toContain("Not the RAW");
   // Rendered once into the userData cache, not into the catalog.
-  const cache = path.join(ctx.userDataDir, "raw-edit-cache");
   expect(fs.readdirSync(cache).filter((name) => name.endsWith(".jpg"))).toHaveLength(1);
   await ctx.window.keyboard.press("Escape");
   await expect.poll(() => ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);

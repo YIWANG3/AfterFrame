@@ -56,6 +56,8 @@
   "missing": {
     "badge": "缺失",
     "banner": "原文件已移动或删除",
+    "offlineBanner": "这张照片所在的硬盘或网络共享没有连接",
+    "offlineHint": "正在显示预览 · 连接后才能编辑或以原画质导出",
     "hint": "正在显示预览 · 全质量导出与编辑已禁用",
     "relink": "重新连接",
     "relinking": "正在连接…",

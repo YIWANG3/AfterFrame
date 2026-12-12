@@ -32,7 +32,7 @@ const folderFiles = () => ctx.window.evaluate((id) => window.mediaWorkspace.brow
 async function openEditorFromFolder() {
   await ctx.window.locator(`[data-asset-id="${photoId}"]`).click();
   await ctx.window.keyboard.press("e");
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window);
 }
 
@@ -58,9 +58,8 @@ test.beforeAll(async () => {
   await expect(cards().first()).toBeVisible({ timeout: 15_000 });
   // A mock repaint provider: no network, the job copies the photo.
   await ctx.window.evaluate(async () => {
-    await window.mediaWorkspace.saveAiPreferences({
-      providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }],
-      activeProvider: "p_mock",
+    await window.mediaWorkspace.updateAiPreferences({
+      kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" },
     });
     await window.mediaWorkspace.setAiProviderToken("p_mock", "mock-token");
   });
@@ -90,7 +89,7 @@ test("Save puts the copy in the folder while the box is ticked, and the choice i
   await openEditorFromFolder();
   await expect(editorBox()).toBeChecked();
   await expect(editorBox().locator("xpath=..")).toContainText(FOLDER);
-  const save = ctx.window.getByRole("button", { name: /^Save$/ });
+  const save = ctx.window.getByRole("button", { name: /^Save As…$/ });
 
   await saveVia(save, "harbour_kept.jpg");
   await expect.poll(folderFiles, { timeout: 15_000 }).toContain("harbour_kept.jpg");
@@ -144,7 +143,7 @@ test("outside a folder the editor offers no box", async () => {
   await ctx.window.getByRole("button", { name: /All Assets/i }).first().click();
   await ctx.window.locator("[data-gallery-item='true']:not([data-asset-type='video'])").first().click();
   await ctx.window.keyboard.press("e");
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await expect(editorBox()).toHaveCount(0);
   await ctx.window.evaluate(() => window.__afterframeTest.closeEditor());
 });

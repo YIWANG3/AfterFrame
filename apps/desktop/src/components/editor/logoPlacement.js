@@ -9,7 +9,7 @@
 // insets (0.05 of 1.5 × the short edge). Everything is in output pixels
 // (frameUserTemplates.outputGeometry).
 
-import { LOGO_SCALE, logoHeightFactor } from "./render/frameLogos";
+import { LOGO_SCALE } from "./render/frameLogos";
 import { parseCssColor } from "./render/canvasHelpers";
 
 const INSET = 0.075; // of the short edge: the built-in bars' 0.05 × 1.5
@@ -20,6 +20,13 @@ const MAX_CORNER_WIDTH = 0.3; // of the photo's width
 const MIN_BAND = 0.03; // short edges: thinner than this is a border line, not a bar
 
 const TEXT_SIZE_BASIS = 1920; // fontSize is "px at 1920 wide" of the layer basis
+
+/** The margin a bar is in: the bottom one, else the top one, if it is one (short-edge
+ *  fractions); null without. */
+export function bandEdge(pad) {
+  const p = { top: 0, bottom: 0, ...(pad || {}) };
+  return p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+}
 
 /** The rectangles existing layers cover, in output px (overlays excluded:
  *  they are washes, not things a logo would collide with). `layers` are
@@ -89,7 +96,7 @@ export function placeLogo({ geom, pad, aspect, occupied = [] }) {
   const inset = INSET * g.short;
   const gap = GAP * g.short;
 
-  const edge = p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+  const edge = bandEdge(p);
   if (edge) {
     const band = edge === "bottom"
       ? { y: g.top + g.contentH, h: p.bottom * g.short }
@@ -134,7 +141,7 @@ export function placeText({ geom, pad, widthAt, occupied = [], scale = 1 }) {
   const g = geom;
   const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
   const inset = INSET * g.short;
-  const edge = p.bottom >= MIN_BAND ? "bottom" : p.top >= MIN_BAND ? "top" : null;
+  const edge = bandEdge(p);
   const band = edge === "bottom" ? { y: g.top + g.contentH, h: p.bottom * g.short }
     : edge === "top" ? { y: 0, h: p.top * g.short } : null;
   let fontPx = (band ? band.h * TEXT_IN_BAND : TEXT_CORNER * g.short) * scale;
@@ -151,27 +158,19 @@ export function placeText({ geom, pad, widthAt, occupied = [], scale = 1 }) {
   return { ...spot, fontPx, region: edge || "photo" };
 }
 
-/**
- * A logo layer given another image (its brand's logo was changed): the same
- * visual weight (heights scaled by logoHeightFactor of each shape, as
- * templates size marks) and the same end held, the one nearer its side of
- * the output (a bar's left or right end), else its centre.
- * @param {object} args.layer  the STORED sticker layer
- * @param {object} args.geom   outputGeometry() of the photo being edited
- * @param {number} args.aspect the new image's width / height
- * @returns {{ x: number, scale: number }} stored x and scale
- */
-export function swapLogo({ layer, geom, aspect }) {
-  const g = geom;
-  const oldW = (layer.scale ?? 0.4) * g.fullW;
-  const oldAspect = layer.naturalWidth && layer.naturalHeight ? layer.naturalWidth / layer.naturalHeight : 1;
-  const height = (oldW / oldAspect) * (logoHeightFactor(aspect) / logoHeightFactor(oldAspect));
-  const width = height * aspect;
-  const cx = layer.x * g.fullW - g.cropX + g.left;
-  let nextCx = cx;
-  if (cx < g.outW * 0.4) nextCx = cx - oldW / 2 + width / 2;
-  else if (cx > g.outW * 0.6) nextCx = cx + oldW / 2 - width / 2;
-  return { x: (nextCx - g.left + g.cropX) / g.fullW, scale: width / g.fullW };
+/** Where a spot of the output (px of `geom`, its centre and size) is on `plain`, the
+ *  content as it is seen, in plain's own pixels. Only the part that is on the photo,
+ *  as there are no pixels past its edges; for a spot beside it, the edge nearest. */
+export function plainSampleRect(plain, geom, spot) {
+  const along = (centre, length, origin, content, size) => {
+    const k = size / content;
+    const from = Math.min(Math.max(0, (centre - length / 2 - origin) * k), size - 1);
+    const to = Math.min(Math.max(from + 1, (centre + length / 2 - origin) * k), size);
+    return [from, to - from];
+  };
+  const [x, width] = along(spot.cx, spot.width, geom.left, geom.contentW, plain.width);
+  const [y, height] = along(spot.cy, spot.height, geom.top, geom.contentH, plain.height);
+  return { x, y, width, height };
 }
 
 /** A canvas background's lightness, 0 (black) to 1 (white): a gradient's is

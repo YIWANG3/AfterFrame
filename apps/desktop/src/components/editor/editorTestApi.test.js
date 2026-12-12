@@ -1,0 +1,734 @@
+// What the test backdoor says is on screen: the photo through its window, with the
+// sharp raster over it or without, or the artboard, in a frame; where the crop is; and
+// the edit there is.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateDoc } from "../../../shared/editDocument.mjs";
+import { geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
+import { boardOf, photoOf, setNodeFields } from "./doc/commands";
+import { componentFromBuiltin } from "./doc/components";
+import { createEditHistory } from "./doc/editHistory";
+import { resolveArtboard } from "./doc/layout";
+import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
+import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
+import { EXIF, envOf } from "./doc/testing/todaysFrame";
+import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
+import { FRAME_TEMPLATES } from "./frameTemplates";
+import { getBasePlacement, getStageBounds } from "./imageMath";
+import { roiRectInS2n } from "./render/roiRaster";
+import { editOf, screenCrop } from "./state/cropGestures";
+import { BASE_STATE } from "./state/editorStateModel";
+import { createDefaultLayer } from "./textState";
+
+// A canvas on the page that says which of its pixels is read: [its name, x, y].
+let reads;
+function canvasOf(name, width, height, style = {}) {
+  return {
+    name, width, height, isConnected: true,
+    style: { display: "block", visibility: "visible", ...style },
+    getBoundingClientRect: () => ({ width: 100, height: 100 }),
+  };
+}
+beforeEach(() => {
+  reads = [];
+  vi.stubGlobal("getComputedStyle", ({ style }) => style);
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      getContext: () => ({
+        drawImage: ({ name }, x, y, w, h) => {
+          expect([w, h]).toEqual([1, 1]);
+          reads.push([name, x, y]);
+        },
+        getImageData: () => ({ data: [1, 2, 3, 255] }),
+      }),
+    }),
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const CROP = { x: 0.25, y: 0.5, width: 0.5, height: 0.25 };
+const frames = (geometry = {}) => makeFrames(geometryFromLegacy({ normalizedCrop: CROP, ...geometry }), { s1: { w: 4000, h: 2000 } });
+const BOX = { x: 800, y: 900, w: 2400, h: 700 };
+const ref = (current = null) => ({ current });
+
+// The editor with the photo through its window: the preview, and the raster over it.
+const photo = (patch = {}) => buildEditorTestApi({
+  lutTool: { testApi: {} }, stickerTool: { testApi: {} }, frames: frames(), roi: { key: "box", box: BOX, scale: 0.5 },
+  imageCanvasRef: ref(canvasOf("preview", 2200, 1100)), roiCanvasRef: ref(canvasOf("raster", 1200, 350)),
+  roiPaintedRef: ref({ gradedId: null }), artboardRef: ref(), ...patch,
+});
+// The editor with the artboard: there is no other canvas then.
+const DRAWN = {
+  key: "plain", tier: "preview", lutId: null, width: 1200, height: 1000,
+  content: { x: 100.5, y: 50, width: 1000, height: 250 }, settled: true,
+};
+const artboard = (drawn = DRAWN, { style, ...patch } = {}) => photo({
+  imageCanvasRef: ref(), roiCanvasRef: ref(), roiPaintedRef: ref(),
+  artboardRef: ref({ canvas: canvasOf("artboard", 1200, 1000, style), drawn: () => drawn }), ...patch,
+});
+
+describe("getArtboard", () => {
+  it("is what is drawn on it", () => {
+    expect(artboard().getArtboard()).toEqual(DRAWN);
+  });
+
+  it("is null without a frame, before it is drawn, and while it is not seen", () => {
+    expect(photo().getArtboard()).toBe(null);
+    expect(artboard(null).getArtboard()).toBe(null);
+    expect(artboard(DRAWN, { style: { display: "none" } }).getArtboard()).toBe(null);
+    expect(artboard(DRAWN, { style: { visibility: "hidden" } }).getArtboard()).toBe(null);
+  });
+});
+
+describe("getRoi", () => {
+  const MADE = { key: "box", box: BOX, scale: 0.5 };
+
+  it("goes by the raster's canvas without a frame", () => {
+    expect(photo().getRoi()).toEqual({ shown: true, gradedId: null, ...MADE });
+    expect(photo({ roiPaintedRef: ref({ gradedId: "lut" }) }).getRoi()).toEqual({ shown: true, gradedId: "lut", ...MADE });
+    const hidden = photo({ roiCanvasRef: ref(canvasOf("raster", 1200, 350, { visibility: "hidden" })), roiPaintedRef: ref({ gradedId: "lut" }) });
+    expect(hidden.getRoi()).toEqual({ shown: false, gradedId: null, ...MADE });
+    expect(photo({ roi: null, roiCanvasRef: ref(), roiPaintedRef: ref() }).getRoi())
+      .toEqual({ shown: false, gradedId: null, key: null, box: null, scale: null });
+  });
+
+  it("in a frame goes by what the artboard is drawn from", () => {
+    expect(artboard().getRoi()).toEqual({ shown: false, gradedId: null, ...MADE });
+    expect(artboard({ ...DRAWN, lutId: "lut" }).getRoi()).toEqual({ shown: false, gradedId: null, ...MADE });
+    expect(artboard({ ...DRAWN, tier: "roi" }).getRoi()).toEqual({ shown: true, gradedId: null, ...MADE });
+    expect(artboard({ ...DRAWN, tier: "roi", lutId: "lut" }).getRoi()).toEqual({ shown: true, gradedId: "lut", ...MADE });
+  });
+
+  it("in a frame is not shown before the artboard is drawn, whatever was painted without one", () => {
+    const painted = { roiPaintedRef: ref({ gradedId: "lut" }) };
+    expect(artboard(null, painted).getRoi()).toMatchObject({ shown: false, gradedId: null });
+    const unseen = artboard({ ...DRAWN, tier: "roi" }, { ...painted, style: { display: "none" } });
+    expect(unseen.getRoi()).toMatchObject({ shown: false, gradedId: null });
+  });
+});
+
+describe("sampleVisiblePixel", () => {
+  it("is the raster's pixel where the raster is seen, and the preview's elsewhere", () => {
+    expect(photo().sampleVisiblePixel(0.5, 0.5)).toEqual([1, 2, 3, 255]);
+    const at = roiRectInS2n(frames(), BOX);
+    const [u, v] = [0.5, 0.625]; // the crop's middle, on the photo
+    expect(reads.pop()).toEqual(["raster", Math.floor(((u - at.x) / at.w) * 1200), Math.floor(((v - at.y) / at.h) * 350)]);
+    photo({ roiCanvasRef: ref() }).sampleVisiblePixel(0.5, 0.5);
+    expect(reads.pop()).toEqual(["preview", 1100, Math.floor(0.625 * 1100)]);
+  });
+
+  it("in a frame is the artboard's, across the photo on it, however the photo is turned or straightened", () => {
+    for (const geometry of [{}, { quarterTurns: 1 }, { flipX: true, freeAngle: 12 }]) {
+      expect(artboard(DRAWN, { frames: frames(geometry) }).sampleVisiblePixel(0.25, 0.5)).toEqual([1, 2, 3, 255]);
+      expect(reads.pop()).toEqual(["artboard", 350, 175]);
+    }
+    artboard().sampleVisiblePixel(0, 1);
+    expect(reads.pop()).toEqual(["artboard", 100, 300]);
+  });
+
+  it("in a frame is nothing before it is drawn, nor while it is not seen", () => {
+    expect(artboard(null).sampleVisiblePixel()).toBe(null);
+    expect(artboard(DRAWN, { style: { visibility: "hidden" } }).sampleVisiblePixel()).toBe(null);
+    expect(reads).toEqual([]);
+  });
+
+  it("is nothing in the tools that show the whole photo", () => {
+    expect(photo({ frames: null }).sampleVisiblePixel()).toBe(null);
+    expect(reads).toEqual([]);
+  });
+});
+
+it("sampleDisplayPixel is of the preview, which is not there in a frame", () => {
+  expect(artboard().sampleDisplayPixel()).toBe(null);
+});
+
+describe("the crop", () => {
+  const SIZE = { width: 1440, height: 860 };
+  const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  const opened = (patch = {}) => {
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey: 7, resetItemRef: ref(7),
+      editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), displayLayers: [], selectedIds: [],
+      cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE), historyRef: ref([{}, {}]), historyIndexRef: ref(1),
+      previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
+    };
+    handles.setCropView = (next) => { handles.cropViewRef.current = next; };
+    return buildEditorTestApi(handles, () => handles);
+  };
+  const on = (state, zoom, preview) => screenCrop(editOf(state, { zoom }), preview, getBasePlacement(SIZE, preview));
+
+  it("is of the state as it is now, not of the one last rendered", () => {
+    const handles = { editorStateRef: ref(STATE), cropViewRef: ref({ zoom: 1 }) };
+    const api = opened(handles);
+    const { freeAngle, ...px } = on(STATE, 1, { width: 2200, height: 1467 });
+    expect(api.getState()).toMatchObject({ ...px, freeAngle, crop: STATE.crop, hasCrop: true });
+    const turned = { ...STATE, quarterTurns: 3, freeAngle: 0 };
+    handles.editorStateRef.current = turned;
+    api.setView({ zoom: 2.5 });
+    const now = api.getState();
+    expect(now).toMatchObject({ ...on(turned, 2.5, { width: 1467, height: 2200 }), crop: turned.crop, hasCrop: true, imageZoom: 2.5 });
+    expect([now.historyIndex, now.historyLength]).toEqual([1, 2]);
+  });
+
+  it("has the stage, and where it begins: right of the layers panel while it is open", () => {
+    expect(opened().getState().stageBounds).toEqual({ ...getStageBounds(SIZE), left: 0 });
+    const setLayersPanel = vi.fn();
+    const api = opened({ viewportSize: { ...SIZE, left: 264 }, layersPanel: { open: true, shown: true }, setLayersPanel });
+    expect(api.getState().stageBounds).toEqual({ width: 1440 - 264 - 440, height: 860 - 140, left: 264 });
+    expect(api.getState().layersPanel).toEqual({ open: true, shown: true });
+    api.setLayersPanel(false);
+    expect(setLayersPanel).toHaveBeenCalledWith(false);
+  });
+
+  it("is nowhere before the photo is opened and the stage measured", () => {
+    for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
+      expect(opened(patch).getState()).toMatchObject({ cropRect: null, hasCrop: false, imageZoom: 1, crop: STATE.crop });
+    }
+  });
+
+  it("the preview is there when it is decoded, and is edited once the photo's first step is made", () => {
+    expect([opened().getPreviewReady(), opened().getEditReady()]).toEqual([true, true]);
+    expect([opened({ previewSource: null }).getPreviewReady(), opened({ previewSource: null }).getEditReady()]).toEqual([false, false]);
+    const unseeded = opened({ baseSnapshotRef: ref() });
+    expect([unseeded.getPreviewReady(), unseeded.getEditReady()]).toEqual([true, false]);
+    expect(opened({ resetItemRef: ref(6) }).getEditReady()).toBe(false);
+  });
+
+  it("waitForRender waits for the frame that is laid out, and for a render after it", async () => {
+    const edit = { doc: {} };
+    const bag = { edit, editRef: ref(edit), cropView: {}, cropViewRef: ref(null) };
+    bag.cropViewRef.current = bag.cropView;
+    let settle;
+    const settles = [];
+    bag.layoutEnv = { settle: () => new Promise((resolve) => { settles.push(resolve); settle = resolve; }) };
+    let done = false;
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const waited = api.waitForRender().then(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect([settles.length, done]).toEqual([1, false]);
+    const next = { doc: {} }; // what it was laid out with, rendered later
+    bag.editRef.current = next;
+    settle(true);
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect(done).toBe(false);
+    bag.edit = next;
+    await waited;
+  });
+
+  it("waitForRender says so when the frame is not laid out in time", async () => {
+    const edit = { doc: {} };
+    const view = {};
+    const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view), layoutEnv: { settle: async () => false } };
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    await expect(api.waitForRender()).rejects.toThrow(/waitForRender: what the frame is laid out with/);
+  });
+
+  it.each(["cropView", "edit"])("waitForRender waits for it to be rendered: %s", async (what) => {
+    const [view, edit] = [{ zoom: 2 }, { doc: {} }];
+    const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view) };
+    const now = bag[what];
+    bag[what] = { ...now }; // the one before, of the same value
+    let done = false;
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const waited = api.waitForRender().then(() => { done = true; });
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    expect(done).toBe(false);
+    bag[what] = now;
+    await waited;
+    expect(done).toBe(true);
+  });
+});
+
+describe("a tool opened as the rail opens it", () => {
+  // The editor in the crop tool, on a page that shows a tool's panel a task after the
+  // tool is switched to (selectTool, as the rail's click does), or never. Properties' panel
+  // is the photo's with the photo selected, the artboard's with anything else (panelOf).
+  function editor({ capabilities = {}, shows = true } = {}) {
+    vi.stubGlobal("window", { mediaWorkspace: { capabilities } });
+    let onPage = "crop";
+    vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
+    const edit = openBoard();
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [], selected: [],
+      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
+      editRef: ref({ doc: edit.doc }),
+    };
+    const panelOf = (key) => (key !== "inspect" ? key : handles.selectedIds.includes(photoOf(edit.doc).id) ? "image" : "artboard");
+    handles.selectLayers = (ids) => {
+      handles.selected.push(ids);
+      handles.selectedIds = ids;
+    };
+    handles.selectTool = (key) => {
+      handles.switched.push(key);
+      Object.assign(handles, { tool: key, panel: panelOf(key) });
+      if (shows) setTimeout(() => { onPage = handles.panel; }, 0);
+    };
+    return { api: buildEditorTestApi(handles, () => handles), handles, doc: edit.doc };
+  }
+
+  it("is opened by its key, the way the rail switches, and is there once its panel is on the page", async () => {
+    const { api, handles } = editor();
+    expect(api.getState().panel).toBe("crop");
+    await expect(api.openTool("text")).resolves.toEqual({ tool: "text", panel: "text" });
+    expect(handles.switched).toEqual(["text"]);
+    expect(api.getState()).toMatchObject({ tool: "text", panel: "text" });
+  });
+
+  it("is not opened by its label, nor by a key no tool has", async () => {
+    const { api, handles } = editor();
+    for (const key of ["Text", "tool-text", "properties", undefined]) {
+      await expect(api.openTool(key)).rejects.toThrow(/openTool: there is no tool .*inspect, crop, lut, split, text, frame, sticker, ai, image, artboard/);
+    }
+    expect(handles.switched).toEqual([]);
+  });
+
+  it("opens Properties on the photo's and the artboard's panels, selecting that first", async () => {
+    const { api, handles, doc } = editor();
+    await expect(api.openTool("image")).resolves.toEqual({ tool: "inspect", panel: "image" });
+    await expect(api.openTool("artboard")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    await expect(api.openTool("inspect")).resolves.toEqual({ tool: "inspect", panel: "artboard" });
+    expect(handles.selected).toEqual([[photoOf(doc).id], [boardOf(doc).id]]);
+    expect(handles.switched).toEqual(["inspect", "inspect", "inspect"]);
+  });
+
+  it("is not opened when this version lacks it, as the rail hides or locks it", async () => {
+    const { api, handles } = editor({ capabilities: { lut: false, aiRepaint: false } });
+    await expect(api.openTool("lut")).rejects.toThrow("openTool: this version has no lut tool (it needs lut)");
+    await expect(api.openTool("ai")).rejects.toThrow("openTool: this version has no ai tool (it needs aiRepaint)");
+    expect(handles.switched).toEqual([]);
+    await expect(api.openTool("sticker")).resolves.toEqual({ tool: "sticker", panel: "sticker" });
+  });
+
+  it("says which tool and which panel there were when its panel does not come", async () => {
+    const { api } = editor({ shows: false });
+    const now = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(6000);
+    try {
+      await expect(api.openTool("frame")).rejects.toThrow("openTool: the frame tool's panel was not there after 5000 ms (the tool is frame, its panel frame)");
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
+describe("the edit", () => {
+  const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
+  const FULL = { width: 6048, height: 4024 };
+  const PREVIEW = { width: 2200, height: 1464 };
+  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
+  // The editor on a photo, with its handles on the edit.
+  function opened(patch = {}) {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
+      cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
+      sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
+      tool: "text", selectedIds: new Set(["a"]), viewportSize: { width: 1440, height: 860 }, artboardView: { scale: 2, x: 3, y: 4 }, ...patch,
+    });
+    return { edits, api };
+  }
+
+  it("has the layers panel's rows as they are now, every template's instance open, a copy of them", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, t: (key) => `<${key}>`,
+      editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
+    });
+    const rows = api.getLayerTree();
+    const elements = edits.layoutOf(edits.live.doc).resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    expect(rows.map(({ id }) => id)).toEqual(["artboard", "frame", ...elements, "photo", "a"]);
+    expect(rows.slice(-2).map(({ label }) => label)).toEqual(["<layers.photo>", "a"]);
+    rows.length = 0;
+    expect(api.getLayerTree()).toHaveLength(elements.length + 4);
+  });
+
+  it("is laid out as the layout has it: the artboard, its margins and bands, the photo, and every node's bounds", () => {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+    const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
+    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutRef });
+    const layout = layoutRef.current;
+    const got = api.getLayout();
+    expect(got).toMatchObject({ size: layout.size, pad: layout.pad, bands: layout.bands, photo: layout.photo.box });
+    expect(got.bands.bottom).toBeGreaterThan(0);
+    const elements = layout.resolved.frame.map(({ id }) => id);
+    expect(elements.length).toBeGreaterThan(1);
+    for (const id of ["photo", "frame", ...elements]) expect(Object.keys(got.boxes[id] ?? {}), id).toEqual(["x", "y", "w", "h"]);
+    expect(got.boxes.photo).toEqual(expect.objectContaining({ x: expect.closeTo(layout.photo.box.x, 9), w: expect.closeTo(layout.photo.box.w, 9) }));
+    got.size.w = 0;
+    expect(api.getLayout().size).toEqual(layout.size);
+  });
+
+  it("is the document as it is now, a copy of it", () => {
+    const { edits, api } = opened();
+    edits.record(STATE);
+    edits.commitLayers([createDefaultLayer({ id: "a", text: "a" })]);
+    const now = structuredClone(edits.live.doc);
+    const doc = api.getDocument();
+    expect(doc).toEqual(now);
+    expect(validateDoc(doc)).toEqual([]);
+    const [board] = doc.artboards;
+    expect(board.children[0].children.map(({ id }) => id)).toEqual(["a"]);
+    board.children.length = 0;
+    expect(api.getDocument()).toEqual(now);
+  });
+
+  it("has what is wrong with its steps, a copy of it", () => {
+    const { edits, api } = opened();
+    expect(api.getDocumentProblems()).toEqual([]);
+    edits.record({ ...BASE_STATE, freeAngle: 7 }); // the whole box, past the photo
+    const problems = api.getDocumentProblems();
+    expect(problems).toEqual([{ code: "crop-fits", path: expect.any(String) }]);
+    problems.length = 0;
+    expect(api.getDocumentProblems()).toHaveLength(1);
+  });
+
+  it("is looked at as the view says, which is of the moment", () => {
+    const { edits, api } = opened();
+    edits.apply(STATE, { zoom: 1.5 });
+    expect(api.getView()).toEqual({
+      tool: "text", selection: ["a"], viewport: { w: 1440, h: 860 },
+      cropView: { zoom: 1.5, center: { x: 0.4, y: 0.55 } }, artboardView: { scale: 2, x: 3, y: 4 },
+    });
+  });
+
+  it("has its spaces in the px of the preview and of the full picture", () => {
+    const { edits, api } = opened();
+    edits.apply(STATE);
+    const normalizedCrop = { x: 0.4 - 0.15, y: 0.55 - 0.25, width: 0.3, height: 0.5 };
+    const of = (s1) => makeFrames(geometryFromLegacy({ ...STATE, normalizedCrop }), { s1 });
+    for (const [rendition, { width, height }] of [["preview", PREVIEW], ["full", FULL]]) {
+      const there = api.getFrames(rendition);
+      expect(there.s1).toEqual({ w: width, h: height });
+      const [got, expected] = [there, of({ w: width, h: height })].map((one) => one.P("S3n", "S1")([0.2, 0.9]));
+      for (const i of [0, 1]) expect(got[i]).toBeCloseTo(expected[i], 6);
+    }
+    expect(opened({ previewSource: null }).api.getFrames("preview")).toBe(null);
+    expect(opened({ sourceImageRef: ref() }).api.getFrames("full")).toBe(null);
+  });
+
+  // The edit of the latest render is the history's once it has rendered: here at once.
+  function loading() {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: FULL.width, h: FULL.height }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(BASE_STATE);
+    const bag = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, command: (make) => edits.command(make),
+      editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
+      cropViewRef: { get current() { return view; } }, get cropView() { return view; },
+    };
+    return { edits, api: buildEditorTestApi(bag, () => bag) };
+  }
+
+  it("is given whole by loadDocument, as one step, and written as it is given", async () => {
+    const { edits, api } = loading();
+    const doc = api.getDocument();
+    const next = setNodeFields(doc, photoOf(doc).id, { opacity: 0.5 });
+    const steps = edits.steps.length;
+    await api.loadDocument(next);
+    expect(edits.live.doc).toEqual(next);
+    expect(edits.steps.length).toBe(steps + 1);
+    next.artboards.length = 0;
+    expect(edits.live.doc.artboards).toHaveLength(1);
+  });
+
+  it("is not given by loadDocument when it is unsound or of another photo", async () => {
+    const { edits, api } = loading();
+    const doc = api.getDocument();
+    const before = edits.live.doc;
+    await expect(api.loadDocument({ ...doc, artboards: [] })).rejects.toThrow(/loadDocument: .*artboard-count/);
+    const [sid] = Object.keys(doc.sources);
+    await expect(api.loadDocument({ ...doc, sources: { [sid]: { ...doc.sources[sid], s1Aspect: 2 } } })).rejects.toThrow(/another photo/);
+    expect(edits.live.doc).toBe(before);
+  });
+});
+
+describe("a template laid out on a document of the photo", () => {
+  const CANON = { make: "Canon", camera_model: "Canon EOS R5" };
+  const STATE = { ...BASE_STATE, quarterTurns: 1, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 }, lut: { id: "lut", strength: 0.5 } };
+  function live() {
+    let view = { zoom: 1 };
+    const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } });
+    edits.setPhoto({ s1: { w: 6000, h: 4000 }, source: { assetId: 7, path: "/a.jpg" } });
+    edits.setBaseline(BASE_STATE);
+    edits.record(STATE);
+    edits.commitLayers([createDefaultLayer({ id: "a", text: "mine" })]);
+    return edits.live.doc;
+  }
+  const template = (id) => componentFromBuiltin(FRAME_TEMPLATES.find((tpl) => tpl.id === id));
+
+  it("is of the photo as it is cut, turned and graded, with nothing of the edit's own on it", () => {
+    const doc = live();
+    const framed = framedLike(doc, template("bar-id"), { exif: CANON });
+    expect(validateDoc(framed)).toEqual([]);
+    const [was, now] = [photoOf(doc), photoOf(framed)];
+    expect(now.geometry).toEqual(was.geometry);
+    expect(now.adjustments).toEqual(was.adjustments);
+    expect(now.children).toEqual([]);
+    expect(Object.values(framed.sources).map(({ s1Aspect, path }) => [s1Aspect, path])).toEqual([[1.5, "/a.jpg"]]);
+    expect(boardOf(framed).children.map(({ type }) => type)).toEqual(["image", "instance"]);
+    expect(framed.components[frameOf(framed).component].id).toBe("bar-id");
+  });
+
+  it("has the margins and the background the user set, where given", () => {
+    const pad = { bottom: 0.3, left: 0.05 };
+    const framed = framedLike(live(), template("bar-id"), { exif: CANON, canvas: { pad, bg: { mode: "blur" } } });
+    expect(boardOf(framed).size.pad).toEqual({ top: 0, right: 0, bottom: 0.3, left: 0.05 });
+    expect(boardOf(framed).fill).toMatchObject({ kind: "derived", mode: "blur" });
+    const plain = framedLike(live(), template("bar-id"), { exif: CANON });
+    expect(boardOf(plain).fill).toMatchObject({ kind: "solid" });
+  });
+
+  it("has the sizes of what is read under its text", () => {
+    const layout = { photo: { box: {} }, size: { w: 2, h: 1.25 } };
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      layoutEnv: { layout, version: 3, needed: true, tried: () => null },
+      transformedPreview: { width: 2200, height: 1400 }, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
+      editorStateRef: ref({ freeAngle: 0 }),
+    });
+    // The cut: 1100 × 700, its short edge one R.
+    expect(api.getLayoutEnv()).toEqual({ version: 3, needed: true, tried: true, sampled: { content: [1100, 700], board: [1400, 875] } });
+    const nothing = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutEnv: { layout: null, version: 0, needed: false, tried: null } });
+    expect(nothing.getLayoutEnv()).toEqual({ version: 0, needed: false, tried: false, sampled: null });
+  });
+
+  // The editor of `doc`, whose layout env lays out what it is given to try on at once,
+  // with `widths` more asked of the DOM.
+  function trying(doc, { widths = 3, settled = true } = {}) {
+    const env = { measure: (text, { fontPx }) => text.length * fontPx * 0.5, exif: { s1: CANON }, version: 4 };
+    let measured = 10;
+    const settles = [];
+    const bag = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, blobs: null,
+      frameToolRef: ref({ templates: FRAME_TEMPLATES }),
+      sourceImageRef: ref({ naturalWidth: 6000, naturalHeight: 4000 }),
+      layoutEnv: {
+        measured: () => measured, tried: null, layout: null,
+        tryOn(make) {
+          const laid = make && make(doc, CANON);
+          measured += make ? widths : 0;
+          bag.layoutEnv = { ...bag.layoutEnv, tried: make, doc: laid, env, layout: make && resolveArtboard(laid, env) };
+        },
+        settle: async () => { settles.push(true); return settled; },
+      },
+    };
+    return { api: buildEditorTestApi(bag, () => bag), bag, settles };
+  }
+
+  it("layoutOfTemplate lays the template out in place of the edit's document, and says how it came out", async () => {
+    const { api, bag, settles } = trying(live());
+    const out = await api.layoutOfTemplate("bar-id");
+    expect(bag.layoutEnv.tried).toEqual(expect.any(Function));
+    expect([out.settled, out.version, out.measured, settles.length]).toEqual([true, 4, 3, 1]);
+    expect(new Set(out.layers.map((l) => l.presetId))).toEqual(new Set(["bar-id"]));
+    expect(out.layers.find((l) => l.type === "text" && l.text === "Canon EOS R5")).toMatchObject({ fillColor: expect.any(String), picture: false });
+    expect(out.canvas).toMatchObject({ bg: { mode: "solid", color: "#ffffff" }, mockup: null });
+    expect(out.canvas.pad.bottom).toBeGreaterThan(0);
+    // Once more, without waiting.
+    expect((await api.layoutOfTemplate("bar-id", { wait: false })).settled).toBe(null);
+    expect(settles).toHaveLength(1);
+    api.layOutTheEdit();
+    expect(bag.layoutEnv.tried).toBe(null);
+  });
+
+  it("layoutOfTemplate says so when there is no such template, or it was not laid out with everything", async () => {
+    await expect(trying(live()).api.layoutOfTemplate("no-such")).rejects.toThrow(/there is no template no-such/);
+    expect((await trying(live(), { settled: false }).api.layoutOfTemplate("bar-dark")).settled).toBe(false);
+  });
+
+  // Of the frame's: what is on the artboard, and not what is attached to the photo.
+  it("getFrameLayers is of the frame's layers alone, as layoutOfTemplate gives them", async () => {
+    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
+    const api = buildEditorTestApi({
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([attached, ...edit.layers]), editRef: ref({ doc: edit.doc }),
+    });
+    expect((await api.getFrameLayers()).map(({ id, presetId, presetKey }) => [id, presetId, presetKey])).toEqual([
+      ["frame/model", "bar-id", "model"], ["frame/lens", "bar-id", "lens"], ["frame/logo", "bar-id", "logo"], ["mine", null, null],
+    ]);
+  });
+});
+
+describe("what the specs read and write of the layers", () => {
+  const text = (id) => createDefaultLayer({ id, text: id });
+  // The editor with these layers, as getState and setTestLayers see them.
+  function opened({ layers, itemKey = 7, edit = null }) {
+    const handles = {
+      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey,
+      editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
+      layers, displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
+      editRef: edit && { get current() { return { doc: edit.doc }; } }, layoutRef: edit && { get current() { return edit.board.layoutOf(edit.doc); } },
+      commitLayers: (change) => { handles.layers = change(handles.layers); },
+    };
+    return { handles, api: buildEditorTestApi(handles, () => handles) };
+  }
+  const ids = ({ layers }) => layers.map(({ id }) => id);
+
+  it("an array that is written is all there is, before any was read", () => {
+    const { handles, api } = opened({ layers: [text("a"), text("b")] });
+    api.setTestLayers([text("b"), text("c")]);
+    expect(ids(handles)).toEqual(["b", "c"]);
+  });
+
+  it("missing from it is what was read and is not in it: what came since stays where it is", () => {
+    const { handles, api } = opened({ layers: [text("a"), text("b"), text("c")] });
+    expect(api.getState().layers.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    // A logo whose picture came later, after "a", and one at the start.
+    handles.layers = [text("first"), text("a"), text("logo"), text("b"), text("c")];
+    api.setTestLayers([text("a"), text("c"), text("new")]);
+    expect(ids(handles)).toEqual(["first", "a", "logo", "c", "new"]);
+  });
+
+  it("what was read of another photo is not what is missing on this one", () => {
+    const { handles, api } = opened({ layers: [text("a")] });
+    api.getState();
+    handles.itemKey = 8;
+    handles.layers = [text("a"), text("logo")];
+    api.setTestLayers([text("a")]);
+    expect(ids(handles)).toEqual(["a"]);
+  });
+
+  it("withUnseen keeps a run of them in their order, and writes the array where nothing came", () => {
+    const now = ["x", "a", "y", "z"].map(text);
+    expect(withUnseen(["a"].map(text), now, new Set(["a"])).map(({ id }) => id)).toEqual(["x", "a", "y", "z"]);
+    const next = [text("a")];
+    expect(withUnseen(next, [text("a"), text("b")], new Set(["a", "b"]))).toBe(next);
+  });
+
+  // The editor's layers say nothing of it (legacy.js has it of v1 layers).
+  it("say whose each is, of where its node is: the template's, the user's own on the artboard, the photo's", () => {
+    const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
+    const { api } = opened({ layers: [attached, ...edit.layers], edit });
+    expect(api.getState().layers.map(({ id, fromPreset, presetId, presetKey }) => [id, fromPreset, presetId, presetKey])).toEqual([
+      ["on it", false, null, null], ["frame/model", true, "bar-id", "model"], ["frame/lens", true, "bar-id", "lens"],
+      ["frame/logo", true, "bar-id", "logo"], ["mine", true, null, null],
+    ]);
+  });
+
+  it("a new one of the frame's is put on the artboard, and nothing of whose it is is written", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
+    const roles = (fromPreset) => ({ fromPreset, presetId: null, presetKey: null });
+    const { layers, onBoard } = asWritten([{ ...text("a"), ...roles(false) }, { ...text("b"), ...roles(true) }], edit.doc);
+    expect(onBoard).toEqual(["b"]);
+    expect(layers([])).toEqual([text("a"), text("b")]);
+  });
+
+  it("elements of another template than there is change nothing: those there are stay", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" }));
+    const now = edit.layers;
+    const of = (presetId) => [{ ...now[0], fromPreset: true, presetId, presetKey: "model", x: 0.3 }, { ...text("a"), fromPreset: false }];
+    expect(asWritten(of("bar-full"), edit.doc).layers(now)).toEqual([...now, text("a")]);
+    // Of this one they are written, and with none there is they are nothing.
+    expect(asWritten(of("bar-id"), edit.doc).layers(now)).toEqual([{ ...now[0], x: 0.3 }, text("a")]);
+    expect(asWritten(of("bar-id"), openBoard().doc).layers([])).toEqual([text("a")]);
+  });
+
+  it("are what is on the artboard, element by element and then the user's own, where each is on it", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    edit.run((doc) => setHidden(doc, "lens", true));
+    const { api } = opened({ layers: edit.layers, edit });
+    const { artboardLayers, attachedLayers } = api.getState();
+    expect(artboardLayers.map(({ id, kind, element }) => [id, kind, element])).toEqual([
+      ["frame/model", "element", "model"], ["frame/logo", "element", "logo"], ["mine", "own", null],
+    ]);
+    const { size, photo } = edit.board.layoutOf(edit.doc);
+    const under = (photo.box.y + photo.box.h) / size.h; // the photo's bottom
+    for (const { box } of artboardLayers) {
+      expect([box.x > 0, box.y > under, box.x + box.w < 1, box.y + box.h < 1]).toEqual([true, true, true, true]);
+    }
+    expect(attachedLayers).toEqual([]);
+    edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
+    expect(api.getState().attachedLayers).toEqual(["on it"]);
+  });
+
+  it("are not a logo the camera has none of", () => {
+    const edit = openBoard({ exif: UNKNOWN_CAMERA }).template(componentFromBuiltin({ id: "bar-id" }));
+    expect(artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc)).map(({ id }) => id)).toEqual(["frame/model", "frame/lens"]);
+  });
+
+  // As the layers panel lists them: the elements of a template that is hidden too.
+  it("are all there is on it, each saying whether it is drawn: what is not has no box", () => {
+    const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText());
+    const said = (doc) => artboardLayersOf(doc, edit.board.layoutOf(doc)).map(({ id, shown, box }) => [id, shown, box && "box"]);
+    const ids = ["frame/model", "frame/lens", "frame/logo", "mine"];
+    const all = artboardLayersOf(edit.doc, edit.board.layoutOf(edit.doc));
+    expect(said(edit.doc)).toEqual(ids.map((id) => [id, true, "box"]));
+    const cases = [
+      [patchOverride(edit.doc, "lens", { visible: false }), ["frame/lens"]],
+      [setNodeFields(edit.doc, "frame", { visible: false }), ["frame/model", "frame/lens", "frame/logo"]],
+      [setNodeFields(edit.doc, "mine", { visible: false }), ["mine"]],
+      [patchOverride(edit.doc, "lens", { locked: true }), []],
+    ];
+    for (const [doc, hidden] of cases) {
+      expect(said(doc)).toEqual(ids.map((id) => (hidden.includes(id) ? [id, false, null] : [id, true, "box"])));
+      // What is drawn is where it was.
+      const shown = artboardLayersOf(doc, edit.board.layoutOf(doc)).filter((layer) => layer.shown);
+      expect(shown).toEqual(all.filter(({ id }) => !hidden.includes(id)));
+    }
+    // A deleted element is none of them.
+    expect(said(setHidden(edit.doc, "lens", true)).map(([id]) => id)).toEqual(["frame/model", "frame/logo", "mine"]);
+  });
+});
+
+describe("the split", () => {
+  const REGION = { x: 0.25, y: 0, width: 0.5, height: 1 };
+  const WINDOWS = [{ left: 250, top: 0, width: 251, height: 600 }, { left: 501, top: 0, width: 250, height: 600 }];
+  const BOX = { x: 10, y: 20, width: 500, height: 300 };
+  const tool = {
+    aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, custom: { width: 4, height: 5 },
+    board: { w: 1001, h: 600 }, windows: WINDOWS,
+  };
+  const split = (patch = {}) => buildEditorTestApi({
+    lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+    splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
+    splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, saveBasePath: "/photos/a.png", ...patch,
+  }, () => null);
+
+  it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {
+    expect(split().getSplitState()).toEqual({
+      aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, boardRect: BOX,
+      board: { w: 1001, h: 600 }, windows: WINDOWS, picture: { status: "ready", generation: 3 }, custom: { width: 4, height: 5 },
+      outputDir: null, subfolder: true, resolvedOutputDir: "/photos/a_split", exporting: false,
+    });
+  });
+
+  it("has no picture or box before there is one", () => {
+    expect(split({ splitBox: null, splitPicture: null }).getSplitState()).toMatchObject({ boardRect: null, picture: null });
+  });
+
+  it("lastSplitExport is what the last export recorded, nothing before one", () => {
+    expect(split().lastSplitExport()).toBe(null);
+    const last = { route: "sharp", paths: ["/a_split_01.png"], windows: [], board: { w: 1, h: 1 }, smaller: null };
+    expect(split({ splitLastExportRef: ref(last) }).lastSplitExport()).toBe(last);
+  });
+});
+
+describe("the thumbnails made", () => {
+  it("are the Frame tool's sets and the photo's row's pictures drawn so far, none before either is there", () => {
+    const tools = { lutTool: { testApi: {} }, stickerTool: { testApi: {} } };
+    const made = buildEditorTestApi({ ...tools, frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3) });
+    expect([made.getFrameThumbsMade(), made.getLayerThumbsMade()]).toEqual([2, 3]);
+    const none = buildEditorTestApi({ ...tools, frameToolRef: ref() });
+    expect([none.getFrameThumbsMade(), none.getLayerThumbsMade()]).toEqual([0, 0]);
+  });
+});

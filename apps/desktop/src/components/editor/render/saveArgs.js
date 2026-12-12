@@ -1,0 +1,48 @@
+// What of the edit goes into the file, all of it at once, when it is asked for: what
+// Overwrite compares with what the file already holds (state/savedOutput.js). What is
+// rendered can be a step behind the edit, and while a save waits (for a font, a
+// picture, a copy of the photo) the edit goes on.
+
+import { isOffBoard } from "../doc/boardLayers";
+import { FRAME_ID } from "../doc/legacy";
+import { cameraOf } from "../doc/layout";
+import { getNormalizedCrop } from "../imageMath";
+import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
+
+const isLayerRenderable = (layer) => isTextLayer(layer) || isStickerLayer(layer) || isOverlayLayer(layer);
+
+// What the user put on the artboard and moved wholly off it: nothing of it is drawn. A
+// template's element is the template's, wherever it is.
+const offBoardOf = (layout, layers) => layers
+  .filter(({ id }) => isOffBoard(layout, id) && !id.startsWith(`${FRAME_ID}/`))
+  .map(({ id }) => id);
+
+/** What of an edit goes into the file, by the names outputOf (savedOutput.js) has for it,
+ *  the save's before the render plan. `layout`: the document's (doc/layout.js), whose
+ *  margins and camera the preview is drawn with: the file has the same ones. `offBoard`:
+ *  the ids of what is wholly off the artboard (transition.offBoardOf), what is attached to
+ *  the photo with them; by the layout's boxes where it is not given, which have none of
+ *  that. `exportScale`: the artboard's export scale as it is saved (renderPlan.savedScaleOf),
+ *  not as it is stored: one asked past the photo's own size is that size, and no change. */
+export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null, exportScale = null }) {
+  const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
+  return {
+    quarterTurns,
+    freeAngle,
+    flipX,
+    flipY,
+    normalizedCrop: getNormalizedCrop(state),
+    canvasPad: canvas.pad,
+    layoutPad: layout?.pad ?? null,
+    canvasBg: canvas.bg,
+    canvasAspect: canvas.aspect,
+    canvasPhoto: canvas.photo,
+    canvasMockup: layout ? cameraOf(layout) : canvas.mockup,
+    layers,
+    isLayerRenderable,
+    offBoard: offBoard ?? (layout ? offBoardOf(layout, layers) : []),
+    depthFeather,
+    lut,
+    exportScale,
+  };
+}

@@ -20,6 +20,8 @@
 //   derivedOutputDir()   <catalog>/derived, created — where derived versions go
 //   rememberPreview / forgetPreview / resolvePreviewPaths / withRawHdPreviews
 //                        the preview-path cache behind /assets/{id}
+//   editSourceFor(detail) the file an edit reads an asset's pixels from, and
+//                        which: { path, source, error? } (../../rawEditSource.js)
 
 const { loadMcpToolGroups } = require("../../features");
 

@@ -5,6 +5,9 @@
 // shows in the context menu, the Edit menu and Settings → Keyboard Shortcuts,
 // and can be rebound.
 //
+// Plain ⌫ / ⌦ and Edit › Delete, which leave the file where it is, go by the
+// same rule: the selection in the grid, the photo on screen in the lightbox.
+//
 // The photos are temp files of this spec's, and the system Trash is replaced
 // by a folder next to them: nothing reaches the real one.
 
@@ -39,6 +42,7 @@ async function inLibrary(n) {
 const place = async (n) => ({ file: onDisk(n), record: await inLibrary(n), trash: inTrash(n) });
 const KEPT = { file: true, record: true, trash: false };
 const GONE = { file: false, record: false, trash: true };
+const REMOVED = { file: true, record: false, trash: false };
 
 async function select(...numbers) {
   await card(numbers[0]).click();
@@ -72,7 +76,7 @@ test.beforeAll(async () => {
   fs.mkdirSync(photosDir);
   fs.mkdirSync(trashDir);
   photos = [];
-  for (let n = 1; n <= 7; n += 1) photos.push(await writeUniqueJpeg(path.join(photosDir, `trash_key_${n}.jpg`)));
+  for (let n = 1; n <= 11; n += 1) photos.push(await writeUniqueJpeg(path.join(photosDir, `trash_key_${n}.jpg`)));
 
   ctx = await launchApp({ testName: "trash-shortcut" });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
@@ -91,7 +95,7 @@ test.beforeAll(async () => {
 
   const imported = await importAndWait(ctx.mcpPort, { image_dirs: [photosDir] });
   expect(imported.status).toBe("succeeded");
-  for (let n = 1; n <= 7; n += 1) await expect(card(n)).toBeVisible({ timeout: 30_000 });
+  for (let n = 1; n <= 11; n += 1) await expect(card(n)).toBeVisible({ timeout: 30_000 });
 });
 
 test.afterAll(async () => {
@@ -169,6 +173,60 @@ test("in the lightbox it takes the photo on screen only, not the others selected
   expect(await place(5)).toEqual(KEPT);
   // With its photo gone the lightbox closes, as it does after ⌫.
   await expect(lightbox(w())).toHaveCount(0);
+});
+
+test("removing from the library takes the photo on screen in the lightbox, the selection in the grid", async () => {
+  const removeOne = w().getByText("Remove this asset from the catalog?", { exact: true });
+  const removeTwo = w().getByText("Remove these 2 assets from the catalog?", { exact: true });
+  await select(8, 9, 10);
+  await w().keyboard.press("Space");
+  await expect(lightbox(w()).locator("[data-lightbox-title]")).toContainText("trash_key_10");
+
+  // ⌫, ⌦ and Edit › Delete all ask about the one photo.
+  for (const ask of [
+    () => w().keyboard.press("Backspace"),
+    () => w().keyboard.press("Delete"),
+    () => clickEditMenu("Delete"),
+  ]) {
+    await ask();
+    await expect(removeOne).toBeVisible();
+    await button("Cancel").click();
+    await expect(removeOne).toHaveCount(0);
+    await expect(lightbox(w())).toBeVisible();
+  }
+
+  await w().keyboard.press("Backspace");
+  await button("Remove").click();
+  await expect(card(10)).toHaveCount(0, { timeout: 15_000 });
+  await expect(lightbox(w())).toHaveCount(0);
+  await expect.poll(() => place(10)).toEqual(REMOVED);
+  expect(await place(8)).toEqual(KEPT);
+  expect(await place(9)).toEqual(KEPT);
+
+  await select(8, 9);
+  await w().keyboard.press("Space");
+  await expect(lightbox(w()).locator("[data-lightbox-title]")).toContainText("trash_key_9");
+  await clickEditMenu("Delete");
+  await expect(removeOne).toBeVisible();
+  await button("Remove").click();
+  await expect(card(9)).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(() => place(9)).toEqual(REMOVED);
+  expect(await place(8)).toEqual(KEPT);
+
+  // In the grid both still take the whole selection.
+  await expect(lightbox(w())).toHaveCount(0);
+  await select(8, 11);
+  await clickEditMenu("Delete");
+  await expect(removeTwo).toBeVisible();
+  await button("Cancel").click();
+  await expect(removeTwo).toHaveCount(0);
+  await w().keyboard.press("Backspace");
+  await expect(removeTwo).toBeVisible();
+  await button("Remove").click();
+  await expect(card(8)).toHaveCount(0, { timeout: 15_000 });
+  await expect(card(11)).toHaveCount(0);
+  await expect.poll(() => place(8)).toEqual(REMOVED);
+  await expect.poll(() => place(11)).toEqual(REMOVED);
 });
 
 test("typing in a text field, and a focused collection, keep the keys to themselves", async () => {

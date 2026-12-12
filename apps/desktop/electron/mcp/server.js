@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
 const { createTools } = require("./tools");
+const { createRawEditSource } = require("../rawEditSource");
 const { mimeForExport } = require("../../shared/formats.mjs");
 
 const DEFAULT_PORT = 41706;
@@ -24,9 +25,9 @@ const SERVER_INSTRUCTIONS = `AfterFrame is a desktop photo library the user is r
 
 Domain model:
 - ASSET: one photo or video (an export/processed file, optionally paired with its RAW source file). Identified by asset_id; asset_type tells photos and videos apart.
-- RESOURCE SET (version stack): a family of versions of the same photo — original, crops, text overlays, AI repaints. crop_assets/add_text add versions; originals are never modified.
+- RESOURCE SET (version stack): a family of versions of the same photo — original, crops, text overlays, AI repaints. crop_assets/add_text add versions. No tool here writes over an original file; the user can, with Overwrite in the app's editor, and the photo then keeps its asset_id with the new pixels.
 - COLLECTION: an album the user arranges in the app. A manual collection holds the photos added to it (collections nest, any depth); a SMART collection is a saved filter (the same conditions search_assets takes) that fills itself and stays current; create and edit both with manage_collections. Photos cannot be added to a smart collection by hand. The app calls these Collections; older versions called the manual ones folders.
-- FOLDER: a directory on disk the library's photos are in, a read-only mirror of the disk (maintain_library list_folders). The app never changes a folder; search_assets folder filters by one. A collection never follows a folder.
+- FOLDER: a directory on disk the library's photos are in, a read-only mirror of the disk (maintain_library list_folders). The app never renames, moves or deletes a folder; the user can move photos' files from one folder to another with Move Files To… in the app. search_assets folder filters by one. A collection never follows a folder.
 - PERSON: a face group produced by the offline face recognizer (list_people). person_id filters search_assets; update_person renames/merges/hides groups.
 - TAG: a short label on a photo, written by hand or by AI annotation. Every tag belongs to one TAG GROUP (weather, time, subject, place, gear, mood, … or a custom group) or is ungrouped; a tag may have aliases (its Chinese or English spelling, a merged-away name) that resolve to it. list_tags shows them by group; update_assets adds/removes tags on photos; manage_tags moves, renames, merges, deletes and pins tags and edits groups; search_assets filters by tag (tag_match: any | all | by_group) and by tag_group.
 - LOCATION: one effective location per asset, priority manual > EXIF GPS > AI-resolved place guess. browse_map lists points; search_assets geo filters by area; set_asset_location pins manually.
@@ -35,10 +36,11 @@ Domain model:
 Working style:
 - "These photos" / "this one" → call get_selection (the user's live selection in the app window).
 - Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline; check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
+- For a single text block, add_text uses the editor with an open window and system fonts without one. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
 - Locating photos by description → search_assets free-text matches filename, camera, AI caption, tags, OCR. If results are ambiguous, view_assets and look. Annotation coverage determines text-search quality — annotate_assets fills it.
 - A client's list of picks (file numbers) → find_by_list, which says per number what it found and which ones match nothing. Questions about the library as a whole (which lens, how many keepers, where, when) → get_library_stats, not paging through search_assets.
 - After finding or producing images for the user, prefer show_in_app over describing them: the app window is the best viewer. Use view_assets when YOU need to see them.
-- Destructive-ish operations: crops/exports are non-destructive. delete_assets removes catalog records but never touches the original files on disk — still, confirm with the user before deleting unless they explicitly asked. Ratings/tags/collections are cheap to write and easy for the user to revert.
+- Destructive-ish operations: crops, renders and exports write new files and leave the original as it is. delete_assets removes catalog records and leaves the original files on disk, but files AfterFrame made inside the catalog (edits, collages, frames) go to the Trash with them — still, confirm with the user before deleting unless they explicitly asked. Ratings/tags/collections are cheap to write and easy for the user to revert.
 - Long jobs return a job_id immediately — poll get_job_status rather than blocking, and tell the user the job is visible in the app.
 
 Paths: thumbnail_url fields are localhost HTTP URLs servable only on this machine.`;
@@ -90,13 +92,14 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   const { formatJobStatus } = tasks;
   // Through the import pipeline (../pipeline.js): behind an import already
   // running, an agent's waits its turn instead of being turned away.
-  const startImportTask = (options) => (services.pipeline ? services.pipeline.startImport(options) : tasks.startImportTask(options));
+  const startImportTask = (options) => services.pipeline.startImport(options);
   const deps = {
     // The agent ↔ app window bridge.
     revealAssetsInApp: agentBridge.revealAssetsInApp,
     getCurrentSelection: agentBridge.getCurrentSelection,
     broadcastCatalogChanged: agentBridge.broadcastCatalogChanged,
     askRenderer: agentBridge.askRenderer,
+    getMainWindow: host.getMainWindow,
     // Background-task starters.
     startAiRepaintTask: tasks.startAiRepaintTask,
     activeRepaintProvider: tasks.activeRepaintProvider,
@@ -179,6 +182,13 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     return dir;
   }
 
+  // The file an agent's edit reads an asset's pixels from: for a RAW, the picture
+  // the editor edits (../rawEditSource.js), its HD preview made first where missing.
+  const rawSource = createRawEditSource({ commands, getUserDataPath: host.getUserDataPath, addAllowedMediaDir: host.media?.addAllowedMediaDir });
+  const editSourceFor = (detail) => rawSource.editSourceFor(detail, {
+    withHd: async (raw) => (await withRawHdPreviews([raw.asset_id], [raw]))[0],
+  });
+
   // ---- Tool definitions: ./tools/*.js ---------------------------------------
 
   const tools = createTools({
@@ -186,7 +196,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     startImportTask, formatJobStatus, registerRoots,
     requireCatalog, derivedOutputDir,
     rememberPreview, forgetPreview: (assetId) => previewPathCache.delete(assetId),
-    resolvePreviewPaths, withRawHdPreviews,
+    resolvePreviewPaths, withRawHdPreviews, editSourceFor,
   });
 
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));

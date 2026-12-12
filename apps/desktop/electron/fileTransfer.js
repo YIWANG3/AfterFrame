@@ -1,6 +1,7 @@
-// Copy Files To… / Move Files To… on a collection: the originals of its
-// photos (and of the collections under it) go to a folder on disk the user
-// picks. The sidecar says which files (`collection-files`, db/transfer.py);
+// Copy Files To… / Move Files To… on a collection or on the photos selected
+// in the gallery: the originals of the photos (a collection's, and those of
+// the collections under it) go to a folder on disk the user picks. The
+// sidecar says which files (`collection-files`, `asset-files`, db/transfer.py);
 // this copies or moves them, here in the main process so a shoot of RAWs
 // doesn't hold up the resident sidecar; after a move the sidecar points the
 // records at the new paths (`relink-moved`), so a moved photo keeps its
@@ -67,7 +68,7 @@ async function moveFile(src, dst) {
   }
 }
 
-// entries: the sidecar's collection-files rows, {asset_id, path, exists, raw}.
+// entries: the sidecar's collection-files or asset-files rows, {asset_id, path, exists, raw}.
 // mode: "copy" | "move". relinkMoved(moves) → {relinked, failed}: the
 // sidecar's relink-moved. onProgress({done, total}) after each file.
 async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, onProgress = () => {} }) {

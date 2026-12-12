@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, frameTextLayers, geometry, layoutRef, onPhotoPixels, resolveTokens,
+  coveredFieldsFromLogoVariants, fitLogoBounds, geometry, layoutRef, resolveTokens,
 } from "./frameRender";
 import { FRAME_TEMPLATES, MOCKUP_TEMPLATE_ID } from "../frameTemplates";
 import { mockupById } from "../mockups";
@@ -125,20 +125,8 @@ describe("templates with a canvas ratio", () => {
   });
 });
 
-describe("text over photo pixels", () => {
-  it("is the overlay family and any template whose margin is made of the photo", () => {
-    expect(onPhotoPixels({ family: "overlay", canvas: {} })).toBe(true);
-    expect(onPhotoPixels({ family: "photo-bg", canvas: { bg: { mode: "blur" } } })).toBe(true);
-    expect(onPhotoPixels({ family: "photo-bg", canvas: { bg: { mode: "palette" } } })).toBe(true);
-    expect(onPhotoPixels({ family: "bar", canvas: { bg: { type: "solid", color: "#ffffff" } } })).toBe(false);
-  });
-
-  it("covers every built-in that uses the photo as its background", () => {
-    const photoBg = FRAME_TEMPLATES.filter((t) => ["blur", "palette"].includes(t.canvas?.bg?.mode));
-    expect(photoBg.map((t) => t.id)).toEqual(["blur-card", "palette-card", "blur-story", "palette-45"]);
-    for (const t of photoBg) expect(onPhotoPixels(t)).toBe(true);
-  });
-
+// Which built-ins put their text over the photo's pixels: doc/resolveInstance.test.js.
+describe("the built-ins", () => {
   it("keeps the first built-in (the default an agent gets) as it was", () => {
     expect(FRAME_TEMPLATES[0].id).toBe("bar-id");
   });
@@ -181,22 +169,5 @@ describe("camera mockup frame", () => {
     const userPad = Object.fromEntries(Object.entries(tpl.canvas.pad).map(([edge, v]) => [edge, v * k]));
     const editor = resolveCanvasPad({ pad: userPad, mockup: settled.canvas.mockup }, photo.width, photo.height);
     for (const edge of ["top", "right", "bottom", "left"]) expect(editor[edge] * short).toBeCloseTo(g.padPx[edge]);
-  });
-});
-
-describe("frameTextLayers", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("is the text a preset draws on the photo, in its fonts, with nothing drawn", () => {
-    // A canvas to measure with and nothing else: there is nothing to draw on.
-    vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ measureText: (s) => ({ width: String(s).length * 10 }) }) }) });
-    const exif = { camera_model: "Canon EOS R5", focal_length: 50, aperture: 8, shutter_speed: 0.004, iso: 100 };
-    const template = FRAME_TEMPLATES.find((t) => t.id === "mag-cover");
-    const layers = frameTextLayers({ photo: { width: 3000, height: 2000 }, exif, template, registry: { match: {}, byId: new Map() } });
-    // The camera name in Outfit Light, the EXIF row in Outfit; not the logo.
-    expect(layers.map((l) => [l.type, l.text, l.fontFamily, l.fontWeight, l.italic])).toEqual([
-      ["text", "Canon EOS R5", "Outfit", 300, false],
-      ["text", formatExif(["focal", "aperture", "shutter", "iso"], exif), "Outfit", 400, false],
-    ]);
   });
 });

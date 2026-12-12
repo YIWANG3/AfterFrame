@@ -51,6 +51,11 @@ const stubDialog = (files) => app.evaluate(({ dialog }, picked) => { dialog.show
 const cameraLogoLayers = async () => (await editorState()).layers.filter((l) => l.type === "sticker" && l.logoRef && l.logoRef.source !== "personal");
 const cameraLogoLayer = async () => (await cameraLogoLayers())[0] || null;
 const aspectOf = (layer) => layer.naturalWidth / layer.naturalHeight;
+// The camera logos the user put on the artboard, as the document has them, drawn or not.
+const ownCameraLogos = () => window.evaluate(() => window.__afterframeTest.getDocument().artboards[0].children
+  .filter((node) => node.place && node.source?.kind === "brand-logo"));
+// Where a node is drawn on the artboard, in fractions of it; null where it is not.
+const boxOf = async (id) => (await editorState()).artboardLayers.find((layer) => layer.id === id)?.box ?? null;
 const camera = () => window.locator("[data-camera-logos]");
 const brandRow = () => camera().locator('[data-camera-level="brand"]');
 const modelRow = () => camera().locator('[data-camera-level="model"]');
@@ -128,7 +133,7 @@ test("Canon's brand logo becomes mine, holding its end of the bar; Default bring
   await expect(camera().locator("[data-logo-picker]")).toBeVisible();
   await window.keyboard.press("Escape");
   await expect(camera().locator("[data-logo-picker]")).toHaveCount(0);
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible();
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible();
 
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await expect(camera().locator("[data-logo-picker] [data-picker-import]")).toBeVisible();
@@ -248,8 +253,14 @@ test("a camera with no built-in logo is given one of its own; Canon's are not of
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
   await choose(camera(), null);
   await expect.poll(cameraLogoLayer).toBeNull();
+  // The template's logo, not drawn but still the frame's: the next choice shows it again,
+  // and puts no other in.
+  await window.evaluate(() => window.__afterframeTest.waitForRender());
+  expect(await cameraLogoLayer()).toBeNull();
   await brandRow().locator('[data-set-camera-logo="brand"]').click();
   await choose(camera(), drone.id);
+  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(1);
+  expect(await ownCameraLogos()).toEqual([]);
   await closeEditor(window);
 });
 
@@ -403,4 +414,46 @@ test("a camera named with an α keeps to the frame font: its own a, not an α fr
   expect((await editorState()).layers.some((l) => String(l.text || "").includes("α"))).toBe(false);
   await closeEditor(window);
   await window.evaluate((key) => window.mediaWorkspace.setCameraName(key, null), R6_KEY);
+});
+
+test("a camera logo of mine from the panel follows the camera's choice, as heavy, from the edge it is pinned to", async () => {
+  const squat = await importLogo({ filePath: svgFile("Squat.svg", 'viewBox="0 0 120 100"><ellipse cx="60" cy="50" rx="60" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
+  const long = await importLogo({ filePath: svgFile("Long.svg", 'viewBox="0 0 600 100"><ellipse cx="300" cy="50" rx="300" ry="50" fill="#111"/>'), kind: "camera", brand: UNKNOWN_KEY });
+  await openFrameToolOn(UNKNOWN, "bar-id");
+  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await choose(camera(), squat.id);
+  await expect(brandRow()).toHaveAttribute("data-camera-logo-choice", squat.id);
+  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(1); // the template's
+  await brandRow().locator("[data-place-camera-logo]").first().click();
+  await expect.poll(async () => (await ownCameraLogos()).length).toBe(1);
+  const [mine] = await ownCameraLogos();
+  const layerOf = async () => (await editorState()).layers.find((layer) => layer.id === mine.id) ?? null;
+  await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(1.2, 1);
+  const before = await boxOf(mine.id);
+
+  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await choose(camera(), long.id);
+  await expect.poll(async () => (await layerOf()) && aspectOf(await layerOf())).toBeCloseTo(6, 0);
+  const after = await boxOf(mine.id);
+  // As heavy: longer and lower.
+  expect(after.w).toBeGreaterThan(before.w);
+  expect(after.h).toBeLessThan(before.h);
+  // From the edge it is pinned to along the artboard, about its middle up and down.
+  const edge = mine.place.h?.edge ?? "center";
+  const along = (box) => (edge === "left" ? box.x : edge === "right" ? box.x + box.w : box.x + box.w / 2);
+  expect(along(after), edge).toBeCloseTo(along(before), 4);
+  expect(after.y + after.h / 2).toBeCloseTo(before.y + before.h / 2, 4);
+
+  // With no logo for the camera it is not drawn, and is still there for the next one.
+  await brandRow().locator('[data-change-camera-logo="brand"]').click();
+  await choose(camera(), null);
+  await expect.poll(cameraLogoLayers).toEqual([]);
+  expect(await boxOf(mine.id)).toBeNull();
+  expect(await ownCameraLogos()).toHaveLength(1);
+  await brandRow().locator('[data-set-camera-logo="brand"]').click();
+  await choose(camera(), long.id);
+  await expect.poll(async () => (await cameraLogoLayers()).length).toBe(2);
+  const back = await boxOf(mine.id);
+  for (const key of ["x", "y", "w", "h"]) expect(back[key], key).toBeCloseTo(after[key], 6);
+  await closeEditor(window);
 });

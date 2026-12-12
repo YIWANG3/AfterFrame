@@ -52,7 +52,7 @@ test.describe("Demo (slow walkthrough)", () => {
 
   test("04 — press E to open the editor", async () => {
     await window.keyboard.press("e");
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await window.waitForTimeout(BEAT);
   });
 
@@ -62,7 +62,7 @@ test.describe("Demo (slow walkthrough)", () => {
     await window.waitForTimeout(BEAT);
 
     await window.getByRole("button", { name: /^Text$/i }).first().click();
-    await expect(window.getByText(/PRESETS/i).first()).toBeVisible();
+    await expect(window.locator('[data-editor-section="Presets"]').getByText("Presets", { exact: true })).toBeVisible();
     await window.waitForTimeout(BEAT);
 
     await window.getByRole("button", { name: /^Sticker$/i }).first().click();

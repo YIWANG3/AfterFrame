@@ -1,0 +1,167 @@
+// Settings can sit above an open editor. A new provider, a deleted provider
+// and a model choice must survive a delayed model refresh and reopening the
+// editor. A session that never uses AI shouldn't initialize providers at all.
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+
+async function openPhoto(w) {
+  await w.evaluate(async () => {
+    const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 20 });
+    window.__afterframeTest.openEditor(rows.find((r) => r.asset_type !== "video"));
+  });
+  await waitForEditor(w, { preview: true });
+}
+
+test("AI starts on first use and keeps Settings changes across a late model list", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-preferences" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    // A key from before instance ids. Do not make any network requests.
+    await w.evaluate(() => window.mediaWorkspace.setAiProviderToken("openai", "legacy-test-token"));
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.modelLists = [];
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", (_event, id) => {
+        globalThis.modelLists.push(id);
+        if (id !== "p_migrated_openai") return [{ id: "new-model", name: "New model" }];
+        return new Promise((resolve) => {
+          globalThis.finishFirstList = () => resolve([
+            { id: "gpt-image-2", name: "Updated 2" }, { id: "gpt-image-1.5", name: "Updated 1.5" },
+          ]);
+        });
+      });
+    });
+    const lists = () => app.evaluate(() => globalThis.modelLists);
+    const prefs = () => w.evaluate(() => window.mediaWorkspace.getAiPreferences());
+    const ai = w.getByTestId("tool-ai-repaint");
+    const panel = w.locator('[data-editor-panel="ai"]');
+    const provider = panel.getByRole("combobox").nth(0);
+    const model = panel.getByRole("combobox").nth(1);
+    const prompt = panel.getByPlaceholder("Enter a one-time prompt...");
+    const settings = w.locator("[data-settings-overlay]");
+    const openSettings = async () => {
+      await w.keyboard.press("ControlOrMeta+,");
+      await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+    };
+    const closeSettings = async () => {
+      await w.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+    };
+
+    await openPhoto(w);
+    await w.getByTestId("tool-text").click();
+    await expect(w.getByRole("button", { name: "Add text layer" })).toBeVisible();
+    await expect(w.getByPlaceholder("Enter a one-time prompt...")).toHaveCount(0);
+    expect(await prefs()).toEqual({});
+    expect(await lists()).toEqual([]);
+
+    await ai.click();
+    await expect(provider).toHaveValue("p_migrated_openai");
+    await expect.poll(lists).toEqual(["p_migrated_openai"]);
+    await prompt.fill("keep this draft");
+    await w.getByTestId("tool-text").click();
+    await ai.click();
+    await expect(prompt).toHaveValue("keep this draft");
+
+    await openSettings();
+    await settings.getByRole("button", { name: "Add provider" }).click();
+    await w.getByPlaceholder("Provider name").fill("Second provider");
+    await w.getByPlaceholder("nb_live_xxx...").fill("second-test-token");
+    await w.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(settings.getByText("Second provider", { exact: true })).toBeVisible();
+    await expect(settings.getByRole("combobox").nth(1)).toHaveValue("new-model");
+    await settings.getByTitle("Make active").click();
+    const second = (await prefs()).providers[1].id;
+    await expect(provider).toHaveValue(second);
+    await closeSettings();
+    await expect(model).toHaveValue("new-model");
+
+    await provider.selectOption("p_migrated_openai");
+    await expect(provider).toHaveValue("p_migrated_openai");
+    await model.selectOption("gpt-image-1.5");
+    await expect(model).toHaveValue("gpt-image-1.5");
+    await app.evaluate(() => globalThis.finishFirstList());
+    await expect(model.locator("option:checked")).toHaveText("Updated 1.5");
+    expect(await lists()).toEqual(["p_migrated_openai", second]);
+    expect((await prefs()).selectedModels).toEqual({ p_migrated_openai: "gpt-image-1.5", [second]: "new-model" });
+
+    await openSettings();
+    await expect(settings.getByText("Second provider", { exact: true })).toBeVisible();
+    await settings.getByTitle("Remove provider").first().click();
+    await expect(settings.getByTitle("Remove provider")).toHaveCount(1);
+    await closeSettings();
+    await expect(provider).toHaveValue(second);
+    await expect(provider.locator("option")).toHaveCount(1);
+    await w.evaluate(() => window.__afterframeTest.closeEditor());
+    await expect(panel).toHaveCount(0);
+
+    await openPhoto(w);
+    await expect(w.getByPlaceholder("Enter a one-time prompt...")).toHaveCount(0);
+    await ai.click();
+    await expect(provider).toHaveValue(second);
+    await expect(model).toHaveValue("new-model");
+    await expect(prompt).toHaveValue("");
+    const saved = await prefs();
+    expect(saved.providers.map((p) => p.id)).toEqual([second]);
+    expect(Object.keys(saved.modelsCache)).toEqual([second]);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("handwriting can migrate a legacy key without opening AI Repaint or listing models", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "handwriting-preferences" });
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      globalThis.listed = false;
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => {
+        globalThis.listed = true;
+        return [];
+      });
+    });
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.setAiProviderToken("openai", "legacy-test-token");
+    });
+    await openPhoto(w);
+    await w.getByTestId("tool-text").click();
+    await w.getByTitle("AI handwriting").click();
+    await expect(w.getByTestId("handwriting-provider-select")).toHaveValue("p_migrated_openai");
+    expect(await w.evaluate(async () => (await window.mediaWorkspace.getAiProviderToken("p_migrated_openai")).token))
+      .toBe("legacy-test-token");
+    expect(await app.evaluate(() => globalThis.listed)).toBe(false);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("Generate waits for the provider key check", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "repaint-checking-key" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("workspace:get-ai-provider-token");
+      ipcMain.handle("workspace:get-ai-provider-token", () => new Promise((resolve) => {
+        globalThis.finishKeyCheck = () => resolve({ token: "test-token" });
+      }));
+      ipcMain.removeHandler("workspace:list-ai-models");
+      ipcMain.handle("workspace:list-ai-models", () => []);
+    });
+    await w.evaluate(async () => {
+      await window.mediaWorkspace.updateAiPreferences({
+        kind: "add", provider: { id: "p_test", type: "openai", name: "First" },
+      });
+    });
+    await openPhoto(w);
+    await w.getByTestId("tool-ai-repaint").click();
+    const generate = w.getByRole("button", { name: "Generate", exact: true });
+    await expect(generate).toBeDisabled();
+    await expect(w.locator('[data-editor-panel="ai"] option[value="p_test"]')).toHaveText("First");
+    await expect.poll(() => app.evaluate(() => typeof globalThis.finishKeyCheck)).toBe("function");
+    await app.evaluate(() => globalThis.finishKeyCheck());
+    await expect(generate).toBeEnabled();
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

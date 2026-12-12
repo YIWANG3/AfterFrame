@@ -45,7 +45,18 @@ function harness(ctx) {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: picked });
     }, paths),
     importThroughPicker: (paths) => importThroughToolbar(ctx.app, w(), paths),
-    rows: () => w().evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })),
+    // The rows as the screen has them: browse answers from the catalog, and
+    // whether each original is there now is check-sources' answer, which the
+    // grid asks for the cards in view.
+    rows: () => w().evaluate(async () => {
+      const rows = await window.mediaWorkspace.browseImages({ status: "all", limit: 1000 });
+      const live = await window.mediaWorkspace.checkSources({ assetIds: rows.map((row) => row.asset_id) });
+      return rows.map((row) => {
+        const state = live[row.asset_id];
+        if (!state || state.image_path !== row.image_path || state.state === "unknown") return row;
+        return { ...row, exists_on_disk: state.state === "present", source_changed: !!state.source_changed };
+      });
+    }),
     async rowAt(filePath) {
       return (await h.rows()).find((row) => row.image_path === filePath) || null;
     },

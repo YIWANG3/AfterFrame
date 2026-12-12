@@ -46,6 +46,42 @@ function compactAsset(row, port) {
   };
 }
 
+// Browse rows carry the catalog's stored presence: the sidecar no longer
+// stats each row (a network round trip each on a NAS). An agent reads a page
+// once, so ask about this page's originals before answering, as the grid asks
+// about the cards in view. "unknown" (no answer in time) keeps the row as is.
+async function withLiveSources(commands, rows) {
+  if (!rows?.length || typeof commands.checkSources !== "function") return rows;
+  const states = await commands.checkSources({ assetIds: rows.map((row) => row.asset_id) }).catch(() => null);
+  if (!states) return rows;
+  return rows.map((row) => {
+    const state = states[row.asset_id];
+    if (!state || state.image_path !== row.image_path) return row;
+    if (state.state === "present") return { ...row, exists_on_disk: true, source_changed: !!state.source_changed };
+    if (state.state === "missing" || state.state === "offline") return { ...row, exists_on_disk: false, source_changed: false };
+    return row;
+  });
+}
+
+// A view of missing originals is answered from the catalog's stored flags:
+// the sidecar's browse no longer stats the whole library first, which held up
+// every click in the app behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
+// B8). An agent reads a page once, so when its search asks for missing (or
+// present) originals, sweep the library first (verify-assets, in the
+// background lane), as the tools' descriptions say. A sweep that fails leaves
+// the stored flags to answer.
+const setsFacet = (filters, name) => !!filters && typeof filters === "object" && (
+  oneOrMany(filters[name]).length > 0 || (Array.isArray(filters.any_of) && filters.any_of.some((group) => setsFacet(group, name)))
+);
+function asksForMissing({ status, filters, base } = {}) {
+  if (status === "missing" || setsFacet(filters, "missing")) return true;
+  return !!base && typeof base === "object" && asksForMissing(base);
+}
+async function sweepIfAskingForMissing(commands, view) {
+  if (!asksForMissing(view) || typeof commands.verifyAssets !== "function") return;
+  await commands.verifyAssets({}).catch(() => null);
+}
+
 // {lat, lng, km} → the bounds-mode bbox the sidecar's geo filter understands.
 function nearToBounds(near) {
   const lat = Number(near.lat);
@@ -133,4 +169,4 @@ const ANY_OF_ARG = {
     "E.g. (5 stars from Canon) or anything tagged 'night': any_of [{camera: 'Canon EOS R5', rating_min: 5}, {tag: 'night'}].",
 };
 
-module.exports = { thumbnailUrl, compactAsset, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };
+module.exports = { thumbnailUrl, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };

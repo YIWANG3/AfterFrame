@@ -16,11 +16,6 @@
 // photo's camera. Its pixels, a data: URL, are never stored.
 
 import { formatExif, resolveTokens } from "./render/frameRender";
-import { drawLayersOnCanvas } from "./render/drawLayers";
-import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./render/frameBackdrop";
-import { resolveCanvasPad } from "./imageMath";
-import { mockupById, mockupImageIfLoaded } from "./mockups";
-import { drawMockup, mockupHidesPhoto, photoForMockup, withMockupFor } from "./render/mockupRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 
@@ -50,7 +45,7 @@ export function outputGeometry({ fullW, fullH, crop = null, pad = null }) {
 }
 
 // A built-in template element → what its layer came from, stamped on the
-// layers generatePresetLayers makes so a save can keep it.
+// layers made of it so a save can keep it.
 export function tokenSourceOf(el) {
   if (el?.type === "exif") return { exif: { fields: [...(el.fields || [])], labeled: !!el.labeled, ...(el.sep ? { sep: el.sep } : {}) } };
   if (el?.type === "text" && /\{\w+\}/.test(String(el.content || ""))) return { content: el.content };
@@ -93,7 +88,7 @@ export function dropEditedSources(next, prev) {
   return changed ? out : next;
 }
 
-function extent(w, h, rotation) {
+export function extent(w, h, rotation) {
   const r = ((rotation || 0) * Math.PI) / 180;
   const c = Math.abs(Math.cos(r));
   const s = Math.abs(Math.sin(r));
@@ -101,13 +96,13 @@ function extent(w, h, rotation) {
 }
 
 // Which edge a span sits nearest, and how far from it in short edges.
-function pinAxis(center, half, length, short, [start, end]) {
+export function pinAxis(center, half, length, short, [start, end]) {
   if (Math.abs(center - length / 2) <= CENTERED * length) return { edge: "center", d: (center - length / 2) / short };
   const fromStart = center - half;
   const fromEnd = length - (center + half);
   return fromStart <= fromEnd ? { edge: start, d: fromStart / short } : { edge: end, d: fromEnd / short };
 }
-function placeAxis(pin, half, length, short) {
+export function placeAxis(pin, half, length, short) {
   if (!pin || pin.edge === "center") return length / 2 + (pin?.d || 0) * short;
   if (pin.edge === "left" || pin.edge === "top") return pin.d * short + half;
   return length - pin.d * short - half;
@@ -134,7 +129,7 @@ function sizesFromShorts(saved, g) {
   return sizes;
 }
 
-function textBox(layer, fontPx, measure) {
+export function textBox(layer, fontPx, measure) {
   const text = String(layer.text ?? "");
   const lines = Math.max(1, text.split("\n").length);
   const w = measure(text, {
@@ -160,7 +155,9 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
   const saved = [];
   let skipped = 0;
   for (const layer of layers || []) {
-    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, ...rest } = layer;
+    // Where a layer came from is of this photo, not of the template it makes
+    // (whose own layers are keyed when it is applied, layersFromTemplate).
+    const { id: _id, x, y, fromPreset: _preset, presetId: _presetId, presetKey: _presetKey, ...rest } = layer;
     if (layer.type === "overlay") {
       saved.push(rest);
       continue;
@@ -214,12 +211,15 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 
 /**
  * A user template on a photo → layers in the OUTPUT basis (positions as output
- * fractions, sizes relative to the output width): what generatePresetLayers
- * builds before it stores them.
+ * fractions, sizes relative to the output width), as the thumbnails and an
+ * agent's apply_frame draw them. Each carries its saved layer's place in the
+ * template ("l0", "l1", …) as its presetKey, as a built-in's carry their
+ * element's key: one that resolves to nothing is left out, the others keep
+ * theirs.
  * @param {object} tpl  a user template
  * @param {object} args
  * @param {object} args.geom     outputGeometry() of the photo with the template's pad
- * @param {object} args.exif     the photo's EXIF (useFrameTool exifFromItem)
+ * @param {object} args.exif     the photo's EXIF (useFrameResources exifFromItem)
  * @param {object} args.profile  { author }
  * @param {Function} args.measure  as in templateFromLayers
  * @param {(ref: object, heightPx: number) => ({ src, naturalWidth, naturalHeight } | null)} args.logoFor
@@ -228,9 +228,10 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
 export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor }) {
   const g = geom;
   const layers = [];
-  for (const saved of tpl?.layers || []) {
+  for (const [index, saved] of (tpl?.layers || []).entries()) {
+    const presetKey = `l${index}`;
     if (saved.type === "overlay") {
-      layers.push({ ...saved });
+      layers.push({ ...saved, presetKey });
       continue;
     }
     const { pin, heightS, sizeS, ...style } = saved;
@@ -244,6 +245,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
       const { ew, eh } = extent(widthPx, heightPx, saved.rotation);
       layers.push({
         ...style,
+        presetKey,
         ...sizesFromShorts(saved, g),
         ...(image ? { stickerPath: image.src, naturalWidth, naturalHeight } : {}),
         x: placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW,
@@ -255,7 +257,7 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = saved.tokenSource ? textForFont(resolveSource(saved.tokenSource, exif, profile), style.fontFamily) : saved.text;
     if (!text) continue; // a token this photo has no value for: hidden, as built-ins do
-    const layer = { ...style, ...sizesFromShorts(saved, g), text };
+    const layer = { ...style, presetKey, ...sizesFromShorts(saved, g), text };
     const { w, h } = textBox(layer, (sizeS?.fontSize ?? 0) * g.short, measure);
     const { ew, eh } = extent(w, h, saved.rotation);
     layer.x = placeAxis(pin?.h, ew / 2, g.outW, g.short) / g.outW;
@@ -263,78 +265,4 @@ export function layersFromTemplate(tpl, { geom, exif, profile, measure, logoFor 
     layers.push(layer);
   }
   return layers;
-}
-
-/**
- * A user template's text layers with the words this photo gives them, not
- * placed: for loading their fonts (drawLayers loadLayerFonts) before
- * renderUserTemplate, which measures the text to place it and draws it in one
- * go, both in a fallback while a font has not loaded. A camera name keeps
- * its α, so the face that has one loads too: whether the font draws it or
- * the Latin a (frameGlyphs) is only known once that face is in.
- */
-export function templateTextLayers(tpl, { exif, profile }) {
-  const layers = [];
-  for (const saved of tpl?.layers || []) {
-    if (saved.type === "overlay" || saved.type === "sticker") continue;
-    const text = saved.tokenSource ? resolveSource(saved.tokenSource, exif, profile) : saved.text;
-    if (text) layers.push({ ...saved, text });
-  }
-  return layers;
-}
-
-/**
- * Compose a photo with a user template: background, photo, then its layers.
- * Used for the panel thumbnails and by the agent's apply_frame. Library
- * stickers must already be in `stickerImages` (keyed by path); logos are added
- * as logoFor returns them.
- */
-export function renderUserTemplate({ photo: given, template: asGiven, exif, profile, measure, logoFor, stickerImages = new Map() }) {
-  // A camera mockup: settled for this photo, its picture loaded beforehand
-  // (prepareMockup), a big photo brought down to the camera's resolution.
-  const template = withMockupFor(asGiven, exif, given.naturalWidth || given.width, given.naturalHeight || given.height);
-  const photo = photoForMockup(template, given);
-  const fullW = photo.naturalWidth || photo.width;
-  const fullH = photo.naturalHeight || photo.height;
-  // The template's margins, widened to its ratio when it has one.
-  const g = outputGeometry({ fullW, fullH, pad: resolveCanvasPad(template.canvas, fullW, fullH) });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(g.outW);
-  canvas.height = Math.round(g.outH);
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  const userPad = { top: 0, right: 0, bottom: 0, left: 0, ...(template.canvas?.pad || {}) };
-  const photoStyle = template.canvas?.photo || null;
-  const contentRect = { x: g.left, y: g.top, width: g.contentW, height: g.contentH };
-  drawCanvasBackground(ctx, template.canvas?.bg, {
-    W: canvas.width, H: canvas.height, source: photo, contentRect, short: g.short, photoStyle,
-    userPadPx: {
-      top: userPad.top * g.short, right: userPad.right * g.short,
-      bottom: userPad.bottom * g.short, left: userPad.left * g.short,
-    },
-  });
-  const mockup = template.canvas?.mockup;
-  const asset = mockup ? mockupById(mockup.id) : null;
-  if (asset) drawMockup(ctx, { asset, spec: mockup, contentRect, photo, image: mockupImageIfLoaded(mockup.id) });
-  if (!asset || !mockupHidesPhoto(mockup)) {
-    drawPhotoShadow(ctx, contentRect, photoStyle, g.short);
-    ctx.save();
-    clipToPhoto(ctx, contentRect, photoStyle, g.short);
-    ctx.drawImage(photo, g.left, g.top, g.contentW, g.contentH);
-    ctx.restore();
-  }
-  const images = new Map(stickerImages);
-  const layers = layersFromTemplate(template, {
-    geom: g, exif, profile, measure,
-    logoFor: (ref, heightPx) => {
-      const image = logoFor?.(ref, heightPx);
-      if (image?.src) images.set(image.src, image);
-      return image;
-    },
-  }).map((layer) => (layer.type === "overlay"
-    ? { ...layer, overlayRect: { x: g.left / g.outW, y: g.top / g.outH, width: g.contentW / g.outW, height: g.contentH / g.outH } }
-    : layer));
-  drawLayersOnCanvas(ctx, canvas.width, canvas.height, layers, images);
-  return canvas;
 }

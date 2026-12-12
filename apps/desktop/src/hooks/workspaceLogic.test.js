@@ -14,8 +14,12 @@ import {
   refinementCount,
   rejectedFilters,
   scopeSelectsByFlag,
+  stillInCatalog,
   scopeSelectsByTag,
   isNarrowedScope,
+  liveRefreshWindow,
+  mergeLiveRows,
+  unseenIds,
   rulesDirty,
   rulesFromScope,
   scopeFromRules,
@@ -65,6 +69,48 @@ describe("filterItemsByQuery", () => {
   });
 });
 
+describe("the grid's refresh while an import runs", () => {
+  const ids = (list) => list.map((entry) => entry.asset_id);
+  const grid = Array.from({ length: 1000 }, (_, index) => item(`p${index}`));
+  const options = { margin: 90, fallback: 180 };
+  const idOnly = (asset_id) => ({ asset_id, id_only: true });
+
+  it("asks for whole rows around the cards on screen only", () => {
+    const shown = ids(grid.slice(600, 660));
+    expect(liveRefreshWindow(grid, shown, 1000, options)).toEqual({ start: 510, count: 240 });
+    // Near the end of what is loaded: no further than that.
+    expect(liveRefreshWindow(grid, ids(grid.slice(960, 1000)), 1000, options)).toEqual({ start: 870, count: 130 });
+    // Cards it doesn't know (a typed search narrowing them) count for nothing.
+    expect(liveRefreshWindow(grid, ["elsewhere", ...shown], 1000, options)).toEqual({ start: 510, count: 240 });
+  });
+
+  it("asks for everything whole when the grid is no deeper than one page, or the window is all of it", () => {
+    expect(liveRefreshWindow(grid.slice(0, 180), ids(grid.slice(0, 40)), 180, options)).toBe(null);
+    expect(liveRefreshWindow(grid.slice(0, 200), ids(grid.slice(30, 120)), 200, options)).toBe(null);
+    // At the top of a deeper grid: down to a little past what is on screen.
+    expect(liveRefreshWindow(grid, ids(grid.slice(0, 40)), 1000, options)).toEqual({ start: 0, count: 130 });
+  });
+
+  it("asks for the top when nothing on screen is known", () => {
+    expect(liveRefreshWindow(grid, [], 1000, options)).toEqual({ start: 0, count: 180 });
+    expect(liveRefreshWindow(grid, undefined, 150, options)).toBe(null);
+  });
+
+  it("keeps the rows it has, takes the whole ones and fills in the ones it hasn't got, in the answer's order", () => {
+    const known = new Map([["a", item("a", { old: true })], ["c", item("c", { old: true })]]);
+    // "new" came in above c; "b" is whole (on screen); "gone" left the view
+    // before it could be asked for.
+    const page = [idOnly("a"), item("b", { fresh: true }), idOnly("new"), idOnly("c"), idOnly("gone")];
+    expect(unseenIds(page, known)).toEqual(["new", "gone"]);
+    const filled = new Map([["new", item("new", { fresh: true })]]);
+    const merged = mergeLiveRows(page, known, filled);
+    expect(ids(merged)).toEqual(["a", "b", "new", "c"]);
+    expect(merged[0]).toBe(known.get("a")); // a card off screen keeps its object
+    expect(merged[1]).toBe(page[1]);
+    expect(merged[2]).toBe(filled.get("new"));
+  });
+});
+
 describe("appendPage", () => {
   const ids = (list) => list.map((entry) => entry.asset_id);
 
@@ -102,8 +148,26 @@ describe("chooseSelectionAfterReload", () => {
     expect(chooseSelectionAfterReload({ payload, activeSelectedId: "gone", relatedPinned: false, preserveView: true })).toBe(null);
   });
 
+  it("keeps a photo that is being edited through a refresh, and nothing through a move elsewhere", () => {
+    const edited = { payload, activeSelectedId: "turned", relatedPinned: false, inEditor: true };
+    expect(chooseSelectionAfterReload({ ...edited, preserveView: true })).toBe("turned");
+    expect(chooseSelectionAfterReload({ ...edited, payload: [], preserveView: true })).toBe("turned");
+    expect(chooseSelectionAfterReload({ ...edited, preserveView: false })).toBe("p1");
+    expect(chooseSelectionAfterReload({ ...edited, activeSelectedId: null, preserveView: true })).toBe(null);
+  });
+
   it("yields null for an empty page and ignores a stale pin with no selection", () => {
     expect(chooseSelectionAfterReload({ payload: [], activeSelectedId: null, relatedPinned: true, preserveView: false })).toBe(null);
+  });
+});
+
+describe("stillInCatalog", () => {
+  it("is not so only when the catalog says it has no such photo", async () => {
+    expect(await stillInCatalog("p1", async (assetId) => ({ asset_id: assetId }))).toBe(true);
+    expect(await stillInCatalog("p1", async () => null)).toBe(false); // the web's answer
+    const failing = (message) => async () => { throw new Error(message); };
+    expect(await stillInCatalog("p1", failing("Error invoking remote method: unknown export asset: p1"))).toBe(false);
+    expect(await stillInCatalog("p1", failing("sidecar timed out"))).toBe(true);
   });
 });
 

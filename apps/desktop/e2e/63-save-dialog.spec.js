@@ -1,4 +1,4 @@
-// The editor's Save through the system save panel, as far as an automated test
+// The editor's Save As through the system save panel, as far as an automated test
 // can drive it: the panel itself is the OS's, so its answer is given in the
 // main process, but everything around it runs for real — what the app asks
 // the panel for, what it does with a cancel, and that the format picked in
@@ -17,6 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { readRaw, difference } = require("./helpers/pixels");
 
 // libvips keeps the files it read open; Windows can't delete an open file.
 sharp.cache(false);
@@ -39,7 +40,7 @@ async function saveThroughPanel(answer) {
   await answerSavePanel(answer);
   const toasts = ctx.window.getByText("Saved", { exact: true });
   const before = await toasts.count();
-  await ctx.window.getByRole("button", { name: /^Save$/ }).click();
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
   // The panel is asked for over IPC, a moment after the click.
   await expect.poll(() => ctx.app.evaluate(() => globalThis.__savePanelCalls.length)).toBe(1);
   asked.push(...(await ctx.app.evaluate(() => globalThis.__savePanelCalls.splice(0))));
@@ -63,7 +64,7 @@ test.beforeAll(async () => {
   source = await card.getAttribute("data-image-path");
   await card.click();
   await ctx.window.keyboard.press("e");
-  await expect(ctx.window.getByRole("button", { name: /^Save$/ })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
 });
 
@@ -84,7 +85,7 @@ test("Cancel in the panel writes nothing and registers nothing", async () => {
   const count = () => ctx.window.evaluate(() => window.mediaWorkspace.getSummary().then((s) => s.browse_assets));
   const before = await count();
   const { toasts, before: toastsBefore } = await saveThroughPanel({ canceled: true, filePath: "" });
-  // Nothing observable follows a cancel (handleExport returns before the
+  // Nothing observable follows a cancel (handleSaveAs returns before the
   // saving flag is set), so a save that wrongly went ahead can only be
   // given time to show: its toast and file land within this second.
   await ctx.window.waitForTimeout(1_000);
@@ -114,4 +115,21 @@ test("with a text layer (the canvas pipeline) the picked format is still the one
   await saveThroughPanel({ canceled: false, filePath: out });
   await expectRegistered(out);
   expect((await sharp(out).metadata()).format).toBe("png");
+});
+
+// The canvas hands a WebP to the main process as a PNG, which it encodes once (R2 C5):
+// the file is what sharp makes of the same edit's PNG at 92, not the page's WebP encoded
+// again.
+test("with a text layer, a WebP is the page's PNG encoded once, at 92", async () => {
+  const png = path.join(outDir, "CUA 文字.png");
+  expect(fs.existsSync(png)).toBe(true);
+  const out = path.join(outDir, "CUA 文字.webp");
+  await saveThroughPanel({ canceled: false, filePath: out });
+  await expectRegistered(out);
+  expect((await sharp(out).metadata()).format).toBe("webp");
+  expect((await ctx.window.evaluate(() => window.__afterframeTest.getLastEncode())).format).toBe("png");
+  const once = await readRaw(await sharp(png).webp({ quality: 92 }).toBuffer());
+  const saved = await readRaw(out);
+  expect([saved.width, saved.height]).toEqual([once.width, once.height]);
+  expect(difference(once, saved).max).toBe(0);
 });

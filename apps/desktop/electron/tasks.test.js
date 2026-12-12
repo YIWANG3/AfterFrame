@@ -3,9 +3,10 @@
 // tasks.js so the two surfaces cannot drift (review 2026-10-14 §D).
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { createTaskStarters } = require("./tasks");
 
-function starters({ settings = {}, commands = {}, resumePeopleIndexJob } = {}) {
+function starters({ settings = {}, commands = {}, resumePeopleIndexJob, ...rest } = {}) {
   return createTaskStarters({
     app: { getPath: () => "/tmp" },
     readAppSettings: () => settings,
@@ -14,6 +15,7 @@ function starters({ settings = {}, commands = {}, resumePeopleIndexJob } = {}) {
     addAllowedMediaDir: () => {},
     providerCredentials: async () => ({ apiKey: null, baseUrl: null }),
     resumePeopleIndexJob,
+    ...rest,
   });
 }
 
@@ -32,6 +34,24 @@ test("listActiveJobsFormatted: every active job in the renderer's shape, with it
     ["j2", "people_index", false, true, false],
   ]);
   assert.equal(jobs[0].phase, "scan");
+});
+
+test("switching catalogs during import startup cannot create a row or launch a runner in the next catalog", async () => {
+  for (const switchAt of ["latest", "create"]) {
+    let switched = false;
+    let created = false;
+    const tasks = starters({
+      commands: {
+        latestJob: async () => { switched = switchAt === "latest"; return null; },
+        createJob: async () => { created = true; switched = true; return { job_id: "job" }; },
+      },
+      launchSidecarJob: () => assert.fail("must not launch"),
+    });
+    await assert.rejects(tasks.startImportTask({ mode: "processed_only", imageDirs: ["/old"] }, () => {
+      if (switched) throw new Error("catalog switched");
+    }), /catalog switched/);
+    assert.equal(created, switchAt === "create");
+  }
 });
 
 test("resumeJob: people_index goes through the people worker relaunch, everything else resumes in the sidecar", async () => {
@@ -64,4 +84,84 @@ test("activeRepaintProvider: the active provider (else the first) with the model
     { provider: providers[0], model: "" },
   );
   assert.equal(starters({ settings: {} }).activeRepaintProvider(), null);
+});
+
+test("a repaint keeps the copy it reads, and its result goes beside the original", async () => {
+  const pinned = [];
+  const created = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => null,
+      createJob: async (type, payload) => { created.push(payload); return { job_id: "r1", status: "queued", payload }; },
+    },
+    providerCredentials: async () => ({ apiKey: "test", baseUrl: null }),
+    pinRepaintInput: (file) => pinned.push(file),
+  });
+  const copy = path.resolve("userData", "edit-originals", "1", "1", "photo.jpg");
+  const original = path.resolve("photos", "photo.jpg");
+  const started = tasks.startAiRepaintTask({ sourcePath: copy, outputBasePath: original, prompt: "brighter" });
+  // Already: the editor may close while the job is being set up.
+  assert.deepEqual(pinned, [copy]);
+  await started;
+  assert.deepEqual(pinned, [copy]);
+  assert.equal(path.dirname(created[0].output_path), path.dirname(original));
+});
+
+test("the watched-folder catch-up runs as a job of its own, listed below the user's work, one at a time", async () => {
+  const created = [];
+  const launched = [];
+  let latest = null;
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload, options) => {
+        created.push([type, payload, options]);
+        return { job_id: "w1", job_type: type, status: "queued", payload };
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+
+  const started = await tasks.startWatchedScanTask(["/Volumes/NAS/Exports", "/Volumes/NAS/Exports", "/Users/me/Phone"]);
+  assert.deepEqual(created, [["watched_scan", { dirs: ["/Volumes/NAS/Exports", "/Users/me/Phone"] }, { priority: 0 }]]);
+  // The folders go on the job row; the runner reads them from there.
+  assert.deepEqual(launched, [["run-watched-scan-job", "--job-id", "w1"]]);
+  assert.deepEqual([started.jobId, started.running], ["w1", true]);
+
+  // One still going (from before the app was last quit, say) is the one to follow.
+  latest = { job_id: "w0", job_type: "watched_scan", status: "running", payload: { dirs: ["/Volumes/NAS/Exports"] } };
+  const following = await tasks.startWatchedScanTask(["/Volumes/NAS/Exports"]);
+  assert.deepEqual([following.jobId, following.running, following.alreadyRunning, created.length, launched.length], ["w0", true, true, 1, 1]);
+
+  // No watched folders: nothing to start.
+  latest = null;
+  const none = await tasks.startWatchedScanTask([]);
+  assert.deepEqual([none.jobId, none.running, created.length], [null, false, 1]);
+});
+
+test("Verify Files runs as a job of its own, the user's, one at a time", async () => {
+  const created = [];
+  const launched = [];
+  let latest = null;
+  const tasks = starters({
+    commands: {
+      latestJob: async () => latest,
+      createJob: async (type, payload, options) => {
+        created.push([type, payload, options]);
+        return { job_id: "v1", job_type: type, status: "queued", payload };
+      },
+    },
+    launchSidecarJob: (argv) => launched.push(argv),
+  });
+  const started = await tasks.startVerifyTask();
+  assert.deepEqual(created, [["verify", { scope: "all" }, { priority: 1 }]]);
+  assert.deepEqual(launched, [["run-verify-job", "--job-id", "v1"]]);
+  assert.deepEqual([started.jobId, started.running], ["v1", true]);
+  // An unknown scope is the whole library.
+  await tasks.startVerifyTask({ scope: "everything" });
+  assert.deepEqual(created[1][1], { scope: "all" });
+
+  latest = { job_id: "v0", job_type: "verify", status: "running", payload: { scope: "all" } };
+  const following = await tasks.startVerifyTask({ scope: "raw" });
+  assert.deepEqual([following.jobId, created.length, launched.length], ["v0", 2, 2]);
 });

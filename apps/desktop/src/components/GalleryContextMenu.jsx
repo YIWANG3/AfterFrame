@@ -1,25 +1,38 @@
 // The gallery's right-click menu: its items, the submenus a few of them open,
 // and the menu itself, portaled to the body and kept inside the window.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album } from "lucide-react";
+import { Download, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
 import { Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { formatKeys, shortcutLabel } from "../shortcuts/store";
 import { flattenForPicker } from "./folderTree";
+import { submenuPlacement } from "./submenuPlacement";
 
 function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, children }) {
   const { t: tc } = useTranslation("common");
   const [subOpen, setSubOpen] = useState(false);
+  // Where the open submenu sits, once measured (submenuPlacement).
+  const [placement, setPlacement] = useState(null);
+  const subRef = useRef(null);
   const timerRef = useRef(null);
-  // Locked = desktop-only on this bridge: stays visible (so the entry
-  // advertises the desktop app), loses its submenu, and clicks open the
-  // download page.
+  // A desktop-only command stays visible but inert on the web.
   const hasSub = !!children && !locked;
+
+  // Measured before it is painted, so it never shows past the window's edge.
+  useLayoutEffect(() => {
+    if (!subOpen || !subRef.current) {
+      setPlacement(null);
+      return;
+    }
+    setPlacement(submenuPlacement(subRef.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
+  }, [subOpen]);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
   function enterItem() {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -35,7 +48,8 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, childr
         <button
           type="button"
           className="flex w-full cursor-pointer rounded-md items-center justify-between px-3 py-1.5 text-[12px] text-muted hover:bg-hover hover:text-text"
-          onClick={onClick}
+          aria-expanded={subOpen}
+          onClick={enterItem}
         >
           <span className="flex items-center gap-2.5">
             {Icon && <Icon className="h-3.5 w-3.5" />}
@@ -44,7 +58,15 @@ function MenuItem({ icon: Icon, label, shortcut, onClick, locked = false, childr
           <ChevronRight className="h-3 w-3 text-muted2" />
         </button>
         {subOpen && (
-          <div className="absolute left-full top-0 z-50 ml-1 w-max min-w-[160px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu">
+          <div
+            ref={subRef}
+            data-submenu="true"
+            className={[
+              "absolute top-0 z-50 w-max min-w-[160px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu",
+              placement?.toLeft ? "right-full mr-1" : "left-full ml-1",
+            ].join(" ")}
+            style={{ top: placement?.top || 0, backgroundColor: "rgb(var(--chrome-bg))" }}
+          >
             {children}
           </div>
         )}
@@ -89,15 +111,14 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
-  const ref = useRef(null);
-  useDismiss(ref, onClose);
+  const menuRef = useRef(null);
+  useDismiss(menuRef, onClose);
 
   // Clamp menu position to viewport
-  const menuRef = useRef(null);
   const [pos, setPos] = useState({ x, y });
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menuRef.current) return;
     const rect = menuRef.current.getBoundingClientRect();
     let nx = x, ny = y;
@@ -131,23 +152,42 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
 
   return createPortal(
     <div
-      ref={(el) => { ref.current = el; menuRef.current = el; }}
+      data-testid="gallery-context-menu"
+      ref={menuRef}
       className="fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, zIndex: Z.popover }}
     >
       <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />
-      {onFlag && (
-        <MenuItem icon={Flag} label={t("gallery.menu.flag")}>
-          <SubMenuItem icon={Flag} label={t("flag.pick")} shortcut={shortcutLabel("flag.pick")} data-menu-flag="pick" onClick={() => { onFlag("pick"); onClose(); }} />
-          <SubMenuItem icon={FlagOff} label={t("flag.reject")} shortcut={shortcutLabel("flag.reject")} data-menu-flag="reject" onClick={() => { onFlag("reject"); onClose(); }} />
-          <SubMenuItem icon={X} label={t("flag.none")} shortcut={shortcutLabel("flag.none")} data-menu-flag="none" onClick={() => { onFlag("none"); onClose(); }} />
+      {onManageEditors && (
+        <MenuItem icon={ExternalLink} label={assetIds.length > 1 ? t("gallery.menu.openWithMany", { count: assetIds.length }) : t("gallery.menu.openWith")}>
+          {editors?.length > 0 && (
+            <>
+              <div className="popover-scroll max-h-[min(60vh,420px)] overflow-y-auto">
+                {editors.map((ed) => (
+                  <button
+                    key={ed.appPath}
+                    type="button"
+                    title={ed.appPath}
+                    className="flex w-full max-w-[300px] cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
+                    onClick={() => { onOpenWith(ed.appPath); onClose(); }}
+                  >
+                    {ed.icon ? <img src={ed.icon} alt="" className="h-4 w-4 shrink-0" /> : <ExternalLink className="h-4 w-4 shrink-0" />}
+                    <span className="truncate">{ed.label}</span>
+                    {ed.isDefault && <span aria-hidden="true" className="ml-auto shrink-0 pl-3 text-[10px] text-muted2">{shortcutLabel("photo.openExternal")}</span>}
+                  </button>
+                ))}
+              </div>
+              <div className="my-1 border-t border-border/40" />
+            </>
+          )}
+          <SubMenuItem icon={Settings2} label={t("gallery.menu.manageEditors")} onClick={() => { onClose(); onManageEditors(); }} />
         </MenuItem>
       )}
-      {onAddTags && (
-        <MenuItem icon={Tag} label={t("gallery.menu.addTags", { count: assetIds?.length || 1 })} shortcut={shortcutLabel("photo.addTags")} onClick={() => { onAddTags(); onClose(); }} />
+      {assetIds?.length === 2 && (
+        <MenuItem icon={Columns2} label={t("gallery.menu.compare")} shortcut={shortcutLabel("photo.compare")} onClick={() => { onCompare?.(assetIds); onClose(); }} />
       )}
-      {onRemoveTags && (
-        <MenuItem icon={Tag} label={t("gallery.menu.removeTags", { count: assetIds?.length || 1 })} shortcut={shortcutLabel("photo.removeTags")} onClick={() => { onRemoveTags(); onClose(); }} />
+      {assetIds?.length >= 2 && (
+        <MenuItem icon={LayoutGrid} label={t("gallery.menu.collage")} onClick={() => { onCollage?.(assetIds); onClose(); }} />
       )}
       {onShowInAllAssets && (
         <MenuItem icon={LocateFixed} label={t("gallery.menu.showInAllAssets")} onClick={() => { onShowInAllAssets(item.asset_id); onClose(); }} />
@@ -155,11 +195,25 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       {onFindSimilar && (
         <MenuItem icon={ScanSearch} label={t("gallery.menu.findSimilar")} onClick={() => { onFindSimilar(item.asset_id); onClose(); }} />
       )}
-      {assetIds?.length === 2 && (
-        <MenuItem icon={Columns2} label={t("gallery.menu.compare")} shortcut={shortcutLabel("photo.compare")} onClick={() => { onCompare?.(assetIds); onClose(); }} />
-      )}
-      {assetIds?.length >= 2 && (
-        <MenuItem icon={LayoutGrid} label={t("gallery.menu.collage")} onClick={() => { onCollage?.(assetIds); onClose(); }} />
+
+      <div role="separator" className="my-1 border-t border-border/40" />
+      {(onFlag || onAddTags || onRemoveTags) && (
+        <MenuItem icon={Tag} label={t("gallery.menu.flagsAndTags")}>
+          {onFlag && (
+            <>
+              <SubMenuItem icon={Flag} label={t("flag.pick")} shortcut={shortcutLabel("flag.pick")} data-menu-flag="pick" onClick={() => { onFlag("pick"); onClose(); }} />
+              <SubMenuItem icon={FlagOff} label={t("flag.reject")} shortcut={shortcutLabel("flag.reject")} data-menu-flag="reject" onClick={() => { onFlag("reject"); onClose(); }} />
+              <SubMenuItem icon={X} label={t("flag.none")} shortcut={shortcutLabel("flag.none")} data-menu-flag="none" onClick={() => { onFlag("none"); onClose(); }} />
+            </>
+          )}
+          {onFlag && (onAddTags || onRemoveTags) && <div className="my-1 border-t border-border/40" />}
+          {onAddTags && (
+            <SubMenuItem icon={Tag} label={t("gallery.menu.addTags", { count: assetIds.length })} shortcut={shortcutLabel("photo.addTags")} onClick={() => { onAddTags(); onClose(); }} />
+          )}
+          {onRemoveTags && (
+            <SubMenuItem icon={Tag} label={t("gallery.menu.removeTags", { count: assetIds.length })} shortcut={shortcutLabel("photo.removeTags")} onClick={() => { onRemoveTags(); onClose(); }} />
+          )}
+        </MenuItem>
       )}
       <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
         <button
@@ -177,37 +231,9 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           {t("gallery.menu.reannotate", { suffix: assetIds?.length > 1 ? ` ${assetIds.length}` : "" })}
         </button>
       </MenuItem>
-      {editors?.length > 0 && (
-        <MenuItem icon={ExternalLink} label={t("gallery.menu.openWith")}>
-          {editors.map((ed) => (
-            <button
-              key={ed.appPath}
-              type="button"
-              className="flex w-full cursor-pointer rounded-md items-center gap-2.5 px-3 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
-              onClick={() => { onOpenWith?.(ed.appPath); onClose(); }}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {ed.label}
-            </button>
-          ))}
-        </MenuItem>
-      )}
-      <MenuItem icon={Eye} label={t("gallery.menu.reveal")} shortcut={shortcutLabel("photo.reveal")} locked={!api.can("fileSystem")} onClick={() => { onReveal?.(item.image_path); onClose(); }} />
-      <MenuItem
-        icon={RefreshCw}
-        label={t("gallery.menu.refreshFromDisk", { count: assetIds?.length || 1 })}
-        locked={!api.can("fileSystem")}
-        onClick={() => { void onRefreshFromDisk?.(assetIds || [item.asset_id]); onClose(); }}
-      />
-      {/* The photos as files, like Finder's Copy: ⌘V in Finder makes copies, a chat app gets the file. */}
-      <MenuItem icon={Copy} label={t("gallery.menu.copy")} shortcut={formatKeys("Mod+KeyC")} locked={!api.can("fileSystem")} onClick={() => { onCopy?.(); onClose(); }} />
-      <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
-      <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />
-      <MenuItem icon={Trash2} label={t("gallery.menu.delete")} shortcut={shortcutLabel("photo.delete")} onClick={() => { onDeleteFromCatalog?.(); onClose(); }} />
-      <MenuItem icon={Trash} label={t("gallery.menu.deleteFromDisk")} shortcut={shortcutLabel("photo.trash")} locked={!api.can("fileSystem")} onClick={() => { onDeleteFromDisk?.(); onClose(); }} />
 
       {(manualFolders.length > 0 || inActiveFolder) && (
-        <div className="my-1 border-t border-border/40" />
+        <div role="separator" className="my-1 border-t border-border/40" />
       )}
 
       {manualFolders.length > 0 && (
@@ -245,6 +271,35 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
         // (useCollections.js removeFromCollection), and the label says so.
         <MenuItem icon={FolderMinus} label={t(removeFromSubtree ? "gallery.menu.removeFromFolderTree" : "gallery.menu.removeFromFolder")} onClick={() => { onRemoveFrom(); onClose(); }} />
       )}
+
+      <div role="separator" className="my-1 border-t border-border/40" />
+      <MenuItem icon={Eye} label={t("gallery.menu.reveal")} shortcut={shortcutLabel("photo.reveal")} locked={!api.can("fileSystem")} onClick={() => { onReveal?.(); onClose(); }} />
+      <MenuItem icon={Copy} label={t("gallery.menu.copy")} shortcut={formatKeys("Mod+KeyC")} locked={!api.can("fileSystem")} onClick={() => { onCopy?.(); onClose(); }} />
+      <MenuItem icon={Files} label={t("gallery.menu.fileActions")}>
+        {onExport && (
+          <MenuItem icon={Download} label={t("gallery.menu.export")} shortcut={shortcutLabel("app.export")} onClick={() => { onExport(assetIds); onClose(); }} />
+        )}
+        <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
+        <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />
+        {/* The files to a folder on disk, a paired RAW with its photo; after a move the photos point at their new place. */}
+        {onTransferFiles && (
+          <>
+            <MenuItem icon={Copy} label={t("sidebar.copyFilesTo")} onClick={() => { onTransferFiles("copy"); onClose(); }} />
+            <MenuItem icon={FolderInput} label={t("sidebar.moveFilesTo")} onClick={() => { onTransferFiles("move"); onClose(); }} />
+          </>
+        )}
+        <div className="my-1 border-t border-border/40" />
+        <MenuItem
+          icon={RefreshCw}
+          label={t("gallery.menu.refreshFromDisk", { count: assetIds?.length || 1 })}
+          locked={!api.can("fileSystem")}
+          onClick={() => { void onRefreshFromDisk?.(assetIds || [item.asset_id]); onClose(); }}
+        />
+      </MenuItem>
+
+      <div role="separator" className="my-1 border-t border-border/40" />
+      <MenuItem icon={Trash2} label={t("gallery.menu.delete")} shortcut={shortcutLabel("photo.delete")} onClick={() => { onDeleteFromCatalog?.(); onClose(); }} />
+      <MenuItem icon={Trash} label={t("gallery.menu.deleteFromDisk")} shortcut={shortcutLabel("photo.trash")} locked={!api.can("fileSystem")} onClick={() => { onDeleteFromDisk?.(); onClose(); }} />
     </div>,
     document.body,
   );

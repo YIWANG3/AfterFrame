@@ -20,7 +20,7 @@ async function openEditorOnFirstAsset(window) {
   await galleryCards(window).first().waitFor({ timeout: 15_000 });
   await galleryCards(window).first().click();
   await window.keyboard.press("e");
-  await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window);
 }
 
@@ -92,7 +92,7 @@ test.describe("Save pipeline", () => {
     expect(originBefore?.resource_set_id).toBeTruthy();
 
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), origin.imagePath);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await window.waitForFunction(() => typeof window.__afterframeTest?.saveAs === "function", null, { timeout: 10_000 });
     await waitForEditor(window, { preview: true });
     const out = path.join(tmpDir, "linked-edit.jpg");
@@ -166,7 +166,7 @@ test.describe("Save pipeline", () => {
     // Rotating before the preview finishes decoding is silently ignored
     await waitForEditor(window, { preview: true });
     await window.getByRole("button", { name: /90° L/ }).click();
-    // commitTransform is React state: save once the turn is in it.
+    // The turn is React state: save once it is in it.
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().quarterTurns)).not.toBe(0);
     const out = path.join(tmpDir, "rotated-save.jpg");
     await saveTo(window, out);
@@ -261,7 +261,7 @@ test.describe("Save pipeline", () => {
     const saveFromEditor = async (name) => {
       await window.evaluate(() => window.__afterframeTest.closeEditor?.());
       await window.evaluate((p) => window.__afterframeTest.openEditor(p), source);
-      await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+      await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
       await waitForEditor(window, { preview: true });
       const out = path.join(tmpDir, name);
       await saveTo(window, out);

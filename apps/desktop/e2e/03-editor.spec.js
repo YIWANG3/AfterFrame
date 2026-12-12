@@ -20,7 +20,7 @@ test.describe("Editor functional", () => {
     // Open editor on the fixture image
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
     // Wait for editor chrome to appear (Save button is a stable marker)
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   });
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
@@ -38,8 +38,29 @@ test.describe("Editor functional", () => {
 
   test("can switch to Text tool — TEXT panel renders", async () => {
     await window.getByRole("button", { name: /^Text$/i }).first().click();
-    await expect(window.getByText(/PRESETS/i).first()).toBeVisible();
-    await expect(window.getByText(/LAYERS/i).first()).toBeVisible();
+    await expect(window.locator('[data-editor-section="Presets"]').getByText("Presets", { exact: true })).toBeVisible();
+    // The Text tool's own section is "Add" now; its layers are in the layers panel.
+    await expect(window.locator('[data-editor-section="Add"]')).toBeVisible();
+    await expect(window.getByRole("button", { name: "Add text layer" })).toBeVisible();
+  });
+
+  test("no tool has an Apply: the crop tool has Done, which goes back to the tool from before", async () => {
+    const apply = window.getByRole("button", { name: /^Apply$/ });
+    // Every tool this build has, with Frame right before Crop: Done goes back to it. A
+    // tool's button is named by its label, which is not always its key.
+    const tools = [
+      "inspect", "text", ...(lacks("lut") ? [] : ["lut"]), "split", ...(lacks("stickerExtract") ? [] : ["sticker"]), "ai", "frame", "crop",
+    ];
+    const testIds = { inspect: "tool-properties", ai: "tool-ai-repaint" };
+    for (const tool of tools) {
+      await window.getByTestId(testIds[tool] ?? `tool-${tool}`).click();
+      await expect.poll(() => window.evaluate(() => window.__afterframeTest.getState().tool)).toBe(tool);
+      await expect(window.getByTestId("crop-done")).toHaveCount(tool === "crop" ? 1 : 0);
+      await expect(apply).toHaveCount(0);
+    }
+    await window.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(window.locator("[data-frame-templates]")).toBeVisible();
+    await expect(window.getByTestId("crop-done")).toHaveCount(0);
   });
 
   test("can switch to Sticker tool — detection and library render together", async () => {

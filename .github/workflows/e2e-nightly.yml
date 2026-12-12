@@ -113,11 +113,14 @@ jobs:
           retention-days: 14
 
   web-e2e:
-    # The browser build's three specs (e2e-web/, playwright.web.config.js):
+    # The browser build's specs (e2e-web/, playwright.web.config.js):
     # web.html in a real Chromium against the vite dev server, so a Linux
     # runner is enough and the Electron binary is never needed. Its result is
     # independent of the Electron job's above.
-    runs-on: ubuntu-latest
+    # A named release, not ubuntu-latest: Playwright installs Chromium only on
+    # the releases it knows. ubuntu-latest became 26.04 on 2026-11-19, which
+    # 1.59 does not support, and this job failed every night after that.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

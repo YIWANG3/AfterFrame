@@ -1,0 +1,256 @@
+// What the Frame tool draws its thumbnails on: the photo as it is seen, and when. And
+// what it saves as a template. How each is drawn is frameThumbnails.test.js's.
+
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const files = vi.hoisted(() => ({ saved: [] }));
+const stored = vi.hoisted(() => ({ profile: {} }));
+vi.mock("../../../api", () => {
+  const templates = [];
+  // Each read is another object, as one over IPC is.
+  return { default: {
+    getAssetDetailById: async () => null,
+    getWatermarkProfile: async () => structuredClone(stored.profile),
+    listFrameTemplates: async () => structuredClone(templates),
+    saveFrameTemplates: async (next) => {
+      files.saved.push(next);
+      return next;
+    },
+  } };
+});
+// The name the logos give the photo's camera (frameLogos.labelExif), if any.
+const labels = vi.hoisted(() => ({ camera: null }));
+vi.mock("../render/brandLogos", () => ({
+  loadLogoRegistry: async () => ({ base: { byId: new Map(), match: {} }, registry: { byId: new Map(), match: {} }, svgs: {} }),
+  labelledExif: (exif, logos) => (logos && labels.camera ? { ...exif, camera_label: labels.camera } : exif),
+  prepareLogoNeed: async () => null,
+  setBrandLogo: async () => {},
+  subscribeBrandLogos: () => () => {},
+}));
+vi.mock("../mockups", async (original) => ({ ...(await original()), mockupMatchFor: () => "own" }));
+vi.mock("../render/inMemoryCopy", () => ({ inMemoryCopy: async (canvas) => canvas }));
+// What is drawn, and of which photo and document.
+const drawn = vi.hoisted(() => ({ thumbs: [], sets: [] }));
+vi.mock("./frameThumbnails", () => ({
+  drawThumbnails: async (given) => {
+    drawn.thumbs.push(given.small);
+    drawn.sets.push(given);
+    return { thumbs: new Map(given.templates.map(({ id }) => [id, `thumb ${drawn.sets.length}`])), aspect: 0.8 };
+  },
+}));
+
+import { withColors } from "../doc/frameColors";
+import { resolveArtboard } from "../doc/layout";
+import { fillFromLegacy } from "../doc/legacy";
+import { mapAttached } from "../doc/commands";
+import { setMockup } from "../doc/frameCommands";
+import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
+import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
+import { userTemplateFromArtboard } from "../doc/userTemplate";
+import { FRAME_TEMPLATES } from "../frameTemplates";
+import { GENERIC_MOCKUPS, MOCKUPS } from "../mockups";
+import { recorder } from "../render/testing/recordingContext";
+import { useFrameResources } from "./useFrameResources";
+import { useFrameTool } from "./useFrameTool";
+
+const CROP = { x: 0.1, y: 0.2, width: 0.5, height: 0.6 };
+const SIZE = { width: 1100, height: 880 }; // of it, of 2200×1467
+const item = { asset_id: "a" };
+
+// Just enough of a document for a component that draws nothing, with canvases that
+// log what they are told.
+let r;
+function stubDocument() {
+  r = recorder();
+  const on = { addEventListener: () => {}, removeEventListener: () => {} };
+  const document = { ...on, nodeType: 9, createElement: r.document.createElement };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
+}
+
+let root;
+let tool; // what the hook returned last
+let props;
+let plains; // every layoutPlain() canvas, with what it was asked for
+function Host(hookProps) {
+  const resources = useFrameResources({ active: hookProps.active, item: hookProps.item });
+  tool = useFrameTool({ ...hookProps, resources });
+  return null;
+}
+const show = ({ plain, ...patch } = {}) => {
+  props = { ...props, ...patch, plain: { ...props.plain, ...plain } };
+  return act(async () => root.render(<Host {...props} />));
+};
+const later = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  drawn.thumbs.length = 0;
+  drawn.sets.length = 0;
+  stored.profile = {};
+  files.saved.length = 0;
+  labels.camera = null;
+  plains = [];
+  root = createRoot(stubDocument());
+  props = {
+    active: true, item, transformedPreview: r.picture("base", 2200, 1467), normalizedCrop: CROP, freeAngle: 7, doc: openBoard().doc,
+    plain: {
+      ready: true, layoutKey: "as it is",
+      layoutPlain: (...asked) => {
+        const canvas = r.picture(`plain ${plains.length}`, SIZE.width, SIZE.height);
+        plains.push({ canvas, asked });
+        return canvas;
+      },
+    },
+  };
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("the thumbnails", () => {
+  it("are of the photo as it is seen, smaller, scaled down smoothly: one copy for them all", async () => {
+    await show();
+    await later(300);
+    expect(tool.thumbs.size).toBe(FRAME_TEMPLATES.length);
+    expect([drawn.sets.length, tool.thumbsMade()]).toEqual([1, 1]);
+    expect(drawn.sets[0]).toMatchObject({ doc: props.doc, templates: FRAME_TEMPLATES, photoKey: "as it is" });
+    expect(plains.map(({ asked }) => asked)).toEqual([[props.transformedPreview, CROP, 7]]);
+    const small = drawn.thumbs[0];
+    expect([small.width, small.height]).toEqual([260, 208]);
+    expect(new Set(drawn.thumbs).size).toBe(1);
+    const name = r.nameOf(small);
+    const told = r.log.filter(([on]) => on === `${name}.ctx`).map(([, ...what]) => what);
+    expect(told).toEqual([["imageSmoothingQuality", "high"], ["drawImage", "plain 0", 0, 0, 260, 208]]);
+    expect(plains[0].canvas.width).toBe(0); // let go of
+  });
+
+  it("are not made before the photo is under the LUT chosen", async () => {
+    await show({ plain: { ready: false } });
+    await later(1000);
+    expect([plains.length, tool.thumbs.size]).toEqual([0, 0]);
+    await show({ plain: { ready: true, layoutKey: "under the LUT" } });
+    await later(300);
+    expect([plains.length, tool.thumbs.size]).toEqual([1, FRAME_TEMPLATES.length]);
+  });
+
+  it("are given up for another LUT's as soon as that is chosen, and stay until those are there", async () => {
+    await show();
+    await later(300);
+    const before = tool.thumbs;
+    await show({ plain: { layoutKey: "another crop" } });
+    await later(150);
+    await show({ plain: { ready: false } });
+    await later(1000);
+    expect(plains.length).toBe(1);
+    expect(tool.thumbs).toBe(before);
+    await show({ plain: { ready: true, layoutKey: "another LUT" } });
+    await later(300);
+    expect(plains.length).toBe(2);
+    expect(tool.thumbs).not.toBe(before);
+  });
+
+  it("are made again for another look of the photo, once it has been still, and for nothing else", async () => {
+    await show();
+    await later(300);
+    await show({ normalizedCrop: { ...CROP } });
+    await show({ active: false });
+    await show({ active: true });
+    await later(1000);
+    expect(plains.length).toBe(1);
+    for (const layoutKey of ["a step", "another", "the last"]) {
+      await show({ plain: { layoutKey } });
+      await later(100);
+    }
+    expect(plains.length).toBe(1);
+    await later(200);
+    expect(plains.length).toBe(2);
+  });
+
+  // R2's C9: a thumbnail is what clicking it puts on, the rest of the edit with it.
+  it("are made again for what is on the photo, and not for a template put on, nor its ratio", async () => {
+    const edit = openBoard();
+    await show({ doc: edit.doc });
+    await later(300);
+    for (const id of ["bar-id", "camera-screen"]) {
+      await show({ doc: edit.template(builtin(id)).doc });
+      await later(300);
+    }
+    expect([plains.length, tool.thumbsMade()]).toEqual([1, 1]);
+    await show({ doc: edit.attach(ownText({ id: "words" })).doc });
+    await later(100);
+    await show({ doc: edit.run((d) => mapAttached(d, (node) => ({ ...node, text: "Other words" }))).doc });
+    await later(100);
+    expect(plains.length).toBe(1);
+    await later(100);
+    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect(drawn.sets[1].doc).toBe(edit.doc);
+  });
+
+  it("are made again for the author, which is read again on each visit to the tool", async () => {
+    await show();
+    await later(300);
+    await show({ active: false });
+    stored.profile = { author: "Someone" };
+    await show({ active: true });
+    await later(300);
+    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect(drawn.sets[1].profile).toEqual({ author: "Someone" });
+  });
+});
+
+describe("Save as template", () => {
+  // bar-id, its white bar made black: its words are drawn light.
+  const onBlack = () => {
+    const edit = framed("bar-id").fill(fillFromLegacy({ mode: "solid", color: "#000000" }));
+    const env = envOf(EXIF["Canon R5"]);
+    return { doc: edit.doc, layout: withColors(edit.doc, resolveArtboard(edit.doc, env), env) };
+  };
+
+  it("keeps the artboard as it is seen, and puts it first among the user's", async () => {
+    await show();
+    const { doc, layout } = onBlack();
+    let made;
+    await act(async () => { made = await tool.saveTemplate("Mine", { doc, layout, measure }); });
+    const { template } = made;
+    expect(template.id).toMatch(/^user:/);
+    expect(made).toEqual(userTemplateFromArtboard(doc, layout, { id: template.id, name: "Mine", measure, exif: {} }));
+    // The model's line is drawn light, not in the template's dark ink, and so it is kept.
+    const drawn = layout.resolved.frame.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor);
+    expect(drawn[0]).toBe("#f4f4f4");
+    expect(template.layers.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor)).toEqual(drawn);
+    expect(files.saved).toEqual([[template]]);
+    expect(tool.templates[0]).toEqual(template);
+  });
+
+  // The photo's EXIF names no camera there is a picture of; the name the logos give it does.
+  it("saves the photo's own camera, by the name the logos give it, as the next photo's own", async () => {
+    await show();
+    await later(300);
+    const camera = MOCKUPS.find(({ id }) => !Object.values(GENERIC_MOCKUPS).includes(id));
+    const edit = framed("camera-screen").run((doc) => setMockup(doc, { id: camera.id }));
+    const env = envOf(EXIF["Canon R5"]);
+    const shown = { doc: edit.doc, layout: resolveArtboard(edit.doc, env), measure };
+    const saved = async () => {
+      let made;
+      await act(async () => { made = await tool.saveTemplate("Mine", shown); });
+      return made.template.canvas.mockup.id;
+    };
+    expect(await saved()).toBe(camera.id);
+    labels.camera = camera.name;
+    expect(await saved()).toBe("auto");
+  });
+
+  it("is nothing without a picture", async () => {
+    await show({ transformedPreview: null });
+    let made;
+    await act(async () => { made = await tool.saveTemplate("Mine", { ...onBlack(), measure }); });
+    expect([made, files.saved]).toEqual([null, []]);
+  });
+});

@@ -19,7 +19,7 @@
 // roots): a compromised renderer must not be able to hand the user someone
 // else's file to paste. Missing files are skipped and reported.
 
-const fs = require("node:fs");
+const originals = require("../media/originalFiles");
 const { spawnSafely } = require("../spawnSafely");
 
 const CHILD_TIMEOUT_MS = 15_000;
@@ -57,14 +57,6 @@ function windowsCommand(paths) {
   return ["powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded]];
 }
 
-function fileExistsOnDisk(filePath) {
-  try {
-    return fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
 function runChild(spawn, [command, args]) {
   return new Promise((resolve, reject) => {
     let child;
@@ -96,7 +88,7 @@ function register({
   ipcMain, clipboard, media: allowlist,
   platform = process.platform,
   spawn = require("node:child_process").spawn,
-  fileExists = fileExistsOnDisk,
+  fileExists = originals.isFile,
 }) {
   ipcMain.handle("app:copy-text", (_event, text) => {
     clipboard.writeText(String(text ?? ""));
@@ -108,12 +100,16 @@ function register({
   // platform's writer fails, so the renderer can say so.
   ipcMain.handle("app:copy-files", async (_event, paths) => {
     const wanted = [...new Set((Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p))];
+    const checked = await Promise.all(wanted.map(async (filePath) => {
+      if (!(await allowlist.isAllowedMediaPathLoaded(filePath))) return null;
+      return { filePath, ok: Boolean(await fileExists(filePath)) };
+    }));
     const copied = [];
     const missing = [];
-    for (const filePath of wanted) {
-      if (!(await allowlist.isAllowedMediaPathLoaded(filePath))) continue;
-      if (fileExists(filePath)) copied.push(filePath);
-      else missing.push(filePath);
+    for (const entry of checked) {
+      if (!entry) continue;
+      if (entry.ok) copied.push(entry.filePath);
+      else missing.push(entry.filePath);
     }
     if (!copied.length) return { copied, missing };
 

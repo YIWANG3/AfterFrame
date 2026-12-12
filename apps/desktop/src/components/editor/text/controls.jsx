@@ -2,7 +2,7 @@
 // scrub-to-adjust number cells, segmented groups, link toggles, the preset
 // chip and the alignment bar.
 
-import { useRef, useState } from "react";
+import { Children, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd,
@@ -18,10 +18,12 @@ import {
   distributeH, distributeV,
 } from "../textAlign";
 
+// A section with nothing under its heading (the text tool's Add) is the heading alone.
 export function Section({ label, action, right, children }) {
+  const empty = Children.toArray(children).length === 0;
   return (
     <div className="border-b border-border/60 px-4 py-3" data-editor-section={label}>
-      <div className="mb-2 flex items-center justify-between">
+      <div className={`${empty ? "" : "mb-2 "}flex items-center justify-between`}>
         <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{label}</span>
         {action || right || null}
       </div>
@@ -57,7 +59,8 @@ export function FieldCell({ label, value, min, max, onChange }) {
 
 // Segmented control — one bordered container, equal-width cells with inner
 // dividers. Keeps rows of related toggles reading as a single unit instead of
-// scattered pills.
+// scattered pills. A label stays on one line: in a narrow cell it runs over the
+// cell's padding, not onto a second line (a two-character 原图 did).
 export function SegGroup({ options, className }) {
   return (
     <div className={["flex h-6 overflow-hidden rounded-md border border-border/60", className || ""].join(" ")}>
@@ -68,7 +71,7 @@ export function SegGroup({ options, className }) {
           title={o.title}
           aria-pressed={!!o.active}
           className={[
-            "flex h-full min-w-[30px] flex-1 items-center justify-center px-2 text-[11px] font-semibold transition-colors",
+            "flex h-full min-w-[30px] flex-1 items-center justify-center whitespace-nowrap px-2 text-[11px] font-semibold transition-colors",
             i > 0 ? "border-l border-border/60" : "",
             o.active
               ? "bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]"
@@ -197,19 +200,17 @@ export function PresetPreview({ preset }) {
   return <div className="flex h-7 items-center justify-center" style={{ ...style, ...bg }}>Aa</div>;
 }
 
-export function AlignBar({ layers, onLayersChange, allLayers }) {
+export function AlignBar({ layers, onPatch }) {
   const { t } = useTranslation("editor");
   const apply = (fn) => {
-    const updated = fn(layers);
-    const map = new Map(updated.map((l) => [l.id, l]));
-    onLayersChange(allLayers.map((l) => map.get(l.id) || l));
+    onPatch(Object.fromEntries(fn(layers).map(({ id, x, y }) => [id, { x, y }])));
   };
 
   const abtn = "flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text";
   const sep = "mx-0.5 h-3.5 w-px bg-border/60";
 
   return (
-    <div className="mt-2 flex items-center gap-0.5 rounded bg-app p-1">
+    <div className="flex items-center gap-0.5 rounded bg-app p-1">
       <button type="button" className={abtn} title={t("text.align.left")} onClick={() => apply(alignLeft)}><AlignHorizontalJustifyStart className="h-3.5 w-3.5" /></button>
       <button type="button" className={abtn} title={t("text.align.centerH")} onClick={() => apply(alignCenterH)}><AlignHorizontalJustifyCenter className="h-3.5 w-3.5" /></button>
       <button type="button" className={abtn} title={t("text.align.right")} onClick={() => apply(alignRight)}><AlignHorizontalJustifyEnd className="h-3.5 w-3.5" /></button>

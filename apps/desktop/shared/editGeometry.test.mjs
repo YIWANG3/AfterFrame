@@ -394,15 +394,40 @@ test("a legacy state comes back as the same edit", () => {
   }
 });
 
-test("a legacy state without a crop is the whole photo; a crop only in screen px is an error", () => {
+test("a legacy state without a crop is the whole photo", () => {
   const whole = geometry();
   assert.deepEqual(geometryFromLegacy({ quarterTurns: 0 }), whole);
-  assert.deepEqual(geometryFromLegacy({ normalizedCrop: null, cropRect: { x: 1, y: 1, width: 9, height: 9 } }), whole);
+  assert.deepEqual(geometryFromLegacy({ normalizedCrop: null, crop: CROP }), whole);
   assert.deepEqual(geometryFromLegacy({ freeAngle: -0 }), whole); // -0 would be another key
-  // The save options' name for the same box.
+  // Screen pixels say nothing of it.
+  assert.deepEqual(geometryFromLegacy({ cropRect: { x: 1, y: 1, width: 9, height: 9 } }), whole);
+  // The save options' name for the box.
   assert.deepEqual(geometryFromLegacy({ crop: { x: 0, y: 0.5, width: 1, height: 0.5 } }).crop, { cx: 0.5, cy: 0.75, w: 1, h: 0.5 });
-  assert.throws(() => geometryFromLegacy({ cropRect: { x: 1, y: 1, width: 9, height: 9 } }), TypeError);
-  assert.equal(legacyFromGeometry(geometry({ aspect: "custom", customAspect: { w: 1, h: 2.35 } })).aspectKey, "free");
+});
+
+test("a ratio of its own goes there and back, and is none without the pair", () => {
+  const custom = { aspect: "custom", customAspect: { w: 1, h: 2.35 } };
+  const read = legacyFromGeometry(geometry(custom));
+  assert.deepEqual({ aspect: read.aspectKey, customAspect: read.customAspect }, custom);
+  assert.deepEqual(geometryFromLegacy(read), geometry(custom));
+  assert.equal(legacyFromGeometry(geometry({ aspect: "1:1" })).customAspect, null);
+  for (const given of [{ aspectKey: "custom" }, { aspectKey: "custom", customAspect: null }, {}]) {
+    assert.deepEqual(geometryFromLegacy(given), geometry());
+  }
+  // A pair that was left behind says nothing of another ratio.
+  assert.deepEqual(geometryFromLegacy({ aspectKey: "1:1", customAspect: custom.customAspect }), geometry({ aspect: "1:1" }));
+});
+
+test("a crop by its centre is taken as it is, to the bit", () => {
+  // By way of the corner its centre would be another number.
+  const crop = { cx: 0.45, cy: 0.1 + 0.2, w: 1 / 3, h: 0.7 };
+  assert.notEqual(crop.cx - crop.w / 2 + crop.w / 2, crop.cx);
+  for (const given of [{ crop }, { normalizedCrop: crop }, { crop: CROP, normalizedCrop: crop }]) {
+    const geo = geometryFromLegacy({ quarterTurns: 1, freeAngle: 3, ...given });
+    assert.deepEqual(geo.crop, crop);
+    assert.notEqual(geo.crop, crop); // the caller's own object is not kept
+  }
+  assert.deepEqual(geometryFromLegacy({ crop: { ...crop, also: 1 } }).crop, crop);
 });
 
 test("four turns and two mirrors give the geometry back", () => {

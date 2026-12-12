@@ -1,6 +1,6 @@
-"""Copy Files To… / Move Files To… on a collection (db/transfer.py): the files
-a collection's photos are, a paired RAW with its photo, and a move's records
-following the files."""
+"""Copy Files To… / Move Files To… on a collection or a gallery selection
+(db/transfer.py): the files the photos are, a paired RAW with its photo, and a
+move's records following the files."""
 from __future__ import annotations
 
 import contextlib
@@ -14,7 +14,7 @@ from pathlib import Path
 from media_workspace import cli
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import add_collection_items, connect, create_collection, init_db, set_catalog_path
-from media_workspace.db.transfer import collection_files, relink_moved
+from media_workspace.db.transfer import asset_files, collection_files, relink_moved
 from media_workspace.reverse_lookup import resolve_image_batch
 
 FIXTURES = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures"
@@ -78,6 +78,37 @@ class TransferFilesTest(unittest.TestCase):
         (self.shoot / "solo.jpg").unlink()
         [entry] = collection_files(self.connection, shoot["collection_id"])
         self.assertFalse(entry["exists"])
+
+    def test_a_selection_lists_its_photos_with_their_raws(self) -> None:
+        photo, raw, solo = self.asset_id("DSC_0001.JPG"), self.asset_id("DSC_0001.dng"), self.asset_id("solo.jpg")
+        # Selected out of order, twice over, with the pair's RAW and an id the library doesn't have.
+        files = asset_files(self.connection, [solo, raw, photo, solo, "no-such-photo"])
+        self.assertEqual([(entry["asset_id"], Path(entry["path"]).name) for entry in files], [(photo, "DSC_0001.JPG"), (solo, "solo.jpg")])
+        self.assertEqual(files[0]["raw"], {"asset_id": raw, "path": str(self.shoot / "DSC_0001.dng"), "exists": True})
+        self.assertIsNone(files[1]["raw"])
+
+        # The photo alone brings its RAW; the RAW alone goes by itself.
+        [pair] = asset_files(self.connection, [photo])
+        self.assertEqual(pair["raw"]["asset_id"], raw)
+        [alone] = asset_files(self.connection, [raw])
+        self.assertEqual((alone["asset_id"], alone["raw"]), (raw, None))
+        self.assertEqual(asset_files(self.connection, []), [])
+
+    def test_a_large_selection_is_listed_whole(self) -> None:
+        # More ids than one query takes: the photos come back once each, in path order.
+        extra = self.root / "Many"
+        extra.mkdir()
+        for i in range(3):
+            shutil.copyfile(JPG, extra / f"m{i}.jpg")
+        resolve_image_batch(self.connection, [extra])
+        ids = [str(row[0]) for row in self.connection.execute("SELECT asset_id FROM assets ORDER BY asset_id DESC")]
+        padded = [f"unknown-{i}" for i in range(1200)] + ids
+        names = [Path(entry["path"]).name for entry in asset_files(self.connection, padded)]
+        self.assertEqual(names, ["m0.jpg", "m1.jpg", "m2.jpg", "DSC_0001.JPG", "solo.jpg"])
+
+    def test_the_cli_lists_a_selection(self) -> None:
+        listed = self.run_cli("asset-files", "--asset-id", self.asset_id("solo.jpg"), "--asset-id", self.asset_id("DSC_0001.JPG"))
+        self.assertEqual([Path(entry["path"]).name for entry in listed], ["DSC_0001.JPG", "solo.jpg"])
 
     def test_moved_files_keep_their_records(self) -> None:
         photo, raw, solo = self.asset_id("DSC_0001.JPG"), self.asset_id("DSC_0001.dng"), self.asset_id("solo.jpg")

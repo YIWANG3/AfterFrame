@@ -1,5 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<!-- data-phone-layout: only the try page has a phone layout (usePhoneLayout). The
+     site's demos run on the same bridge, on tablets too, and their tours expect
+     the desktop's. Here and not in a script: the app reads it as its modules
+     run, and in the build those run before the page's own. -->
+<html lang="en" data-phone-layout>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,6 +15,6 @@
   </head>
   <body class="bg-app text-app antialiased">
     <div id="root"></div>
-    <script type="module" src="/src/web-main.jsx"></script>
+    <script type="module" src="/src/try-main.jsx"></script>
   </body>
 </html>

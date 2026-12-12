@@ -1,7 +1,7 @@
 // "Custom" in the Frame tool: my logos that belong to no camera (a
 // signature, a studio mark), for every photo. Click one to put it in the
-// frame (the editor decides where and in what colour: logoPlacement.js);
-// hover one to rename or delete it. The last cell uploads more, several at a
+// frame (the editor decides where and in what colour: logoPlacement.js); the
+// "⋯" under it renames or deletes it. The last cell uploads more, several at a
 // time; a single one is placed at once. Camera logos are the row above
 // (CameraLogosBlock) and never show here. Settings › Watermark › Custom
 // lists the same logos.
@@ -15,8 +15,9 @@ import InlineEdit from "../../InlineEdit";
 import { confirm } from "../../confirm";
 import { invalidatePersonalLogos, loadPersonalLogos, subscribePersonalLogos } from "../render/personalLogos";
 import { LOGO_TILE, LogoPreview } from "./LogoPicker";
+import MoreMenu from "./frame/MoreMenu";
 
-const CAPTION = "mt-0.5 truncate px-0.5 text-center text-[9.5px] text-muted2";
+const CAPTION = "min-w-0 flex-1 truncate text-center text-[9.5px] text-muted2";
 
 export default function MyLogosRow({ onPlace }) {
   const { t } = useTranslation("editor");
@@ -60,7 +61,7 @@ export default function MyLogosRow({ onPlace }) {
     <div data-my-logos="true">
       <div className="grid grid-cols-3 gap-1.5">
         {custom.map((logo) => (
-          <div key={logo.id} className="group relative" data-my-logo={logo.id}>
+          <div key={logo.id} className="relative" data-my-logo={logo.id}>
             <button
               type="button"
               title={`${logo.name} · ${t("border.placeLogo")}`}
@@ -82,24 +83,19 @@ export default function MyLogosRow({ onPlace }) {
                 />
               </div>
             ) : (
-              <div className={CAPTION}>{logo.name}</div>
+              // The "⋯" sits in the name's row: the picture's is the cell's one button of its own.
+              <div className="mt-0.5 flex items-center gap-0.5 pl-0.5">
+                <div className={CAPTION}>{logo.name}</div>
+                <MoreMenu
+                  title={t("border.more")}
+                  data={{ "data-my-logo-more": logo.id }}
+                  items={[
+                    { key: "rename", icon: Pencil, label: t("border.rename"), onSelect: () => setRenaming(logo.id) },
+                    { key: "delete", icon: Trash2, label: t("border.delete"), onSelect: () => remove(logo) },
+                  ]}
+                />
+              </div>
             )}
-            <div className="absolute right-0.5 top-0.5 hidden gap-0.5 group-hover:flex">
-              <button
-                type="button" title={t("border.rename")} aria-label={t("border.rename")}
-                onClick={() => setRenaming(logo.id)}
-                className="flex h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text"
-              >
-                <Pencil className="h-2.5 w-2.5" />
-              </button>
-              <button
-                type="button" title={t("border.delete")} aria-label={t("border.delete")}
-                onClick={() => remove(logo)}
-                className="flex h-4 w-4 items-center justify-center rounded bg-chrome/90 text-muted2 hover:text-text"
-              >
-                <Trash2 className="h-2.5 w-2.5" />
-              </button>
-            </div>
           </div>
         ))}
         {canImport && (

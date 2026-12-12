@@ -1,30 +1,26 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
+const { restoreSeededMtimes } = require("./app");
 
 // Clone one seeded row (asset, registry, preview), 001-red unless `source` names
 // another stem, under new names, each with its own copy of the file so browse
 // sees a present, unchanged source. Paging specs use it to build a catalog
-// several pages of 180 long.
-function cloneAssets(catalogDir, stems, { source = "001-red" } = {}) {
+// several pages of 180 long. The copies go in the catalog's clone-images/
+// unless `dir` names another folder (165: one on a disk image).
+function cloneAssets(catalogDir, stems, { source = "001-red", dir = path.join(catalogDir, "clone-images") } = {}) {
   const db = path.join(catalogDir, "catalog.sqlite3");
   // The SQL goes in on stdin: hundreds of clones make a statement longer than a
   // Windows command line may be (32K).
   const sqlite = (sql) => execFileSync("sqlite3", ["-cmd", ".timeout 10000", "-separator", "\t", db], { input: sql }).toString().trim();
-  const [srcId, srcPath, mtimeIso] = sqlite(
-    `SELECT asset_id, canonical_path, modified_time FROM assets WHERE stem = '${source}'`,
+  const [srcId, srcPath] = sqlite(
+    `SELECT asset_id, canonical_path FROM assets WHERE stem = '${source}'`,
   ).split("\t");
-  const dir = path.join(catalogDir, "clone-images");
   fs.mkdirSync(dir, { recursive: true });
-  // Same mtime the catalog recorded (see restoreSeededMtimes in helpers/app.js).
-  const whole = Math.floor(Date.parse(mtimeIso) / 1000);
-  const micros = Number((/\.(\d{1,6})/.exec(mtimeIso)?.[1] || "0").padEnd(6, "0"));
-  const seconds = whole + micros / 1e6;
   const values = [];
   for (const stem of stems) {
     const file = path.join(dir, `${stem}.jpg`);
     fs.copyFileSync(srcPath, file);
-    fs.utimesSync(file, seconds, seconds);
     values.push(`('image_${stem.replace(/\W/g, "_")}', '${stem}', '${file.replace(/'/g, "''")}')`);
   }
   sqlite(`
@@ -43,6 +39,11 @@ function cloneAssets(catalogDir, stems, { source = "001-red" } = {}) {
       SELECT 'preview_' || p.kind || '_' || c.asset_id, c.asset_id, p.kind, p.relative_path, p.width, p.height, p.status
       FROM clones c, preview_entries p WHERE p.asset_id = '${srcId}';
   `);
+  // Each copy's mtime set to the one the catalog recorded, to the microsecond,
+  // or browse reads the source as changed and the grid repairs it: a new
+  // modified_time and a cache-busted thumbnail. Not fs.utimesSync: its float
+  // seconds land 1 µs off now and then on Windows (e2e/139 failed so).
+  restoreSeededMtimes(db);
 }
 
 module.exports = { cloneAssets };

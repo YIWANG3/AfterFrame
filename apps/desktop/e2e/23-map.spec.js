@@ -35,7 +35,7 @@ test.describe("Map drawer", () => {
     expect(await app.evaluate(({ app }) => {
       const fs = process.getBuiltinModule("fs");
       const path = process.getBuiltinModule("path");
-      return fs.existsSync(path.join(app.getAppPath(), "dist", "maplibre-worker.cjs"));
+      return fs.existsSync(path.join(app.getAppPath(), "dist", "maplibre-worker.js"));
     })).toBe(true);
     const pageErrors = [];
     const recordPageError = (error) => pageErrors.push(error.message);
@@ -80,8 +80,19 @@ test.describe("Map drawer", () => {
     await expect(window.locator("[data-testid='gallery-scroll'][data-map-spec-sentinel='1']")).toHaveCount(1);
     await expect(galleryCards(window).first()).toBeVisible();
 
-    // Two far-apart GPS points → photo markers appear on the world view.
+    // Two far-apart GPS points → photo markers appear on the map.
     await expect(window.locator(".photo-map-marker").first()).toBeVisible({ timeout: 15_000 });
+    // The map opens framed on the photos: Paris, Tokyo and the AI-placed
+    // Sydney all on screen, which the fixed world view the map used to open on
+    // does not hold in a drawer this size. And that is no move of the user's:
+    // the gallery stays unfiltered.
+    await expect.poll(async () => {
+      const { bounds: [[west, south], [east, north]] } = await window.evaluate(() => window.__afterframeMapTest.getState());
+      const inView = (lon, lat) => lon > west && lon < east && lat > south && lat < north;
+      return inView(2.35, 48.86) && inView(139.69, 35.68) && inView(151.21, -33.87);
+    }, { timeout: 10_000 }).toBe(true);
+    expect((await window.evaluate(() => window.__afterframeMapTest.getState())).interacted).toBe(false);
+    await expect(window.locator("[data-testid='geo-filter-chip']")).toHaveCount(0);
     await test.info().attach("rendered-map", {
       body: await captureElement(app, window, drawer), contentType: "image/png",
     });

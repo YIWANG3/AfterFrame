@@ -1,26 +1,50 @@
-// A photo straightened with the angle ruler and saved with no other edit
-// takes the native path (sharp in the main process, electron/ipc/saveFile.js);
-// one with a layer takes the canvas path. Both must cut the same pixels. The
-// native one used to cut the crop from a box the size of the unturned photo:
-// the picture came out shifted, with a black wedge in a corner.
+// A photo straightened and saved with no other edit takes the native path (sharp in the
+// main process, electron/ipc/saveFile.js); one with a layer takes the canvas path. Both
+// cut the same whole pixels (render/renderPlan.js, latticeOf; the main process's
+// sharpLattice), turned about the same point: the files are the same size, the marks on
+// the photo where each other's are to half a pixel, and the pictures as near as two ways
+// of resampling come. The native one used to cut the crop from a box the size of the
+// unturned photo: the picture came out shifted, with a black wedge in a corner. Saved as
+// PNG, so that no encoder's noise is in the difference.
+//
+// Three straightened boxes: the one the angle ruler leaves (the most of the photo, out to
+// its edges), one slid against the turned photo's edge, and one in the middle whose
+// corner is on a half pixel (laid out with loadDocument).
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { readRaw, difference, markCentroid } = require("./helpers/pixels");
 
 const W = 1200;
 const H = 800;
+// Marks on the photo, each a colour the waves never come near: 12 px squares about the
+// middle, inside every box below.
+const MARKS = [
+  { at: [470, 330], rgb: [255, 0, 255] },
+  { at: [730, 330], rgb: [0, 255, 255] },
+  { at: [470, 470], rgb: [255, 255, 0] },
+  { at: [730, 470], rgb: [255, 255, 255] },
+];
+// The largest mean difference (RGB, of 255) of the two paths' files, from R2's M4: twice
+// what was measured on the plan's code (0.35 for each box, the largest difference of a
+// channel 1), rounded up to half a level.
+const MEAN_LEVELS = 1;
+
 let ctx;
 let tmp;
 let fixturePath;
-const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
+let mainLog = "";
+const fallbacks = [];
+const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const state = () => backdoor("getState");
 
-// Waves a few dozen pixels long: a shift of a few pixels changes every pixel,
-// while the two paths' different resampling barely shows. Never near black,
-// so an empty corner stands out.
+// Waves a few dozen pixels long: a shift of a few pixels changes every pixel, while the
+// two paths' different resampling barely shows. Never near black, so an empty corner
+// stands out.
 async function writeFixture(file) {
   const buf = Buffer.alloc(W * H * 3);
   for (let y = 0; y < H; y++) {
@@ -31,11 +55,16 @@ async function writeFixture(file) {
       buf[i + 2] = Math.round(60 + (x / W) * 120);
     }
   }
-  await sharp(buf, { raw: { width: W, height: H, channels: 3 } }).jpeg({ quality: 95 }).toFile(file);
+  for (const { at: [cx, cy], rgb } of MARKS) {
+    for (let y = cy - 6; y < cy + 6; y++) {
+      for (let x = cx - 6; x < cx + 6; x++) buf.set(rgb, (y * W + x) * 3);
+    }
+  }
+  await sharp(buf, { raw: { width: W, height: H, channels: 3 } }).png().toFile(file);
 }
 
 async function saveTo(file) {
-  await ctx.window.evaluate((p) => window.__afterframeTest.saveAs(p), file);
+  await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
 }
 
@@ -48,11 +77,36 @@ async function cornerMean(file, corner) {
   return px.reduce((a, b) => a + b, 0) / px.length;
 }
 
+// Whether a box (fractions of the photo, its centre and size) turned by `angle` is inside
+// the photo: its corners, turned back, within the photo's rect.
+function inside({ cx, cy, w, h }, angle) {
+  const rad = (angle * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(rad), Math.sin(rad)];
+  const [dx, dy] = [(cx - 0.5) * W, (cy - 0.5) * H];
+  return [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([sx, sy]) => {
+    const [x, y] = [dx + (sx * w * W) / 2, dy + (sy * h * H) / 2];
+    return Math.abs(x * cos + y * sin) <= W / 2 && Math.abs(-x * sin + y * cos) <= H / 2;
+  });
+}
+
+// The photo's geometry as the document has it, then laid out.
+async function straighten(angle, crop) {
+  const doc = await backdoor("getDocument");
+  const photo = doc.artboards[0].children.find(({ id }) => id === "photo");
+  photo.geometry = { ...photo.geometry, angle, crop };
+  await backdoor("loadDocument", doc);
+  expect((await state()).freeAngle).toBe(angle);
+}
+
 test.beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-straighten-"));
-  fixturePath = path.join(tmp, "level.jpg");
+  fixturePath = path.join(tmp, "level.png");
   await writeFixture(fixturePath);
   ctx = await launchApp({ testName: "straighten-save" });
+  // Which path each save took: the main process logs every native save, the renderer
+  // logs a native save that failed and fell back to the canvas.
+  ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
+  ctx.window.on("console", (m) => { if (/Native sharp save failed/.test(m.text())) fallbacks.push(m.text()); });
   // In the catalog, so the editor may read it (it opens by path).
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), fixturePath);
   await expect.poll(
@@ -60,9 +114,9 @@ test.beforeAll(async () => {
     { timeout: 10_000 },
   ).toBeTruthy();
   await ctx.window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);
-  await expect(ctx.window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(ctx.window, { preview: true });
-  await ctx.window.evaluate(() => window.__afterframeTest.setTool("crop"));
+  await backdoor("setTool", "crop");
 });
 
 test.afterAll(async () => {
@@ -70,7 +124,45 @@ test.afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("a straightened photo saves the same pixels on the native and the canvas path", async () => {
+test.afterEach(async () => {
+  await expectSoundDocument(ctx.window);
+});
+
+// The edit as it is, saved by both paths and held one to the other.
+async function bothPaths(name) {
+  await backdoor("setTestLayers", []);
+  await expect.poll(async () => (await state()).layers.length).toBe(0);
+  const nativeFile = path.join(tmp, `${name}-native.png`);
+  await saveTo(nativeFile);
+  await expect.poll(() => mainLog.includes(`→ ${nativeFile}`), { timeout: 5_000 }).toBe(true);
+  expect(fallbacks).toEqual([]);
+
+  // An invisible layer sends the next save down the canvas path.
+  await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  const canvasFile = path.join(tmp, `${name}-canvas.png`);
+  await saveTo(canvasFile);
+  expect(mainLog.includes(`→ ${canvasFile}`)).toBe(false);
+
+  const [native, canvas] = await Promise.all([readRaw(nativeFile), readRaw(canvasFile)]);
+  expect([native.width, native.height], name).toEqual([canvas.width, canvas.height]);
+  // The crop sits inside the turned photo: no corner is empty.
+  for (const corner of ["tl", "tr", "bl", "br"]) {
+    expect(await cornerMean(nativeFile, corner), `${name}: native ${corner}`).toBeGreaterThan(30);
+  }
+  const offsets = MARKS.map(({ rgb }) => {
+    const [a, b] = [markCentroid(native, rgb), markCentroid(canvas, rgb)];
+    expect(a?.count, `${name}: the mark ${rgb} on the native path`).toBeGreaterThan(60);
+    expect(b?.count, `${name}: the mark ${rgb} on the canvas path`).toBeGreaterThan(60);
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  });
+  const { mean, max } = difference(native, canvas);
+  console.log(`[107] ${name}: ${native.width}×${native.height}, marks ${offsets.map((d) => d.toFixed(3)).join(" ")} px apart, mean difference ${mean.toFixed(3)} (max ${max})`);
+  for (const [i, offset] of offsets.entries()) expect(offset, `${name}: the mark ${MARKS[i].rgb}`).toBeLessThanOrEqual(0.5);
+  expect(mean, name).toBeLessThanOrEqual(MEAN_LEVELS);
+}
+
+test("a photo straightened with the ruler saves the same pixels on the native and the canvas path", async () => {
   const ruler = ctx.window.getByTestId("angle-ruler");
   await expect(ruler).toBeVisible();
   const box = await ruler.boundingBox();
@@ -81,43 +173,27 @@ test("a straightened photo saves the same pixels on the native and the canvas pa
   await ctx.window.mouse.move(centre.x + 40, centre.y, { steps: 10 });
   await ctx.window.mouse.up();
   await expect.poll(async () => (await state()).freeAngle, { timeout: 5_000 }).toBeGreaterThan(4);
+  await bothPaths("ruler");
+});
 
-  // Which path each save took: the main process logs every native save, the
-  // renderer logs a native save that failed and fell back to the canvas.
-  let mainLog = "";
-  ctx.app.process().stdout.on("data", (chunk) => { mainLog += chunk.toString(); });
-  const fallbacks = [];
-  ctx.window.on("console", (m) => { if (/Native sharp save failed/.test(m.text())) fallbacks.push(m.text()); });
-
-  const nativeFile = path.join(tmp, "native.jpg");
-  await saveTo(nativeFile);
-  await expect.poll(() => mainLog.includes(`→ ${nativeFile}`), { timeout: 5_000 }).toBe(true);
-  expect(fallbacks).toEqual([]);
-
-  // An invisible layer sends the next save down the canvas path.
-  await ctx.window.evaluate(() => window.__afterframeTest.setTestLayers([
-    { id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 },
-  ]));
-  await expect.poll(async () => (await state()).layers.length).toBe(1);
-  const canvasFile = path.join(tmp, "canvas.jpg");
-  await saveTo(canvasFile);
-  expect(mainLog.includes(`→ ${canvasFile}`)).toBe(false);
-
-  const native = await sharp(nativeFile).metadata();
-  const canvas = await sharp(canvasFile).metadata();
-  expect(Math.abs(native.width - canvas.width)).toBeLessThanOrEqual(1);
-  expect(Math.abs(native.height - canvas.height)).toBeLessThanOrEqual(1);
-  // The crop sits inside the turned photo: no corner is empty.
-  for (const corner of ["tl", "tr", "bl", "br"]) {
-    expect(await cornerMean(nativeFile, corner), `native ${corner}`).toBeGreaterThan(30);
+test("a straightened box against the turned photo's edge saves the same pixels on both paths", async () => {
+  const angle = 5;
+  const crop = { cx: 0.5, cy: 0.5, w: 0.6, h: 0.62 };
+  // Slid right as far as it goes inside, then a pixel back.
+  let [lo, hi] = [0.5, 1];
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (inside({ ...crop, cx: mid }, angle)) lo = mid;
+    else hi = mid;
   }
+  await straighten(angle, { ...crop, cx: lo - 1 / W });
+  await bothPaths("edge");
+});
 
-  const w = Math.min(native.width, canvas.width);
-  const h = Math.min(native.height, canvas.height);
-  const [a, b] = await Promise.all([nativeFile, canvasFile].map((f) => (
-    sharp(f).removeAlpha().extract({ left: 0, top: 0, width: w, height: h }).raw().toBuffer()
-  )));
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-  expect(sum / a.length).toBeLessThan(6);
+test("a straightened box whose corner is on a half pixel saves the same pixels on both paths", async () => {
+  // 801 × 601 px in the middle of 1200 × 800: its corner at (199.5, 99.5).
+  const crop = { cx: 0.5, cy: 0.5, w: 801 / W, h: 601 / H };
+  expect(inside(crop, -3)).toBe(true);
+  await straighten(-3, crop);
+  await bothPaths("half-pixel");
 });

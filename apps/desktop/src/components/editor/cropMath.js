@@ -1,6 +1,6 @@
 import { clamp } from "../../utils/math";
 
-const MIN_CROP_SIZE = 48;
+export const MIN_CROP_SIZE = 48;
 
 export const ASPECT_PRESETS = [
   { key: "free", label: "Free", aspect: null },
@@ -44,7 +44,8 @@ function normalizeRect(rect, bounds) {
   };
 }
 
-export function getAspectRatio(aspectKey, originalAspect) {
+export function getAspectRatio(aspectKey, originalAspect, customAspect = null) {
+  if (aspectKey === "custom") return customAspect ? customAspect.w / customAspect.h : null;
   const preset = ASPECT_PRESETS.find((entry) => entry.key === aspectKey);
   if (!preset) return null;
   if (preset.aspect === "original") {

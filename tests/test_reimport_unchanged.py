@@ -103,6 +103,96 @@ class ReimportTest(unittest.TestCase):
         self.assertEqual(walks, [[self.folder]])
         self.assertEqual(result["total"], 3)
 
+    def test_auto_reimport_skips_source_readiness_for_unchanged_files(self):
+        self.resolve(skip_unchanged=True)
+
+        # Overwrite IMG_1 with a partial JPEG (size/mtime change), add a valid
+        # new JPEG (IMG_3), and add a partial new JPEG (IMG_4).
+        valid_bytes = self.photos[0].read_bytes()
+        partial_bytes = valid_bytes[: max(64, len(valid_bytes) // 2)]
+        self.photos[1].write_bytes(partial_bytes)
+        os.utime(self.photos[1], (1_800_000_000, 1_800_000_000))
+        jpeg(self.folder / "IMG_3.jpg", (200, 150, 100))
+        (self.folder / "IMG_4.jpg").write_bytes(partial_bytes)
+
+        validated: list[str] = []
+        real_validate = reverse_lookup.validate_source_ready
+
+        def spy_validate(path):
+            validated.append(Path(path).name)
+            return real_validate(path)
+
+        with mock.patch.object(reverse_lookup, "validate_source_ready", spy_validate):
+            result, read = self.resolve(respect_tombstones=True, validate_sources=True, skip_unchanged=True)
+
+        # Unchanged IMG_0 and IMG_2 must never be opened/validated.
+        self.assertEqual(sorted(validated), ["IMG_1.jpg", "IMG_3.jpg", "IMG_4.jpg"])
+        self.assertEqual(read, ["IMG_3.jpg"])
+        self.assertEqual(result["already_in_catalog"], 2)
+        self.assertEqual(result["newly_added"], 1)
+        self.assertEqual(result["deferred_files"], 2)
+
+    def test_reimport_avoids_sidecar_and_resolve_probes_on_unchanged_walked_files(self):
+        self.resolve(skip_unchanged=True)
+
+        resolved_files: list[str] = []
+        real_resolve = Path.resolve
+        photo_names = {p.name for p in self.photos}
+
+        def spy_resolve(path_self, *args, **kwargs):
+            if path_self.name in photo_names:
+                resolved_files.append(path_self.name)
+            return real_resolve(path_self, *args, **kwargs)
+
+        with (
+            mock.patch.object(reverse_lookup, "sidecar_path", side_effect=AssertionError("should not probe sidecars")),
+            mock.patch.object(Path, "resolve", spy_resolve),
+        ):
+            result, read = self.resolve(respect_tombstones=True, skip_unchanged=True)
+
+        self.assertEqual(read, [])
+        self.assertEqual(resolved_files, [])
+        self.assertEqual(result["already_in_catalog"], 3)
+
+        # Adding an XMP sidecar is still detected from the walked listing without
+        # falling back to per-file sidecar_path probes.
+        (self.folder / "IMG_2.xmp").write_text("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>", encoding="utf-8")
+        with mock.patch.object(reverse_lookup, "sidecar_path", side_effect=AssertionError("should not probe sidecars")):
+            _, read = self.resolve(respect_tombstones=True, skip_unchanged=True)
+        self.assertEqual(read, ["IMG_2.jpg"])
+
+    def test_reimport_unchanged_without_raws_skips_redundant_registry_writes(self):
+        self.resolve(skip_unchanged=True)
+        with mock.patch.object(reverse_lookup, "upsert_registry", side_effect=AssertionError("no-op registry write")):
+            result, read = self.resolve(skip_unchanged=True)
+        self.assertEqual(read, [])
+        self.assertEqual(result["already_in_catalog"], 3)
+        self.assertEqual(result["status_counts"], {"unmatched": 3})
+
+    def test_reimport_unchanged_parallel_stat_chunk(self):
+        # Exceed _STAT_PARALLEL_MIN so the chunked parallel stat path runs.
+        for index in range(3, 24):
+            jpeg(self.folder / f"IMG_{index:02d}.jpg", ((index * 11) % 255, 90, 60))
+        self.resolve(skip_unchanged=True)
+
+        jpeg(self.folder / "IMG_05.jpg", (10, 20, 30))
+        os.utime(self.folder / "IMG_05.jpg", (1_800_000_000, 1_800_000_000))
+        jpeg(self.folder / "IMG_99.jpg", (250, 240, 230))
+
+        validated: list[str] = []
+        real_validate = reverse_lookup.validate_source_ready
+
+        def spy_validate(path):
+            validated.append(Path(path).name)
+            return real_validate(path)
+
+        with mock.patch.object(reverse_lookup, "validate_source_ready", spy_validate):
+            result, read = self.resolve(respect_tombstones=True, skip_unchanged=True)
+
+        self.assertEqual(sorted(validated), ["IMG_05.jpg", "IMG_99.jpg"])
+        self.assertEqual(read, ["IMG_05.jpg", "IMG_99.jpg"])
+        self.assertEqual((result["already_in_catalog"], result["newly_added"]), (24, 1))
+
 
 class ReimportJobTest(unittest.TestCase):
     """Through the import job: "Import a folder" skips what is as it was, and
@@ -147,6 +237,42 @@ class ReimportJobTest(unittest.TestCase):
 
         self.assertEqual(self.import_folder(), [])
         self.assertTrue(previews[0].exists())
+
+    def test_auto_reimport_job_avoids_opening_or_resolving_unchanged_photos(self):
+        self.assertEqual(len(self.import_folder()), 3)
+
+        photo_names = {f"IMG_{index}.jpg" for index in range(3)}
+        resolved_files: list[str] = []
+        real_resolve = Path.resolve
+
+        def spy_resolve(path_self, *args, **kwargs):
+            if path_self.name in photo_names:
+                resolved_files.append(path_self.name)
+            return real_resolve(path_self, *args, **kwargs)
+
+        job = self.cli(
+            "create-job",
+            "--job-type",
+            "import",
+            "--payload-json",
+            json.dumps({"image_dirs": [str(self.folder)], "mode": "processed_only"}),
+        )
+        with (
+            mock.patch.object(reverse_lookup, "validate_source_ready", side_effect=AssertionError("should not validate unchanged")),
+            mock.patch.object(reverse_lookup, "sidecar_path", side_effect=AssertionError("should not probe sidecars")),
+            mock.patch.object(Path, "resolve", spy_resolve),
+        ):
+            self.cli(
+                "run-import-job",
+                "--job-id",
+                job["job_id"],
+                "--mode",
+                "processed_only",
+                "--image-dir",
+                str(self.folder),
+                "--respect-tombstones",
+            )
+        self.assertEqual(resolved_files, [])
 
 
 if __name__ == "__main__":

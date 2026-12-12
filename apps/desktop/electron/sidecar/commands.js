@@ -20,6 +20,23 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
   return argv;
 }
 
+// The grid's refresh while an import runs (useWorkspace.js, live) wants every
+// photo's place down to where it is scrolled, but whole rows only around what
+// is on screen (`fullWindow` { start, count }, counted from the first row of
+// the answer), then for the photos it has not seen (`ids`, only those).
+// `ids` goes on a command line in the one-shot fallback, where Windows allows
+// 32K characters: its caller sends a few hundred at a time.
+function liveRefreshArgv({ fullWindow, ids } = {}) {
+  const argv = [];
+  if (fullWindow) {
+    const start = Math.max(0, Math.floor(Number(fullWindow.start) || 0));
+    const count = Math.max(0, Math.floor(Number(fullWindow.count) || 0));
+    argv.push("--full-window", String(start), String(count));
+  }
+  if (Array.isArray(ids)) argv.push("--ids", JSON.stringify(ids.map(String)));
+  return argv;
+}
+
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
 function createSidecarCommands(callJson, callJsonOneShot = callJson) {
@@ -37,7 +54,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (base) argv.push("--base", JSON.stringify(base));
       return callJson(argv);
     },
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo } = {}) {
+    // `fullWindow` { start, count } and `ids`: the grid's refresh while an
+    // import runs (liveRefreshArgv below).
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
@@ -49,7 +68,18 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
+      argv.push(...liveRefreshArgv({ fullWindow, ids }));
       return callJson(argv).then((rows) => rows || []);
+    },
+    // Whether the originals of these photos are there now:
+    // { asset_id: { image_path, state, source_changed } }, state one of
+    // present / missing / offline / unknown (source_presence.py). Browse rows
+    // carry the catalog's stored flag; the grid asks this about the cards in
+    // view. The sidecar answers within about 2 s whatever the drives do.
+    checkSources({ assetIds = [] } = {}) {
+      const ids = [...new Set((assetIds || []).filter(Boolean).map(String))].slice(0, 500);
+      if (!ids.length) return Promise.resolve({});
+      return callJson(["check-sources", "--asset-ids", JSON.stringify(ids)]).then((states) => states || {});
     },
 
     // Find by list: each keyword looked up by file name inside one place (a
@@ -120,7 +150,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // A folder takes the same search text and facet filters the library does.
     // `includeDescendants` reads the folders under it too, each photo once.
-    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants } = {}) {
+    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids } = {}) {
       const argv = [
         "browse-collection",
         "--collection-id", String(collectionId),
@@ -131,12 +161,17 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (search) argv.push("--search", String(search));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
+      argv.push(...liveRefreshArgv({ fullWindow, ids }));
       return callJson(argv).then((rows) => rows || []);
     },
 
-    assetDetail({ assetId, imagePath } = {}) {
-      if (assetId) return callJson(["asset-detail", "--asset-id", String(assetId)]);
-      return callJson(["asset-detail", "--image-path", String(imagePath)]);
+    // `catalogSource`: the Inspector's, which answers an original off the
+    // system disk from the catalog and asks check-sources about it after
+    // (source_pending, db/detail.py). The agents' tools stat it live.
+    assetDetail({ assetId, imagePath, catalogSource = false } = {}) {
+      const argv = assetId ? ["asset-detail", "--asset-id", String(assetId)] : ["asset-detail", "--image-path", String(imagePath)];
+      if (catalogSource) argv.push("--catalog-source");
+      return callJson(argv);
     },
 
     listPeopleGroups({ state } = {}) {
@@ -201,10 +236,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     // ── Missing-original handling ────────────────────────────────────────
     // `under`: only the files in that folder on disk and below (a folder's
     // Sync). `paths`: only the assets whose original is one of these files.
-    verifyAssets({ scope = "all", under = null, paths = null } = {}) {
+    // `assetIds`: only these photos; `patient`: wait for a slow share rather
+    // than leave a file that didn't answer as it was (the Missing view's
+    // Remove, which checks what it is about to remove).
+    verifyAssets({ scope = "all", under = null, paths = null, assetIds = null, patient = false } = {}) {
       const argv = ["verify-assets", "--scope", String(scope)];
       if (under) argv.push("--under", String(under));
       for (const file of paths || []) argv.push("--path", String(file));
+      for (const id of assetIds || []) argv.push("--asset-id", String(id));
+      if (patient) argv.push("--patient");
       return callJson(argv);
     },
 
@@ -228,9 +268,16 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["raw-pair-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
-    // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py).
+    // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
+    // the files of a collection's photos, or of the photos selected.
     collectionFiles(collectionId) {
       return callJson(["collection-files", "--collection-id", String(collectionId)]);
+    },
+
+    assetFiles(assetIds) {
+      const ids = [...new Set((assetIds || []).filter(Boolean))];
+      if (!ids.length) return Promise.resolve([]);
+      return callJson(["asset-files", ...ids.flatMap((id) => ["--asset-id", String(id)])]);
     },
 
     relinkMoved(moves) {
@@ -366,6 +413,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       const argv = ["refresh-assets"];
       for (const p of paths) argv.push("--path", String(p));
       return callJson(argv);
+    },
+
+    // A photo the editor wrote over its own file. `asWas`: a copy of the file
+    // before that. `patient`: a process of its own that waits for a busy
+    // catalog, where the resident sidecar would keep everyone else waiting.
+    refreshOverwritten(imagePath, { asWas = null, patient = false } = {}) {
+      const argv = ["refresh-overwritten", "--path", String(imagePath)];
+      if (asWas) argv.push("--as-was", String(asWas));
+      return patient ? callJsonOneShot([...argv, "--patient"], 120_000) : callJson(argv);
     },
 
     registerRoots(rootType, paths) {

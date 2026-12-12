@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -13,12 +13,16 @@ import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { Button, Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
 import PreviewImage from "./PreviewImage";
+import LargeImageLayer from "./lightbox/LargeImageLayer";
+import { drawsOnGpu } from "./lightbox/largeImage";
+import useTouchGestures from "./lightbox/useTouchGestures";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
 const MIN_SCALE = 0.02;
 const DETAIL_SETTLE_DELAY_MS = 180;
 const CONTROLS_HIDE_DELAY_MS = 500;
+const GLIDE_MS = 200;
 
 function OverlayButton({ children, className = "", ...props }) {
   return (
@@ -60,6 +64,34 @@ function ActionPill({ icon: Icon, label, shortcut, active = false, className = "
   );
 }
 
+// The bar at the top of the details sheet: a tap or a pull down puts it away.
+function SheetGrip({ label, onClose }) {
+  const startRef = useRef(null);
+  // A pull ends in a click too.
+  const pulledRef = useRef(false);
+  return (
+    <button
+      type="button"
+      className="lightbox-sheet-grip"
+      aria-label={label}
+      data-testid="lightbox-sheet-grip"
+      onPointerDown={(event) => {
+        startRef.current = event.clientY;
+        pulledRef.current = false;
+      }}
+      onPointerMove={(event) => {
+        if (startRef.current === null || event.clientY - startRef.current < 28) return;
+        startRef.current = null;
+        pulledRef.current = true;
+        onClose?.();
+      }}
+      onPointerUp={() => { startRef.current = null; }}
+      onPointerCancel={() => { startRef.current = null; }}
+      onClick={() => { if (!pulledRef.current) onClose?.(); }}
+    />
+  );
+}
+
 function formatPercent(scale) {
   return `${Math.round(scale * 100)}%`;
 }
@@ -68,14 +100,29 @@ function formatPercent(scale) {
 // 50px thumbnails, the current one fully lit with a white ring, the rest at 55%.
 // Only a window of ±STRIP_WINDOW items around the current index is rendered so
 // a 5000-photo catalog does not mount 5000 <img>s; arrows / clicks move the window.
+//
+// It comes up from the bottom edge (index.css, .lightbox-filmstrip) already
+// centred on its photo; only a step to another photo scrolls it. Its
+// thumbnails are there by then: those around the photo load at once, not when
+// they come on screen, and from the grid's own URLs, which are still loaded.
 const STRIP_WINDOW = 40;
+const STRIP_EAGER = 24;
 function Filmstrip({ items, index, onPick, hidden }) {
   const ref = useRef(null);
+  const placedRef = useRef(false);
   const start = Math.max(0, index - STRIP_WINDOW);
   const end = Math.min(items.length, index + STRIP_WINDOW + 1);
-  useEffect(() => {
-    const el = ref.current?.querySelector('[data-on="true"]');
-    el?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    const on = strip?.querySelector('[data-on="true"]');
+    if (!on) return;
+    // Not scrollIntoView: that scrolls whatever is around the strip too.
+    const fromLeft = on.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    strip.scrollTo({
+      left: strip.scrollLeft + fromLeft - (strip.clientWidth - on.offsetWidth) / 2,
+      behavior: placedRef.current ? "smooth" : "instant",
+    });
+    placedRef.current = true;
   }, [index, start]);
   if (!items.length) return null;
   return (
@@ -85,7 +132,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
       className={[
         // Film look: sits 12px off the bottom edge, both ends fade to black so the
         // strip reads as a reel running under the frame rather than a hard row.
-        "pointer-events-auto mb-3 flex h-16 shrink-0 items-center gap-[3px] overflow-x-auto px-12 [justify-content:safe_center] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "lightbox-filmstrip pointer-events-auto mb-3 flex h-16 shrink-0 items-center gap-[3px] overflow-x-auto px-12 [justify-content:safe_center] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         "[-webkit-mask-image:linear-gradient(90deg,transparent,#000_56px,#000_calc(100%-56px),transparent)] [mask-image:linear-gradient(90deg,transparent,#000_56px,#000_calc(100%-56px),transparent)]",
         hidden ? "invisible" : "",
       ].join(" ")}
@@ -111,7 +158,12 @@ function Filmstrip({ items, index, onPick, hidden }) {
             title={fileName(item.image_path) || item.stem}
           >
             {src ? (
-              <PreviewImage src={localFileUrl(src)} alt="" placeholderLabel={<ImageOff size={14} data-filmstrip-placeholder="true" />} />
+              <PreviewImage
+                src={localFileUrl(src, item.modified_time)}
+                alt=""
+                eager={Boolean(item.preview_path) && Math.abs(i - index) <= STRIP_EAGER}
+                placeholderLabel={<ImageOff size={14} data-filmstrip-placeholder="true" />}
+              />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-muted">
                 <ImageOff size={14} data-filmstrip-placeholder="true" />
@@ -142,6 +194,13 @@ export default function Lightbox({
   info = null,
   infoOpen = false,
   onToggleInfo,
+  // Fingers (usePhoneLayout): gestures in place of the arrows and the zoom
+  // row, a way back that is always there, and a tap shows and hides the bars.
+  touch = false,
+  // The details come up from the bottom, over the photo's lower half.
+  sheet = false,
+  // Set where there is no editor (a phone): hands the page to a computer.
+  onPassOn,
 }) {
   const { t } = useTranslation("nav");
   // A surface layer (ui/layers.js) named for App's keys, which are the
@@ -162,8 +221,10 @@ export default function Lightbox({
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
   const detailImageRef = useRef(null);
+  const gpuLayerRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
+  const glideTimerRef = useRef(null);
   const dragRef = useRef({ x: 0, y: 0, tx: 0, ty: 0 });
   const activePointerIdRef = useRef(null);
   const viewRef = useRef(null);
@@ -185,6 +246,8 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
+  // The original the GPU layer couldn't draw; an <img> shows it.
+  const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
   const [proxySrc, setProxySrc] = useState(null);
   const [proxyPending, setProxyPending] = useState(false);
@@ -206,13 +269,14 @@ export default function Lightbox({
   );
   const imagePath = sources[sourceIndex] || null;
   const imageRevision = currentItem?.modified_time || currentItem?.image_metadata?.modified_time;
-  const imageUrl = imagePath
-    ? localFileUrl(imagePath) + (imageRevision ? `?r=${encodeURIComponent(imageRevision)}` : "")
-    : null;
-  const detailUrl = detailPath
-    ? localFileUrl(detailPath) + (imageRevision ? `?r=${encodeURIComponent(imageRevision)}` : "")
-    : null;
-  const canUseDetail = Boolean(detailPath && detailPath !== imagePath);
+  const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
+  const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
+  const hasDetail = Boolean(detailPath && detailPath !== imagePath);
+  // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
+  // a still picture the decoder takes); everything else, and one that turns
+  // out not to be, is the detail <img>. Never both.
+  const gpuDetail = hasDetail && detailUrl !== gpuFailedUrl && drawsOnGpu(currentItem, detailPath);
+  const canUseDetail = hasDetail && !gpuDetail;
   activeAssetIdRef.current = currentItem?.asset_id || null;
   detailUrlRef.current = detailUrl;
   canUseDetailRef.current = canUseDetail;
@@ -254,8 +318,9 @@ export default function Lightbox({
   // upright shot stored as landscape pixels says portrait.
   const shownSize = displaySize(currentItem);
   const showInfo = Boolean(infoOpen && info && !proofMode);
+  const showSheet = showInfo && sheet;
   // The native video surface sits above the DOM and needs its reserved space.
-  const floatingControls = !controlsPinned && !proofMode && !isVideo;
+  const floatingControls = (touch || !controlsPinned) && !proofMode && !isVideo;
   const canGoPrev = clampedIndex > 0;
   const canGoNext = clampedIndex < (items?.length || 0) - 1;
 
@@ -271,8 +336,9 @@ export default function Lightbox({
 
   useEffect(() => {
     if (!open || !floatingControls) setControlsRevealed(false);
+    else if (touch) setControlsRevealed(true);
     return cancelControlsHide;
-  }, [open, floatingControls]);
+  }, [open, floatingControls, touch]);
 
   function handleControlsPointerMove(event) {
     if (event.pointerType === "touch") return;
@@ -319,6 +385,7 @@ export default function Lightbox({
     if (detailVisibleRef.current && detailImageRef.current) {
       detailImageRef.current.style.transform = transform;
     }
+    gpuLayerRef.current?.paint();
     paintScaleControls(current.scale);
   }
 
@@ -373,13 +440,13 @@ export default function Lightbox({
     if (!detailVisibleRef.current) revealDetail();
   }
 
-  function settleDetailInteraction() {
+  function settleDetailInteraction(delay = DETAIL_SETTLE_DELAY_MS) {
     if (!canUseDetailRef.current) return;
     if (detailSettleTimerRef.current) clearTimeout(detailSettleTimerRef.current);
     detailSettleTimerRef.current = setTimeout(() => {
       detailSettleTimerRef.current = null;
       revealDetail();
-    }, DETAIL_SETTLE_DELAY_MS);
+    }, delay);
   }
 
   function computeFit(width, height) {
@@ -396,11 +463,11 @@ export default function Lightbox({
     };
   }
 
-  function resetToFit(width = naturalSize?.width, height = naturalSize?.height) {
-    if (!width || !height) return;
-    const fit = computeFit(width, height);
+  function resetToFit(options) {
+    if (!naturalSize) return;
+    const fit = computeFit(naturalSize.width, naturalSize.height);
     fitScaleRef.current = fit.scale;
-    applyView(fit);
+    applyView(fit, options);
   }
 
   const updateFitForLayout = useEffectEvent(() => {
@@ -419,9 +486,12 @@ export default function Lightbox({
   // The pin leaves the stage as it is; the details pane takes its width.
   useLayoutEffect(() => {
     updateFitForLayout();
-  }, [showInfo]);
+  }, [showInfo, showSheet]);
 
-  function zoomFromCenter(nextScale, previewDuringMotion = false) {
+  // Zooming moves the preview layer first: the original's has to be rastered
+  // again at the new scale before it can show, which holds the picture still
+  // for half a second on a large photo.
+  function zoomFromCenter(nextScale) {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const current = viewRef.current;
@@ -435,7 +505,7 @@ export default function Lightbox({
       scale: clampedScale,
       tx: cx - ratio * (cx - current.tx),
       ty: cy - ratio * (cy - current.ty),
-    }, { previewDuringMotion });
+    }, { previewDuringMotion: true });
   }
 
   // Synchronously reset image display state — must be called in the same
@@ -551,6 +621,54 @@ export default function Lightbox({
     return () => viewport.removeEventListener("wheel", handleWheel);
   }, [naturalSize, open]);
 
+  // Where a finger let go to where the photo comes to rest.
+  function glideTo(nextView) {
+    const image = imageRef.current;
+    if (!image) return;
+    clearTimeout(glideTimerRef.current);
+    image.style.transition = `transform ${GLIDE_MS}ms cubic-bezier(.2, .7, .2, 1)`;
+    applyView(nextView, { previewDuringMotion: true, immediate: true });
+    // The original is put where the preview ends up, once it is there.
+    settleDetailInteraction(GLIDE_MS + 20);
+    glideTimerRef.current = setTimeout(() => {
+      glideTimerRef.current = null;
+      image.style.transition = "";
+    }, GLIDE_MS + 20);
+  }
+
+  // A finger down on a gliding photo holds it where it is on the screen.
+  function catchGlide() {
+    const image = imageRef.current;
+    if (!glideTimerRef.current || !image) return;
+    clearTimeout(glideTimerRef.current);
+    glideTimerRef.current = null;
+    const at = new DOMMatrixReadOnly(getComputedStyle(image).transform);
+    image.style.transition = "none";
+    applyView({ scale: at.a, tx: at.e, ty: at.f }, { previewDuringMotion: true, immediate: true });
+    getComputedStyle(image).transform;
+    image.style.transition = "";
+  }
+
+  const touchHandlers = useTouchGestures({
+    enabled: touch && open && !isVideo,
+    viewportRef,
+    viewRef,
+    getSize: () => logicalSizeRef.current,
+    getFit: () => (logicalSizeRef.current ? computeFit(logicalSizeRef.current.width, logicalSizeRef.current.height) : null),
+    move: (view) => applyView(view, { previewDuringMotion: true }),
+    glideTo,
+    catchGlide,
+    maxScale: MAX_SCALE,
+    canGoPrev,
+    canGoNext,
+    onStep: (step) => onIndexChange?.(clampedIndex + step),
+    onClose,
+    onTap: () => {
+      if (showSheet) onToggleInfo?.();
+      else setControlsRevealed((shown) => !shown);
+    },
+  });
+
   if (!open || !currentItem) return null;
 
   function handleImageLoad(event) {
@@ -601,6 +719,7 @@ export default function Lightbox({
       imageRef.current.style.transform = `translate3d(${next.tx}px, ${next.ty}px, 0) scale(${next.scale})`;
       imageRef.current.style.visibility = "visible";
     }
+    gpuLayerRef.current?.paint();
   }
 
   function handleImageError() {
@@ -651,7 +770,7 @@ export default function Lightbox({
     const current = viewRef.current;
     if (!current) return;
     if (current.scale > fitScaleRef.current + 0.001) {
-      resetToFit();
+      resetToFit({ previewDuringMotion: true });
       return;
     }
     const viewport = viewportRef.current;
@@ -665,11 +784,11 @@ export default function Lightbox({
       scale: nextScale,
       tx: mx - ratio * (mx - current.tx),
       ty: my - ratio * (my - current.ty),
-    });
+    }, { previewDuringMotion: true });
   }
 
   function handleSliderChange(event) {
-    zoomFromCenter(Math.exp(Number(event.target.value)), true);
+    zoomFromCenter(Math.exp(Number(event.target.value)));
   }
 
   async function handleDetailLoad(event) {
@@ -709,8 +828,10 @@ export default function Lightbox({
   return (
     <LayerScope layer={lightboxLayer}>
     <div
-      style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo ? "var(--inspector-width)" : "0px" }}
+      style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo && !showSheet ? "var(--inspector-width)" : "0px" }}
       data-layer="lightbox"
+      data-lightbox-touch={touch || undefined}
+      data-lightbox-sheet={showSheet || undefined}
       data-lightbox-floating={floatingControls || undefined}
       data-lightbox-inset={proofMode || isVideo || undefined}
       data-lightbox-controls-hidden={(floatingControls && !controlsRevealed) || undefined}
@@ -720,10 +841,23 @@ export default function Lightbox({
       ].join(" ")}
       data-lightbox-proof={proofMode ? "true" : "false"}
       onClick={onClose}
-      onPointerEnter={floatingControls ? handleControlsPointerMove : undefined}
-      onPointerMove={floatingControls ? handleControlsPointerMove : undefined}
-      onPointerLeave={floatingControls ? hideControls : undefined}
+      onPointerEnter={floatingControls && !touch ? handleControlsPointerMove : undefined}
+      onPointerMove={floatingControls && !touch ? handleControlsPointerMove : undefined}
+      onPointerLeave={floatingControls && !touch ? hideControls : undefined}
     >
+      {touch ? (
+        <OverlayButton
+          className="lightbox-back"
+          aria-label={t("lightbox.back")}
+          data-testid="lightbox-back"
+          onClick={(event) => {
+            event.stopPropagation();
+            onClose();
+          }}
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </OverlayButton>
+      ) : null}
       <div
         data-lightbox-control
         className={[
@@ -760,18 +894,18 @@ export default function Lightbox({
           ) : null}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
-          {onEdit && !isVideo && (
+          {onEdit && !isVideo && !onPassOn && (
             <ActionPill
               icon={Pencil}
               label={t("lightbox.edit")}
-              shortcut={shortcutLabel("photo.edit")}
+              shortcut={touch ? null : shortcutLabel("photo.edit")}
               onClick={(event) => {
                 event.stopPropagation();
                 onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem);
               }}
             />
           )}
-          {onToggleProof && !isVideo && (
+          {onToggleProof && !isVideo && !touch && (
             <ActionPill
               icon={SwatchBook}
               label={t("lightbox.proof")}
@@ -784,14 +918,14 @@ export default function Lightbox({
             <ActionPill
               icon={Info}
               label={t("lightbox.info")}
-              shortcut={shortcutLabel("lightbox.info")}
+              shortcut={touch ? null : shortcutLabel("lightbox.info")}
               active={showInfo}
               aria-pressed={showInfo}
               data-testid="lightbox-info-toggle"
               onClick={onToggleInfo}
             />
           ) : null}
-          {!isVideo && (
+          {!isVideo && !touch && (
             <Button
               variant="icon"
               pill
@@ -808,13 +942,15 @@ export default function Lightbox({
               <Pin className="h-4 w-4" />
             </Button>
           )}
-          <OverlayButton onClick={onClose}>
-            <X className="h-4 w-4" />
-          </OverlayButton>
+          {touch ? null : (
+            <OverlayButton onClick={onClose}>
+              <X className="h-4 w-4" />
+            </OverlayButton>
+          )}
         </div>
       </div>
 
-      {!proofMode && canGoPrev ? (
+      {!proofMode && !touch && canGoPrev ? (
         <OverlayButton
           data-lightbox-control
           aria-label={t("lightbox.previous")}
@@ -828,7 +964,7 @@ export default function Lightbox({
         </OverlayButton>
       ) : null}
 
-      {!proofMode && canGoNext ? (
+      {!proofMode && !touch && canGoNext ? (
         <OverlayButton
           data-lightbox-control
           aria-label={t("lightbox.next")}
@@ -847,11 +983,11 @@ export default function Lightbox({
         ref={viewportRef}
         data-lightbox-viewport="true"
         onClick={(event) => event.stopPropagation()}
-        onDoubleClick={handleDoubleClick}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onDoubleClick={touch ? undefined : handleDoubleClick}
+        onPointerDown={touch ? touchHandlers.onPointerDown : handlePointerDown}
+        onPointerMove={touch ? touchHandlers.onPointerMove : handlePointerMove}
+        onPointerUp={touch ? touchHandlers.onPointerUp : handlePointerUp}
+        onPointerCancel={touch ? touchHandlers.onPointerCancel : handlePointerUp}
         className={[
           "relative min-h-0 flex-1 overflow-hidden",
           isZoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in",
@@ -899,6 +1035,18 @@ export default function Lightbox({
           />
         ) : null}
 
+        {!isVideo && gpuDetail ? (
+          <LargeImageLayer
+            ref={gpuLayerRef}
+            layerKey={detailUrl}
+            path={detailPath}
+            viewportRef={viewportRef}
+            getView={() => viewRef.current}
+            getSize={() => logicalSizeRef.current}
+            onFail={setGpuFailedUrl}
+          />
+        ) : null}
+
         {!isVideo && canUseDetail ? (
           <img
             key={detailUrl}
@@ -930,7 +1078,22 @@ export default function Lightbox({
         ) : null}
       </div>
 
-      {!isVideo && (
+      {!isVideo && onPassOn ? (
+        <div
+          data-lightbox-control="bottom"
+          className="pointer-events-none flex shrink-0 items-center justify-center gap-3 py-3"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <ActionPill
+            icon={Monitor}
+            label={t("lightbox.editOnComputer")}
+            className="pointer-events-auto"
+            data-testid="lightbox-pass-on"
+            onClick={onPassOn}
+          />
+        </div>
+      ) : null}
+      {!isVideo && !onPassOn && (
         <div
           data-lightbox-control="bottom"
           className={[
@@ -988,10 +1151,12 @@ export default function Lightbox({
         <div
           data-testid="lightbox-info"
           className="lightbox-info-pane theme-dark absolute bottom-2 right-2 top-2 z-30 overflow-hidden rounded-[18px] text-text"
-          style={{ width: "calc(var(--inspector-width) - 8px)" }}
+          data-sheet={showSheet || undefined}
+          style={showSheet ? undefined : { width: "calc(var(--inspector-width) - 8px)" }}
           onClick={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
         >
+          {showSheet ? <SheetGrip label={t("lightbox.closeInfo")} onClose={onToggleInfo} /> : null}
           {info}
         </div>
       ) : null}

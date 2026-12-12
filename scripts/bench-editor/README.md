@@ -27,7 +27,7 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 ```
 
 - `cost`：每个输入事件花多少主线程时间（CDP 的 Performance 计数），CPU 不限速和限速 4 倍各一遍。
-- `save`：原生路径和 canvas 路径保存的主线程长任务、渲染进程和 GPU 进程的内存峰值。
+- `save`：原生路径和 canvas 路径保存的主线程长任务、渲染进程和 GPU 进程的内存峰值；`FORMAT=webp`（或 `png`）存成那种格式，缺省 `jpg`。
 - `angle`：拉正照片后，原生保存和 canvas 保存的结果是否一致；两张图另存在 `$TMPDIR` 下备查。
 - `heic`：第一次打开 HEIC 时主进程卡多久；HEIC 和 JPEG 的拆图导出。
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。

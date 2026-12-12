@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   SHORTCUT_ACTIONS,
   FIXED_SHORTCUTS,
+  bindingKeys,
   bindingProblem,
   bindingsFor,
   defaultBindings,
@@ -71,6 +72,17 @@ describe("shortcut bindings", () => {
     expect(formatBinding("Digit0", "darwin")).toBe("0");
     expect(formatBinding("Space", "darwin", { Space: "空格" })).toBe("空格");
     expect(formatBinding("Mod+Shift+", "darwin")).toBe("⇧⌘");
+    expect(formatBinding("Mod+Shift+", "win32")).toBe("Ctrl+Shift+");
+  });
+
+  it("takes a binding apart into its keys, in the order shown", () => {
+    expect(bindingKeys("Mod+Shift+KeyP", "darwin")).toEqual([
+      { key: "Shift", label: "⇧" }, { key: "Mod", label: "⌘" }, { key: "KeyP", label: "P" },
+    ]);
+    expect(bindingKeys("Mod+Shift+KeyP", "win32").map((entry) => entry.label)).toEqual(["Ctrl", "Shift", "P"]);
+    expect(bindingKeys("Space", "darwin", { Space: "空格" })).toEqual([{ key: "Space", label: "空格" }]);
+    expect(bindingKeys("Mod+", "darwin")).toEqual([{ key: "Mod", label: "⌘" }]);
+    expect(bindingKeys("", "darwin")).toEqual([]);
   });
 
   it("turns bindings into Electron accelerators", () => {
@@ -122,6 +134,30 @@ describe("shortcut bindings", () => {
     expect(findConflicts("KeyP", "app.shortcuts", {}, "darwin")).toEqual(["flag.pick"]);
   });
 
+  it("exports with Lightroom Classic’s key across surfaces and leaves user bindings alone", () => {
+    for (const platform of ["darwin", "win32"]) {
+      const chord = eventBinding(key("KeyE", { shiftKey: true, [platform === "darwin" ? "metaKey" : "ctrlKey"]: true }), platform);
+      expect(formatBinding(chord, platform)).toBe(platform === "darwin" ? "⇧⌘E" : "Ctrl+Shift+E");
+      expect(matchBinding(chord, ["global"], {}, platform)?.id).toBe("app.export");
+      expect(findConflicts(chord, "editor.save", {}, platform)).toEqual(["app.export"]);
+      for (const id of ["photo.openExternal", "view.map", "lightbox.info", "editor.saveAs", "app.settings"]) {
+        expect(bindingsFor("app.export", { [id]: [chord] }, platform)).toEqual([]);
+      }
+      expect(bindingsFor("app.export", { "flag.pick": ["Mod+KeyE"] }, platform)).toEqual([]);
+      expect(matchBinding(chord, ["global"], { "app.export": [] }, platform)).toBeNull();
+    }
+  });
+
+  it("external editing follows the library selection and yields to older bindings", () => {
+    const expected = { id: "photo.openExternal", advance: false };
+    expect(matchBinding("Mod+KeyE", ["library", "gallery"], {}, "darwin")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["library", "lightbox"], {}, "win32")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["editor"], {}, "darwin")).toBeNull();
+    const overrides = { "view.map": ["Mod+KeyE"] };
+    expect(bindingsFor("photo.openExternal", overrides, "darwin")).toEqual([]);
+    expect(matchBinding("Mod+KeyE", ["gallery", "library"], overrides, "darwin")).toEqual({ id: "view.map", advance: false });
+  });
+
   it("Move to Trash's default keys give way to keys the user gave another action", () => {
     const scopes = ["global", "library", "gallery"];
     expect(matchBinding("Shift+Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.trash", advance: false });
@@ -141,6 +177,74 @@ describe("shortcut bindings", () => {
     // The editor's keys don't meet it, and keys the user gave it are its own.
     expect(bindingsFor("photo.trash", { "editor.save": ["Shift+Delete"] }, "darwin")).toEqual(["Shift+Backspace", "Shift+Delete"]);
     expect(bindingsFor("photo.trash", { ...same, "photo.trash": ["Shift+Backspace"] }, "darwin")).toEqual(["Shift+Backspace"]);
+  });
+
+  it("Save As has Save's key with Shift, unless the user gave that to another action", () => {
+    const both = (overrides) => [bindingsFor("editor.save", overrides, "darwin"), bindingsFor("editor.saveAs", overrides, "darwin")];
+    expect(both({})).toEqual([["Mod+KeyS"], ["Mod+Shift+KeyS"]]);
+    expect(matchBinding("Mod+KeyS", ["editor"], {}, "darwin")).toEqual({ id: "editor.save", advance: false });
+    expect(matchBinding("Mod+Shift+KeyS", ["editor"], {}, "win32")).toEqual({ id: "editor.saveAs", advance: false });
+    // Only in the editor.
+    expect(matchBinding("Mod+Shift+KeyS", ["global", "library", "gallery"], {}, "darwin")).toBeNull();
+
+    // A key the user gave Save before there was a Save As stays Save's.
+    expect(both({ "editor.save": ["Mod+Enter"] })).toEqual([["Mod+Enter"], ["Mod+Shift+KeyS"]]);
+    const shifted = { "editor.save": ["Mod+Shift+KeyS"] };
+    expect(both(shifted)).toEqual([["Mod+Shift+KeyS"], []]);
+    expect(matchBinding("Mod+Shift+KeyS", ["editor"], shifted, "darwin")).toEqual({ id: "editor.save", advance: false });
+    expect(both({ "app.settings": ["Mod+Shift+KeyS"] })[1]).toEqual([]);
+    // The grid's keys don't meet the editor's.
+    expect(both({ "photo.addTags": ["Mod+Shift+KeyS"] })[1]).toEqual(["Mod+Shift+KeyS"]);
+  });
+
+  it("the layers panel's four are the editor's, on ⌘] ⌘[ ⇧⌘H ⇧⌘L, and give way to keys of the whole app the user set", () => {
+    const keys = {
+      "editor.bringForward": ["Mod+BracketRight", "⌘]", "Ctrl+]"],
+      "editor.sendBackward": ["Mod+BracketLeft", "⌘[", "Ctrl+["],
+      "editor.toggleVisible": ["Mod+Shift+KeyH", "⇧⌘H", "Ctrl+Shift+H"],
+      "editor.toggleLock": ["Mod+Shift+KeyL", "⇧⌘L", "Ctrl+Shift+L"],
+    };
+    for (const [id, [binding, mac, windows]] of Object.entries(keys)) {
+      expect(SHORTCUT_ACTIONS.find((action) => action.id === id)).toMatchObject({ group: "editor", scope: "editor", yields: true });
+      expect(bindingsFor(id, {}, "darwin")).toEqual([binding]);
+      expect([formatBinding(binding, "darwin"), formatBinding(binding, "win32")]).toEqual([mac, windows]);
+      for (const platform of ["darwin", "win32"]) expect(matchBinding(binding, ["editor"], {}, platform)).toEqual({ id, advance: false });
+      // Not in the library: the editor's keys and the grid's don't meet.
+      expect(matchBinding(binding, ["global", "library", "gallery"], {}, "darwin")).toBeNull();
+      expect(SHORTCUT_ACTIONS.find((action) => action.id === id).menu).toBeUndefined();
+    }
+    // A key of the whole app the user set before is still that action's.
+    const before = { "app.settings": ["Mod+Shift+KeyH"] };
+    expect(bindingsFor("editor.toggleVisible", before, "darwin")).toEqual([]);
+    expect(matchBinding("Mod+Shift+KeyH", ["global", "editor"], before, "darwin")).toEqual({ id: "app.settings", advance: false });
+    // ⌘H is the system's: Hide can't be on it.
+    expect(bindingProblem("Mod+KeyH", "editor.toggleVisible", "darwin")).toBe("reserved");
+    // Rebound, the new key does it and the old one doesn't.
+    const rebound = { "editor.bringForward": ["Mod+Alt+ArrowUp"] };
+    expect(matchBinding("Mod+Alt+ArrowUp", ["editor"], rebound, "darwin")).toEqual({ id: "editor.bringForward", advance: false });
+    expect(matchBinding("Mod+BracketRight", ["editor"], rebound, "darwin")).toBeNull();
+  });
+
+  it("the arrows, with Shift too, are the editor's nudge: no action of the editor or the whole app can have them, and one stored is let go", () => {
+    const nudge = FIXED_SHORTCUTS.find((entry) => entry.id === "fixed.nudge");
+    expect(nudge).toMatchObject({ group: "editor", scope: "editor" });
+    const arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    expect(nudge.keys).toEqual([...arrows, ...arrows.map((code) => `Shift+${code}`)]);
+    expect(nudge.shown, "the name says what Shift does").toEqual(arrows);
+    for (const platform of ["darwin", "win32"]) {
+      for (const binding of nudge.keys) {
+        expect(bindingProblem(binding, "editor.bringForward", platform), binding).toBe("reserved");
+        expect(bindingProblem(binding, "app.shortcuts", platform), binding).toBe("reserved");
+      }
+      // The grid's arrows are its own, beside the editor's.
+      expect(bindingProblem("Shift+ArrowLeft", "photo.addTags", platform)).toBeNull();
+      // With ⌘ or ⌥ they are free.
+      expect(bindingProblem("Mod+Alt+ArrowUp", "editor.bringForward", platform)).toBeNull();
+    }
+    // Given before there was a nudge: dropped on the way in, and the action is on no key,
+    // not back on its default. Given to the grid, it stays.
+    const stored = { "editor.save": ["Shift+ArrowDown"], "app.settings": ["Shift+ArrowUp", "Mod+Comma"], "photo.addTags": ["Shift+ArrowLeft"] };
+    expect(sanitizeOverrides(stored, "darwin")).toEqual({ "editor.save": [], "app.settings": ["Mod+Comma"], "photo.addTags": ["Shift+ArrowLeft"] });
   });
 
   it("keeps only valid overrides, and an empty list means no keys", () => {

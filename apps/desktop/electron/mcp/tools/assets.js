@@ -5,12 +5,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { thumbnailUrl } = require("./shared");
 const { removeFromLibrary } = require("../../derivedFiles");
-const { buildExifPayload } = require("../../exif");
+const { readSourceExif } = require("../../exif");
 const { saveGeometry } = require("../saveGeometry");
 const { EXPORT_FORMATS, EXPORT_FORMAT_NAMES, exportFormatForTarget } = require("../../../shared/formats.mjs");
 
 module.exports = (ctx) => {
-  const { deps, commands, port, requireCatalog, rememberPreview, forgetPreview, derivedOutputDir } = ctx;
+  const { deps, commands, port, requireCatalog, rememberPreview, forgetPreview, derivedOutputDir, editSourceFor } = ctx;
   return [
     {
       name: "update_assets",
@@ -171,7 +171,10 @@ module.exports = (ctx) => {
         "aspect-ratio crop; (2) `rect` (normalized 0-1 {x,y,w,h}) and/or quarter_turns / free_angle / " +
         "flip_x / flip_y — the same arbitrary geometry the app's editor offers, applied at full source " +
         "resolution. Non-destructive: each result becomes a new derived version in the original's version " +
-        "stack — the original is untouched. EXIF is preserved and the RAW pairing is inherited.",
+        "stack — the original is untouched. EXIF is preserved and the RAW pairing is inherited. Mode 2 takes a " +
+        "RAW too, cut from the picture the editor edits it from (the first time may take seconds while the RAW " +
+        "is rendered), paired with the RAW and the first of a version stack of its own, as an edit the editor saves " +
+        "of a RAW is; each result says what it was cut from (source: original, hd, full-render or transcode).",
       inputSchema: {
         type: "object",
         properties: {
@@ -203,6 +206,8 @@ module.exports = (ctx) => {
         for (const id of ids) {
           try {
             let payload;
+            // What mode 2 cut the result from: { source, source_error? }.
+            let cutFrom = null;
             if (!advanced) {
               payload = await commands.createDerived({
                 assetId: id,
@@ -213,6 +218,9 @@ module.exports = (ctx) => {
               const detail = await commands.assetDetail({ assetId: id });
               if (!detail?.image_path) throw new Error("no file path for asset");
               const src = detail.image_path;
+              // The pixels: the file, or a RAW's rendition (editSourceFor). The
+              // result is a version of the file all the same, with its EXIF.
+              const edit = editSourceFor ? await editSourceFor(detail) : { path: src, source: "original" };
               // A PNG or WebP stays one; anything else (JPEG, HEIC, TIFF…) is written as JPEG.
               const ext = EXPORT_FORMATS[exportFormatForTarget(src)].extension;
               // Same destination as the sidecar's own derived outputs — never
@@ -228,12 +236,13 @@ module.exports = (ctx) => {
               // flips, then the turns, then the angle about the middle of the
               // rect, which is of the turned photo. Without a rect the angle
               // keeps the photo's own size, and its corners come out empty.
-              await saveGeometry({
+              const saved = await saveGeometry({
                 processAndSave: deps.processAndSave,
                 transcodeToJpeg: deps.transcodeToJpeg,
-                readSourceExif: async (file) => buildExifPayload(await commands.readImageMetadata(file)),
+                readSourceExif: (file) => readSourceExif(commands.readImageMetadata, file),
               }, {
-                sourcePath: src,
+                sourcePath: edit.path,
+                ...(edit.path !== src ? { metadataPath: src } : null),
                 savePath,
                 quarterTurns: Number(args.quarter_turns) || 0,
                 freeAngle: Number(args.free_angle) || 0,
@@ -242,6 +251,7 @@ module.exports = (ctx) => {
                 crop: rect ? { x: Number(rect.x) || 0, y: Number(rect.y) || 0, width: Number(rect.w), height: Number(rect.h) } : undefined,
               });
               payload = await commands.quickRegister({ imagePath: savePath, originPath: src });
+              cutFrom = { source: saved?.source ?? edit.source, ...(edit.error ? { source_error: edit.error } : null) };
             }
             rememberPreview(payload.asset_id, null, null);
             results.push({
@@ -251,6 +261,7 @@ module.exports = (ctx) => {
               height: payload.height,
               path: payload.image_path,
               thumbnail_url: thumbnailUrl(port, payload.asset_id),
+              ...cutFrom,
             });
           } catch (error) {
             results.push({ source_asset_id: id, error: error.message });
@@ -371,48 +382,6 @@ module.exports = (ctx) => {
         }
         deps.broadcastCatalogChanged?.("assets", { ids });
         return { results };
-      },
-    },
-    {
-      name: "add_text",
-      description:
-        "Render a text overlay onto a photo (caption, date stamp, watermark text). Position/size are " +
-        "normalized 0-1 (x,y = text center; size = fraction of image height). Handles CJK. Non-destructive: " +
-        "the result is a new derived version in the original's version stack. For rich multi-layer layouts " +
-        "the user has the app's editor — this is the simple one-line variant.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          asset_id: { type: "string" },
-          text: { type: "string" },
-          x: { type: "number", description: "Normalized center x (0-1), default 0.5" },
-          y: { type: "number", description: "Normalized center y (0-1), default 0.9" },
-          size: { type: "number", description: "Font height as a fraction of image height, default 0.05" },
-          color: { type: "string", description: "Hex color, default #FFFFFF" },
-          stroke_color: { type: "string", description: "Outline color, default #000000" },
-          stroke_width: { type: "number", description: "Outline width in px; default scales with size" },
-          opacity: { type: "number", description: "0-1, default 1" },
-          align: { type: "string", enum: ["left", "center", "right"] },
-        },
-        required: ["asset_id", "text"],
-      },
-      async handler(args) {
-        requireCatalog();
-        const payload = await commands.addText({
-          assetId: String(args.asset_id),
-          text: String(args.text),
-          x: args.x, y: args.y, size: args.size,
-          color: args.color, strokeColor: args.stroke_color, strokeWidth: args.stroke_width,
-          opacity: args.opacity, align: args.align,
-        });
-        rememberPreview(payload.asset_id, null, null);
-        deps.broadcastCatalogChanged?.("assets", { ids: [String(args.asset_id)] });
-        return {
-          source_asset_id: String(args.asset_id),
-          new_asset_id: payload.asset_id,
-          path: payload.image_path || payload.path,
-          thumbnail_url: payload.asset_id ? thumbnailUrl(port, payload.asset_id) : undefined,
-        };
       },
     },
     {

@@ -31,6 +31,21 @@ export function staleSourceRepairs(items) {
   };
 }
 
+// The repairs that wait for the next batch (`pending`: asset_id -> why). A
+// picture that failed to load is repaired whatever else is said of its photo.
+export function addRepair(pending, assetId, reason) {
+  if (pending.get(assetId) !== "preview-error") pending.set(assetId, reason);
+}
+
+// One whose source only looked changed is not, once the catalog has caught up:
+// a photo the editor overwrote is stale until that overwrite has taken it in,
+// and reading it once more would match it anew, as another file.
+export function dropHealthyRepairs(pending, healthyIds) {
+  for (const id of healthyIds) {
+    if (pending.get(id) === "stale-source") pending.delete(id);
+  }
+}
+
 // A card with nothing to show until its thumbnail is made: none yet, and an
 // original Chromium doesn't decode itself (a RAW, a video, or a TIFF / HEIC
 // that media:// would first have to render at full size, one card at a time).
@@ -38,9 +53,24 @@ export function staleSourceRepairs(items) {
 // preview: a full refresh from disk on the resident sidecar, during an
 // import, for thumbnails the import was about to make. A missing file never
 // gets one.
+//
+// An original that isn't on the system disk is waited for too (`source_local`
+// false, from browse): on a NAS showing it meant reading the whole file over
+// the network for every card in view (50 MB for a 100 MP JPEG), and on a
+// drive that went away, a stat that blocks the main process.
 export function awaitingThumbnail(item) {
   if (!item?.asset_id || item.preview_path || item.exists_on_disk === false) return false;
-  return item.asset_type === "raw" || item.asset_type === "video" || !browserDecodesOriginal(item.image_path);
+  return item.asset_type === "raw" || item.asset_type === "video" || item.source_local === false
+    || !browserDecodesOriginal(item.image_path);
+}
+
+// The file a card shows: its thumbnail, else the original while the
+// thumbnail is on the way, if that is something a card may load (see
+// awaitingThumbnail); else nothing.
+export function cardImagePath(item) {
+  if (item?.preview_path) return item.preview_path;
+  if (!item?.image_path || item.exists_on_disk === false || item.source_local === false) return null;
+  return item.image_path;
 }
 
 // Which loaded assets await a thumbnail, and which don't (their budget of

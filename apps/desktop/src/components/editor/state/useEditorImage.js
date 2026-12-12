@@ -5,16 +5,25 @@
 // behavior is unchanged.
 //
 // `sourceImageRef` mirrors `sourceImage` synchronously — pointer/save code reads
-// the latest source without waiting for a React re-render. The Apply/Text flows
-// promote a freshly-baked canvas by calling the exposed setters + ref directly.
+// the latest source without waiting for a React re-render. Only a load sets it.
 
+import api from "../../../api";
 import { useEffect, useRef, useState } from "react";
 import { localFileUrl } from "../../../utils/format";
+import { whenOverwritten } from "../../../utils/replacedFiles";
 import { buildPreviewSource, releaseCanvasImage } from "../render/canvasHelpers";
 
 // Editing happens on a preview capped at this long edge (perf); the untouched
 // full-res `sourceImage` is kept for save/export.
 export const PREVIEW_MAX_EDGE = 2200;
+
+// The e2e backdoor's (window.__afterframeTest.failNextDecode): the next photo loaded is
+// taken for one the full decode fails on, once, so that a spec reaches the picture made
+// smaller below without a photo Chromium cannot decode (Electron 43 decodes 300 MP).
+let failDecode = false;
+export function failNextDecode() {
+  failDecode = true;
+}
 
 // `waiting`: the source is still being made (a RAW's HD preview); show loading
 // rather than whatever was open before. No source and nothing being made (a
@@ -29,6 +38,7 @@ export function useEditorImage({
 }) {
   const sourceImageRef = useRef(null);
   const [sourceImage, setSourceImage] = useState(null);
+  const [sourceVersion, setSourceVersion] = useState(null);
   const [previewSource, setPreviewSource] = useState(null);
   const [loadState, setLoadState] = useState("idle");
   const [loadError, setLoadError] = useState(null);
@@ -54,7 +64,14 @@ export function useEditorImage({
 
     async function load() {
       try {
-        const url = localFileUrl(sourcePath);
+        // Which version of the file the picture is of, for an overwrite to go
+        // by: asked for first, so that a file written from here on is another.
+        // The version is in the URL, or Chromium answers with the picture it
+        // loaded of an earlier one.
+        await whenOverwritten(sourcePath);
+        const version = api.has("fileVersion") ? await api.fileVersion(sourcePath).catch(() => null) : null;
+        if (!active) return;
+        const url = localFileUrl(sourcePath, version);
         let image;
         let alreadyDownsampled = false;
 
@@ -66,6 +83,10 @@ export function useEditorImage({
           image.crossOrigin = "anonymous";
           image.decoding = "async";
           image.src = url;
+          if (failDecode) {
+            failDecode = false;
+            throw new Error("failNextDecode");
+          }
           await image.decode();
         } catch {
           // Image.decode() failed — likely too large for full decode.
@@ -124,6 +145,7 @@ export function useEditorImage({
         if (!active) return;
         sourceImageRef.current = image;
         setSourceImage(image);
+        setSourceVersion(version);
         setPreviewSource(alreadyDownsampled ? image : buildPreviewSource(image));
         setLoadState("ready");
       } catch (error) {
@@ -145,9 +167,5 @@ export function useEditorImage({
     sourceImageRef.current = null;
   }, []);
 
-  return {
-    sourceImage, previewSource, loadState, loadError, sourceImageRef,
-    // Exposed so the Apply / Text-apply flows can promote a freshly baked canvas.
-    setSourceImage, setPreviewSource,
-  };
+  return { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion };
 }

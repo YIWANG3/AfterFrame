@@ -12,6 +12,7 @@
     "similar": "Similar Photos"
   },
   "missingView": {
+    "checking": "Checking files on disk…",
     "relinkAll": "Relink All from Folder…",
     "relinkSome_one": "Relink {{count}} from Folder…",
     "relinkSome_other": "Relink {{count}} from Folder…",
@@ -34,9 +35,13 @@
     "mismatch_other": "{{count}} same-named files didn't match, not linked",
     "inUse_one": "{{count}} is already in the library as another item",
     "inUse_other": "{{count}} are already in the library as other items",
-    "failed": "Couldn't relink"
+    "failed": "Couldn't relink",
+    "removeFailed": "Couldn't remove",
+    "allBack_one": "Its file is back on disk: nothing to remove",
+    "allBack_other": "Their files are back on disk: nothing to remove"
   },
   "toolbar": {
+    "closeSearch": "Close search",
     "search": "Search",
     "refresh": "Refresh",
     "filters": "Filters",
@@ -80,7 +85,8 @@
     "displayMode": "Layout",
     "withSubfolders": "Showing the collections inside too",
     "thisFolderOnly": "Showing this collection only",
-    "findList": "Find by List…"
+    "findList": "Find by List…",
+    "delete": "Remove from Library"
   },
   "discover": {
     "recentTitle": "Recently Added",
@@ -173,6 +179,10 @@
     "deletedFromLibrary_other": "Collection deleted, {{count}} photos removed from the library",
     "deletedToTrash_one": "Collection deleted, {{count}} file moved to the Trash",
     "deletedToTrash_other": "Collection deleted, {{count}} files moved to the Trash",
+    "deletedPermanently_one": "Collection deleted, {{count}} file permanently deleted",
+    "deletedPermanently_other": "Collection deleted, {{count}} files permanently deleted",
+    "deletedMixed_one": "Collection deleted, {{count}} file moved to the Trash and {{permanent}} permanently deleted",
+    "deletedMixed_other": "Collection deleted, {{count}} files moved to the Trash and {{permanent}} permanently deleted",
     "importFolderFailed": "Couldn't make a collection for the import",
     "dropHasSubfoldersOne": "“{{name}}” has subfolders",
     "dropHasSubfoldersMany": "These folders have subfolders",
@@ -180,6 +190,7 @@
     "dropKeepSubfolders": "Group by Subfolder"
   },
   "sidebar": {
+    "open": "Open sidebar",
     "reorderHint": "Drag to reorder · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "Choose Custom order to drag collections",
     "reorderNeedsNoSearch": "Clear the search to drag collections",
@@ -257,6 +268,20 @@
     "nameAction": "Name",
     "mergeAction": "Merge into {{name}}",
     "mergePrompt": "Merge into “{{name}}”?",
+    "mergeNamedIntoNamedTitle": "Merge “{{source}}” into “{{target}}”?",
+    "mergeManyIntoNamedTitle_one": "Merge {{count}} group into “{{name}}”?",
+    "mergeManyIntoNamedTitle_other": "Merge {{count}} groups into “{{name}}”?",
+    "mergeUnnamedPeopleTitle_other": "Merge these {{count}} person groups?",
+    "mergeUnnamedPetsTitle_other": "Merge these {{count}} pet groups?",
+    "mergeDragFacesMessage_one": "All {{count}} face will be combined into one group.",
+    "mergeDragFacesMessage_other": "All {{count}} faces will be combined into one group.",
+    "mergeDragPetsMessage_one": "All {{count}} photo will be combined into one group.",
+    "mergeDragPetsMessage_other": "All {{count}} photos will be combined into one group.",
+    "mergeDragNamedDetail": "They will stay under “{{name}}”. Photos are never touched.",
+    "mergeDragUnnamedDetail": "You can name the combined group afterwards. Photos are never touched.",
+    "dropToMerge": "Merge",
+    "mergedIntoToast": "Merged into “{{name}}”",
+    "mergedCountToast_other": "Merged {{count}} groups",
     "mergeHint": "All faces in this group become that person.",
     "mergeConfirm": "Merge",
     "mergeBack": "Back",
@@ -506,7 +531,9 @@
       "generate_text_image": "Generate Text Image",
       "read_orientation": "Read Orientation",
       "people_pets_index": "Analyze People and Pets",
-      "people_pets_cluster": "Build People and Pet Candidates"
+      "people_pets_cluster": "Build People and Pet Candidates",
+      "check_watched_folders": "Check folders",
+      "verify_files": "Check files"
     },
     "jobs": {
       "import": "Import",
@@ -517,10 +544,15 @@
       "people_index": "People & Pet Recognition",
       "colors": "Colour analysis",
       "visual": "Look-alikes",
-      "orientation": "Photo orientation"
+      "orientation": "Photo orientation",
+      "watched_scan": "Synced folder check",
+      "verify": "Verify Files"
     }
   },
   "lightbox": {
+    "back": "Back to the gallery",
+    "editOnComputer": "Edit on a computer",
+    "closeInfo": "Close info",
     "pinControls": "Pin preview controls",
     "unpinControls": "Unpin preview controls",
     "previous": "Previous item",
@@ -542,6 +574,8 @@
     "noAssets": "No assets in this view",
     "missing": "Missing",
     "missingTip": "Original file moved or deleted",
+    "offline": "Not connected",
+    "offlineTip": "The drive or network share this photo is on isn't connected",
     "rawPair": "JPG+RAW",
     "rawPairTip": "Shown together with its RAW",
     "hasPerson": "Contains a detected face",
@@ -567,7 +601,11 @@
       "copyPath": "Copy File Path",
       "copyName": "Copy Name",
       "openWith": "Open With",
-      "flag": "Flag",
+      "openWithMany": "Open {{count}} Items With",
+      "manageEditors": "Manage Applications…",
+      "flagsAndTags": "Flags and Tags",
+      "fileActions": "File Actions",
+      "export": "Export…",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
       "removeTags_other": "Remove Tags…"
@@ -818,6 +856,7 @@
   "diskFolders": {
     "thisMac": "This Mac",
     "missing": "Not at this place on disk any more. Right-click to locate it.",
+    "autoSyncBadge": "Auto-sync",
     "autoSyncedHint": "Synced automatically: new files put in this folder are imported. Right-click to stop.",
     "autoSyncedVia": "Synced automatically with “{{name}}”: new files put here are imported.",
     "locate": "Locate…",
@@ -847,6 +886,10 @@
     "removed_other": "{{count}} photos removed from the library",
     "trashed_one": "{{count}} file moved to the Trash",
     "trashed_other": "{{count}} files moved to the Trash",
+    "deletedPermanently_one": "{{count}} file permanently deleted",
+    "deletedPermanently_other": "{{count}} files permanently deleted",
+    "deletedMixed_one": "{{count}} file moved to the Trash, {{permanent}} permanently deleted",
+    "deletedMixed_other": "{{count}} files moved to the Trash, {{permanent}} permanently deleted",
     "empty": "No folders yet",
     "import": "Import Folder…",
     "search": "Search folders",

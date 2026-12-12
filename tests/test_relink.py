@@ -191,6 +191,11 @@ class RelinkFromFolderTests(unittest.TestCase):
             moved.mkdir()
             shutil.copyfile(paths[0], moved / "a.jpg")
             resolve_image_batch(connection, [moved / "a.jpg"], refresh=True)
+            # In the same second as the original: a copy imported after its
+            # original would take the original's record once it goes
+            # (fold_copies), and the two imports could straddle a second.
+            connection.execute("UPDATE assets SET created_at = '2026-01-01 00:00:00'")
+            connection.commit()
             paths[0].unlink()
             verify_assets(connection)
 

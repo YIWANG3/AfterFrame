@@ -10,346 +10,266 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <meta name="theme-color" content="#080809" />
-    <meta
-      name="description"
-      content="AfterFrame is a local-first photo manager for macOS. Browse, filter, rate, tag, edit, and collect every photo in one place."
-    />
-    <link rel="canonical" href="https://yiwang3.github.io/AfterFrame/" />
     <title>AfterFrame — Local-first photo management</title>
-    <link rel="icon" href="assets/logo.png" />
-    <script src="theme.js?v=20261001-window6"></script>
-    <link rel="stylesheet" href="workspace.css?v=20261202-download" />
+    <meta name="description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
+    <link rel="canonical" href="https://yiwang3.github.io/AfterFrame/" />
+    <link rel="alternate" hreflang="en" href="https://yiwang3.github.io/AfterFrame/" />
+    <link rel="alternate" hreflang="zh-CN" href="https://yiwang3.github.io/AfterFrame/workspace-zh.html" />
+    <link rel="alternate" hreflang="x-default" href="https://yiwang3.github.io/AfterFrame/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AfterFrame" />
+    <meta property="og:title" content="AfterFrame — Local-first photo management" />
+    <meta property="og:description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
+    <meta property="og:url" content="https://yiwang3.github.io/AfterFrame/" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_CN" />
+    <meta property="og:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-en.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="AfterFrame: all your photos, in one place" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="AfterFrame — Local-first photo management" />
+    <meta name="twitter:description" content="AfterFrame is a local-first photo manager for macOS and Windows. Browse, filter, rate, tag, edit, and collect every photo from every drive in one place. The originals stay where they are." />
+    <meta name="twitter:image" content="https://yiwang3.github.io/AfterFrame/assets/film/og-en.jpg" />
+    <link rel="icon" href="assets/brand/favicon.png" sizes="64x64" />
+    <script src="theme.js?v=20261204-icons"></script>
+    <link rel="stylesheet" href="workspace.css?v=20261204-lockup" />
+    <link rel="stylesheet" href="film.css?v=20261204-cover" />
+    <link rel="preload" as="image" href="assets/film/05.webp" fetchpriority="high" />
+    <link rel="modulepreload" href="film.js?v=20261204-cover" />
+    <script>if ("noModule" in HTMLScriptElement.prototype && CSS.supports("overflow", "clip") && CSS.supports("height", "100svh") && CSS.supports("translate", "1px")) document.documentElement.classList.add("film-on");</script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header>
-      <a class="brand" href="#top"
-        ><img
-          src="assets/logo.png"
-          alt=""
-          width="30"
-          height="30"
-        />AfterFrame</a
-      >
+    <header class="site-bar">
+      <a class="brand" href="#top"><img src="assets/brand/logo-216.webp" alt="" width="22" height="22">AfterFrame</a>
       <nav aria-label="Site navigation">
         <a href="try/web.html">Try in browser</a>
-        <a href="guide.html">Usage Guide</a
-        ><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a>
+        <a href="guide.html">Guide</a>
+        <a href="privacy.html">Privacy</a>
+        <a class="icon-link" href="https://github.com/YIWANG3/AfterFrame" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></a>
       </nav>
-      <a class="language" href="workspace-zh.html">中文</a>
-      <a
-        class="download"
-        data-download
-        href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-        >Download <span>↓</span></a
-      >
+      <a class="language icon-link" href="workspace-zh.html" hreflang="zh-CN" aria-label="中文" title="中文"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg></a>
+      <a class="download" href="download.html">Download</a>
     </header>
     <main id="main">
-      <section class="hero" id="top">
-        <div class="hero-masthead">
-        <div class="hero-copy">
-          <p class="eyebrow brand-wordmark">AfterFrame</p>
-          <h1>All your photos,<br />in one place.</h1>
-          <p>
-            Bring photos from different folders and drives into one catalog to
-            browse, filter, rate, tag, and collect. The originals stay where
-            they are.
-          </p>
-          <div class="actions">
-            <a
-              class="primary"
-              data-download
-              href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-              ><span data-download-label>Download for macOS</span> <span>↓</span></a
-            ><a class="secondary" href="try/web.html"
-              >Try in browser <span>→</span></a
-            >
+      <section class="film" id="top" aria-label="What AfterFrame does">
+        <div class="film-pin">
+          <div class="film-glow" aria-hidden="true"><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b><b><i></i></b></div>
+          <div class="film-world" aria-hidden="true" inert>
+            <div class="film-plate"></div>
+            <div class="film-lib">
+<div class="lib" data-theme="dark" data-filters="0" data-bar="">
+  <div class="lib-panel lib-side">
+    <div class="lib-side__title">My Photos</div>
+    <div class="lib-side__count">14 assets</div>
+    <div class="lib-nav">
+      <div class="lib-nav__row is-active"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"/><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"/><circle cx="13" cy="7" r="1" fill="currentColor"/><rect x="8" y="2" width="14" height="14" rx="2"/></svg><span class="lib-nav__label">All Assets</span><span class="lib-nav__count">14</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/></svg><span class="lib-nav__label">Discover</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg><span class="lib-nav__label">Recently Added</span><span class="lib-nav__count">14</span></div>
+      <div class="lib-nav__row lib-nav__row--rated"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><span class="lib-nav__label">Rated</span><span class="lib-nav__count">8</span></div>
+      <div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M12 22v-4"/><path d="M7 12c-1.5 0-4.5 1.5-5 3 3.5 1.5 6 1 6 1-1.5 1.5-2 3.5-2 5 2.5 0 4.5-1.5 6-3 1.5 1.5 3.5 3 6 3 0-1.5-.5-3.5-2-5 0 0 2.5.5 6-1-.5-1.5-3.5-3-5-3 1.5-1 4-4 4-6-2.5 0-5.5 1.5-7 3 0-2.5-.5-5-2-7-1.5 2-2 4.5-2 7-1.5-1.5-4.5-3-7-3 0 2 2.5 5 4 6"/></svg><span class="lib-nav__label">Stickers</span></div>
+      <div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/></svg><span class="lib-nav__label">People &amp; Pets</span></div>
+      <div class="lib-nav__row "><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"/><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"/><circle cx="10.5" cy="6.5" r=".5" fill="currentColor"/></svg><span class="lib-nav__label">Tags</span></div>
+    </div>
+    <div class="lib-sec lib-sec--smart"><div class="lib-sec__head"><span class="lib-sec__title"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Smart collections</b></span><span class="lib-sec__acts"><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="lib-nav"><div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg><span class="lib-nav__label">Five stars</span><span class="lib-nav__count">8</span></div></div></div>
+    <div class="lib-sec lib-sec--collections"><div class="lib-sec__head"><span class="lib-sec__title"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Collections</b></span><span class="lib-sec__acts"><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="lib-nav"><div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><span class="lib-nav__label">New York</span><span class="lib-nav__count">3</span></div><div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><span class="lib-nav__label">Fog</span><span class="lib-nav__count">4</span></div><div class="lib-nav__row"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><span class="lib-nav__label">Night</span><span class="lib-nav__count">3</span></div></div></div>
+  </div>
+
+  <div class="lib-panel lib-gallery">
+    <div class="lib-grid">
+      <div class="lib-tile" data-id="14"><div class="lib-tile__img"></div><div class="lib-tile__name">B0021899.jpg</div><div class="lib-tile__size">11367 × 7658</div></div>
+      <div class="lib-tile" data-id="13"><div class="lib-tile__img"></div><div class="lib-tile__name">IMG_0695.jpg</div><div class="lib-tile__size">5395 × 3597</div></div>
+      <div class="lib-tile" data-id="12"><div class="lib-tile__img"></div><div class="lib-tile__name">B0002675.jpg</div><div class="lib-tile__size">3000 × 1812</div></div>
+      <div class="lib-tile" data-id="11"><div class="lib-tile__img"></div><div class="lib-tile__name">0Y1A8721.jpg</div><div class="lib-tile__size">5736 × 3811</div></div>
+      <div class="lib-tile" data-id="10"><div class="lib-tile__img"></div><div class="lib-tile__name">_E5A0448.jpg</div><div class="lib-tile__size">6369 × 4491</div></div>
+      <div class="lib-tile" data-id="09"><div class="lib-tile__img"></div><div class="lib-tile__name">_MG_9646.jpg</div><div class="lib-tile__size">6035 × 4380</div></div>
+      <div class="lib-tile" data-id="08"><div class="lib-tile__img"></div><div class="lib-tile__name">_81A1372.jpg</div><div class="lib-tile__size">8192 × 5464</div></div>
+      <div class="lib-tile" data-id="07"><div class="lib-tile__img"></div><div class="lib-tile__name">B0014039.jpg</div><div class="lib-tile__size">11179 × 7643</div></div>
+      <div class="lib-tile" data-id="06"><div class="lib-tile__img"></div><div class="lib-tile__name">IMG_0480.jpg</div><div class="lib-tile__size">6720 × 4480</div></div>
+      <div class="lib-tile" data-id="05"><div class="lib-tile__img"></div><div class="lib-tile__name">0Y1A9167.jpg</div><div class="lib-tile__size">4538 × 2980</div></div>
+      <div class="lib-tile" data-id="04"><div class="lib-tile__img"></div><div class="lib-tile__name">DJI_20250505174134_0541_D.jpg</div><div class="lib-tile__size">7956 × 5930</div></div>
+      <div class="lib-tile" data-id="03"><div class="lib-tile__img"></div><div class="lib-tile__name">DJI_20260315103124_0939_D.jpg</div><div class="lib-tile__size">7967 × 5871</div></div>
+      <div class="lib-tile" data-id="02"><div class="lib-tile__img"></div><div class="lib-tile__name">B0037305.jpg</div><div class="lib-tile__size">11656 × 7756</div></div>
+      <div class="lib-tile" data-id="01"><div class="lib-tile__img"></div><div class="lib-tile__name">DJI_20250428181145_0315_D.jpg</div><div class="lib-tile__size">4032 × 2565</div></div>
+    </div>
+    <div class="lib-tool lib-tool--round lib-tool--add"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></span></div>
+    <div class="lib-title">All Assets</div>
+    <div class="lib-tool lib-search"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span class="lib-search__text">Search</span><span class="lib-search__list"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.6" aria-hidden="true"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg></span></div>
+    <div class="lib-tool lib-sort"><span class="lib-sort__btn">Imported ↓</span></div>
+    <div class="lib-tool lib-tool--round lib-tool--filter"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg></span><span class="lib-badge">1</span></div>
+    <div class="lib-tool lib-tool--round lib-tool--activity"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span></div>
+    <div class="lib-tool lib-tool--refresh"><span class="lib-tool__btn"><svg class="lib-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="1.8" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></span></div>
+    <div class="lib-bar">
+      <div class="lib-bar__clip"><div class="lib-bar__row">
+        <span class="lib-pill lib-rate"><span class="lib-rate__op">≥</span><span class="lib-rate__stars"><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></span><span class="lib-rate__none">Unrated</span></span>
+        <span class="lib-pill lib-flags"><span class="lib-flag"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg>Pick</span><span class="lib-flag"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/><path d="m2 2 20 20"/><path d="M4 22V4"/><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"/></svg>Rejected</span><span class="lib-flag">No Flag</span></span>
+        <span class="lib-chip" data-chip="tag"><span class="lib-chip__label">Tag</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="date"><span class="lib-chip__label">Date</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="camera"><span class="lib-chip__label">Camera</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="lens"><span class="lib-chip__label">Lens</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="format"><span class="lib-chip__label">Format</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="lib-chip" data-chip="add"><span class="lib-chip__label">Add filter</span><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+      </div></div>
+      <div class="lib-bar__acts"><span class="lib-chip lib-chip--act"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg><span class="lib-clear">Clear 1</span></span><span class="lib-chip lib-chip--act"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>Save as smart collection</span></div>
+    </div>
+  </div>
+
+  <div class="lib-panel lib-insp"><div class="lib-insp__scroll">
+    <div class="lib-insp__photo"><img src="assets/film/05.webp" alt="" style="width:208px;height:136.5px"><span class="lib-insp__type">JPG</span></div>
+    <div class="lib-insp__main">
+      <div class="lib-insp__name">0Y1A9167.jpg</div>
+      <div class="lib-isec "><div class="lib-isec__head"><b>Properties</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv lib-kv--rating"><span class="lib-kv__k">Rating</span><span class="lib-insp__stars"><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><svg class="lib-ic lib-star" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></span></div><div class="lib-kv lib-kv--flag"><span class="lib-kv__k">Flag</span><span class="lib-insp__flags"><span><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg>Pick</span><span><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/><path d="m2 2 20 20"/><path d="M4 22V4"/><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"/></svg>Reject</span></span></div><div class="lib-kv"><span class="lib-kv__k">Dimensions</span><span class="lib-kv__v" data-k="Dimensions">4538 × 2980</span></div><div class="lib-kv"><span class="lib-kv__k">Size</span><span class="lib-kv__v" data-k="Size">12.3 MB</span></div><div class="lib-kv"><span class="lib-kv__k">Type</span><span class="lib-kv__v" data-k="Type">JPG</span></div></div></div>
+      <div class="lib-isec"><div class="lib-isec__head lib-isec__head--lead"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Description</b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-desc">Add a description…</div></div></div>
+      <div class="lib-isec"><div class="lib-isec__head lib-isec__head--lead"><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Tags<span class="lib-tagcount">3</span></b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-tags"><div class="lib-tags__row"><span class="lib-tags__group">Place type</span><span class="lib-tag">snowy mountain</span></div><div class="lib-tags__row"><span class="lib-tags__group">Technique</span><span class="lib-tag">centered composition</span></div><div class="lib-tags__row"><span class="lib-tag">clouds</span></div></div><span class="lib-tag lib-tag--add"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add</span></div></div>
+      <div class="lib-isec"><div class="lib-isec__head"><b>AI</b></div><div class="lib-isec__body lib-isec__body--6"><div class="lib-ai"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>Annotate with AI</div><div class="lib-ai__note">Configure your provider in Settings → AI to enable annotation.</div></div></div>
+      <div class="lib-isec "><div class="lib-isec__head"><b>Camera</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">Camera</span><span class="lib-kv__v" data-k="Camera">Canon EOS R6m2</span></div><div class="lib-kv"><span class="lib-kv__k">Lens</span><span class="lib-kv__v" data-k="Lens">RF24-70mm F2.8 L IS USM</span></div></div></div>
+      <div class="lib-isec lib-isec--exposure"><div class="lib-isec__head"><b>Exposure</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">Focal length</span><span class="lib-kv__v" data-k="Focal length">43 mm</span></div><div class="lib-kv"><span class="lib-kv__k">Aperture</span><span class="lib-kv__v" data-k="Aperture">f/8</span></div><div class="lib-kv"><span class="lib-kv__k">Shutter</span><span class="lib-kv__v" data-k="Shutter">1/640s</span></div><div class="lib-kv"><span class="lib-kv__k">ISO</span><span class="lib-kv__v" data-k="ISO">ISO 100</span></div></div></div>
+      <div class="lib-isec "><div class="lib-isec__head"><b>Dates</b><svg class="lib-ic lib-ic--down" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></div><div class="lib-isec__body"><div class="lib-kv"><span class="lib-kv__k">Imported</span><span class="lib-kv__v" data-k="Imported">Nov 5, 2026, 11:39 PM</span></div><div class="lib-kv"><span class="lib-kv__k">Captured</span><span class="lib-kv__v" data-k="Captured">May 15, 2025, 1:51 AM</span></div><div class="lib-kv"><span class="lib-kv__k">Modified</span><span class="lib-kv__v" data-k="Modified">Oct 20, 2025, 12:27 AM</span></div></div></div>
+    </div>
+  </div></div>
+</div>
+            </div>
+            <div class="film-ring"></div>
+            <div class="film-dark"></div>
+            <div class="ed-win film-rail"><div class="ed-rail"><div class="ed-rail-in">
+    <div class="ed-h2">0Y1A9167.jpg</div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>Properties</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>Rating</b><div class="ed-stars"><span><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></span><span><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></span><span><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></span><span><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></span><span><svg class="ed-ic filled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></svg></span></div></div>
+      <div class="ed-row"><b>Flag</b><div class="ed-flags"><span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"></path></svg>Pick</span><span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"></path><path d="m2 2 20 20"></path><path d="M4 22V4"></path><path d="M7.656 2H8c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10.347"></path></svg>Reject</span></div></div>
+      <div class="ed-row"><b>Dimensions</b><span>4538 × 2980</span></div>
+      <div class="ed-row"><b>Size</b><span>12.3 MB</span></div>
+      <div class="ed-row"><b>Type</b><span>JPG</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>Camera</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>Camera</b><span>Canon EOS R6m2</span></div>
+      <div class="ed-row"><b>Lens</b><span>RF24-70mm F2.8 L IS USM</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>Exposure</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>Focal length</b><span>43 mm</span></div>
+      <div class="ed-row"><b>Aperture</b><span>f/8</span></div>
+      <div class="ed-row"><b>Shutter</b><span>1/640s</span></div>
+      <div class="ed-row"><b>ISO</b><span>ISO 100</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h"><span>Dates</span><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></div><div class="ed-rows">
+      <div class="ed-row"><b>Imported</b><span>Nov 5, 2026, 11:39 PM</span></div>
+      <div class="ed-row"><b>Captured</b><span>May 15, 2025, 1:51 AM</span></div>
+      <div class="ed-row"><b>Modified</b><span>Oct 20, 2025, 12:27 AM</span></div>
+    </div></div>
+    <div class="ed-sec"><div class="ed-sec-h is-left"><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><span>Description</span></div><div class="ed-add-desc">Add a description…</div></div>
+    <div class="ed-sec"><div class="ed-sec-h is-left"><svg class="ed-ic s12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><span>Tags</span><span class="ed-count">3</span></div>
+      <div class="ed-tags"><div><small>Place type</small><span class="ed-chip">snowy mountain</span></div><div><small>Technique</small><span class="ed-chip">centered composition</span></div><div><span class="ed-chip">clouds</span></div><div><span class="ed-tag-add"><svg class="ed-ic s10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>Add</span></div></div></div>
+  </div></div></div>
+            <div class="lib-lights"><i></i><i></i><i></i></div>
           </div>
-          <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">Other builds</a> · In mainland China: <a data-download-mirror href="download-zh.html" lang="zh-CN">国内下载</a></div>
-          <p class="hero-availability">macOS 12+ · Windows 10+ · Local-first</p>
-        </div>
-        <figure class="brand-stage" aria-hidden="true">
-          <picture class="brand-art">
-            <source data-theme-light srcset="assets/brand/logo-backdrop-white.webp?v=20261001-glow1" media="(prefers-color-scheme: light)" width="3200" height="3200" />
-            <img src="assets/brand/logo-backdrop-black.webp?v=20261001-window6" alt="AfterFrame neon frame logo"
-            width="3200" height="3200" fetchpriority="high" decoding="async" />
-          </picture>
-        </figure>
-        </div>
-        <figure class="screen hero-screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/library.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/library.webp?v=20261001-window6"
-            alt="AfterFrame photo catalog in English"
-            width="3024"
-            height="1898"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="library">
-        <div class="feature-heading">
-          <p class="eyebrow">Library</p>
-          <h2>Filter, rate, find the keeper.</h2>
-          <p>
-            Combine camera, lens, tag, format, exposure, date, and rating
-            filters. In the full-size view, press I and the camera, exposure,
-            date, and place sit right beside the photo.
-          </p>
-          <a class="more" href="guide.html#library"
-            >Manage a library <span>→</span></a
-          >
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/lightbox-details.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/lightbox-details.webp?v=20261201-collections"
-            alt="AfterFrame full-size view with photo details in English"
-            width="4320"
-            height="2760"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="collections">
-        <div class="feature-heading">
-          <p class="eyebrow">Collections</p>
-          <h2>One shoot, one collection.</h2>
-          <p>
-            Drag a shoot&rsquo;s folder in from Finder: the photos are imported into a collection of the same name. Collections nest as deep as you like, and a parent shows everything under it.
-          </p>
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/collections.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/collections.webp?v=20261201-collections"
-            alt="AfterFrame nested collections in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="tags">
-        <div class="feature-heading">
-          <p class="eyebrow">Tags</p>
-          <h2>Tags that know they mean the same.</h2>
-          <p>
-            Tags sort into groups like weather, season, and time of day, and <em>sunset</em> and 日落 count as one. Rename, merge, move, and pin them from the Tags page.
-          </p>
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/tags.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/tags.webp?v=20261201-collections"
-            alt="AfterFrame tag groups page in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="find-by-list">
-        <div class="feature-heading">
-          <p class="eyebrow">Find by list</p>
-          <h2>Paste the numbers, get the photos.</h2>
-          <p>
-            Paste a list of picks exactly as it was sent. Each number shows how many photos it matched; filter to them or put them in a new collection.
-          </p>
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/find-by-list.webp?v=20261201-collections" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/find-by-list.webp?v=20261201-collections"
-            alt="AfterFrame Find by List dialog in English"
-            width="4320"
-            height="2760"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="tools">
-        <div class="feature-heading">
-          <p class="eyebrow">Type and frames</p>
-          <h2>Put type behind the subject.</h2>
-          <p>
-            Add type, borders, and camera frames, then use an on-device depth
-            model to place text behind the subject.
-          </p>
-          <a class="more" href="guide.html#edit"
-            >Explore editing tools <span>→</span></a
-          >
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/editor-text-depth.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/editor-text-depth.webp?v=20261001-window6"
-            alt="AfterFrame depth-aware text editor in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="handwriting">
-        <div class="feature-heading">
-          <p class="eyebrow">AI Handwriting</p>
-          <h2>Titles no font could give you.</h2>
-          <p>
-            Generate handwritten calligraphy with your own AI key — 17 style
-            presets or any handwriting sample as a reference — matted locally
-            into a recolorable sticker, finished with overlay washes and outer
-            glow.
-          </p>
-          <a class="more" href="guide.html#edit"
-            >See the text tools <span>→</span></a
-          >
-        </div>
-        <figure class="screen handwriting-showcase">
-          <img
-            src="assets/editor-handwriting-gallery.jpg"
-            alt="Four finished night photography pieces with AI-generated handwriting made in AfterFrame"
-            width="3000"
-            height="4000"
-            loading="lazy"
-          />
-        </figure>
-      </section>
-      <section class="feature" id="collage">
-        <div class="feature-heading">
-          <p class="eyebrow">Collage</p>
-          <h2>Arrange a shoot into one image.</h2>
-          <p>
-            Choose a layout, pan and zoom each cell, adjust gaps, padding,
-            corners, and background, then export at high resolution.
-          </p>
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/collage-batch.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/collage-batch.webp?v=20261001-window6"
-            alt="AfterFrame collage editor in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="ai">
-        <div class="feature-heading">
-          <p class="eyebrow">AI Repaint</p>
-          <h2>Keep the original. Try another version.</h2>
-          <p>
-            Use your own AI provider and API key to repaint a photo, then
-            compare the original and result in the same view.
-          </p>
-          <a class="more" href="guide.html#ai"
-            >Configure an AI provider <span>→</span></a
-          >
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/ai-repaint.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/ai-repaint-compare.webp?v=20261001-window6"
-            alt="AfterFrame AI Repaint tools"
-            width="3024"
-            height="1898"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="agent">
-        <div class="feature-heading">
-          <p class="eyebrow">MCP</p>
-          <h2>Ask for the photos you mean.</h2>
-          <p>
-            With the local MCP server, an agent can search, tag, crop, export,
-            and show selections in the app.
-          </p>
-          <div class="command">
-            <span>Claude Code</span>
-            <code>claude mcp add --transport http afterframe http://127.0.0.1:41706/mcp</code>
-            <span>Codex CLI</span>
-            <code>codex mcp add afterframe --url http://127.0.0.1:41706/mcp</code>
+          <div class="film-groups" aria-hidden="true" inert><div class="org film-group" data-g="0"><b>Weather</b><div class="film-grow" data-tag="fog"><span>fog</span><em lang="zh-CN">雾</em><i>2 photos</i></div></div><div class="org film-group" data-g="1"><b>Time of day</b><div class="film-grow" data-tag="sunset"><span>sunset</span><em lang="zh-CN">日落</em><i>2 photos</i></div><div class="film-grow" data-tag="dusk"><span>dusk</span><em></em><i>1 photo</i></div></div><div class="org film-group" data-g="2"><b>Place type</b><div class="film-grow" data-tag="coast"><span>coast</span><em></em><i>3 photos</i></div><div class="film-grow" data-tag="city"><span>city</span><em></em><i>2 photos</i></div><div class="film-grow" data-tag="mountain"><span>mountain</span><em></em><i>2 photos</i></div></div></div>
+          <div class="film-piece film-side" data-w="192" aria-hidden="true" inert><div class="org org-side org-side--covers">
+  <div class="org-sec" data-sec="smart"><div class="org-sec__head"><span class="org-sec__title"><svg class="org-ic org-ic--turn" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Smart collections</b></span><span class="org-sec__acts"><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="org-list org-list--smart">
+    <div class="org-row org-row--smart" data-id="four"><svg class="org-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg><span class="org-row__name">Four stars and up</span><span class="org-row__end"><span class="org-row__n">8</span></span></div>
+    <div class="org-row org-row--smart" data-id="fog"><svg class="org-ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg><span class="org-row__name">Foggy</span><span class="org-row__end"><span class="org-row__n">4</span></span></div>
+  </div></div>
+  <div class="org-sec" data-sec="collections"><div class="org-sec__head"><span class="org-sec__title"><svg class="org-ic org-ic--turn" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><b>Collections</b></span><span class="org-sec__acts"><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></i><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></i><i><svg class="org-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></i></span></div><div class="org-list">
+    <div class="org-row is-empty" data-id="trip" style="--d:0"><svg class="org-ic org-row__ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><img class="org-row__cover" data-src="assets/film/cover-05.webp" alt=""><span class="org-row__text"><span class="org-row__name">Best of the year</span><span class="org-row__meta">0 items</span></span><span class="org-row__end"><kbd>B</kbd><span class="org-row__n">0</span></span></div>
+<div class="org-row" data-id="morning" style="--d:0"><svg class="org-ic org-row__ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><img class="org-row__cover" data-src="assets/film/cover-07.webp" alt=""><span class="org-row__text"><span class="org-row__name">Foggy mornings</span><span class="org-row__meta">3 items</span></span><span class="org-row__end"><kbd>B</kbd><span class="org-row__n">3</span></span></div>
+<div class="org-row" data-id="night" style="--d:0"><svg class="org-ic org-row__ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><img class="org-row__cover" data-src="assets/film/cover-14.webp" alt=""><span class="org-row__text"><span class="org-row__name">City nights</span><span class="org-row__meta">3 items</span></span><span class="org-row__end"><kbd>B</kbd><span class="org-row__n">3</span></span></div>
+<div class="org-row" data-id="coast" style="--d:0"><svg class="org-ic org-row__ic" viewBox="0 0 24 24" width="16" height="16" stroke-width="1.6" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><polyline points="11 3 11 11 14 8 17 11 17 3"/></svg><img class="org-row__cover" data-src="assets/film/cover-11.webp" alt=""><span class="org-row__text"><span class="org-row__name">California coast</span><span class="org-row__meta">2 items</span></span><span class="org-row__end"><kbd>B</kbd><span class="org-row__n"><span class="org-if-open">2</span><span class="org-if-closed">5</span></span></span></div>
+                      </div></div>
+</div></div>
+          <div class="film-pors" aria-hidden="true" inert><div class="film-por" data-id="breeze-0"><img data-src="assets/film/people/breeze-0.webp" alt=""><i></i></div><div class="film-por" data-id="breeze-1"><img data-src="assets/film/people/breeze-1.webp" alt=""><i></i></div><div class="film-por" data-id="breeze-2"><img data-src="assets/film/people/breeze-2.webp" alt=""><i></i></div><div class="film-por" data-id="breeze-3"><img data-src="assets/film/people/breeze-3.webp" alt=""><i></i></div><div class="film-por" data-id="suit-0"><img data-src="assets/film/people/suit-0.webp" alt=""><i></i></div><div class="film-por" data-id="suit-1"><img data-src="assets/film/people/suit-1.webp" alt=""><i></i></div><div class="film-por" data-id="suit-2"><img data-src="assets/film/people/suit-2.webp" alt=""><i></i></div><div class="film-por" data-id="suit-3"><img data-src="assets/film/people/suit-3.webp" alt=""><i></i></div><div class="film-por" data-id="fan-0"><img data-src="assets/film/people/fan-0.webp" alt=""><i></i></div><div class="film-por" data-id="fan-1"><img data-src="assets/film/people/fan-1.webp" alt=""><i></i></div><div class="film-por" data-id="fan-2"><img data-src="assets/film/people/fan-2.webp" alt=""><i></i></div><div class="film-por" data-id="fan-3"><img data-src="assets/film/people/fan-3.webp" alt=""><i></i></div><div class="film-por" data-id="shade-0"><img data-src="assets/film/people/shade-0.webp" alt=""><i></i></div><div class="film-por" data-id="shade-1"><img data-src="assets/film/people/shade-1.webp" alt=""><i></i></div><div class="film-por" data-id="shade-2"><img data-src="assets/film/people/shade-2.webp" alt=""><i></i></div><div class="film-por" data-id="shade-3"><img data-src="assets/film/people/shade-3.webp" alt=""><i></i></div><div class="film-face" data-id="breeze-0"><img data-src="assets/film/people/face-breeze-0.webp" alt=""></div><div class="film-face" data-id="breeze-1"><img data-src="assets/film/people/face-breeze-1.webp" alt=""></div><div class="film-face" data-id="breeze-2"><img data-src="assets/film/people/face-breeze-2.webp" alt=""></div><div class="film-face" data-id="breeze-3"><img data-src="assets/film/people/face-breeze-3.webp" alt=""></div><div class="film-face" data-id="suit-0"><img data-src="assets/film/people/face-suit-0.webp" alt=""></div><div class="film-face" data-id="suit-1"><img data-src="assets/film/people/face-suit-1.webp" alt=""></div><div class="film-face" data-id="suit-2"><img data-src="assets/film/people/face-suit-2.webp" alt=""></div><div class="film-face" data-id="suit-3"><img data-src="assets/film/people/face-suit-3.webp" alt=""></div><div class="film-face" data-id="fan-0"><img data-src="assets/film/people/face-fan-0.webp" alt=""></div><div class="film-face" data-id="fan-1"><img data-src="assets/film/people/face-fan-1.webp" alt=""></div><div class="film-face" data-id="fan-2"><img data-src="assets/film/people/face-fan-2.webp" alt=""></div><div class="film-face" data-id="fan-3"><img data-src="assets/film/people/face-fan-3.webp" alt=""></div><div class="film-face" data-id="shade-0"><img data-src="assets/film/people/face-shade-0.webp" alt=""></div><div class="film-face" data-id="shade-1"><img data-src="assets/film/people/face-shade-1.webp" alt=""></div><div class="film-face" data-id="shade-2"><img data-src="assets/film/people/face-shade-2.webp" alt=""></div><div class="film-face" data-id="shade-3"><img data-src="assets/film/people/face-shade-3.webp" alt=""></div><div class="film-person ppl" data-id="breeze"><div class="ppl-card" data-person="breeze" data-state="unnamed"><span class="ppl-card__face"><img data-src="assets/film/people/avatar-breeze.webp" alt=""><i class="ppl-card__check"><svg class="ppl-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></i></span><span class="ppl-card__add">Add name</span><span class="ppl-card__name">Lin Xia</span><span class="ppl-card__count"><svg class="ppl-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>4 faces</span></div></div><div class="film-person ppl" data-id="suit"><div class="ppl-card" data-person="suit" data-state="unnamed"><span class="ppl-card__face"><img data-src="assets/film/people/avatar-suit.webp" alt=""><i class="ppl-card__check"><svg class="ppl-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></i></span><span class="ppl-card__add">Add name</span><span class="ppl-card__name">Zhou Xu</span><span class="ppl-card__count"><svg class="ppl-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>4 faces</span></div></div><div class="film-person ppl" data-id="fan"><div class="ppl-card" data-person="fan" data-state="unnamed"><span class="ppl-card__face"><img data-src="assets/film/people/avatar-fan.webp" alt=""><i class="ppl-card__check"><svg class="ppl-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></i></span><span class="ppl-card__add">Add name</span><span class="ppl-card__name">Lu Chuan</span><span class="ppl-card__count"><svg class="ppl-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>4 faces</span></div></div><div class="film-person ppl" data-id="shade"><div class="ppl-card" data-person="shade" data-state="unnamed"><span class="ppl-card__face"><img data-src="assets/film/people/avatar-shade.webp" alt=""><i class="ppl-card__check"><svg class="ppl-ic" viewBox="0 0 24 24" width="14" height="14" stroke-width="2.5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></i></span><span class="ppl-card__add">Add name</span><span class="ppl-card__name">Xu He</span><span class="ppl-card__count"><svg class="ppl-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>4 faces</span></div></div><div class="film-pop ppl"><div class="ppl-pop" data-state="empty"><span class="ppl-pop__field"><b></b><em>Type a name…</em></span><span class="ppl-pop__go">Name</span></div></div></div>
+          <div class="film-photos" aria-hidden="true" inert><div class="film-ph" data-id="04"><img src="assets/film/04.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-04.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-04.webp" alt=""><span>0541</span></div><div class="film-ph" data-id="12"><img src="assets/film/12.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-12.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-12.webp" alt=""><span>2675</span></div><div class="film-ph" data-id="11"><img src="assets/film/11.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-11.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-11.webp" alt=""><span>8721</span></div><div class="film-ph" data-id="10"><img src="assets/film/10.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-10.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-10.webp" alt=""><span>0448</span></div><div class="film-ph" data-id="09"><img src="assets/film/09.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-09.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-09.webp" alt=""><span>9646</span></div><div class="film-ph" data-id="03"><img src="assets/film/03.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-03.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-03.webp" alt=""><span>0939</span></div><div class="film-ph" data-id="07"><img src="assets/film/07.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-07.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-07.webp" alt=""><span>4039</span></div><div class="film-ph" data-id="06"><img src="assets/film/06.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-06.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-06.webp" alt=""><span>0480</span></div><div class="film-ph" data-id="02"><img src="assets/film/02.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-02.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-02.webp" alt=""><span>7305</span></div><div class="film-ph" data-id="01"><img src="assets/film/01.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-01.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-01.webp" alt=""><span>0315</span></div></div>
+          <div class="film-shot film-rep" aria-hidden="true" inert><img data-src="assets/film/repaint-before.webp" alt=""><div class="film-rep__after"><img data-src="assets/film/repaint-after.webp" alt=""></div><i></i></div>
+          <div class="film-shot film-hand" aria-hidden="true" inert><img data-src="assets/film/photo-50.webp" alt=""><canvas width="1309" height="415" data-src="assets/film/hw-brushScript-order.webp"></canvas></div>
+          <div class="film-hero" aria-hidden="true" inert>
+            <div class="film-band"><div class="film-band__model">Canon EOS R6 Mark II</div><div class="film-band__lens">RF24-70mm F2.8 L IS USM</div><div class="film-band__logo"><svg class="ed-canon" viewBox="0 0 1000.04 209.153" preserveAspectRatio="none" fill="currentColor" aria-label="Canon"><g transform="matrix(1.2500506,0,0,1.2500506,0,-0.00246783)"><path d="m 130.62,151.03 c -37.195,0 -67.339,-30.16 -67.339,-67.362 0,-37.204 30.144,-67.335 67.339,-67.335 13.11,0 25.35,3.739 35.69,10.22 L 130.62,83.668 197.81,44.872 C 190.51,33.241 180.04,23.219 167.38,15.614 151.27,5.969 128.86,0 104.08,0 68.732,0 37.721,12.845 20.427,32.081 7.623,46.301 0,64.198 0,83.667 c 0,19.483 7.623,37.393 20.427,51.623 17.339,19.26 47.888,32.03 82.653,32.03 34.76,0 65.3,-12.78 82.65,-32.03 0.95,-1.06 1.87,-2.13 2.74,-3.24 l -2.62,-9.82 c -12.19,17.4 -32.38,28.8 -55.23,28.8"/><path d="m 353.38,163.27 -28.2,-105.2 c -4.53,-17 -20.01,-29.495 -38.44,-29.495 -4.78,0 -9.36,0.854 -13.61,2.4 l -60.71,22.076 62.44,0 10.67,39.848 C 275.18,83.991 261.7,78.571 246.94,78.571 c -29.31,0 -53.04,19.641 -53.04,43.869 0,24.23 23.73,43.9 53.04,43.9 21.1,0 39.76,-10.33 51.27,-26.2 l 6.19,23.13 48.98,0 m -86.02,-16.34 c -13.52,0 -24.48,-10.95 -24.48,-24.49 0,-13.52 10.96,-24.48 24.48,-24.48 13.52,0 24.49,10.96 24.49,24.48 0,13.54 -10.97,24.49 -24.49,24.49 z"/><path d="m 468.36,28.593 c -3.7,0 -7.2,0.818 -10.32,2.283 l -38.98,18.166 c -1.93,-11.604 -12.01,-20.449 -24.17,-20.449 -3.68,0 -7.19,0.818 -10.35,2.283 l -47.59,22.175 33.46,0 0,110.22 48.98,0 0,-97.958 c 0,-6.759 5.47,-12.261 12.25,-12.261 6.74,0 12.25,5.502 12.25,12.261 l 0,97.958 48.96,0 0,-110.22 c 0,-13.517 -10.97,-24.457 -24.49,-24.457"/><path d="m 775.52,28.593 c -3.71,0 -7.23,0.818 -10.4,2.283 l -38.94,18.166 c -1.92,-11.604 -12,-20.449 -24.16,-20.449 -3.68,0 -7.19,0.818 -10.36,2.283 l -47.57,22.175 33.45,0 0,110.22 48.97,0 0,-97.958 c 0,-6.759 5.48,-12.261 12.26,-12.261 6.76,0 12.23,5.502 12.23,12.261 l 0,97.958 49,0 0,-110.22 C 800,39.534 789.02,28.594 775.52,28.594"/><path d="m 652.01,97.959 c 0,38.311 -31.05,69.361 -69.35,69.361 -38.33,0 -69.4,-31.05 -69.4,-69.361 0,-38.301 31.07,-69.366 69.4,-69.366 38.3,0 69.35,31.066 69.35,69.366 M 585.53,49.645 c -2.18,-8.162 -10.57,-13.007 -18.73,-10.813 -8.15,2.185 -13.02,10.58 -10.83,18.741 l 23.79,88.697 c 2.2,8.17 10.57,13.01 18.73,10.85 8.16,-2.21 13.01,-10.6 10.82,-18.76 L 585.53,49.645 Z"/></g></svg></div></div>
+            <div class="film-3d">
+              <img class="film-layer film-bg" data-src="assets/film/05-bg.webp" alt="">
+              <div class="film-layer film-word"><span>ZERMATT</span></div>
+              <img class="film-layer film-fg" data-src="assets/film/05-fg.webp" alt="">
+            </div>
+            <img class="film-layer film-flat" src="assets/film/05.webp" alt="" fetchpriority="high">
+            <img class="film-layer film-flat film-flat--full" data-src="assets/film/05-2000.webp" alt="">
           </div>
-          <a class="more" href="guide.html#mcp"
-            >Connect an agent <span>→</span></a
-          >
+          <div class="film-photos film-near" aria-hidden="true" inert><div class="film-ph" data-id="14"><img src="assets/film/14.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-14.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-14.webp" alt=""><span>1899</span></div><div class="film-ph" data-id="13"><img src="assets/film/13.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-13.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-13.webp" alt=""><span>0695</span></div><div class="film-ph" data-id="08"><img src="assets/film/08.webp" alt=""><img class="film-soft film-soft--a" src="assets/film/blur-a-08.webp" alt=""><img class="film-soft film-soft--b" src="assets/film/blur-b-08.webp" alt=""><span>1372</span></div></div>
+          <div class="film-frames" aria-hidden="true" inert><img class="film-fr" data-src="assets/film/frame-1.webp" alt=""><img class="film-fr" data-src="assets/film/frame-2.webp" alt=""><img class="film-fr" data-src="assets/film/frame-3.webp" alt=""><img class="film-fr" data-src="assets/film/frame-4.webp" alt=""><img class="film-fr" data-src="assets/film/frame-5.webp" alt=""></div>
+          <div class="film-chips" aria-hidden="true" inert><span class="org film-chip" data-from="07" data-to="fog">fog</span><span class="org film-chip" data-from="04" data-to="fog" lang="zh-CN">雾</span><span class="org film-chip" data-from="03" data-to="sunset">sunset</span><span class="org film-chip" data-from="12" data-to="sunset" lang="zh-CN">日落</span><span class="org film-chip" data-from="06" data-to="dusk">dusk</span><span class="org film-chip" data-from="03" data-to="coast">coast</span><span class="org film-chip" data-from="12" data-to="coast">coast</span><span class="org film-chip" data-from="10" data-to="coast">coast</span><span class="org film-chip" data-from="04" data-to="city">city</span><span class="org film-chip" data-from="06" data-to="city">city</span><span class="org film-chip" data-from="07" data-to="mountain">mountain</span><span class="org film-chip" data-from="10" data-to="mountain">mountain</span></div>
+          <div class="film-world film-over" aria-hidden="true" inert><div class="lib">
+  <div class="lib-pop lib-pop--lens">
+    <div class="lib-pop__seg"><span class="is-on">Include</span><span>Exclude</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__any"><svg class="lib-ic" viewBox="0 0 24 24" width="12" height="12" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>Any Lens</div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>EF24-105mm f/4L IS II USM<span class="lib-pop__n">3</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>RF24-70mm F2.8 L IS USM<span class="lib-pop__n">3</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>XCD 20-35E@20<span class="lib-pop__n">1</span></div>
+    <div class="lib-pop__row"><span class="lib-pop__box"><svg class="lib-ic" viewBox="0 0 24 24" width="10" height="10" stroke-width="2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>XCD 35-75@75<span class="lib-pop__n">1</span></div>
+  </div>
+          </div></div>
+          <div class="film-piece film-strip film-card" aria-hidden="true" inert><label>Position</label><div class="film-range"><i></i></div><span class="film-num">100</span></div>
+          <div class="film-piece film-strip film-p-frame" aria-hidden="true" inert><img fetchpriority="low" src="assets/film/thumb0.jpg" alt="" class="is-on"><img fetchpriority="low" src="assets/film/thumb1.jpg" alt=""><img fetchpriority="low" src="assets/film/thumb2.jpg" alt=""><img fetchpriority="low" src="assets/film/thumb3.jpg" alt=""></div>
+          <div class="ed-win film-piece film-p-info" aria-hidden="true" inert><div class="film-card__info"></div></div>
+          <div class="film-piece film-p-hand" aria-hidden="true" inert><div class="mk-card mk-hand film-strip" data-state="type"><div class="mk-input"><span class="mk-input__text">Golden Hour</span><i class="mk-caret"></i><span class="mk-input__ph">Enter text — use / to force a line break</span></div><div class="mk-tile" data-style="airyThin"><span><img data-src="assets/film/tile-airyThin.webp" alt=""></span><em>Airy thin</em></div><div class="mk-tile" data-style="brushScript"><span><img data-src="assets/film/tile-brushScript.webp" alt=""></span><em>Brush script</em></div><div class="mk-tile" data-style="monoScript"><span><img data-src="assets/film/tile-monoScript.webp" alt=""></span><em>Monoline script</em></div><span class="mk-btn mk-btn--gen"><svg class="mk-ic" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg><em class="mk-gen1">Generate</em><em class="mk-gen2">Regenerate</em></span></div></div>
+          <div class="film-piece film-p-rep" aria-hidden="true" inert><div class="mk-card mk-rep film-strip" data-state="idle"><div class="mk-style" data-style="ukiyo-e">Ukiyo-e / Shin-Hanga</div><div class="mk-style" data-style="mine">Henri Rousseau</div><div class="mk-style" data-style="poster">Vintage Travel Poster</div><span class="mk-go"><span class="mk-go__a">Generate</span><span class="mk-go__b"><svg class="mk-ic mk-spin" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>Generating…</span></span></div></div>
+          <div class="film-piece film-p-lay" aria-hidden="true" inert><div class="mk-card mk-lay film-strip"><svg class="mk-tpl" data-id="6-2x3" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="4.667" height="4.5" rx=".8"/><rect x="15.667" y="12.5" width="4.667" height="4.5" rx=".8"/><rect x="22.333" y="12.5" width="4.667" height="4.5" rx=".8"/><rect x="9" y="19" width="4.667" height="4.5" rx=".8"/><rect x="15.667" y="19" width="4.667" height="4.5" rx=".8"/><rect x="22.333" y="19" width="4.667" height="4.5" rx=".8"/></svg><svg class="mk-tpl" data-id="6-3x2" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="8" height="2.333" rx=".8"/><rect x="19" y="12.5" width="8" height="2.333" rx=".8"/><rect x="9" y="16.833" width="8" height="2.333" rx=".8"/><rect x="19" y="16.833" width="8" height="2.333" rx=".8"/><rect x="9" y="21.167" width="8" height="2.333" rx=".8"/><rect x="19" y="21.167" width="8" height="2.333" rx=".8"/></svg><svg class="mk-tpl" data-id="6-cols" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="1.333" height="11" rx=".8"/><rect x="12.333" y="12.5" width="1.333" height="11" rx=".8"/><rect x="15.667" y="12.5" width="1.333" height="11" rx=".8"/><rect x="19" y="12.5" width="1.333" height="11" rx=".8"/><rect x="22.333" y="12.5" width="1.333" height="11" rx=".8"/><rect x="25.667" y="12.5" width="1.333" height="11" rx=".8"/></svg><svg class="mk-tpl" data-id="6-rows" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="18" height="1" rx=".8"/><rect x="9" y="14.667" width="18" height="1" rx=".8"/><rect x="9" y="16.833" width="18" height="1" rx=".8"/><rect x="9" y="19" width="18" height="1" rx=".8"/><rect x="9" y="21.167" width="18" height="1" rx=".8"/><rect x="9" y="23.333" width="18" height="1" rx=".8"/></svg><svg class="mk-tpl" data-id="6-big-5r" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="10" height="11" rx=".8"/><rect x="21" y="12.5" width="6" height="1" rx=".8"/><rect x="21" y="15.1" width="6" height="1" rx=".8"/><rect x="21" y="17.7" width="6" height="1" rx=".8"/><rect x="21" y="20.3" width="6" height="1" rx=".8"/><rect x="21" y="22.9" width="6" height="1" rx=".8"/></svg><svg class="mk-tpl" data-id="6-t1-b5" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="18" height="4.5" rx=".8"/><rect x="9" y="19" width="2" height="4.5" rx=".8"/><rect x="13" y="19" width="2" height="4.5" rx=".8"/><rect x="17" y="19" width="2" height="4.5" rx=".8"/><rect x="21" y="19" width="2" height="4.5" rx=".8"/><rect x="25" y="19" width="2" height="4.5" rx=".8"/></svg><svg class="mk-tpl" data-id="6-2big-4small" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="8" height="5.8" rx=".8"/><rect x="19" y="12.5" width="8" height="5.8" rx=".8"/><rect x="9" y="20.3" width="3" height="3.2" rx=".8"/><rect x="14" y="20.3" width="3" height="3.2" rx=".8"/><rect x="19" y="20.3" width="3" height="3.2" rx=".8"/><rect x="24" y="20.3" width="3" height="3.2" rx=".8"/></svg><svg class="mk-tpl is-on" data-id="6-big-5" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="11.333" height="6.667" rx=".8"/><rect x="22.333" y="12.5" width="4.667" height="2.333" rx=".8"/><rect x="22.333" y="16.833" width="4.667" height="2.333" rx=".8"/><rect x="9" y="21.167" width="4.667" height="2.333" rx=".8"/><rect x="15.667" y="21.167" width="4.667" height="2.333" rx=".8"/><rect x="22.333" y="21.167" width="4.667" height="2.333" rx=".8"/></svg><svg class="mk-tpl" data-id="6-t1-m4-b1" viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><rect x="9" y="12.5" width="18" height="1.25" rx=".8"/><rect x="9" y="15.75" width="8" height="1.25" rx=".8"/><rect x="19" y="15.75" width="8" height="1.25" rx=".8"/><rect x="9" y="19" width="8" height="1.25" rx=".8"/><rect x="19" y="19" width="8" height="1.25" rx=".8"/><rect x="9" y="22.25" width="18" height="1.25" rx=".8"/></svg></div></div>
+          <div class="film-piece film-p-dlg" data-w="440" aria-hidden="true" inert><div class="find-ui find-dlg" data-results="none">
+      <div class="find-dlg__head">
+        <div class="find-dlg__title"><svg class="find-ic" width="16" height="16" viewBox="0 0 24 24" stroke-width="2"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>Find by List</div>
+        <span class="find-dlg__place">All Assets</span>
+      </div>
+      <div class="find-field find-dlg__text is-empty is-focus"><span>Paste a list of numbers or file names
+1723, 1746 1754</span><i></i><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.25 7.75 7.75 1.25M5.25 7.75 7.75 5.25"/><path d="M2.25 7.75 7.75 2.25M6.25 7.75 7.75 6.25"/></svg></div>
+      <div class="find-dlg__keys">
+        <span class="find-chip" data-key="0695" data-status="pending">0695<small></small></span>
+        <span class="find-chip" data-key="2675" data-status="pending">2675<small></small></span>
+        <span class="find-chip" data-key="4039" data-status="pending">4039<small></small></span>
+        <span class="find-chip" data-key="7305" data-status="pending">7305<small></small></span>
+        <span class="find-chip" data-key="1721" data-status="pending" hidden>1721<small>0</small></span>
+      </div>
+      <div class="find-dlg__sum"><svg class="find-ic" width="12" height="12" viewBox="0 0 24 24" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><b>4 photos found</b><em hidden>1 not found</em></div>
+      <div class="find-dlg__add">
+        <div class="find-field find-select"><span>New Collection</span><svg class="find-ic" width="12" height="12" viewBox="0 0 24 24" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>
+        <div class="find-field find-name is-empty"><span>Untitled</span><i></i></div>
+        <div class="find-btn find-btn--add is-off">Add 0 Photos</div>
+      </div>
+      <div class="find-dlg__foot"><div class="find-btn find-btn--cancel">Cancel</div><div class="find-btn find-btn--main is-off">Filter</div></div>
+    </div></div>
+          <div class="film-piece film-p-term" data-w="500" aria-hidden="true" inert><div class="find-ui find-term">
+      <div class="find-term__bar"><i></i><i></i><i></i><span>claude — ~/Pictures</span></div>
+      <div class="find-term__body"><div class="find-l find-l--you"><span>Pick out the foggy photos, put them in a new collection, and show them in AfterFrame</span><i></i></div><div class="find-l find-l--tool"><b>afterframe · search_assets</b>(query: "fog")</div><div class="find-l find-l--out">4 photos</div><div class="find-l find-l--tool"><b>afterframe · manage_collections</b>(create: "Foggy photos", add: 4)</div><div class="find-l find-l--out">Created, 4 added</div><div class="find-l find-l--tool"><b>afterframe · show_in_app</b>(4 assets)</div><div class="find-l find-l--out">4 selected in AfterFrame</div><div class="find-l find-l--say">Done: 4 foggy photos are in "Foggy photos" and selected in AfterFrame.</div></div>
+    </div></div>
+          <div class="film-badge" aria-hidden="true">6</div>
+          <svg class="film-cursor" aria-hidden="true" viewBox="0 0 24 24" width="22" height="22"><path d="M4 2.5v17.2l4.6-4.4 3 6.8 3-1.3-3-6.7h6.3z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          <div class="film-head">
+            <div class="film-logo"><img src="assets/brand/logo-216.webp" alt="" width="44" height="44">AfterFrame</div>
+            <h1>All your photos, <br>in one place.</h1>
+            <p><i>Bring photos from different folders and drives into one catalog to browse, filter, rate, tag, and collect.</i> <span>The originals stay where they are.</span></p>
+            <div class="actions"><a class="primary" href="download.html">Download for macOS <span>↓</span></a><a class="secondary" href="try/web.html">Try in browser <span>→</span></a></div>
+          </div>
+          <div class="film-scrim"></div>
+          <img class="film-still" src="assets/film/05.webp" width="900" height="591" alt="The Matterhorn, a photo in an AfterFrame library" />
+          <ul class="film-caps" role="list">
+            <li><p>Every drive, <b>one library</b></p></li>
+            <li><p>By rating and lens, <b>find the keepers</b></p></li>
+            <li><p>The details, <b>right with the photo</b></p></li>
+            <li><p>Put type <b>behind the subject</b></p></li>
+            <li><p>Then add <b>a frame</b></p></li>
+            <li><p>Camera and colors, <b>from the photo</b></p></li>
+            <li><p>Lettering no font has, <b>written by AI</b></p></li>
+            <li><p>Keep the original, <b>try another version</b></p></li>
+            <li><p>A set of photos, <b>in one image</b></p></li>
+            <li><p>Your picks, <b>in one collection</b></p></li>
+            <li><p>Two languages, <b>one tag</b></p></li>
+            <li><p>Find every photo <b>of the same person</b></p></li>
+            <li><p>Paste the numbers, <b>get the photos</b></p></li>
+            <li><p>Need a photo? <b>Just ask your library</b></p></li>
+          </ul>
+          <p class="film-note">Demo portraits are AI-generated and do not depict real people.</p>
+          <div class="film-end">
+            <h2><span>Start organizing</span> <span>your photos.</span></h2>
+            <a class="primary" href="download.html">Download AfterFrame <span>↓</span></a>
+            <p class="film-end__links"><a href="try/web.html">Try in browser</a><a href="guide.html">Guide</a><a href="privacy.html">Privacy</a><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a></p>
+          </div>
+          <i class="film-svh" aria-hidden="true"></i>
         </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/agent-mcp.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="2640" height="2040" />
-            <img
-            src="assets/en/agent-mcp.webp?v=20261001-window6"
-            alt="AfterFrame MCP integration in English"
-            width="2640"
-            height="2040"
-            loading="lazy"
-          />
-          </picture>
-        </figure>
-      </section>
-      <section class="feature" id="people">
-        <div class="feature-heading">
-          <p class="eyebrow">People</p>
-          <h2>Find every photo of the same person.</h2>
-          <p>
-            On-device face recognition groups matching photos without uploading
-            them. Review, name, correct, and filter each person from one view.
-          </p>
-        </div>
-        <figure class="screen">
-<picture class="themed-shot">
-            <source data-theme-light srcset="assets/en/light/people.webp?v=20261001-window6" media="(prefers-color-scheme: light)" width="4320" height="2760" />
-            <img
-            src="assets/en/people.webp?v=20261001-window6"
-            alt="AfterFrame on-device people recognition in English"
-            width="3024"
-            height="1898"
-            loading="lazy"
-          />
-          </picture>
-          <figcaption class="screen-note">
-            Demo portraits are AI-generated and do not depict real people.
-          </figcaption>
-        </figure>
-      </section>
-      <section class="closing">
-        <p class="brand-wordmark">AfterFrame</p>
-        <p class="eyebrow">macOS 12+ · Windows 10+</p>
-        <h2>Start organizing<br />your albums.</h2>
-        <a
-          class="primary"
-          data-download
-          href="https://github.com/YIWANG3/AfterFrame/releases/latest"
-          >Download AfterFrame <span>↓</span></a
-        >
-        <div class="download-hint"><span data-download-build hidden></span><a href="https://github.com/YIWANG3/AfterFrame/releases/latest">Other builds</a> · In mainland China: <a data-download-mirror href="download-zh.html" lang="zh-CN">国内下载</a></div>
       </section>
     </main>
-    <footer class="site-footer">
-      <div class="site-footer__inner">
-        <span>© 2026 AfterFrame</span><a href="try/web.html">Try in browser</a><a href="./">Homepage</a
-        ><a href="workspace-zh.html">中文</a><a href="guide.html">Usage Guide</a
-        ><a href="privacy.html">Privacy Policy</a
-        ><a href="https://github.com/YIWANG3/AfterFrame">GitHub</a>
-      </div>
-    </footer>
-    <script src="site.js" defer></script>
-    <script type="module" src="download.js"></script>
+    <script type="module" src="film.js?v=20261204-cover" onerror="document.documentElement.classList.remove('film-on')"></script>
   </body>
 </html>

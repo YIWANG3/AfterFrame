@@ -78,6 +78,14 @@ function bmpHeader(start) {
   return width > 0 && height > 0 ? { width, height, orientation: 1 } : null;
 }
 
+// The EXIF orientation Chromium turns a picture by, of sharp's metadata(): the
+// tag, but none for a WebP, whose tag Chromium ignores (the photo is already
+// upright for it). sharp leaves out a tag that is missing or not 1–8. The main
+// process's saves turn by it too (./saveFile.js), so they cut what the editor shows.
+function orientationOf(meta) {
+  return (meta.format !== "webp" && meta.orientation) || 1;
+}
+
 // The stored raster's size and the orientation Chromium turns it by, or null
 // for a file that is no picture.
 async function imageHeader(file) {
@@ -89,10 +97,7 @@ async function imageHeader(file) {
     // replaced (and on Windows nothing can replace or delete it).
     const input = isWebp(start) ? await fs.promises.readFile(file) : file;
     const meta = await sharp(input, { limitInputPixels: false }).metadata();
-    // Chromium ignores a WebP's tag, so the photo is already upright for it.
-    // sharp leaves out a tag that is missing or not 1–8.
-    const orientation = (meta.format !== "webp" && meta.orientation) || 1;
-    return { width: meta.width, height: meta.height, orientation };
+    return { width: meta.width, height: meta.height, orientation: orientationOf(meta) };
   } catch {
     return bmpHeader(start);
   }
@@ -102,7 +107,10 @@ async function imageHeader(file) {
 //                        or null (../media/protocol.js createTranscoder)
 // isAllowed(path)        the media:// allowlist's check
 // rawEditCacheDir        where workspace:raw-edit-source puts its renders
-function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
+// heldIdentity(path)     for the editor's copy of a photo it is overwriting,
+//                        the identity of the file it was made of
+//                        (../heldOriginals.js): the same picture, the same key
+function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir, heldIdentity = () => null }) {
   // path: the file the editor shows.
   return async function renditionInfo({ path: shownPath } = {}) {
     if (!shownPath) return null;
@@ -116,7 +124,7 @@ function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
     if (!(await isAllowed(shown))) return null;
     // Before the file is read: if it is replaced meanwhile, the key is the old
     // one's and the next call gives the new, never the other way round.
-    let identity = await fileIdentity(shown);
+    let identity = heldIdentity(shown) || (await fileIdentity(shown));
     if (!identity) return null;
 
     let decodedPath = shown;
@@ -150,18 +158,20 @@ function createRenditionInfo({ transcodeToJpeg, isAllowed, rawEditCacheDir }) {
   };
 }
 
-function register({ ipcMain, media, transcodeToJpeg, getUserDataPath }) {
+function register({ ipcMain, media, transcodeToJpeg, getUserDataPath, heldOriginals }) {
   const renditionInfo = createRenditionInfo({
     transcodeToJpeg,
     isAllowed: media.isAllowedMediaPathLoaded,
     rawEditCacheDir: path.join(getUserDataPath(), "raw-edit-cache"),
+    heldIdentity: heldOriginals.identityOf,
   });
 
   // { renditionKey, orientation, W0, H0, decodedPath }, or null when there is
   // no picture to describe: not on disk, not allowed, or not decodable.
   ipcMain.handle("workspace:rendition-info", (_event, options) => renditionInfo(options || {}));
+  return renditionInfo;
 }
 
 module.exports = {
-  register, createRenditionInfo, renditionKey, imageHeader, TRANSCODER_VERSION, RAW_RENDER_VERSION,
+  register, createRenditionInfo, fileIdentity, renditionKey, imageHeader, orientationOf, TRANSCODER_VERSION, RAW_RENDER_VERSION,
 };

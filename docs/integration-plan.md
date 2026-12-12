@@ -42,29 +42,46 @@ cloud-sync / phone folder) — is deferred and tracked separately at the bottom.
 
 ## Feature A — Open in external editor (right-click, multi-select)
 
-**Behavior**
-- Gallery context menu gains an **"Open with →"** submenu (reuses the existing
-  `MenuItem` children pattern in Gallery.jsx).
-- **Multi-select**: opens every selected asset's file at once.
-- Available for **every imported asset, any format** (JPG/PNG/TIFF/HEIC/RAW/…).
-- Opens the **original** file(s) — `image_path` / canonical path, as-is. (External
-  apps decode their own formats incl. RAW; an app that can't read a given format
-  surfaces its own error — not our concern.)
-- Assets with `exists_on_disk === false` are skipped/disabled.
+**Opening a selection**
 
-**Editor list**
-- Auto-detect a built-in list under `/Applications` (+ `~/Applications`):
-  Photoshop, 像素蛋糕, Affinity Photo, Pixelmator Pro, GIMP, …
-- User can add custom apps in Settings → Integrations (label + app path).
-- Submenu = detected ∪ user-defined.
+Right-click a selected photo and choose **Open With**. For a selection of
+three, the menu reads **Open 3 Items With**. Clicking outside the selection
+targets that photo alone. AfterFrame sends each original file once, in
+selection order, and reports any it couldn't reach. The receiving app
+decides how to handle each format.
 
-**Wiring**
-- Main: `app:detect-editors` (scan) and `app:open-in-editor(filePaths[], appPath)`
-  → `execFile("open", ["-a", appPath, ...filePaths])`.
-- preload/api: `detectEditors()`, `openInEditor(paths, appPath)`.
-- Settings → Integrations: external-editor list UI.
+**Choosing apps**
 
-**Effort**: low (~half day).
+**Open With → Manage Applications…** goes to **Settings → Integrations**.
+This entry remains available even when the list is empty. Add an application
+with the system picker or use the minus button to remove it from the menu.
+A removed built-in can be restored here. Removing a custom app leaves the
+application on disk and you can pick it again.
+
+**Opening with a shortcut**
+
+Choose a **Default external editor** in **Settings → Integrations**. Press
+**⌘E** on macOS or **Ctrl+E** on Windows to send the selected originals to
+that app. In the lightbox the shortcut sends only the current photo.
+Change or clear the shortcut in **Settings → Keyboard Shortcuts**. An
+existing custom binding keeps its key.
+
+Each computer starts with no default. With photos selected, pressing the
+shortcut then opens Integrations so you can choose an app. Removing the
+default from the menu clears the choice. **Open With** still lets you pick
+a different app for a single batch without changing your default.
+
+The main process detects editors under `/Applications` and
+`~/Applications` on macOS and from Start menu shortcuts on Windows.
+It remembers hidden built-ins by name across version upgrades, and custom
+apps by path, in the installation's settings. Only a visible editor can
+receive files through `app:open-in-editor`. Large selections are split into
+batches to fit the operating system's command line.
+
+| Theme | Gallery | Settings |
+| --- | --- | --- |
+| Dark | [Open With](assets/cn/gallery-open-with.png) | [External editors](assets/cn/external-editors.png) |
+| Light | [Open With](assets/cn/light/gallery-open-with.png) | [External editors](assets/cn/light/external-editors.png) |
 
 ---
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   FLAG_VALUES,
+  deletedFromDisk,
+  diskDeleteSummary,
   descriptionFields,
   descriptionPatch,
   flagFields,
@@ -8,6 +10,7 @@ import {
   normalizeDescription,
   patchList,
   patchRecord,
+  permanentDeletePlan,
   ratingFields,
   ratingPatch,
   rollbackPatch,
@@ -82,5 +85,49 @@ describe("description", () => {
     expect(normalizeDescription(null)).toBeNull();
     expect(normalizeDescription("  hi  ")).toBe("hi");
     expect(normalizeDescription(undefined)).toBe("");
+  });
+});
+
+describe("deletedFromDisk", () => {
+  it("names the photos the sidecar deleted; those left alone stay in the views", () => {
+    const result = { deleted: [{ asset_id: "a" }, { asset_id: "raw_of_a" }], offline: ["b"], failed: [] };
+    expect(deletedFromDisk(result, ["a", "b", "c"])).toEqual(["a"]);
+  });
+
+  it("takes every photo asked for from an answer without rows", () => {
+    expect(deletedFromDisk({ trashed: 2 }, ["a", "b"])).toEqual(["a", "b"]);
+    expect(deletedFromDisk(null, ["a"])).toEqual(["a"]);
+  });
+});
+
+describe("permanentDeletePlan", () => {
+  it("counts the photos, their files and the paired RAWs among them, and sends exactly those files", () => {
+    const plan = permanentDeletePlan([
+      { assetId: "pair", files: [{ path: "/Volumes/nas/a.jpg", raw: false }, { path: "/Volumes/nas/a.dng", raw: true }] },
+      { assetId: "solo", files: [{ path: "/Volumes/nas/b.jpg", raw: false }] },
+      { assetId: "empty", files: [] },
+      null,
+    ]);
+    expect(plan.assetIds).toEqual(["pair", "solo"]);
+    expect(plan.photos).toBe(2);
+    expect(plan.files).toBe(3);
+    expect(plan.raw).toBe(1);
+    expect(plan.filesByAsset).toEqual({ pair: ["/Volumes/nas/a.jpg", "/Volumes/nas/a.dng"], solo: ["/Volumes/nas/b.jpg"] });
+    expect([...plan.paths]).toEqual(["/Volumes/nas/a.jpg", "/Volumes/nas/a.dng", "/Volumes/nas/b.jpg"]);
+  });
+
+  it("is empty for an answer without any (an older main process, or nothing refused)", () => {
+    expect(permanentDeletePlan(undefined).photos).toBe(0);
+    expect(permanentDeletePlan(["a", "b"]).photos).toBe(0);
+  });
+});
+
+describe("diskDeleteSummary", () => {
+  it("says the Trash, deleted for good, or both with their counts", () => {
+    expect(diskDeleteSummary({ permanentPhotos: 0 }, 3)).toEqual({ kind: "trash", count: 3 });
+    expect(diskDeleteSummary({ permanentPhotos: 2 }, 2)).toEqual({ kind: "permanent", count: 2 });
+    expect(diskDeleteSummary({ permanentPhotos: 2 }, 3)).toEqual({ kind: "mixed", count: 1, permanent: 2 });
+    // An answer without the counts (no second confirmation): the Trash, as before.
+    expect(diskDeleteSummary({ trashed: 4 }, 4)).toEqual({ kind: "trash", count: 4 });
   });
 });

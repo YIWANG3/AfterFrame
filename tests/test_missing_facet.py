@@ -101,32 +101,38 @@ class MissingFacetTests(unittest.TestCase):
         self.assertFalse(names_facet({"rating_min": 4}, "missing"))
         self.assertFalse(names_facet(None, "missing"))
 
-    def test_browsing_for_missing_checks_the_disk_first(self):
+    # A view of missing originals answers from the stored flags, like any
+    # browse: a stat of the whole library there held up every click behind
+    # it (review 2026-12-05 B8). Its caller sweeps (verify-assets, in the
+    # background) and browses again.
+    def test_browsing_for_missing_answers_from_the_flags_and_a_sweep_brings_them_up_to_date(self):
         # Since the last check: "moved" was put back, "kept" was deleted.
         self.paths["kept"].unlink()
         self.paths["deleted"].unlink()
-        # A browse that does not ask leaves the flags as they were.
-        self.assertEqual({row["asset_id"] for row in self.run_cli("browse-images", "--status", "all")},
-                         {"image_kept", "image_moved", "image_deleted"})
-        self.assertEqual(self.stems({"missing": True}), ["deleted", "moved"])
+        missing = ["--status", "all", "--filters", json.dumps({"missing": True})]
+        self.assertEqual(sorted(row["asset_id"] for row in self.run_cli("browse-images", *missing)), ["image_deleted", "image_moved"])
 
-        rows = self.run_cli("browse-images", "--status", "all", "--filters", json.dumps({"missing": True}))
-        self.assertEqual(sorted(row["asset_id"] for row in rows), ["image_deleted", "image_kept"])
+        swept = self.run_cli("verify-assets")
+        self.assertEqual((swept["newly_missing"], swept["recovered"]), (1, 1))
+        self.assertEqual(sorted(row["asset_id"] for row in self.run_cli("browse-images", *missing)), ["image_deleted", "image_kept"])
 
-    def test_a_smart_collection_of_missing_checks_the_disk_first(self):
+    def test_a_smart_collection_of_missing_after_a_sweep(self):
         # The flags say moved and deleted; on disk only kept is gone.
         self.paths["kept"].unlink()
-        base = normalize_rules({"filters": {"missing": True}})
-        rows = self.run_cli("browse-images", "--status", "all", "--base", json.dumps(base))
-        self.assertEqual([row["asset_id"] for row in rows], ["image_kept"])
+        base = ["--status", "all", "--base", json.dumps(normalize_rules({"filters": {"missing": True}}))]
+        self.assertEqual(sorted(row["asset_id"] for row in self.run_cli("browse-images", *base)), ["image_deleted", "image_moved"])
+        self.run_cli("verify-assets")
+        self.assertEqual([row["asset_id"] for row in self.run_cli("browse-images", *base)], ["image_kept"])
 
-    def test_a_collection_filtered_to_missing_checks_the_disk_first(self):
+    def test_a_collection_filtered_to_missing_after_a_sweep(self):
         collection_id = create_collection(self.connection, "Trip")["collection_id"]
         add_collection_items(self.connection, collection_id, ["image_kept", "image_moved"])
         self.connection.commit()
         self.paths["kept"].unlink()
-        rows = self.run_cli("browse-collection", "--collection-id", collection_id, "--filters", json.dumps({"missing": True}))
-        self.assertEqual([row["asset_id"] for row in rows], ["image_kept"])
+        browse = ["--collection-id", collection_id, "--filters", json.dumps({"missing": True})]
+        self.assertEqual([row["asset_id"] for row in self.run_cli("browse-collection", *browse)], ["image_moved"])
+        self.run_cli("verify-assets")
+        self.assertEqual([row["asset_id"] for row in self.run_cli("browse-collection", *browse)], ["image_kept"])
 
 
 if __name__ == "__main__":

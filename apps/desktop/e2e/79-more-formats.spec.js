@@ -55,13 +55,17 @@ test.beforeAll(async () => {
   // its card says "No preview", and the lightbox's filmstrip must not draw
   // Chromium's broken-image glyph for it.
   fs.writeFileSync(path.join(importDir, "truncated.tif"), Buffer.concat([fs.readFileSync(path.join(importDir, "scantiff.tif")).subarray(0, 600), Buffer.alloc(4000, 0x5a)]));
-  ctx = await launchApp({ testName: "more-formats" });
+  // Originals through the JPEG render, as where the GPU can't draw them
+  // (Windows, Intel); a Mac with it draws a TIFF on the GPU (e2e/127).
+  ctx = await launchApp({ testName: "more-formats", lightboxGpu: false });
   await expect(galleryCards(ctx.window).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test.afterAll(async () => {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);
-  if (importDir) fs.rmSync(importDir, { recursive: true, force: true });
+  // On Windows a file the app had open (the AVCHD clip) can stay locked for a
+  // moment after it has quit.
+  if (importDir) fs.rmSync(importDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test("every added format imports as its kind, with a rendered preview", async () => {

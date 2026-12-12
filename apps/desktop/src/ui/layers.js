@@ -79,12 +79,16 @@ export function keyPressesControl(event, within = null) {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   const target = event.target;
   if (!(target instanceof Element) || !target.matches(BUTTON_LIKE)) return false;
-  // Focused when the key arrived, and still: not a button a click had just
-  // focused and has given up since (ui/pointerFocus.js, on this keydown).
-  if (target !== document.activeElement) return false;
-  if (target.matches('input[type="range"]') || target.hasAttribute(POINTER_FOCUS_ATTR)) return false;
+  if (!keyboardFocused(target) || target.matches('input[type="range"]')) return false;
   if (within && !within.contains(target)) return false;
   return !target.closest(GRID_ITEMS);
+}
+
+// Whether a key's target has the keyboard's focus: focused when the key arrived, and
+// still (not a control a click had just focused and has given up since, ui/pointerFocus.js
+// on this keydown), and not focus the pointer left there (data-pointer-focus).
+export function keyboardFocused(target) {
+  return target instanceof Element && target === document.activeElement && !target.hasAttribute(POINTER_FOCUS_ATTR);
 }
 
 function onEscape(event) {

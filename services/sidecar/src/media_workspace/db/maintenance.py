@@ -8,7 +8,8 @@ import os
 import sqlite3
 from pathlib import Path
 
-from .browse import count_image_assets
+from ..source_presence import gone, probe, probe_all, verify_all
+from .browse import count_summary_views
 from .locations import delete_asset_location
 from .resource_sets import get_resource_set_for_asset
 
@@ -19,18 +20,39 @@ def verify_assets(
     scope: str = "all",
     under: str | None = None,
     paths: list[str] | None = None,
+    asset_ids: list[str] | None = None,
+    catalog_root: Path | None = None,
     commit: bool = True,
+    patient: bool = False,
+    progress=None,
 ) -> dict[str, int]:
     """Stat every asset's original file and reconcile assets.exists_on_disk.
 
     This is the explicit, full-library sweep behind the File ▸ Verify Files
-    menu action. Browsing reconciles the visible page lazily; this catches the
-    rest. Stat is cheap (microseconds/file), so we run it synchronously.
+    menu action (the grid only asks about the cards in view, read-only). The
+    files are asked in parallel, a chunk at a time within a time budget
+    (source_presence.probe_all): on a network share a stat is a round trip.
+    `patient`, for Verify Files (job_runner.run_verify_job), waits for a slow
+    volume instead (source_presence.verify_all); `progress` is then told
+    {processed, total} after each chunk.
+
+    A file on a drive or share that isn't connected is neither present nor
+    missing: its flag is left as it was, and it is counted in `offline`. One
+    that didn't answer in time is left as it was too, and counted in
+    `unchecked`: its volume answered, so it is not "not connected" (it was,
+    in Verify's report, until review 2026-12-05 A2). Only a file whose
+    folder answered and that isn't there is missing (#518).
 
     scope: 'all' | 'image' | 'raw'. `under`: only the files in that folder on
     disk and below (a folder's Sync, db/folders.py). `paths`: only the assets
     whose original is one of these (a synced folder's watcher saw them go).
-    Returns {checked, present, missing, newly_missing, recovered}.
+    `asset_ids`: only these assets (the Missing view's Remove, which checks
+    the photos it is about to remove first, patiently).
+
+    A missing record whose file was copied elsewhere and imported first (a
+    move between disks) takes its copy's place (fold_copies): it is then
+    present, not missing, and counted in `folded`.
+    Returns {checked, present, missing, offline, unchecked, newly_missing, recovered, folded}.
     """
     conditions: list[str] = []
     params: list[object] = []
@@ -45,30 +67,72 @@ def verify_assets(
         clause, clause_params = folder_clause(under)
         conditions.append(clause.replace("assets.", ""))
         params.extend(clause_params)
+    metrics = {"checked": 0, "present": 0, "missing": 0, "offline": 0, "unchecked": 0, "newly_missing": 0, "recovered": 0, "folded": 0}
     if paths is not None:
         if not paths:
-            return {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0}
+            return metrics
         conditions.append(f"canonical_path IN ({','.join('?' * len(paths))})")
         params.extend(paths)
-    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    where = " AND ".join(conditions)
 
-    rows = connection.execute(
-        f"SELECT asset_id, canonical_path, exists_on_disk FROM assets {where}",
-        params,
-    ).fetchall()
+    if asset_ids is None:
+        rows = connection.execute(
+            f"SELECT asset_id, canonical_path, exists_on_disk FROM assets {'WHERE ' + where if where else ''}",
+            params,
+        ).fetchall()
+    else:
+        # A whole lost drive's worth of ids: a few hundred to a statement,
+        # below SQLite's limit on bound values.
+        ids = list(dict.fromkeys(str(asset_id) for asset_id in asset_ids if asset_id))
+        rows = []
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            clause = f"asset_id IN ({','.join('?' * len(chunk))})"
+            rows.extend(connection.execute(
+                f"SELECT asset_id, canonical_path, exists_on_disk FROM assets WHERE {clause}{' AND ' + where if where else ''}",
+                [*chunk, *params],
+            ).fetchall())
 
-    metrics = {"checked": 0, "present": 0, "missing": 0, "newly_missing": 0, "recovered": 0}
+    missing: list[str] = []
+    was_missing: set[str] = set()
+    files = [str(row["canonical_path"]) for row in rows if row["canonical_path"]]
+    states = verify_all(files, progress=progress) if patient else probe_all(files)
     for row in rows:
         metrics["checked"] += 1
-        present = os.path.exists(str(row["canonical_path"]))
+        path = str(row["canonical_path"] or "")
+        state = states.get(path, ("unknown", None))[0] if path else "missing"
+        if state not in ("present", "missing"):
+            # Not connected, or no answer in time: nothing is known of it.
+            metrics["offline" if state == "offline" else "unchecked"] += 1
+            continue
+        present = state == "present"
         flag = 1 if present else 0
         metrics["present" if present else "missing"] += 1
+        if not present:
+            missing.append(str(row["asset_id"]))
+            if not int(row["exists_on_disk"]):
+                was_missing.add(str(row["asset_id"]))
         if flag != int(row["exists_on_disk"]):
             connection.execute(
                 "UPDATE assets SET exists_on_disk = ?, updated_at = CURRENT_TIMESTAMP WHERE asset_id = ?",
                 (flag, str(row["asset_id"])),
             )
             metrics["recovered" if present else "newly_missing"] += 1
+
+    if missing:
+        folded = fold_copies(connection, catalog_root or _catalog_root(connection), missing)
+        metrics["folded"] = len(folded)
+        checked_missing = set(missing)
+        for asset_id in folded:
+            # A pair's other half may be folded along without having been checked here.
+            if asset_id not in checked_missing:
+                continue
+            metrics["missing"] -= 1
+            metrics["present"] += 1
+            if asset_id in was_missing:
+                metrics["recovered"] += 1
+            else:
+                metrics["newly_missing"] -= 1
 
     if commit:
         connection.commit()
@@ -197,7 +261,9 @@ def claim_moved_original(
     here, not the exists_on_disk flag, which a watcher's delete event may not
     have set yet), and of several such records only the one with the same
     file name. A copy (old file still there) is not a move: it stays a new
-    record. Returns the claimed asset_id, or None."""
+    record. Nor is a file on a drive that isn't connected gone (#518): a NAS
+    photo whose share is down keeps its record when a copy of it is imported.
+    Returns the claimed asset_id, or None."""
     new_str = str(path)
     if connection.execute("SELECT 1 FROM asset_files WHERE path = ?", (new_str,)).fetchone():
         return None
@@ -211,15 +277,204 @@ def claim_moved_original(
     ).fetchall()
     if len(rows) > CLAIM_MAX_COPIES:
         return None
-    gone = [row for row in rows if not os.path.exists(str(row["canonical_path"]))]
-    if len(gone) > 1:
+    states = probe([str(row["canonical_path"]) for row in rows])
+    if any(states.get(str(row["canonical_path"]), ("unknown", None))[0] in ("offline", "unknown") for row in rows):
+        return None  # one of them may be the original, on a drive that isn't there now
+    moved = [row for row in rows if states[str(row["canonical_path"])][0] == "missing"]
+    if len(moved) > 1:
         name = os.path.basename(new_str).lower()
-        gone = [row for row in gone if os.path.basename(str(row["canonical_path"])).lower() == name]
-    if len(gone) != 1:
+        moved = [row for row in moved if os.path.basename(str(row["canonical_path"])).lower() == name]
+    if len(moved) != 1:
         return None
-    asset_id = str(gone[0]["asset_id"])
+    asset_id = str(moved[0]["asset_id"])
     outcome = relink_asset(connection, asset_id, path, commit=False)
     return asset_id if outcome["status"] == "relinked" else None
+
+
+def fold_copies(connection: sqlite3.Connection, catalog_root: Path, asset_ids: list[str]) -> list[str]:
+    """claim_moved_original from the other side (#504). A move between disks
+    is a copy, then a delete: when the copy arrives first, the original is
+    still there, so the copy is imported as a photo of its own; then the
+    original goes and its record (rating, tags, collections) is left missing
+    beside a bare new one. Here such a missing record takes its copy's place:
+    it is relinked to the copy's file, and the copy's record goes.
+
+    Only a sure match is folded: the record's file is gone; one other record
+    of the same type and content is present, imported after it (a copy that
+    was there first is a copy kept on purpose), and the user made nothing on
+    it (_user_made) that nothing but itself depends on (_held_elsewhere). A
+    photo's paired RAW is looked at with it, since the two can go in different
+    batches. Returns the ids of the records that took their copy's place.
+    Does not commit."""
+    from ..metadata import quick_fingerprint
+    from .raw_pairs import pair_asset
+
+    # Only a record whose content another record has can have a copy: one
+    # query each 500 for those, so a drive's worth of missing photos (an
+    # unplugged disk on Verify Files) costs next to nothing.
+    asked = list(dict.fromkeys(asset_ids))
+    ids: list[str] = []
+    for start in range(0, len(asked), 500):
+        chunk = asked[start:start + 500]
+        ids += [
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT asset_id FROM assets AS a WHERE asset_id IN ({','.join('?' * len(chunk))}) AND EXISTS ("
+                "SELECT 1 FROM assets AS b WHERE b.fingerprint = a.fingerprint AND b.asset_type = a.asset_type"
+                " AND b.asset_id != a.asset_id)",
+                chunk,
+            )
+        ]
+    seen = set(ids)
+    for asset_id in list(ids):
+        for row in connection.execute(
+            "SELECT image_asset_id, raw_asset_id FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?",
+            (asset_id, asset_id),
+        ):
+            partner = str(row["raw_asset_id"] if str(row["image_asset_id"]) == asset_id else row["image_asset_id"])
+            if partner not in seen:
+                seen.add(partner)
+                ids.append(partner)
+
+    plan: dict[str, str] = {}  # original → its copy
+    for asset_id in ids:
+        copy = _copy_imported_first(connection, asset_id)
+        if copy is not None:
+            plan[asset_id] = copy
+    # Leaving one out can leave another's copy depended on: until nothing changes.
+    while True:
+        copies = set(plan.values())
+        kept = {
+            original: copy
+            for original, copy in plan.items()
+            if not _user_made(connection, copy) and not _held_elsewhere(connection, original, copy, copies)
+        }
+        if len(kept) == len(plan):
+            break
+        plan = kept
+
+    folded: list[str] = []
+    for original, copy in plan.items():
+        path = str(connection.execute("SELECT canonical_path FROM assets WHERE asset_id = ?", (copy,)).fetchone()[0])
+        expected = str(connection.execute("SELECT fingerprint FROM assets WHERE asset_id = ?", (original,)).fetchone()[0])
+        try:
+            if quick_fingerprint(Path(path), mode="head-tail") != expected:
+                continue  # the copy changed since it was imported
+        except OSError:
+            continue
+        connection.execute("SAVEPOINT fold_copy")
+        try:
+            delete_image_asset_from_catalog(connection, catalog_root, copy, commit=False)
+            # The copy's record went to give its file to the original: no tombstone.
+            connection.execute("DELETE FROM deleted_files WHERE path = ?", (path,))
+            if relink_asset(connection, original, Path(path), commit=False)["status"] != "relinked":
+                raise LookupError(path)
+            # The copy's pair was undone with it: the original takes it over.
+            pair_asset(connection, original)
+        except (LookupError, ValueError, sqlite3.Error):
+            connection.execute("ROLLBACK TO fold_copy")
+            connection.execute("RELEASE fold_copy")
+            continue
+        connection.execute("RELEASE fold_copy")
+        folded.append(original)
+    return folded
+
+
+def _copy_imported_first(connection: sqlite3.Connection, asset_id: str) -> str | None:
+    """The one present record with this gone record's type and content,
+    imported after it, or None."""
+    row = connection.execute(
+        "SELECT asset_type, fingerprint, canonical_path, created_at FROM assets WHERE asset_id = ?", (asset_id,)
+    ).fetchone()
+    # Gone for sure: a record on a drive that isn't connected keeps its place (#518).
+    if row is None or str(row["canonical_path"]) not in gone([str(row["canonical_path"])]):
+        return None
+    others = connection.execute(
+        "SELECT asset_id, canonical_path, created_at FROM assets WHERE fingerprint = ? AND asset_type = ? AND asset_id != ? LIMIT ?",
+        (row["fingerprint"], row["asset_type"], asset_id, CLAIM_MAX_COPIES + 1),
+    ).fetchall()
+    if len(others) > CLAIM_MAX_COPIES:
+        return None
+    states = probe([str(other["canonical_path"]) for other in others])
+    state_of = {str(other["asset_id"]): states.get(str(other["canonical_path"]), ("unknown", None))[0] for other in others}
+    if any(state in ("offline", "unknown") for state in state_of.values()):
+        return None  # which is the copy, and which the original, can't be told now
+    present = [other for other in others if state_of[str(other["asset_id"])] == "present"]
+    if len(present) != 1 or not str(present[0]["created_at"]) > str(row["created_at"]):
+        return None
+    copy = present[0]
+    # Other gone records of the same content could be its original as well:
+    # the one with the copy's file name is, as an import claims; else none.
+    also_gone = [other for other in others if other is not copy]
+    if also_gone:
+        name = os.path.basename(str(copy["canonical_path"])).lower()
+        if os.path.basename(str(row["canonical_path"])).lower() != name:
+            return None
+        if any(os.path.basename(str(other["canonical_path"])).lower() == name for other in also_gone):
+            return None
+    return str(copy["asset_id"])
+
+
+# Something the user made on a record: a rating or flag set in the app (a
+# rating the file itself carries is the original's too), a description, a
+# tag, a collection, a place put on the map.
+_USER_MADE_SQL = """
+    SELECT 1 FROM assets
+    WHERE asset_id = :id AND (
+        app_rating IS NOT json_extract(metadata_json, '$.rating')
+        OR COALESCE(app_flag, 0) != 0
+        OR user_description IS NOT NULL
+        OR EXISTS (SELECT 1 FROM asset_tags WHERE asset_id = :id AND source = 'user')
+        OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id = :id)
+        OR EXISTS (SELECT 1 FROM asset_locations WHERE asset_id = :id AND source = 'manual')
+    )
+"""
+
+
+def _user_made(connection: sqlite3.Connection, asset_id: str) -> bool:
+    return connection.execute(_USER_MADE_SQL, {"id": asset_id}).fetchone() is not None
+
+
+def _held_elsewhere(connection: sqlite3.Connection, original: str, copy: str, copies: set[str]) -> bool:
+    """Whether a record other than the copies being folded depends on this
+    copy, so removing it would take something from that record: a photo
+    that found its RAW source in it, an edit or collage made from it, a match
+    the user confirmed or turned down, or a pair the original can't take over
+    (it has one of its own)."""
+    def outside(asset_id: object) -> bool:
+        return str(asset_id) != copy and str(asset_id) not in copies
+
+    for row in connection.execute(
+        "SELECT image_asset_id FROM image_lookup_registry WHERE raw_asset_id = ?", (copy,)
+    ):
+        if outside(row["image_asset_id"]):
+            return True
+    for row in connection.execute(
+        "SELECT parent_asset_id, child_asset_id, relation_type, confirmed_by FROM asset_links "
+        "WHERE parent_asset_id = ? OR child_asset_id = ?",
+        (copy, copy),
+    ):
+        if str(row["parent_asset_id"]) == copy:
+            if outside(row["child_asset_id"]):
+                return True
+        # Its own match to a RAW, made on import, goes with it; one the user
+        # confirmed or turned down, or its use in a collage, does not.
+        elif not (row["relation_type"] == "source_of" and row["confirmed_by"] == "system"):
+            return True
+    for row in connection.execute("SELECT asset_id FROM resource_set_items WHERE parent_asset_id = ?", (copy,)):
+        if outside(row["asset_id"]):
+            return True
+    pair = connection.execute(
+        "SELECT image_asset_id, raw_asset_id FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?",
+        (copy, copy),
+    ).fetchone()
+    if pair is not None:
+        partner = pair["raw_asset_id"] if str(pair["image_asset_id"]) == copy else pair["image_asset_id"]
+        if outside(partner) and connection.execute(
+            "SELECT 1 FROM raw_pairs WHERE image_asset_id = ? OR raw_asset_id = ?", (original, original)
+        ).fetchone() is not None:
+            return True
+    return False
 
 
 def _with_paired_raws(connection: sqlite3.Connection, asset_ids: list[str]) -> list[str]:
@@ -346,17 +601,52 @@ def relink_assets_from_folder(
     return {**counts, "items": items}
 
 
-def _record_tombstone(connection: sqlite3.Connection, paths: list[str]) -> None:
+def _catalog_root(connection: sqlite3.Connection) -> Path:
+    """The catalog folder (where its previews are), as the catalog records
+    it, else the database's own folder."""
+    row = connection.execute("SELECT catalog_path FROM catalog_info WHERE catalog_id = 1").fetchone()
+    if row is not None and row[0]:
+        return Path(str(row[0]))
+    return Path(str(connection.execute("PRAGMA database_list").fetchone()[2])).parent
+
+
+def _stored_stat(asset_row) -> dict[str, tuple[int, float]]:
+    """{original: (size, mtime)} as the catalog read them: what a tombstone
+    holds for a file that can't be stat'ed now."""
+    from datetime import datetime
+
+    path = str(asset_row["canonical_path"] or "")
+    try:
+        mtime = datetime.fromisoformat(str(asset_row["modified_time"])).timestamp()
+        size = int(asset_row["file_size"])
+    except (TypeError, ValueError):
+        return {}
+    return {path: (size, mtime)} if path else {}
+
+
+def _record_tombstone(
+    connection: sqlite3.Connection,
+    paths: list[str],
+    stored: dict[str, tuple[int, float]] | None = None,
+) -> None:
     """Remember files removed from the catalog while still on disk, so a watched
     directory's catch-up scan won't auto-re-import them. We only tombstone paths
     that still exist (a disk-delete trashes the file first, so its stat fails and
-    nothing is recorded — those rows would never be needed anyway)."""
+    nothing is recorded — those rows would never be needed anyway).
+
+    A file on a drive that isn't connected is still there as far as anyone
+    knows (#518): it is tombstoned with the size and time the catalog read
+    (`stored`), or the share's catch-up would bring it back when it returns."""
+    states = probe([path for path in paths if path])
     for path in paths:
         if not path:
             continue
-        try:
-            stat = os.stat(path)
-        except OSError:
+        state, stat = states.get(path, ("unknown", None))
+        if stat is not None:
+            size, mtime = int(stat.st_size), float(stat.st_mtime)
+        elif state in ("offline", "unknown") and stored and path in stored:
+            size, mtime = stored[path]
+        else:
             continue  # gone (e.g. disk-delete) → no suppression needed
         connection.execute(
             """
@@ -367,7 +657,7 @@ def _record_tombstone(connection: sqlite3.Connection, paths: list[str]) -> None:
                 mtime = excluded.mtime,
                 deleted_at = CURRENT_TIMESTAMP
             """,
-            (path, stat.st_size, stat.st_mtime),
+            (path, size, mtime),
         )
 
 
@@ -380,7 +670,7 @@ def delete_image_asset_from_catalog(
 ) -> dict[str, object]:
     asset_row = connection.execute(
         """
-        SELECT asset_id, asset_type, canonical_path
+        SELECT asset_id, asset_type, canonical_path, file_size, modified_time
         FROM assets
         WHERE asset_id = ?
         """,
@@ -399,7 +689,7 @@ def delete_image_asset_from_catalog(
     ).fetchall()
     tombstone_paths = {str(asset_row["canonical_path"] or "")}
     tombstone_paths.update(str(row["path"] or "") for row in file_rows)
-    _record_tombstone(connection, [p for p in tombstone_paths if p])
+    _record_tombstone(connection, [p for p in tombstone_paths if p], _stored_stat(asset_row))
 
     deleted_preview_paths: list[str] = []
     preview_rows = connection.execute(
@@ -488,62 +778,56 @@ def delete_image_asset_from_catalog(
 
 
 def summary(connection: sqlite3.Connection) -> dict[str, int]:
+    # Count assets directly from `assets` (covered by idx_assets_type_exists)
+    # instead of three separate COUNT(DISTINCT asset_files.asset_id) JOINs:
+    # every asset has a primary asset_files row (enforced by upserts and
+    # _backfill_asset_files), and the 3-way join scanned hundreds of MB on
+    # catalogs with 100k+ indexed RAW sources.
+    by_type = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT asset_type, COUNT(*) FROM assets WHERE exists_on_disk = 1 GROUP BY asset_type"
+        ).fetchall()
+    }
+    previews = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT kind, COUNT(*) FROM preview_entries WHERE status = 'ready' AND kind IN ('preview', 'preview-hd') GROUP BY kind"
+        ).fetchall()
+    }
+    by_match = {
+        row[0]: int(row[1])
+        for row in connection.execute(
+            "SELECT match_status, COUNT(*) FROM image_lookup_registry GROUP BY match_status"
+        ).fetchall()
+    }
+    raw_cache_row = connection.execute(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN metadata_level != 'full' OR enrichment_status != 'done' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN metadata_level = 'full' AND enrichment_status = 'done' THEN 1 ELSE 0 END), 0)
+        FROM raw_metadata_cache
+        """
+    ).fetchone()
+    # All Assets, Rated, Look-alikes and Recently Added share the same base
+    # view scope (including HIDDEN_RAW_CLAUSE) in one pass.
+    views = count_summary_views(connection)
     return {
-        "assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        "raw_assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.asset_type = 'raw' AND assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        "image_assets": connection.execute(
-            """
-            SELECT COUNT(DISTINCT asset_files.asset_id)
-            FROM asset_files
-            JOIN assets ON assets.asset_id = asset_files.asset_id
-            WHERE assets.asset_type = 'image' AND assets.exists_on_disk = 1
-            """
-        ).fetchone()[0],
-        # What All Assets shows: exports and the RAW files and videos
-        # imported as photos, missing ones included.
-        "browse_assets": count_image_assets(connection, "all"),
-        "roots": connection.execute("SELECT COUNT(*) FROM catalog_roots WHERE is_active = 1").fetchone()[0],
-        "preview_ready": connection.execute(
-            "SELECT COUNT(*) FROM preview_entries WHERE kind = 'preview' AND status = 'ready'"
-        ).fetchone()[0],
-        "preview_hd_ready": connection.execute(
-            "SELECT COUNT(*) FROM preview_entries WHERE kind = 'preview-hd' AND status = 'ready'"
-        ).fetchone()[0],
-        "pending_matches": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'pending_confirmation'"
-        ).fetchone()[0],
-        "confirmed_matches": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status IN ('auto_bound', 'manual_confirmed')"
-        ).fetchone()[0],
-        "unmatched_images": connection.execute(
-            "SELECT COUNT(*) FROM image_lookup_registry WHERE match_status = 'unmatched'"
-        ).fetchone()[0],
-        "raw_fast_only": connection.execute(
-            "SELECT COUNT(*) FROM raw_metadata_cache WHERE metadata_level != 'full' OR enrichment_status != 'done'"
-        ).fetchone()[0],
-        "raw_enriched": connection.execute(
-            "SELECT COUNT(*) FROM raw_metadata_cache WHERE metadata_level = 'full' AND enrichment_status = 'done'"
-        ).fetchone()[0],
-        # The sidebar's Rated / Look-alikes / Recently Added: the same WHERE
-        # as the grid they open, so the RAW of a merged RAW+JPG pair is no
-        # more counted here than it is shown there.
-        "rated_count": count_image_assets(connection, "rated"),
-        "lookalike_count": count_image_assets(connection, "lookalikes"),
-        "recently_added_count": count_image_assets(connection, "recent"),
+        "assets": sum(by_type.values()),
+        "raw_assets": by_type.get("raw", 0),
+        "image_assets": by_type.get("image", 0),
+        "browse_assets": views["browse_assets"],
+        "roots": int(connection.execute("SELECT COUNT(*) FROM catalog_roots WHERE is_active = 1").fetchone()[0]),
+        "preview_ready": previews.get("preview", 0),
+        "preview_hd_ready": previews.get("preview-hd", 0),
+        "pending_matches": by_match.get("pending_confirmation", 0),
+        "confirmed_matches": by_match.get("auto_bound", 0) + by_match.get("manual_confirmed", 0),
+        "unmatched_images": by_match.get("unmatched", 0),
+        "raw_fast_only": int(raw_cache_row[0]),
+        "raw_enriched": int(raw_cache_row[1]),
+        "rated_count": views["rated_count"],
+        "lookalike_count": views["lookalike_count"],
+        "recently_added_count": views["recently_added_count"],
     }
 
 

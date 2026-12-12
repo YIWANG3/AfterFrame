@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Album, ChevronDown, ChevronRight, EyeOff, Folder, FolderCog, FolderSearch, FolderUp, FolderX, HardDrive, Plus, RefreshCw, Search, Trash2, FolderSync, Eye, X } from "lucide-react";
 import FaceMenu from "./FaceMenu";
 import { SectionHeading, useSectionOpen } from "./SidebarSection";
-import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isWithin, syncedBy, visibleRows } from "./diskFolderTree";
+import { DISK_FOLDER_SORTS, ancestorsOf, canHideLevel, folderName, isSynced, isWithin, showsAutoSync, syncedBy, visibleRows } from "./diskFolderTree";
 import SectionMoreMenu from "./SectionMoreMenu";
 import { setSidebarHidden } from "./sidebarLayout";
 import { usePref } from "../hooks/usePref";
@@ -51,7 +51,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
   return (
     <div
       className={[
-        !open ? "shrink-0" : "flex max-h-[45%] min-h-0 shrink flex-col",
+        !open ? "shrink-0" : "flex min-h-0 shrink flex-col",
         dropActive ? "relative after:pointer-events-none after:absolute after:inset-x-0 after:-top-1.5 after:bottom-0 after:z-10 after:rounded-md after:ring-1 after:ring-inset after:ring-accent/45" : "",
       ].join(" ")}
       data-disk-folders="true"
@@ -142,8 +142,14 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
             }
             const { folder, depth, expandable, expanded: isOpen } = row;
             const active = activePath === folder.path;
-            const synced = isSynced(folder.path, watchedDirs);
+            const syncHint = autoSyncHint(folder.path, watchedDirs, t);
+            const showSyncIcon = folder.exists && showsAutoSync(folder, watchedDirs);
             const Icon = folder.exists ? Folder : FolderX;
+            const rowTitle = !folder.exists
+              ? `${folder.path}\n${t("diskFolders.missing")}`
+              : syncHint
+                ? `${folder.path}\n${syncHint}`
+                : folder.path;
             // Always the photos in it and every folder under it, open or not.
             const count = folder.total;
             return (
@@ -153,7 +159,7 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
                 tabIndex={0}
                 data-disk-folder={folder.path}
                 data-missing={folder.exists ? undefined : "true"}
-                title={folder.exists ? folder.path : `${folder.path}\n${t("diskFolders.missing")}`}
+                title={rowTitle}
                 onClick={() => onOpen(folder.path)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") onOpen(folder.path);
@@ -170,9 +176,14 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
                 style={{ paddingLeft: `calc(10px + ${depth} * 14px)` }}
               >
                 <span className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-                  <Icon className={`h-4 w-4 shrink-0 stroke-[1.6] ${active ? "text-accent" : ""} ${folder.exists ? "" : "text-muted2"}`} />
+                  {showSyncIcon ? (
+                    <span data-auto-synced="true" role="img" aria-label={syncHint} title={syncHint} className="inline-flex shrink-0">
+                      <FolderSync aria-hidden="true" className={`h-4 w-4 stroke-[1.6] ${active ? "text-accent" : "text-text"}`} />
+                    </span>
+                  ) : (
+                    <Icon className={`h-4 w-4 shrink-0 stroke-[1.6] ${active ? "text-accent" : ""} ${folder.exists ? "" : "text-muted2"}`} />
+                  )}
                   <span className={`min-w-0 truncate text-[13px] ${folder.exists ? "" : "text-muted2"}`}>{folder.name}</span>
-                  {synced && <AutoSyncMark path={folder.path} watchedDirs={watchedDirs} />}
                 </span>
                 <span className="flex shrink-0 items-center gap-1">
                   <span className={`text-[11px] tabular-nums ${active ? "text-accent" : "text-muted2"}`}>{count}</span>
@@ -199,19 +210,31 @@ export default function DiskFolders({ folders, watchedDirs, activePath, onOpen, 
   );
 }
 
-// The auto-sync mark, in the sidebar and on the manager's Folders tab. It is
-// a state, not a button, so hovered it says what it means, and for a folder
+export function autoSyncHint(path, watchedDirs, t) {
+  const by = syncedBy(path, watchedDirs);
+  if (!by) return null;
+  return isWithin(by, path)
+    ? t("diskFolders.autoSyncedHint")
+    : t("diskFolders.autoSyncedVia", { name: folderName(by) });
+}
+
+// The auto-sync status pill on the manager's Folders tab (the sidebar encodes
+// auto-sync on the folder's own FolderSync icon instead). It is a read-only
+// state, not a button: hovered, it explains what it means and, for a folder
 // under a watched one, which folder it follows.
 export function AutoSyncMark({ path, watchedDirs }) {
   const { t } = useTranslation("nav");
-  const by = syncedBy(path, watchedDirs);
-  if (!by) return null;
-  const label = isWithin(by, path)
-    ? t("diskFolders.autoSyncedHint")
-    : t("diskFolders.autoSyncedVia", { name: folderName(by) });
+  const label = autoSyncHint(path, watchedDirs, t);
+  if (!label) return null;
   return (
-    <span data-auto-synced="true" role="img" aria-label={label} title={label} className="inline-flex shrink-0">
-      <RefreshCw aria-hidden="true" className="h-3 w-3 text-muted2" />
+    <span
+      data-auto-synced="true"
+      aria-label={label}
+      title={label}
+      className="inline-flex shrink-0 items-center gap-1 rounded border border-border/70 px-1 text-[10px] text-muted"
+    >
+      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[rgb(var(--success-color))]" />
+      <span>{t("diskFolders.autoSyncBadge")}</span>
     </span>
   );
 }

@@ -19,6 +19,10 @@ const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
 const FIX = path.join(__dirname, "fixtures", "frame-backgrounds-1600.jpg");
 // One blue all over: photo colours must still make a gradient of it.
 const FIX_FLAT = path.join(__dirname, "fixtures", "frame-backgrounds-flat.jpg");
+// A big grey photo, a little blue at the top and a little brown below, under
+// heavy noise: its colours must not depend on the size they are read at.
+const FIX_NOISY = path.join(__dirname, "fixtures", "frame-backgrounds-noisy.jpg");
+const NOISY_W = 4400, NOISY_H = 2800; // the preview is 2200 wide
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-frame-bg-"));
 const SHOTS = path.join(__dirname, "..", "test-results", "frame-backgrounds");
 
@@ -34,6 +38,15 @@ async function makeFixture() {
   await sharp(raw, { raw: { width: SRC_W, height: SRC_H, channels: 3 } }).jpeg({ quality: 95 }).toFile(FIX);
   await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: BLUE[0], g: BLUE[1], b: BLUE[2] } } })
     .jpeg({ quality: 95 }).toFile(FIX_FLAT);
+  const noisy = Buffer.alloc(NOISY_W * NOISY_H * 3);
+  let seed = 7; // the same noise every run
+  for (let i = 0; i < noisy.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const c = i < noisy.length / 2 ? [110, 120, 150] : [150, 125, 105];
+    noisy[i] = c[i % 3] + (seed / 2 ** 32 - 0.5) * 160;
+  }
+  await sharp(noisy, { raw: { width: NOISY_W, height: NOISY_H, channels: 3 } })
+    .jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toFile(FIX_NOISY);
 }
 
 async function readPixels(file) {
@@ -54,7 +67,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     ({ app, window, userDataDir } = await launchApp({ testName: "frame-backgrounds" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("frame"));
     await expect(window.locator("[data-frame-photo-bg]")).toBeVisible();
@@ -62,7 +75,7 @@ test.describe("Frame backgrounds made from the photo", () => {
   test.afterAll(async () => {
     await closeApp(app, userDataDir);
     fs.rmSync(tmp, { recursive: true, force: true });
-    try { fs.rmSync(FIX, { force: true }); fs.rmSync(FIX_FLAT, { force: true }); } catch { /* ignore */ }
+    try { for (const f of [FIX, FIX_FLAT, FIX_NOISY]) fs.rmSync(f, { force: true }); } catch { /* ignore */ }
   });
 
   const state = () => window.evaluate(() => window.__afterframeTest.getState());
@@ -220,6 +233,34 @@ test.describe("Frame backgrounds made from the photo", () => {
     expect(lum(top) - lum(bottom)).toBeGreaterThan(25);
   });
 
+  test("photo colours on a big noisy photo: the preview shows the colours the file gets", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX_NOISY);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("frame"));
+    await window.locator('[data-bg-mode="palette"]').click();
+    await expect.poll(async () => (await state()).canvasBg?.mode).toBe("palette");
+    const preview = window.locator('canvas[data-frame-background="palette"]');
+    await expect(preview).toBeVisible();
+    // The middle of a row, 1% in from the top and from the bottom.
+    const shown = await preview.evaluate((canvas) => {
+      const c = document.createElement("canvas");
+      c.width = canvas.width;
+      c.height = canvas.height;
+      const x = c.getContext("2d", { willReadFrequently: true });
+      x.drawImage(canvas, 0, 0);
+      return [0.01, 0.99].map((t) => [...x.getImageData(Math.round(c.width / 2), Math.round(c.height * t), 1, 1).data].slice(0, 3));
+    });
+
+    const { info, at } = await readPixels(await saveTo("noisy-palette.jpg"));
+    expect(info.width).toBe(NOISY_W + Math.round(2 * 0.08 * NOISY_H));
+    [0.01, 0.99].forEach((t, i) => {
+      const saved = at(info.width / 2, info.height * t);
+      saved.forEach((v, c) => expect(Math.abs(v - shown[i][c]), `${shown[i]} in the preview, ${saved} in the file`).toBeLessThan(8));
+    });
+    await clearToasts(); // one more save than before: not over the next test's controls
+  });
+
   test("a ratio picked before the blur still gets the blur its margin", async () => {
     // A ratio only widens one axis: picked first, it used to keep the 8%
     // margin away, leaving the photo flush against the sides.
@@ -248,14 +289,20 @@ test.describe("Frame backgrounds made from the photo", () => {
     expect(info.width / info.height).toBeCloseTo(4 / 5, 2);
   });
 
-  test("a template's dark text turns light on a blurred photo, in the same undo step", async () => {
+  // A photo with a camera, in a white bar with dark text on it.
+  const modelText = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II");
+  const model = async () => (await modelText())?.fillColor;
+  async function openInBar() {
     await window.evaluate(() => window.__afterframeTest.closeEditor());
     const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
       .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
     await openEditorOn(window, row, "frame");
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-full"));
-    const model = async () => (await state()).layers.find((l) => l.fromPreset && l.text === "Canon EOS R6 Mark II")?.fillColor;
     await expect.poll(model).toBe("#1a1a1a");
+  }
+
+  test("a template's dark text turns light on a blurred photo, in the same undo step", async () => {
+    await openInBar();
     await window.locator('[data-bg-mode="blur"]').click();
     await expect.poll(async () => (await state()).canvasBg?.mode).toBe("blur");
     await expect.poll(model).toBe("#f4f4f4");
@@ -264,6 +311,38 @@ test.describe("Frame backgrounds made from the photo", () => {
     await window.evaluate(() => window.__afterframeTest.undo());
     await expect.poll(async () => (await state()).canvasBg?.mode ?? null).not.toBe("blur");
     expect(await model()).toBe("#1a1a1a");
+  });
+
+  test("a frame text typed just before another background is picked is a step of its own", async () => {
+    await openInBar();
+    const { id, text } = await modelText();
+    const now = async () => {
+      await window.evaluate(() => window.__afterframeTest.waitForRender()); // the layers are the rendered ones
+      const { canvasBg, layers, historyIndex } = await state();
+      const layer = layers.find((l) => l.id === id);
+      return { bg: canvasBg.color, text: layer.text, color: layer.fillColor, historyIndex };
+    };
+    const before = await now();
+    expect(before).toMatchObject({ bg: "#ffffff", text, color: "#1a1a1a" });
+    await window.evaluate((layerId) => window.__afterframeTest.selectLayers([layerId]), id);
+    const area = window.locator('[data-editor-section="Content"] textarea');
+    await expect(area).toHaveValue(text);
+
+    // Both in one go: after a moment of rest the typing is a step anyway.
+    await area.evaluate((el) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, "Mine");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-bg-color="#000000"]').click();
+    });
+    await expect.poll(async () => (await now()).bg).toBe("#000000");
+    expect(await now()).toEqual({ bg: "#000000", text: "Mine", color: "#f4f4f4", historyIndex: before.historyIndex + 2 });
+
+    const undo = () => window.evaluate(() => window.__afterframeTest.undo());
+    await undo();
+    await expect.poll(async () => (await now()).bg).toBe("#ffffff");
+    expect(await now()).toEqual({ bg: "#ffffff", text: "Mine", color: "#1a1a1a", historyIndex: before.historyIndex + 1 });
+    await undo();
+    await expect.poll(now).toEqual(before);
   });
 
   test("photo-background presets: blur, ratio, corners and shadow in one step; a template without them drops them", async () => {

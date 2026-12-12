@@ -3,23 +3,38 @@
 
 const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
+const { deleteFromDisk } = require("../deleteFromDisk");
 const { transferFiles } = require("../fileTransfer");
+const { createRevealer } = require("../revealFiles");
+const { selectInExplorer } = require("../revealWindows");
+const originals = require("../media/originalFiles");
 
-function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
+function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
-  const { cacheName, fullRenderNeeded, pruneCache, readRenderer, writeRenderer } = require("../rawEditSource");
+  const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
   // t() returns a translator bound to the current locale.
   const tr = () => t();
 
-  ipcMain.handle("workspace:reveal", (_event, targetPath) => {
-    if (!targetPath) return false;
-    // Don't silently no-op on a moved/deleted original — report it so the
-    // renderer can toast instead of opening Finder with nothing selected.
-    if (!fs.existsSync(targetPath)) return false;
-    shell.showItemInFolder(targetPath);
-    return true;
+  // Show in Finder (../revealFiles.js). A moved or deleted original reveals
+  // nothing and answers false, rather than opening Finder with nothing
+  // selected.
+  let fileDragAddon;
+  const reveal = createRevealer({
+    shell, platform, exists: originals.exists,
+    loadAddon: () => {
+      if (fileDragAddon === undefined) {
+        fileDragAddon = null;
+        try { fileDragAddon = require(path.join(nativeBin || "", "file-drag.node")); } catch (err) { console.warn("[reveal] addon unavailable:", err?.message || err); }
+      }
+      return fileDragAddon;
+    },
+    selectInExplorer,
+    log: process.env.AFTERFRAME_REVEAL_LOG, appendFile: fs.appendFileSync,
   });
+  ipcMain.handle("workspace:reveal", (_event, targetPath) => reveal(targetPath ? [targetPath] : []));
+  // Several photos, every one selected.
+  ipcMain.handle("workspace:reveal-paths", (_event, paths) => reveal(Array.isArray(paths) ? paths : []));
 
   // Full-library missing-file sweep (File ▸ Verify Files menu action).
   ipcMain.handle("workspace:verify-assets", withCatalog(getCatalogState, null, (_event, options) => commands.verifyAssets(options || {})));
@@ -87,16 +102,18 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
     return outcome;
   }));
 
-  // Copy Files To… / Move Files To… on a collection (../fileTransfer.js):
+  // Copy Files To… / Move Files To… (../fileTransfer.js) on a collection
+  // (`collectionId`) or on the photos selected in the gallery (`assetIds`):
   // asks for the folder unless `folder` says, then copies or moves the files
-  // of its photos there, telling the window how far it got. Returns the
+  // of those photos there, telling the window how far it got. Returns the
   // counts, {status:"cancelled"}, {status:"empty"} (nothing to take) or
   // {status:"inside_catalog"} (a folder inside the library).
-  ipcMain.handle("workspace:transfer-collection-files", withCatalog(getCatalogState, null, async (event, options) => {
+  ipcMain.handle("workspace:transfer-files", withCatalog(getCatalogState, null, async (event, options) => {
     const opts = options || {};
     const mode = opts.mode === "move" ? "move" : "copy";
-    if (!opts.collectionId) return null;
-    const entries = await commands.collectionFiles(opts.collectionId);
+    const assetIds = Array.isArray(opts.assetIds) ? opts.assetIds.filter(Boolean) : [];
+    if (!opts.collectionId && !assetIds.length) return null;
+    const entries = opts.collectionId ? await commands.collectionFiles(opts.collectionId) : await commands.assetFiles(assetIds);
     if (!entries?.length) return { status: "empty" };
     let folder = opts.folder;
     if (!folder) {
@@ -165,45 +182,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
   // LUT tool grades Apple's rendering of the RAW, without the camera's look
   // (docs/lut-plan.md). { path, full, renderer } or null when there is no RAW
   // to read; renderer is "image-io" / "libraw" for a render, null for the HD.
-  ipcMain.handle("workspace:raw-edit-source", async (_event, options) => {
-    const rawPath = options?.path ? String(options.path) : "";
-    if (!rawPath || !fs.existsSync(rawPath)) return null;
-    const hdPath = options?.hdPath ? String(options.hdPath) : "";
-    if (!options?.neutral && hdPath && fs.existsSync(hdPath)) {
-      const sharp = require("../sharp");
-      const hdSize = await sharp(hdPath).metadata().catch(() => null);
-      if (!fullRenderNeeded(hdSize, { width: options.width, height: options.height })) return { path: hdPath, full: false };
-    }
-    if (!getUserDataPath) return hdPath ? { path: hdPath, full: false } : null;
-    const dir = path.join(getUserDataPath(), "raw-edit-cache");
-    const target = path.join(dir, cacheName(rawPath, fs.statSync(rawPath)));
-    let renderer;
-    if (fs.existsSync(target)) {
-      const now = new Date();
-      fs.utimesSync(target, now, now); // most recently used
-      renderer = readRenderer(target);
-    } else {
-      try {
-        renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
-        if (renderer) writeRenderer(target, renderer);
-      } catch (err) {
-        // The HD is still something to edit; a render that failed is no reason
-        // to keep the editor from opening. Its size goes with it, so the editor
-        // can say a save will have that many pixels and not the RAW's (a JPEG
-        // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
-        console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
-        if (!hdPath) return null;
-        const hdSize = await require("../sharp")(hdPath).metadata().catch(() => null);
-        return {
-          path: hdPath, full: false, renderer: null, error: String(err?.message || err),
-          width: hdSize?.width || null, height: hdSize?.height || null,
-        };
-      }
-      pruneCache(dir);
-    }
-    addAllowedMediaDir(dir);
-    return { path: target, full: true, renderer };
-  });
+  ipcMain.handle("workspace:raw-edit-source", (_event, options) => rawEditSource(options));
 
   ipcMain.handle("workspace:open-external", (_event, url) => {
     if (!url || typeof url !== "string") return false;
@@ -241,32 +220,20 @@ function register({ ipcMain, shell, dialog, BrowserWindow, commands, media: { ad
     });
   });
 
-  // Delete from disk: move the originals to the OS trash (recoverable), THEN
-  // drop them from the catalog. Trashing first means the file is already gone
-  // when the sidecar delete runs, so no tombstone is written (none is needed —
-  // a trashed file can't reappear in a watched dir). Paths come from the
-  // renderer (it has image_path per asset); we still trash defensively.
-  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => {
-    const ids = [...new Set((payload?.assetIds || []).filter(Boolean))];
-    if (!ids.length) return { deleted: [], trashed: 0, failed: [] };
-    // A merged RAW+JPG pair is one photo: its RAW goes to the trash with it.
-    const pairs = await commands.rawPairFiles(ids).catch(() => []);
-    const paths = [...new Set([...(payload?.paths || []), ...(pairs || []).map((pair) => pair.raw_path)].filter(Boolean))];
-    const failed = [];
-    let trashed = 0;
-    for (const p of paths) {
-      try {
-        if (fs.existsSync(p)) {
-          await shell.trashItem(p);
-          trashed += 1;
-        }
-      } catch (err) {
-        failed.push({ path: p, error: err?.message || String(err) });
-      }
-    }
-    const deleted = await commands.deleteImageAssets(ids);
-    return { deleted, trashed, failed };
-  });
+  // Delete from disk: the originals to the OS trash (recoverable), then the
+  // photos out of the catalog; never a photo whose drive isn't connected, nor
+  // one whose file the Trash refused (../deleteFromDisk.js). With `permanent:
+  // true` (only after the renderer's second confirmation when a volume has no
+  // Trash, e.g. SMB/NAS), unlinks exactly the files that confirmation named
+  // (`files`: asset id → paths), and only those of the photos' own.
+  ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
+    commands,
+    assetIds: payload?.assetIds,
+    paths: payload?.paths,
+    permanent: Boolean(payload?.permanent),
+    files: payload?.permanent ? payload?.files : null,
+    trashItem: (file) => shell.trashItem(file),
+  }));
 }
 
 module.exports = { register };

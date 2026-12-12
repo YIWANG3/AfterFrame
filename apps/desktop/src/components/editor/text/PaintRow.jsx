@@ -75,7 +75,9 @@ export function PaintRow({ paint, availableModes, onUpdate, opacityValue, onOpac
 
 // Shared stroke/outline row — PaintRow with a trailing px NumberInput. Used for
 // both the text Stroke section and the sticker Outline section so visual
-// changes only need to happen here.
+// changes only need to happen here. The range reaches as far as the width:
+// layers are shown against the output, so a small crop with margins can show a
+// stroke of 8 as 64, and a cap of 50 would cut it at the first touch.
 export function StrokeFieldRow({ paint, availableModes, onPaintUpdate, width, maxWidth, onWidthChange }) {
   return (
     <PaintRow
@@ -88,7 +90,7 @@ export function StrokeFieldRow({ paint, availableModes, onPaintUpdate, width, ma
             drag
             value={width ?? 0}
             min={0}
-            max={maxWidth}
+            max={Math.max(maxWidth, width ?? 0)}
             onChange={onWidthChange}
             className="w-10"
           />
@@ -101,9 +103,12 @@ export function StrokeFieldRow({ paint, availableModes, onPaintUpdate, width, ma
 
 // Shared shadow row — color picker + X/Y/Blur stacked fields. Used by both
 // text and sticker shadows (field names are identical: shadowColor/X/Y/Blur/
-// shadowOpacity). Caller passes the layer and a patch-style onChange.
+// shadowOpacity). Caller passes the layer and a patch-style onChange. The
+// ranges reach as far as the values, as the stroke's does.
 export function ShadowFieldRow({ layer, onChange }) {
   const { t } = useTranslation("editor");
+  const x = layer.shadowX ?? 0;
+  const y = layer.shadowY ?? 0;
   return (
     <div className="mt-2 flex items-stretch gap-2">
       <StackedColorField
@@ -114,9 +119,9 @@ export function ShadowFieldRow({ layer, onChange }) {
         onOpacityChange={(v) => onChange({ shadowOpacity: Math.round(v * 100) })}
         presets={COLOR_SWATCHES}
       />
-      <StackedField label="X" value={layer.shadowX} min={-50} max={50} onChange={(v) => onChange({ shadowX: v })} />
-      <StackedField label="Y" value={layer.shadowY} min={-50} max={50} onChange={(v) => onChange({ shadowY: v })} />
-      <StackedField label={t("text.blur")} value={layer.shadowBlur} min={0} max={100} onChange={(v) => onChange({ shadowBlur: v })} />
+      <StackedField label="X" value={layer.shadowX} min={Math.min(-50, x)} max={Math.max(50, x)} onChange={(v) => onChange({ shadowX: v })} />
+      <StackedField label="Y" value={layer.shadowY} min={Math.min(-50, y)} max={Math.max(50, y)} onChange={(v) => onChange({ shadowY: v })} />
+      <StackedField label={t("text.blur")} value={layer.shadowBlur} min={0} max={Math.max(100, layer.shadowBlur ?? 0)} onChange={(v) => onChange({ shadowBlur: v })} />
     </div>
   );
 }

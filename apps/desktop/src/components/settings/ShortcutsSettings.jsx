@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Lock, Plus, RotateCcw, X } from "lucide-react";
 import api from "../../api";
 import { confirm } from "../confirm";
+import KeyCaps, { KeyGlyphs } from "./KeyCaps";
 import { Group, SecondaryButton } from "./SettingsPrimitives";
 import {
   SHORTCUT_GROUPS,
@@ -31,17 +32,8 @@ import {
 
 const MAX_KEYS = 3;
 
-function KeyCap({ children, muted = false, className = "" }) {
-  return (
-    <span className={[
-      "inline-flex h-6 min-w-[24px] items-center justify-center rounded border px-1.5 font-mono text-[11px] leading-none",
-      muted ? "border-border/50 bg-transparent text-muted2" : "border-border bg-app text-text",
-      className,
-    ].join(" ")}>
-      {children}
-    </span>
-  );
-}
+// An action's name; the web has its own for some (`<id>_web`).
+const actionName = (t, id) => t(`shortcuts.actions.${id}`, { context: api.capabilities.web ? "web" : undefined });
 
 // Listens for the next key combination while focused. Modifiers held alone
 // show as they are pressed; Escape alone cancels; anything else is the answer.
@@ -84,7 +76,7 @@ function KeyRecorder({ onRecord, onCancel }) {
         setHeld(binding?.endsWith("+") ? binding : "");
       }}
     >
-      {held ? formatKeys(held) : t("shortcuts.pressKeys")}
+      {held ? <KeyGlyphs binding={held} /> : t("shortcuts.pressKeys")}
     </button>
   );
 }
@@ -92,13 +84,13 @@ function KeyRecorder({ onRecord, onCancel }) {
 function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRecording, notice, onResolve, onDismiss }) {
   const { t } = useTranslation("settings");
   const keys = bindingsFor(action.id);
-  const label = t(`shortcuts.actions.${action.id}`);
+  const label = actionName(t, action.id);
   const recordingIndex = recording?.id === action.id ? recording.index : undefined;
   return (
     <div className="border-b border-border/50 py-2 last:border-b-0" data-shortcut-row={action.id}>
       <div className="flex min-h-[28px] items-center justify-between gap-4">
         <div className="min-w-0 flex-1 text-[12px] text-text">{label}</div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1.5">
           {keys.map((binding, index) => (recordingIndex === index ? (
             <KeyRecorder key={`rec-${index}`} onRecord={(next) => onRecorded(action.id, index, next)} onCancel={onCancelRecording} />
           ) : (
@@ -110,7 +102,7 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
                 data-shortcut-key={binding}
                 className="rounded transition-shadow hover:ring-1 hover:ring-accent/60"
               >
-                <KeyCap>{formatKeys(binding)}</KeyCap>
+                <KeyCaps binding={binding} />
               </button>
               <button
                 type="button"
@@ -158,7 +150,7 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
             {notice.kind === "conflict"
               ? t("shortcuts.conflict", {
                 keys: formatKeys(notice.binding),
-                actions: notice.conflicts.map((id) => t(`shortcuts.actions.${id}`)).join(t("shortcuts.listSeparator")),
+                actions: notice.conflicts.map((id) => actionName(t, id)).join(t("shortcuts.listSeparator")),
               })
               : t(`shortcuts.problem.${notice.kind}`, { keys: formatKeys(notice.binding) })}
           </span>
@@ -184,11 +176,13 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
 
 function FixedRow({ entry }) {
   const { t } = useTranslation("settings");
+  // A name may say what Shift does: ⇧ on a Mac, as the key caps beside it.
+  const shift = shortcutPlatform() === "darwin" ? "⇧" : "Shift";
   return (
     <div className="flex min-h-[28px] items-center justify-between gap-4 border-b border-border/50 py-2 last:border-b-0" data-shortcut-fixed={entry.id}>
-      <div className="min-w-0 flex-1 text-[12px] text-muted">{t(`shortcuts.fixed.${entry.id.slice("fixed.".length)}`)}</div>
-      <div className="flex shrink-0 items-center gap-1.5" title={t("shortcuts.locked")}>
-        {entry.keys.map((binding) => <KeyCap key={binding} muted>{formatKeys(binding)}</KeyCap>)}
+      <div className="min-w-0 flex-1 text-[12px] text-muted">{t(`shortcuts.fixed.${entry.id.slice("fixed.".length)}`, { shift })}</div>
+      <div className="flex shrink-0 items-center gap-2.5" title={t("shortcuts.locked")}>
+        {(entry.shown ?? entry.keys).map((binding) => <KeyCaps key={binding} binding={binding} muted />)}
         <span className="inline-flex h-6 w-6 items-center justify-center text-muted2/70"><Lock className="h-3 w-3" /></span>
       </div>
     </div>

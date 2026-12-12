@@ -1,71 +1,262 @@
-// Save / export pipeline for the editor. Owns the `saving` flag and the three
-// entry points (execute to a path, Export = pick-a-path, Quick Save = derive a
-// path), delegating the actual compositing to saveEditedImage. Extracted from
-// EditorOverlay (Phase 2).
+// The editor's two saves: Save As writes the edit to a new file, Overwrite over
+// the photo itself. Both save the document (render/saveDocument.js).
 //
-// The caller passes `buildSaveArgs(savePath)` — a closure that assembles the
-// full saveEditedImage argument object from the editor's current state. It's
-// read through a ref so `executeSave`/`executeSaveRef` always run against the
-// latest state (the E2E backdoor calls executeSaveRef after transforms). The
-// path refs are owned by EditorOverlay (reset + Apply also touch them) and
-// passed in. `joinFolder` puts the saved asset in the folder the editor was
-// opened from, when that box is ticked.
+// The caller passes `buildSave()`, which gives the document as it is at that moment and
+// what it is drawn with ({ doc, env, photo }: photo { sid, picture, pixelPath }, the
+// picture of the photo and the file it is the pixels of), and `savedEdit()`, what of
+// the same edit goes into the file (render/saveArgs.js savedEdit, with the depth field),
+// which Overwrite tells a change by (savedOutput.js). Both are read through refs, so
+// `executeSave`/`executeSaveRef` always run against the latest render (the E2E backdoor
+// calls executeSaveRef after transforms). `shownEdit` is what is rendered of it, for what
+// is shown of the saves; they go by the edit itself.
+// `joinFolder` puts a saved copy in the folder the editor was opened from,
+// when that box is ticked. `original` is useHeldOriginal's, `sourceVersion`
+// useEditorImage's. `settle({ limit, isWanted })` (useLayoutEnv's) waits until what
+// the edit is drawn with has come, or failed: a save writes nothing before, nor is it
+// told whether there is anything new to write. `exportNative`: the edit is saved at the
+// photo's own size (renderPlan.savedScaleOf); one saved smaller is not written over the photo,
+// whose size it would take away, and the Save key is Save As for it.
+// The split tool's export (useSplitExport) waits and writes through the same two:
+// `ready(on, message)` and `writeSlices(save, { savePaths, onProgress })`.
 
 import api from "../../../api";
+import { exportOptions, saveTarget } from "../../../exports/presets";
 import { useRef, useState } from "react";
-import { saveEditedImage } from "../render/saveImage";
+import { confirm } from "../../confirm";
+import { saveDocument } from "../render/saveDocument";
 import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
+import { overwriteTarget } from "./useHeldOriginal";
+import { OverwriteRefused } from "../overwriteRefused";
+import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
+import { fileName } from "../../../utils/format";
+import { filesReplaced } from "../../../utils/replacedFiles";
 import { saveFilters } from "../../../../shared/formats.mjs";
 
 // JPEG, PNG and WebP: what the format registry says an edited photo is saved as.
 const SAVE_FILTERS = saveFilters();
 
+// The photo's previews are made again under their old names. A detail of it
+// (asset-detail) has other names for them than the grid's item.
+const previewsOf = (record) => [
+  record?.preview_path, record?.preview_hd_path, record?.image_preview_path, record?.image_preview_hd_path,
+];
+
+// How long a save waits for what the edit is drawn with: a logo, a font, the EXIF.
+const SETTLE_LIMIT_MS = 10_000;
+// How soon a save that waits lets go once another photo is open.
+const LEFT_POLL_MS = 100;
+
+// The Mac's dialogs may answer in other code points than the name was read in.
+const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize("NFC") === b.normalize("NFC"));
+
 export function useEditorSave({
-  saveBasePath, buildSaveArgs, canSave, quickSavePathRef,
-  onSaveComplete, pushToast, t, onSaveStart, joinFolder,
+  item, saveBasePath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
+  onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null,
 }) {
-  const [saving, setSaving] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
   // Latest-value refs so the async callbacks don't capture stale closures.
-  const buildArgsRef = useRef(buildSaveArgs); buildArgsRef.current = buildSaveArgs;
+  const buildSaveRef = useRef(buildSave); buildSaveRef.current = buildSave;
+  const savedEditRef = useRef(savedEdit); savedEditRef.current = savedEdit;
   const canSaveRef = useRef(canSave); canSaveRef.current = canSave;
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
-  const savingRef = useRef(false); savingRef.current = saving;
+  const settleRef = useRef(settle); settleRef.current = settle;
+  // From the press to the end of the save, its dialog included: Return on a
+  // button left focused behind the confirmation presses it again.
+  const busyRef = useRef(false);
   const executeSaveRef = useRef(null);
 
-  async function executeSave(savePath) {
-    setSaving(true);
-    onSaveStart?.();
+  const offersOverwrite = api.has("overwriteOriginal");
+  const ofItsFormat = offersOverwrite && overwriteTarget(item) !== null;
+  const canOverwrite = ofItsFormat && exportNative;
+  // Why a photo of a format that can be overwritten can't be now: "size", or null.
+  const overwriteReason = ofItsFormat && !exportNative ? "size" : null;
+  const whyNot = () => (overwriteReason ? t(`overlay.overwriteRefused.${overwriteReason}`) : t("overlay.overwriteUnsupported"));
+  const { stay } = original;
+  // Does a save of this edit put anything in the file that it doesn't have?
+  const isNew = (edit, on = stay) => !sameOutput(outputOf(edit), on.written ?? UNEDITED);
+  const hasChanges = isNew(shownEdit);
+
+  function say(title, message) {
+    pushToast?.({ title, message, ttl: 20_000 });
+  }
+
+  // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
+  // False when another photo is open by then, or it took too long, which is said
+  // (`message`, the save's by default). settle()
+  // looks at isWanted only when something it waits for comes: another photo ends the wait
+  // here at once, or a save on it would be dropped as one at a time with this one.
+  async function ready(on, message = t("overlay.saveNotReady")) {
+    const wait = settleRef.current;
+    let poll;
+    const left = new Promise((resolve) => {
+      poll = setInterval(() => {
+        if (!original.isOpen(on)) resolve(false);
+      }, LEFT_POLL_MS);
+    });
+    let settled;
     try {
-      const saved = await saveEditedImage(buildArgsRef.current(savePath));
-      await joinFolderRef.current?.([saved?.assetId]);
-      onSaveComplete?.(savePath);
-    } catch (error) {
-      pushToast?.({
-        title: t("overlay.saveFailed"),
-        message: error instanceof Error ? error.message : t("overlay.saveFailedMsg"),
-        ttl: 20_000,
-      });
+      settled = !wait || await Promise.race([wait({ limit: SETTLE_LIMIT_MS, isWanted: () => original.isOpen(on) }), left]);
     } finally {
-      setSaving(false);
+      clearInterval(poll);
+    }
+    if (!original.isOpen(on)) return false;
+    if (!settled) say(message);
+    return settled;
+  }
+
+  // The document of `save` (buildSave's) written to `savePath`, its photo's pixels read
+  // from `pixelPath`, of the `version` the editor loaded where that is known. A version
+  // of the photo (or of the RAW its pixels are a picture of).
+  // A RAW's EXIF is read from the RAW, not from the picture it is edited as: that is
+  // the app's own (its HD preview, or a render an agent's batch may have pruned since),
+  // and a save that read it lost the camera's make, date and place unsaid.
+  // `slices` ({ savePaths, onProgress }): the artboard's slices, not one file.
+  function writeDocument(save, savePath, { pixelPath, version, overwrite = null, slices = null, options }) {
+    const { doc, env, photo } = save;
+    const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
+    const ofTheRaw = !overwrite && item?.asset_type === "raw" && pixelPath !== saveBasePath;
+    return saveDocument(doc, { ...env, sources }, {
+      savePath, originPath: saveBasePath, register: "best-effort", overwrite, ...(ofTheRaw ? { metadataPath: saveBasePath } : null),
+      ...options, ...(slices ? { slices } : null),
+    });
+  }
+
+  // The file a Save As reads the photo's pixels from, and its version where that is the
+  // photo's own: not the copy, nor the picture a RAW is edited as. Those are the app's
+  // own, and a render of a RAW gets a new time whenever it is used.
+  const readFrom = ({ photo: { pixelPath } }) => ({ pixelPath, version: pixelPath === saveBasePath ? sourceVersion : null });
+
+  async function save(kind, write) {
+    setSaving(kind);
+    try {
+      await write();
+    } catch (error) {
+      const refused = error instanceof OverwriteRefused && t(`overlay.overwriteRefused.${error.reason}`);
+      say(t("overlay.saveFailed"), refused || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
+    } finally {
+      setSaving(null);
     }
   }
+
+  async function oneAtATime(run) {
+    if (busyRef.current || !canSaveRef.current()) return;
+    busyRef.current = true;
+    try {
+      await run();
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  const executeSave = (savePath, options) => save("saveAs", async () => {
+    // Of the edit as it is once that has come, not as it was pressed on.
+    if (!(await ready(original.stay))) return;
+    const edit = buildSaveRef.current();
+    const saved = await original.using(writeDocument(edit, savePath, { ...readFrom(edit), options }));
+    await joinFolderRef.current?.([saved?.assetId]);
+    // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
+    // picture the editor has of it is smaller (saveDocument).
+    if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
+    onSaveComplete?.(saved?.path ?? savePath);
+  });
   executeSaveRef.current = executeSave;
 
-  async function handleExport() {
-    if (!canSaveRef.current() || savingRef.current) return;
-    const defaultPath = replaceFileName(saveBasePath, deriveEditedFileName(saveBasePath));
-    const savePath = await api.pickSavePath({ defaultPath, filters: SAVE_FILTERS });
-    if (!savePath) return;
-    await executeSave(savePath);
-  }
-
-  async function handleQuickSave() {
-    if (!canSaveRef.current() || savingRef.current) return;
-    if (!quickSavePathRef.current) {
-      quickSavePathRef.current = replaceFileName(saveBasePath, deriveEditedFileName(saveBasePath));
+  async function overwrite() {
+    // The photo it was pressed on. Whether there is anything new to write is told once
+    // what is drawn has come: a logo on its way is no change, nor its absence one. The
+    // wait shows as the save it is for, as Save As's does.
+    const pressed = original.stay;
+    setSaving("overwrite");
+    let worth;
+    try {
+      worth = (await ready(pressed)) && isNew(savedEditRef.current(), pressed);
+    } finally {
+      setSaving(null);
     }
-    await executeSave(quickSavePathRef.current);
+    if (!worth) return;
+    if (!pressed.written) {
+      const agreed = await confirm({
+        title: t("overlay.overwriteConfirmTitle", { name: fileName(saveBasePath) }),
+        message: t("overlay.overwriteConfirmMessage"),
+        confirmLabel: t("overlay.overwrite"),
+        cancelLabel: t("actions.cancel", { ns: "common" }),
+        danger: true,
+      });
+      if (!agreed) return;
+    }
+    await save("overwrite", async () => {
+      // Closed while it asked, or on another photo: nothing of it goes over this one. What
+      // was edited meanwhile is waited for too.
+      if (!(await ready(pressed))) return;
+      const edit = buildSaveRef.current();
+      const output = outputOf(savedEditRef.current());
+      const saved = await original.overwrite(pressed, saveBasePath, sourceVersion, (held) => writeDocument(edit, saveBasePath, {
+        pixelPath: held.path,
+        version: null,
+        overwrite: {
+          id: held.id,
+          // Every edit undone: the file as it was, not another encoding of it.
+          restore: sameOutput(output, UNEDITED),
+          tooLargeLabel: t("overlay.overwriteTooLarge"),
+        },
+      }));
+      pressed.written = output;
+      // Before anything loads the photo again.
+      const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
+      filesReplaced([saveBasePath, ...previewsOf(item), ...previewsOf(detail)]);
+      if (saved.catalog === null) {
+        say(t("overlay.overwriteNotInLibrary"), t("overlay.overwriteNotInLibraryMsg"));
+        onSaveComplete?.(); // no path: no word of it being saved, that is said
+      } else {
+        onSaveComplete?.(saveBasePath);
+      }
+    });
   }
 
-  return { saving, executeSaveRef, handleExport, handleQuickSave };
+  // Also by another name: a link, or another case where the disk doesn't tell.
+  async function isThePhoto(savePath) {
+    if (!offersOverwrite || !saveBasePath) return false;
+    return sameFile(savePath, saveBasePath) || await api.isSameFile(savePath, saveBasePath);
+  }
+
+  const handleSaveAs = () => oneAtATime(async () => {
+    const defaultPath = replaceFileName(saveBasePath, deriveEditedFileName(saveBasePath));
+    let savePath;
+    try {
+      if (!preset || preset.destination === "ask") setChoosing(true);
+      savePath = await saveTarget(preset, saveBasePath, { defaultPath, filters: SAVE_FILTERS }, t);
+    } catch (error) {
+      say(t("overlay.saveFailed"), error.message);
+      return;
+    } finally {
+      setChoosing(false);
+    }
+    if (!savePath) return;
+    const options = exportOptions(preset);
+    if (options.unique) return executeSave(savePath, options);
+    // The photo itself was picked: an overwrite, and the system's question
+    // about replacing a file does not say that the photo goes. One that can't
+    // be overwritten would come out as a JPEG under a TIFF's name.
+    if (!(await isThePhoto(savePath))) await executeSave(savePath, options);
+    else if (!canOverwrite) say(t("overlay.saveFailed"), whyNot());
+    else await overwrite();
+  });
+
+  const handleOverwrite = () => oneAtATime(async () => {
+    if (canOverwrite) await overwrite();
+  });
+
+  return {
+    saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite,
+    /** Until what the edit of the photo `on` (useHeldOriginal's, the one open by default)
+     *  is drawn with has come: true; false when that photo is not open any more, or it
+     *  took too long, which is said with `message`. */
+    ready: (on = original.stay, message) => ready(on, message),
+    /** The slices of `save` (buildSave's) written as Save As reads the photo
+     *  (saveDocument's target.slices): its result. */
+    writeSlices: (save, slices, options) => writeDocument(save, null, { ...readFrom(save), slices, options }),
+    // The Save key: where the photo can't be overwritten, Save As.
+    handleSave: canOverwrite ? handleOverwrite : handleSaveAs,
+  };
 }

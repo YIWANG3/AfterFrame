@@ -1,3 +1,4 @@
+import { useState } from "react";
 import cx from "./cx";
 import NumberInput, { formatNumber } from "./NumberInput";
 
@@ -16,21 +17,29 @@ import NumberInput, { formatNumber } from "./NumberInput";
 // the number field commits — one history entry per gesture. `resetValue`
 // snaps the value back on a double-click of the track. `inputMin` / `inputMax`
 // let the typed value go past the range (the collage spacing field takes any
-// whole number up to a cap; the slider covers the useful part).
+// whole number up to a cap; the slider covers the useful part). `holdRange` is
+// for a range whose ends reach as far as the value (the sticker's size): they
+// stay where they were while the range is pressed, or they would come in under
+// the pointer and the value would not follow it.
 export function SliderRow({
   label, min, max, step = 1, value, onChange, onCommit,
   suffix, prefix, decimals, format,
   layout = "inline", valueMode = "input", compact, className, resetValue,
-  inputMin, inputMax, inputClassName, labelClassName,
+  inputMin, inputMax, holdRange, inputClassName, labelClassName,
   testId, inputTestId, ariaLabel,
 }) {
-  const rangeValue = Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+  const [held, setHeld] = useState(null); // the range's ends when the press began
+  const lo = Math.min(min, held?.min ?? min);
+  const hi = Math.max(max, held?.max ?? max);
+  const rangeValue = Math.min(hi, Math.max(lo, Number.isFinite(value) ? value : lo));
   const commitRange = onCommit ? (e) => onCommit(Number(e.currentTarget.value)) : undefined;
   const range = (
     <input
-      type="range" min={min} max={max} step={step} value={rangeValue}
+      type="range" min={lo} max={hi} step={step} value={rangeValue}
       onChange={(e) => onChange(Number(e.target.value))}
-      onPointerUp={commitRange}
+      onPointerDown={holdRange ? () => setHeld({ min, max }) : undefined}
+      onPointerUp={(e) => { setHeld(null); commitRange?.(e); }}
+      onBlur={() => setHeld(null)}
       onKeyUp={commitRange}
       // Opt-in: double-click the track to snap back to a default value.
       onDoubleClick={resetValue != null ? () => { onChange(resetValue); onCommit?.(resetValue); } : undefined}

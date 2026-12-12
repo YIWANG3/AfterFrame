@@ -1,0 +1,70 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { createSidecarCommands } = require("./commands");
+
+test("an overwritten photo is taken in by the resident sidecar, and when that is busy by a process that waits", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(
+    async (argv) => { asked.push(["resident", argv]); },
+    async (argv, timeoutMs) => { asked.push(["one-shot", argv, timeoutMs > 60_000]); },
+  );
+  await commands.refreshOverwritten("/a.jpg");
+  await commands.refreshOverwritten("/a.jpg", { asWas: "/copy/a.jpg" });
+  await commands.refreshOverwritten("/a.jpg", { asWas: "/copy/a.jpg", patient: true });
+  const argv = ["refresh-overwritten", "--path", "/a.jpg"];
+  assert.deepEqual(asked, [
+    ["resident", argv],
+    ["resident", [...argv, "--as-was", "/copy/a.jpg"]],
+    ["one-shot", [...argv, "--as-was", "/copy/a.jpg", "--patient"], true],
+  ]);
+});
+
+test("the files of a selection are asked for once per photo, and not at all for none", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  await commands.assetFiles(["a", "b", "a", null]);
+  assert.deepEqual(await commands.assetFiles([]), []);
+  assert.deepEqual(asked, [["asset-files", "--asset-id", "a", "--asset-id", "b"]]);
+});
+
+test("the originals of the cards in view are asked about once each, at most 500, and not at all for none", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return { a: { state: "present" } }; });
+  assert.deepEqual(await commands.checkSources({ assetIds: [] }), {});
+  assert.deepEqual(await commands.checkSources(), {});
+  assert.deepEqual(await commands.checkSources({ assetIds: ["a", "b", "a", null, ""] }), { a: { state: "present" } });
+  await commands.checkSources({ assetIds: Array.from({ length: 600 }, (_, index) => `id${index}`) });
+  assert.deepEqual(asked[0], ["check-sources", "--asset-ids", JSON.stringify(["a", "b"])]);
+  assert.equal(JSON.parse(asked[1][2]).length, 500);
+  assert.equal(asked.length, 2);
+});
+
+test("the grid's refresh during an import asks for whole rows around the view only, then for the photos it has not seen", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  await commands.browseImages({ status: "all", limit: 900, fullWindow: { start: 600, count: 240 } });
+  await commands.browseImages({ status: "all", limit: 2, ids: ["a", "b"] });
+  await commands.browseCollection("c1", { limit: 900, fullWindow: { start: 0, count: 180 } });
+  await commands.browseCollection("c1", { limit: 1, ids: ["a"] });
+  // Neither when not asked: every other browse is as it was.
+  await commands.browseImages({ status: "all", limit: 180 });
+  assert.deepEqual(asked, [
+    ["browse-images", "--status", "all", "--limit", "900", "--offset", "0", "--full-window", "600", "240"],
+    ["browse-images", "--status", "all", "--limit", "2", "--offset", "0", "--ids", JSON.stringify(["a", "b"])],
+    ["browse-collection", "--collection-id", "c1", "--limit", "900", "--offset", "0", "--full-window", "0", "180"],
+    ["browse-collection", "--collection-id", "c1", "--limit", "1", "--offset", "0", "--ids", JSON.stringify(["a"])],
+    ["browse-images", "--status", "all", "--limit", "180", "--offset", "0"],
+  ]);
+});
+
+test("Verify asks about the photos given, patiently when told to, or about the whole library", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return {}; });
+  await commands.verifyAssets();
+  await commands.verifyAssets({ assetIds: ["a", "b"], patient: true });
+  assert.deepEqual(asked, [
+    ["verify-assets", "--scope", "all"],
+    ["verify-assets", "--scope", "all", "--asset-id", "a", "--asset-id", "b", "--patient"],
+  ]);
+});

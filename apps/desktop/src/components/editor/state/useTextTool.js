@@ -1,89 +1,90 @@
-// Text tool — selection + clipboard + layer CRUD actions. Owns which layers are
-// selected and the copy/paste clipboard; the layer STACK + undo/redo live in
-// the unified useEditorHistory (commit is its commitLayers). Layer CRUD here
-// commits a single history entry. Extracted from EditorOverlay (Phase 3b).
-//
-// The heavier "Apply text" bake (composite onto the source + reset the editor)
-// stays in EditorOverlay — like the crop Apply, it's a cross-cutting operation,
-// not tool-local state.
+// Text tool — new texts, the clipboard and the order of the layers. What is selected
+// is the editor's (useLayerSelection), and so is a deletion, a command of the
+// document's; the layer STACK + undo/redo, and what was copied, live in the unified
+// history, useEditDocument (commit is its commitLayers). Each action here commits a
+// single history entry. Extracted from EditorOverlay (Phase 3b).
 
-import { useEffect, useRef, useState } from "react";
-import { createDefaultLayer } from "../textState";
-import { isTextLayer, moveLayerBy, removeLayerById } from "../layerStack";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { addLayers } from "../layerEdits";
+import { isOverlayLayer, isStickerLayer, moveLayerBy } from "../layerStack";
 
-export function useTextTool({ layers, layersRef, commit }) {
-  const [selectedIds, setSelectedIds] = useState(new Set());
-  // The stack can lose layers without going through deleteLayer — undo of an
-  // add, Apply baking layers into the crop, a preset swap — and a selection
-  // pointing at a vanished id kept the inspector on a ghost layer. Drop ids
-  // that no longer exist whenever the stack changes.
-  useEffect(() => {
-    setSelectedIds((prev) => {
-      if (prev.size === 0) return prev;
-      const live = new Set(layers.map((l) => l.id));
-      const next = new Set([...prev].filter((id) => live.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [layers]);
-  const clipboardRef = useRef(null);
+// Where pasted layers land: a little off the ones they are copies of, or in the
+// middle when one of them is not on the output there (copied in another crop).
+// All of them by the same distance: what was copied together keeps its layout.
+const PASTE_OFFSET = 0.02;
+const inOutput = (v) => v >= 0 && v <= 1;
+const middle = (values) => (Math.min(...values) + Math.max(...values)) / 2;
+// A wash has no place of its own: it covers the photo from an edge.
+const hasPlace = (layer) => Number.isFinite(layer.x) && Number.isFinite(layer.y);
+function pastePositions(copied) {
+  const beside = copied.map(({ x, y }) => ({ x: x + PASTE_OFFSET, y: y + PASTE_OFFSET }));
+  if (beside.every(({ x, y }) => inOutput(x) && inOutput(y))) return beside;
+  const dx = 0.5 - middle(copied.map((l) => l.x));
+  const dy = 0.5 - middle(copied.map((l) => l.y));
+  return copied.map(({ x, y }) => ({ x: x + dx, y: y + dy }));
+}
 
+// A copy of a layer, by the maker of its kind: an id of its own, and none of another kind's
+// fields (a sticker pasted as a text had every default of one).
+function copyOf(layer, at) {
+  const { id: _id, ...rest } = layer;
+  if (isStickerLayer(layer)) return createStickerLayer(rest, { ...rest, ...at });
+  if (isOverlayLayer(layer)) return createOverlayLayer(rest);
+  return createDefaultLayer({ ...rest, ...at });
+}
+
+// `displayBasisRef`: { toDisplay, fromDisplay, contentCentre }, stored layers ⇄ the output on
+// screen, as of the last render (the editor derives it after this hook). `getCopiedOnBoard`:
+// the ids of the copied layers that were on the artboard (editHistory.copiedOnBoard). It has
+// no default: without it every paste would land on the photo, and nothing would say so.
+// `selectedIds`, `setSelectedIds`: the editor's selection (useLayerSelection). `copyNodes`: the
+// history's copy, by the document's nodes (editHistory.copyNodes).
+export function useTextTool({
+  layersRef, commit, copyNodes, getCopiedLayers, getCopiedOnBoard, displayBasisRef, selectedIds, setSelectedIds,
+}) {
   function moveLayer(id, direction) {
-    commit(moveLayerBy(layers, id, direction));
+    commit((now) => moveLayerBy(now, id, direction));
   }
 
-  function deleteLayer(id) {
-    commit(removeLayerById(layers, id));
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }
-
-  function selectLayers(ids) {
-    setSelectedIds(new Set(ids));
-  }
-
-  function clearSelection() {
-    setSelectedIds(new Set());
+  // A new text: in the middle of what the crop keeps of the photo, which is not the
+  // output's where the margins differ, at the size it has on the output.
+  function addText(layer) {
+    const view = displayBasisRef.current;
+    commit((now) => addLayers(now, [layer], view, view.contentCentre));
+    setSelectedIds(new Set([layer.id]));
   }
 
   function addTextLayer(text) {
-    const nl = createDefaultLayer({ text: text || "Test Text", x: 0.5, y: 0.5 });
-    const next = [...layers, nl];
-    commit(next);
-    setSelectedIds(new Set([nl.id]));
+    const nl = createDefaultLayer({ text: text || "Test Text" });
+    addText(nl);
     // Post-add count so callers (e2e) don't wait for a re-render.
-    return { id: nl.id, count: next.length };
+    return { id: nl.id, count: layersRef.current.length };
   }
 
+  // Whatever is selected that can be copied, of every kind: texts, stickers, logos, washes,
+  // hidden or not (editHistory.copyNodes).
   function copySelection() {
-    const copied = layers.filter((l) => isTextLayer(l) && selectedIds.has(l.id)).map((l) => ({ ...l }));
-    if (copied.length > 0) clipboardRef.current = copied;
+    copyNodes([...selectedIds]);
   }
 
+  // A copy goes where what it is a copy of was, whatever is selected: on the photo, or on the
+  // artboard as one of the user's own (a template's line too: it is no line of the template's
+  // any more). A wash goes on the photo, where it always is.
   function pasteClipboard() {
-    if (!clipboardRef.current?.length) return;
-    const pasted = clipboardRef.current.map((l) => {
-      const { id, ...rest } = l;
-      return createDefaultLayer({ ...rest, x: l.x + 0.02, y: l.y + 0.02 });
-    });
-    // Read the live layer stack (not the possibly-stale `layers` closure) so
-    // rapid paste after another mutation doesn't clobber it.
-    const currentLayers = layersRef.current || [];
-    commit([...currentLayers, ...pasted]);
+    const copied = getCopiedLayers();
+    if (!copied.length) return;
+    const wasOnBoard = getCopiedOnBoard();
+    const { toDisplay, fromDisplay } = displayBasisRef.current;
+    const placed = copied.filter(hasPlace);
+    const shown = toDisplay(placed);
+    const at = pastePositions(shown);
+    const places = fromDisplay(shown.map((l, i) => ({ ...l, ...at[i] })));
+    const placeOf = new Map(placed.map((l, i) => [l, { x: places[i].x, y: places[i].y }]));
+    const pasted = copied.map((l) => copyOf(l, placeOf.get(l) ?? {}));
+    const onBoard = pasted.filter((_, i) => wasOnBoard.has(copied[i].id)).map(({ id }) => id);
+    commit((now) => [...now, ...pasted], { onBoard });
     setSelectedIds(new Set(pasted.map((p) => p.id)));
   }
 
-  function deleteSelection() {
-    if (selectedIds.size === 0) return;
-    commit(layers.filter((l) => !selectedIds.has(l.id)));
-    setSelectedIds(new Set());
-  }
-
-  return {
-    selectedIds, setSelectedIds,
-    moveLayer, deleteLayer, selectLayers, clearSelection, addTextLayer,
-    copySelection, pasteClipboard, deleteSelection,
-  };
+  return { moveLayer, addText, addTextLayer, copySelection, pasteClipboard };
 }

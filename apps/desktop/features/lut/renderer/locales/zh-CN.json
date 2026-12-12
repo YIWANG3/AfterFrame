@@ -13,8 +13,7 @@
     "apple": "底图：Apple RAW 渲染（不含相机风格）",
     "libraw": "底图：LibRaw 渲染（这张图 Apple 渲染失败）",
     "rendering": "正在用 Apple 引擎渲染 RAW…",
-    "embedded": "底图：相机内嵌 JPEG（含相机风格）",
-    "baked": "底图：已应用的编辑结果"
+    "embedded": "底图：相机内嵌 JPEG（含相机风格）"
   },
   "remove": "移除 LUT",
   "logHint": "为 Log 视频素材设计，套在照片上通常会偏暗、偏艳。",

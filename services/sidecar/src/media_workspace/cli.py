@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from . import formats
@@ -72,7 +73,6 @@ from .db import (
     upsert_catalog_root,
     verify_assets,
 )
-from .db.facets import names_facet
 from .db.folders import list_folders, locate_folder
 from .job_runner import (
     run_ai_repaint_job,
@@ -83,12 +83,15 @@ from .job_runner import (
     run_orientation_job,
     run_people_index_job,
     run_preview_job,
+    run_verify_job,
     run_visual_job,
+    run_watched_scan_job,
 )
 from .metadata import extract_image_candidate, iso_mtime
 from .preview_service import PreviewService
 from .scanner import enrich_raw_assets, scan_raw_directory
-from .watched import changed_media, refresh_paths, scan_new_media
+from .source_presence import is_local_path
+from .watched import changed_media, refresh_overwritten, refresh_paths, scan_new_media
 
 # run-import-job, run-preview-job, … : the detached background job runners.
 JOB_RUNNER_COMMAND = re.compile(r"^run-[a-z-]+-job$")
@@ -179,6 +182,18 @@ def _annotation_from_row(row) -> dict | None:
     }
 
 
+
+# The grid's refresh while an import runs (useWorkspace.js, live): it needs
+# every photo's place down to where the grid is scrolled, but whole rows only
+# around what is on screen, and for the photos it has not seen yet. Building
+# and sending every row was most of the cost of a refresh far down the grid,
+# and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
+# B10).
+def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
+                        help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
+    parser.add_argument("--ids", default=None, help="JSON array of asset ids: only these photos of the view")
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="media_workspace")
     parser.add_argument("--catalog", type=Path, default=Path("data/default.afcatalog"))
@@ -237,6 +252,11 @@ def build_parser() -> argparse.ArgumentParser:
     refresh_assets = subparsers.add_parser("refresh-assets", parents=[common])
     refresh_assets.add_argument("--path", type=Path, action="append", dest="paths", required=True)
 
+    refresh_overwritten_parser = subparsers.add_parser("refresh-overwritten", parents=[common])
+    refresh_overwritten_parser.add_argument("--path", type=Path, required=True)
+    refresh_overwritten_parser.add_argument("--as-was", type=Path)
+    refresh_overwritten_parser.add_argument("--patient", action="store_true")
+
     browse = subparsers.add_parser("browse-images", parents=[common])
     browse.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], required=True)
     browse.add_argument("--limit", type=int, default=120)
@@ -248,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse.add_argument("--filters", default=None, help="JSON object of facet filters")
     browse.add_argument("--base", default=None, help="JSON rules of the smart collection being viewed (the base set the filters refine)")
     browse.add_argument("--similar-to", default=None, help="asset id: that photo first, then the ones that look like it, nearest first")
+    _add_live_refresh_arguments(browse)
 
     locate = subparsers.add_parser("locate-image-asset", parents=[common])
     locate.add_argument("--asset-id", required=True)
@@ -339,6 +360,9 @@ def build_parser() -> argparse.ArgumentParser:
     detail_group = detail.add_mutually_exclusive_group(required=True)
     detail_group.add_argument("--asset-id")
     detail_group.add_argument("--image-path", type=Path)
+    # The app's Inspector: an original off the system disk is answered from
+    # the catalog, and the app asks check-sources about it (db/detail.py).
+    detail.add_argument("--catalog-source", action="store_true")
 
     subparsers.add_parser("list-pending", parents=[common])
 
@@ -420,6 +444,8 @@ def build_parser() -> argparse.ArgumentParser:
     set_flag.add_argument("--asset-id", action="append", required=True)
     set_flag.add_argument("--flag", choices=["pick", "reject", "none"], required=True)
 
+    check_sources = subparsers.add_parser("check-sources", parents=[common], help="Whether the originals of these photos are there now (the cards on screen)")
+    check_sources.add_argument("--asset-ids", required=True, help="JSON array of asset ids")
     browse_col = subparsers.add_parser("browse-collection", parents=[common])
     browse_col.add_argument("--collection-id", required=True)
     browse_col.add_argument("--include-descendants", action="store_true", help="Read the folders under --collection-id too (each photo once)")
@@ -428,6 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
     browse_col.add_argument("--search", default=None)
     browse_col.add_argument("--filters", default=None, help="JSON object of facet filters")
     browse_col.add_argument("--sort", default=None, help="Toolbar sort, or added-desc / added-asc (default: added-desc)")
+    _add_live_refresh_arguments(browse_col)
 
     quick_reg = subparsers.add_parser("quick-register", parents=[common])
     quick_reg.add_argument("--image-path", type=Path, required=True)
@@ -481,6 +508,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify_assets_p.add_argument("--scope", choices=["all", "image", "raw"], default="all")
     verify_assets_p.add_argument("--under", default=None, help="Only the files in this folder on disk and below")
     verify_assets_p.add_argument("--path", action="append", default=None, help="Only the assets whose original is this file")
+    verify_assets_p.add_argument("--asset-id", action="append", default=None, help="Only this asset")
+    verify_assets_p.add_argument("--patient", action="store_true", help="Wait for a slow volume instead of giving up on it")
 
     subparsers.add_parser("list-folders", parents=[common])
     locate_folder_p = subparsers.add_parser("locate-folder", parents=[common])
@@ -493,10 +522,12 @@ def build_parser() -> argparse.ArgumentParser:
     relink_asset_p.add_argument("--force", action="store_true",
                                 help="Relink even if the new file's fingerprint differs from the original")
 
-    # Copy Files To… / Move Files To… on a collection (db/transfer.py): the
-    # files to copy or move, and the records following a move.
+    # Copy Files To… / Move Files To… on a collection or a selection
+    # (db/transfer.py): the files to copy or move, and the records following a move.
     col_files_p = subparsers.add_parser("collection-files", parents=[common])
     col_files_p.add_argument("--collection-id", required=True)
+    asset_files_p = subparsers.add_parser("asset-files", parents=[common])
+    asset_files_p.add_argument("--asset-id", action="append", required=True)
     relink_moved_p = subparsers.add_parser("relink-moved", parents=[common])
     relink_moved_p.add_argument("--moves-json", required=True, help="JSON array of {asset_id, new_path}")
 
@@ -511,7 +542,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
-    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual"], required=True)
+    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"], required=True)
     create_job_parser.add_argument("--payload-json", default="{}")
     create_job_parser.add_argument("--priority", type=int, default=50)
 
@@ -519,7 +550,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_job_parser.add_argument("--job-id", required=True)
 
     latest_job_parser = subparsers.add_parser("latest-job", parents=[common])
-    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual"])
+    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"])
 
     cancel_job_parser = subparsers.add_parser("cancel-job", parents=[common])
     cancel_job_parser.add_argument("--job-id", required=True)
@@ -618,6 +649,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_orientation_job_parser = subparsers.add_parser("run-orientation-job", parents=[common])
     run_orientation_job_parser.add_argument("--job-id", required=True)
+
+    run_watched_scan_job_parser = subparsers.add_parser("run-watched-scan-job", parents=[common])
+    run_watched_scan_job_parser.add_argument("--job-id", required=True)
+    run_verify_job_parser = subparsers.add_parser("run-verify-job", parents=[common])
+    run_verify_job_parser.add_argument("--job-id", required=True)
     subparsers.add_parser("orientation-status", parents=[common])
 
     run_colors_job_parser = subparsers.add_parser("run-colors-job", parents=[common])
@@ -1014,7 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
     connection = connect(catalog.db_path)
-    if JOB_RUNNER_COMMAND.match(args.command or ""):
+    if JOB_RUNNER_COMMAND.match(args.command or "") or getattr(args, "patient", False):
         # A background job waits its turn for the catalog instead of failing
         # the whole import after 5 s, as the app's own quick commands do so
         # the UI never hangs on one. "Locked" comes before anything is
@@ -1597,6 +1633,15 @@ def _cmd_run_preview_job(args, connection, catalog, parser):
 
 def _cmd_run_orientation_job(args, connection, catalog, parser):
     print(json.dumps(run_orientation_job(connection, catalog.root, args.job_id), indent=2))
+
+
+def _cmd_run_watched_scan_job(args, connection, catalog, parser):
+    print(json.dumps(run_watched_scan_job(connection, args.job_id)))
+    return 0
+
+
+def _cmd_run_verify_job(args, connection, catalog, parser):
+    print(json.dumps(run_verify_job(connection, catalog.root, args.job_id)))
     return 0
 
 
@@ -1694,6 +1739,11 @@ def _cmd_refresh_assets(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_refresh_overwritten(args, connection, catalog, parser):
+    print(json.dumps(refresh_overwritten(connection, catalog, args.path, as_was=args.as_was), indent=2))
+    return 0
+
+
 def _cmd_facet_values(args, connection, catalog, parser):
     from .db import get_facet_values
     print(json.dumps(get_facet_values(
@@ -1721,27 +1771,53 @@ def _cmd_search_facet(args, connection, catalog, parser):
     return 0
 
 
-def _live_source_state(row) -> tuple[bool, bool]:
-    """Return live presence + whether disk contents differ from the catalog.
-
-    Browse already stats each visible source for the missing-file badge. Reuse
-    that same stat to expose legacy/stale imports: a completed editor overwrite
-    can leave a perfectly decodable but partial preview, so <img onError> alone
-    cannot discover it.
-    """
-    image_path = row["image_path"]
-    if not image_path:
-        return True, False
-    path = Path(image_path)
-    try:
-        stat = path.stat()
-    except OSError:
-        return False, False
-    source_changed = (
+def _source_changed(row, stat) -> bool:
+    """Whether the file on disk differs from what the catalog read. A completed
+    editor overwrite can leave a perfectly decodable but partial preview, so
+    <img onError> alone cannot discover it."""
+    return (
         int(stat.st_size) != int(row["catalog_file_size"] or 0)
-        or iso_mtime(path, stat) != str(row["modified_time"] or "")
+        or iso_mtime(Path(row["image_path"]), stat) != str(row["modified_time"] or "")
     )
-    return True, source_changed
+
+
+CHECK_SOURCES_MAX = 500
+
+
+def _cmd_check_sources(args, connection, catalog, parser):
+    """Whether the originals of these photos are there now, for the cards on
+    screen: browse answers from the catalog without touching them, which over
+    a network share cost a round trip a row. Read-only like browse:
+    reconciling assets.exists_on_disk is left to verify-assets."""
+    from .source_presence import probe
+
+    asset_ids = [str(asset_id) for asset_id in json.loads(args.asset_ids or "[]")][:CHECK_SOURCES_MAX]
+    rows = []
+    for start in range(0, len(asset_ids), 400):
+        chunk = asset_ids[start:start + 400]
+        rows += connection.execute(
+            "SELECT registry.image_asset_id AS asset_id, registry.image_path, assets.file_size AS catalog_file_size,"
+            " assets.modified_time FROM image_lookup_registry AS registry"
+            " JOIN assets ON assets.asset_id = registry.image_asset_id"
+            f" WHERE registry.image_asset_id IN ({','.join('?' * len(chunk))})",
+            chunk,
+        ).fetchall()
+    states = probe([row["image_path"] for row in rows if row["image_path"]])
+    payload = {}
+    for row in rows:
+        if not row["image_path"]:
+            continue
+        state, stat = states.get(str(row["image_path"]), ("unknown", None))
+        payload[str(row["asset_id"])] = {
+            "image_path": row["image_path"],
+            "state": state,
+            "source_changed": bool(stat is not None and _source_changed(row, stat)),
+            # What it was compared with: once the catalog has taken the file
+            # in again (the grid repairs a changed source), the answer is old.
+            "catalog_modified_time": row["modified_time"],
+        }
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
 
 
 def _cmd_find_by_keywords(args, connection, catalog, parser):
@@ -1768,6 +1844,44 @@ def _cmd_locate_image_asset(args, connection, catalog, parser):
     return 0
 
 
+def _browse_payload(browse, catalog, args) -> list[dict]:
+    """A browse answer. `browse(**kwargs)` runs the view's query
+    (list_image_assets or browse_collection). With --full-window, every
+    photo's place comes from a query of ids alone, and only the photos inside
+    the window are read whole; the others are their asset id alone."""
+    asset_ids = json.loads(args.ids) if args.ids else None
+    if not args.full_window:
+        rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
+        payload = [_browse_row_payload(row, catalog) for row in rows]
+    else:
+        start, count = args.full_window
+        ids = [row["asset_id"] for row in browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids, ids_only=True)]
+        window = ids[max(0, start):max(0, start + count)]
+        whole = {row["asset_id"]: row for row in browse(limit=len(window), offset=0, asset_ids=window)} if window else {}
+        # One read between the two (an import committing): the id alone,
+        # which the grid fills in as it does for a photo it hasn't seen.
+        payload = [
+            _browse_row_payload(whole[asset_id], catalog) if start <= index < start + count and asset_id in whole
+            else {"asset_id": asset_id, "id_only": True}
+            for index, asset_id in enumerate(ids)
+        ]
+    delay = _e2e_row_delay()
+    if delay:
+        time.sleep(delay * sum(1 for row in payload if not row.get("id_only")))
+    return payload
+
+
+# For the end-to-end specs only: how long a whole browse row takes to build and
+# send (AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS, unset in the app), standing in for
+# a library of tens of thousands on a slower Mac, without a spec having to
+# import that many.
+def _e2e_row_delay() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS", "0")) / 1000)
+    except ValueError:
+        return 0.0
+
+
 def _browse_row_payload(row, catalog) -> dict:
     """One gallery row as browse-images / browse-collection print it. Both
     commands share this so the folder view carries every field the All
@@ -1778,7 +1892,11 @@ def _browse_row_payload(row, catalog) -> dict:
     preview_hd_path = None
     if row["preview_hd_relative_path"]:
         preview_hd_path = str((catalog.root / row["preview_hd_relative_path"]).resolve())
-    present, source_changed = _live_source_state(row)
+    # From the catalog only: the original isn't touched here. A stat a row cost
+    # a network round trip each on a NAS (seconds for a 180-row page over
+    # Wi-Fi, tens of seconds for a refresh of everything scrolled through). The
+    # grid asks about the cards in view afterwards (check-sources), and that
+    # answer replaces these.
     return {
         "asset_id": row["asset_id"],
         "asset_type": row["asset_type"],
@@ -1790,8 +1908,12 @@ def _browse_row_payload(row, catalog) -> dict:
         "display_shape": row["display_shape"] or None,
         "tags": row_tags(row),
         **description_fields(row),
-        "exists_on_disk": present,
-        "source_changed": source_changed,
+        "exists_on_disk": bool(row["exists_on_disk"]),
+        "source_changed": False,
+        # On the system disk: a card may show the original while its
+        # thumbnail is on the way. Elsewhere that is a NAS or drive read of the
+        # whole file, or a hang when the drive is gone.
+        "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
@@ -1816,37 +1938,25 @@ def _browse_row_payload(row, catalog) -> dict:
     }
 
 
-def _asks_for_missing(status, filters, base) -> bool:
-    """Whether a view's membership is the missing flag: the "missing" status,
-    the missing facet (an any_of group's too), in the view or in the smart
-    collection rules it sits in."""
-    if status == "missing" or names_facet(filters, "missing"):
-        return True
-    while isinstance(base, dict):
-        if base.get("status") == "missing" or names_facet(base.get("filters"), "missing"):
-            return True
-        base = base.get("base")
-    return False
-
-
 def _cmd_browse_images(args, connection, catalog, parser):
     facet_filters = json.loads(args.filters) if args.filters else None
     base = json.loads(args.base) if args.base else None
-    payload = []
-    # Lazy detection (layer 1): stat the visible page so missing badges appear
-    # just by scrolling. This is the read path (re-run on every page/scroll), so
-    # it must stay read-only — reconciling assets.exists_on_disk is left to the
-    # explicit verify-assets sweep. The live `present` value below is what the
-    # UI badges/blocks read; the DB flag only gates preview/export batches.
-    # The one exception is a view that asks for missing originals, whose
-    # membership IS the flag: its first page sweeps the library first, so
-    # opening or refreshing it shows what is missing now (files put back drop
-    # out, new ones come in).
-    if not args.offset and _asks_for_missing(args.status, facet_filters, base):
-        verify_assets(connection)
-    for row in list_image_assets(connection, status=args.status, limit=args.limit, offset=args.offset, search=args.search, sort=args.sort, filters=facet_filters, base=base, similar_to=args.similar_to):
-        payload.append(_browse_row_payload(row, catalog))
-    print(json.dumps(payload, indent=2))
+    # Rows carry the stored exists_on_disk; the originals aren't touched (see
+    # _browse_row_payload). Missing badges still appear just by scrolling: the
+    # grid asks check-sources about the cards in view, also read-only —
+    # reconciling assets.exists_on_disk is left to the verify-assets sweep.
+    # That holds for a view of missing originals too, whose membership is the
+    # flag: the app sweeps in the background when one is opened or refreshed
+    # and browses again if anything changed, and an agent's search sweeps
+    # before it browses. Sweeping here held up every click behind a stat of
+    # the whole library (docs/review/2026-12-05-前后台资源争用梳理.md, B8).
+    def browse(**page):
+        return list_image_assets(
+            connection, status=args.status, search=args.search, sort=args.sort,
+            filters=facet_filters, base=base, similar_to=args.similar_to, **page,
+        )
+
+    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
     return 0
 
 
@@ -1947,10 +2057,12 @@ def _cmd_browse_map_points(args, connection, catalog, parser):
 
 def _cmd_asset_detail(args, connection, catalog, parser):
     if args.image_path:
-        payload = asset_detail(connection, catalog.root, image_path=str(args.image_path.resolve()))
+        payload = asset_detail(
+            connection, catalog.root, image_path=str(args.image_path.resolve()), live_source=not args.catalog_source,
+        )
         identifier = str(args.image_path)
     else:
-        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id)
+        payload = asset_detail(connection, catalog.root, asset_id=args.asset_id, live_source=not args.catalog_source)
         identifier = args.asset_id
     if payload is None:
         raise SystemExit(f"unknown export asset: {identifier}")
@@ -2063,7 +2175,10 @@ def _cmd_export_assets(args, connection, catalog, parser):
 
 
 def _cmd_verify_assets(args, connection, catalog, parser):
-    payload = verify_assets(connection, scope=args.scope, under=args.under, paths=args.path)
+    payload = verify_assets(
+        connection, scope=args.scope, under=args.under, paths=args.path, asset_ids=args.asset_id,
+        catalog_root=catalog.root, patient=args.patient,
+    )
     print(json.dumps(payload, indent=2))
     return 0
 
@@ -2094,6 +2209,12 @@ def _cmd_relink_asset(args, connection, catalog, parser):
 def _cmd_collection_files(args, connection, catalog, parser):
     from .db.transfer import collection_files
     print(json.dumps(collection_files(connection, args.collection_id), ensure_ascii=False))
+    return 0
+
+
+def _cmd_asset_files(args, connection, catalog, parser):
+    from .db.transfer import asset_files
+    print(json.dumps(asset_files(connection, args.asset_id), ensure_ascii=False))
     return 0
 
 
@@ -2318,19 +2439,16 @@ def _cmd_set_asset_flag(args, connection, catalog, parser):
 
 
 def _cmd_browse_collection(args, connection, catalog, parser):
-    payload = []
     filters = json.loads(args.filters) if args.filters else None
-    # The missing originals of a collection: checked first, as in browse-images.
-    if not args.offset and _asks_for_missing(None, filters, None):
-        verify_assets(connection)
-    rows = browse_collection(
-        connection, args.collection_id, limit=args.limit, offset=args.offset,
-        search=args.search, filters=filters, sort=args.sort,
-        include_descendants=bool(args.include_descendants),
-    )
-    for row in rows:
-        payload.append(_browse_row_payload(row, catalog))
-    print(json.dumps(payload, indent=2))
+    # The stored flags, as in browse-images: a view of a collection's missing
+    # originals is swept by its caller.
+    def browse(**page):
+        return browse_collection(
+            connection, args.collection_id, search=args.search, filters=filters, sort=args.sort,
+            include_descendants=bool(args.include_descendants), **page,
+        )
+
+    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
     return 0
 
 # Command registry — adding a CLI verb is one function + one entry here.
@@ -2386,6 +2504,8 @@ COMMAND_HANDLERS = {
     "run-preview-job": _cmd_run_preview_job,
     "run-colors-job": _cmd_run_colors_job,
     "run-orientation-job": _cmd_run_orientation_job,
+    "run-watched-scan-job": _cmd_run_watched_scan_job,
+    "run-verify-job": _cmd_run_verify_job,
     "orientation-status": _cmd_orientation_status,
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
@@ -2395,6 +2515,7 @@ COMMAND_HANDLERS = {
     "list-lookalikes": _cmd_list_lookalikes,
     "generate-previews": _cmd_generate_previews,
     "refresh-assets": _cmd_refresh_assets,
+    "refresh-overwritten": _cmd_refresh_overwritten,
     "facet-values": _cmd_facet_values,
     "search-facet": _cmd_search_facet,
     "camera-makes": _cmd_camera_makes,
@@ -2421,6 +2542,7 @@ COMMAND_HANDLERS = {
     "relink-asset": _cmd_relink_asset,
     "relink-from-folder": _cmd_relink_from_folder,
     "collection-files": _cmd_collection_files,
+    "asset-files": _cmd_asset_files,
     "relink-moved": _cmd_relink_moved,
     "list-folders": _cmd_list_folders,
     "locate-folder": _cmd_locate_folder,
@@ -2450,6 +2572,7 @@ COMMAND_HANDLERS = {
     "set-asset-flag": _cmd_set_asset_flag,
     "set-asset-description": _cmd_set_asset_description,
     "browse-collection": _cmd_browse_collection,
+    "check-sources": _cmd_check_sources,
 }
 
 

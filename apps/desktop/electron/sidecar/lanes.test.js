@@ -1,0 +1,30 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { BACKGROUND_COMMANDS, SOURCES_COMMANDS, LANES, laneOf } = require("./lanes");
+
+test("what browsing waits on is interactive; the cards' check of their originals and the folder list have a lane of their own; scans, whole-library stats and remote calls are background", () => {
+  for (const command of ["browse-images", "asset-detail", "find-similar", "summary", "facet-values", "list-active-jobs", "set-asset-rating"]) {
+    assert.equal(laneOf([command, "--x"]), "interactive", command);
+  }
+  assert.equal(laneOf(["check-sources", "--asset-ids", "[]"]), "sources");
+  assert.equal(laneOf(["list-folders"]), "sources", "not behind the Missing view's check (B11)");
+  for (const command of ["scan-new-media", "verify-assets", "changed-media", "refresh-assets", "annotate-asset", "annotation-test-connection"]) {
+    assert.equal(laneOf([command, "--x"]), "background", command);
+  }
+  assert.equal(laneOf([]), "interactive");
+});
+
+test("the background lane gives a slow scan minutes, runs below normal priority and exits when idle", () => {
+  assert.ok(LANES.background.timeoutMs >= 5 * 60_000);
+  assert.equal(LANES.background.belowNormal, true);
+  assert.ok(LANES.background.idleExitMs > 0);
+  assert.equal(LANES.interactive.belowNormal, undefined);
+  assert.ok(BACKGROUND_COMMANDS.size > 0);
+});
+
+test("the sources lane answers at normal priority within the interactive limit, and exits when idle", () => {
+  assert.equal(LANES.sources.timeoutMs, LANES.interactive.timeoutMs);
+  assert.equal(LANES.sources.belowNormal, undefined, "its answers are on the cards");
+  assert.ok(LANES.sources.idleExitMs > 0);
+  for (const command of SOURCES_COMMANDS) assert.equal(BACKGROUND_COMMANDS.has(command), false, command);
+});

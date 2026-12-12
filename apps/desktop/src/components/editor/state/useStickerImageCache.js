@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { stickerSrc } from "../../../utils/format";
+import { loadSticker } from "../render/stickerPictures";
 
 // Pre-decoded sticker images, keyed by absolute PNG path. The export pipeline
 // (drawLayersOnCanvas) needs the HTMLImageElement to be `.complete` before it
@@ -15,10 +15,7 @@ export function useStickerImageCache(layers) {
       if (layer.type === "sticker" && layer.stickerPath) {
         referenced.add(layer.stickerPath);
         if (!cache.has(layer.stickerPath)) {
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.src = stickerSrc(layer.stickerPath);
-          cache.set(layer.stickerPath, img);
+          cache.set(layer.stickerPath, loadSticker(layer.stickerPath));
         }
       }
     }

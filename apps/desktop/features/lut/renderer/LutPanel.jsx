@@ -34,16 +34,21 @@ function LutCell({ entry, groupKey, selected, current, error, thumb, aspect, scr
   useEffect(() => {
     const el = ref.current;
     if (!el || thumb !== undefined) return undefined;
+    // A cell gives up only what it asked for: the LUT may be in view in
+    // another one, and an observer also reports a cell that starts out of view.
+    let asked = false;
     const observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
-        if (e.isIntersecting) onRequest(entry.id);
+        if (e.isIntersecting === asked) continue;
+        asked = e.isIntersecting;
+        if (asked) onRequest(entry.id);
         else onCancel(entry.id);
       }
     }, { root: scrollRoot?.current || null, rootMargin: "200px 0px" });
     observer.observe(el);
     return () => {
       observer.disconnect();
-      onCancel(entry.id);
+      if (asked) onCancel(entry.id);
     };
   }, [entry.id, thumb, scrollRoot, onRequest, onCancel]);
 

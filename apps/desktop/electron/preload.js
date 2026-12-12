@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, sharedTexture, webUtils } = require("electron");
 
 // Request/response methods come from one table (shared/ipcChannels.mjs).
 // The preload is sandboxed and cannot require it, so main serves the rows
@@ -20,6 +20,22 @@ ipcRenderer.on("workspace:external-import", (_event, paths) => {
   if (!externalImportListeners.size) earlyExternalImports.push(...paths);
   for (const listener of externalImportListeners) listener(paths);
 });
+
+// A large photo's pixels, already on the GPU (electron/ipc/largeImage.js). The
+// bridge can't carry a VideoFrame, so it is transferred to the page, which
+// knows it by the token it asked with (src/components/lightbox/largeImage.js).
+if (process.platform === "darwin") {
+  try {
+    sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, token) => {
+      try {
+        const frame = importedSharedTexture.getVideoFrame();
+        globalThis.postMessage({ source: "afterframe-large-image", token, frame }, "*", [frame]);
+      } finally {
+        importedSharedTexture.release();
+      }
+    });
+  } catch { /* the page shows an <img> */ }
+}
 
 contextBridge.exposeInMainWorld("mediaWorkspace", {
   ...invokers,
@@ -82,6 +98,13 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     ipcRenderer.on("workspace:watched-present", listener);
     return () => ipcRenderer.removeListener("workspace:watched-present", listener);
   },
+  // Watched folders on a volume that mounted after startup (or reconnected):
+  // their fs.watch is now live and the renderer runs a catch-up watched_scan.
+  onWatchedDirsAvailable: (callback) => {
+    const listener = (_event, dirs) => callback(dirs);
+    ipcRenderer.on("workspace:watched-dirs-available", listener);
+    return () => ipcRenderer.removeListener("workspace:watched-dirs-available", listener);
+  },
   // Copy Files To… / Move Files To… under way: {done, total}.
   onTransferProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
@@ -95,7 +118,12 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
   // electron/updater.js pushes its state on every change.
   onUpdateChanged: (cb) => { const h = (_e, state) => cb(state); ipcRenderer.on("app:update-changed", h); return () => ipcRenderer.removeListener("app:update-changed", h); },
   onFullscreen: (cb) => { const h = (_e, flag) => cb(!!flag); ipcRenderer.on("window:fullscreen", h); return () => ipcRenderer.removeListener("window:fullscreen", h); },
-  deleteImageAssetsFromDisk: (assetIds, paths) => ipcRenderer.invoke("workspace:delete-image-assets-from-disk", { assetIds, paths }),
+  deleteImageAssetsFromDisk: (assetIds, paths, options) => ipcRenderer.invoke("workspace:delete-image-assets-from-disk", {
+    assetIds,
+    paths,
+    permanent: Boolean(options?.permanent),
+    files: options?.files || null,
+  }),
   onMenuAction: (callback) => {
     const listener = (_event, action) => callback(action);
     ipcRenderer.on("workspace:menu-action", listener);

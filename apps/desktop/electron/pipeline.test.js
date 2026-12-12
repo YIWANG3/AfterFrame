@@ -4,11 +4,16 @@ const { createImportPipeline } = require("./pipeline");
 
 // A catalog's jobs as the sidecar answers for them, and what the pipeline
 // asked of it and of the starters.
-function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false } = {}) {
+function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, canIndex = true, hasProvider = true, importBusy = false, sweepEveryMs, sweepSoonMs } = {}) {
   const state = { jobs: [...jobs], pending: pending.map((item) => ({ followups: {}, ...item })), importBusy };
-  const calls = { paused: [], resumed: [], marked: [], people: [], annotation: [], imports: [], started: [], announced: [] };
+  const calls = { listActive: 0, paused: [], resumed: [], marked: [], people: [], annotation: [], imports: [], started: [], announced: [], filed: [] };
   const commands = {
-    listActiveJobs: async () => state.jobs.map((job) => ({ ...job })),
+    getJob: async (id) => ({ job_id: id, status: state.ended || "succeeded" }),
+    collectionAddPaths: async (...args) => { calls.filed.push(args); return { added: 1 }; },
+    listActiveJobs: async () => {
+      calls.listActive += 1;
+      return state.jobs.map((job) => ({ ...job }));
+    },
     pauseJob: async (jobId, options) => {
       calls.paused.push([jobId, options]);
       const job = state.jobs.find((row) => row.job_id === jobId);
@@ -56,9 +61,12 @@ function setup({ settings = {}, jobs = [], pending = [], annotationCount = 3, ca
     readAppSettings: () => settings,
     getCatalogPath: () => "/demo.afcatalog",
     announce: (jobId, jobType) => calls.announced.push([jobId, jobType]),
+    importFailed: () => { calls.failure = true; },
     log: { warn() {} },
+    ...(sweepEveryMs != null ? { sweepEveryMs } : {}),
+    ...(sweepSoonMs != null ? { sweepSoonMs } : {}),
   });
-  return { pipeline, state, calls };
+  return { pipeline, state, calls, tasks };
 }
 
 const ON = { peopleRecognition: { autoIndexOnImport: true }, aiAnnotation: { autoOnImport: true } };
@@ -212,6 +220,109 @@ test("a queue and the analysis put off belong to their catalog", async () => {
   assert.deepEqual(calls.started, []);
 });
 
+test("simultaneous window and agent requests run one at a time, in order, with each request's own flags", async () => {
+  const { pipeline, state, tasks } = setup();
+  const launched = [];
+  tasks.startImportTask = async (options) => {
+    // As in tasks.js there is an await between looking and creating.
+    const running = state.jobs[0];
+    await Promise.resolve();
+    if (running) return { busy: true, jobId: running.job_id };
+    launched.push(options);
+    const jobId = String(launched.length);
+    state.jobs.push({ job_id: jobId, job_type: "import", status: "running" });
+    return { jobId };
+  };
+  const manual = { mode: "processed_only", imageDirs: ["/manual"], auto: false };
+  const watched = { mode: "processed_only", imageDirs: ["/watch"], auto: true };
+  const agent = { mode: "source_only", rawDirs: ["/raw"] };
+  const [a, b, c] = await Promise.all([
+    pipeline.startImport(manual, { fromWindow: true }),
+    pipeline.startImport(watched, { fromWindow: true }),
+    pipeline.startImport(agent),
+  ]);
+  assert.deepEqual(launched, [manual]);
+  assert.equal(a.jobId, "1");
+  assert.deepEqual([b.queuedImports, c.queuedImports], [1, 2]);
+  assert.deepEqual(pipeline.queuedChanges(a.jobId), { media: 1, sources: 1 });
+
+  // The runner is gone but the sweep hasn't yet taken the next request.
+  state.jobs = [];
+  const later = { imageDirs: ["/last"] };
+  await pipeline.startImport(later);
+  for (const next of [watched, agent, later]) {
+    await pipeline.sweep();
+    assert.deepEqual(launched.at(-1), next);
+    state.jobs = [];
+  }
+  assert.deepEqual(launched, [manual, watched, agent, later]);
+  assert.equal(pipeline.queuedChanges("4"), null);
+});
+
+test("cancelling stops queued window changes and leaves the agent's independent import", async () => {
+  const { pipeline, state, calls } = setup({ importBusy: true });
+  await pipeline.startImport({ imageDirs: ["/window"] }, { fromWindow: true });
+  await pipeline.startImport({ imageDirs: ["/agent"] });
+  await pipeline.startImport({ imageDirs: ["/watch"], auto: true }, { fromWindow: true });
+  state.importBusy = false;
+  state.ended = "cancelled";
+  await pipeline.sweep();
+  assert.equal(pipeline.queuedImports(), 0);
+  assert.deepEqual(calls.imports.slice(1), [{ imageDirs: ["/agent"] }]);
+});
+
+test("a queued import that fails to start reports the error and gives the next request its turn", async () => {
+  const { pipeline, state, tasks, calls } = setup({ importBusy: true });
+  await pipeline.startImport({ imageDirs: ["/bad"] });
+  await pipeline.startImport({ imageDirs: ["/good"] });
+  const start = tasks.startImportTask;
+  state.importBusy = false;
+  tasks.startImportTask = async (options) => {
+    if (options.imageDirs[0] === "/bad") throw new Error("cannot start");
+    return start(options);
+  };
+  await pipeline.sweep();
+  assert.equal(calls.failure, true);
+  assert.equal(pipeline.queuedImports(), 0);
+  assert.deepEqual(calls.imports.at(-1), { imageDirs: ["/good"] });
+});
+
+test("a drop files existing photos now, then follows just its own job, including the final arrivals", async () => {
+  const { pipeline, calls, state } = setup({ importBusy: true });
+  const target = { collectionId: "shoot", paths: ["/shoot"], mirror: true };
+  await pipeline.startImport({ imageDirs: ["/shoot"], fileInto: [target] }, { fromWindow: true });
+  assert.deepEqual(calls.filed, [["shoot", ["/shoot"], { mirror: true }]]);
+  state.importBusy = false;
+  await pipeline.sweep(); // started
+  await pipeline.sweep(); // live
+  assert.equal(calls.filed.length, 2);
+  state.jobs = [];
+  await pipeline.sweep(); // finished
+  assert.equal(calls.filed.length, 3);
+  await pipeline.startImport({ imageDirs: ["/elsewhere"] });
+  await pipeline.sweep();
+  assert.equal(calls.filed.length, 3);
+});
+
+test("switching catalogs invalidates both a busy reply in flight and a request still waiting for it", async () => {
+  const { pipeline, tasks } = setup();
+  let release;
+  let starts = 0;
+  tasks.startImportTask = () => new Promise((resolve) => { starts++; release = resolve; });
+  const first = pipeline.startImport({ imageDirs: ["/old"] });
+  const second = pipeline.startImport({ imageDirs: ["/old2"] });
+  const windowRequest = pipeline.startImport({ imageDirs: ["/old3"] }, { fromWindow: true });
+  await Promise.resolve();
+  pipeline.catalogChanged();
+  pipeline.stop();
+  release({ busy: true, jobId: "old" });
+  await Promise.all([assert.rejects(first, /Catalog changed/), assert.rejects(second, /Catalog changed/)]);
+  assert.equal(await windowRequest, null);
+  assert.equal(await pipeline.startImport({ imageDirs: ["/old4"], catalogPath: "/old.afcatalog" }, { fromWindow: true }), null);
+  assert.equal(starts, 1);
+  assert.equal(pipeline.queuedImports(), 0);
+});
+
 test("analysis asked for during an import starts once imports are over", async () => {
   const { pipeline, calls, state } = setup({ jobs: [{ job_id: "import-now", job_type: "import", status: "running" }] });
   pipeline.deferUntilImportsEnd("colors", { auto: true });
@@ -234,4 +345,31 @@ test("no catalog, no sweep", async () => {
     readAppSettings: () => ({}), getCatalogPath: () => null, log: { warn() { throw new Error("no warning expected"); } },
   });
   await pipeline.sweep();
+});
+
+test("an idle sweep queries listActiveJobs once and disarms its timer until work arrives", async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const { pipeline, calls, state } = setup({ sweepEveryMs: 35, sweepSoonMs: 5 });
+  try {
+    pipeline.start();
+    await wait(140);
+    // One startup sweep, one listActiveJobs query (not two), and no periodic ticks while idle.
+    assert.equal(calls.listActive, 1);
+
+    // While a job is active, the periodic sweep stays armed (for an unseen exit).
+    state.jobs = [{ job_id: "import-old", job_type: "import", status: "running" }];
+    pipeline.importStarted();
+    await wait(120);
+    assert.ok(calls.listActive >= 3, `expected periodic sweeps while busy, got ${calls.listActive}`);
+
+    // Once idle again, one final sweep disarms the timer.
+    state.jobs = [];
+    pipeline.jobExited();
+    await wait(50);
+    const settled = calls.listActive;
+    await wait(140);
+    assert.equal(calls.listActive, settled, "no further sweeps once idle");
+  } finally {
+    pipeline.stop();
+  }
 });

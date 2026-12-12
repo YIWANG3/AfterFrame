@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+from collections import Counter
 
 # The facet filters (what the filter bar sends) live in facets.py: one registry
 # that the WHERE builder, the rules validation and the option counts all read.
@@ -46,7 +47,9 @@ _RESOURCE_SET_COLUMNS = """\
             rs.primary_asset_id AS set_primary_asset_id,
             rs.raw_asset_id AS set_raw_asset_id,
             primary_assets.stem AS primary_stem,
-            set_counts.set_item_count AS set_item_count"""
+            CASE WHEN rs.set_id IS NOT NULL THEN (
+                SELECT COUNT(*) FROM resource_set_items AS rsi_c WHERE rsi_c.set_id = rs.set_id
+            ) END AS set_item_count"""
 
 # Shared between list_image_assets and browse_collection — the two SELECTs
 # went out of sync by hand twice before (annotation columns). Single source.
@@ -89,13 +92,7 @@ _RESOURCE_SET_JOINS = f"""\
         LEFT JOIN resource_sets AS rs
             ON rs.set_id = rsi.set_id
         LEFT JOIN assets AS primary_assets
-            ON primary_assets.asset_id = rs.primary_asset_id
-        LEFT JOIN (
-            SELECT set_id, COUNT(*) AS set_item_count
-            FROM resource_set_items
-            GROUP BY set_id
-        ) AS set_counts
-            ON set_counts.set_id = rs.set_id"""
+            ON primary_assets.asset_id = rs.primary_asset_id"""
 
 _BROWSE_SHARED_JOINS = f"""\
 {_RESOURCE_SET_JOINS}
@@ -109,6 +106,48 @@ _BROWSE_SHARED_JOINS = f"""\
            AND preview_hd_entries.status = 'ready'
         LEFT JOIN asset_ai_annotations AS anno
             ON anno.asset_id = assets.asset_id"""
+
+
+# What a view's WHERE needs besides `registry` and `assets` (search and facets
+# read the annotation). The ids_only browse joins only this.
+_VIEW_JOINS = """\
+        LEFT JOIN asset_ai_annotations AS anno
+            ON anno.asset_id = assets.asset_id"""
+
+
+def _uses_anno(where: str) -> bool:
+    """Whether a WHERE fragment references the `anno` alias (search text)."""
+    return "anno." in where
+
+
+def _sqlite_sort_key(value: object) -> tuple[int, float | str | bytes]:
+    """Mirror SQLite's storage-class order (numeric < text < blob) so Python
+    min/max matches SQLite even if metadata_json holds mixed types."""
+    if isinstance(value, (int, float)):
+        return (0, float(value))
+    if isinstance(value, str):
+        return (1, value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return (2, bytes(value))
+    return (3, str(value))
+
+
+def _sqlite_cmp_lt(a: tuple[int, float | str | bytes], b: tuple[int, float | str | bytes]) -> bool:
+    if a[0] != b[0]:
+        return a[0] < b[0]
+    return a[1] < b[1]  # type: ignore[operator]
+
+
+def _only_ids_clause(asset_ids: list[str] | None) -> tuple[str, list[object]]:
+    """"AND …" fragment narrowing a browse to these photos (None: no narrowing).
+    The view's own conditions still apply, so a photo that has left the view
+    since is not answered."""
+    if asset_ids is None:
+        return "", []
+    ids: list[object] = [str(asset_id) for asset_id in asset_ids]
+    if not ids:
+        return "AND 0", []
+    return f"AND assets.asset_id IN ({','.join('?' * len(ids))})", ids
 
 
 def _browse_order_clause(sort: str | None) -> str:
@@ -242,11 +281,20 @@ def list_image_assets(
     filters: dict | None = None,
     base: dict | None = None,
     similar_to: str | None = None,
+    asset_ids: list[str] | None = None,
+    ids_only: bool = False,
 ) -> list[sqlite3.Row]:
     """`similar_to`: the view "photos like this one" — that photo first, then
     the look-alike index's nearest (db/visual.py), in that order rather than
-    the sort; the status, search and filters still narrow it."""
+    the sort; the status, search and filters still narrow it. `asset_ids`:
+    only these photos of the view (_only_ids_clause). `ids_only`: rows of
+    asset_id alone, without the preview and version-stack joins, as
+    count_image_assets counts them: the same photos in the same order, for a
+    fifth of the cost (the grid's refresh during an import, cli.py)."""
     where, params = _view_where(status, search, filters, base)
+    only_clause, only_params = _only_ids_clause(asset_ids)
+    where += f" {only_clause}"
+    params.extend(only_params)
     order = _browse_order_clause(sort)
     if similar_to:
         from .visual import SIMILAR_VIEW_MAX, find_similar
@@ -257,18 +305,50 @@ def list_image_assets(
         order = "CASE assets.asset_id " + " ".join(f"WHEN ? THEN {rank}" for rank in range(len(ranked))) + " END"
         params.extend(ranked)
     params.extend([limit, offset])
+    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
+    if ids_only:
+        return connection.execute(
+            f"""
+            SELECT
+                assets.asset_id
+            FROM image_lookup_registry AS registry
+            JOIN assets
+                ON assets.asset_id = registry.image_asset_id
+{anno_join}
+            WHERE {where}
+            ORDER BY {order}
+            LIMIT ? OFFSET ?
+            """,
+            params,
+        ).fetchall()
 
+    # Deferred join: filter, sort and slice LIMIT/OFFSET over registry + assets
+    # first, then hydrate RAW/pair/resource-set/preview/annotation joins only
+    # for the returned page rows.
     return connection.execute(
         f"""
+        WITH page AS (
+            SELECT _registry_rowid, ROW_NUMBER() OVER () AS _page_order
+            FROM (
+                SELECT registry.rowid AS _registry_rowid
+                FROM image_lookup_registry AS registry
+                JOIN assets
+                    ON assets.asset_id = registry.image_asset_id
+{anno_join}
+                WHERE {where}
+                ORDER BY {order}
+                LIMIT ? OFFSET ?
+            )
+        )
         SELECT
 {_BROWSE_SELECT_COLUMNS}
-        FROM image_lookup_registry AS registry
+        FROM page
+        JOIN image_lookup_registry AS registry
+            ON registry.rowid = page._registry_rowid
         JOIN assets
             ON assets.asset_id = registry.image_asset_id
 {_BROWSE_SHARED_JOINS}
-        WHERE {where}
-        ORDER BY {order}
-        LIMIT ? OFFSET ?
+        ORDER BY page._page_order
         """,
         params,
     ).fetchall()
@@ -285,19 +365,45 @@ def count_image_assets(
     the preview / version-stack joins — the sidebar asks this per smart
     collection."""
     where, params = _view_where(status, search, filters, base)
+    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     row = connection.execute(
         f"""
         SELECT COUNT(*)
         FROM image_lookup_registry AS registry
         JOIN assets
             ON assets.asset_id = registry.image_asset_id
-        LEFT JOIN asset_ai_annotations AS anno
-            ON anno.asset_id = assets.asset_id
+{anno_join}
         WHERE {where}
         """,
         params,
     ).fetchone()
     return int(row[0])
+
+
+def count_summary_views(connection: sqlite3.Connection) -> dict[str, int]:
+    """Sidebar counts for All Assets, Rated, Look-alikes and Recently Added in
+    one pass over the shared base view scope."""
+    from .visual import LOOKALIKES_CLAUSE
+
+    row = connection.execute(
+        f"""
+        SELECT
+            COUNT(*) AS browse_assets,
+            COALESCE(SUM(CASE WHEN assets.app_rating > 0 THEN 1 ELSE 0 END), 0) AS rated_count,
+            COALESCE(SUM(CASE WHEN {LOOKALIKES_CLAUSE} THEN 1 ELSE 0 END), 0) AS lookalike_count,
+            COALESCE(SUM(CASE WHEN assets.created_at >= datetime('now', '-7 days') THEN 1 ELSE 0 END), 0) AS recently_added_count
+        FROM image_lookup_registry AS registry
+        JOIN assets
+            ON assets.asset_id = registry.image_asset_id
+        WHERE {_status_clause("all")}
+        """
+    ).fetchone()
+    return {
+        "browse_assets": int(row[0]),
+        "rated_count": int(row[1]),
+        "lookalike_count": int(row[2]),
+        "recently_added_count": int(row[3]),
+    }
 
 
 def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
@@ -484,68 +590,62 @@ def get_facet_values(
         return _facet_scope(facet, collection_id=collection_id, status=status, search=search, filters=filters, base=base,
                             collection_ids=collection_ids)
 
-    def value_counts(facet: str, expr: str, order: str = "c DESC") -> list[dict[str, object]]:
-        where, params = scope_for(facet)
-        rows = connection.execute(
-            f"SELECT {expr} AS v, COUNT(*) AS c {_FACET_FROM} "
-            f"WHERE {where} AND {expr} IS NOT NULL AND {expr} != '' GROUP BY v ORDER BY {order}",
-            params,
-        ).fetchall()
-        return [{"value": r["v"], "count": r["c"]} for r in rows]
-
-    def min_max(facet: str, col: str) -> dict[str, object]:
-        where, params = scope_for(facet)
-        r = connection.execute(
-            f"SELECT MIN(assets.{col}) AS lo, MAX(assets.{col}) AS hi {_FACET_FROM} "
-            f"WHERE {where} AND assets.{col} IS NOT NULL",
-            params,
-        ).fetchone()
-        return {"min": r["lo"], "max": r["hi"]}
+    # Presence checks (single indexed probe each) let us skip empty-table scans
+    # and match the "only show once any photo has one" rule.
+    has_tags = connection.execute("SELECT 1 FROM asset_tags LIMIT 1").fetchone() is not None
+    has_locations = connection.execute("SELECT 1 FROM asset_locations LIMIT 1").fetchone() is not None
+    has_person_faces = connection.execute("SELECT 1 FROM asset_faces WHERE subject = 'person' LIMIT 1").fetchone() is not None
+    has_pet_faces = connection.execute("SELECT 1 FROM asset_faces WHERE subject IN ('cat', 'dog') LIMIT 1").fetchone() is not None
+    has_annotations = connection.execute("SELECT 1 FROM asset_ai_annotations LIMIT 1").fetchone() is not None
 
     # Tags by group: each group's most-used (pinned first), the rest reachable
     # through search_facet_values; a picked tag is always listed, so the row
     # to untick is there even when it has run out. Groups also say how many
     # photos in view carry any tag of theirs (the "any in group" option).
-    tag_where, tag_params = scope_for("tag")
-    tag_rows = connection.execute(
-        f"""
-        SELECT t.tag AS v, COUNT(*) AS c, tg.group_id AS group_id, COALESCE(tg.pinned, 0) AS pinned
-        FROM asset_tags AS t
-        JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
-        JOIN assets ON assets.asset_id = registry.image_asset_id
-        LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
-        LEFT JOIN tags AS tg ON tg.tag = t.tag
-        WHERE {tag_where}
-        GROUP BY t.tag
-        ORDER BY pinned DESC, c DESC, t.tag
-        """,
-        tag_params,
-    ).fetchall()
     picked_tags = {str(v) for v in _values((filters or {}).get("tag"))}
     tags_by_group: dict[str | None, list[dict[str, object]]] = {}
     group_tag_totals: dict[str | None, int] = {}
-    for row in tag_rows:
-        bucket = tags_by_group.setdefault(row["group_id"], [])
-        group_tag_totals[row["group_id"]] = group_tag_totals.get(row["group_id"], 0) + 1
-        if len(bucket) < TAGS_PER_GROUP or row["v"] in picked_tags or row["pinned"]:
-            bucket.append({"value": row["v"], "count": row["c"], "group_id": row["group_id"], "pinned": bool(row["pinned"])})
-    group_where, group_params = scope_for("tag_group")
-    group_asset_counts = {
-        row["group_id"]: row["c"]
-        for row in connection.execute(
+    group_asset_counts: dict[str, int] = {}
+    if has_tags:
+        tag_where, tag_params = scope_for("tag")
+        tag_anno = _VIEW_JOINS if _uses_anno(tag_where) else ""
+        tag_rows = connection.execute(
             f"""
-            SELECT tg.group_id AS group_id, COUNT(DISTINCT t.asset_id) AS c
+            SELECT t.tag AS v, COUNT(*) AS c, tg.group_id AS group_id, COALESCE(tg.pinned, 0) AS pinned
             FROM asset_tags AS t
-            JOIN tags AS tg ON tg.tag = t.tag
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
             JOIN assets ON assets.asset_id = registry.image_asset_id
-            LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
-            WHERE {group_where} AND tg.group_id IS NOT NULL
-            GROUP BY tg.group_id
+            {tag_anno}
+            LEFT JOIN tags AS tg ON tg.tag = t.tag
+            WHERE {tag_where}
+            GROUP BY t.tag
+            ORDER BY pinned DESC, c DESC, t.tag
             """,
-            group_params,
+            tag_params,
         ).fetchall()
-    }
+        for row in tag_rows:
+            bucket = tags_by_group.setdefault(row["group_id"], [])
+            group_tag_totals[row["group_id"]] = group_tag_totals.get(row["group_id"], 0) + 1
+            if len(bucket) < TAGS_PER_GROUP or row["v"] in picked_tags or row["pinned"]:
+                bucket.append({"value": row["v"], "count": row["c"], "group_id": row["group_id"], "pinned": bool(row["pinned"])})
+        group_where, group_params = scope_for("tag_group")
+        group_anno = _VIEW_JOINS if _uses_anno(group_where) else ""
+        group_asset_counts = {
+            row["group_id"]: row["c"]
+            for row in connection.execute(
+                f"""
+                SELECT tg.group_id AS group_id, COUNT(DISTINCT t.asset_id) AS c
+                FROM asset_tags AS t
+                JOIN tags AS tg ON tg.tag = t.tag
+                JOIN image_lookup_registry AS registry ON registry.image_asset_id = t.asset_id
+                JOIN assets ON assets.asset_id = registry.image_asset_id
+                {group_anno}
+                WHERE {group_where} AND tg.group_id IS NOT NULL
+                GROUP BY tg.group_id
+                """,
+                group_params,
+            ).fetchall()
+        }
     tag_group_options = [
         {
             **group,
@@ -557,71 +657,171 @@ def get_facet_values(
     tag_options = [entry for group in tag_group_options for entry in tags_by_group.get(group["group_id"], [])]
     tag_options += tags_by_group.get(None, [])
 
-    # What each photo's location is based on, including "none" — counted over
-    # the effective location (the paired RAW's first), like the filter itself.
-    source_where, source_params = scope_for("location_source")
-    source_rows = connection.execute(
-        f"""
-        SELECT COALESCE((SELECT loc.source FROM asset_locations loc WHERE loc.asset_id = {_LOCATION_OWNER}), 'none') AS v,
-               COUNT(*) AS c
-        {_FACET_FROM}
-        WHERE {source_where}
-        GROUP BY v
-        """,
-        source_params,
-    ).fetchall()
-    source_counts = {r["v"]: r["c"] for r in source_rows}
+    # Group all row-level facets by identical (where, params) scope so shared
+    # scopes scan registry + assets (and its VIRTUAL metadata columns) ONCE
+    # instead of up to 16 separate table scans.
+    row_facets: list[str] = [
+        "camera", "lens", "extension", "iso", "aperture", "focal", "shutter",
+        "capture_time", "has_raw", "missing", "location_source",
+    ]
+    if has_locations:
+        row_facets.extend(("country", "city"))
+    if has_person_faces:
+        row_facets.append("people")
+    if has_pet_faces:
+        row_facets.append("pets")
+    if has_annotations:
+        row_facets.append("annotated")
 
-    country_where, country_params = scope_for("country")
-    country_rows = connection.execute(
-        f"""
-        SELECT loc.country_code AS v, COUNT(*) AS c
-        {_FACET_FROM}
-        JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER}
-        WHERE {country_where} AND loc.country_code IS NOT NULL AND loc.country_code != ''
-        GROUP BY v ORDER BY c DESC, v
-        """,
-        country_params,
-    ).fetchall()
+    scopes: dict[tuple[str, tuple[object, ...]], set[str]] = {}
+    for facet_name in row_facets:
+        f_where, f_params = scope_for(facet_name)
+        scopes.setdefault((f_where, tuple(f_params)), set()).add(facet_name)
 
-    # With / without a bound RAW file; only once the catalog has any RAW
-    # pairing, so a JPEG-only library never sees the option.
-    raw_where, raw_params = scope_for("has_raw")
-    raw_rows = connection.execute(
-        f"""
-        SELECT CASE WHEN registry.match_status IN ('auto_bound', 'manual_confirmed') THEN 'true' ELSE 'false' END AS v,
-               COUNT(*) AS c
-        {_FACET_FROM}
-        WHERE {raw_where}
-        GROUP BY v
-        """,
-        raw_params,
-    ).fetchall()
-    raw_counts = {r["v"]: r["c"] for r in raw_rows}
+    camera_counts: Counter[str] = Counter()
+    lens_counts: Counter[str] = Counter()
+    ext_counts: Counter[str] = Counter()
+    raw_counts: dict[str, int] = {"true": 0, "false": 0}
+    missing_counts: dict[str, int] = {"true": 0, "false": 0}
+    source_counts: Counter[str] = Counter()
+    country_counts: Counter[str] = Counter()
+    city_counts: Counter[str] = Counter()
+    city_zh: dict[str, str] = {}
+    city_country: dict[str, str] = {}
+    people_counts = [0, 0]  # [with_faces, without_faces]
+    pet_counts = [0, 0]  # [cat, dog]
+    annotated_counts = [0, 0]  # [with, without]
+    range_names = ("iso", "aperture", "focal", "shutter", "capture_time")
+    range_lo_val: dict[str, object] = dict.fromkeys(range_names)
+    range_hi_val: dict[str, object] = dict.fromkeys(range_names)
+    range_lo_key: dict[str, tuple[int, float | str | bytes] | None] = dict.fromkeys(range_names)
+    range_hi_key: dict[str, tuple[int, float | str | bytes] | None] = dict.fromkeys(range_names)
 
-    # Originals missing from disk / still there, as the last check found
-    # them; only while some are missing, so a library in order never sees it.
-    missing_where, missing_params = scope_for("missing")
-    missing_rows = connection.execute(
-        f"""
-        SELECT CASE WHEN assets.exists_on_disk = 0 THEN 'true' ELSE 'false' END AS v, COUNT(*) AS c
-        {_FACET_FROM}
-        WHERE {missing_where}
-        GROUP BY v
-        """,
-        missing_params,
-    ).fetchall()
-    missing_counts = {r["v"]: r["c"] for r in missing_rows}
+    ext_family_sql = formats.family_sql(_EXTENSION_SQL)
+    range_col_map = (
+        ("iso", "assets.meta_iso"),
+        ("aperture", "assets.meta_aperture"),
+        ("focal", "assets.meta_focal"),
+        ("shutter", "assets.meta_shutter"),
+        ("capture_time", "assets.meta_capture_time"),
+    )
 
-    # The yes / no facets the bar asks as checkbox rows (faces, cats and
-    # dogs, AI annotation): how many photos in view answer each way, each
-    # counted without its own condition. A row with no photo is left out.
-    def answers(facet: str, conditions: dict[str, str]) -> list[dict[str, object]]:
-        where, params = scope_for(facet)
-        sums = ", ".join(f"COALESCE(SUM(CASE WHEN {sql} THEN 1 ELSE 0 END), 0)" for sql in conditions.values())
-        row = connection.execute(f"SELECT {sums} {_FACET_FROM} WHERE {where}", params).fetchone()
-        return [{"value": value, "count": int(count)} for value, count in zip(conditions, row, strict=True) if count]
+    for (where, params_tuple), facet_set in scopes.items():
+        from_sql = (
+            "FROM image_lookup_registry AS registry "
+            "JOIN assets ON assets.asset_id = registry.image_asset_id"
+        )
+        if _uses_anno(where):
+            from_sql += " LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
+        need_loc = has_locations and bool(facet_set & {"location_source", "country", "city"})
+        if need_loc:
+            from_sql += f" LEFT JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER}"
 
+        select_exprs: list[str] = []
+
+        def _add_col(expr: str, target: list[str] = select_exprs) -> int:
+            idx = len(target)
+            target.append(expr)
+            return idx
+
+        i_camera = _add_col("assets.meta_camera_model") if "camera" in facet_set else -1
+        i_lens = _add_col("assets.meta_lens_model") if "lens" in facet_set else -1
+        i_ext = _add_col(ext_family_sql) if "extension" in facet_set else -1
+        range_indices = [
+            (name, _add_col(col))
+            for name, col in range_col_map
+            if name in facet_set
+        ]
+        i_has_raw = _add_col("registry.match_status IN ('auto_bound', 'manual_confirmed')") if "has_raw" in facet_set else -1
+        i_missing = _add_col("assets.exists_on_disk = 0") if "missing" in facet_set else -1
+        count_none_location = "location_source" in facet_set and not has_locations
+        i_loc_source = _add_col("COALESCE(loc.source, 'none')") if ("location_source" in facet_set and has_locations) else -1
+        i_country = _add_col("loc.country_code") if (has_locations and bool(facet_set & {"country", "city"})) else -1
+        want_country = "country" in facet_set and has_locations
+        want_city = "city" in facet_set and has_locations
+        i_city_en = _add_col("loc.city_en") if want_city else -1
+        i_city_zh = _add_col("loc.city_zh") if want_city else -1
+        i_people = _add_col(PERSON_FACES_SQL) if "people" in facet_set else -1
+        i_pet_cat = _add_col(pet_sql("cat")) if "pets" in facet_set else -1
+        i_pet_dog = _add_col(pet_sql("dog")) if "pets" in facet_set else -1
+        i_annotated = _add_col(ANNOTATION_SQL) if "annotated" in facet_set else -1
+
+        if not select_exprs:
+            # Only location_source on a catalog with no asset_locations rows.
+            total = int(connection.execute(f"SELECT COUNT(*) {from_sql} WHERE {where}", params_tuple).fetchone()[0])
+            if total:
+                source_counts["none"] += total
+            continue
+
+        cursor = connection.cursor()
+        cursor.row_factory = None
+        cursor.execute(f"SELECT {', '.join(select_exprs)} {from_sql} WHERE {where}", params_tuple)
+        row_count = 0
+        for row in cursor:
+            row_count += 1
+            if i_camera >= 0:
+                val = row[i_camera]
+                if val is not None and val != "":
+                    camera_counts[val] += 1
+            if i_lens >= 0:
+                val = row[i_lens]
+                if val is not None and val != "":
+                    lens_counts[val] += 1
+            if i_ext >= 0:
+                val = row[i_ext]
+                if val is not None and val != "":
+                    ext_counts[val] += 1
+            for name, idx in range_indices:
+                val = row[idx]
+                if val is not None:
+                    key = _sqlite_sort_key(val)
+                    cur_lo = range_lo_key[name]
+                    if cur_lo is None or _sqlite_cmp_lt(key, cur_lo):
+                        range_lo_val[name] = val
+                        range_lo_key[name] = key
+                    cur_hi = range_hi_key[name]
+                    if cur_hi is None or _sqlite_cmp_lt(cur_hi, key):
+                        range_hi_val[name] = val
+                        range_hi_key[name] = key
+            if i_has_raw >= 0:
+                raw_counts["true" if row[i_has_raw] else "false"] += 1
+            if i_missing >= 0:
+                missing_counts["true" if row[i_missing] else "false"] += 1
+            if i_loc_source >= 0:
+                source_counts[row[i_loc_source]] += 1
+            if want_country:
+                cc = row[i_country]
+                if cc is not None and cc != "":
+                    country_counts[cc] += 1
+            if want_city:
+                cen = row[i_city_en]
+                if cen is not None:
+                    city_counts[cen] += 1
+                    czh = row[i_city_zh]
+                    if czh is not None and (cen not in city_zh or czh > city_zh[cen]):
+                        city_zh[cen] = czh
+                    cc = row[i_country]
+                    if cc is not None and (cen not in city_country or cc > city_country[cen]):
+                        city_country[cen] = cc
+            if i_people >= 0:
+                if row[i_people]:
+                    people_counts[0] += 1
+                else:
+                    people_counts[1] += 1
+            if i_pet_cat >= 0:
+                if row[i_pet_cat]:
+                    pet_counts[0] += 1
+                if row[i_pet_dog]:
+                    pet_counts[1] += 1
+            if i_annotated >= 0:
+                if row[i_annotated]:
+                    annotated_counts[0] += 1
+                else:
+                    annotated_counts[1] += 1
+        if count_none_location and row_count:
+            source_counts["none"] += row_count
+
+    top_cities = sorted(city_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:60]
 
     return {
         "location_sources": [{"value": v, "count": source_counts[v]} for v in LOCATION_SOURCES if source_counts.get(v)],
@@ -629,17 +829,20 @@ def get_facet_values(
         "missing": [{"value": v, "count": missing_counts[v]} for v in ("true", "false") if missing_counts.get(v)] if missing_counts.get("true") else [],
         # Only once something was found: without a face or an annotation
         # anywhere, "without" would just count every photo.
-        "people": answers("people", {"with_faces": PERSON_FACES_SQL, "without_faces": f"NOT {PERSON_FACES_SQL}"}) if connection.execute("SELECT 1 FROM asset_faces WHERE subject = 'person' LIMIT 1").fetchone() else [],
-        "pets": answers("pets", {"cat": pet_sql("cat"), "dog": pet_sql("dog")}),
-        "annotated": answers("annotated", {"with": ANNOTATION_SQL, "without": f"NOT {ANNOTATION_SQL}"}) if connection.execute("SELECT 1 FROM asset_ai_annotations LIMIT 1").fetchone() else [],
-        "countries": [_country_option(r["v"], r["c"]) for r in country_rows],
+        "people": [{"value": v, "count": c} for v, c in (("with_faces", people_counts[0]), ("without_faces", people_counts[1])) if c] if has_person_faces else [],
+        "pets": [{"value": v, "count": c} for v, c in (("cat", pet_counts[0]), ("dog", pet_counts[1])) if c] if has_pet_faces else [],
+        "annotated": [{"value": v, "count": c} for v, c in (("with", annotated_counts[0]), ("without", annotated_counts[1])) if c] if has_annotations else [],
+        "countries": [_country_option(v, c) for v, c in sorted(country_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
         # The colour filter takes any colour, so it has no options to count;
         # the bar only needs to know whether any photo has colours yet.
         "colors_analyzed": int(connection.execute("SELECT COUNT(DISTINCT asset_id) FROM asset_colors").fetchone()[0]),
         # The most photographed cities; the rest through search_facet_values.
-        "cities": _city_options(connection, *scope_for("city"), like="%", limit=60),
-        "cameras": value_counts("camera", "assets.meta_camera_model"),
-        "lenses": value_counts("lens", "assets.meta_lens_model"),
+        "cities": [
+            {"value": v, "count": c, "label_en": v, "label_zh": city_zh.get(v) or v, "country": city_country.get(v)}
+            for v, c in top_cities
+        ],
+        "cameras": [{"value": v, "count": c} for v, c in sorted(camera_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "lenses": [{"value": v, "count": c} for v, c in sorted(lens_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
         "tags": tag_options,
         # The groups in display order, each with the photos in view that carry
         # any of its tags and how many distinct tags of it are in view.
@@ -648,14 +851,14 @@ def get_facet_values(
         # By format family (jpeg, heif, png, mp4, cr3, …): .jpg and .jpeg are
         # one JPEG, .heic and .hif one HEIF. `label` is what to show.
         "extensions": [
-            {**row, "label": formats.format_label(row["value"])}
-            for row in value_counts("extension", formats.family_sql(_EXTENSION_SQL), "c DESC, v")
+            {"value": v, "count": c, "label": formats.format_label(v)}
+            for v, c in sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ],
-        "iso": min_max("iso", "meta_iso"),
-        "aperture": min_max("aperture", "meta_aperture"),
-        "focal": min_max("focal", "meta_focal"),
-        "shutter": min_max("shutter", "meta_shutter"),
-        "capture_time": min_max("capture_time", "meta_capture_time"),
+        "iso": {"min": range_lo_val["iso"], "max": range_hi_val["iso"]},
+        "aperture": {"min": range_lo_val["aperture"], "max": range_hi_val["aperture"]},
+        "focal": {"min": range_lo_val["focal"], "max": range_hi_val["focal"]},
+        "shutter": {"min": range_lo_val["shutter"], "max": range_hi_val["shutter"]},
+        "capture_time": {"min": range_lo_val["capture_time"], "max": range_hi_val["capture_time"]},
     }
 
 
@@ -880,30 +1083,67 @@ def browse_collection(
     filters: dict | None = None,
     sort: str | None = None,
     include_descendants: bool = False,
+    asset_ids: list[str] | None = None,
+    ids_only: bool = False,
 ) -> list[sqlite3.Row]:
     """A folder's photos, narrowed by the same search text and facet filters
     the library view takes, in the toolbar's sort order. No sort (or
     "added-desc") keeps the folder's own order: most recently added first.
-    `include_descendants` reads the folders under it too, each photo once."""
+    `include_descendants` reads the folders under it too, each photo once.
+    `asset_ids`: only these photos of the folder (_only_ids_clause);
+    `ids_only`: asset_id alone, as list_image_assets."""
     members_sql, members_params = members_join(scope_collection_ids(connection, collection_id, include_descendants))
     search_clause, search_params = _search_clause(search)
     facet_clause, facet_params = _facet_clauses(filters)
+    only_clause, only_params = _only_ids_clause(asset_ids)
+    where = f"assets.asset_type IN ('image', 'video', 'raw') {search_clause} {facet_clause} {only_clause}"
+    anno_join = _VIEW_JOINS if _uses_anno(where) else ""
+    order = _collection_order_clause(sort)
+    params = [*members_params, *search_params, *facet_params, *only_params, limit, offset]
+    if ids_only:
+        return connection.execute(
+            f"""
+            SELECT
+                assets.asset_id
+            FROM assets
+            {members_sql}
+            JOIN image_lookup_registry AS registry
+                ON registry.image_asset_id = assets.asset_id
+{anno_join}
+            WHERE {where}
+            ORDER BY {order}
+            LIMIT ? OFFSET ?
+            """,
+            params,
+        ).fetchall()
+
     return connection.execute(
         f"""
+        WITH page AS (
+            SELECT _registry_rowid, ROW_NUMBER() OVER () AS _page_order
+            FROM (
+                SELECT registry.rowid AS _registry_rowid
+                FROM assets
+                {members_sql}
+                JOIN image_lookup_registry AS registry
+                    ON registry.image_asset_id = assets.asset_id
+{anno_join}
+                WHERE {where}
+                ORDER BY {order}
+                LIMIT ? OFFSET ?
+            )
+        )
         SELECT
 {_BROWSE_SELECT_COLUMNS}
-        FROM assets
-        {members_sql}
+        FROM page
         JOIN image_lookup_registry AS registry
-            ON registry.image_asset_id = assets.asset_id
+            ON registry.rowid = page._registry_rowid
+        JOIN assets
+            ON assets.asset_id = registry.image_asset_id
 {_BROWSE_SHARED_JOINS}
-        WHERE assets.asset_type IN ('image', 'video', 'raw')
-          {search_clause}
-          {facet_clause}
-        ORDER BY {_collection_order_clause(sort)}
-        LIMIT ? OFFSET ?
+        ORDER BY page._page_order
         """,
-        [*members_params, *search_params, *facet_params, limit, offset],
+        params,
     ).fetchall()
 
 

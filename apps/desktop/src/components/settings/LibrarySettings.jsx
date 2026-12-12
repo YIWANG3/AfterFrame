@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderOpen, FolderInput, FolderPlus, Trash2, Palette } from "lucide-react";
 import api from "../../api";
+import { AdvancedOptions } from "../../ui";
 import { baseName, fileName } from "../../utils/format";
 import { Group, FieldRow, Toggle, SecondaryButton, IconActionButton } from "./SettingsPrimitives";
 import { settingsGroups } from "../../../features/index.js";
@@ -257,22 +258,25 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
       {/* The feature modules' groups on this tab (today: the LUT library), each
           shown only where its feature is available. */}
       {settingsGroups("library").map(({ id, capability, SettingsGroup }) => (api.can(capability) ? <SettingsGroup key={id} /> : null))}
-      <Group title={t("library.cacheStorage")} subtitle={t("library.cacheSubtitle")}>
-        <FieldRow label={t("library.depthMaps")} hint={t("library.depthMapsHint")}>
-          <OpenFolderButton kind="depth" label={t("library.openFolder")} />
-        </FieldRow>
-        <FieldRow label={t("library.stickerLibrary")} hint={t("library.stickerLibraryHint")}>
-          <OpenFolderButton kind="stickers" label={t("library.openFolder")} />
-        </FieldRow>
-        <FieldRow label={t("library.videoProxies")} hint={t("library.videoProxiesHint")}>
-          <OpenFolderButton kind="videoProxies" label={t("library.openFolder")} />
-        </FieldRow>
-        <FieldRow label={t("library.videoFrames")} hint={t("library.videoFramesHint")}>
-          <OpenFolderButton kind="videoFrames" label={t("library.openFolder")} />
-        </FieldRow>
-        <FieldRow label={t("library.renders")} hint={t("library.rendersHint")}>
-          <OpenFolderButton kind="renders" label={t("library.openFolder")} />
-        </FieldRow>
+      <Group title={t("library.cacheStorage")} subtitle={t("library.cacheSummary")}>
+        <AdvancedOptions label={t("library.advancedCache")}>
+          <p className="text-[11px] text-muted2">{t("library.cacheSubtitle")}</p>
+          <FieldRow label={t("library.depthMaps")} hint={t("library.depthMapsHint")}>
+            <OpenFolderButton kind="depth" label={t("library.openFolder")} />
+          </FieldRow>
+          <FieldRow label={t("library.stickerLibrary")} hint={t("library.stickerLibraryHint")}>
+            <OpenFolderButton kind="stickers" label={t("library.openFolder")} />
+          </FieldRow>
+          <FieldRow label={t("library.videoProxies")} hint={t("library.videoProxiesHint")}>
+            <OpenFolderButton kind="videoProxies" label={t("library.openFolder")} />
+          </FieldRow>
+          <FieldRow label={t("library.videoFrames")} hint={t("library.videoFramesHint")}>
+            <OpenFolderButton kind="videoFrames" label={t("library.openFolder")} />
+          </FieldRow>
+          <FieldRow label={t("library.renders")} hint={t("library.rendersHint")}>
+            <OpenFolderButton kind="renders" label={t("library.openFolder")} />
+          </FieldRow>
+        </AdvancedOptions>
       </Group>
     </div>
   );

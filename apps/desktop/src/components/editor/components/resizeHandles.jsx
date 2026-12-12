@@ -1,9 +1,10 @@
 // The eight resize handles a rectangle on the stage wears (the crop box, the
 // split region): where each sits, what cursor it shows, and the white L /
-// bar drawn inside it.
+// bar drawn inside it, with a dark hairline that keeps it seen on a white frame.
 
 export const HANDLE_LENGTH = 24;
 const HANDLE_THICKNESS = 3;
+const HAIRLINE = "0 0 0 1px rgba(0,0,0,0.35)";
 
 export const HANDLE_SPECS = [
   { key: "nw", type: "corner", style: { left: -1, top: -1 }, cursor: "nwse-resize" },
@@ -20,13 +21,13 @@ export function HandleVisual({ type }) {
   if (type === "corner") {
     return (
       <>
-        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_LENGTH}px`, height: `${HANDLE_THICKNESS}px` }} />
-        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_THICKNESS}px`, height: `${HANDLE_LENGTH}px` }} />
+        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_LENGTH}px`, height: `${HANDLE_THICKNESS}px`, boxShadow: HAIRLINE }} />
+        <div className="absolute left-0 top-0 bg-white" style={{ width: `${HANDLE_THICKNESS}px`, height: `${HANDLE_LENGTH}px`, boxShadow: HAIRLINE }} />
       </>
     );
   }
   if (type === "edge-x") {
-    return <div className="absolute left-1/2 top-0 -translate-x-1/2 bg-white" style={{ width: `${HANDLE_LENGTH}px`, height: `${HANDLE_THICKNESS}px` }} />;
+    return <div className="absolute left-1/2 top-0 -translate-x-1/2 bg-white" style={{ width: `${HANDLE_LENGTH}px`, height: `${HANDLE_THICKNESS}px`, boxShadow: HAIRLINE }} />;
   }
-  return <div className="absolute left-0 top-1/2 -translate-y-1/2 bg-white" style={{ width: `${HANDLE_THICKNESS}px`, height: `${HANDLE_LENGTH}px` }} />;
+  return <div className="absolute left-0 top-1/2 -translate-y-1/2 bg-white" style={{ width: `${HANDLE_THICKNESS}px`, height: `${HANDLE_LENGTH}px`, boxShadow: HAIRLINE }} />;
 }

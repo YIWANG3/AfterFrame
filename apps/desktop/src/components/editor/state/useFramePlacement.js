@@ -1,283 +1,229 @@
 // Putting things INTO the frame from the Frame panel: my logos, the camera's
 // logo, photo info / free text, a logo dropped in from Finder, and saving the
-// look as a template. Where each lands and what colour it takes come from
-// logoPlacement; this hook reads the editor's current geometry (the turned
-// preview, the crop, the canvas margins) through refs and commits the new
-// layer into the shared history.
+// look as a template. Each is one of the user's own on the artboard, pinned to the
+// edges it is nearest (doc/frameCommands.addPlaced), as a step of its own. Where it
+// lands comes from logoPlacement, on the artboard as it is laid out (the margins with
+// the ratio's and a camera's body in them, and what is on it); the colour it starts
+// with from how light what is behind it is, the photo as it is seen
+// (usePlainPreview) or the margin.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import api from "../../../api";
-import { createDefaultLayer, createStickerLayer, measureTextWidthDOM } from "../textState";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { createDefaultLayer, createStickerLayer } from "../textState";
 import { FRAME_FONTS } from "../frameTemplates";
 import { textForFont } from "../render/frameGlyphs";
-import { isFrameLayer } from "../layerStack";
+import { scaledSizes } from "../layerSizeFields";
 import { outputGeometry } from "../frameUserTemplates";
-import {
-  backgroundLightness, layerBoxes, placeLogo, placeText, readableLogoColor, readableTextColor, swapLogo,
-} from "../logoPlacement";
-import { invalidatePersonalLogos, isPersonalLogoRef, preparePersonalLogo } from "../render/personalLogos";
-import { photoPalette } from "../render/frameBackdrop";
-import { effectiveCanvasPad } from "../imageMath";
+import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
+import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
+import { releaseCanvasImage } from "../render/canvasHelpers";
+import { bgUsesPhoto } from "../render/frameBackdrop";
+import { marginLightness, photoLightness } from "../render/sampleBase";
+import { photoOf } from "../doc/commands";
+import { addPlaced, frameOf, hasCameraLogo, placedOf } from "../doc/frameCommands";
+import { placedAt } from "../doc/legacyLayers";
 
-// How light the photo is under a spot (output px): the corner a logo is put in
-// when there is no bar. 0 is black, 1 white.
-function photoLightness(source, geom, spot) {
-  const sample = document.createElement("canvas");
-  sample.width = 8;
-  sample.height = 8;
-  const ctx = sample.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(
-    source,
-    spot.cx - spot.width / 2 - geom.left + geom.cropX, spot.cy - spot.height / 2 - geom.top + geom.cropY, spot.width, spot.height,
-    0, 0, 8, 8,
-  );
-  const { data } = ctx.getImageData(0, 0, 8, 8);
-  let sum = 0;
-  for (let i = 0; i < data.length; i += 4) sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
-  return sum / (data.length / 4);
-}
-
-// How light the margin is under a spot (output px of `geom`, the user's
-// margins). A flat or gradient background says so itself; one made from the
-// photo is read from the photo: its colours by height, or the photo scaled to
-// cover the canvas as laid out (`layout`, the margins a ratio widened).
-function marginLightness(source, geom, layout, spot, bg) {
-  if (bg?.mode === "palette") {
-    const p = photoPalette(source, { x: geom.cropX, y: geom.cropY, width: geom.contentW, height: geom.contentH });
-    const t = Math.min(1, Math.max(0, (spot.cy - geom.top + layout.top) / layout.outH));
-    return (1 - t) * backgroundLightness({ color: p.top }) + t * backgroundLightness({ color: p.bottom });
-  }
-  if (bg?.mode === "blur") {
-    const k = Math.max(layout.outW / geom.contentW, layout.outH / geom.contentH);
-    const ox = spot.cx - geom.left + layout.left, oy = spot.cy - geom.top + layout.top;
-    const at = {
-      cx: geom.left + geom.contentW / 2 + (ox - layout.outW / 2) / k,
-      cy: geom.top + geom.contentH / 2 + (oy - layout.outH / 2) / k,
-      // Blurred: what's around the spot counts too.
-      width: Math.max(8, (spot.width / k) * 3), height: Math.max(8, (spot.height / k) * 3),
-    };
-    return photoLightness(source, geom, at) * 0.94;
-  }
-  return backgroundLightness(bg);
-}
+// A layer's sizes are of 1920 px across the photo it is stored on.
+const TEXT_SIZE_BASIS = 1920;
 
 const isLogoFileDrag = (event) => [...(event.dataTransfer?.items || [])]
   .some((entry) => entry.kind === "file" && (entry.type === "image/svg+xml" || entry.type === "image/png"));
 
+// What of a margin is outside a camera's body, as an output geometry has its content:
+// the band a bar is in is past it.
+function insideBands(geom, bands) {
+  const top = bands.top * geom.short;
+  return { ...geom, top, contentH: geom.outH - top - bands.bottom * geom.short };
+}
+
+// The rectangles what is on the artboard covers (logoPlacement.layerBoxes), in output px
+// of `geom`: what is on the photo by its layer, the rest by its box as laid out. A wash
+// is nothing a logo would collide with, and what is hidden is not drawn (the layout has
+// a box for it all the same). `layers`: the v1 layers, which have nothing hidden.
+export function occupiedOn(geom, { doc, layout, layers, measure }) {
+  const attached = new Set(photoOf(doc).children.map(({ id }) => id));
+  const frame = frameOf(doc);
+  const elements = frame?.visible ? layout.resolved[frame.id] ?? [] : [];
+  const ids = [
+    ...elements.filter(({ type, visible }) => type !== "shape" && visible !== false).map(({ id }) => id),
+    ...placedOf(doc).filter(({ visible }) => visible).map(({ id }) => id),
+  ];
+  const boxes = ids.flatMap((id) => {
+    const box = layout.boxes[id];
+    if (!box) return [];
+    const { x, y, w, h } = affine.bbox(box.quad);
+    return [{ x: x * geom.short, y: y * geom.short, w: w * geom.short, h: h * geom.short }];
+  });
+  return [...layerBoxes(layers.filter(({ id }) => attached.has(id)), geom, measure), ...boxes];
+}
+
+// `plain` and `whenGraded` as in useLayoutEnv. What waits for the LUT does so before it
+// reads the edit, which may change meanwhile. `inTurn`: what is placed comes after what
+// was asked for before (EditorOverlay's frameTurns): a template still on its way would
+// be put on after it. `layoutRef`: useEditDocument's, the artboard as it is laid out;
+// `measure`: useLayoutEnv's, what a text is measured with there. `command`: a step of the
+// document's (useEditDocument).
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, editorStateRef, layersRef, stickerImageCache, frameToolRef,
-  commitLayers, setSelectedIds, setTool, pushToast, t,
+  transformedPreview, normalizedCrop, freeAngle, plain, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
+  blobs, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
 }) {
-  // The turned preview's full size and the output geometry (crop + margins)
-  // of `canvas` (the editor's as of now by default), or null without a picture.
-  function geometryFor(canvas) {
-    const source = transformedPreview;
+  const { layoutPlain, palette } = plain; // by the latest render, as the geometry is
+  const geometryRef = useRef(null);
+  geometryRef.current = { transformedPreview, normalizedCrop, freeAngle };
+  // The artboard as it is laid out now, in px of the turned photo: the output geometry of
+  // the crop and the layout's margins (frameUserTemplates.outputGeometry), its bands, and
+  // what is on it. Null without a picture.
+  function currentGeometry() {
+    const { transformedPreview: source, normalizedCrop: crop, freeAngle: angle } = geometryRef.current;
     if (!source) return null;
-    const s = editorStateRef.current;
-    const pad = canvas?.pad || {};
+    const layout = layoutRef.current;
     const fullW = source.width || source.naturalWidth;
     const fullH = source.height || source.naturalHeight;
-    const geom = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad });
-    const layout = outputGeometry({ fullW, fullH, crop: normalizedCrop, pad: effectiveCanvasPad(canvas, source, normalizedCrop) });
-    // How light the margin is at a spot (see marginLightness).
-    const marginLight = (spot) => marginLightness(source, geom, layout, spot, canvas?.bg);
-    return { source, s, pad, fullW, fullH, geom, marginLight };
-  }
-  const currentGeometry = () => geometryFor(editorStateRef.current.canvas);
-
-  // The frame's text and plain camera logos in the margin, recoloured where
-  // they would not read on what will be behind them: a template's dark ink
-  // on a dark blurred photo, white on a light one. A change of canvas (the
-  // background, a template) passes the canvas it is about to have. Colours
-  // that already read are kept. Returns the layers, or null when none changed.
-  async function adaptFrameColors(layers, canvas) {
-    const g = geometryFor(canvas);
-    if (!g) return null;
-    const { geom } = g;
-    const lightBehind = (layer) => {
-      const box = layerBoxes([layer], geom, measureTextWidthDOM)[0];
-      if (!box) return null;
-      const spot = { cx: box.x + box.w / 2, cy: box.y + box.h / 2, width: Math.max(4, box.w), height: Math.max(4, box.h) };
-      const onPhoto = spot.cx >= geom.left && spot.cx <= geom.left + geom.contentW
-        && spot.cy >= geom.top && spot.cy <= geom.top + geom.contentH;
-      // On the photo the colour was picked for the photo (and its wash) already.
-      if (onPhoto) return null;
-      return g.marginLight(spot);
+    const geom = outputGeometry({ fullW, fullH, crop, pad: layout.pad });
+    const occupied = occupiedOn(geom, { doc: editRef.current.doc, layout, layers: layersRef.current, measure });
+    // How light the photo is at a spot, as it is seen: cut when it is first
+    // asked, and kept for the other spots until release().
+    let content = null;
+    const photoLight = (spot) => {
+      content ??= layoutPlain(source, crop, angle);
+      return photoLightness(content, geom, spot);
     };
-    let changed = false;
-    const next = [];
-    for (const layer of layers) {
-      if (!isFrameLayer(layer)) { next.push(layer); continue; }
-      if (layer.type === "text") {
-        const light = lightBehind(layer);
-        const color = light == null ? null : readableTextColor(layer.fillColor, light);
-        if (color) {
-          const dark = light < 0.55;
-          next.push({ ...layer, fillColor: color, ...(layer.shadow ? { shadowColor: dark ? "#000000" : "#ffffff" } : {}) });
-          changed = true;
-          continue;
-        }
-      } else if (layer.type === "sticker" && layer.logoRef && !isPersonalLogoRef(layer.logoRef)) {
-        const light = lightBehind(layer);
-        const color = light == null ? null : readableLogoColor(layer.logoRef.color, light);
-        const img = color ? await frameToolRef.current?.brandLogoFor?.({ ...layer.logoRef, color }) : null;
-        if (img) {
-          stickerImageCache.set(img.src, img);
-          next.push({
-            ...layer, logoRef: { ...layer.logoRef, color },
-            stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
-          });
-          changed = true;
-          continue;
-        }
-      }
-      next.push(layer);
+    const release = () => {
+      releaseCanvasImage(content);
+      content = null;
+    };
+    // How light the margin is at a spot (see marginLightness).
+    const bg = editorStateRef.current.canvas?.bg;
+    const marginLight = (spot) => marginLightness({ geom, layout: geom, bg, palette, photoLight }, spot);
+    // A bar is in what of a margin is outside a camera's body; with none, things go on the photo.
+    const around = bandEdge(layout.bands) ? insideBands(geom, layout.bands) : geom;
+    return { geom, around, bands: layout.bands, size: layout.size, occupied, photoLight, marginLight, release };
+  }
+
+  // What is put in the frame: one of the user's own, made as a layer of the frame (its sizes
+  // of the turned photo's width), where `spot` is (px of `g.geom`), pinned to the edges it
+  // is nearest. A step of its own, and what is selected.
+  function put(layer, { cx, cy }, g) {
+    const { fullW, short } = g.geom;
+    const sized = { ...layer, ...scaledSizes(layer, fullW / short) };
+    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs });
+    command((doc) => addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node));
+    setSelectedIds(new Set([node.id]));
+  }
+
+  // Where a logo goes (placeLogo), with the geometry it was worked out in; null
+  // without a picture.
+  function spotForLogo(aspect) {
+    const g = currentGeometry();
+    if (!g) return null;
+    return { g, spot: placeLogo({ geom: g.around, pad: g.bands, aspect, occupied: g.occupied }) };
+  }
+  // The same, and whether what is behind it there is dark; null when dropped, too.
+  // Only where that is the photo, or made of it, is there a LUT to wait for.
+  async function spotForTintedLogo(aspect, dropped) {
+    let placed = spotForLogo(aspect);
+    if (placed && (placed.spot.region === "photo" || bgUsesPhoto(editorStateRef.current.canvas?.bg))) {
+      await whenGraded();
+      placed = dropped() ? null : spotForLogo(aspect);
     }
-    return changed ? next : null;
+    if (!placed) return null;
+    const { g, spot } = placed;
+    const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
+    g.release();
+    return { ...placed, dark: light < 0.55 };
   }
 
-  // A spot (output px) as a layer position: full-photo fractions.
-  const layerPosition = (spot, { geom, fullW, fullH }) => ({
-    x: (spot.cx - geom.left + geom.cropX) / fullW,
-    y: (spot.cy - geom.top + geom.cropY) / fullH,
-  });
-
-  function addLayer(layer) {
-    commitLayers([...layersRef.current, layer]);
-    setSelectedIds(new Set([layer.id]));
-  }
+  // A picture's layer at a spot, its width the spot's.
+  const logoLayer = (img, sourceLabel, spot, g, more) => createStickerLayer(
+    { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel },
+    { scale: spot.width / g.geom.fullW, ...more },
+  );
 
   // "My logo" into the frame. Where and at what size come from logoPlacement
   // (a bar's right end, or beside what is already there; the photo's corner
   // with no bar); a recolourable logo goes black on a light background and
   // white on a dark one; the others keep their colours.
-  async function placePersonalLogo(logo) {
-    const g = currentGeometry();
-    if (!g || !logo) return;
-    const { source, pad, fullW, geom } = g;
-    const spot = placeLogo({
-      geom, pad, aspect: logo.width / Math.max(1, logo.height),
-      occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
-    });
-    let color = null;
-    if (logo.tintable) {
-      const light = spot.region === "photo" ? photoLightness(source, geom, spot) : g.marginLight(spot);
-      color = light < 0.55 ? "#ffffff" : "#141414";
-    }
+  const placePersonalLogo = (logo) => inTurn(async (dropped) => {
+    if (!logo) return;
+    const aspect = logo.width / Math.max(1, logo.height);
+    const placed = logo.tintable ? await spotForTintedLogo(aspect, dropped) : spotForLogo(aspect);
+    if (!placed) return;
+    const color = logo.tintable ? (placed.dark ? "#ffffff" : "#141414") : null;
     const img = await preparePersonalLogo(logo, color);
+    if (dropped()) return;
     stickerImageCache.set(img.src, img);
-    addLayer(createStickerLayer(
-      { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: logo.name },
-      {
-        ...layerPosition(spot, g),
-        scale: spot.width / fullW,
-        logoRef: { source: "personal", id: logo.id, color },
-        fromPreset: true, // part of the frame
-      },
-    ));
-  }
+    put(logoLayer(img, logo.name, placed.spot, placed.g, { logoRef: { source: "personal", id: logo.id, color } }), placed.spot, placed.g);
+  });
 
   // One of the camera's logos into the frame: from the brand row (`level`
   // "brand": Sony's "symbol" α or its "wordmark", or the brand's logo of mine)
   // or the model row (its own logo), placed like my logos and coloured for
-  // what is behind it. A template finds it again for the next photo's camera.
-  async function placeCameraLogo({ level = "brand", variant } = {}) {
-    const g = currentGeometry();
+  // what is behind it. It follows the photo's camera, and the logo chosen for it.
+  async function addCameraLogo({ level = "brand", variant } = {}, dropped) {
     const tool = frameToolRef.current;
-    if (!g || !tool?.cameraLogo) return;
-    const { source, pad, fullW, geom } = g;
+    if (!tool?.cameraLogo) return;
     const ref = { variant: variant || "wordmark", kind: null, strict: false, color: "#141414", ...(level === "brand" ? { scope: "brand" } : {}) };
     const probe = await tool.brandLogoFor(ref);
     if (!probe) return;
-    const spot = placeLogo({
-      geom, pad, aspect: probe.naturalWidth / Math.max(1, probe.naturalHeight),
-      occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
-    });
-    const light = spot.region === "photo" ? photoLightness(source, geom, spot) : g.marginLight(spot);
-    if (light < 0.55) ref.color = "#ffffff";
+    const placed = await spotForTintedLogo(probe.naturalWidth / Math.max(1, probe.naturalHeight), dropped);
+    if (!placed) return;
+    if (placed.dark) ref.color = "#ffffff";
     const img = (await tool.brandLogoFor(ref)) || probe;
+    const sourceLabel = await tool.cameraLogoLabel(level);
+    if (dropped()) return;
     stickerImageCache.set(img.src, img);
-    addLayer(createStickerLayer(
-      { stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight, sourceLabel: await tool.cameraLogoLabel(level) },
-      {
-        ...layerPosition(spot, g),
-        scale: spot.width / fullW,
-        logoRef: ref,
-        fromPreset: true, // part of the frame
-      },
-    ));
+    put(logoLayer(img, sourceLabel, placed.spot, placed.g, { logoRef: ref }), placed.spot, placed.g);
   }
+  const placeCameraLogo = (mark) => inTurn((dropped) => addCameraLogo(mark, dropped));
 
   // Give the camera's brand, or just its model, one of my logos (null: take
-  // that choice back). The camera logos already in this frame follow, each
-  // keeping its end of the bar and its weight (swapLogo); one with no logo
-  // now is taken out. A frame that had none gets the new logo placed.
+  // that choice back). No step: the camera's logos on the artboard are laid out with
+  // the logo chosen, each keeping its edge and its weight (doc/layout.js). A frame
+  // that has none, whether or not the camera has a picture for it now, gets the new
+  // logo placed.
   async function chooseCameraLogo(logo, scope) {
     const tool = frameToolRef.current;
     if (!tool) return;
     const logoId = logo?.id || null;
-    await tool.setCameraLogo(logoId, scope);
-    const g = currentGeometry();
-    if (!g) return;
-    const { geom } = g;
-    const isCameraLogo = (layer) => layer.type === "sticker" && layer.logoRef && !isPersonalLogoRef(layer.logoRef);
-    const layers = layersRef.current;
-    if (!layers.some(isCameraLogo)) {
-      if (logoId) await placeCameraLogo({ level: scope === "model" ? "model" : "brand" });
-      return;
-    }
-    const labels = { brand: await frameToolRef.current.cameraLogoLabel("brand"), any: await frameToolRef.current.cameraLogoLabel() };
-    const next = [];
-    for (const layer of layers) {
-      if (!isCameraLogo(layer)) { next.push(layer); continue; }
-      const img = await frameToolRef.current.brandLogoFor(layer.logoRef);
-      if (!img) continue;
-      stickerImageCache.set(img.src, img);
-      next.push({
-        ...layer,
-        ...swapLogo({ layer, geom, aspect: img.naturalWidth / Math.max(1, img.naturalHeight) }),
-        stickerPath: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
-        sourceLabel: layer.logoRef.scope === "brand" ? labels.brand : labels.any,
-      });
-    }
-    commitLayers(next);
-    setSelectedIds((ids) => new Set([...ids].filter((id) => next.some((l) => l.id === id))));
+    const chosen = tool.setCameraLogo(logoId, scope);
+    await inTurn(async (dropped) => {
+      await chosen;
+      if (!logoId || dropped() || hasCameraLogo(editRef.current.doc)) return;
+      await addCameraLogo({ level: scope === "model" ? "model" : "brand" }, dropped);
+    });
   }
 
   // Photo info or free text into the frame: a bar's left end (then its
   // centre, its right end), dark on a light background and light on a dark
-  // one; with no bar, the photo's bottom-left corner. Returns whether there
-  // was anything to add (a photo without a lens has no lens line).
-  function addFrameText({ text: asGiven, tokenSource = null, secondary = false }) {
+  // one; with no bar, the photo's bottom-left corner. Gives whether there was
+  // anything to add (a photo without a lens has no lens line).
+  const addFrameText = ({ text: asGiven, tokenSource = null, secondary = false }) => inTurn(() => {
     const g = currentGeometry();
     if (!g || !asGiven) return false;
-    const { source, pad, fullW, geom } = g;
     const family = FRAME_FONTS.grotesk;
     // A camera name's α in a font without one: its own a (frameGlyphs).
     const text = textForFont(asGiven, family);
-    const widthAt = (fontPx) => measureTextWidthDOM(text, { fontPx, weight: 400, family });
-    const spot = placeText({
-      geom, pad, widthAt, scale: secondary ? 0.75 : 1,
-      occupied: layerBoxes(layersRef.current, geom, measureTextWidthDOM),
-    });
+    const widthAt = (fontPx) => measure(text, { fontPx, weight: 400, family });
+    const spot = placeText({ geom: g.around, pad: g.bands, widthAt, scale: secondary ? 0.75 : 1, occupied: g.occupied });
     const onPhoto = spot.region === "photo";
-    const light = onPhoto
-      ? photoLightness(source, geom, { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 })
-      : g.marginLight({ cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 });
-    addLayer(createDefaultLayer({
+    const under = { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 };
+    const light = onPhoto ? g.photoLight(under) : g.marginLight(under);
+    g.release();
+    put(createDefaultLayer({
       text, ...(tokenSource ? { tokenSource } : {}),
-      fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * 1920) / fullW,
+      fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * TEXT_SIZE_BASIS) / g.geom.fullW,
       fillColor: light < 0.55 ? "#f4f4f4" : "#1a1a1a",
       shadow: onPhoto, shadowColor: light < 0.55 ? "#000000" : "#ffffff",
-      ...layerPosition(spot, g),
-      fromPreset: true, // part of the frame
-    }));
+    }), spot, g);
     return true;
-  }
+  });
 
-  // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once.
+  // An SVG or PNG dragged in from Finder becomes one of my logos, placed at once. Not
+  // while the layers are `locked` (Split, D3): the drag is not taken, so App's own handler
+  // has the pointer say nothing can be dropped, and the tool stays.
   const [logoDropActive, setLogoDropActive] = useState(false);
-  const canImportLogo = api.has("importPersonalLogo");
+  const canImportLogo = api.has("importPersonalLogo") && !locked;
   async function handleLogoDrop(event) {
     setLogoDropActive(false);
     const files = [...(event.dataTransfer?.files || [])].filter((file) => /\.(svg|png)$/i.test(file.name));
@@ -311,16 +257,12 @@ export function useFramePlacement({
     if (!event.currentTarget.contains(event.relatedTarget)) setLogoDropActive(false);
   }
 
-  // "Save as template": the look as it stands (margins, background, every
-  // layer) becomes one of the user's frame templates.
+  // "Save as template": the frame as it is seen (its margins, background, ratio and
+  // camera, and everything on the artboard in the colours it is drawn in) becomes one of
+  // the user's frame templates. What is attached to the photo stays with the photo.
   async function saveFrameTemplate(name) {
-    const s = editorStateRef.current;
     try {
-      // Only the frame: what is written on the photo stays with the photo.
-      const res = await frameToolRef.current?.saveTemplate?.(name, {
-        layers: layersRef.current.filter(isFrameLayer), pad: s.canvas?.pad || {}, bg: s.canvas?.bg || null,
-        aspect: s.canvas?.aspect ?? null, photo: s.canvas?.photo ?? null, mockup: s.canvas?.mockup ?? null,
-      });
+      const res = await frameToolRef.current?.saveTemplate?.(name, { doc: editRef.current.doc, layout: layoutRef.current, measure });
       if (!res) return;
       pushToast?.({
         title: t("border.templateSaved"),
@@ -333,7 +275,7 @@ export function useFramePlacement({
   }
 
   return {
-    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate, adaptFrameColors,
+    placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   };
 }

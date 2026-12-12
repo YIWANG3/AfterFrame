@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
+import { parentDir } from "./components/editor/pathParts";
 import { importTargets } from "./utils/importTargets";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 
@@ -14,6 +16,8 @@ import { registerRenderBridge } from "./agent/renderBridge";
 import i18n from "./i18n";
 import usePaneResize from "./hooks/usePaneResize";
 import { usePref } from "./hooks/usePref";
+import usePhoneLayout, { usePhoneLayoutAttributes } from "./hooks/usePhoneLayout";
+import useBackCloses from "./hooks/useBackCloses";
 import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
@@ -39,6 +43,7 @@ import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
 import { filtersWith, refinementCount } from "./hooks/workspaceLogic";
+import { diskDeleteSummary } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
 // The feature modules' library views (features/<id>/manifest.mjs
@@ -57,6 +62,7 @@ import ToastStack, { useToasts } from "./components/Toast";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
+import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
@@ -66,7 +72,9 @@ import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
-import { keyOwner, keyPressesControl, setAppShortcuts } from "./ui/layers";
+import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
+import { failNextDecode } from "./components/editor/state/useEditorImage";
+import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
 import useCollectionTransfer from "./hooks/useCollectionTransfer";
@@ -75,6 +83,18 @@ import ManagerTabs from "./components/ManagerTabs";
 import { SmartCollectionsPage } from "./components/ManagerPages";
 import DiskFoldersManager from "./components/DiskFoldersManager";
 import { chatgptErrorMessage } from "./utils/chatgptError";
+import { unavailableImportSource } from "./utils/importFailure";
+import { passOn } from "./utils/passOn";
+
+// Two columns on the narrowest phone, five on one held sideways.
+const COMPACT_THUMB_SIZE = 132;
+// Reveal in Finder on photos from more folders than this asks first: Finder
+// opens a window for each.
+const REVEAL_CONFIRM_FOLDERS = 10;
+// What a Delete from Disk of a collection's photos, or of the rejected ones,
+// says it did (diskDeleteSummary): to the Trash, deleted for good, or both.
+const DELETED_FOLDER_TOAST = { trash: "folders.deletedToTrash", permanent: "folders.deletedPermanently", mixed: "folders.deletedMixed" };
+const DELETED_REJECTED_TOAST = { trash: "rejected.trashed", permanent: "rejected.deletedPermanently", mixed: "rejected.deletedMixed" };
 
 function hasSelfDragMarkers() {
   return window.__mediaWorkspaceDraggingAssetIds != null
@@ -102,7 +122,8 @@ export default function App() {
   // The Verify Files toast's View button opens the Missing Originals view,
   // which App owns (openDiscoverTarget, defined further down).
   const showMissingRef = useRef(null);
-  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.() });
+  const editorOpenRef = useRef(false);
+  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
   // Fresh-closure handle for the test backdoor, whose effect must NOT depend on
   // `workspace` (a new object each render) — re-running would clobber the
   // methods EditorOverlay merges into window.__afterframeTest.
@@ -110,9 +131,10 @@ export default function App() {
   workspaceRef.current = workspace;
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
   // library's counts change (an import, a relink, a removal).
-  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary });
-  // Copy Files To… / Move Files To… on a collection. A move changes paths,
-  // not counts, so the gallery and the folders on disk are asked again here.
+  const diskFolders = useDiskFolders({ workspaceRef, pushToast, refreshKey: workspace.summary, busy: Boolean(workspace.importTask?.running) });
+  // Copy Files To… / Move Files To… on a collection or the photos selected. A
+  // move changes paths, not counts, so the gallery and the folders on disk
+  // are asked again here.
   const collectionTransfer = useCollectionTransfer({
     pushToast, updateToast, dismissToast,
     onMoved: async () => {
@@ -121,6 +143,7 @@ export default function App() {
     },
   });
   const transferCollection = collectionTransfer.available ? collectionTransfer.transfer : undefined;
+  const transferAssets = collectionTransfer.available ? collectionTransfer.transferAssets : undefined;
   const managerCounts = {
     smart: (workspace.collections || []).filter((c) => c.kind === "smart").length,
     collections: (workspace.collections || []).filter((c) => c.kind === "manual").length,
@@ -132,7 +155,21 @@ export default function App() {
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
   const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  // A phone or a tablet held upright (the web build): one pane at a time.
+  const phoneLayout = usePhoneLayout();
+  const { compact, touch } = phoneLayout;
+  usePhoneLayoutAttributes(phoneLayout);
+  const [drawerWanted, setDrawerWanted] = useState(false);
+  const drawerOpen = compact && drawerWanted;
+  // Turned to a size that has no drawer: it does not come back open.
+  if (drawerWanted && !compact) setDrawerWanted(false);
+  const closeDrawer = () => setDrawerWanted(false);
+  useLayer(drawerOpen, { kind: "popover", z: Z.drawer, onEscape: closeDrawer });
+  useBackCloses(drawerOpen, closeDrawer);
+  useBackCloses(touch && lightboxOpen, () => closeLightbox());
   const [editorItem, setEditorItem] = useState(null);
+  useBackCloses(touch && !!editorItem, () => setEditorItem(null));
+  editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
   // saves can join that folder, so it is taken at open time, like the collage's.
   const [editorSourceId, setEditorSourceId] = useState(null);
@@ -141,6 +178,7 @@ export default function App() {
   // The tab Settings opens on when something asks for one (⌘/ → shortcuts);
   // null opens the tab it was left on.
   const [settingsTab, setSettingsTab] = useState(null);
+  const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
   const [findListOpen, setFindListOpen] = useState(false);
@@ -171,11 +209,14 @@ export default function App() {
     splitRef: workspaceSplitRef,
     pushToast,
   });
-  const { mapExpanded } = mapDrawer;
+  // Its button is among what a small screen's toolbar leaves out.
+  const mapExpanded = mapDrawer.mapExpanded && !compact;
 
   // Back to the gallery from another view (People, Stickers, Discover): the
   // person a view opened is forgotten with it.
+  // Both come from the sidebar's rows, so the drawer it is in closes.
   function goToGallery() {
+    closeDrawer();
     setViewMode("assets");
     setPeopleGroup(null);
   }
@@ -202,6 +243,7 @@ export default function App() {
   }
 
   function openView(mode) {
+    closeDrawer();
     setViewMode(mode);
     setPeopleGroup(null);
     workspace.clearCollection();
@@ -239,11 +281,13 @@ export default function App() {
     }
   });
 
+  const peopleJobActive = workspace.jobs.some((job) => job.jobType === "people_index");
   const peopleGroups = usePeopleGroups({
     pushToast,
     enabled: viewMode === "people" || viewMode === "discover",
     catalogKey: workspace.info?.catalogPath || null,
     settingsOpen,
+    peopleJobActive,
   });
 
   // Warm the Discover page in the background: its data depends only on the
@@ -280,6 +324,37 @@ export default function App() {
   // (portrait / landscape, for the orientation filter and the layouts).
   useCatalogCatchUp(api.has("startOrientationScan") ? readyCatalogKey : null, async () => {
     followJob("orientation")(await api.startOrientationScan());
+  });
+  // Files that landed in the synced (watched) folders while the app was
+  // closed. A cheap check, not a re-import: a job lists the folders and
+  // looks their files up in the catalog (no EXIF, no matching), and only
+  // what it finds new is imported, when it is over (onJobFinished). An
+  // unchanged library shows nothing but the job while it runs. A job, not
+  // a sidecar request, because on a network share the listing takes a
+  // minute and more: as a request it timed out every time and held up the
+  // grid while it ran (docs/review/2026-12-05-前后台资源争用梳理.md, A1).
+  // Watched directories that mounted while another watched_scan was already
+  // running wait here so they get their own catch-up pass once it finishes.
+  const pendingWatchedCatchUpRef = useRef(new Set());
+  const runWatchedCatchUpRef = useRef(null);
+  runWatchedCatchUpRef.current = async (dirs) => {
+    const list = [...new Set((dirs || []).filter(Boolean))];
+    if (!list.length) return;
+    if (!api.has("startWatchedScan")) {
+      workspaceRef.current.addImagesFromPaths(list, { auto: true });
+      return;
+    }
+    const status = await api.startWatchedScan(list);
+    if (status?.alreadyRunning) {
+      for (const dir of list) pendingWatchedCatchUpRef.current.add(dir);
+    }
+    followJob("watched_scan")(status);
+  };
+  useCatalogCatchUp(readyCatalogKey, async () => {
+    pendingWatchedCatchUpRef.current.clear();
+    const dirs = await api.getWatchedDirs?.();
+    if (!dirs?.length) return;
+    await runWatchedCatchUpRef.current?.(dirs);
   });
 
   // Discover entries open the gallery as a clean destination: no inherited
@@ -350,6 +425,10 @@ export default function App() {
       getEditorOpen() { return !!editorItem; },
       refresh() { return workspaceRef.current.refreshAll(); },
       async setLocale(lng) { await i18n.changeLanguage(lng); await api.setLocale(lng); },
+      // Set before the editor opens, for its next load or save: the photo taken for one
+      // the full decode fails on, and the canvas's limit lowered (R2's question 4).
+      failNextDecode,
+      setCanvasAreaLimit,
     });
   }, [editorItem]);
   // The feature modules' library views: App holds each one's state for as
@@ -451,7 +530,7 @@ export default function App() {
   // routes through onMenuAction). The native menu items send IPC actions so
   // ⌘A / Delete / Copy can be resolved against the live React selection.
 
-  // Assets the Edit menu acts on: the multi-selection, else the primary one.
+  // The multi-selection, else the primary one.
   const targetAssetIds = () => {
     if (selectedIds.length) return selectedIds;
     if (workspace.selectedAssetId) return [workspace.selectedAssetId];
@@ -465,15 +544,16 @@ export default function App() {
     return true;
   };
 
-  // What ⌘C / Edit › Copy copies: in the lightbox the photo on screen, else
-  // the selection. (A RAW pair is one item; a merged RAW+JPG pair copies
-  // both files.)
-  const copyTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+  // What copying and removing (⌘C, ⌫, Edit › Copy and Delete) act on: in the
+  // lightbox the photo on screen, not the others selected behind it; else the
+  // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
+  // files.)
+  const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
 
-  // What the Trash shortcut and Edit › Move to Trash act on: as Copy does, and
+  // What the Trash shortcut and Edit › Move to Trash act on: the same, and
   // only photos of the grid, whose files are known (the Inspector can show one
   // that isn't in it: a version the search leaves out).
-  const trashTargetIds = () => (api.can("fileSystem") ? copyTargetIds().filter((id) => itemById.has(id)) : []);
+  const trashTargetIds = () => (api.can("fileSystem") ? shownTargetIds().filter((id) => itemById.has(id)) : []);
 
   // The photos as files on the clipboard — what Finder's Copy does: ⌘V in
   // Finder makes copies, WeChat / Notes get the file. Files the catalog knows
@@ -521,7 +601,7 @@ export default function App() {
       selectAllAssets();
     } else if (action === "edit:delete") {
       if (editable || editorItem || viewMode !== "assets") return;
-      void deleteAssets(targetAssetIds());
+      void deleteAssets(shownTargetIds());
     } else if (action === "edit:trash") {
       if (editable || viewMode !== "assets") return;
       // Not from under the editor, a dialog or anything else open over the photos.
@@ -552,7 +632,7 @@ export default function App() {
       const text = pageSelection();
       if (text) { void api.copyText(text); return; }
       if (viewMode !== "assets") return;
-      void copyAssets(copyTargetIds());
+      void copyAssets(shownTargetIds());
     } else if (action === "edit:copy-path") {
       void copyAssetField(targetAssetIds(), "path");
     } else if (action === "edit:copy-name") {
@@ -593,6 +673,34 @@ export default function App() {
       } else if (fin.status === "failed") {
         pushToast?.({ title: t("annotationFailed"), message: chatgptErrorMessage(t, fin.error) || t("jobFailed"), ttl: 7000, tone: "error" });
       }
+    } else if (fin.jobType === "watched_scan") {
+      if (fin.status === "succeeded") {
+        // The synced folders' catch-up (with the catalog catch-ups above) found
+        // files that landed in them while the app was closed: imported now, as
+        // the folders' own imports are. An unchanged library found nothing,
+        // and nothing is said.
+        const newFiles = fin.result?.new_files || [];
+        if (newFiles.length) {
+          pushToast?.({ title: t("watchedCatchUpTitle", { count: newFiles.length }), message: t("watchedCatchUpMsg"), ttl: 5000 });
+          workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
+        }
+      }
+      // If a watched folder mounted while this catch-up ran, scan it now.
+      if (pendingWatchedCatchUpRef.current.size) {
+        const queued = [...pendingWatchedCatchUpRef.current];
+        pendingWatchedCatchUpRef.current.clear();
+        void runWatchedCatchUpRef.current?.(queued);
+      }
+    } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
+      // A folder of the import isn't there, or its drive went during it
+      // (#518): said in words, with what to do, not as the sidecar's error.
+      const folder = unavailableImportSource(fin.error);
+      pushToast?.({
+        title: t("importSourceGone", { name: fileName(folder) || folder }),
+        message: t("importSourceGoneMsg"),
+        ttl: 15_000,
+        tone: "error",
+      });
     } else if (fin.status === "failed" && fin.jobType !== "ai_repaint") {
       // Generic failure surfacing for the other job types (the editor handles
       // ai_repaint errors inline).
@@ -632,39 +740,17 @@ export default function App() {
     if (!api.has("onWatchedImport")) return undefined;
     return api.onWatchedImport((paths) => externalImportRef.current?.(paths, { auto: true }));
   }, []);
-  // Catch-up: once per opened catalog, find files that landed in watched dirs
-  // while the app was closed. This is a CHEAP CHECK, not a re-import — a silent
-  // scan-new-media pass (walk + index lookup, no EXIF/matching) lists only files
-  // not yet in the catalog, then we import just those. An unchanged library
-  // therefore shows nothing on startup; an import (and its toast) appears only
-  // when something genuinely new is found.
-  const watchedCatchUpRef = useRef(null);
-  const catchUpWatchedDirs = useEffectEvent((cat) => {
-    if (watchedCatchUpRef.current === cat) return;
-    watchedCatchUpRef.current = cat;
-    (async () => {
-      const dirs = await api.getWatchedDirs?.();
-      if (!dirs?.length) return;
-      // Fallback for an older preload without the cheap scan: import dirs as before.
-      if (!api.has?.("scanNewMedia")) {
-        workspace.addImagesFromPaths(dirs, { auto: true });
-        return;
-      }
-      const res = await api.scanNewMedia(dirs);
-      const newFiles = res?.new_files || [];
-      if (!newFiles.length) return; // nothing new → stay quiet
-      pushToast?.({
-        title: t("watchedCatchUpTitle", { count: newFiles.length }),
-        message: t("watchedCatchUpMsg"),
-        ttl: 5000,
-      });
-      workspace.addImagesFromPaths(importTargets(newFiles), { auto: true });
-    })();
-  });
-  const catalogPath = workspace.info?.catalogPath;
+  const diskFoldersRefreshRef = useRef(null);
+  diskFoldersRefreshRef.current = () => { void diskFolders.refresh(); };
   useEffect(() => {
-    if (catalogPath) catchUpWatchedDirs(catalogPath);
-  }, [catalogPath]);
+    if (!api.has("onWatchedDirsAvailable")) return undefined;
+    return api.onWatchedDirsAvailable((dirs) => {
+      if (!dirs?.length) return;
+      void runWatchedCatchUpRef.current?.(dirs);
+      diskFoldersRefreshRef.current?.();
+    });
+  }, []);
+  const catalogPath = workspace.info?.catalogPath;
 
   // Same-shot RAW+JPG pairs: an upgraded catalog is told it has some once;
   // merging or separating them (here or in Settings) redraws everything.
@@ -785,19 +871,23 @@ export default function App() {
     return registerRenderBridge({ openView: (payload) => agentViewRef.current(payload) });
   }, []);
 
-  // External editors for the right-click "Open with" submenu (auto-detected once).
+  // Settings and the gallery share the same list, including hidden built-ins.
   useEffect(() => {
     Promise.resolve(api.detectEditors?.())
       .then((list) => setExternalEditors(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
   async function handleOpenWith(assetIds, appPath) {
-    const ids = assetIds?.length ? assetIds : selectedAssetIds;
-    const paths = (ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean);
-    if (!paths.length || !appPath) return;
-    const res = await api.openInEditor(paths, appPath);
-    if (res && res.ok === false) {
-      pushToast({ title: t("openWithFailed"), message: res.error || "", tone: "error", ttl: 5000 });
+    const paths = assetIds.map((id) => itemById.get(id)?.image_path).filter(Boolean);
+    try {
+      const res = await api.openInEditor(paths, appPath);
+      if (!res?.ok) {
+        pushToast({ title: t("openWithFailed"), message: res?.unavailable ? t("openWithUnavailable") : t("openWithCheckApp"), tone: "error", ttl: 5000 });
+      } else if (res.count < assetIds.length) {
+        pushToast({ title: t("openWithPartial", { sent: res.count, total: assetIds.length }), message: t("openWithUnavailable"), ttl: 5000 });
+      }
+    } catch (err) {
+      pushToast({ title: t("openWithFailed"), message: err.message, tone: "error", ttl: 5000 });
     }
   }
 
@@ -874,9 +964,10 @@ export default function App() {
   // The Folders, Tags and Statistics pages have no photo to select, so the
   // Inspector would only ever show its empty state: the pane is left out and
   // the page takes its width.
-  const inspectorHidden = viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
+  // On a small screen there is no room beside the gallery for it either.
+  const inspectorHidden = compact || viewMode === "folders" || viewMode === "tags" || viewMode === "stats";
   const layoutStyle = {
-    gridTemplateColumns: [
+    gridTemplateColumns: compact ? "minmax(0, 1fr)" : [
       `${workspace.sidebarWidth}px`,
       "minmax(0, 1fr)",
       ...(inspectorHidden ? [] : [`${workspace.inspectorWidth}px`]),
@@ -1106,15 +1197,25 @@ export default function App() {
     try {
       const assetIds = own.map((photo) => photo.asset_id);
       let failed = 0;
+      let permanentFailed = 0;
+      let summary = null;
       if (choice === "library") await workspaceRef.current.deleteImageAssets(assetIds);
       if (choice === "trash") {
         const result = await workspaceRef.current.deleteImageAssetsFromDisk(assetIds, own.map((photo) => photo.path).filter(Boolean));
         failed = result?.failed?.length || 0;
+        permanentFailed = result?.permanentFailed || 0;
+        summary = diskDeleteSummary(result, assetIds.length);
+        // Photos on an offline drive or a cancelled permanent-delete stayed:
+        // keep the folder that holds them too.
+        if (result?.offline?.length || result?.cancelled) {
+          if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+          return false;
+        }
       }
       for (const id of rootIds) await workspaceRef.current.deleteCollection(id);
-      if (failed) pushToast({ title: t("diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
+      if (failed) pushToast({ title: t(permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: failed }), tone: "error", ttl: 5000 });
       else if (choice === "library") pushToast({ title: tNav("folders.deletedFromLibrary", { count: assetIds.length }), ttl: 4000 });
-      else if (choice === "trash") pushToast({ title: tNav("folders.deletedToTrash", { count: assetIds.length }), ttl: 4000 });
+      else if (choice === "trash") pushToast({ title: tNav(DELETED_FOLDER_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       return true;
     } catch (error) {
       pushToast({ title: tNav("folders.deleteFailed"), message: String(error?.message || error), tone: "error", ttl: 7000 });
@@ -1157,17 +1258,42 @@ export default function App() {
       const paths = rejected.map((row) => row.image_path).filter(Boolean);
       const result = await workspaceRef.current.deleteImageAssetsFromDisk(ids, paths);
       if (result?.failed?.length) {
-        pushToast({ title: t("diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
-      } else {
-        pushToast({ title: t("rejected.trashed", { count: ids.length }), ttl: 4000 });
+        pushToast({ title: t(result.permanentFailed ? "diskDeletePermanentFailed" : "diskDeleteFailed", { count: result.failed.length }), tone: "error", ttl: 5000 });
+      } else if (!result?.offline?.length && !result?.cancelled) {
+        // (Photos whose drive isn't connected stayed; the delete said so.)
+        const summary = diskDeleteSummary(result, ids.length);
+        pushToast({ title: t(DELETED_REJECTED_TOAST[summary.kind], { count: summary.count, permanent: summary.permanent }), ttl: 4000 });
       }
     }
   }
 
-  function revealSelected() {
+  // Reveal in Finder (⌘↩, the right-click menu): the photos' files, every one
+  // selected (electron/revealFiles.js). Finder opens a window for each folder
+  // they are in, so past REVEAL_CONFIRM_FOLDERS it asks first: ⌘A then ⌘↩ in
+  // a library of many shoots would bury the screen in windows. One photo goes
+  // as it always has.
+  async function showInFinder(ids) {
     if (!api.can("fileSystem")) return;
-    const path = itemById.get(workspace.selectedAssetId)?.image_path;
-    if (path) void api.revealPath(path);
+    const paths = [...new Set((ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean))];
+    if (!paths.length) return;
+    if (paths.length === 1) {
+      void api.revealPath(paths[0]);
+      return;
+    }
+    const folders = new Set(paths.map(parentDir)).size;
+    if (folders > REVEAL_CONFIRM_FOLDERS && !(await confirm({
+      title: t("revealManyTitle", { folders }),
+      message: t("revealManyMsg", { folders }),
+      confirmLabel: t("revealManyConfirm"),
+      cancelLabel: t("cancel"),
+    }))) return;
+    void api.revealPaths(paths);
+  }
+
+  // ⌘↩ and Photo › Reveal in Finder: in the lightbox the photo on screen,
+  // else the selection.
+  function revealSelected() {
+    void showInFinder(shownTargetIds());
   }
 
   function compareSelected() {
@@ -1181,13 +1307,18 @@ export default function App() {
 
   function focusSearch() {
     const input = document.querySelector("[data-toolbar-search='true']");
-    if (!input) return;
+    if (!input) {
+      // On a small screen it is behind its button, and takes the focus itself.
+      document.querySelector("[data-testid='toolbar-search-open']")?.click();
+      return;
+    }
     input.focus();
     input.select?.();
   }
 
 
   function openEditor(target) {
+    if (phoneLayout.phone) return;
     const nextItem =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
@@ -1262,6 +1393,12 @@ export default function App() {
     }
   }
 
+  function openPhotoExport(ids) {
+    const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video");
+    if (photos.length) setExportItems(photos);
+    else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
+  }
+
   function handleCollage(assetIds) {
     if (!assetIds?.length || assetIds.length < 2) return;
     const items = assetIds.map((id) => itemById.get(id)).filter(Boolean);
@@ -1276,6 +1413,15 @@ export default function App() {
       setEditorItem(null);
     }
   }, [workspace.selectedAssetId]);
+
+  // An overwrite can take the photo being edited out of the view. The editor
+  // keeps it; a lightbox behind the editor would show another photo than the
+  // one its keys act on.
+  useEffect(() => {
+    if (!editorItem || featureView || !workspace.selectedAssetId || selectedIndex >= 0) return;
+    setLightboxOpen(false);
+    setProofMode(false);
+  }, [editorItem, featureView, workspace.selectedAssetId, selectedIndex]);
 
   // A library shortcut's action (src/shortcuts has the keys, which the user
   // can rebind). Returns false when it had nothing to act on, so the key is
@@ -1306,6 +1452,15 @@ export default function App() {
         if (!lightboxOpen && !workspace.selectedAssetId) return false;
         openEditor();
         return true;
+      case "photo.openExternal": {
+        if (!api.has("openInEditor")) return false;
+        const ids = shownTargetIds().filter((assetId) => itemById.has(assetId));
+        if (!ids.length) return false;
+        const editor = externalEditors.find((ed) => ed.isDefault && !ed.hidden);
+        if (editor) void handleOpenWith(ids, editor.appPath);
+        else openSettings("integrations");
+        return true;
+      }
       case "photo.compare":
         compareSelected();
         return true;
@@ -1313,7 +1468,7 @@ export default function App() {
         revealSelected();
         return true;
       case "photo.delete": {
-        const ids = targetAssetIds();
+        const ids = shownTargetIds();
         if (!ids.length) return false;
         void deleteAssets(ids);
         return true;
@@ -1417,8 +1572,17 @@ export default function App() {
     }
 
     if (viewMode !== "assets") return;
+    if (global?.id === "app.export" && api.can("fileSystem")) {
+      event.preventDefault();
+      if (!event.repeat) openPhotoExport(shownTargetIds());
+      return;
+    }
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
+      if (hit.id === "photo.openExternal" && event.repeat) {
+        event.preventDefault();
+        return;
+      }
       if (runLibraryShortcut(hit.id, hit.advance)) event.preventDefault();
       return;
     }
@@ -1427,7 +1591,7 @@ export default function App() {
     // fire a second time; with nothing to copy the key is left to the menu,
     // which copies selected text. The web build has no file clipboard.
     if (isBinding(event, "Mod+KeyC")) {
-      const ids = copyTargetIds();
+      const ids = shownTargetIds();
       if (!ids.length || !api.can("fileSystem")) return;
       event.preventDefault();
       void copyAssets(ids);
@@ -1491,7 +1655,10 @@ export default function App() {
   return (
     <div className="noise-overlay h-full overflow-hidden bg-app text-text">
       {api.platform === "win32" ? <WindowTitleBar /> : null}
-      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle}>
+      <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
+        {compact ? (
+          <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
+        ) : null}
         <Sidebar
           info={workspace.info}
           summary={workspace.summary}
@@ -1567,6 +1734,18 @@ export default function App() {
           onDragLeave={viewMode === "assets" ? handleGalleryDragLeave : undefined}
           onDrop={viewMode === "assets" ? handleGalleryDrop : undefined}
         >
+          {compact ? (
+            <button
+              type="button"
+              className="compact-menu"
+              data-testid="drawer-open"
+              aria-label={tNav("sidebar.open")}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerWanted(true)}
+            >
+              <Menu className="h-4 w-4 stroke-[1.8]" />
+            </button>
+          ) : null}
           {!noCatalog && isSampleCatalog ? (
             <SampleCatalogBanner
               onCreateOwn={handleCreateCatalog}
@@ -1655,6 +1834,7 @@ export default function App() {
           ) : (
             <>
               <Toolbar
+                compact={compact}
                 titleTrail={workspace.activeCollectionId
                   ? [...ancestorIds(workspace.collections, workspace.activeCollectionId).reverse(), workspace.activeCollectionId]
                     .map((id) => ({ id, name: workspace.collections.find((c) => c.collection_id === id)?.name || "" }))
@@ -1669,6 +1849,7 @@ export default function App() {
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
+                onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
                   workspace.setFilters(filtersWith(workspace.filters, "tag", tag));
@@ -1828,7 +2009,8 @@ export default function App() {
                   hasMore={workspace.browserHasMore}
                   onLoadMore={workspace.loadMoreBrowser}
                   displayMode={displayMode}
-                  thumbSize={thumbSize}
+                  thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
+                  touch={touch}
                   collections={workspace.collections}
                   activeCollectionId={workspace.activeCollectionId}
                   removeFromSubtree={!!workspace.activeCollectionId && workspace.removesFromSubtree(workspace.activeCollectionId)}
@@ -1841,12 +2023,18 @@ export default function App() {
                   onCopy={copyAssets}
                   onCopyPath={(ids) => copyAssetField(ids, "path")}
                   onCopyName={(ids) => copyAssetField(ids, "name")}
+                  onTransferFiles={transferAssets}
+                  onExport={api.can("fileSystem") ? openPhotoExport : undefined}
+                  onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
+                  onCheckSources={workspace.checkSources}
+                  onShownChange={workspace.noteShown}
                   importRunning={Boolean(workspace.importTask?.running)}
                   onEdit={openEditor}
                   onOpenWith={handleOpenWith}
                   editors={externalEditors}
+                  onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
                   onCollage={handleCollage}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
@@ -1858,12 +2046,13 @@ export default function App() {
                 />
                 </div>
               </div>
-              {missingView && currentItems.length ? (
+              {missingView && (currentItems.length || workspace.missingChecking) ? (
                 <MissingFilesBar
                   selected={missingTargets().length}
                   busy={missingFiles.busy}
-                  onRelink={api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
-                  onRemove={() => missingFiles.remove(missingTargets())}
+                  checking={workspace.missingChecking}
+                  onRelink={currentItems.length && api.has("relinkFromFolder") ? () => missingFiles.relink(missingTargets()) : undefined}
+                  onRemove={currentItems.length ? () => missingFiles.remove(missingTargets()) : undefined}
                 />
               ) : null}
               {dropActive && (
@@ -1891,12 +2080,14 @@ export default function App() {
           <Inspector {...inspectorProps} />
         )}
 
-        <div
-          data-value={workspace.sidebarWidth}
-          onMouseDown={resizeSidebar}
-          className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
-          style={{ left: `${workspace.sidebarWidth}px` }}
-        />
+        {!compact && (
+          <div
+            data-value={workspace.sidebarWidth}
+            onMouseDown={resizeSidebar}
+            className="pane-resize-handle absolute inset-y-0 z-20 w-3 -translate-x-1/2 cursor-col-resize"
+            style={{ left: `${workspace.sidebarWidth}px` }}
+          />
+        )}
 
         {!inspectorHidden && (
           <div
@@ -1923,6 +2114,13 @@ export default function App() {
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
         onEdit={featureView ? undefined : openEditor}
+        touch={touch}
+        sheet={phoneLayout.sheet}
+        onPassOn={phoneLayout.phone ? async () => {
+          const how = await passOn();
+          if (how === "copied") pushToast({ title: t("passOn.copied"), message: t("passOn.copiedHint"), ttl: 6000 });
+          else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
+        } : undefined}
         onClose={closeLightbox}
         onEscape={() => (proofMode && !featureView ? setProofMode(false) : closeLightbox())}
         onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
@@ -1933,7 +2131,7 @@ export default function App() {
             {...inspectorProps}
             variant="lightbox"
             onTagFilter={(tag) => { closeLightbox(); inspectorProps.onTagFilter(tag); }}
-            onJumpToLocation={(assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}
+            onJumpToLocation={compact ? undefined : (assetId) => { closeLightbox(); mapDrawer.jumpToAssetLocation(assetId); }}
             onOpenFolder={inspectorProps.onOpenFolder ? (path) => { closeLightbox(); inspectorProps.onOpenFolder(path); } : undefined}
           />
         )}
@@ -1943,6 +2141,8 @@ export default function App() {
       <SettingsOverlay
         open={settingsOpen}
         initialTab={settingsTab}
+        editors={externalEditors}
+        onEditorsChange={setExternalEditors}
         onClose={() => { setSettingsOpen(false); setSettingsTab(null); }}
         theme={workspace.theme}
         setTheme={workspace.setTheme}
@@ -1950,6 +2150,9 @@ export default function App() {
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
       />
+      {exportItems && (
+        <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
+      )}
       {tagDialog && (
         <TagBatchDialog
           assetIds={tagDialog.ids}
@@ -1993,6 +2196,9 @@ export default function App() {
           // preserveView keeps the user's selection and scroll depth; without it
           // the refresh only refetches page 1 and selection jumps to the first asset.
           await workspace.refreshAll?.({ preserveView: true });
+          // Overwritten: a photo the Inspector shows may not be in the grid
+          // (a version of one), which is all the refresh compares it with.
+          if (savePath && savePath === workspace.detail?.image_path) workspace.refreshShownDetail?.();
           if (savePath) {
             pushToast({
               key: "saved",

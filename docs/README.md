@@ -9,8 +9,9 @@
 | 文档 | 说明 |
 |---|---|
 | [developer-setup.md](developer-setup.md) | 开发环境、命令、质量门（lint / 单测 / E2E / Python ruff+mypy） |
-| [../apps/desktop/features/README.md](../apps/desktop/features/README.md) | feature module 的目录形状和约定（清单、`electron/`、`renderer/`、测试和 lint 怎么找到它们）；已迁：LUT（#257）、AI 重绘（#258）、贴纸提取（#259）；清单 v1 的字段表在文末；每个功能自己的 i18n namespace |
+| [../apps/desktop/features/README.md](../apps/desktop/features/README.md) | feature module 的目录形状和约定（清单、`electron/`、`renderer/`、测试和 lint 怎么找到它们）；已迁：LUT（#257）、AI 重绘（#258）、贴纸提取（#259）；清单 v2 的字段表在文末；每个功能自己的 i18n namespace |
 | [agent-native-mcp.md](agent-native-mcp.md) | 内嵌 MCP server 设计与 38 个 tool 的现状（顶部状态行持续更新） |
+| [web-scope.md](web-scope.md) | 在线体验支持的操作、手机布局、照片和密钥的存储范围、功能取舍与验证 |
 | [settings-scope.md](settings-scope.md) | 哪些设置属于 app、哪些属于 catalog |
 | [auto-update.md](auto-update.md) | 应用内更新：去哪找新版本、每个 Mac 包的 channel、发版要传的文件、发版前怎么手动验真替换 |
 | [naming.md](naming.md) | 产品为什么有四个名字（AfterFrame / media-workspace / …） |
@@ -27,7 +28,6 @@
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
 | [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；Phase 3 未开始 |
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
-| [web-app-plan.md](web-app-plan.md) | Phase 0 + Phase 1 骨架已实现 |
 | [liquid-glass-redesign.md](liquid-glass-redesign.md) | 视觉重构的调研、原型与定调；材质规则是现行约束 |
 | [local-models-plan.md](local-models-plan.md) | 本地小模型与开源库的扩展规划（不做修图、不碰 1 GB 以上）：A 近似重复/相似照片第一步已实现（feat/similar-images），挑片、OCR、视频场景、语义搜索、离线标签待做 |
 | [lut-plan.md](lut-plan.md) | 套 LUT 的编辑器工具：P1（只做 Mac）已随 0.5.11 发布（#190），2026-11-02 迁成 `features/lut/`；P2 未开始 |
@@ -42,23 +42,24 @@
 | [refto-research.md](refto-research.md) | 竞品调研（2026-12-01）：Refto 的功能、和 AfterFrame 的差距、它的 MCP 接入做法；拍板四条：按内容找要加强（OCR、语义搜索提前）、收集入口不做、Eagle 导入暂不做、MCP 一键接入在做（#420）；第 6 节是装上 App 后的 agent 接入实测 |
 | [framework-evaluation.md](framework-evaluation.md) | 记录（2026-12-02），没开测：MyGo、GPUI、Tauri、纯原生等，充分验证后有替换价值会考虑全部重写；两道主考题（十万张图库和 1 亿像素 RAW、编辑和文字效果）、候选的已知与没测、一票否决、怎么测才公平 |
 | [improvement-plan.md](improvement-plan.md) | 计划（2026-12-02）：借鉴 Refto 的改善计划，分界面打磨（连续圆角、动效 token、灯箱从缩略图进出、大图和 RAW 的灯箱实测）、模型接入（模型设置页、AI 标注的 EXIF 护栏、Ollama 接入）、其他可学的（⌘K 跳转、找相似三档、每天备份）；11 条 12-02 已拍板（第 5 节），先做 Mac 大图走 GPU |
-| [feature-modules-plan.md](feature-modules-plan.md) | 进行中（2026-11-02）：编辑功能迁成 feature module 的逐 PR 实施计划。四个准备 PR（#252–#255）、PR 1 LUT（#257）、PR 2 AI 重绘（#258）、PR 3 贴纸提取（#259）已合入；清单 v1 冻结已合入（#260，§12）；i18n 搬进各功能 namespace 已做（§13） |
-| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），仍未动代码：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、RC1、RC2、U1 到 U6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02 定下的 28 项 |
+| [feature-modules-plan.md](feature-modules-plan.md) | LUT、AI 重绘、贴纸提取的迁移记录。§12 说明清单 v2 和旧版的区别，§13 记录各功能的 i18n namespace。 |
+| [edit-document.md](edit-document.md) | 设计稿（2026-12-01，12-02 定完待定问题），方向是图层文档，取代同日的两阶段版（在 git 历史 f9ef2076 里），已做到 D4，下一步是 U1：编辑器按简化的 Figma / Sketch 做，一份结构化文档描述画板和图层树（图片、文字、形状、编组、模板实例；LUT 是图片图层的属性，深度文字是图片和文字成组），加唯一几何模块、按图层树渲染、带图层面板和右上角插入栏的新界面（第 8 节；设计画布已画好八个画板）；边框就是图层，拼图只排版、保留自己的界面，拆图工具里图层锁定；迁移分 PR0a 到 PR3、R1 到 R5、D1 到 D4、RC1、RC2、U1 到 U6（第 11 节）；起因和 31 条问题见 [review/2026-12-01-编辑管线梳理.md](review/2026-12-01-编辑管线梳理.md)；第 13 节是上一版决定的去留和 2026-12-02、12-03、12-04 定下的各项 |
 
 ## 已完成的计划（历史记录；实现以代码为准）
 
 | 文档 | 落地 |
 |---|---|
+| [web-app-plan.md](web-app-plan.md) | Web 版早期方案，当前支持范围见 [web-scope.md](web-scope.md) |
 | [next-features-plan.md](next-features-plan.md) | A MCP 接入配置、B 导入后分析人脸、D 智能合集（#91/#102）、E 相框模板与水印档案（#103/#107）已落地；C 手动地点搁置，F 拷贝/粘贴编辑暂停（草稿 PR #89 已关闭） |
 | [people-recognition-design.md](people-recognition-design.md) | 本地人物识别，已实现（`ipc/people.js`、`db/people.py`、`native/people-worker.swift`）；0.5.7 起 ArcFace 模型随 app 内置 |
 | [integration-plan.md](integration-plan.md) | 「打开方式」和监听文件夹，两项都已落地（`IntegrationsSettings.jsx`、`electron/watcher.js`，e2e 16 / 17）；文中「灯箱懒切换」一条已撤回 |
 | [ui-feedback-loop-notes.md](ui-feedback-loop-notes.md) | vibepin 标注 → 修改闭环的交接笔记；vibepin 已作为依赖接入 `src/main.jsx` |
 | [unified-canvas-plan.md](unified-canvas-plan.md) | 统一画布 / 图层模型，已落地（`editorStateModel.js`） |
-| [text-tool-plan.md](text-tool-plan.md) | 文字工具，已落地（`TextPanel` / `TextCanvas`） |
+| [text-tool-plan.md](text-tool-plan.md) | 文字工具，已落地（`TextPanel` / `TextCanvas`）；第 7 阶段的「应用」已去掉 |
 | [frame-watermark-plan.md](frame-watermark-plan.md) | 相框 / EXIF 水印，已落地（`useFrameTool`、`frameRender.js`，e2e 20） |
 | [handwriting-sticker-plan.md](handwriting-sticker-plan.md) | Phase 1 / 1.5 已完成（2026-08-01） |
 | [batch-collage-plan.md](batch-collage-plan.md) | P1 已实现（e2e 25） |
-| [split-carousel-plan.md](split-carousel-plan.md) | P1 已实现（e2e 33） |
+| [split-carousel-plan.md](split-carousel-plan.md) | P1 已实现（e2e 33、129） |
 | [settings-transfer-plan.md](settings-transfer-plan.md) | P1 已实现（e2e 34） |
 | [mcp-coverage-audit.md](mcp-coverage-audit.md) | 2026-08-16 的一次性盘点，是 mcp-parity-plan 的前置 |
 | [review-2026-06.md](review-2026-06.md) | 2026-06 综合 review 与清理计划（`db.py` 拆包、`main.js` 抽 transport 都源于此；后续 review 记录改放 `review/`） |

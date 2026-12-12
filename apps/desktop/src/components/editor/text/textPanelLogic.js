@@ -1,8 +1,5 @@
 // The text panel's pure logic: the layer's flat paint fields ↔ the paint
-// object the colour picker edits, merging a handwriting fill patch, and
-// putting a tool's reordered layers back into the whole stack.
-
-import { isFrameLayer } from "../layerStack";
+// object the colour picker edits, and merging a handwriting fill patch.
 
 // Map flat layer fields ↔ unified "paint" object the picker expects.
 export function paintFromFields(layer, kind) {
@@ -90,14 +87,4 @@ export function mergeHandwritingPatch(base, patch) {
   const merged = { ...a, ...patch };
   if (a.gradient || patch.gradient) merged.gradient = { ...a.gradient, ...patch.gradient };
   return merged;
-}
-
-// A tool's layer list reorders only its own layers: put them back into the
-// whole stack in the slots they held, the other tool's layers untouched.
-export function mergeOwnLayers(all, reorderedOwn, frameMode) {
-  const queue = [...reorderedOwn];
-  const kept = new Set(reorderedOwn.map((l) => l.id));
-  return all
-    .filter((l) => isFrameLayer(l) !== frameMode || kept.has(l.id))
-    .map((l) => (isFrameLayer(l) === frameMode ? queue.shift() : l));
 }

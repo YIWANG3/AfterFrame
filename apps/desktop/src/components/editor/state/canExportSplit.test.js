@@ -4,17 +4,18 @@ vi.mock("../../../api", () => ({ default: {} }));
 const { canExportSplit } = await import("./useSplitExport");
 
 describe("whether the split can be exported", () => {
-  const ready = { blockedReason: null, region: { x: 0, y: 0, width: 1, height: 1 }, count: 2, exporting: false };
+  const panel = (left) => ({ left, top: 0, width: 100, height: 300 });
+  const ready = { windows: [panel(0), panel(100)], exporting: false };
 
-  it("needs a region cut into at least two panels", () => {
+  it("needs at least two panels a pixel wide", () => {
     expect(canExportSplit(ready)).toBe(true);
-    expect(canExportSplit({ ...ready, region: null })).toBe(false);
-    expect(canExportSplit({ ...ready, count: 1 })).toBe(false);
-    expect(canExportSplit({ ...ready, count: undefined })).toBe(false);
+    // None under a pixel wide, or no pixels to cut (sliceWindows).
+    expect(canExportSplit({ ...ready, windows: null })).toBe(false);
+    expect(canExportSplit({ ...ready, windows: [panel(0)] })).toBe(false);
+    expect(canExportSplit({ ...ready, windows: undefined })).toBe(false);
   });
 
-  it("is held back by a reason or by an export already running", () => {
-    expect(canExportSplit({ ...ready, blockedReason: "Remove the layers first." })).toBe(false);
+  it("is held back by an export already running", () => {
     expect(canExportSplit({ ...ready, exporting: true })).toBe(false);
   });
 });

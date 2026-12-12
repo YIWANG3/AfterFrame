@@ -1,0 +1,118 @@
+// The colours the app gives what is in a frame by itself, for it to read on what is
+// behind it. They are made with every layout and are in no document: on another
+// background, and back on the first, a thing is as if it had never been elsewhere.
+//
+// They start from the colour the template, or the node, has. One the user chose stays,
+// and a text of their own says whether its colour is the app's to give (`autoColor`).
+
+import { BUILTIN_FRAME_FORMAT, walkNodes } from "../../../../shared/editDocument.mjs";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { backgroundLightness, readableLogoColor, readableTextColor } from "../logoPlacement";
+import { logoImage, logoNeed } from "./bindings";
+import { logoRefOfPicture } from "./pictures";
+import { isOverPhoto } from "./resolveInstance";
+
+/**
+ * A layout with the colours in it.
+ *
+ * What a built-in template has in a margin goes by the background, also where it was
+ * moved onto the photo. Everything else does where its middle is off the photo: on it,
+ * a colour was picked for the photo. Text that is over the photo's pixels
+ * (resolveInstance) is black or white by them already; off the photo it goes by a
+ * background that is not made from it.
+ * @param {object} doc, layout, env  resolveArtboard's, and of `env`
+ *   marginLight({ x, y, w, h }, { fill, layout }) → 0..1 | null: how light a background made from the photo is there;
+ *     a box turned about its middle is given as it is before that. Null leaves what is there as it is
+ *   logoImage: a logo in another colour is another picture, and the logo is as it was until that is there
+ * @returns {object} the layout: in `resolved` what a template draws with its colours, the very nodes where there are
+ *   none to give, and
+ *   colors: { [nodeId]: { fillColor, shadowColor } | { tint, src } } of the stored nodes (legacyFromNode)
+ */
+export function withColors(doc, layout, env) {
+  const colors = {};
+  if (!layout.photo) return { ...layout, colors };
+  const [{ fill }] = doc.artboards;
+  const { photo: { box: photo }, derivedFill } = layout;
+  const flat = derivedFill ? null : lightOfFlat(fill);
+
+  function lightBehind(id, { alsoOnPhoto = false } = {}) {
+    const box = boxBeforeTurning(layout.boxes[id]);
+    if (!box || (isOn(photo, box) && !alsoOnPhoto)) return null;
+    return derivedFill ? env.marginLight?.(box, { fill, layout }) ?? null : flat;
+  }
+
+  function logoColors(node, light) {
+    if (light === null) return null;
+    const ref = logoRefOfPicture(node);
+    const color = readableLogoColor(ref.color, light);
+    const image = color && logoImage(logoNeed({ ...ref, color }, env, sidOf(node.source.bind)), env);
+    return image ? { tint: { color }, src: image.src } : null;
+  }
+  const sidOf = (from) => layout.sids[(from ?? "driver") === "driver" ? layout.driver : from];
+
+  function ofPart(part, override, template) {
+    const inMargin = { alsoOnPhoto: !!template && !!part.place };
+    if (isCameraLogo(part)) return override?.tint ? null : logoColors(part, lightBehind(part.id, inMargin));
+    if (part.type !== "text" || override?.fillColor != null || override?.autoColor === false) return null;
+    if (template && derivedFill && isOverPhoto(template, derivedFill)) return null;
+    return textColors(part, lightBehind(part.id, inMargin), override);
+  }
+
+  function ofOwn(node) {
+    if (!node.place) return null; // attached to a photo
+    if (isCameraLogo(node)) return logoColors(node, lightBehind(node.id));
+    return node.type === "text" && node.autoColor ? textColors(node, lightBehind(node.id)) : null;
+  }
+
+  const resolved = {};
+  walkNodes(doc, (node) => {
+    const parts = Object.hasOwn(layout.resolved, node.id) ? layout.resolved[node.id] : null;
+    if (parts) {
+      const { format, def } = doc.components[node.component] ?? {};
+      const template = format === BUILTIN_FRAME_FORMAT ? def : null;
+      const colored = parts.map((part) => {
+        const override = Object.hasOwn(node.overrides, part.element) ? node.overrides[part.element] : null;
+        const given = ofPart(part, override, template);
+        return given ? { ...part, ...given } : part;
+      });
+      resolved[node.id] = colored.some((part, i) => part !== parts[i]) ? colored : parts;
+      return;
+    }
+    const given = ofOwn(node);
+    if (given) colors[node.id] = given;
+  });
+  return { ...layout, resolved, colors };
+}
+
+function textColors({ fillColor, shadow }, light, override) {
+  const color = light === null ? null : readableTextColor(inWords(fillColor), light);
+  if (!color) return null;
+  // Its shadow is for it to stand out from what is behind it.
+  const isShadowGiven = shadow && override?.shadowColor == null;
+  return { fillColor: color, ...(isShadowGiven ? { shadowColor: light < 0.55 ? "#000000" : "#ffffff" } : null) };
+}
+
+const isCameraLogo = ({ type, source }) => type === "image" && source?.kind === "brand-logo";
+
+// No background is a white one (composeArtboard).
+function lightOfFlat(fill) {
+  if (fill?.kind !== "gradient" || !fill.gradient) return backgroundLightness({ color: inWords(fill?.color) });
+  const { from, to, stops } = fill.gradient;
+  const colors = Array.isArray(stops) && stops.length ? stops.map((stop) => stop?.color) : [from, to];
+  return backgroundLightness({ mode: "gradient", gradient: { stops: colors.map((color) => ({ color: inWords(color) })) } });
+}
+
+// A document may have anything for a colour (a logo's tint is checked).
+const inWords = (color) => (typeof color === "string" ? color : null);
+
+function boxBeforeTurning(box) {
+  if (!box) return null;
+  const [x, y] = affine.apply(box.matrix, [0.5, 0.5]);
+  const [a, c, , b, d] = box.matrix;
+  const w = Math.hypot(a, b);
+  const h = Math.hypot(c, d);
+  return { x: x - w / 2, y: y - h / 2, w, h };
+}
+
+const isOn = (photo, { x, y, w, h }) => isWithin(x + w / 2, photo.x, photo.w) && isWithin(y + h / 2, photo.y, photo.h);
+const isWithin = (at, from, length) => at >= from && at <= from + length;

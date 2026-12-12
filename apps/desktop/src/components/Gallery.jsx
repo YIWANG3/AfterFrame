@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import api from "../api";
 import { LoaderCircle, Images } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
+import { addRepair, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 import GalleryCard from "./GalleryCard";
 import ContextMenu from "./GalleryContextMenu";
 import { CAPTION_HEIGHT, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
 
 const OVERSCAN_PX = 800;
+// How long the cards on screen hold still before their originals are asked about.
+const SOURCE_CHECK_DELAY_MS = 250;
 
 export default function Gallery({
   items,
@@ -44,11 +45,24 @@ export default function Gallery({
   onCopy,
   onCopyPath,
   onCopyName,
+  // (assetIds, "copy" | "move"): Copy Files To… / Move Files To… (hooks/useCollectionTransfer.js).
+  onTransferFiles,
+  onExport,
+  // (assetIds): Reveal in Finder.
+  onReveal,
   onRefreshFromDisk,
   onEnsureThumbnails,
+  // (assetIds): ask whether the originals of these cards are there now
+  // (useWorkspace.checkSources); browse answered from the catalog alone.
+  onCheckSources,
+  // (assetIds): the cards on screen and the overscan around them, as they
+  // change (useWorkspace.noteShown: where the refresh during an import asks
+  // for whole rows).
+  onShownChange,
   importRunning = false,
   onEdit,
   onOpenWith,
+  onManageEditors,
   editors,
   onCompare,
   onCollage,
@@ -56,6 +70,9 @@ export default function Gallery({
   onFlag,
   onAddTags,
   onRemoveTags,
+  // Fingers (usePhoneLayout): a tap opens the photo, so nothing is selected,
+  // dragged out or asked about by holding it.
+  touch = false,
   // Only passed when the grid shows less than the whole library.
   onShowInAllAssets,
   // Only passed where the look-alike index can answer (the desktop app).
@@ -73,7 +90,7 @@ export default function Gallery({
   // wrappers — otherwise the memo never bails and every poll tick re-renders
   // every visible card.
   const cardHandlersRef = useRef({});
-  cardHandlersRef.current = { onSelect, onOpen, onPrepareDragSelection, openContextMenu };
+  cardHandlersRef.current = { onSelect: touch ? onOpen : onSelect, onOpen, onPrepareDragSelection, openContextMenu };
   const stableOnSelect = useCallback((id, event) => cardHandlersRef.current.onSelect?.(id, event), []);
   const stableOnOpen = useCallback((id) => cardHandlersRef.current.onOpen?.(id), []);
   const stableOnPrepareDrag = useCallback((id) => cardHandlersRef.current.onPrepareDragSelection?.(id), []);
@@ -110,7 +127,7 @@ export default function Gallery({
     const st = previewRegenRef.current;
     st.timer = null;
     if (!st.pending.size) return;
-    const batch = new Map(st.pending); // asset_id -> source path
+    const batch = new Map(st.pending); // asset_id -> why
     st.pending.clear();
     const repaired = await onRefreshFromDisk?.([...batch.keys()], { silent: true });
     if (!repaired) return;
@@ -124,13 +141,12 @@ export default function Gallery({
   const queueAssetRepair = useCallback((item, reason = "preview-error") => {
     const st = previewRegenRef.current;
     const id = item?.asset_id;
-    const src = item?.image_path || item?.preview_path;
-    if (!id || !src) return;
+    if (!id || !(item.image_path || item.preview_path)) return;
     const budgetKey = `${reason}:${id}`;
     const attempts = st.attempts.get(budgetKey) || 0;
     if (attempts >= 2) return;
     st.attempts.set(budgetKey, attempts + 1);
-    st.pending.set(id, src);
+    addRepair(st.pending, id, reason);
     if (st.timer) clearTimeout(st.timer);
     st.timer = setTimeout(flushPreviewRegen, 400); // batch a page's failures
   }, [flushPreviewRegen]);
@@ -152,6 +168,7 @@ export default function Gallery({
     // Healthy again: return the budget, or a second bout of staleness later
     // in the session (an external edit, a partial re-export) is refused.
     for (const id of healthyIds) st.attempts.delete(`stale-source:${id}`);
+    dropHealthyRepairs(st.pending, healthyIds);
   }, [items, queueAssetRepair]);
 
   // Thumbnails that are missing, not broken (an import cancelled before its
@@ -215,6 +232,7 @@ export default function Gallery({
   function openContextMenu(event, item) {
     event.preventDefault();
     event.stopPropagation();
+    if (touch) return;
     const contextAssetIds = selectedIdSet.has(item.asset_id)
       ? selectedAssetIds
       : [item.asset_id];
@@ -392,6 +410,25 @@ export default function Gallery({
 
   const fit = displayMode === "justified" ? "contain" : "cover";
 
+  // The cards on screen (and the overscan around them): once the set has held
+  // still for a moment, ask whether their originals are there. A missing file
+  // is marked as its card scrolls into view, without browse having to stat
+  // every row it returns (a network round trip each on a NAS). Asked again
+  // when a browse lands too; cards with a fresh answer aren't (useWorkspace).
+  const checkSourcesRef = useRef(onCheckSources);
+  checkSourcesRef.current = onCheckSources;
+  const shownIdsKey = visibleItems.map((entry) => entry.item.asset_id).join("\n");
+  useEffect(() => {
+    if (!shownIdsKey) return undefined;
+    const timer = setTimeout(() => { void checkSourcesRef.current?.(shownIdsKey.split("\n")); }, SOURCE_CHECK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [shownIdsKey, items]);
+  const shownChangeRef = useRef(onShownChange);
+  shownChangeRef.current = onShownChange;
+  useEffect(() => {
+    shownChangeRef.current?.(shownIdsKey ? shownIdsKey.split("\n") : []);
+  }, [shownIdsKey]);
+
   // Marquee and layout boxes are positioned inside the content div, which sits
   // inside the scroller's padding — measure from it, not the scroller, or the
   // box starts a padding-width away from the pointer. Its rect already moves
@@ -487,7 +524,8 @@ export default function Gallery({
       ref={containerRef}
       onScroll={handleScroll}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        // A finger on the empty space scrolls; its press is never released here.
+        if (event.button !== 0 || (touch && event.pointerType === "touch")) return;
         // React portals (the context menu) bubble events through the React tree,
         // not the DOM tree — so a click inside the portaled menu would otherwise
         // reach here and start a marquee that clears the selection on pointerup.
@@ -524,7 +562,8 @@ export default function Gallery({
             <div key={item.asset_id} className="absolute" style={{ left: `${entry.left}px`, top: `${entry.top}px` }}>
               <GalleryCard
                 item={item}
-                selected={selectedIdSet.has(item.asset_id)}
+                selected={!touch && selectedIdSet.has(item.asset_id)}
+                draggable={!touch}
                 onSelect={stableOnSelect}
                 onOpen={stableOnOpen}
                 onContextMenu={stableOnContextMenu}
@@ -574,11 +613,14 @@ export default function Gallery({
           onCopy={() => onCopy?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopyPath={() => onCopyPath?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopyName={() => onCopyName?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
+          onTransferFiles={onTransferFiles ? (mode) => void onTransferFiles(contextMenu.assetIds || [contextMenu.item.asset_id], mode) : undefined}
+          onExport={onExport}
           onRefreshFromDisk={refreshFromDisk}
-          onReveal={(path) => api.revealPath(path)}
+          onReveal={() => onReveal?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onShowInAllAssets={onShowInAllAssets}
           onFindSimilar={onFindSimilar}
-          editors={editors}
+          editors={editors?.filter((ed) => !ed.hidden)}
+          onManageEditors={onManageEditors}
           onOpenWith={(appPath) => onOpenWith?.(contextMenu.assetIds || [contextMenu.item.asset_id], appPath)}
           onEdit={onEdit}
           onCompare={onCompare}

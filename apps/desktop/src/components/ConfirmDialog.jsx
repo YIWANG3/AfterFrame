@@ -16,6 +16,7 @@ export default function ConfirmDialog({
   title,
   message,
   detail,
+  icon: Icon = AlertTriangle,
   confirmLabel = "OK",
   cancelLabel = "Cancel",
   danger = false,
@@ -40,9 +41,9 @@ export default function ConfirmDialog({
     >
       <div className="flex flex-col items-center text-center">
         <div className={`mb-3 flex h-9 w-9 items-center justify-center rounded-full ${danger ? "bg-red-500/15 text-red-400" : "bg-accent/15 text-accent"}`}>
-          <AlertTriangle className="h-[18px] w-[18px]" />
+          <Icon className="h-[18px] w-[18px]" />
         </div>
-        <h2 className="text-[13.5px] font-semibold text-text">{title}</h2>
+        <h2 className="max-w-full text-[13.5px] font-semibold text-text [overflow-wrap:anywhere]">{title}</h2>
         {message && <p className="mt-1.5 text-[12.5px] leading-snug text-muted">{message}</p>}
         {detail && <p className="mt-1 text-[11.5px] leading-relaxed text-muted2">{detail}</p>}
       </div>
@@ -78,7 +79,7 @@ export default function ConfirmDialog({
         <button
           type="button"
           onClick={onConfirm}
-          className={`flex-1 rounded-lg px-3 py-1.5 text-[12.5px] font-medium text-white transition-colors ${danger ? "bg-red-600 hover:bg-red-500" : "bg-accent hover:bg-accent/90"}`}
+          className={`flex-1 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${danger ? "bg-red-600 text-white hover:bg-red-500" : "bg-accent text-accentInk hover:bg-accent/90"}`}
         >
           {confirmLabel}
         </button>

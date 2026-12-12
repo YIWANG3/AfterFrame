@@ -8,16 +8,28 @@
 //   getCatalogPath / catalogHasDb   the open catalog (its whole tree is allowed)
 //   loadCatalogRoots                async () => [{ path }] — registered roots,
 //                                   loaded lazily once per catalog
-//   realpath                        fs.realpathSync.native by default; injected
-//                                   so tests can model symlinks without a disk
+//   realpath, isDirectory           injected so tests can model symlinks
+//                                   without a disk
+//
+// What a server asks (isAllowedMediaPathLoaded) never touches a disk
+// synchronously: the paths are originals, often on a network share, and a
+// synchronous realpath there stops the main process while the link is busy
+// (./originalFiles.js). Only the app's own directories are resolved in step.
 
 const path = require("node:path");
 const fs = require("node:fs");
+const originals = require("./originalFiles");
 
-function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, realpath = fs.realpathSync.native, isDirectory = (p) => fs.statSync(p).isDirectory() }) {
+function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, realpath, isDirectory }) {
+  const realpathSync = realpath || fs.realpathSync.native;
+  const realpathLater = realpath ? async (p) => realpath(p) : originals.realpath;
+  const isDirectoryLater = isDirectory ? async (p) => isDirectory(p) : async (p) => (await originals.stat(p)).isDirectory();
   const allowedMediaDirs = new Set();
   const baselineMediaDirs = []; // catalog-independent entries, survive resets
+  const pendingDirs = new Set(); // in-flight addAllowedMediaDir resolutions
   let mediaRootsLoaded = null; // promise — lazily refreshed per catalog
+  let generation = 0; // bumped by a reset: a roots load from before it adds nothing
+  let catalogCanonical = null; // { path, canonical } of the open catalog
 
   // Symlink-safe canonical form. On macOS /var → /private/var, /tmp → /private/tmp:
   // the sidecar emits realpath'd absolute paths while config strings keep the
@@ -25,46 +37,73 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
   function canonicalize(p) {
     const resolved = path.resolve(String(p));
     try {
-      return realpath(resolved);
+      return realpathSync(resolved);
     } catch {
       return resolved; // not on disk (yet) — compare as-is
     }
   }
-
-  function addAllowedMediaDir(dir) {
-    if (dir) allowedMediaDirs.add(canonicalize(dir));
+  async function canonicalizeLater(p) {
+    const resolved = path.resolve(String(p));
+    try {
+      return await realpathLater(resolved);
+    } catch {
+      return resolved;
+    }
   }
 
+  // Adds a catalog/user directory without touching a network share in step:
+  // the resolved spelling is allowed immediately, and its realpath resolves on
+  // libuv's threads (awaited by isAllowedMediaPathLoaded if still pending).
+  function addAllowedMediaDir(dir) {
+    if (!dir) return;
+    allowedMediaDirs.add(path.resolve(String(dir)));
+    const loading = generation;
+    const job = canonicalizeLater(dir)
+      .then((canonical) => { if (loading === generation) allowedMediaDirs.add(canonical); })
+      .finally(() => { pendingDirs.delete(job); });
+    pendingDirs.add(job);
+    return job;
+  }
+
+  // App-owned baseline directories (userData, caches): strictly local disk,
+  // resolved in step so synchronous allowlist checks see them right away.
   function addBaselineMediaDir(dir) {
     if (!dir) return;
     baselineMediaDirs.push(path.resolve(String(dir)));
-    addAllowedMediaDir(dir);
+    allowedMediaDirs.add(canonicalize(dir));
   }
 
   function resetMediaAllowlist() {
     allowedMediaDirs.clear();
+    pendingDirs.clear();
     mediaRootsLoaded = null;
-    for (const dir of baselineMediaDirs) addAllowedMediaDir(dir);
+    generation += 1;
+    for (const dir of baselineMediaDirs) allowedMediaDirs.add(canonicalize(dir));
   }
 
   function ensureMediaRootsLoaded() {
     if (!mediaRootsLoaded) {
+      const loading = generation;
       mediaRootsLoaded = (async () => {
         if (!getCatalogPath() || !catalogHasDb()) return;
         try {
           const roots = await loadCatalogRoots();
-          for (const root of roots) {
-            if (!root?.path) continue;
-            addAllowedMediaDir(root.path);
+          // Roots are on any disk, network shares among them: resolved
+          // together, none in step (see the top).
+          const dirs = await Promise.all(roots.filter((root) => root?.path).map(async (root) => {
+            const found = [await canonicalizeLater(root.path)];
             // Roots are often registered per-file (the user imports individual
             // images from anywhere), which would only allow that exact file and
             // block sibling derivatives written next to it — AI repaint outputs,
             // editor saves, crops. Allow the containing directory too so anything
             // in a folder the user imported from can be served.
             try {
-              if (!isDirectory(root.path)) addAllowedMediaDir(path.dirname(root.path));
+              if (!(await isDirectoryLater(root.path))) found.push(await canonicalizeLater(path.dirname(root.path)));
             } catch { /* path vanished from disk — skip */ }
-          }
+            return found;
+          }));
+          if (loading !== generation) return;
+          for (const dir of dirs.flat()) allowedMediaDirs.add(dir);
         } catch (err) {
           console.warn("[media] failed to load catalog roots for allowlist:", err.message);
           mediaRootsLoaded = null; // retry on next request
@@ -74,25 +113,41 @@ function createMediaAllowlist({ getCatalogPath, catalogHasDb, loadCatalogRoots, 
     return mediaRootsLoaded;
   }
 
-  function isAllowedMediaPath(requestedPath) {
-    const resolved = canonicalize(requestedPath);
-    const catalogPath = getCatalogPath();
-    if (catalogPath) {
-      const catalogCanonical = canonicalize(catalogPath);
-      if (resolved === catalogCanonical || resolved.startsWith(catalogCanonical + path.sep)) return true;
-    }
+  function isAllowedCanonical(resolved, catalog) {
+    if (catalog && (resolved === catalog || resolved.startsWith(catalog + path.sep))) return true;
     for (const dir of allowedMediaDirs) {
       if (resolved === dir || resolved.startsWith(dir + path.sep)) return true;
     }
     return false;
   }
 
-  // The check every server does: allowed, or allowed once the catalog's roots
-  // are loaded (they load lazily — the first original-file view after startup).
+  // Resolves in step: for tests, and paths known to be the app's own.
+  function isAllowedMediaPath(requestedPath) {
+    const catalogPath = getCatalogPath();
+    return isAllowedCanonical(canonicalize(requestedPath), catalogPath ? canonicalize(catalogPath) : null);
+  }
+
+  // The open catalog, resolved once per catalog (it may be on an external disk).
+  async function catalogResolved() {
+    const catalogPath = getCatalogPath();
+    if (!catalogPath) return null;
+    if (catalogCanonical?.path !== catalogPath) catalogCanonical = { path: catalogPath, canonical: await canonicalizeLater(catalogPath) };
+    return catalogCanonical.canonical;
+  }
+
+  // The check every server does: allowed, or allowed once pending dirs and the
+  // catalog's roots are loaded (roots load lazily — the first original-file
+  // view after startup).
   async function isAllowedMediaPathLoaded(requestedPath) {
-    if (isAllowedMediaPath(requestedPath)) return true;
+    const resolved = await canonicalizeLater(requestedPath);
+    const catalog = await catalogResolved();
+    if (isAllowedCanonical(resolved, catalog)) return true;
+    if (pendingDirs.size) {
+      await Promise.all([...pendingDirs]);
+      if (isAllowedCanonical(resolved, catalog)) return true;
+    }
     await ensureMediaRootsLoaded();
-    return isAllowedMediaPath(requestedPath);
+    return isAllowedCanonical(resolved, catalog);
   }
 
   return {

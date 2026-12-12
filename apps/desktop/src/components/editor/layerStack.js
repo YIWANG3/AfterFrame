@@ -8,25 +8,12 @@ const LAYER_TYPES = {
   OVERLAY: "overlay",
 };
 
-export function cloneLayers(layers) {
-  return (layers || []).map((l) => ({ ...l }));
-}
-
 export function isTextLayer(layer) {
   return layer && (!layer.type || layer.type === LAYER_TYPES.TEXT);
 }
 
 export function isStickerLayer(layer) {
   return layer && layer.type === LAYER_TYPES.STICKER;
-}
-
-// Part of the frame (the Frame tool): what a template made, and what was
-// added from the Frame tool (photo info, my logo, frame text). A template
-// saves only these; applying or clearing one replaces only these, so what is
-// written on the photo itself (the Text tool) stays. Stored as fromPreset,
-// the name it had when only templates made frame layers.
-export function isFrameLayer(layer) {
-  return !!layer?.fromPreset;
 }
 
 export function isOverlayLayer(layer) {
@@ -42,15 +29,4 @@ export function moveLayerBy(layers, id, direction) {
   const [moved] = next.splice(idx, 1);
   next.splice(target, 0, moved);
   return next;
-}
-
-export function removeLayerById(layers, id) {
-  return (layers || []).filter((l) => l.id !== id);
-}
-
-export function layerLabel(layer) {
-  if (isTextLayer(layer)) return layer.text?.trim() || "Empty";
-  if (isStickerLayer(layer)) return layer.sourceLabel || "Sticker";
-  if (isOverlayLayer(layer)) return layer.sourceLabel || "Overlay";
-  return "Layer";
 }

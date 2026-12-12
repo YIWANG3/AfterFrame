@@ -12,6 +12,8 @@ import {
   Plus,
   RotateCw,
   Search,
+  X,
+  ArrowUpDown,
   ListChecks,
   LayoutGrid,
   Grid2x2,
@@ -29,6 +31,7 @@ import {
   Map as MapIcon,
   Tag,
   FolderTree,
+  Trash2,
 } from "lucide-react";
 
 // Labels resolved at render via t(`toolbar.*`); these consts carry i18n keys.
@@ -132,7 +135,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
 }
 
 // "Added" only means something inside a folder, so it is only offered there.
-function SortDropdown({ sort, setSort, inFolder = false }) {
+function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
   const SORT_OPTIONS = inFolder ? [...COLLECTION_SORTS, ...LIBRARY_SORTS] : LIBRARY_SORTS;
   const { t } = useTranslation("nav");
   const [open, setOpen] = useState(false);
@@ -143,14 +146,22 @@ function SortDropdown({ sort, setSort, inFolder = false }) {
   const current = SORT_OPTIONS.includes(sort) ? sort : null;
 
   return (
-    <div ref={ref} className="relative ml-1">
-      <button
+    <div ref={ref} className={cx("relative ml-1", compact && "compact-sort")}>
+      {compact ? (
+        <IconButton
+          aria-label={t("toolbar.sortFallback")}
+          title={current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}
+          onClick={() => setOpen((c) => !c)}
+        >
+          <ArrowUpDown className="h-3.5 w-3.5 stroke-[1.8]" />
+        </IconButton>
+      ) : <button
         type="button"
         className="flex h-8 w-[100px] cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
         onClick={() => setOpen((c) => !c)}
       >
         <span>{current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}</span>
-      </button>
+      </button>}
       {open && (
         <div className="absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
           {SORT_OPTIONS.map((value) => (
@@ -176,6 +187,9 @@ function SortDropdown({ sort, setSort, inFolder = false }) {
 }
 
 export default function Toolbar({
+  // A small screen: the title and what finds photos, the search box behind
+  // its button. How the grid looks, and refreshing it, are left out.
+  compact = false,
   title,
   // Inside a nested collection: [{ id, name }] from the top down to it. The
   // ones above are links back up (onOpenTrail(id)), Finder's path bar.
@@ -213,6 +227,9 @@ export default function Toolbar({
   filterCount = 0,
   // Typing in the search box offers matching tags; picking one filters by it.
   onPickTag,
+  // While photos are selected: removes them, as ⌫ does (App.jsx's
+  // photo.delete), for a hand that stays on the mouse. Left out otherwise.
+  onDeleteSelected,
   activityJobs,
   lastFinishedJob,
   onCancelJob,
@@ -235,6 +252,8 @@ export default function Toolbar({
     return () => { cancelled = true; clearTimeout(timer); };
   }, [query, onPickTag]);
   const { t: tc } = useTranslation("common");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchShown = !compact || searchOpen || Boolean(query);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
   useDismiss(menuRef, () => setMenuOpen(false), { enabled: menuOpen, z: Z.dropdown });
@@ -250,15 +269,14 @@ export default function Toolbar({
     annotateAll: onAnnotateAll,
   };
 
-  return (
-    <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5">
-      <div ref={menuRef} className="relative">
+  const addMenu = (
+      <div ref={menuRef} className={cx("relative", compact && "compact-add")}>
         <IconButton onClick={() => setMenuOpen((c) => !c)}>
           <Plus className="h-4 w-4 stroke-[1.8]" />
         </IconButton>
         {menuOpen ? (
           <>
-            <div className="absolute top-full mt-2.5 w-[248px] rounded-lg border border-border/60 bg-chrome p-1.5 shadow-overlay" style={{ zIndex: Z.dropdown }}>
+            <div className={cx("absolute top-full mt-2.5 w-[248px]", compact && "right-0", "rounded-lg border border-border/60 bg-chrome p-1.5 shadow-overlay")} style={{ zIndex: Z.dropdown }}>
               {MENU_SECTIONS.map((section, sectionIndex) => (
                 <div key={section.key} className={sectionIndex > 0 ? "mt-1 border-t border-border/80 pt-1.5" : ""}>
                   <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted2">
@@ -292,9 +310,14 @@ export default function Toolbar({
           </>
         ) : null}
       </div>
+  );
 
-      <div className="ml-2 mr-2 min-w-0 flex-1">
-        <div data-testid="gallery-title" className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+  return (
+    <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
+      {compact ? null : addMenu}
+
+      {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
+        <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
               <span key={step.id}>
@@ -311,7 +334,21 @@ export default function Toolbar({
             ) : <span key={step.id}>{step.name}</span>
           )) : title}
         </div>
-      </div>
+        {/* At the end of the title's room, which it takes from the title
+            alone: nothing else moves as it comes and goes with the selection.
+            (-mr-2 puts it the toolbar's gap from the next control.) */}
+        {onDeleteSelected ? (
+          <IconButton
+            data-testid="toolbar-delete"
+            aria-label={t("toolbar.delete")}
+            title={t("toolbar.delete")}
+            className="toolbar-title-action -mr-2 ml-1.5 shrink-0"
+            onClick={onDeleteSelected}
+          >
+            <Trash2 className="h-3.5 w-3.5 stroke-[1.8]" />
+          </IconButton>
+        ) : null}
+      </div>}
 
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
         <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">−</span>
@@ -343,10 +380,11 @@ export default function Toolbar({
       </div>
 
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      <label className="relative block min-w-[96px] max-w-[176px] flex-1">
+      {searchShown ? <label className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
         <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
         <input
           value={query}
+          autoFocus={compact}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setSearchFocused(true)}
           onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
@@ -392,7 +430,20 @@ export default function Toolbar({
             ))}
           </div>
         )}
-      </label>
+      </label> : (
+        <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
+          <Search className="h-3.5 w-3.5 stroke-[1.8]" />
+        </IconButton>
+      )}
+      {compact && searchShown ? (
+        <IconButton
+          aria-label={t("toolbar.closeSearch")}
+          data-testid="toolbar-search-close"
+          onClick={() => { setSearchOpen(false); setQuery(""); }}
+        >
+          <X className="h-3.5 w-3.5 stroke-[1.8]" />
+        </IconButton>
+      ) : null}
 
       {(inFolder || inDiskFolder) && hasSubfolders && onToggleDescendants && (
         <IconButton
@@ -406,7 +457,7 @@ export default function Toolbar({
           <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       )}
-      <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} />
+      <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />
 
       <div className="relative">
         <IconButton
@@ -423,11 +474,13 @@ export default function Toolbar({
         )}
       </div>
 
-      <ActivityCenter jobs={activityJobs} lastFinishedJob={lastFinishedJob} onCancel={onCancelJob} onPause={onPauseJob} onResume={onResumeJob} />
+      {compact ? addMenu : null}
 
-      <IconButton onClick={() => void refreshAll()} title={t("toolbar.refresh")}>
+      {compact ? null : <ActivityCenter jobs={activityJobs} lastFinishedJob={lastFinishedJob} onCancel={onCancelJob} onPause={onPauseJob} onResume={onResumeJob} />}
+
+      {compact ? null : <IconButton onClick={() => void refreshAll()} title={t("toolbar.refresh")}>
         <RotateCw className="h-3.5 w-3.5 stroke-[1.8]" />
-      </IconButton>
+      </IconButton>}
     </div>
   );
 }

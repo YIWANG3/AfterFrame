@@ -1,19 +1,18 @@
-// Geometry for the seamless split tool (docs/split-carousel-plan.md). Pure
-// functions over plain rects so the interaction hook and the export path share
-// one definition of "the region" and "the panels".
+// Geometry for the split tool (docs/split-carousel-plan.md): the panels' ratio and
+// count, and the region dragged on the artboard's box on screen. Pure functions over
+// plain rects. The region itself, its count and its panels in pixels are the
+// artboard's slices (doc/slices.js), which the export cuts by too.
 //
 // Two coordinate frames appear here:
-//  • VIEWPORT px rects — `bounds` is the photo rect on screen (zoom-free), and
-//    the region rect is dragged/resized in that frame.
-//  • NORMALIZED rects — fractions of the transformed photo; what the editor
-//    state stores and what the export sends to the main process.
+//  • VIEWPORT px rects — `bounds` is the artboard's box on screen, and the region
+//    rect is dragged/resized in that frame.
+//  • NORMALIZED rects — fractions of the artboard, as the slices store them.
 
-import { getAspectRatio, resizeCropRect } from "./cropMath";
-import { cropExtentForAngle } from "./imageMath";
-import { panelBoundaries } from "../../../shared/splitGeometry.mjs";
+import { getAspectRatio, MIN_CROP_SIZE, resizeCropRect } from "./cropMath";
 import { clamp } from "../../utils/math";
 
-export const SPLIT_ASPECT_KEYS = ["1:1", "3:4", "2:3", "9:16", "4:5"];
+// The presets are the document's (a slice's aspectKey is one of them, or custom).
+export { SLICE_ASPECT_KEYS as SPLIT_ASPECT_KEYS } from "../../../shared/editDocument.mjs";
 const DEFAULT_SPLIT_ASPECT_KEY = "3:4";
 export const MIN_SPLIT_COUNT = 2;
 export const MAX_SPLIT_COUNT = 10;
@@ -38,12 +37,24 @@ export function getSplitPanelAspect(aspectKey, custom) {
 }
 
 // Automatic panel count: as many panels of `panelAspect` as fit across the
-// photo at full height, clamped to the supported range. A user-chosen count is
-// clamped the same way.
-export function resolveSplitCount(imageWidth, imageHeight, panelAspect, count) {
+// photo, or the crop, at full height, clamped to the supported range. A
+// user-chosen count is clamped the same way. `slack`: how far short of one more
+// panel still counts as one (CROP_COUNT_SLACK for a crop).
+export function resolveSplitCount(imageWidth, imageHeight, panelAspect, count, slack = 0) {
   if (Number.isInteger(count)) return clamp(count, MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
   if (!imageWidth || !imageHeight || !panelAspect) return MIN_SPLIT_COUNT;
-  return clamp(Math.floor(imageWidth / (imageHeight * panelAspect)), MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
+  const fit = (imageWidth / (imageHeight * panelAspect)) * (1 + slack);
+  return clamp(Math.floor(fit), MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
+}
+
+// A crop has the shape it was given to a pixel of the screen or the preview at
+// best: one that is four panels wide must not be cut into three for that.
+export const CROP_COUNT_SLACK = 0.005;
+
+// The automatic count of a region the user dragged: the one it was made with,
+// whatever the crop is by now.
+export function splitCountOfRegion(rect, panelAspect) {
+  return clamp(Math.round(rect.width / rect.height / panelAspect), MIN_SPLIT_COUNT, MAX_SPLIT_COUNT);
 }
 
 function scaleAboutCenter(rect, factor) {
@@ -54,87 +65,56 @@ function scaleAboutCenter(rect, factor) {
   return { x: cx - width / 2, y: cy - height / 2, width, height };
 }
 
-// Keep the region inside the photo. With a free angle the photo turns under
-// the axis-aligned region about the region's centre, so what must fit is the
-// region's ROTATED extent — shrink about the centre first, then shift.
-export function fitSplitRect(rect, bounds, freeAngle = 0) {
+// Keep the region inside the artboard: shrink about the centre first, then shift.
+export function fitSplitRect(rect, bounds) {
   if (!rect || !bounds) return rect;
-  let next = { ...rect };
-  let extent = cropExtentForAngle(next, freeAngle);
-  const factor = Math.min(1, bounds.width / extent.width, bounds.height / extent.height);
-  if (factor < 1) {
-    next = scaleAboutCenter(next, factor);
-    extent = cropExtentForAngle(next, freeAngle);
-  }
-  let dx = 0;
-  let dy = 0;
-  if (extent.x < bounds.x) dx = bounds.x - extent.x;
-  else if (extent.x + extent.width > bounds.x + bounds.width) dx = bounds.x + bounds.width - (extent.x + extent.width);
-  if (extent.y < bounds.y) dy = bounds.y - extent.y;
-  else if (extent.y + extent.height > bounds.y + bounds.height) dy = bounds.y + bounds.height - (extent.y + extent.height);
-  return { x: next.x + dx, y: next.y + dy, width: next.width, height: next.height };
+  const factor = Math.min(1, bounds.width / rect.width, bounds.height / rect.height);
+  const next = factor < 1 ? scaleAboutCenter(rect, factor) : { ...rect };
+  const x = clamp(next.x, bounds.x, bounds.x + bounds.width - next.width);
+  const y = clamp(next.y, bounds.y, bounds.y + bounds.height - next.height);
+  return { x, y, width: next.width, height: next.height };
 }
 
-// Default region: full photo height, N panels wide, centred. When that is
-// wider than the photo the width wins and the height shrinks to match.
-export function createDefaultSplitRect(bounds, regionAspect, freeAngle = 0) {
-  let height = bounds.height;
-  let width = height * regionAspect;
-  if (width > bounds.width) {
-    width = bounds.width;
-    height = width / regionAspect;
-  }
-  const rect = {
-    x: bounds.x + (bounds.width - width) / 2,
-    y: bounds.y + (bounds.height - height) / 2,
-    width,
-    height,
-  };
-  return fitSplitRect(rect, bounds, freeAngle);
-}
-
-// Re-aim an existing region at a new aspect (panel ratio or count changed):
-// keep its centre, take the largest size that fits the photo (like the crop
-// tool's aspect change), then fit.
-export function reshapeSplitRect(rect, bounds, regionAspect, freeAngle = 0) {
-  if (!rect) return createDefaultSplitRect(bounds, regionAspect, freeAngle);
-  const cx = rect.x + rect.width / 2;
-  const cy = rect.y + rect.height / 2;
-  let height = bounds.height;
-  let width = height * regionAspect;
-  if (width > bounds.width) {
-    width = bounds.width;
-    height = width / regionAspect;
-  }
-  return fitSplitRect({ x: cx - width / 2, y: cy - height / 2, width, height }, bounds, freeAngle);
-}
-
-export function moveSplitRect(rect, bounds, deltaX, deltaY, freeAngle = 0) {
-  return fitSplitRect({ ...rect, x: rect.x + deltaX, y: rect.y + deltaY }, bounds, freeAngle);
+export function moveSplitRect(rect, bounds, deltaX, deltaY) {
+  return fitSplitRect({ ...rect, x: rect.x + deltaX, y: rect.y + deltaY }, bounds);
 }
 
 // Corner drag with the aspect locked. cropMath's fixed-aspect resize already
 // anchors the opposite corner and clamps to a {width,height} box, so run it in
-// bounds-local coordinates and translate back.
-export function resizeSplitRect(rect, handle, point, bounds, regionAspect, freeAngle = 0) {
-  const local = { x: rect.x - bounds.x, y: rect.y - bounds.y, width: rect.width, height: rect.height };
-  const localPoint = { x: point.x - bounds.x, y: point.y - bounds.y };
-  const resized = resizeCropRect(local, handle, localPoint, { width: bounds.width, height: bounds.height }, regionAspect);
+// bounds-local coordinates and translate back. A region made in a small crop may
+// be under its minimum, which would make it jump to that, and lose its aspect
+// where that is wider than the artboard: such a one is resized enlarged, so that
+// the minimum is the size it has.
+export function resizeSplitRect(rect, handle, point, bounds, regionAspect) {
+  const scale = Math.max(1, MIN_CROP_SIZE / Math.min(rect.width, rect.height));
+  const local = {
+    x: (rect.x - bounds.x) * scale, y: (rect.y - bounds.y) * scale, width: rect.width * scale, height: rect.height * scale,
+  };
+  const localPoint = { x: (point.x - bounds.x) * scale, y: (point.y - bounds.y) * scale };
+  const localBounds = { width: bounds.width * scale, height: bounds.height * scale };
+  const resized = resizeCropRect(local, handle, localPoint, localBounds, regionAspect);
   return fitSplitRect(
-    { x: resized.x + bounds.x, y: resized.y + bounds.y, width: resized.width, height: resized.height },
+    {
+      x: resized.x / scale + bounds.x,
+      y: resized.y / scale + bounds.y,
+      width: resized.width / scale,
+      height: resized.height / scale,
+    },
     bounds,
-    freeAngle,
   );
 }
 
+// The region lies inside the artboard; the clamp takes off float noise.
 export function normalizeSplitRect(rect, bounds) {
   if (!rect || !bounds || !bounds.width || !bounds.height) return null;
-  return {
-    x: clamp((rect.x - bounds.x) / bounds.width, 0, 1),
-    y: clamp((rect.y - bounds.y) / bounds.height, 0, 1),
-    width: clamp(rect.width / bounds.width, 0, 1),
-    height: clamp(rect.height / bounds.height, 0, 1),
+  const normalized = {
+    x: (rect.x - bounds.x) / bounds.width,
+    y: (rect.y - bounds.y) / bounds.height,
+    width: rect.width / bounds.width,
+    height: rect.height / bounds.height,
   };
+  for (const side of Object.keys(normalized)) normalized[side] = clamp(normalized[side], 0, 1);
+  return normalized;
 }
 
 export function denormalizeSplitRect(normalized, bounds) {
@@ -147,37 +127,19 @@ export function denormalizeSplitRect(normalized, bounds) {
   };
 }
 
+/** What each panel is, in whole pixels: "1080 × 1440", or "1080–1081 × 1440" where the
+ *  widths differ by the pixel the rounding gives one; null without panels. The panel's
+ *  readout, the header's and the export's. */
+export function panelSizeLabel(windows) {
+  if (!windows?.length) return null;
+  const widths = windows.map(({ width }) => width);
+  const [least, most] = [Math.min(...widths), Math.max(...widths)];
+  return `${least === most ? least : `${least}–${most}`} × ${windows[0].height}`;
+}
+
 // Seamless boundaries: cumulative rounding, so adjacent panels share an edge
-// pixel-exactly (no gap, no overlap); widths differ by at most 1px. The main
-// process (electron/ipc/saveFile.js) uses the identical formula.
-// Lives in shared/ because the main process cuts pixels with the same
-// boundaries (ipc/saveFile.js). Imported (not just forwarded) because the
-// helpers below use it too; re-exported so editor code keeps one import for
+// pixel-exactly (no gap, no overlap); widths differ by at most 1px. Lives in
+// shared/ because the main process cuts pixels with the same boundaries
+// (electron/ipc/saveFile.js); re-exported so editor code keeps one import for
 // all split geometry.
-export { panelBoundaries };
-
-// The region as a pixel rect of a W×H raster, rounded like the sharp path.
-export function regionToPixels(normalized, sourceWidth, sourceHeight) {
-  const left = Math.max(0, Math.round(normalized.x * sourceWidth));
-  const top = Math.max(0, Math.round(normalized.y * sourceHeight));
-  const width = Math.min(Math.round(sourceWidth) - left, Math.max(1, Math.round(normalized.width * sourceWidth)));
-  const height = Math.min(Math.round(sourceHeight) - top, Math.max(1, Math.round(normalized.height * sourceHeight)));
-  return { x: left, y: top, width, height };
-}
-
-// The N panel rects, in pixels of a W×H raster (source or preview).
-export function splitRectToPanels(normalized, count, sourceWidth, sourceHeight) {
-  if (!normalized || !count) return [];
-  const region = regionToPixels(normalized, sourceWidth, sourceHeight);
-  const bounds = panelBoundaries(region.width, count);
-  const panels = [];
-  for (let i = 0; i < count; i++) {
-    panels.push({
-      x: region.x + bounds[i],
-      y: region.y,
-      width: bounds[i + 1] - bounds[i],
-      height: region.height,
-    });
-  }
-  return panels;
-}
+export { panelBoundaries } from "../../../shared/splitGeometry.mjs";

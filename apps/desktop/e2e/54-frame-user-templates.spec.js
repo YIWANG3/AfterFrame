@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
+const { readRaw, difference } = require("./helpers/pixels");
 
 let app, window, userDataDir, mcpPort;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-user-frame-"));
@@ -22,7 +23,42 @@ const rowFor = (stem) => window.evaluate(
   stem,
 );
 const editorState = () => window.evaluate(() => window.__afterframeTest.getState());
+const rendered = async () => {
+  await window.evaluate(() => window.__afterframeTest.waitForRender());
+  return editorState();
+};
 const templates = () => window.evaluate(() => window.mediaWorkspace.listFrameTemplates());
+// The rows of the layers panel, which lists the whole edit: open for the tests that look
+// at them, and collapsed again after, as the rest of the spec has it (one app runs them all).
+const panelRow = (id) => window.locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
+const instanceRow = () => window.locator('[data-testid="layers-panel"] [data-layer-kind="instance"]');
+async function withLayersPanel(run) {
+  await window.evaluate(() => window.__afterframeTest.setLayersPanel(true));
+  try {
+    await run();
+  } finally {
+    // Closed with the editor, it is collapsed as it is remembered.
+    await window.evaluate((key) => {
+      if (window.__afterframeTest.setLayersPanel) window.__afterframeTest.setLayersPanel(false);
+      else localStorage.setItem(key, JSON.stringify("collapsed"));
+    }, "afterframe.pref.editor.layersPanel");
+  }
+}
+// The template's row open, its elements under it.
+async function openInstanceRow() {
+  await expect(instanceRow()).toHaveCount(1);
+  if ((await instanceRow().getAttribute("aria-expanded")) !== "true") {
+    await instanceRow().getByRole("button", { name: "Expand", exact: true }).click();
+  }
+  await expect(instanceRow()).toHaveAttribute("aria-expanded", "true");
+  return instanceRow().getAttribute("data-layer-id");
+}
+
+// A tool, by the tool rail, as the user switches (the backdoor's setTool is only the state).
+async function pickTool(tool) {
+  await window.getByTestId(`tool-${tool}`).click();
+  await expect.poll(async () => (await editorState()).tool).toBe(tool);
+}
 
 // The frame tool on the photo `stem`; its browse row comes back.
 async function openFrameToolOn(stem) {
@@ -77,12 +113,14 @@ test("a preset plus your own text saves as a template that keeps where each part
   expect(texts.map((l) => l.tokenSource?.content)).toEqual(expect.arrayContaining(["{camera_model}", "{author}"]));
   expect(JSON.stringify(saved)).not.toContain("data:");
   expect(JSON.stringify(saved)).not.toContain("On the photo");
+  // Nor which template they came from: the layers are this one's now.
+  expect(JSON.stringify(saved)).not.toMatch(/presetKey|presetId/);
   // It is first in the panel, named.
   await expect(window.locator(`[data-frame-template="${saved.id}"]`).first()).toContainText("My bar");
   await closeEditor(window);
 });
 
-test("the Frame and Text tools each list their own layers; the frame changes, the photo's text stays", async () => {
+test("in the layers panel the photo's text is the photo's and the template's are its own; the frame changes, the photo's text stays", async () => {
   await openFrameToolOn(LANDSCAPE);
   await window.evaluate(() => window.__afterframeTest.setTool("text"));
   await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
@@ -90,18 +128,201 @@ test("the Frame and Text tools each list their own layers; the frame changes, th
   const [tpl] = await templates();
   await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
-  // The Text tool points at the frame's items instead of listing them, and
-  // leaves them alone on the canvas (shown, not pickable); its own stay live.
+  // Each of its layers knows its place in the template.
+  expect((await editorState()).layers.filter((l) => l.fromPreset).map((l) => [l.presetId, l.presetKey]))
+    .toEqual(tpl.layers.map((_, i) => [tpl.id, `l${i}`]));
+  // The layers panel lists the photo's text under the photo, and the template's under its
+  // row, opened.
   await window.evaluate(() => window.__afterframeTest.setTool("text"));
-  await expect(window.locator("[data-frame-layers-hint]")).toBeVisible();
-  const photoText = (await editorState()).layers.find((l) => l.text === "On the photo");
-  await expect(window.locator("[data-editor-layer-wrapper][data-locked]").first()).toBeAttached();
-  await expect(window.locator(`[data-editor-layer-wrapper="${photoText.id}"]`)).not.toHaveAttribute("data-locked", "true");
+  const { layers } = await editorState();
+  const photoText = layers.find((l) => l.text === "On the photo");
+  await withLayersPanel(async () => {
+    await expect(panelRow(photoText.id)).toHaveAttribute("data-layer-parent", "photo");
+    const instance = await openInstanceRow();
+    for (const { id } of layers.filter((l) => l.presetId === tpl.id)) await expect(panelRow(id)).toHaveAttribute("data-layer-parent", instance);
+  });
   // Another template, then no frame at all: the photo's text is still there.
   await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-dark"));
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("On the photo");
   await window.evaluate(() => window.__afterframeTest.clearFramePreset());
   await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toEqual(["On the photo"]);
+  await closeEditor(window);
+});
+
+// Either tool edits what is in the frame: in the Text tool a click selects a frame's text
+// as it does one of the photo's, and the layers panel opens the template's row to show
+// its own. What is selected stays so from one tool to the other, either way.
+test("in the Text tool a click on a frame's text selects it; its row is shown, and it stays selected", async () => {
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await pickTool("text");
+  await window.evaluate(() => window.__afterframeTest.selectLayers([]));
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([]);
+  const before = await editorState();
+  const model = before.layers.find((l) => l.text === "Canon EOS R6 Mark II");
+  expect([model.fromPreset, model.presetKey]).toEqual([true, "model"]);
+
+  await withLayersPanel(async () => {
+    await window.locator(`[data-editor-layer-wrapper="${model.id}"]`).locator("div").first().click();
+    await expect.poll(async () => (await editorState()).selectedIds).toEqual([model.id]);
+    // A click is no edit.
+    const after = await editorState();
+    expect([after.historyIndex, after.historyLength]).toEqual([before.historyIndex, before.historyLength]);
+    await expect(instanceRow()).toHaveAttribute("aria-expanded", "true");
+    await expect(panelRow(model.id)).toBeVisible();
+    await expect(panelRow(model.id)).toHaveAttribute("aria-selected", "true");
+  });
+
+  // In the Frame tool it is still selected; back in the Text tool, still so.
+  await pickTool("frame");
+  expect((await editorState()).selectedIds).toEqual([model.id]);
+  await pickTool("text");
+  expect((await editorState()).selectedIds).toEqual([model.id]);
+
+  // Copied and pasted, it is a text of the user's own on the artboard, as what it is a
+  // copy of was there: no line of the template's, and nothing on the photo.
+  const copied = await rendered();
+  await window.keyboard.press("ControlOrMeta+c");
+  await window.keyboard.press("ControlOrMeta+v");
+  await expect.poll(async () => (await editorState()).layers.length).toBe(copied.layers.length + 1);
+  await expect.poll(async () => (await editorState()).selectedIds).not.toEqual([model.id]);
+  const pasted = await rendered();
+  expect(pasted.selectedIds).toHaveLength(1);
+  const [id] = pasted.selectedIds;
+  expect(id).not.toMatch(/^frame\//);
+  expect(pasted.attachedLayers).toEqual(copied.attachedLayers);
+  expect(pasted.artboardLayers.find((l) => l.id === id)?.kind).toBe("own");
+  expect(pasted.layers.find((l) => l.id === id)).toMatchObject({ text: "Canon EOS R6 Mark II", fromPreset: true, presetKey: null });
+  await closeEditor(window);
+});
+
+// Nothing is locked by role: in the Frame tool a text of the photo's is picked and dragged
+// as in the Text tool, a step that an undo takes back. It stays the photo's.
+test("in the Frame tool a text on the photo is picked and dragged, and an undo puts it back", async () => {
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  await pickTool("text");
+  const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("On the photo"));
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
+  // Selected in the Text tool, it still is in the Frame tool.
+  await pickTool("frame");
+  expect((await editorState()).selectedIds).toEqual([id]);
+
+  await window.evaluate(() => window.__afterframeTest.selectLayers([]));
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([]);
+  const box = window.locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first();
+  await box.click();
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
+
+  const at = (s) => s.layers.find((l) => l.id === id);
+  const before = await rendered();
+  const { x, y, width, height } = await box.boundingBox();
+  await window.mouse.move(x + width / 2, y + height / 2);
+  await window.mouse.down();
+  await window.mouse.move(x + width / 2 + 40, y + height / 2 + 30, { steps: 8 });
+  await window.mouse.up();
+  await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex + 1);
+  const moved = await rendered();
+  expect(at(moved).x).toBeGreaterThan(at(before).x);
+  expect(at(moved).y).toBeGreaterThan(at(before).y);
+  expect(moved.attachedLayers).toContain(id);
+
+  await window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(async () => (await editorState()).historyIndex).toBe(before.historyIndex);
+  const back = await rendered();
+  expect(at(back).x).toBeCloseTo(at(before).x, 9);
+  expect(at(back).y).toBeCloseTo(at(before).y, 9);
+  await closeEditor(window);
+});
+
+// In the layers panel a template's elements keep the order it has them in (not dragged,
+// nothing dropped on them); the user's own on the artboard are dragged among themselves,
+// and the template's row among them.
+test("in the layers panel a template's elements are not dragged; the user's own and the template are", async () => {
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  await expect.poll(async () => (await editorState()).layers.map((l) => l.text)).toContain("Canon EOS R6 Mark II");
+  const ownIds = async () => (await editorState()).artboardLayers.filter((l) => l.kind === "own").map((l) => l.id);
+  for (const count of [1, 2]) {
+    await window.locator("[data-frame-text]").click();
+    await expect.poll(ownIds).toHaveLength(count);
+  }
+  const [first, second] = await ownIds();
+
+  await withLayersPanel(async () => {
+    const instance = await openInstanceRow();
+    await expect(panelRow("frame/model")).toHaveAttribute("draggable", "false");
+    for (const id of [first, second, instance]) await expect(panelRow(id)).toHaveAttribute("draggable", "true");
+
+    // HTML5 drag, dispatched by hand as in 41-text-layer-panel: over the upper or the lower
+    // half of the target's row, twice, so that the panel has seen it before the drop.
+    async function dragRow(source, target, half = "below") {
+      const box = await panelRow(target).boundingBox();
+      const at = { clientX: box.x + 30, clientY: half === "below" ? box.y + box.height - 3 : box.y + 3 };
+      const dataTransfer = await window.evaluateHandle(() => new DataTransfer());
+      await panelRow(source).dispatchEvent("dragstart", { dataTransfer });
+      for (let i = 0; i < 2; i += 1) {
+        await panelRow(target).dispatchEvent("dragover", { dataTransfer, ...at });
+        await window.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+      }
+      await panelRow(target).dispatchEvent("drop", { dataTransfer, ...at });
+      await panelRow(source).dispatchEvent("dragend", { dataTransfer });
+    }
+    const before = await rendered();
+    const ids = (s) => s.layers.map((l) => l.id);
+    const ownOrder = (s) => ids(s).filter((id) => id === first || id === second);
+    const templateOrder = (s) => ids(s).filter((id) => id.startsWith("frame/"));
+    const [under, over] = ownOrder(before); // the panel shows the one over the other above it
+    // Onto an element's row: nothing.
+    await dragRow(over, "frame/model");
+    const refused = await rendered();
+    expect(ids(refused)).toEqual(ids(before));
+    expect(refused.historyLength).toBe(before.historyLength);
+    // Onto the lower half of the other of the user's own: it goes under that one. The
+    // template's stay in their order.
+    await dragRow(over, under);
+    await expect.poll(async () => ownOrder(await editorState())).toEqual([over, under]);
+    expect(templateOrder(await editorState())).toEqual(templateOrder(before));
+
+    // The template's row onto the upper half of the top one of the user's own: the
+    // template is drawn over them, its elements in their order.
+    const board = async () => (await window.evaluate(() => window.__afterframeTest.getDocument())).artboards[0].children.map(({ id }) => id);
+    const onBoard = await board();
+    const moved = await rendered();
+    await dragRow(instance, under, "above");
+    await expect.poll(board).toEqual([...onBoard.filter((id) => id !== instance), instance]);
+    const after = await rendered();
+    expect(after.historyIndex).toBe(moved.historyIndex + 1);
+    expect(ownOrder(after)).toEqual([over, under]);
+    expect(templateOrder(after)).toEqual(templateOrder(before));
+  });
+  await closeEditor(window);
+});
+
+// "+ Text" starts from the look of the text on the photo the user styled last, in either
+// tool: the Frame tool can select one of the photo's and style it too.
+test("a text on the photo styled in the Frame tool is the look the next one starts from", async () => {
+  await openFrameToolOn(LANDSCAPE);
+  await pickTool("text");
+  const { id } = await window.evaluate(() => window.__afterframeTest.addTextLayer("Styled"));
+  await expect.poll(async () => (await editorState()).selectedIds).toEqual([id]);
+  await pickTool("frame");
+  expect((await editorState()).selectedIds).toEqual([id]);
+  await window.getByTestId("font-select").click();
+  const search = window.getByPlaceholder("Search fonts…");
+  await search.fill("Space Mono");
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect.poll(async () => (await editorState()).layers.find((l) => l.id === id).fontFamily).toBe("Space Mono");
+
+  await pickTool("text");
+  const had = new Set((await editorState()).layers.map((l) => l.id));
+  await window.getByTitle("Add text layer", { exact: true }).click();
+  await expect.poll(async () => (await editorState()).layers.length).toBe(had.size + 1);
+  const added = (await editorState()).layers.find((l) => !had.has(l.id));
+  expect([added.text, added.fontFamily]).toEqual(["New Text", "Space Mono"]);
   await closeEditor(window);
 });
 
@@ -114,9 +335,9 @@ test("after a restart the template is still there, and renaming keeps its id", a
   expect((await templates()).map((t) => t.id)).toEqual([before.id]);
 
   await openFrameToolOn(PORTRAIT);
-  const cell = window.locator(`[data-frame-template="${before.id}"]`).first();
-  await cell.hover();
-  await cell.getByTitle("Rename").click();
+  // Rename is in the template's "⋯" menu, always shown under it.
+  await window.locator(`[data-frame-template-more="${before.id}"]`).first().click();
+  await window.getByRole("menuitem", { name: "Rename", exact: true }).click();
   const name = window.locator("[data-frame-template-name] input");
   await name.fill("Bar, renamed");
   await name.press("Enter");
@@ -240,7 +461,7 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
     expect(there.red).toBeLessThan(here.red * (2064 / 1600) + 4);
     expect(there.blue / there.red).toBeCloseTo(0.5, 1);
 
-    // The agent's apply_frame draws the template by itself.
+    // The agent's apply_frame draws it as the editor does.
     const portrait = await rowFor(PORTRAIT);
     const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
     expect(out.results[0].error).toBeUndefined();
@@ -251,4 +472,72 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
   } finally {
     fs.rmSync(stickerPath, { force: true });
   }
+});
+
+// A template keeps what is seen: bar-id made black has light words, and so does the
+// template saved of it, wherever it is put on, by the panel and by an agent alike.
+// `lightWords`: of a framed portrait (B0016108, 2064×2400, a bar under it), the light and
+// the dark pixels in the bar's left part, where bar-id has its words (its logo is at the
+// right end).
+async function lightWords(file) {
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let light = 0, dark = 0;
+  for (let y = 2400 + 4; y < info.height - 4; y++) {
+    for (let x = 0; x < Math.floor(info.width * 0.45); x++) {
+      const i = (y * info.width + x) * info.channels;
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (Math.min(r, g, b) > 200) light++;
+      if (Math.max(r, g, b) < 40) dark++;
+    }
+  }
+  return { light, dark };
+}
+
+test("a template saved on a black ground gives light text where it is put on, in the editor and by apply_frame", async () => {
+  await closeEditor(window);
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-id"));
+  const modelColor = async () => (await editorState()).layers.find((l) => l.text === "Canon EOS R6 Mark II")?.fillColor ?? null;
+  await expect.poll(modelColor).toBe("#1a1a1a");
+  await window.locator('[data-bg-color="#000000"]').click();
+  await expect.poll(async () => (await editorState()).canvasBg?.color).toBe("#000000");
+  await expect.poll(modelColor).toBe("#f4f4f4");
+
+  await window.locator("[data-save-frame-template]").click();
+  const name = window.locator("[data-frame-template-name] input");
+  await name.fill("On black");
+  await name.press("Enter");
+  await expect.poll(async () => (await templates()).map((t) => t.name)).toContain("On black");
+  const tpl = (await templates()).find((t) => t.name === "On black");
+  // Kept as it is drawn: on black, the model's line in the light it has there.
+  expect(tpl.canvas.bg).toMatchObject({ color: "#000000" });
+  expect(tpl.layers.find((l) => l.tokenSource?.content === "{camera_model}").fillColor).toBe("#f4f4f4");
+  await closeEditor(window);
+
+  // From the Frame panel, on another photo, the words read on black, on the stage and in
+  // the file. The editor colours a user template's words by what is behind them, so this
+  // would pass with dark ones saved too: what was saved is checked in the template above.
+  await openFrameToolOn(PORTRAIT);
+  const cell = window.locator(`[data-frame-template="${tpl.id}"] > button`).first();
+  await expect(cell).toBeVisible();
+  await cell.click();
+  await expect.poll(async () => (await editorState()).layers.find((l) => l.text === "CFV 100C/907X")?.fillColor ?? null).toBe("#f4f4f4");
+  // A JPEG at the editor's quality, as apply_frame saves.
+  const framed = path.join(tmp, "on-black.jpg");
+  await window.evaluate((p) => window.__afterframeTest.saveAs(p), framed);
+  const saved = await lightWords(framed);
+  expect(saved.light).toBeGreaterThan(200);
+  expect(saved.dark).toBeGreaterThan(saved.light);
+
+  // Drawn by an agent's apply_frame as the editor draws it: the same file.
+  const portrait = await rowFor(PORTRAIT);
+  const out = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], template: tpl.id } })).content[0].text);
+  expect(out.results[0].error).toBeUndefined();
+  const drawn = await lightWords(out.results[0].path);
+  expect(drawn.light).toBeGreaterThan(200);
+  expect(drawn.dark).toBeGreaterThan(drawn.light);
+  const [editor, agent] = [await readRaw(framed), await readRaw(out.results[0].path)];
+  expect([agent.width, agent.height]).toEqual([editor.width, editor.height]);
+  expect(difference(editor, agent).mean, "the mean difference, in levels").toBeLessThan(1);
+  await closeEditor(window);
 });

@@ -12,6 +12,7 @@
     "similar": "相似照片"
   },
   "missingView": {
+    "checking": "正在检查磁盘上的文件…",
     "relinkAll": "全部从文件夹重新连接…",
     "relinkSome_other": "从文件夹重新连接 {{count}} 张…",
     "removeAll": "全部从图库移除…",
@@ -26,9 +27,12 @@
     "notFound_other": "{{count}} 张没找到",
     "mismatch_other": "{{count}} 张同名文件内容不符，没有连接",
     "inUse_other": "{{count}} 张已作为图库里的另一项存在",
-    "failed": "重新连接失败"
+    "failed": "重新连接失败",
+    "removeFailed": "移除失败",
+    "allBack_other": "原文件已经回到磁盘上，没有要移除的照片"
   },
   "toolbar": {
+    "closeSearch": "关闭搜索",
     "search": "搜索",
     "refresh": "刷新",
     "filters": "筛选",
@@ -72,7 +76,8 @@
     "displayMode": "布局",
     "withSubfolders": "正在显示子合集的照片",
     "thisFolderOnly": "只显示本层的照片",
-    "findList": "按清单找图…"
+    "findList": "按清单找图…",
+    "delete": "从图库移除"
   },
   "discover": {
     "recentTitle": "最近添加",
@@ -156,6 +161,8 @@
     "deleteToTrash_other": "同时把 {{count}} 个文件移到废纸篓",
     "deletedFromLibrary_other": "已删除合集，并从图库移除 {{count}} 张照片",
     "deletedToTrash_other": "已删除合集，{{count}} 个文件已移到废纸篓",
+    "deletedPermanently_other": "已删除合集，{{count}} 个文件已永久删除",
+    "deletedMixed_other": "已删除合集，{{count}} 个文件已移到废纸篓，{{permanent}} 个已永久删除",
     "importFolderFailed": "无法为导入的文件夹创建合集",
     "dropHasSubfoldersOne": "“{{name}}”里有子文件夹",
     "dropHasSubfoldersMany": "这些文件夹里有子文件夹",
@@ -163,6 +170,7 @@
     "dropKeepSubfolders": "按子文件夹分组"
   },
   "sidebar": {
+    "open": "打开侧栏",
     "reorderHint": "拖拽排序 · Option/Alt + ↑/↓",
     "reorderNeedsCustom": "选择“自定义顺序”后可拖拽排序",
     "reorderNeedsNoSearch": "清空搜索后可拖拽排序",
@@ -237,6 +245,17 @@
     "nameAction": "命名",
     "mergeAction": "合并到 {{name}}",
     "mergePrompt": "合并到「{{name}}」？",
+    "mergeNamedIntoNamedTitle": "将「{{source}}」合并到「{{target}}」？",
+    "mergeManyIntoNamedTitle_other": "将 {{count}} 组合并到「{{name}}」？",
+    "mergeUnnamedPeopleTitle_other": "合并这 {{count}} 个人物组？",
+    "mergeUnnamedPetsTitle_other": "合并这 {{count}} 个宠物组？",
+    "mergeDragFacesMessage_other": "全部 {{count}} 张脸会合并到同一组。",
+    "mergeDragPetsMessage_other": "全部 {{count}} 张照片会合并到同一组。",
+    "mergeDragNamedDetail": "合并后保留「{{name}}」的名字，照片本身不受影响。",
+    "mergeDragUnnamedDetail": "合并后可以再给这一组起名，照片本身不受影响。",
+    "dropToMerge": "合并",
+    "mergedIntoToast": "已合并到「{{name}}」",
+    "mergedCountToast_other": "已合并 {{count}} 组",
     "mergeHint": "这组的全部人脸会归入该人物。",
     "mergeConfirm": "合并",
     "mergeBack": "返回",
@@ -478,7 +497,9 @@
       "generate_text_image": "生成文字图片",
       "read_orientation": "读取照片方向",
       "people_pets_index": "分析人物与宠物",
-      "people_pets_cluster": "整理人物与宠物分组"
+      "people_pets_cluster": "整理人物与宠物分组",
+      "check_watched_folders": "检查文件夹",
+      "verify_files": "检查文件"
     },
     "jobs": {
       "import": "导入",
@@ -489,10 +510,15 @@
       "people_index": "人物与宠物识别",
       "colors": "色彩分析",
       "visual": "近似重复",
-      "orientation": "照片方向"
+      "orientation": "照片方向",
+      "watched_scan": "检查自动同步的文件夹",
+      "verify": "校验文件"
     }
   },
   "lightbox": {
+    "back": "返回图库",
+    "editOnComputer": "在电脑上编辑",
+    "closeInfo": "收起详情",
     "pinControls": "固定上下栏",
     "unpinControls": "取消固定上下栏",
     "previous": "上一项",
@@ -514,6 +540,8 @@
     "noAssets": "此视图中没有素材",
     "missing": "缺失",
     "missingTip": "原文件已移动或删除",
+    "offline": "未连接",
+    "offlineTip": "这张照片所在的硬盘或网络共享没有连接",
     "rawPair": "JPG+RAW",
     "rawPairTip": "和同名 RAW 合并为一张",
     "hasPerson": "包含已检测到的人脸",
@@ -539,7 +567,11 @@
       "copyPath": "复制文件路径",
       "copyName": "复制名称",
       "openWith": "打开方式",
-      "flag": "旗标",
+      "openWithMany": "打开方式（{{count}} 项）",
+      "manageEditors": "管理打开方式…",
+      "flagsAndTags": "旗标与标签",
+      "fileActions": "文件操作",
+      "export": "导出…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"
@@ -772,6 +804,7 @@
   "diskFolders": {
     "thisMac": "本机",
     "missing": "磁盘上的这个位置已经找不到了。右键可以定位。",
+    "autoSyncBadge": "自动同步",
     "autoSyncedHint": "自动同步中：放进这个文件夹的新文件会自动导入。右键可以停止。",
     "autoSyncedVia": "跟着「{{name}}」自动同步：放进来的新文件会自动导入。",
     "locate": "定位…",
@@ -796,6 +829,8 @@
     "removeToTrash_other": "把 {{count}} 个文件移到废纸篓",
     "removed_other": "已从图库移除 {{count}} 张照片",
     "trashed_other": "已把 {{count}} 个文件移到废纸篓",
+    "deletedPermanently_other": "已永久删除 {{count}} 个文件",
+    "deletedMixed_other": "已把 {{count}} 个文件移到废纸篓，{{permanent}} 个已永久删除",
     "empty": "暂无文件夹",
     "import": "导入文件夹…",
     "search": "搜索文件夹",

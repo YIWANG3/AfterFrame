@@ -17,28 +17,38 @@ const saveFile = require("../ipc/saveFile");
 const {
   cropFits, d4FromExif, d4Invert, d4ToSharp, geometryFromLegacy, makeFrames, rasterize, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
+const {
+  createArtboard, createDoc, createImageLayer, stableHash, validateDoc,
+} = require("../../shared/editDocument.mjs");
 
+// A RAW's EXIF, read where a cut's pixels are another file's (metadataPath).
+const RAW_METADATA = { camera_make: "Synthetic", camera_model: "Synthetic DNG" };
 const { processAndSave } = saveFile.register({
   ipcMain: { handle() {} },
   dialogs: {},
   rootDir: os.tmpdir(),
   writeImageWithSourceMetadata: async () => {},
   media: { addAllowedMediaDir: () => {} },
+  commands: { readImageMetadata: async () => RAW_METADATA },
 });
 
 const EXIF_TAGS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-// One catalog of photos, `{ id: image path }`, served by a running MCP server.
-async function library(t, photos, { transcodeToJpeg, imageMetadata } = {}) {
+// One catalog of photos, `{ id: image path }` (or the asset's row, for a RAW),
+// served by a running MCP server. A RAW is rendered by renderRawFull.
+async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFull } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-crop-"));
   const calls = { saves: [], registered: [], derived: [] };
   const mcp = createMcpServer({
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
+    getUserDataPath: () => path.join(dir, "userData"),
     commands: {
       async assetDetail({ assetId }) {
         if (!photos[assetId]) throw new Error(`unknown export asset ${assetId}`);
-        return { asset_id: assetId, image_path: photos[assetId] };
+        const photo = photos[assetId];
+        return typeof photo === "string" ? { asset_id: assetId, image_path: photo } : { asset_id: assetId, ...photo };
       },
+      renderRawFull,
       async quickRegister(options) {
         calls.registered.push(options);
         return { asset_id: `new${calls.registered.length}`, image_path: options.imagePath };
@@ -353,6 +363,46 @@ test("a HEIC's free_angle turns the render the editor shows, by the render's own
   assert.ok(meta.exif.includes("Canon EOS R6m2"), "the original's EXIF");
 });
 
+// A RAW is cut from the picture the editor edits it from (../rawEditSource.js
+// editSourceFor), a version of the RAW, with the RAW's EXIF: its HD where that
+// is the RAW's size, else the RAW rendered at full size.
+test("a RAW is cut from its HD, or its full render, and is a version of the RAW", async (t) => {
+  const photos = {};
+  const rendered = [];
+  const { dir, calls, cropOne } = await library(t, photos, {
+    async renderRawFull(raw, target) {
+      rendered.push(raw);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      await writePhoto(target, { width: 400, height: 300, pixel: quarters(400, 300) });
+      return { renderer: "image-io" };
+    },
+  });
+  const raw = (name, hd) => {
+    const file = path.join(dir, `${name}.dng`);
+    fs.writeFileSync(file, "a RAW sharp never reads");
+    return { asset_type: "raw", image_path: file, image_preview_hd_path: hd, image_metadata: { width: 400, height: 300 } };
+  };
+  photos.full = raw("full", await writePhoto(path.join(dir, "full_hd.jpg"), { width: 400, height: 300, pixel: quarters(400, 300) }));
+  photos.small = raw("small", await writePhoto(path.join(dir, "small_hd.jpg"), { width: 200, height: 150, pixel: quarters(200, 150) }));
+  const rect = { x: 0.5, y: 0, w: 0.5, h: 0.5 }; // the green quarter
+
+  for (const [id, source] of [["full", "hd"], ["small", "full-render"]]) {
+    const result = await cropOne(id, { rect });
+    assert.equal(result.source, source, id);
+    assert.equal(path.extname(result.path), ".jpg");
+    const save = calls.saves.at(-1);
+    assert.equal(save.metadataPath, photos[id].image_path, id);
+    assert.equal(calls.registered.at(-1).originPath, photos[id].image_path, id);
+    const image = await readPixels(result.path);
+    assert.deepEqual([image.width, image.height], [200, 150], id);
+    assertNear(image.at(100, 75), GREEN, 12, id);
+    assert.ok((await sharp(result.path).metadata()).exif.includes("Synthetic DNG"), `${id}: the RAW's EXIF`);
+  }
+  assert.equal(calls.saves[0].sourcePath, photos.full.image_preview_hd_path);
+  assert.equal(path.dirname(calls.saves[1].sourcePath), path.join(dir, "userData", "raw-edit-cache"));
+  assert.deepEqual(rendered, [photos.small.image_path]);
+});
+
 test("a photo that cannot be cut is its own error; the others go on", async (t) => {
   const photos = {};
   const { dir, calls, crop } = await library(t, photos);
@@ -374,4 +424,19 @@ test("a ratio goes to the sidecar; a rect or an angle does not mix with it; an a
   assert.match((await crop({ asset_ids: ["a"], free_angle: 0, quarter_turns: 0 })).error, /Pass ratio, or rect/);
   assert.equal(calls.derived.length, 1);
   assert.deepEqual(calls.saves, []);
+});
+
+// Nothing in the main process reads documents yet. A crop will be one of only a
+// geometry (docs/edit-document.md, 9.5), so the module has to load here too.
+test("a crop as a document: the module loads in the main process, over the geometry already loaded", () => {
+  const geometry = geometryFromLegacy({ quarterTurns: 1, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } });
+  const doc = createDoc({
+    sources: { s1: { assetId: "a", path: "/a.jpg", rendition: "original", fingerprint: null, s1Aspect: 1.5, orientation: 1 } },
+    artboards: [createArtboard({
+      id: "artboard", driver: "photo",
+      children: [createImageLayer({ id: "photo", source: { kind: "source", sid: "s1" }, geometry })],
+    })],
+  });
+  assert.deepEqual(validateDoc(doc, { forWrite: true }), []);
+  assert.equal(stableHash, require("../../shared/editGeometry.mjs").stableHash);
 });

@@ -88,3 +88,6 @@ apps/desktop/e2e-web/.artifacts/
 !/apps/desktop/build/icon.png
 !/apps/desktop/build/icon.icns
 !/apps/desktop/build/entitlements.mac.plist
+
+# Local preview of the web build under the site (deploy copies dist-web there).
+site/try

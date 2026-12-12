@@ -64,3 +64,45 @@ export const descriptionPatch = (value) => (record) => {
 export function normalizeDescription(text) {
   return text === null ? null : String(text || "").trim();
 }
+
+// The photos a Delete from Disk took out of the catalog: the rows the sidecar
+// deleted. A photo left alone (its drive not connected, its file refused by the
+// Trash; electron/deleteFromDisk.js) stays in the loaded views. An answer
+// without rows (an older main process) took every photo asked for.
+export function deletedFromDisk(result, targetIds) {
+  if (!Array.isArray(result?.deleted)) return targetIds;
+  const deleted = new Set(result.deleted.map((row) => row?.asset_id).filter(Boolean));
+  return targetIds.filter((id) => deleted.has(id));
+}
+
+// What the second confirmation of a Delete from Disk asks about: the photos
+// the Trash refused for want of one (electron/deleteFromDisk.js
+// `trashUnsupported`), how many files that is, how many of them a paired RAW,
+// and the files per photo, which are exactly what the permanent delete is
+// then sent: nothing the dialog didn't count.
+export function permanentDeletePlan(trashUnsupported) {
+  const entries = (Array.isArray(trashUnsupported) ? trashUnsupported : [])
+    .map((entry) => ({
+      assetId: entry?.assetId,
+      files: (Array.isArray(entry?.files) ? entry.files : []).filter((file) => file?.path),
+    }))
+    .filter((entry) => entry.assetId && entry.files.length);
+  const files = entries.flatMap((entry) => entry.files);
+  return {
+    assetIds: entries.map((entry) => entry.assetId),
+    photos: entries.length,
+    files: files.length,
+    raw: files.filter((file) => file.raw).length,
+    paths: new Set(files.map((file) => file.path)),
+    filesByAsset: Object.fromEntries(entries.map((entry) => [entry.assetId, entry.files.map((file) => file.path)])),
+  };
+}
+
+// What a finished Delete from Disk tells the user, out of `total` photos:
+// all to the Trash, all deleted for good, or some of each, with both counts.
+export function diskDeleteSummary(result, total) {
+  const permanent = Math.min(Number(result?.permanentPhotos || 0), total);
+  if (!permanent) return { kind: "trash", count: total };
+  if (permanent >= total) return { kind: "permanent", count: total };
+  return { kind: "mixed", count: total - permanent, permanent };
+}

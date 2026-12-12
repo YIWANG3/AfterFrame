@@ -1,5 +1,6 @@
-"""Copy Files To… / Move Files To… on a collection: which files go, and, after
-a move, the records following them to where they went.
+"""Copy Files To… / Move Files To… on a collection or on the photos selected
+in the gallery: which files go, and, after a move, the records following them
+to where they went.
 
 The files themselves are copied and moved by the desktop main process
 (electron/fileTransfer.js): a shoot of RAWs takes minutes, and the resident
@@ -20,26 +21,25 @@ def _file(asset_id: object, path: object) -> dict:
     return {"asset_id": str(asset_id), "path": str(path), "exists": os.path.exists(str(path))}
 
 
-def collection_files(connection: sqlite3.Connection, collection_id: str) -> list[dict]:
-    """The files of the photos in a collection and in the collections under
-    it, one entry per photo: {asset_id, path, exists, raw}. `raw` is the RAW
-    paired with the photo ({asset_id, path, exists}) or None. A pair is one
-    photo, so its RAW goes where its photo goes, and a RAW that is also in
-    the collection on its own is listed once, with its photo. Ordered by path."""
-    ids = subtree_ids(connection, collection_id)
-    marks = ", ".join("?" for _ in ids)
-    rows = connection.execute(
-        f"""
-        SELECT assets.asset_id, assets.asset_type, assets.canonical_path,
-               raw.asset_id AS raw_id, raw.canonical_path AS raw_path
-        FROM assets
-        LEFT JOIN raw_pairs ON raw_pairs.image_asset_id = assets.asset_id AND raw_pairs.state = 'paired'
-        LEFT JOIN assets AS raw ON raw.asset_id = raw_pairs.raw_asset_id
-        WHERE assets.asset_id IN (SELECT asset_id FROM collection_items WHERE collection_id IN ({marks}))
-        ORDER BY assets.canonical_path
-        """,
-        ids,
-    ).fetchall()
+# One row per photo with its paired RAW, if any; {where} picks the photos.
+_FILES_SQL = """
+    SELECT assets.asset_id, assets.canonical_path,
+           raw.asset_id AS raw_id, raw.canonical_path AS raw_path
+    FROM assets
+    LEFT JOIN raw_pairs ON raw_pairs.image_asset_id = assets.asset_id AND raw_pairs.state = 'paired'
+    LEFT JOIN assets AS raw ON raw.asset_id = raw_pairs.raw_asset_id
+    WHERE {where}
+"""
+
+# Ids per query, well under SQLite's bound-parameter limit.
+_CHUNK = 500
+
+
+def _entries(rows: list[sqlite3.Row]) -> list[dict]:
+    """The rows as entries, ordered by path: a pair is one photo, so its RAW
+    goes where its photo goes, and a RAW that is among the photos on its own
+    too is listed once, with its photo."""
+    rows = sorted(rows, key=lambda row: str(row["canonical_path"]))
     with_photo = {str(row["raw_id"]) for row in rows if row["raw_id"] is not None}
     out: list[dict] = []
     for row in rows:
@@ -49,6 +49,28 @@ def collection_files(connection: sqlite3.Connection, collection_id: str) -> list
         entry["raw"] = _file(row["raw_id"], row["raw_path"]) if row["raw_id"] is not None else None
         out.append(entry)
     return out
+
+
+def collection_files(connection: sqlite3.Connection, collection_id: str) -> list[dict]:
+    """The files of the photos in a collection and in the collections under
+    it, one entry per photo: {asset_id, path, exists, raw}. `raw` is the RAW
+    paired with the photo ({asset_id, path, exists}) or None. Ordered by path."""
+    ids = subtree_ids(connection, collection_id)
+    marks = ", ".join("?" for _ in ids)
+    where = f"assets.asset_id IN (SELECT asset_id FROM collection_items WHERE collection_id IN ({marks}))"
+    return _entries(connection.execute(_FILES_SQL.format(where=where), ids).fetchall())
+
+
+def asset_files(connection: sqlite3.Connection, asset_ids: list[str]) -> list[dict]:
+    """The files of these photos (a selection in the gallery), as
+    collection_files lists them. Ids not in the library are left out."""
+    ids = list(dict.fromkeys(str(asset_id) for asset_id in asset_ids if asset_id))
+    rows: list[sqlite3.Row] = []
+    for i in range(0, len(ids), _CHUNK):
+        chunk = ids[i:i + _CHUNK]
+        where = f"assets.asset_id IN ({', '.join('?' for _ in chunk)})"
+        rows.extend(connection.execute(_FILES_SQL.format(where=where), chunk).fetchall())
+    return _entries(rows)
 
 
 def relink_moved(connection: sqlite3.Connection, moves: list[dict]) -> dict:

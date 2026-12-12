@@ -1,0 +1,155 @@
+"""An import whose drive isn't there fails, and says which folder (#518).
+
+It used to "succeed": a folder on a drive that isn't connected walked as an
+empty folder (0 photos, no word), and a drive that dropped while its folder
+was walked left the rest of the folder out, the import going on with what it
+had listed. The user connects the drive and imports again, which takes up
+what the first one didn't.
+
+Only an import the user asked for fails on a folder that isn't there when it
+starts; an automatic one (watched folders, the catch-up) passes it over, as a
+drive that isn't plugged in is no news. A drive that goes during an import
+ends it, whatever started it (it already did when it went while files were
+read)."""
+from __future__ import annotations
+
+import errno
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from media_workspace import reverse_lookup
+from media_workspace.catalog import ensure_catalog
+from media_workspace.db import connect, create_job, get_job, init_db, set_catalog_path
+from media_workspace.job_runner import run_import_job
+from media_workspace.reverse_lookup import ImportSourceUnavailable, iter_image_files, resolve_image_batch
+
+
+def jpeg(path: Path, colour=(120, 90, 60)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 48), colour).save(path, quality=90)
+    return path
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.catalog = ensure_catalog(self.base / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        # A shoot in three folders: listed one after another.
+        self.shoot = self.base / "NAS" / "2024 Export"
+        for index, part in enumerate(("", "Day 1", "Day 2")):
+            jpeg(self.shoot / part / f"IMG_{index}.jpg", (60 * index, 90, 60))
+        self.away = self.base / "Not plugged in" / "Trip"
+
+    def indexed(self) -> list[str]:
+        return sorted(Path(row["path"]).name for row in self.connection.execute("SELECT path FROM asset_files"))
+
+    def roots(self) -> list[str]:
+        return [row["path"] for row in self.connection.execute("SELECT path FROM catalog_roots")]
+
+    def drop_after_first_listing(self, how: str):
+        """os.scandir as it is when the drive goes once the import's folder
+        has been listed: a share that dropped off the network answers
+        "Socket is not connected", an unmounted drive takes the folder."""
+        real = os.scandir
+        listed: list[str] = []
+
+        def scandir(path):
+            if listed:
+                if how == "dropped":
+                    raise OSError(errno.ENOTCONN, "Socket is not connected", os.fspath(path))
+                if self.shoot.exists():
+                    self.shoot.rename(self.base / "Unmounted")
+            listed.append(os.fspath(path))
+            return real(path)
+
+        return mock.patch.object(reverse_lookup.os, "scandir", scandir)
+
+
+class WalkTest(Base):
+    def test_a_share_that_drops_during_the_walk_ends_it(self):
+        with self.drop_after_first_listing("dropped"):
+            with self.assertRaises(ImportSourceUnavailable) as raised:
+                list(iter_image_files([self.shoot], strict=True))
+        self.assertEqual(raised.exception.path, str(self.shoot))
+        self.assertEqual(str(raised.exception), f"import_source_unavailable: {self.shoot}")
+        self.assertEqual(raised.exception.__cause__.errno, errno.ENOTCONN)
+
+    def test_a_drive_unmounted_during_the_walk_ends_it(self):
+        with self.drop_after_first_listing("unmounted"):
+            with self.assertRaises(ImportSourceUnavailable) as raised:
+                list(iter_image_files([self.shoot], strict=True))
+        self.assertEqual(raised.exception.path, str(self.shoot))
+
+    def test_without_strict_the_walk_goes_on_as_before(self):
+        # A watched folder's scan for new files keeps what it listed.
+        with self.drop_after_first_listing("dropped"):
+            self.assertEqual([path.name for path in iter_image_files([self.shoot])], ["IMG_0.jpg"])
+
+    @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "permissions")
+    def test_a_subfolder_that_cannot_be_listed_is_still_passed_over(self):
+        # Its drive is there: the subfolder's own trouble, not a drop.
+        locked = self.shoot / "Day 1"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        found = [path.relative_to(self.shoot).as_posix() for path in iter_image_files([self.shoot], strict=True)]
+        self.assertEqual(found, ["Day 2/IMG_2.jpg", "IMG_0.jpg"])
+
+
+class ImportTest(Base):
+    def test_an_import_of_a_folder_that_isnt_there_fails_before_it_reads_anything(self):
+        with self.assertRaises(ImportSourceUnavailable) as raised:
+            resolve_image_batch(self.connection, [self.shoot, self.away], refresh=True, require_sources=True)
+        self.assertEqual(raised.exception.path, str(self.away))
+        # The folder that is there wasn't imported half way either.
+        self.assertEqual(self.indexed(), [])
+        self.assertEqual(self.roots(), [])
+
+    def test_an_automatic_import_passes_it_over(self):
+        result = resolve_image_batch(self.connection, [self.away, self.shoot], refresh=True, respect_tombstones=True)
+        self.assertEqual((result["total"], result["newly_added"]), (3, 3))
+        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_1.jpg", "IMG_2.jpg"])
+        self.assertEqual(self.roots(), [str(self.shoot)])
+
+    def test_a_drive_that_drops_during_the_walk_ends_any_import(self):
+        for require in (True, False):
+            with self.subTest(require_sources=require):
+                with self.drop_after_first_listing("dropped"):
+                    with self.assertRaises(ImportSourceUnavailable):
+                        resolve_image_batch(self.connection, [self.shoot], refresh=True, require_sources=require)
+                self.assertEqual(self.indexed(), [])
+
+
+class ImportJobTest(Base):
+    def run_job(self, folder: Path, **options) -> dict:
+        job = create_job(self.connection, "import", payload={})
+        try:
+            run_import_job(self.connection, self.catalog.root, job["job_id"], [], [folder], mode="processed_only", generate_hd=False, **options)
+        except ImportSourceUnavailable:
+            pass
+        return get_job(self.connection, job["job_id"])
+
+    def test_the_users_import_of_a_folder_that_isnt_there_fails_and_names_it(self):
+        job = self.run_job(self.away)
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(job["error"], f"import_source_unavailable: {self.away}")
+
+    def test_an_automatic_one_succeeds_with_nothing_as_before(self):
+        job = self.run_job(self.away, respect_tombstones=True)
+        self.assertEqual(job["status"], "succeeded")
+        self.assertIsNone(job["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

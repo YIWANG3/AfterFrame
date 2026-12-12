@@ -2,7 +2,9 @@
 // proxy for clips Chromium cannot decode (10-bit HEVC; any HEVC on Windows),
 // and a keyframe filmstrip for hover-scrub. Both run the bundled video-tool
 // once and cache under userData, which is already an allowed media dir.
-// Extracted from main.js (review 2026-09-16 §2).
+// Extracted from main.js (review 2026-09-16 §2). The clip is an original, often
+// on a network share: looked at only through ../media/originalFiles.js, never
+// in step, or a hover over its card stops the whole app while the link is busy.
 //   allowlist       electron/media/allowlist.js
 //   videoToolPath   the native binary (packaged vs dev location is main's call)
 //   runVideoTool    where there is no such binary (Windows): (args, timeoutMs)
@@ -17,6 +19,7 @@ const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { spawnSafely } = require("../spawnSafely");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
+const originals = require("../media/originalFiles");
 
 // A long 4K clip on a slow PC takes minutes to transcode in software.
 const TRANSCODE_TIMEOUT_MS = 30 * 60_000;
@@ -61,8 +64,8 @@ function register({
     try {
       const resolved = path.resolve(String(originalPath || ""));
       if (!(await allowlist.isAllowedMediaPathLoaded(resolved))) return null;
-      if (!fs.existsSync(resolved)) return null;
-      const stat = fs.statSync(resolved);
+      const stat = await originals.statOrNull(resolved);
+      if (!stat) return null;
       const key = crypto.createHash("sha1").update(`${resolved}:${stat.size}:${stat.mtimeMs}`).digest("hex");
       const dir = path.join(app.getPath("userData"), "video-proxies");
       fs.mkdirSync(dir, { recursive: true });
@@ -88,8 +91,8 @@ function register({
     try {
       const resolved = path.resolve(String(originalPath || ""));
       if (!(await allowlist.isAllowedMediaPathLoaded(resolved))) return [];
-      if (!fs.existsSync(resolved)) return [];
-      const stat = fs.statSync(resolved);
+      const stat = await originals.statOrNull(resolved);
+      if (!stat) return [];
       const n = Math.max(2, Math.min(24, Number(count) || 12));
       const key = crypto.createHash("sha1").update(`${resolved}:${stat.size}:${stat.mtimeMs}:${n}`).digest("hex");
       const root = path.join(app.getPath("userData"), "video-keyframes");

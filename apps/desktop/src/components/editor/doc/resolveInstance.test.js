@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import { createInstance, validateDoc } from "../../../../shared/editDocument.mjs";
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_TEMPLATES } from "../frameTemplates";
+import { blobKeysOf } from "./blobStore";
+import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
+import { needsResources, resolveArtboard } from "./layout";
+import { legacyFromNode } from "./legacyLayers";
+import { PHOTO_ID, photoDoc } from "./photoDoc";
+import { isOverPhoto } from "./resolveInstance";
+import { EXIF, envOf, savedTemplate, todaysUser } from "./testing/todaysFrame";
+import { userTemplateFromArtboard } from "./userTemplate";
+
+// What the rules say of one element at a time. Every template as a whole, and against
+// the editor's own, is layout.test.js.
+
+const S1 = { w: 6000, h: 4000 };
+const CANON = EXIF["Canon R5"];
+const NOTHING = EXIF.none;
+
+/** A 3:2 photo in a template, with what the user changed of it. */
+function framed(component, { overrides = {}, pad, geometry, exif = CANON, instance } = {}) {
+  const cid = componentId(component.def);
+  const doc = photoDoc({
+    s1: S1,
+    photo: { geometry },
+    artboard: { children: [createInstance({ id: "frame", component: cid, slots: { photo: PHOTO_ID }, overrides, ...instance })] },
+    size: { pad: pad ?? component.def.canvas.pad },
+    components: { [cid]: component },
+  });
+  const env = envOf(exif);
+  const layout = resolveArtboard(doc, env);
+  const nodes = new Map(layout.resolved.frame.map((node) => [node.element, node]));
+  const centreOf = (key) => affine.apply(layout.boxes[`frame/${key}`].matrix, [0.5, 0.5]);
+  return { doc, env, layout, nodes, centreOf };
+}
+
+const builtin = (id) => componentFromBuiltin({ id });
+const textsOf = ({ nodes }) => [...nodes.values()].filter(({ type }) => type === "text").map(({ element, text }) => [element, text]);
+
+describe("a template's text the user emptied", () => {
+  const BOTH = [["a built-in one", builtin("bar-id"), "model"], ["one of the user's", componentFromUserTemplate(savedTemplate()), "l3"]];
+
+  it.each(BOTH)("is still there, where words typed in it go: %s", (_what, component, key) => {
+    const was = textsOf(framed(component));
+    const empty = framed(component, { overrides: { [key]: { text: "" } } });
+    const typed = framed(component, { overrides: { [key]: { text: "Leica" } } });
+    expect(textsOf(empty)).toEqual(was.map(([element, text]) => [element, element === key ? "" : text]));
+    expect(empty.nodes.get(key)).toEqual({ ...typed.nodes.get(key), text: "", place: expect.anything() });
+    // The others are where they are with it.
+    for (const [element] of was.filter(([other]) => other !== key)) {
+      expect(empty.nodes.get(element), element).toEqual(typed.nodes.get(element));
+      expect(empty.centreOf(element), element).toEqual(typed.centreOf(element));
+    }
+    expect(empty.centreOf(key)[1]).toBeCloseTo(typed.centreOf(key)[1], 12);
+    expect(empty.layout.boxes[`frame/${key}`].matrix.every(Number.isFinite)).toBe(true);
+  });
+
+  it("leaves the others their own look, the only one of its group with words too", () => {
+    const empty = framed(builtin("bar-id"), { overrides: { model: { text: "" } } });
+    expect(empty.nodes.get("lens").fontSize).toBe(framed(builtin("bar-id")).nodes.get("lens").fontSize);
+    // One the photo has no words for is not there, and the one that is left has its look.
+    const noModel = framed(builtin("bar-id"), { exif: { ...CANON, camera_model: null, camera_label: null } });
+    expect(textsOf(noModel)).toEqual([["lens", CANON.lens_model]]);
+    expect(noModel.nodes.get("lens").fontSize).toBe(framed(builtin("bar-id")).nodes.get("model").fontSize);
+  });
+
+  it.each(BOTH)("is there on a photo that has no words for it: %s", (_what, component, key) => {
+    expect(framed(component, { exif: NOTHING }).nodes.has(key)).toBe(false);
+    expect(framed(component, { exif: NOTHING, overrides: { [key]: { text: "" } } }).nodes.get(key)).toMatchObject({ text: "", bind: null });
+  });
+
+  it.each(BOTH)("is none bound to what the photo has not: %s", (_what, component, key) => {
+    const bind = { content: "{date}", from: "driver", resolved: "" };
+    expect(framed(component, { exif: EXIF["Ricoh GR"], overrides: { [key]: { bind } } }).nodes.has(key)).toBe(false);
+  });
+
+  it("asks for no font", () => {
+    const wordsAsked = (overrides) => needsResources(framed(builtin("text-margin"), { overrides }).doc, envOf(CANON)).fonts.map(({ text }) => text);
+    const { model, exif } = Object.fromEntries(textsOf(framed(builtin("text-margin"))));
+    expect(new Set(wordsAsked({}))).toEqual(new Set([model, exif]));
+    expect(new Set(wordsAsked({ model: { text: "" } }))).toEqual(new Set([exif]));
+  });
+});
+
+// Made a node of the user's own (frameCommands.detachElement): the template draws it no more,
+// and the others are where they were, as with one deleted.
+describe("a template's elements that were detached", () => {
+  it.each([["a built-in one", builtin("bar-full"), ["model", "exif"]], ["one of the user's", componentFromUserTemplate(savedTemplate()), ["l1", "l4"]]])(
+    "are not drawn, and the others are as they were: %s", (_what, component, keys) => {
+      const all = framed(component);
+      for (const instance of [{ detached: keys }, { hidden: keys.slice(0, 1), detached: keys.slice(1) }]) {
+        const { doc, nodes, layout } = framed(component, { instance });
+        expect(validateDoc(doc)).toEqual([]);
+        expect([...nodes.keys()]).toEqual([...all.nodes.keys()].filter((key) => !keys.includes(key)));
+        for (const [key, node] of nodes) {
+          expect(node, key).toEqual(all.nodes.get(key));
+          expect(layout.boxes[node.id], key).toEqual(all.layout.boxes[node.id]);
+        }
+      }
+    },
+  );
+
+  it("are nothing where the template has no such element", () => {
+    expect(framed(builtin("bar-full"), { instance: { detached: ["never"] } }).nodes).toEqual(framed(builtin("bar-full")).nodes);
+  });
+});
+
+describe("where the user put a template's element", () => {
+  const H = { edge: "left", d: 0.4 };
+  const V = { edge: "bottom", d: 0.03 };
+  const placed = (component, key, place, more) => framed(component, { ...more, overrides: { [key]: { place: { ...place, of: "parent" } } } });
+
+  it.each([["along x", { h: H }], ["along y", { v: V }], ["along x, the other left out as null", { h: H, v: null }], ["along both", { h: H, v: V }]])("%s is there, and the template's along the other axis", (_what, place) => {
+    const { place: own } = framed(builtin("bar-full")).nodes.get("model");
+    const { doc, nodes } = placed(builtin("bar-full"), "model", place);
+    expect(nodes.get("model").place).toEqual({ h: place.h ?? own.h, v: place.v ?? own.v, of: "parent" });
+    expect(validateDoc(doc)).toEqual([]);
+  });
+
+  it("goes on following its template along the axis it was not moved along, whatever the margins and the crop", () => {
+    const crop = { cx: 0.5, cy: 0.5, w: 0.4, h: 1 };
+    for (const more of [{ pad: { top: 0, right: 0, bottom: 0.5, left: 0 } }, { geometry: { orient: { q: 1, flop: false } } }, { geometry: { crop } }]) {
+      const [own, moved] = [framed(builtin("bar-full"), more), placed(builtin("bar-full"), "model", { h: H }, more)];
+      expect(moved.centreOf("model")[1]).toBe(own.centreOf("model")[1]);
+      expect(moved.layout.boxes["frame/model"].quad[0][0]).toBeCloseTo(H.d, 12);
+      const lifted = placed(builtin("bar-full"), "model", { v: V }, more);
+      expect(lifted.layout.boxes["frame/model"].quad[0][0]).toBe(own.layout.boxes["frame/model"].quad[0][0]);
+      expect(lifted.layout.size.h - lifted.layout.boxes["frame/model"].quad[2][1]).toBeCloseTo(V.d, 12);
+    }
+  });
+
+  it("is so of one on the photo and of one of a template of the user's", () => {
+    const own = framed(builtin("overlay-exif"));
+    const moved = placed(builtin("overlay-exif"), "exif", { v: V });
+    expect(moved.nodes.get("exif").place).toBeUndefined(); // attached, where that is
+    expect(moved.centreOf("exif")[0]).toBeCloseTo(own.centreOf("exif")[0], 12);
+    expect(moved.layout.size.h - moved.layout.boxes["frame/exif"].quad[2][1]).toBeCloseTo(V.d, 12);
+    const saved = componentFromUserTemplate(savedTemplate());
+    const { place } = framed(saved).nodes.get("l2");
+    expect(placed(saved, "l2", { h: H }).nodes.get("l2").place).toEqual({ ...place, h: H });
+  });
+
+  it("is nowhere for a wash, which covers the photo", () => {
+    expect(placed(builtin("overlay-exif"), "scrim", { h: H, v: V }).nodes.get("scrim")).toEqual(framed(builtin("overlay-exif")).nodes.get("scrim"));
+  });
+});
+
+// The app saves none with pixels in it: somebody edited the file.
+describe("a template's sticker that is a data: URL", () => {
+  const PIXELS = "data:image/png;base64,AA";
+  const handwriting = { rawPath: "/raw.png", text: "东京", prompt: "", styleId: "brush", refImagePath: null, provider: "gemini", model: "m", fill: { mode: "solid", color: "#ffffff", opacity: 80 } };
+  const template = (patch) => {
+    const tpl = savedTemplate();
+    return { ...tpl, layers: tpl.layers.map((layer) => (layer.stickerPath ? { ...layer, stickerPath: PIXELS, ...patch } : layer)) };
+  };
+
+  it.each([["a picture", {}], ["a handwriting", { handwriting }]])("is drawn from it, and no blob of the document: %s", (_what, patch) => {
+    const tpl = template(patch);
+    const { doc, env, layout, nodes } = framed(componentFromUserTemplate(tpl));
+    const frames = makeFrames(doc.artboards[0].children[0].geometry, { s1: S1 });
+    const layer = legacyFromNode(nodes.get("l6"), frames, layout);
+    const today = todaysUser(tpl, { view: { width: S1.w, height: S1.h, crop: null }, exif: CANON }).layers.find(({ presetKey }) => presetKey === "l6");
+    expect(layer).toMatchObject({ stickerPath: PIXELS, naturalWidth: 200, naturalHeight: 400, ...patch });
+    for (const field of ["x", "y", "scale"]) expect(layer[field]).toBeCloseTo(today[field], 9);
+    expect(layer.stickerPath).toBe(today.stickerPath);
+    expect(needsResources(doc, env).stickers).toEqual([{ kind: "file", path: patch.handwriting?.rawPath ?? PIXELS }]);
+    expect(blobKeysOf(doc.artboards[0].children)).toEqual(new Set());
+  });
+
+  it("is left out of a template saved of it, which says so", () => {
+    const { doc, layout } = framed(componentFromUserTemplate(template({})));
+    const { template: saved, skipped } = userTemplateFromArtboard(doc, layout, { id: "user:9", name: "Again", measure: envOf(CANON).measure });
+    expect(skipped).toBe(1);
+    expect(JSON.stringify(saved)).not.toContain("data:");
+  });
+});
+
+// Such text is black or white by what is behind it, with a soft shadow of the other,
+// as no fixed colour reads on every photo.
+describe("a built-in's text over the photo's pixels", () => {
+  it("is the overlay family's, and that of a template whose margin is made of the photo", () => {
+    expect(isOverPhoto({ family: "overlay", canvas: {} }, false)).toBe(true);
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "blur" } } }, true)).toBe(true);
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "palette" } } }, true)).toBe(true);
+    expect(isOverPhoto({ family: "bar", canvas: { bg: { kind: "solid", color: "#ffffff" } } }, false)).toBe(false);
+  });
+
+  it("is not where the user filled that margin with a colour of their own", () => {
+    expect(isOverPhoto({ family: "photo-bg", canvas: { bg: { mode: "blur" } } }, false)).toBe(false);
+  });
+
+  it("covers every built-in that uses the photo as its background", () => {
+    const photoBg = FRAME_TEMPLATES.filter((t) => ["blur", "palette"].includes(t.canvas?.bg?.mode));
+    expect(photoBg.map((t) => t.id)).toEqual(["blur-card", "palette-card", "blur-story", "palette-45"]);
+    for (const t of photoBg) expect(isOverPhoto(t, true)).toBe(true);
+  });
+});

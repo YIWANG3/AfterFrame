@@ -39,9 +39,8 @@ test.beforeAll(async () => {
   // A mock repaint provider: no network, the job copies the photo and
   // records what it was sent.
   await ctx.window.evaluate(async () => {
-    await window.mediaWorkspace.saveAiPreferences({
-      providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }],
-      activeProvider: "p_mock",
+    await window.mediaWorkspace.updateAiPreferences({
+      kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" },
     });
     await window.mediaWorkspace.setAiProviderToken("p_mock", "mock-token");
   });
@@ -104,4 +103,33 @@ test("a prompt of the user's own goes first; the reference still rides along", a
     const status = await repaintStatus();
     return status?.running ? "running" : status?.result?.prompt || "";
   }, { timeout: 30_000 }).toBe("make it dawn");
+});
+
+test("after a crop and Done the repaint is of the photo's own file, whole", async () => {
+  const state = () => ctx.window.evaluate(() => window.__afterframeTest.getState());
+  const results = () => fs.readdirSync(tmp).filter((f) => f.startsWith("harbour_ai-repaint_"));
+  const before = results();
+  await ctx.window.getByTestId("tool-crop").click();
+  await ctx.window.evaluate(() => window.__afterframeTest.setAspect("1:1"));
+  await expect.poll(async () => {
+    const s = await state();
+    return s.cropRectRendered.width / s.imageRect.width;
+  }).toBeCloseTo(800 / 1200, 2);
+  await ctx.window.getByTestId("crop-done").click();
+  await expect.poll(async () => (await state()).tool).toBe("ai");
+  // It is shown whole as well.
+  const { outputRect, imageRect } = await state();
+  expect(outputRect.width / outputRect.height).toBeCloseTo(1200 / 800, 2);
+  expect(outputRect.width).toBeCloseTo(imageRect.width, 0);
+
+  await ctx.window.getByPlaceholder("Enter a one-time prompt...").fill("make it noon");
+  await generate();
+  await expect.poll(async () => {
+    const status = await repaintStatus();
+    return status?.running ? "running" : status?.result?.prompt || "";
+  }, { timeout: 30_000 }).toBe("make it noon");
+  // The mock provider copies what it is sent.
+  const made = results().filter((f) => !before.includes(f));
+  expect(made).toHaveLength(1);
+  expect(await sharp(path.join(tmp, made[0])).metadata()).toMatchObject({ width: 1200, height: 800 });
 });

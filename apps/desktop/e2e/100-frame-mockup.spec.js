@@ -57,7 +57,7 @@ test.describe("Camera mockup frame", () => {
     fs.mkdirSync(SHOTS, { recursive: true });
     ({ app, window, userDataDir } = await launchApp({ testName: "frame-mockup" }));
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), FIX);
-    await expect(window.getByRole("button", { name: /^Save$/i })).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
     await waitForEditor(window, { preview: true });
     await window.evaluate(() => window.__afterframeTest.setTool("frame"));
     await expect(window.locator("[data-frame-templates]")).toBeVisible();
@@ -294,6 +294,73 @@ test.describe("Camera mockup frame", () => {
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.some((t) => /Canon/.test(t))).toBe(false);
   });
+
+  // A frame is laid out around the photo as it is cropped: a camera's frame, then a
+  // narrow strip of the photo on its display, then another camera, leave the signature
+  // under the camera. Its margins are in the camera's units: a photo wider than the
+  // camera's display fills it by its height, so on this crop the camera, and they, are
+  // as they were.
+  test("a camera's frame, the photo then cropped to 3:1, and then another camera keep the signature off the photo and on the artboard", async () => {
+    await window.evaluate(() => window.__afterframeTest.closeEditor());
+    const row = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 })
+      .then((rows) => rows.find((r) => r.stem === "0Y1A6707-9"))); // Canon R6 Mark II, 2400×1600
+    await openEditorOn(window, row, "frame");
+
+    // Each element in fractions of the artboard: on it, and clear of the photo.
+    const expectClear = async (label) => {
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      const s = await state();
+      const o = s.outputRect, c = s.outputContentRect;
+      const photo = { x: (c.x - o.x) / o.width, y: (c.y - o.y) / o.height, w: c.width / o.width, h: c.height / o.height };
+      const elements = s.artboardLayers.filter(({ kind }) => kind === "element");
+      expect(elements.length, label).toBeGreaterThan(0);
+      const EPS = 0.002;
+      for (const { id, box: b } of elements) {
+        const said = `${label}: ${id} at ${JSON.stringify(b)}, the photo at ${JSON.stringify(photo)}`;
+        expect(b.x >= -EPS && b.y >= -EPS && b.x + b.w <= 1 + EPS && b.y + b.h <= 1 + EPS, said).toBe(true);
+        const apart = b.x + b.w <= photo.x + EPS || b.x >= photo.x + photo.w - EPS || b.y + b.h <= photo.y + EPS || b.y >= photo.y + photo.h - EPS;
+        expect(apart, said).toBe(true);
+      }
+    };
+    await window.evaluate(() => window.__afterframeTest.applyFramePreset("camera-screen"));
+    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r6-ii");
+    await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
+    await expectClear("its own camera");
+    const { canvasPad: uncropped } = await state();
+
+    await window.getByTestId("tool-crop").click();
+    await expect.poll(async () => (await state()).tool).toBe("crop");
+    await window.evaluate(() => window.__afterframeTest.setAspect("free"));
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+    // Half the height off the top: 3:2 to 3:1. The box keeps its middle on the stage and
+    // its edge goes to where the pointer is, not by as much as it moved: the handle's
+    // middle is 12 px inside the edge, which on a small window was 3.45:1. A quarter of
+    // the box above its middle leaves half of it, in any window.
+    const handle = window.locator('[data-crop-handle="n"]');
+    const at = await handle.boundingBox();
+    const box = await handle.locator("..").boundingBox();
+    const from = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+    await window.mouse.move(from.x, from.y);
+    await window.mouse.down();
+    await window.mouse.move(from.x, box.y + box.height / 4, { steps: 12 });
+    await window.mouse.up();
+    // About 3:1, as far as a pointer on the handle goes.
+    await expect.poll(async () => {
+      const { crop } = await state();
+      return Math.abs(Math.log((crop.w * 2400) / (crop.h * 1600) / 3));
+    }).toBeLessThan(0.12);
+    await window.getByTestId("crop-done").click();
+    await expect.poll(async () => (await state()).tool).toBe("frame");
+    await expect(mockupCanvas("canon-eos-r6-ii")).toBeVisible();
+    await expectClear("cropped to 3:1");
+    // Its short side is what the camera goes by, as before the crop: the margins in R too.
+    expect((await state()).canvasPad).toEqual(uncropped);
+
+    await window.locator("[data-frame-mockup-camera]").selectOption("canon-eos-r1");
+    await expect.poll(async () => (await state()).canvasMockup?.id).toBe("canon-eos-r1");
+    await expect(mockupCanvas("canon-eos-r1")).toBeVisible();
+    await expectClear("another camera");
+  });
   // The Canon photo again. The signature is dark ink on the template's
   // off-white; on a black background it turns light, and stays light when
   // another camera, the way it is held or a ratio lays the frame out again
@@ -342,12 +409,20 @@ test.describe("Camera mockup frame", () => {
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("blur-story"));
     await expect.poll(async () => (await state()).canvasAspect).toBe("9:16");
     const presetIds = async () => (await state()).layers.filter((l) => l.fromPreset).map((l) => l.id);
+    const placesOf = async () => {
+      const ids = new Set(await presetIds());
+      return (await state()).displayLayers.filter((d) => ids.has(d.id)).map((d) => `${d.id} ${d.x} ${d.y}`).join();
+    };
     const before = await presetIds();
     expect(before.length).toBeGreaterThan(0);
+    const placedBefore = await placesOf();
     await window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1" }).click();
     await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
-    // Laid out again on the square canvas: every preset layer on it.
-    await expect.poll(async () => (await presetIds()).join()).not.toBe(before.join());
+    // Laid out again on the square canvas, the same elements of the template: every
+    // one of them on it.
+    await expect.poll(placesOf).not.toBe(placedBefore);
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+    expect(await presetIds()).toEqual(before);
     const s = await state();
     const ids = new Set(await presetIds());
     for (const l of s.displayLayers.filter((d) => ids.has(d.id))) {

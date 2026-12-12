@@ -3,8 +3,8 @@
 // copy of this math rounds and composes a little differently. What they share
 // today is the orientation algebra and rotatedBounds (ipc/saveFile.js, and
 // canvasHelpers.buildTransformedCanvas in the renderer). Straightening, cropping
-// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop,
-// saveImage.js and splitMath.js.
+// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop
+// and splitMath.js (the render plan cuts as saveFile.js does: sharpLattice).
 //
 // Plain ESM with no imports and no DOM, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process
@@ -264,37 +264,45 @@ export const affine = {
 
 const FULL_CROP = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
 
-// Today's transform state. The crop box is not in it: `cropRect` is in viewport
-// pixels, so the caller hands over the box as fractions of the turned photo —
-// `normalizedCrop` (imageMath.getNormalizedCrop), which the save options call
-// `crop`. Null is the whole photo.
+function cropFromLegacy(box) {
+  if (!box) return { ...FULL_CROP };
+  // Its four numbers as they are: by way of the corner the last digit can go.
+  if ("cx" in box) return { cx: box.cx, cy: box.cy, w: box.w, h: box.h };
+  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
+}
+
+// Today's transform state, or what else has its turns, mirrors and angle. The crop
+// box is its `crop`, as the state and the save options call it, or `normalizedCrop`
+// where that is given: the centre and size { cx, cy, w, h } of it, or the corner and
+// size { x, y, width, height }, as fractions of the turned photo. Null is the whole
+// photo.
 export function geometryFromLegacy(state = {}) {
   const box = state.normalizedCrop === undefined ? state.crop : state.normalizedCrop;
-  if (box === undefined && state.cropRect) {
-    throw new TypeError("geometryFromLegacy needs normalizedCrop: cropRect is in viewport pixels");
-  }
   return {
     orient: d4FromLegacy(state),
     angle: (state.freeAngle || 0) + 0,
-    crop: box
-      ? { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height }
-      : { ...FULL_CROP },
-    aspect: state.aspectKey || "free",
-    customAspect: null,
+    crop: cropFromLegacy(box),
+    ...aspectFromLegacy(state),
     overflow: false,
     warp: null,
   };
 }
 
-// The other way. Today's state has no custom ratio, so one reads as "free"
-// there; the box itself keeps its shape.
+// "custom" is the ratio of the pair { w, h } that comes with it: without one it is none.
+function aspectFromLegacy({ aspectKey, customAspect }) {
+  if (aspectKey === "custom" && customAspect) return { aspect: "custom", customAspect };
+  return { aspect: aspectKey && aspectKey !== "custom" ? aspectKey : "free", customAspect: null };
+}
+
+// The other way.
 export function legacyFromGeometry(geometry) {
   const { crop } = geometry;
   return {
     ...d4ToLegacy(geometry.orient),
     freeAngle: geometry.angle,
     normalizedCrop: { x: crop.cx - crop.w / 2, y: crop.cy - crop.h / 2, width: crop.w, height: crop.h },
-    aspectKey: geometry.aspect === "custom" ? "free" : geometry.aspect,
+    aspectKey: geometry.aspect,
+    customAspect: geometry.customAspect,
   };
 }
 
@@ -550,8 +558,8 @@ function clamp(value, min, max) {
 
 // A normalized box { x, y, w, h } (top-left corner) as a pixel rect of a W × H
 // raster: never empty, and always inside it — a box that rounds past the edge
-// is moved back, not cut short. (The saves' own rounding still cuts it short:
-// regionToPixels in splitMath.js and ipc/saveFile.js; they do not use this yet.)
+// is moved back, not cut short. Both processes cut the split's panels on it
+// (doc/slices.js and ipc/saveFile.js), so their windows agree.
 export function boxToPx(box, W, H) {
   return roundBox({ x: box.x * W, y: box.y * H, w: box.w * W, h: box.h * H }, W, H);
 }
@@ -639,10 +647,10 @@ export function sharpLattice(frames) {
 //   contentPx    the content's rect { x, y, w, h } in it (all of it)
 //   photoMatrix  S1 px → raster px, the crop box's centre (not rounded) on the
 //                raster's centre. For a straightened photo (angle not 0) it is
-//                the map cutRotatedCrop draws, given this same unrounded rect,
-//                as bakeCrop does; the saves round the rect first, so theirs is
-//                up to about a pixel off. Without an angle cutRotatedCrop copies
-//                whole pixels: that is exactBlit, or sharp's extract
+//                the map cutRotatedCrop draws, given this same unrounded rect;
+//                the saves round the rect first, so theirs is up to about a
+//                pixel off. Without an angle cutRotatedCrop copies whole
+//                pixels: that is exactBlit, or sharp's extract
 //   exactBlit    S1 px rect { x, y, w, h } to copy as it is, when the content
 //                is an untouched cut of the photo; else null
 //   sharp        { orient, angle, extract, bounds } for the native save, EXIF

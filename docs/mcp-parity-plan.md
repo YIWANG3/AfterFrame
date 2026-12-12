@@ -35,8 +35,8 @@ MCP tool ──▶ main: askRenderer(kind, payload, {timeoutMs})
 
 - **渲染进程侧**：新增 `src/agent/renderBridge.js`，在 `App.jsx` 挂载时注册处理器；处理器只依赖纯函数，不挂载 UI、不改 UI 状态：
   - `collage`：`computeGroups`/`orderImages`（`collageBatch.js`）+ 把 `CollageCanvas` 的绘制核心抽成 `renderCollagePage({images, template, options}) → canvas`（现在 `exportToBlob` 依赖组件 ref，需要抽出无组件版本）。
-  - `edit`：复用 `saveEditedImage(ctx)`——需要把 `EditorOverlay` 里"从状态构造 ctx"的逻辑抽成 `buildSaveContext(state)`，状态由 agent 传 JSON（见 §3 编辑配方）。`drawLayersToCtx` / `frameRender` / `handwritingMatte` 都在这里被复用，零重复实现。
-  - `frame`：`edit` 的子集（只有一个 frame 层）。
+  - `edit`：复用 `saveEditedImage(ctx)`——需要把 `EditorOverlay` 里"从状态构造 ctx"的逻辑抽成 `buildSaveContext(state)`，状态由 agent 传 JSON（见 §3 编辑配方）。`drawLayersToCtx` / `frameRender` / `handwritingMatte` 都在这里被复用，零重复实现。（2026-12-05 R2 起不是这样了：`saveEditedImage` 已删，`edit` 由 `src/agent/editRecipe.js` 把配方建成编辑器的图层文档（`recipeDocument`），用编辑器自己的保存 `saveDocument` 存（`saveRecipe`）；见 docs/edit-document.md 3.13、9.5。）
+  - `frame`：`edit` 的子集（只有一个 frame 层）。（R2 起由 `src/agent/applyFrame.js` 的 `saveFrame` 把模板套在照片的文档上，同样用 `saveDocument` 存。）
 - **主进程侧**：`electron/agentBridge.js` 提供 `askRenderer()`；窗口不存在时返回明确错误（MCP 本来就要求 App 运行；隐藏 BrowserWindow 兜底作为后续可选项）。
 - **并发**：渲染桥请求串行化（一个队列），避免 canvas 内存尖峰；长任务（批量拼图 >N 页）走 job（`create-job` 类型 `agent_render`），出现在 JobDock，可取消。
 - **像素一致性**：和 UI 导出走同一函数 → agent 出图与人点导出按钮完全一致；这也是不用 sharp 重写的原因。
