@@ -57,13 +57,12 @@ Describe what the user gets in plain words. CI checks the PR title
 
 ## Easy to break
 
-- **Catalog schema.** Follow
-  [Catalog schema changes](docs/developer-setup.md#catalog-schema-changes):
-  one version bump, one migration, one upgrade test.
-- **E2E fixtures** under `apps/desktop/e2e/fixtures/` are committed, and
-  re-seeding one changes every file in it. Extend a private copy from the spec
-  (`prepareCatalog`) instead; see
-  [E2E fixtures](docs/developer-setup.md#e2e-fixtures-what-rebuilds-where).
+- **Catalog upgrades.** [VersionedUpgradeTest](tests/test_schema_migrations.py)
+  checks the [migration chain and upgrade cases](docs/developer-setup.md#catalog-schema-changes).
+- **E2E fixtures.** Extend a private copy with `prepareCatalog`
+  ([fixture guide](docs/developer-setup.md#e2e-fixtures-what-rebuilds-where)).
+  CI asks for the `fixture-update` label when more than five fixture paths
+  change. Review the diff before applying it.
 - **The lightbox's layout** comes from `apps/desktop/src/index.css` selectors
   on the root's direct children (header, zoom row, filmstrip, stage). Changing
   those children's classes or nesting moves things around.
