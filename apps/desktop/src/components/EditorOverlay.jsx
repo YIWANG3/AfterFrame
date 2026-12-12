@@ -70,6 +70,7 @@ import { usePlainPreview } from "./editor/state/usePlainPreview";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
+import { useExportPresets } from "../exports/presets";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -162,6 +163,8 @@ export default function EditorOverlay({
   // a repaint) can join it. Saves and split panels are web downloads, not
   // catalog assets, so on the web only the repaint box shows.
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
+  const presets = useExportPresets();
+  const preset = api.can("fileSystem") ? presets.preset : null;
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   const imageCanvasRef = useRef(null);
   const roiCanvasRef = useRef(null);
@@ -928,10 +931,10 @@ export default function EditorOverlay({
     depthField,
   });
   const {
-    saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+    saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
     ready: saveReady, writeSlices,
   } = useEditorSave({
-    item,
+    item, preset,
     saveBasePath,
     sourceVersion,
     original,
@@ -949,7 +952,7 @@ export default function EditorOverlay({
   });
 
   const splitExport = useSplitExport({
-    saveBasePath, original, ready: saveReady, writeSlices, buildSave,
+    preset, saveBasePath, original, ready: saveReady, writeSlices, buildSave,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -1640,6 +1643,8 @@ export default function EditorOverlay({
         edited={edited}
         dimsLabel={dimsLabel}
         saving={saving}
+        choosing={choosing}
+        showPresets={api.can("fileSystem")}
         ready={loadState === "ready"}
         offersOverwrite={offersOverwrite}
         canOverwrite={canOverwrite}
@@ -2057,6 +2062,8 @@ export default function EditorOverlay({
                   region={splitTool.region}
                   picture={splitPicture}
                   onResetRegion={splitTool.resetRegion}
+                  preset={preset}
+                  choosing={splitExport.choosing}
                   outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
                   subfolder={splitSubfolder}
                   onSubfolderChange={setSplitSubfolder}

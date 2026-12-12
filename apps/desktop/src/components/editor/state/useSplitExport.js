@@ -12,6 +12,7 @@
 
 import { useRef, useState } from "react";
 import api from "../../../api";
+import { exportDirectory, exportName, exportOptions, inFolder } from "../../../exports/presets";
 import { resolveSlices } from "../doc/slices";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
@@ -42,10 +43,11 @@ export function resolveSplitOutputDir(saveBasePath, outputDir, subfolder = true)
   return subfolder ? `${base}${pathSeparator(base)}${stem}_split` : base;
 }
 
-export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
+export function splitPanelPaths(saveBasePath, outputDir, subfolder, count, preset = null) {
   const { stem, ext } = splitPath(saveBasePath);
   const dir = resolveSplitOutputDir(saveBasePath, outputDir, subfolder);
-  return Array.from({ length: count }, (_, i) => `${dir}${pathSeparator(dir)}${stem}_split_${pad2(i + 1)}.${ext}`);
+  const base = stem.replace(/[/\\]/g, "_");
+  return Array.from({ length: count }, (_, i) => inFolder(dir, exportName(`${base}_split_${pad2(i + 1)}.${ext}`, preset)));
 }
 
 /**
@@ -56,8 +58,9 @@ export function splitPanelPaths(saveBasePath, outputDir, subfolder, count) {
  *   getWindows(): the panels there are now
  */
 export function useSplitExport({
-  saveBasePath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder,
+  saveBasePath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null,
 }) {
+  const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(null);
   const exportingRef = useRef(false);
@@ -87,9 +90,18 @@ export function useSplitExport({
       if (await ready(on, t("split.notReady"))) save = buildSaveRef.current();
       else if (original.isOpen(on)) return null;
       const { count } = resolveSlices(save.doc, save.env.layout);
-      const savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);
+      let savePaths;
+      if (preset) {
+        setChoosing(preset.destination === "ask");
+        const dir = await exportDirectory(preset, saveBasePath, t);
+        setChoosing(false);
+        if (!dir) return null;
+        savePaths = splitPanelPaths(saveBasePath, dir, false, count, preset);
+      } else {
+        savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);
+      }
       setProgress({ done: 0, total: count });
-      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) });
+      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, exportOptions(preset, true));
       const files = made.files.map(({ path, width, height, index }) => ({ path, width, height, index }));
       lastExportRef.current = {
         route: made.route, paths: files.map(({ path }) => path), windows: made.windows, board: made.board, smaller: made.smaller,
@@ -115,10 +127,11 @@ export function useSplitExport({
       return null;
     } finally {
       exportingRef.current = false;
+      setChoosing(false);
       setExporting(false);
       setProgress(null);
     }
   }
 
-  return { exporting, progress, lastExportRef, exportSplit: (options) => original.using(runExport(options)) };
+  return { exporting, choosing, progress, lastExportRef, exportSplit: (options) => original.using(runExport(options)) };
 }

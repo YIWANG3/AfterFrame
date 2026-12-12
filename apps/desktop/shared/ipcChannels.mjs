@@ -272,6 +272,7 @@ export const CORE_IPC_METHODS = [
   ["setTheme", "workspace:set-theme", 1],
   ["pickSavePath", "workspace:pick-save-path", 1],
   ["pickDirectory", "workspace:pick-directory", 1],
+  ["prepareExportDirectory", "workspace:prepare-export-directory", 2],
 ];
 
 export const IPC_METHODS = [...CORE_IPC_METHODS, ...manifests.flatMap((manifest) => manifest.contributes?.ipc ?? [])];

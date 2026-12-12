@@ -117,7 +117,7 @@ export default function SplitPanel({
   count, isAutoCount, onCommitCount,
   board, windows, region, picture,
   onResetRegion,
-  outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
+  preset, choosing, outputDir, subfolder, onSubfolderChange, onChooseFolder, onUseOriginalFolder = null,
   folder, addToFolder, onAddToFolderChange,
   canExport,
   exporting, progress, onExport,
@@ -217,42 +217,51 @@ export default function SplitPanel({
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("split.output")}</div>
           {hasFileSystem ? (
             <>
-              <div className="mt-2 flex items-center gap-1.5">
-                <div
-                  className="min-w-0 flex-1 whitespace-nowrap rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
-                  title={outputDir || ""}
-                  data-testid="split-output-dir"
-                  data-path={outputDir || ""}
-                >
-                  {middleEllipsis(outputDir, 36) || "–"}
+              {preset ? (
+                <div className="mt-2 break-all rounded-md bg-app px-2.5 py-2 text-[11px] text-muted">
+                  {preset.destination === "fixed" ? preset.folder : t(`exports.${preset.destination}`, { ns: "settings" })}
+                  {preset.destination === "source" && preset.subfolder ? ` / ${preset.subfolder}` : ""}
                 </div>
-                <Button
-                  variant="icon"
-                  className="shrink-0 bg-app"
-                  onClick={onChooseFolder}
-                  title={t("split.chooseFolder")}
-                  aria-label={t("split.chooseFolder")}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-              {onUseOriginalFolder ? (
-                <button
-                  type="button"
-                  className="mt-1 text-[11px] text-accent hover:underline"
-                  data-testid="split-use-original-folder"
-                  onClick={onUseOriginalFolder}
-                >
-                  {t("split.useOriginalFolder")}
-                </button>
-              ) : null}
-              <Checkbox
-                className="mt-2"
-                label={t("split.subfolder")}
-                checked={subfolder}
-                onChange={onSubfolderChange}
-                testId="split-subfolder"
-              />
+              ) : (
+                <>
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <div
+                      className="min-w-0 flex-1 whitespace-nowrap rounded-md bg-app px-2.5 py-2 text-[11px] text-muted"
+                      title={outputDir || ""}
+                      data-testid="split-output-dir"
+                      data-path={outputDir || ""}
+                    >
+                      {middleEllipsis(outputDir, 36) || "–"}
+                    </div>
+                    <Button
+                      variant="icon"
+                      className="shrink-0 bg-app"
+                      onClick={onChooseFolder}
+                      title={t("split.chooseFolder")}
+                      aria-label={t("split.chooseFolder")}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  {onUseOriginalFolder ? (
+                    <button
+                      type="button"
+                      className="mt-1 text-[11px] text-accent hover:underline"
+                      data-testid="split-use-original-folder"
+                      onClick={onUseOriginalFolder}
+                    >
+                      {t("split.useOriginalFolder")}
+                    </button>
+                  ) : null}
+                  <Checkbox
+                    className="mt-2"
+                    label={t("split.subfolder")}
+                    checked={subfolder}
+                    onChange={onSubfolderChange}
+                    testId="split-subfolder"
+                  />
+                </>
+              )}
               {folder ? (
                 <Checkbox
                   className="mt-2"
@@ -277,7 +286,7 @@ export default function SplitPanel({
         <FooterButton icon={Redo2} label="" onClick={onRedo} disabled={!canRedo} />
         <div className="flex-1" />
         <FooterButton
-          label={exporting && progress
+          label={choosing ? t("exports.waiting", { ns: "settings" }) : exporting && progress
             ? t("split.exporting", { done: progress.done, total: progress.total })
             : t("split.exportN", { count })}
           onClick={onExport}

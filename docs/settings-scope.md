@@ -27,6 +27,29 @@ app settings are the default and do not need a repeated label:
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |
 | Integrations | Detected external editors | Global | detected at runtime |
 
+## Export presets
+
+**Settings → Export** manages named presets on this computer. The active
+preset is shared by Save As, Split and both collage modes. Select one in a
+tool's header or choose **Manage presets…** there. Each change takes effect
+immediately. The presets and selection stay in the renderer's
+`afterframe.pref.export.presets` local storage entry, outside the catalog
+and settings transfer file.
+
+- **Tool defaults** keeps the previous behaviour. Save As and collages ask
+  for a location. Split uses its own destination and subfolder controls.
+- A preset can **ask every time**, use a **fixed folder** or save **next
+  to the original**, optionally in a single subfolder. The first photo
+  supplies the source folder for the whole collage batch. Reconnect a missing
+  drive or pick another preset before retrying.
+- Presets offer PNG or JPEG with quality 1–100. Automatic names follow the
+  tool's naming convention. A collision appends a number before the extension,
+  starting at 2. A single file chosen in the save dialog uses that path.
+- Overwrite, adding exports to a collection and browser downloads keep
+  their existing behaviour.
+
+[Dark theme](assets/cn/export-presets.png) · [Light theme](assets/cn/light/export-presets.png)
+
 ## Remembered choices
 
 A tool opens on what it was last set to rather than on its built-in default.
