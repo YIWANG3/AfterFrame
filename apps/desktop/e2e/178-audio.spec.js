@@ -86,14 +86,17 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(gallery).toHaveCount(4, { timeout: 15_000 });
     await expect(track.getByText("1:00")).toBeVisible();
     await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
-    await expect(track.locator(".lucide-music")).toBeVisible();
+    const note = '[data-audio-artwork] svg[fill="currentColor"]';
+    await expect(track.locator(note)).toBeVisible();
     await expect(track.locator("[data-audio-artwork]")).toHaveText("");
     await expect(track.getByText("Morning", { exact: true })).toBeVisible();
     const sundown = page.locator('[data-gallery-item][data-image-path$="Sundown.wav"]');
     const cover = await expectArt(sundown);
+    await expect(sundown.locator(note)).toHaveCount(0);
     await sundown.click();
     await expectArt(page.locator("[data-inspector-variant]"), cover);
     await track.click();
+    await expect(page.locator("[data-inspector-variant]").locator(note)).toBeVisible();
     await expect(player).toHaveCount(0);
     await page.keyboard.press("4");
     await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
@@ -140,7 +143,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expectArt(stripTrack, cover);
     await expectArt(page.locator("[data-lightbox-viewport]"), cover);
     await expect(player.locator("img")).toHaveCount(0);
-    await expect(player.locator(".lucide-music")).toBeVisible();
+    await expect(player.locator(note)).toBeVisible();
     await expect(player).toContainText("Morning.WAV");
     await page.getByRole("button", { name: /Play or pause/ }).click();
     await expect(player).toContainText("Sundown.wav");
