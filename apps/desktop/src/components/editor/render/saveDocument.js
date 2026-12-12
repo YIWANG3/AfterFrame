@@ -82,8 +82,8 @@ async function registered(bridge, savePath, originPath, register) {
  *   capabilities: this build's flags, by default the bridge's
  *   measure: a text's width, as the layout's env has it: what is attached to the photo
  *     and wholly off the artboard is left out by it (planDocument); pictureSize: the
- *     layout's env's too, by which a sticker attached to the photo is its picture's shape
- *     there, as on the stage
+ *     layout's env's too, by which a sticker attached to the photo is the shape it is
+ *     drawn in there, as on the stage: its picture's, but handwriting's is its ink
  * @param {object} target
  *   savePath; format: "jpeg" | "png" | "webp", by default the one the path calls for;
  *   quality: 1..100, by default the document's

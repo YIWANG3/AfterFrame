@@ -889,7 +889,8 @@ export default function EditorOverlay({
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
         measure: layoutMeasureRef.current,
-        // A sticker's picture's shape, which the stage shows it in: what is off the artboard by it.
+        // A sticker's picture's shape, which the stage draws it in (handwriting by its ink,
+        // boardLayers.quadOfLayer): what is off the artboard by it.
         pictureSize: layoutEnvRef.current?.pictureSize,
       },
       photo: { sid, picture: sourceImage, pixelPath },

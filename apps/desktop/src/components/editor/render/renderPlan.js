@@ -234,8 +234,9 @@ function boardNodesOf(board, photo, layout) {
  *   measure: a text's width, as resolveArtboard's env has it, by which what is attached to
  *     the photo and wholly off the artboard is left out (boardLayers.offBoardIds); without
  *     it, that is drawn, out of sight. blobs: the document's pixels. pictureSize: as
- *     resolveArtboard's env has it, by which a sticker attached to the photo is its
- *     picture's shape there, as on the stage
+ *     resolveArtboard's env has it, by which a sticker attached to the photo is the
+ *     shape it is drawn in there, as on the stage: its picture's, but handwriting's is
+ *     its ink (boardLayers.quadOfLayer)
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a

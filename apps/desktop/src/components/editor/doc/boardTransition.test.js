@@ -1059,3 +1059,67 @@ describe("a sticker attached to the photo whose picture is of another shape than
     expect(drawOrder(plan({}))).toContain("old");
   });
 });
+
+// A handwriting sticker is drawn of its stickerPath, the ink cropped out of what was
+// generated (600 × 600 here, one character), on the stage and in the save. Its source is
+// the file it was generated as (rawPath), a band of 3:1 (1536 × 512) that pictureSize has
+// the shape of: where it goes and whether a save leaves it out go by the ink all the same.
+describe("a handwriting sticker attached to the photo, by the ink it is drawn of", () => {
+  const S1 = { w: 6000, h: 4000 };
+  const RAW = { w: 1536, h: 512 };
+  const INK = { w: 600, h: 600 };
+  const onRaw = (source) => (source?.kind === "file" && source.path === "/gen/raw.png" ? RAW : null);
+  const handwriting = (y) => createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", naturalWidth: INK.w, naturalHeight: INK.h }, {
+    id: "hw", x: 0.5, y, scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "爱", fill: { mode: "solid", color: "#000000" } },
+  });
+  // In a frame with a margin under the photo, or on the photo alone.
+  const opened = (y, { isFramed = true } = {}) => {
+    const options = { s1: S1, env: { pictureSize: onRaw } };
+    const edit = isFramed ? framed("bar-full", options).margins({ bottom: 0.6 }) : openBoard(options);
+    if (y !== undefined) edit.attach(handwriting(y));
+    return edit;
+  };
+  const frames = (edit) => makeFrames(photoOf(edit.doc).geometry, { s1: S1 });
+  const attachedLayer = (edit) => (node) => legacyFromAttached(node, frames(edit), { blobs: edit.blobs });
+  const layerOf = (edit) => attachedLayer(edit)(photoOf(edit.doc).children.find(({ id }) => id === "hw"));
+  // How high a picture of `shape` is drawn, in the photo's heights (y is of them), at `scale` wide.
+  const high = (scale, shape) => scale * (shape.h / shape.w) * (S1.w / S1.h);
+  const savedIds = (edit) => {
+    const sid = photoOf(edit.doc).source.sid;
+    const env = { sources: { [sid]: S1 }, measure: (text) => text.length, blobs: edit.blobs, pictureSize: onRaw };
+    return drawOrder(planDocument(edit.doc, edit.board.layoutOf(edit.doc), { kind: "export" }, env));
+  };
+
+  it("is saved while the top of its ink is on the artboard, though the file it was generated as is wholly off it", () => {
+    const bare = opened();
+    const { size, photo: { box } } = bare.board.layoutOf(bare.doc);
+    // The artboard's bottom edge, in the photo's heights from its top.
+    const bottom = (size.h - box.y) / box.h;
+    const y = bottom + high(0.05, RAW) / 2 + 0.005;
+    expect(y - high(0.05, INK) / 2).toBeLessThan(bottom);
+    expect(y - high(0.05, RAW) / 2).toBeGreaterThan(bottom);
+    const edit = opened(y);
+    expect(layerOf(edit).y).toBeCloseTo(y, 12);
+    expect(savedIds(edit)).toContain("hw");
+    expect(edit.board.offBoardOf(edit.doc)).toEqual([]);
+  });
+
+  it("is saved so on a photo without a frame too", () => {
+    const y = 1 + high(0.05, RAW) / 2 + 0.005;
+    expect(y - high(0.05, INK) / 2).toBeLessThan(1);
+    const edit = opened(y, { isFramed: false });
+    expect(savedIds(edit)).toContain("hw");
+    expect(edit.board.offBoardOf(edit.doc)).toEqual([]);
+  });
+
+  it("stays the photo's while its ink is over it, though the file it was generated as is wholly in the margin", () => {
+    const edit = opened(0.7);
+    const layer = layerOf(edit);
+    const on = 1 + high(layer.scale, RAW) / 2 + 0.005;
+    expect(on - high(layer.scale, INK) / 2).toBeLessThan(1);
+    expect(edit.board.parentsOf(edit.doc, [{ ...layer, y: on }], edit.head, attachedLayer(edit)).has("hw")).toBe(false);
+    // Its ink wholly in the margin, it is the artboard's.
+    const off = 1 + high(layer.scale, INK) / 2 + 0.005;
+    expect(edit.board.parentsOf(edit.doc, [{ ...layer, y: off }], edit.head, attachedLayer(edit)).get("hw")).toBe("board");
+  });
+});

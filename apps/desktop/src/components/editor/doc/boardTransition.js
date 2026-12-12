@@ -277,7 +277,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
 
   // `head` below is the document of the history's current entry, if there is one yet.
 
-  // A sticker resized or put down is the shape it is shown in: its picture's (pictureShapeOf).
+  // A sticker resized or put down is the shape the layout has it in, its picture's
+  // (pictureShapeOf); where it goes, the shape it is drawn in (boardLayers.quadOfLayer).
   const contextOf = (doc, layout) => ({ frames: framesOf(doc), layout, measure: env().measure, blobs, pictureSize: env().pictureSize });
 
   // The document with the head's own nodes and, where the template is the same, the head's
