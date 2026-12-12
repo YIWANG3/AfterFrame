@@ -15,7 +15,7 @@ const { createMcpServer } = require("./server");
 // A server with a photo, a HEIC, a RAW whose HD preview is its own size and a RAW on a
 // drive that is not there, and the edits its renderer is asked for. `reply(kind,
 // payload)`: the renderer's answer, by default a file saved and registered.
-async function server(t, { reply = null } = {}) {
+async function server(t, { reply = null, getMainWindow = () => ({}), addText } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-edit-source-"));
   const photo = path.join(dir, "photo.jpg");
   const raw = path.join(dir, "IMG_1.dng");
@@ -32,7 +32,8 @@ async function server(t, { reply = null } = {}) {
   const asked = [];
   const mcp = createMcpServer({
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
-    commands: { async assetDetail({ assetId }) { return assets[assetId]; } },
+    getMainWindow,
+    commands: { addText, async assetDetail({ assetId }) { return assets[assetId]; } },
     tasks: {},
     services: {},
     agentBridge: {
@@ -66,6 +67,58 @@ async function server(t, { reply = null } = {}) {
 const drawn = (asked) => asked.filter(({ kind }) => kind !== "frameCheck");
 
 const CROP = { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+
+test("add_text sends the original units to the editor and returns a derived version", async (t) => {
+  const { asked, call, assets } = await server(t);
+  const out = await call("add_text", {
+    asset_id: "photo", text: "雪\nSnow", x: 0, y: 0.3, size: 0.1, align: "left",
+    color: "#123456", stroke_color: "#abcdef", stroke_width: 0, opacity: 0,
+  });
+  assert.equal(out.error, undefined);
+  assert.equal(asked.length, 1);
+  const [{ kind, payload }] = asked;
+  assert.equal(kind, "edit");
+  assert.equal(payload.pixelPath, assets.photo.image_path);
+  assert.equal(payload.quality, 95);
+  assert.deepEqual(payload.textOverlay, {
+    text: "雪\nSnow", x: 0, y: 0.3, size: 0.1, align: "left",
+    color: "#123456", strokeColor: "#abcdef", strokeWidth: 0, opacity: 0,
+  });
+  assert.match(path.basename(out.path), /^photo_text_[0-9a-f]{8}\.jpg$/);
+  assert.equal(out.path, payload.savePath);
+  assert.deepEqual([out.source_asset_id, out.new_asset_id], ["photo", "new1"]);
+  assert.ok(out.thumbnail_url.includes("new1"));
+  assert.equal((await call("add_text", { asset_id: "photo", text: " " })).error, "text is empty");
+  assert.match((await call("add_text", { asset_id: "photo", text: "x", align: "bad" })).error, /align must/);
+  assert.match((await call("add_text", { asset_id: "photo", text: "x", stroke_width: 1.5 })).error, /stroke_width must/);
+  assert.equal(asked.length, 1);
+});
+
+test("add_text uses Pillow only without a window, never to retry a renderer that may still register", async (t) => {
+  let window = {};
+  const sidecar = [];
+  const { asked, call } = await server(t, {
+    getMainWindow: () => window,
+    reply() {
+      window = null;
+      throw new Error("The renderer did not answer in 120 s");
+    },
+    addText(options) {
+      sidecar.push(options);
+      return { asset_id: "new", image_path: "/derived/photo_text.jpg" };
+    },
+  });
+  const args = { asset_id: "photo", text: "雪", stroke_width: 0, opacity: 0.35 };
+  assert.equal((await call("add_text", args)).error, "The renderer did not answer in 120 s");
+  assert.equal(sidecar.length, 0);
+  const out = await call("add_text", args);
+  assert.equal(asked.length, 1);
+  assert.equal(sidecar.length, 1);
+  const [{ assetId, text, strokeWidth, opacity }] = sidecar;
+  assert.deepEqual([assetId, text, strokeWidth, opacity], ["photo", "雪", 0, 0.35]);
+  assert.deepEqual([out.source_asset_id, out.new_asset_id, out.path], ["photo", "new", "/derived/photo_text.jpg"]);
+  assert.ok(out.thumbnail_url.includes("new"));
+});
 
 test("edit_asset: a RAW's pixels from its HD, a version of the RAW, and the result says so", async (t) => {
   const { assets, asked, call, hd } = await server(t);

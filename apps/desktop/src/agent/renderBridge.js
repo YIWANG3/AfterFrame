@@ -97,7 +97,7 @@ async function handleEdit(payload) {
   const saved = await saveRecipe(payload, { picture, loadImage });
   return {
     saved_path: saved.path,
-    layers: (payload.layers || []).length,
+    layers: payload.textOverlay ? 1 : payload.layers?.length ?? 0,
     asset: saved.asset,
     width: saved.width,
     height: saved.height,

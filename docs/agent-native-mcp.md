@@ -1,5 +1,14 @@
 # AfterFrame Agent Native 设计：内嵌 MCP Server
 
+### MCP 单段文字（#524 F5）
+
+有应用窗口时，`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，和旧版 Pillow 的像素可能有差别。中文等缺字的回退也和编辑器一致。
+
+- `x`、`y` 仍指文字块中心，默认 (0.5, 0.9)。`align` 只决定块内各行的对齐方式，默认居中。
+- `add_text.size` 仍按解码后正向图片的**高度**计算，默认 0.05。取整后至少 8 px，再除以实际宽度转成 `edit_asset` 的字号。`stroke_width` 仍是像素，默认取字号的 5% 并取整，至少 1 px，显式传 0 可关闭描边。两处取整都在正好半像素时取偶数。默认白字黑边，`opacity` 默认 1，限制在 0 到 1，按编辑器的百分比精度绘制。两个入口都支持短十六进制颜色和带透明度的十六进制颜色。
+- 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。有窗口时还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
+- macOS 关闭最后一个窗口后，MCP 仍可用。只有在派发前确实没有窗口时，`add_text` 才沿用 sidecar 的 Pillow、系统字体和它支持的原件格式。渲染报错或超时直接返回错误，避免同一请求登记两个版本。Python CLI 的 `add-text` 仍走 Pillow，`--output` 只生成预览，不登记版本。
+
 > 状态：2026-12-05 R2 渲染计划（`feat/render-plan`，docs/edit-document.md 第 11 节 R2）：`edit_asset`、`apply_frame` 不再有自己的画法，都建编辑器的图层文档、用编辑器自己的保存（`saveDocument`）画和存，Agent 做出来的和用户在编辑器里存的是同一张。`edit_asset` 在渲染端由 `src/agent/editRecipe.js` 建文档（`recipeDocument`，3.13 的规则）再存（`saveRecipe`），e2e 159 把同一份配方载进编辑器存，两个文件平均差 < 1；`apply_frame` 在 `src/agent/applyFrame.js`（`saveFrame`）：空配方的照片文档，套上模板，选项变成边框面板的命令（`src/agent/frameOptions.js` 的 `frameOptionsToCommands`），等字体、logo、机身图都到了再排版（`state/frameEnv.js` 的 `settle`），再存。看得到的变化：
 >
 > - `edit_asset`、`apply_frame` 都收 `quality`：JPEG 质量，1 到 100 的整数，缺省 92（以前固定 92）；PNG 不管；越界或不是整数直接报错，不夹（两个工具共用 `electron/mcp/tools/render.js` 的 `qualityOf`，在问渲染端之前查）。`crop_assets` 没有 `quality`，仍按 92 写（`export_assets` 的 `quality` 是另一个工具的，没动）。
