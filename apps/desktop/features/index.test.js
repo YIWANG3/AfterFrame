@@ -1,4 +1,4 @@
-// The renderer registry against manifest v1: each feature's renderer/index.js
+// The renderer registry against the manifests: each feature's renderer/index.js
 // exports what its manifest's contributions need (features/index.js throws
 // at import otherwise, which is what this test would show), and the tables
 // the host UI reads carry one row per contribution.
