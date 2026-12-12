@@ -7,13 +7,12 @@
 // Its whole pixels are latticeOf's (R2's C4).
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
-import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
+import { affine, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
-import { depthMatrixForOutput } from "./depthProjection";
 import { previewContentRect } from "./renderContent";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -218,9 +217,10 @@ function boardNodesOf(board, photo, layout) {
  *   size the artboard is exported at, and whatever the layout was laid out at); a
  *   template's thumbnail (useFrameTool), at the photo's own size whatever the artboard's
  *   export scale says, drawn smaller where its long edge would be past `maxEdge` px, with
- *   nothing behind the subject (a thumbnail has no depth), as a JPEG of quality 82; what
- *   is seen of it (the stage, the split tool's picture): the export at the photo's own
- *   size times `scale`, field for field but the target and that nothing is encoded. A
+ *   nothing behind the subject unless env.depth says where the photo's depth is, as a
+ *   JPEG of quality 82; what is seen of it (the stage, the split tool's picture): the
+ *   export at the photo's own size times `scale`, field for field but the target and
+ *   that nothing is encoded. A
  *   view's scale is the plan's, whatever picture it is drawn from and however large on
  *   screen: the one who draws it picks the picture (pickPicture.js). A layer alone:
  *   layerPlan, below
@@ -237,6 +237,9 @@ function boardNodesOf(board, photo, layout) {
  *     resolveArtboard's env has it, by which a sticker attached to the photo is the
  *     shape it is drawn in there, as on the stage: its picture's, but handwriting's is
  *     its ink (boardLayers.quadOfLayer)
+ *   depth: a thumbnail's only, where the photo has a depth field: { s1, toS1 }, the size
+ *     of the photo the field is of and M(its px → the small picture's) (thumbnailDoc's
+ *     thumbnailDepth); without it, what is behind the subject on a thumbnail is in front
  * @returns {object} DocPlan:
  *   target; size { w, h } in px, null where the photo's picture is not known
  *   fill { drawn, bg }: whether the background and the photo's style are drawn (margins, a
@@ -294,11 +297,14 @@ export function planDocument(doc, layout, target, env = {}) {
   const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null, pictureSize: env.pictureSize }) : []);
   const attached = photo.children.filter(({ visible, id }) => visible && !away.has(id)).map((node) => ({ id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
-  const behind = !thumbnail && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
+  // A thumbnail's photo is a small picture of what is seen, whose depth is the photo's
+  // own: it is drawn where the env says where that is on the picture.
+  const seenDepth = thumbnail ? env.depth ?? null : null;
+  const behind = (!thumbnail || !!seenDepth) && children.some(({ node }) => node.occlusion && node.occlusion.z < 1);
   const adjust = adjustOf(photo);
 
   const image = imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children });
-  if (behind) image.masks = { depth: { feather: featherOf(doc), ...(lattice && depthOnTarget(image, drawn)) } };
+  if (behind) image.masks = { depth: { feather: featherOf(doc), ...(lattice && depthOf(image, drawn, seenDepth)) } };
 
   return {
     target,
@@ -500,8 +506,9 @@ function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity
  *   style: how it is drawn on the background (corners, shadow), where that is drawn
  *   adjust: its adjustments that are on, by slot; children: what is drawn on it, a
  *     template's elements on the photo first, then what is attached to it, each
- *     { id, from, node }; masks: { depth: { feather, matrix, clip } } where something is
- *     behind the subject (depthOnTarget), else null
+ *     { id, from, node }; masks: { depth: { feather, matrix, clip, s1? } } where something is
+ *     behind the subject (depthOf), else null: `matrix` the photo's own (source.matrix),
+ *     `s1` a thumbnail's, of the photo the field is of
  */
 function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children }) {
   const tier = s1 ? (picture.downsampled ? "preview" : "full") : null;
@@ -553,15 +560,15 @@ function fileLattice(frames, saved, tier) {
   return { expected: tier === "full" ? { extract: { ...extract }, bounds: { ...bounds } } : null };
 }
 
-// Where the photo's depth is on the target: M(S1 → target px) of the photo's own pixels as
-// they are turned, mirrored, straightened and cut, on its box there, which the margins
-// clip. The frames are made of the edit as the save before the plan had it: its crop by
-// the corner, not rounded.
-function depthOnTarget({ s1, place, source: { edit } }, drawn) {
-  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
-  const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
-  const contentRect = { x: place.x, y: place.y, width: place.w, height: place.h };
-  return { matrix: depthMatrixForOutput({ frames, contentRect }), clip: drawn ? contentRect : null };
+// Where the photo's depth is on the target: where its pixels are, M(S1 → target px) the
+// photo is drawn with (R4's C7: the save before the plan put it by the crop's corner,
+// depthMatrixForOutput, up to 1.16 px off the lattice the pixels are on), on its
+// box there, which the margins clip. A thumbnail's (`seen`, env.depth): the photo the
+// field is of is `s1` ({ w, h }), `toS1` M(its px → the small picture's).
+function depthOf({ place, source }, drawn, seen) {
+  const clip = drawn ? { x: place.x, y: place.y, width: place.w, height: place.h } : null;
+  if (!seen) return { matrix: source.matrix, clip };
+  return { matrix: affine.mul(source.matrix, seen.toS1), clip, s1: seen.s1 };
 }
 
 /** The size a document is exported at, { w, h } px, of its photo's pixels `s1` (the

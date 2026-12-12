@@ -4,13 +4,14 @@
 
 import { describe, expect, it } from "vitest";
 import { validateDoc } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { photoPoint } from "../../../testing/photoPoint";
 import { boardOf, mapAttached, patchBoard, patchPhoto, photoOf } from "./commands";
 import { builtin, framed, openBoard, ownText } from "./testing/boardEdit";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { resolveArtboard } from "./layout";
 import { adjustmentsFromLegacy } from "./legacy";
-import { thumbnailBase, thumbnailKey } from "./thumbnailDoc";
+import { thumbnailBase, thumbnailDepth, thumbnailKey } from "./thumbnailDoc";
 
 const env = envOf(EXIF["Canon R5"]);
 // Of 6000 × 4000, turned a quarter and straightened by 7°, a crop 2000 × 3600 of it.
@@ -55,6 +56,26 @@ describe("a thumbnail's document", () => {
     const base = thumbnailBase(doc, SMALL);
     expect(boardOf(base).children.filter(({ id }) => id !== photoOf(base).id)).toEqual(boardOf(doc).children.filter(({ id }) => id !== photoOf(doc).id));
     expect([boardOf(base).size, boardOf(base).fill, base.components]).toEqual([boardOf(doc).size, boardOf(doc).fill, doc.components]);
+  });
+});
+
+// The depth field is of the photo's own pixels, which the thumbnail's document has not got:
+// its plan is told where they are on the small picture (R4's 乙 15).
+describe("where the photo's depth is on a thumbnail's small picture", () => {
+  it("is where what is seen of each point is on it, turned, straightened and cropped", () => {
+    const { doc } = edited();
+    const aspect = doc.sources[photoOf(doc).source.sid].s1Aspect;
+    const { s1, toS1 } = thumbnailDepth(doc, SMALL);
+    expect(s1).toEqual({ w: aspect, h: 1 });
+    // The content of the crop, 0.5 × 0.6 of the photo turned a quarter.
+    const state = { s1, quarterTurns: 1, freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } };
+    const content = { w: 0.5 * s1.h, h: 0.6 * s1.w };
+    for (const [fx, fy] of [[0.1, 0.2], [0.9, 0.4], [0.5, 0.5], [0.25, 0.95], [0, 0], [1, 1]]) {
+      const [u, v] = photoPoint(fx * content.w, fy * content.h, state);
+      const [x, y] = affine.apply(toS1, [u * s1.w, v * s1.h]);
+      expect(x).toBeCloseTo(fx * SMALL.width, 6);
+      expect(y).toBeCloseTo(fy * SMALL.height, 6);
+    }
   });
 });
 

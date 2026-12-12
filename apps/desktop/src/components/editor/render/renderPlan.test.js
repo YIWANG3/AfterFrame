@@ -18,7 +18,6 @@ import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
-import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
 import { contentRect, previewContentRect } from "./renderContent";
 import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, planRegion, savedScaleOf } from "./renderPlan";
@@ -44,7 +43,7 @@ const planOf = (entry, { transition = transitionOf(entry), doc = entry.doc, sour
 
 /** The save before the plan (render/saveImage.js, the canvas path, until R2's C10) of an
  *  entry, from what the editor gave it (testing/legacySave.js): the output's size, the
- *  photo's box on it, the depth's matrix. But for
+ *  photo's box on it, the depth's softness. But for
  *  what the user moved wholly off the artboard, which it drew and the plan does not (R2's
  *  C6, question 8): its layers are those it drew of the rest. */
 function todays(entry, transition) {
@@ -52,7 +51,7 @@ function todays(entry, transition) {
   const all = transition.layers(entry.doc);
   const edit = legacySavedEdit({ state: transition.state(entry.doc), layers: all, depthFeather: featherOf(entry.doc), layout });
   const layers = all.filter(({ id }) => !edit.offBoard.includes(id));
-  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+  const { quarterTurns, normalizedCrop } = edit;
   const [fullW, fullH] = quarterTurns % 2 ? [entry.s1.h, entry.s1.w] : [entry.s1.w, entry.s1.h];
   const cut = contentRect(normalizedCrop, fullW, fullH);
   const padActive = canvasActive({ pad: edit.canvasPad, aspect: edit.canvasAspect, mockup: edit.canvasMockup });
@@ -68,14 +67,10 @@ function todays(entry, transition) {
     size = { w: Math.max(1, Math.round(dims.width * outScale)), h: Math.max(1, Math.round(dims.height * outScale)) };
     rect = { x: pad.left * short * outScale, y: pad.top * short * outScale, width: cut.width * outScale, height: cut.height * outScale };
   }
-  const s1 = quarterTurns % 2 ? { w: fullH, h: fullW } : { w: fullW, h: fullH };
-  const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }), { s1 });
   return {
-    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale, frames,
+    edit, layers, padActive, camera: padActive && asset ? edit.canvasMockup : null, size, cut, outScale,
     place: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-    depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1)
-      ? { feather: edit.depthFeather, matrix: depthMatrixForOutput({ frames, contentRect: rect }), clip: padActive ? rect : null }
-      : null,
+    depth: layers.some(({ zPosition }) => zPosition != null && zPosition < 1) ? { feather: edit.depthFeather } : null,
   };
 }
 
@@ -97,10 +92,11 @@ describe("a document's render plan", () => {
         expect(plan.ops.find(({ op }) => op === "camera")?.spec ?? null, at).toEqual(today.camera);
         const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = today.edit;
         expect(image.source.edit, at).toEqual({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop });
-        // The depth goes with the photo, where the plan puts it, clipped to it in margins.
+        // The depth goes with the photo, on the pixels the plan draws it with (R4's C7: the
+        // save before put it by the crop's corner, today's), clipped to it in margins.
         const rect = { x: image.place.x, y: image.place.y, width: image.place.w, height: image.place.h };
         expect(image.masks?.depth ?? null, at).toEqual(today.depth && {
-          feather: today.depth.feather, matrix: depthMatrixForOutput({ frames: today.frames, contentRect: rect }), clip: today.padActive ? rect : null,
+          feather: today.depth.feather, matrix: image.source.matrix, clip: today.padActive ? rect : null,
         });
         expect(plan.ops.findIndex(({ op }) => op === "image"), at).toBe(today.camera ? 1 : 0);
       }

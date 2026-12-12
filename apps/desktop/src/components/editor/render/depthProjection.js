@@ -4,7 +4,9 @@
 // The depth field belongs to the photo's own pixels (S1 in
 // shared/editGeometry.mjs). It is put there by `placement`, then goes with the
 // photo: `matrix` is S1 px → the target's px, the photo's turns, mirrors,
-// straightening and crop included, always from makeFrames. The model squashes
+// straightening and crop included: the render plan's of the photo
+// (image.source.matrix), the one its pixels are drawn with, so that the depth
+// is on the same lattice as they are (R4's C7). The model squashes
 // the photo into a field of one shape, so a field px is not square on the
 // photo: `placement` is the only step that scales the axes differently, and it
 // comes before any turn (docs/edit-document.md 4.8).
@@ -87,16 +89,14 @@ export function depthPlacement({ fw, fh }, s1) {
   return affine.mul(placementForField({ fw, fh }, s1), affine.translate(-1, -1));
 }
 
-// S1 px → a target the content (S3) fills `contentRect` of.
-function toContent(frames, { x, y, width, height }) {
+/** S1 px → the output's px, the content being its `contentRect`
+ *  ({ x, y, width, height }), which is also the clip: by the corner of the
+ *  crop, not on the lattice of the photo's pixels the plan draws them on. The
+ *  frozen save before the plan's (testing/legacySave.js) masks with it; the
+ *  plan and the preview take the plan's matrix since R4's C7. */
+export function depthMatrixForOutput({ frames, contentRect: { x, y, width, height } }) {
   const { s3 } = frames;
   return affine.mul(affine.translate(x, y), affine.scale(width / s3.w, height / s3.h), frames.M("S1", "S3"));
-}
-
-/** S1 px → the output's px, the content being its `contentRect`
- *  ({ x, y, width, height }), which is also the clip. */
-export function depthMatrixForOutput({ frames, contentRect }) {
-  return toContent(frames, contentRect);
 }
 
 // For a key: the same for the same picture, whatever float noise it came with.
@@ -107,25 +107,47 @@ const pixels = (value) => Math.max(1, Math.round(Math.round(value * 1e6) / 1e6))
 // Whether `outer` is longer than `inner`, by more than float noise.
 const longer = (outer, inner) => outer - inner > outer * 1e-6;
 
+// M(the plan's px → a target's px), the photo's `place` on the plan being `rect`
+// ({ x, y, width, height }) on the target.
+function onto(place, rect) {
+  return affine.mul(
+    affine.translate(rect.x, rect.y),
+    affine.scale(rect.width / place.w, rect.height / place.h),
+    affine.translate(-place.x, -place.y),
+  );
+}
+
 /**
  * The mask over `view.rect` (what is stretched over a layer's wrapper), as
- * projectDepthMask's arguments and a key for what it would draw.
+ * projectDepthMask's arguments and a key for what it would draw. The depth is
+ * where the document's own plan draws the photo (R4's C7): on the lattice of
+ * its pixels in the file, as the save masks it, put on the view by the photo's
+ * box there.
+ * @param matrix  the plan's M(S1 → its px) of the photo (image.source.matrix),
+ *   of the document itself: a view at scale 1, which is the export at its own
+ *   size; not the stage's plan, which may be another document's
+ * @param place  the photo's box on that plan, { x, y, w, h } (image.place)
+ * @param s1  the size of the photo's pixels it was planned for, { w, h }
  * @param view  an output view (imageMath.getOutputView): `rect` is all of it,
- *   `contentRect` where the content is. Not the one the view's own pan and zoom
- *   went through: those move and stretch the mask with its layer.
+ *   `contentRect` where the content is, which `place` is put on. Not the one
+ *   the view's own pan and zoom went through: those move and stretch the mask
+ *   with its layer.
  * @param field { fw, fh }: no more px than show all of the field, so a tight
  *   crop makes a small mask, unless there is a margin: its edge is in the mask
  *   too, and has to be sharp.
  * @returns {{ width, height, matrix, clip, placement, key }} clip: the content
  *   in the mask's px, null when it is all of the mask
  */
-export function depthMaskForView({ frames, view, field, maxEdge = MASK_MAX_EDGE }) {
+export function depthMaskForView({ matrix: planned, place, s1, view, field, maxEdge = MASK_MAX_EDGE }) {
   const { rect, contentRect } = view;
-  const { s1, s3 } = frames;
+  // The photo's px in one of the plan's, along each of its axes: the content's
+  // (S3) px are the photo's own, which the plan draws place.w × place.h.
+  const back = affine.invert(planned);
+  const photoPx = [Math.hypot(back[0], back[3]), Math.hypot(back[1], back[4])];
   // The whole rect in the photo's px, and how many field px one of those holds
   // along the axis that has more of them.
-  const w = (rect.width * s3.w) / contentRect.width;
-  const h = (rect.height * s3.h) / contentRect.height;
+  const w = (rect.width * place.w * photoPx[0]) / contentRect.width;
+  const h = (rect.height * place.h * photoPx[1]) / contentRect.height;
   const density = Math.max(field.fw / s1.w, field.fh / s1.h);
   const margin = longer(rect.width, contentRect.width) || longer(rect.height, contentRect.height);
   const scale = Math.min(maxEdge / Math.max(w, h), margin ? Infinity : MASK_PER_FIELD_PX * density);
@@ -141,7 +163,7 @@ export function depthMaskForView({ frames, view, field, maxEdge = MASK_MAX_EDGE 
     width: contentRect.width * kx,
     height: contentRect.height * ky,
   };
-  const matrix = toContent(frames, content);
+  const matrix = affine.mul(onto(place, content), planned);
   const clip = margin ? content : null;
   // From the photo's fractions, not its px: 1e-4 of a factor is most of a px
   // at the far end of a big photo.

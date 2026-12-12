@@ -14,6 +14,7 @@ import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
 import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
+import { photoOf } from "../doc/commands";
 import { createFrameResources } from "../doc/frameResources";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
@@ -25,9 +26,9 @@ import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 // `plain` is the content as it is seen (usePlainLayer): what a thumbnail frames.
 // `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
 // shows (but for the template on it); `blobs`, `stickerImageCache`: its pixels and its
-// stickers' pictures (useStickerImageCache).
+// stickers' pictures (useStickerImageCache); `depth`: the photo's depth field, or null.
 export function useFrameTool({
-  active, transformedPreview, plain, resources, doc = null, blobs = null, stickerImageCache = null,
+  active, transformedPreview, plain, resources, doc = null, blobs = null, stickerImageCache = null, depth = null,
 }) {
   const { key: plainKey, ready: plainReady, draw: drawPlain } = plain;
   const { exif, exifKey, profile, userTemplates, logos, loadLogos } = resources;
@@ -133,6 +134,10 @@ export function useFrameTool({
   const docKey = useMemo(() => (doc ? thumbnailKey(doc) : null), [doc]);
   const dataKey = useMemo(() => stableHash({ profile, userTemplates }), [profile, userTemplates]);
   const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}`;
+  // The depth, by which field it is, where something on the photo is behind the subject:
+  // without one, another field draws them the same.
+  const behind = useMemo(() => !!doc && photoOf(doc).children.some(({ occlusion }) => occlusion && occlusion.z < 1), [doc]);
+  const thumbsDepth = behind ? depth : null;
 
   // Small framed previews of every template, each what clicking it puts on, so the panel
   // shows what each looks like instead of a bare name list. Made again only for another
@@ -142,7 +147,7 @@ export function useFrameTool({
   useEffect(() => {
     if (!active || !plainReady || !logos || !doc) return;
     const prev = thumbsKeyRef.current;
-    if (prev && prev.key === thumbsKey && prev.logos === logos) return;
+    if (prev && prev.key === thumbsKey && prev.logos === logos && prev.depth === thumbsDepth) return;
     let alive = true;
     // Debounce: an undo or redo, or the LUT, can change the photo again at once;
     // without this a cut + every template drawn + JPEG encode ran on each change.
@@ -169,10 +174,10 @@ export function useFrameTool({
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
         doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
-        exif, profile, logos, blobs, resources: thumbResources(), pictures, isAlive: () => alive,
+        exif, profile, logos, blobs, resources: thumbResources(), pictures, depth: thumbsDepth, isAlive: () => alive,
       });
       if (!made || !alive) return;
-      thumbsKeyRef.current = { key: thumbsKey, logos };
+      thumbsKeyRef.current = { key: thumbsKey, logos, depth: thumbsDepth };
       setThumbs(made.thumbs);
       performance.mark("frame-thumbs:done");
       // Cells as the first (dominant "bar") template comes out, so they adapt to the
@@ -181,7 +186,7 @@ export function useFrameTool({
     })();
     }, 200);
     return () => { alive = false; clearTimeout(timer); };
-  }, [active, plainReady, thumbsKey, logos]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, plainReady, thumbsKey, logos, thumbsDepth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The photo's camera has no mockup picture (a phone, a maker not here, no
   // EXIF): the Frame panel says so. { camera: its name or null } or null.

@@ -3,8 +3,13 @@
 // memory for that (R2's C9). A save's canvases are as they were.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { affine, legacyFromGeometry, makeFrames } from "../../../../../shared/editGeometry.mjs";
-import { photoOf } from "../../doc/commands";
+import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../../shared/editGeometry.mjs";
+import { SoftCanvas } from "../../../../testing/softCanvas";
+import { patchFeather, photoOf } from "../../doc/commands";
+import { resolveArtboard } from "../../doc/layout";
+import { openBoard, ownText } from "../../doc/testing/boardEdit";
+import { EXIF, envOf } from "../../doc/testing/todaysFrame";
+import { thumbnailBase, thumbnailDepth } from "../../doc/thumbnailDoc";
 import { createTransition } from "../../doc/transition";
 import { getNormalizedCrop } from "../../imageMath";
 import { layerDrawer } from "../drawLayers";
@@ -312,5 +317,69 @@ describe("prepare and paint", () => {
     const otherSize = { base: larger, tier: "preview", turned: { base: larger, graded: null, size: { w: 1200, h: 800 } }, lower: null };
     expect(() => paint(plan, assets, ctx, { picture: otherSize })).toThrow(/plain layer/);
     expect(r.log.filter(([, method]) => method === "drawImage")).toEqual([]);
+  });
+});
+
+// ── R4's 乙 15: a template's thumbnail, a layer behind the subject ───────────
+
+// On canvases with real pixels: where a red layer over everything shows on a blue photo,
+// the red is the mask. The thumbnail is drawn from the small picture of what is seen, the
+// depth field of the photo's own pixels.
+describe("a thumbnail with a layer behind the subject", () => {
+  // Four depths, one to a quarter of the photo, and the red (of 255) each leaves of a
+  // layer at 0.5 whose ramp goes from 0.25 to 0.75.
+  const DEPTHS = [10, 100, 160, 250];
+  const RED = [255, 183, 63, 0];
+  const quarter = (u, v) => (v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1);
+  const SMALL = { width: 65, height: 117 };
+
+  beforeEach(() => vi.stubGlobal("document", { createElement: () => new SoftCanvas() }));
+
+  function field() {
+    const [fw, fh] = [52, 40];
+    const canvas = new SoftCanvas(fw, fh);
+    for (let i = 0; i < fw * fh; i += 1) {
+      const depth = DEPTHS[quarter((i % fw + 0.5) / fw, (Math.floor(i / fw) + 0.5) / fh)];
+      canvas.pixels.set([depth, depth, depth, 255], i * 4);
+    }
+    return { canvas, fw, fh };
+  }
+
+  it("hides it where the photo's own depth is near, on what is seen of the photo: turned, straightened and cut", async () => {
+    const geometry = geometryFromLegacy({ quarterTurns: 1, flipX: true, freeAngle: 9, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } });
+    const { doc } = openBoard().geometry(geometry).run((given) => patchFeather(given, 0.5)).attach(ownText({ zPosition: 0.5 }));
+    const small = new SoftCanvas(SMALL.width, SMALL.height);
+    const ctx = small.getContext("2d");
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 0, SMALL.width, SMALL.height);
+    const base = thumbnailBase(doc, SMALL);
+    const seen = thumbnailDepth(doc, SMALL);
+    const sources = { [photoOf(base).source.sid]: { w: SMALL.width, h: SMALL.height } };
+    const plan = planDocument(base, resolveArtboard(base, envOf(EXIF["Canon R5"])), { kind: "thumbnail", maxEdge: 200 }, { sources, depth: seen });
+    const red = (on, width, height) => {
+      on.fillStyle = "#ff0000";
+      on.fillRect(0, 0, width, height);
+    };
+    const { canvas } = await run(plan, {
+      picture: small, depth: field(), pictures: { loadLayerPictures: async () => {}, drawLayersToCtx: red }, mockupImage: async () => null, inMemory: true,
+    }, { kind: "raster" });
+    const { place } = imageOf(plan);
+    const back = affine.invert(seen.toS1);
+    const seenOf = [0, 0, 0, 0];
+    for (let y = 0; y < canvas.height; y += 1) {
+      for (let x = 0; x < canvas.width; x += 1) {
+        const [inX, inY] = [x + 0.5 - place.x, y + 0.5 - place.y];
+        if (Math.min(inX, place.w - inX, inY, place.h - inY) < 1.5) continue;
+        const [px, py] = affine.apply(back, [(inX * SMALL.width) / place.w, (inY * SMALL.height) / place.h]);
+        const [u, v] = [px / seen.s1.w, py / seen.s1.h];
+        if (Math.abs(u - 0.5) < 0.04 || Math.abs(v - 0.5) < 0.04) continue;
+        const [r, , b] = canvas.at(x, y);
+        const q = quarter(u, v);
+        expect(Math.abs(r - RED[q]), `${r} at ${x},${y}, not ${RED[q]}`).toBeLessThanOrEqual(2);
+        expect(Math.abs(r + b - 255), `${canvas.at(x, y)} at ${x},${y}`).toBeLessThanOrEqual(2);
+        seenOf[q] += 1;
+      }
+    }
+    expect(Math.min(...seenOf)).toBeGreaterThan(40);
   });
 });

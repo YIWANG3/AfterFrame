@@ -34,10 +34,12 @@ function field(fw = 64, fh = 64) {
 const viewOf = (rect, contentRect = rect) => ({ rect, contentRect });
 
 // How many px a mask has is depthMaskForView's matter (depthProjection.test.js):
-// small ones here, they are drawn in JavaScript.
+// small ones here, they are drawn in JavaScript. The photo drawn box for box, at its own
+// size: what the plan draws it with where it is not straightened.
 function maskFor(of, state = {}, view = viewOf(RECT)) {
   const frames = makeFrames(geometryFromLegacy({ normalizedCrop: null, ...state }), { s1: S1 });
-  return depthMaskForView({ frames, view, field: of, maxEdge: 256 });
+  const place = { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h };
+  return depthMaskForView({ matrix: frames.M("S1", "S3"), place, s1: S1, view, field: of, maxEdge: 256 });
 }
 
 function host(props) {

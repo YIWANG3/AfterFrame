@@ -297,7 +297,8 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     const alone = canvasOf(size, attrs);
     const aloneCtx = alone.getContext("2d");
     pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
-    placement ??= depthPlacement(depth, image.s1);
+    // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
+    placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
     applyDepthOcclusion(aloneCtx, buildDepthOcclusion(depth, layer.zPosition, behind.feather), placement, behind.matrix, behind.clip);
     ctx.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);

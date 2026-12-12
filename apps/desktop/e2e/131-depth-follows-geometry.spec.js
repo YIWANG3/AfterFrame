@@ -480,6 +480,31 @@ test("undo and redo take the mask along", async () => {
   expect(again.data.equals(turned.data)).toBe(true);
 });
 
+// R4's 乙 15: a template's thumbnail is of the photo as it is seen, and what is behind the
+// subject there is behind it on the thumbnail too: hidden where the field is near.
+test("a template's thumbnail hides the layer where the photo is near, mirrored as the photo is", async () => {
+  await fresh();
+  await inCrop(flipH);
+  await setTool("frame");
+  const thumb = window.locator('[data-frame-template="overlay-exif"] img');
+  await expect(thumb).toHaveCount(1, { timeout: 30_000 });
+  // Fractions of the thumbnail, which overlay-exif fills with the photo, above its scrim and
+  // clear of where near and far meet. Mirrored, the near right half is on the left, and the
+  // near block of the top-left corner at the top right.
+  const POINTS = [[0.3, 0.45], [0.7, 0.45], [0.9, 0.15], [0.6, 0.15]];
+  const seen = () => thumb.evaluate((img, points) => {
+    if (!img.complete || !img.naturalWidth) return null;
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    return points.map(([u, v]) => [...ctx.getImageData(Math.floor(u * c.width), Math.floor(v * c.height), 1, 1).data].slice(0, 3));
+  }, POINTS);
+  const named = (px) => px && px.map((rgb) => (isRed(rgb) ? "layer" : rgb.every((v) => Math.abs(v - 128) < 24) ? "photo" : rgb.join(",")));
+  await expect.poll(async () => named(await seen()), { timeout: 30_000 }).toEqual(["photo", "layer", "photo", "layer"]);
+});
+
 test("a resized window and a zoomed crop: the screen and the file still agree", async () => {
   await fresh();
   await inCrop(async () => {

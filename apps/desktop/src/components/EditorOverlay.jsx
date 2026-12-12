@@ -41,7 +41,7 @@ import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
-import { exportPixelsOf, savedScaleOf } from "./editor/render/renderPlan";
+import { exportPixelsOf, imageOf, planDocument, savedScaleOf } from "./editor/render/renderPlan";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -105,7 +105,7 @@ import { POINTER_FOCUS_ATTR } from "../ui/buttonLike";
 import { LayerScope, keyPressesControl, keyboardFocused, ownsKeys, useLayer } from "../ui/layers";
 import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
-import { geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
+import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -854,18 +854,25 @@ export default function EditorOverlay({
   const ActiveOverlay = editorToolFeatures.find((row) => row.key === tool)?.Overlay || null;
 
   // Where the photo's depth goes on the output, for the masks of the layers behind
-  // something. By the output view, not by where that is on screen: panning and
-  // zooming the view move and stretch a mask with its layer.
+  // something: where the document's own plan draws the photo's pixels, as a save masks
+  // them (R4's C7), put on the output view by the photo's box. Not the stage's plan,
+  // which without a frame is of the photo alone, uncut (usePlanView). By the output view,
+  // not by where that is on screen: panning and zooming the view move and stretch a mask
+  // with its layer, and its key stays.
+  const depthPlanWarned = useRef(false);
   const depthMask = useMemo(() => {
-    if (!depthField || !layerTool || !outputView || !sourceImage) return null;
-    const { width, height } = getSourceDimensions(sourceImage);
-    if (!width || !height) return null;
-    const frames = makeFrames(
-      geometryFromLegacy({ quarterTurns, flipX, flipY, freeAngle, normalizedCrop }),
-      { s1: { w: width, h: height } },
-    );
-    return depthMaskForView({ frames, view: outputView, field: depthField });
-  }, [depthField, layerTool, outputView, sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop]);
+    if (!depthField || !layerTool || !outputView || !s1) return null;
+    let image = null;
+    try {
+      image = imageOf(planDocument(edit.doc, editLayout, { kind: "view", scale: 1 }, { sources: { [photoOf(edit.doc).source.sid]: s1 } }));
+    } catch (error) {
+      // A photo the plan cannot place is one the save refuses: nothing is masked.
+      if (!depthPlanWarned.current) console.warn("[depth] the photo could not be planned for its mask:", error?.message || error);
+      depthPlanWarned.current = true;
+    }
+    if (!image?.source.matrix || !image.place) return null;
+    return depthMaskForView({ matrix: image.source.matrix, place: image.place, s1, view: outputView, field: depthField });
+  }, [depthField, layerTool, outputView, s1, edit.doc, editLayout]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
   // them (displayLayers, above): a change of the margins or the crop moves nothing that is
@@ -1006,6 +1013,7 @@ export default function EditorOverlay({
     doc: edit.doc,
     blobs,
     stickerImageCache,
+    depth: depthField,
   });
   // Fresh handle to the frame tool for the e2e backdoor (frameTool is a new
   // object each render; the backdoor effect's deps don't track it).
