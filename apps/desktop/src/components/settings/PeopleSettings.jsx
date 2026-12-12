@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Check, Cpu, FolderPlus, LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
 import api from "../../api";
+import { AdvancedOptions } from "../../ui";
 import { Callout, FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 function emptySettings() {
@@ -66,6 +67,63 @@ function ModelRow({ model, active, busy, onActivate, onRemove, t }) {
   );
 }
 
+function ModelStatus({ settings, pet = false }) {
+  const { t } = useTranslation("settings");
+  const { activeModel, builtInNeedsMacOS } = settings;
+  if (!activeModel) {
+    return (
+      <div className="py-3 text-[11px] text-muted2">
+        {builtInNeedsMacOS
+          ? t(pet ? "people.petBuiltInNeedsMacOS" : "people.builtInNeedsMacOS", { version: builtInNeedsMacOS })
+          : t(pet ? "people.petNoModel" : "people.noModel")}
+      </div>
+    );
+  }
+  const Icon = pet ? PawPrint : UsersRound;
+  return (
+    <div className="flex items-center gap-2 py-3">
+      <Icon className="h-4 w-4 shrink-0 text-muted" />
+      <span className="flex-1 text-[11px] text-muted">
+        {t(activeModel.source === "bundled" ? "people.builtInModelHint" : "people.activeModelHint", { size: formatSize(activeModel.sizeBytes) })}
+      </span>
+      <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{t("people.ready")}</span>
+    </div>
+  );
+}
+
+function ModelOptions({ settings, busy, perform, pet = false }) {
+  const { t } = useTranslation("settings");
+  const install = pet ? "petInstall" : "install";
+  return (
+    <AdvancedOptions label={t(pet ? "people.advancedPet" : "people.advancedFace")}>
+      <FieldRow label={t("people.installModel")} hint={t(pet ? "people.petInstallModelHint" : "people.installModelHint")}>
+        <SecondaryButton disabled={!!busy} onClick={() => perform(install, () => pet ? api.pickPetModel() : api.pickPeopleModel())}>
+          <span className="inline-flex items-center gap-1.5">
+            {busy === install ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}
+            {busy === install ? t("people.validating") : t("people.chooseModel")}
+          </span>
+        </SecondaryButton>
+      </FieldRow>
+      {settings.models?.length > 0 && (
+        <>
+          <h3 className="pt-3 text-[12px] font-medium text-text">{t(pet ? "people.installedPetModels" : "people.installedModels")}</h3>
+          {settings.models.map((entry) => (
+            <ModelRow
+              key={entry.key}
+              model={entry}
+              active={entry.key === settings.activeModelKey}
+              busy={!!busy}
+              onActivate={(key) => perform(pet ? "petActivate" : "activate", () => pet ? api.setActivePetModel(key) : api.setActivePeopleModel(key))}
+              onRemove={(key) => perform(pet ? "petRemove" : "remove", () => pet ? api.removePetModel(key) : api.removePeopleModel(key))}
+              t={t}
+            />
+          ))}
+        </>
+      )}
+    </AdvancedOptions>
+  );
+}
+
 export default function PeopleSettings() {
   const { t } = useTranslation("settings");
   const [settings, setSettings] = useState(null);
@@ -114,113 +172,28 @@ export default function PeopleSettings() {
 
   const model = settings.activeModel;
   const pets = settings.pets || null;
-  const petModel = pets?.activeModel || null;
   const indexing = !!job?.active;
   const progress = Math.round(Math.max(0, Math.min(1, Number(job?.progress || 0))) * 100);
 
   return (
     <div>
-      <Group title={t("people.modelTitle")} subtitle={t("people.modelSubtitle")} badge="Local">
-        {model ? (
-          <div className="flex items-center gap-3 py-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-3)] text-text">
-              <UsersRound className="h-[18px] w-[18px]" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-medium text-text">{model.name}</div>
-              <div className="mt-0.5 text-[11px] text-muted2">
-                {t(model.source === "bundled" ? "people.builtInModelHint" : "people.activeModelHint", { size: formatSize(model.sizeBytes) })}
-              </div>
-            </div>
-            <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{t("people.ready")}</span>
-          </div>
-        ) : (
-          <div className="px-1 py-5 text-center text-[11px] text-muted2">
-            {settings.builtInNeedsMacOS
-              ? t("people.builtInNeedsMacOS", { version: settings.builtInNeedsMacOS })
-              : t("people.noModel")}
-          </div>
-        )}
-        <FieldRow label={t("people.installModel")} hint={t("people.installModelHint")}>
-          <SecondaryButton disabled={!!busy} onClick={() => perform("install", () => api.pickPeopleModel())}>
-            <span className="inline-flex items-center gap-1.5">
-              {busy === "install" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}
-              {busy === "install" ? t("people.validating") : t("people.chooseModel")}
-            </span>
-          </SecondaryButton>
-        </FieldRow>
+      <Group title={t("people.modelTitle")} subtitle={t("people.modelSubtitle")} badge={t("people.local")}>
+        <ModelStatus settings={settings} />
         <FieldRow label={t("people.autoIndexOnImport")} hint={t("people.autoIndexOnImportHint")}>
           <Toggle on={settings.autoIndexOnImport} disabled={!model?.available} onChange={(value) => perform("autoIndex", () => api.setPeopleAutoIndexOnImport(value))} />
         </FieldRow>
+        <ModelOptions settings={settings} busy={busy} perform={perform} />
         {error?.scope === "model" && <ErrorNote message={error.message} />}
       </Group>
 
-      {settings.models?.length > 0 && (
-        <Group title={t("people.installedModels")}>
-          {settings.models.map((entry) => (
-            <ModelRow
-              key={entry.key}
-              model={entry}
-              active={entry.key === settings.activeModelKey}
-              busy={!!busy}
-              onActivate={(key) => perform("activate", () => api.setActivePeopleModel(key))}
-              onRemove={(key) => perform("remove", () => api.removePeopleModel(key))}
-              t={t}
-            />
-          ))}
-        </Group>
-      )}
-
       {pets && (
-        <Group title={t("people.petsTitle")} subtitle={t("people.petsSubtitle")} badge="Local">
+        <Group title={t("people.petsTitle")} subtitle={t("people.petsSubtitle")} badge={t("people.local")}>
           <FieldRow label={t("people.petsEnabled")} hint={t("people.petsEnabledHint")}>
             <Toggle on={pets.enabled} disabled={!!busy} onChange={(value) => perform("petsEnabled", () => api.setPetsEnabled(value))} />
           </FieldRow>
-          {petModel ? (
-            <div className="flex items-center gap-3 py-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--fill-3)] text-text">
-                <PawPrint className="h-[18px] w-[18px]" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[12px] font-medium text-text">{petModel.name}</div>
-                <div className="mt-0.5 text-[11px] text-muted2">
-                  {t(petModel.source === "bundled" ? "people.builtInModelHint" : "people.activeModelHint", { size: formatSize(petModel.sizeBytes) })}
-                </div>
-              </div>
-              <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{t("people.ready")}</span>
-            </div>
-          ) : (
-            <div className="px-1 py-5 text-center text-[11px] text-muted2">
-              {pets.builtInNeedsMacOS
-                ? t("people.petBuiltInNeedsMacOS", { version: pets.builtInNeedsMacOS })
-                : t("people.petNoModel")}
-            </div>
-          )}
-          <FieldRow label={t("people.installModel")} hint={t("people.petInstallModelHint")}>
-            <SecondaryButton disabled={!!busy} onClick={() => perform("petInstall", () => api.pickPetModel())}>
-              <span className="inline-flex items-center gap-1.5">
-                {busy === "petInstall" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderPlus className="h-3.5 w-3.5" />}
-                {busy === "petInstall" ? t("people.validating") : t("people.chooseModel")}
-              </span>
-            </SecondaryButton>
-          </FieldRow>
+          <ModelStatus settings={pets} pet />
+          <ModelOptions settings={pets} busy={busy} perform={perform} pet />
           {error?.scope === "pets" && <ErrorNote message={error.message} />}
-        </Group>
-      )}
-
-      {pets?.models?.length > 1 && (
-        <Group title={t("people.installedPetModels")}>
-          {pets.models.map((entry) => (
-            <ModelRow
-              key={entry.key}
-              model={entry}
-              active={entry.key === pets.activeModelKey}
-              busy={!!busy}
-              onActivate={(key) => perform("petActivate", () => api.setActivePetModel(key))}
-              onRemove={(key) => perform("petRemove", () => api.removePetModel(key))}
-              t={t}
-            />
-          ))}
         </Group>
       )}
 
