@@ -2,8 +2,9 @@
 // stage's picture of the photo, drawn again by the editor at a size of the spec's choosing
 // (the test api's renderPreviewAt), against the saved file resized to it with lanczos3,
 // in memory, past the screen and its colour management. The layers, the photo part
-// transparent under a LUT (6) and the stage itself (11) are read off the stage or a
-// screenshot. The numbers each test measured go into its annotations.
+// transparent under a LUT (6), the stage itself (11) and the stage back from another tool
+// (12) are read off the stage or a screenshot. The numbers each test measured go into its
+// annotations.
 //
 // The photos are made here (helpers/parity.js), of low-frequency patterns only, none in
 // e2e/fixtures but the HEIC, which is copied.
@@ -264,9 +265,8 @@ for (const c of PARITY) {
 
 test("a photo part transparent under a LUT at half strength looks on the stage as in the file", async () => {
   test.skip(process.platform !== "darwin" || lacks("lut"), "the LUT tool is macOS-only for now");
-  // N22: the stage lays the graded picture over the plain one, which covers more where both
-  // are part transparent; the file adds the two. R4's C4 draws the stage as the file is.
-  test.fail();
+  // N22: the stage laid the graded picture over the plain one, which covers more where both
+  // are part transparent; the file adds the two, and since R4's C4 the stage does too.
   await open(photos.translucent);
   await halfLut();
   const file = await save("translucent-lut");
@@ -697,4 +697,71 @@ test("11c: the sharp raster, without a frame and in one, the stage is renderPrev
   await inCiWindowToo("11c, 4:5 margins", framed, async () => {
     await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
   });
+});
+
+// ── 12: back from another tool ───────────────────────────────────────────────
+
+// The stage's picture of the photo, back in a tool from another: drawn, though its canvas
+// is mounted anew (R4's C4: a canvas that kept what it had drawn elsewhere left Crop blank
+// after Split), as large as it has pixels for, and the photo where the photo is on screen.
+// The photo is not cropped nor straightened: the crop box (Crop) and the window (Text) are
+// all of it.
+async function expectDrawnBack(label) {
+  await settled();
+  const shown = ctx.window.locator("canvas[data-plan-canvas]");
+  await expect(shown, label).toHaveCount(1);
+  await expect(shown, label).toBeVisible();
+  const plan = await backdoor("getPlanCanvas");
+  note(`${label}: the stage's picture`, plan);
+  expect(plan.draws, label).toBeGreaterThan(0);
+  expect(plan.tier, label).not.toBe(null);
+  expect(plan.settled, label).toBe(true);
+  expect([plan.width, plan.height], label).not.toEqual([300, 150]);
+  const s = await state();
+  const rect = s.tool === "crop" ? s.cropRect : s.outputContentRect;
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const box = await view.boundingBox();
+  const shot = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)));
+  const k = shot.width / box.width;
+  for (const [fx, fy] of [[0.5, 0.5], [0.4, 0.45], [0.6, 0.55]]) {
+    const [x, y] = [Math.round((rect.x + fx * rect.width) * k), Math.round((rect.y + fy * rect.height) * k)];
+    const seen = [0, 1, 2].map((c) => {
+      let sum = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += shot.data[((y + dy) * shot.width + x + dx) * 4 + c];
+      return sum / 9;
+    });
+    const photo = await backdoor("sampleSourcePixel", fx, fy);
+    const off = Math.max(...seen.map((v, c) => Math.abs(v - photo[c])));
+    note(`${label}: on screen at ${fx}, ${fy} of the photo, against the photo's own`, { seen: seen.map((v) => round(v, 1)), photo: photo.slice(0, 3) });
+    expect(off, `${label} at ${fx}, ${fy}`).toBeLessThanOrEqual(12);
+  }
+}
+
+test("12: back from another tool, the stage's picture is drawn, and the photo is where it is", async () => {
+  test.setTimeout(150_000);
+  // The sticker tool is macOS-only for now (04-sticker).
+  const sticker = lacks("stickerExtract") ? [] : [["crop", "sticker"], ["text", "sticker"]];
+  const trips = [["crop", "split"], ["crop", "text"], ["crop", "frame"], ["text", "split"], ["text", "crop"], ...sticker];
+  await open(photos.o1, "crop");
+  await expectDrawnBack("opened in Crop");
+  for (const [tool, away] of trips) {
+    await openTool(ctx.window, tool);
+    await settled();
+    await openTool(ctx.window, away);
+    await backdoor("waitForRender");
+    await openTool(ctx.window, tool);
+    await expectDrawnBack(`${tool} → ${away} → ${tool}`);
+  }
+  // In a frame: the artboard's canvas, and the photo's again without one.
+  await marginsOf("solid");
+  for (const [tool, away] of [["text", "split"], ["text", "crop"], ["frame", "split"]]) {
+    await openTool(ctx.window, tool);
+    await settled();
+    await openTool(ctx.window, away);
+    await backdoor("waitForRender");
+    await openTool(ctx.window, tool);
+    await expectDrawnBack(`in a frame, ${tool} → ${away} → ${tool}`);
+  }
+  await openTool(ctx.window, "crop");
+  await expectDrawnBack("in a frame, back in Crop");
 });

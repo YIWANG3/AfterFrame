@@ -3,8 +3,9 @@
 // preview, and the per-LUT thumbnails of the current photo.
 //
 // The preview is graded once at full strength; the strength slider only
-// changes how much of it is drawn over the photo (globalAlpha), the same mix
-// the save computes, so dragging it costs nothing.
+// changes how much of it is mixed with the photo (the two added, each in
+// proportion: renderContent.mixInto), the same mix the save computes, so
+// dragging it costs nothing.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -237,7 +238,7 @@ export function useLutTool({
 
   // ── preview composition ─────────────────────────────────────────────────
   // The preview graded at full strength, turned like the photo, for the
-  // editor to draw over it at the chosen strength — the same mix the save
+  // editor to mix with it at the chosen strength — the same mix the save
   // computes, so the slider costs a redraw, not a regrade.
   const gradedTransformed = useMemo(() => {
     if (!gradedPreview) return null;

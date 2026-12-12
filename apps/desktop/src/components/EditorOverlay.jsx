@@ -24,9 +24,8 @@ import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/can
 import { savedEdit } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
-import { depthMaskForView, depthPlacement, drawDepthField } from "./editor/render/depthProjection";
-import { paintRoi, roiRectInS2n } from "./editor/render/roiRaster";
-import ArtboardCanvas from "./editor/components/ArtboardCanvas";
+import { depthMaskForView } from "./editor/render/depthProjection";
+import PlanCanvas, { PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
@@ -70,6 +69,7 @@ import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainPreview } from "./editor/state/usePlainPreview";
+import { usePlanView } from "./editor/state/usePlanView";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
@@ -164,20 +164,17 @@ export default function EditorOverlay({
   // catalog assets, so on the web only the repaint box shows.
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
-  const imageCanvasRef = useRef(null);
-  const roiCanvasRef = useRef(null);
-  const roiPaintedRef = useRef(null); // what it shows, for the test api: { gradedId }
   // How many times the photo's picture on the stage was drawn, and how long the last
-  // draw took: the artboard's, the photo's canvas's and the raster's (the test api's
-  // getPlanCanvas, which the benchmarks read).
+  // draw took: each PlanCanvas of the stage's (the test api's getPlanCanvas, which the
+  // benchmarks read).
   const planDrawsRef = useRef({ draws: 0, lastDrawMs: null });
   const countPlanDraw = useCallback((ms) => {
     planDrawsRef.current = { draws: planDrawsRef.current.draws + 1, lastDrawMs: ms };
   }, []);
-  const artboardRef = useRef(null);
+  // The stage's picture of the photo (PlanCanvas), whichever is mounted, for the test api.
+  const planCanvasRef = useRef(null);
   const editorRootRef = useRef(null);
   const panelRef = useRef(null);
-  const depthOverlayCanvasRef = useRef(null);
   // The edit (cropGestures.editOf) the image scale slider began on, once it has moved
   // the photo in this gesture: its release records a step only then. The slider reports
   // a release on every key up and click, Cmd and Shift included, and recording the live
@@ -737,6 +734,12 @@ export default function EditorOverlay({
   const panning = viewPanning || activeInteraction === "image-pan";
   const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
   const onPhotoDoubleClick = movesView(view) ? () => resetViewToFit() : undefined;
+  // What the photo is taken hold of by where it is the stage itself (the crop, sticker and
+  // AI tools, browsing): in the window views the window over it is.
+  const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
+  // The depth map's: the preview's size, and the photo's turn and mirror.
+  const previewSize = useMemo(() => previewSource && { w: previewSource.width, h: previewSource.height }, [previewSource]);
+  const photoTurn = useMemo(() => ({ quarterTurns, flipX, flipY }), [quarterTurns, flipX, flipY]);
 
   useArtboardFit({
     kind: view, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1,
@@ -754,12 +757,6 @@ export default function EditorOverlay({
   const windowView = isWindowView(view) ? screenOutputView : null;
   // In a frame the photo is drawn with it, by the artboard.
   const framed = showsFrame(view, outputCanvasOf(editorState.canvas, editLayout));
-  // The draw effects below key on presence, not identity: imageRect is another
-  // object with every zoom and pan, and windowView flips with the tool, which mounts
-  // another canvas, as the frame does, coming or going. They draw before the
-  // paint: that one is never seen empty.
-  const windowActive = !!windowView;
-  const hasImageRect = !!imageRect;
 
   // The part of the photo the crop keeps, sharp, in place of the preview's: the
   // preview is all of the photo at 2200 px, so a tight crop of it is soft.
@@ -786,8 +783,11 @@ export default function EditorOverlay({
     gradedBytes: lutTool.gradedBytes, strength: lutTool.strength, lutShown: lutTool.shown, gradeCurrent: lutTool.gradeCurrent,
     crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
   });
-  // Its colours, for the Frame panel's swatch of them.
-  const bgPalette = useSettledPalette(frameAtHand, plain);
+  // Its colours, for the Frame panel's swatch of them and a palette background on the stage:
+  // of the preview, whatever the sharp raster does (乙 1), so they do not change when it
+  // comes. Given to what draws them, not read off the picture drawn (丙 9).
+  const plainPalette = useMemo(() => ({ key: plain.layoutKey, get: plain.palette }), [plain.layoutKey, plain.palette]);
+  const bgPalette = useSettledPalette(frameAtHand, { key: plainPalette.key, palette: plainPalette.get });
   // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
   // the Frame tool's thumbnails are, again for another layoutKey; and how many were drawn
   // (the test backdoor's getLayerThumbsMade).
@@ -806,6 +806,22 @@ export default function EditorOverlay({
     [transformedPreview, normalizedCrop],
   );
 
+  // What the stage's picture of the photo is drawn of (PlanCanvas): in a frame the document's
+  // view plan, without one the whole photo turned, from the picture there is (pickPicture).
+  const s1 = useMemo(() => sizeOfSource(sourceImage), [sourceImage]);
+  const pictures = {
+    preview: previewSource, gradedPreview: lutTool.gradedPreview, gradedId: lutTool.gradedId,
+    transformedPreview, gradedTransformed: lutTool.gradedTransformed,
+    roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
+  };
+  const planViewOf = (mode, active) => ({
+    mode, active: open && active && !!transformedPreview, doc: edit.doc, layout: editLayout, s1,
+    draft: plain, contentDims, pictures, strength: lutTool.strength,
+  });
+  const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true));
+  // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
+  const splitView = usePlanView(planViewOf("artboard", tool === "split"));
+
   // Sticker tool: the part of the photo that is selected, and the picture of it
   // that detection looks at, held as on screen. No geometry until there is a photo and
   // a measured stage.
@@ -820,48 +836,6 @@ export default function EditorOverlay({
   const featureTools = { lut: lutTool, sticker: stickerTool };
   const ActiveOverlay = editorToolFeatures.find((row) => row.key === tool)?.Overlay || null;
 
-  useLayoutEffect(() => {
-    const canvas = imageCanvasRef.current;
-    if (!canvas || !transformedPreview || !hasImageRect) return;
-    const began = performance.now();
-    canvas.width = transformedPreview.width;
-    canvas.height = transformedPreview.height;
-    const context = canvas.getContext("2d");
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(transformedPreview, 0, 0);
-    if (lutTool.shown && lutTool.gradedTransformed.width === canvas.width && lutTool.gradedTransformed.height === canvas.height) {
-      context.globalAlpha = lutTool.strength;
-      context.drawImage(lutTool.gradedTransformed, 0, 0);
-      context.globalAlpha = 1;
-    }
-    countPlanDraw(performance.now() - began);
-  }, [transformedPreview, hasImageRect, windowActive, framed, lutTool.shown, lutTool.gradedTransformed, lutTool.strength, countPlanDraw]);
-
-  // The raster over it, and which of the two is seen, in one go: the raster as long
-  // as it is graded as the preview is, the preview wherever there is none. Under the
-  // raster the preview is hidden, or a photo that is part transparent would be there
-  // twice. Set here and not in the JSX, so that no frame shows the one of now with
-  // the pixels of before.
-  const roiGraded = lutTool.shown ? lutTool.gradedRoi : null;
-  const roiReady = !!roi && (!lutTool.shown || !!roiGraded);
-  useLayoutEffect(() => {
-    const canvas = roiCanvasRef.current;
-    const began = performance.now();
-    const painted = !!canvas && roiReady && paintRoi(canvas, frames, roi, roiGraded?.canvas, lutTool.strength);
-    if (painted) countPlanDraw(performance.now() - began);
-    roiPaintedRef.current = painted ? { gradedId: roiGraded?.id ?? null } : null;
-    if (canvas) canvas.style.visibility = painted ? "" : "hidden";
-    if (imageCanvasRef.current) {
-      imageCanvasRef.current.style.visibility = painted ? "hidden" : "";
-      // Which of the two pictures of the photo the stage shows (the test api's planTier).
-      imageCanvasRef.current.dataset.planTier = painted ? "roi" : "preview";
-    }
-    // Of the crop, `frames` only moves the raster (the JSX): what is drawn goes by
-    // the turns and mirrors.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roi, roiReady, roiGraded, lutTool.strength, quarterTurns, flipX, flipY, windowActive, framed, hasImageRect]);
-  const roiRect = roi && frames && windowView && !framed ? roiRectInS2n(frames, roi.box) : null;
-
   // Where the photo's depth goes on the output, for the masks of the layers behind
   // something. By the output view, not by where that is on screen: panning and
   // zooming the view move and stretch a mask with its layer.
@@ -875,18 +849,6 @@ export default function EditorOverlay({
     );
     return depthMaskForView({ frames, view: outputView, field: depthField });
   }, [depthField, layerTool, outputView, sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop]);
-
-  // The depth map over the photo: where the masks have it, turned and mirrored as
-  // the photo is. A canvas of the photo's own px, in the same box (the JSX).
-  useLayoutEffect(() => {
-    const canvas = depthOverlayCanvasRef.current;
-    if (!canvas || !depthMapVisible || !depthField || !transformedPreview) return;
-    canvas.width = transformedPreview.width;
-    canvas.height = transformedPreview.height;
-    const s1 = { w: previewSource.width, h: previewSource.height };
-    const frames = makeFrames(geometryFromLegacy({ quarterTurns, flipX, flipY }), { s1 });
-    drawDepthField(canvas.getContext("2d"), depthField, depthPlacement(depthField, s1), frames.M("S1", "S2"));
-  }, [depthMapVisible, depthField, previewSource, transformedPreview, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
   // them (displayLayers, above): a change of the margins or the crop moves nothing that is
@@ -1235,7 +1197,7 @@ export default function EditorOverlay({
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
-    lutTool, stickerTool, sourcePath, imageCanvasRef, roi, roiCanvasRef, roiPaintedRef, frames, artboardRef,
+    lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count.
     plain, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
@@ -1705,15 +1667,13 @@ export default function EditorOverlay({
                     photo, to take hold of it by; without one, the CROPPED photo
                     in that window, which clips it. */}
                 {framed && (
-                  <ArtboardCanvas
-                    ref={artboardRef}
+                  <PlanCanvas
+                    mode="artboard"
+                    ref={planCanvasRef}
                     rect={windowView.rect}
                     contentRect={windowView.contentRect}
-                    contentDims={contentDims}
-                    bg={editorState.canvas?.bg}
-                    photoStyle={editorState.canvas?.photo}
-                    mockup={mockupAsset ? camera : null}
-                    plain={plain}
+                    view={stageView}
+                    palette={plainPalette}
                     stage
                     onDraw={countPlanDraw}
                   />
@@ -1738,39 +1698,28 @@ export default function EditorOverlay({
                     className="absolute inset-0"
                     style={freeAngle ? { transform: `rotate(${freeAngle}deg)` } : undefined}
                   >
+                    {/* The whole photo, turned, in this window: the preview, or the sharp
+                        raster of the crop where it serves, each in its own part of it. */}
                     {!framed && (
-                      <canvas
-                        ref={imageCanvasRef}
-                        data-plan-canvas="true"
-                        className="absolute block select-none"
-                        style={{
-                          left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
-                          top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
-                          width: `${windowView.photoRect.width}px`,
-                          height: `${windowView.photoRect.height}px`,
+                      <PlanCanvas
+                        mode="photo"
+                        ref={planCanvasRef}
+                        rect={{
+                          x: windowView.photoRect.x - windowView.contentRect.x,
+                          y: windowView.photoRect.y - windowView.contentRect.y,
+                          width: windowView.photoRect.width,
+                          height: windowView.photoRect.height,
                         }}
-                      />
-                    )}
-                    {/* Its pixels, and whether it or the preview is seen, are the
-                        layout effect's. */}
-                    {roiRect && (
-                      <canvas
-                        ref={roiCanvasRef}
-                        data-roi="true"
-                        className="pointer-events-none absolute block select-none"
-                        style={{
-                          left: `${windowView.photoRect.x - windowView.contentRect.x + roiRect.x * windowView.photoRect.width}px`,
-                          top: `${windowView.photoRect.y - windowView.contentRect.y + roiRect.y * windowView.photoRect.height}px`,
-                          width: `${roiRect.w * windowView.photoRect.width}px`,
-                          height: `${roiRect.h * windowView.photoRect.height}px`,
-                        }}
+                        view={stageView}
+                        stage
+                        onDraw={countPlanDraw}
                       />
                     )}
                     {depthMapVisible && depthField && (
-                      <canvas
-                        ref={depthOverlayCanvasRef}
-                        data-depth-map="true"
-                        className="pointer-events-none absolute block select-none"
+                      <PlanDepthMap
+                        field={depthField}
+                        preview={previewSize}
+                        turn={photoTurn}
                         style={{
                           left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
                           top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
@@ -1787,8 +1736,8 @@ export default function EditorOverlay({
               </>
             ) : (
               /* Rotating image layer — only the image rotates. Kept, hidden, in Split, which
-                 shows the artboard drawn (SplitPicture): what draws the photo's canvas is
-                 not run again on the way back to another tool. */
+                 shows the artboard drawn (SplitPicture), and drawn there too: a canvas
+                 mounted anew is drawn before it is seen all the same (PlanCanvas). */
               <div
                 className="absolute inset-0"
                 style={{
@@ -1796,29 +1745,24 @@ export default function EditorOverlay({
                   ...(tool === "split" ? { visibility: "hidden" } : null),
                 }}
               >
-                <canvas
-                  ref={imageCanvasRef}
-                  data-plan-canvas={tool === "split" ? undefined : "true"}
-                  className="absolute block select-none"
-                  style={{
-                    left: `${screenImageRect.x}px`,
-                    top: `${screenImageRect.y}px`,
-                    width: `${screenImageRect.width}px`,
-                    height: `${screenImageRect.height}px`,
-                    cursor: photoCursor,
-                  }}
-                  onPointerDown={beginPan}
-                  onDoubleClick={onPhotoDoubleClick}
+                {/* The whole photo, turned: what the crop, sticker and AI tools take hold of. */}
+                <PlanCanvas
+                  mode="photo"
+                  ref={planCanvasRef}
+                  rect={screenImageRect}
+                  view={stageView}
+                  hit={tool === "split" ? null : photoHit}
+                  stage={tool !== "split"}
+                  onDraw={countPlanDraw}
                 />
 
-                {/* Show depth map (debug overlay) — a canvas mirror of the source canvas.
-                    Same intrinsic dimensions, same CSS rect, same parent transform → the two
-                    share an identical compositor box and stay pixel-aligned at any zoom. */}
+                {/* Show depth map (debug overlay), in the photo's box, under the same
+                    turn: pixel-aligned with it at any zoom. */}
                 {depthMapVisible && depthField && tool !== "split" && (
-                  <canvas
-                    ref={depthOverlayCanvasRef}
-                    data-depth-map="true"
-                    className="pointer-events-none absolute block select-none"
+                  <PlanDepthMap
+                    field={depthField}
+                    preview={previewSize}
+                    turn={photoTurn}
                     style={{
                       left: `${screenImageRect.x}px`,
                       top: `${screenImageRect.y}px`,
@@ -1897,14 +1841,12 @@ export default function EditorOverlay({
                 background and camera, as Properties draws them. The picture covers it. */}
             {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
               <div data-split-placeholder="true">
-                <ArtboardCanvas
+                <PlanCanvas
+                  mode="artboard"
                   rect={splitBox}
                   contentRect={splitPhotoRectOf(editLayout, splitBox)}
-                  contentDims={contentDims}
-                  bg={editorState.canvas?.bg}
-                  photoStyle={editorState.canvas?.photo}
-                  mockup={mockupAsset ? camera : null}
-                  plain={plain}
+                  view={splitView}
+                  palette={plainPalette}
                 />
               </div>
             )}

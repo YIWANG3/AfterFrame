@@ -21,6 +21,7 @@ import { imageOf } from "./renderPlan";
  *   palette: a palette background's colours, given (丙 9): not read off the draft
  *   camera: { asset, spec, image } with its rotation settled, or null
  *   backing: { W, H } the canvas's px, the plan's size where it is not given
+ * @returns {{ x, y, width, height }} where the photo went, in the backing's px
  */
 export function drawFramed(ctx, { plan, draft, palette, camera = null, backing = null }) {
   const W = backing?.W ?? plan.size.w;
@@ -33,6 +34,7 @@ export function drawFramed(ctx, { plan, draft, palette, camera = null, backing =
     W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft,
     bg: plan.fill.bg, photoStyle: style, mockup: camera, palette,
   });
+  return contentRect;
 }
 
 /**

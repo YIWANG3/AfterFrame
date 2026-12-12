@@ -246,7 +246,7 @@ afterAll(() => {
 const ROUNDED = STYLES["rounded, with a shadow"];
 const KINDS = {
   "a colour, rounded, with a shadow": { bg: BACKGROUNDS["a colour"], photoStyle: ROUNDED },
-  // As the stage draws it: the colours given (ArtboardCanvas), and as the save does, read
+  // As the stage draws it: the colours given (PlanCanvas), and as the save does, read
   // off the photo.
   "the photo's colours, given": { bg: BACKGROUNDS["the photo's colours"], palette: { top: "#112233", bottom: "#ddaa44" } },
   "the photo's colours, read off it": { bg: BACKGROUNDS["the photo's colours"] },

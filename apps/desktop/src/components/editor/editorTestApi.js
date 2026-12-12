@@ -29,13 +29,12 @@ import { drawFramed } from "./render/drawView";
 import { mockupRotation } from "./render/mockupLayout";
 import { pickPicture } from "./render/pickPicture";
 import { imageOf, planDocument } from "./render/renderPlan";
-import { previewContentRect } from "./render/renderContent";
+import { mixInto, previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { encodeCanvas, lastEncode } from "./render/encodeCanvas";
-import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
 import { adoptTestDepthEngine, canvas2d } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
@@ -96,10 +95,17 @@ function pixelAt(canvas, fx, fy) {
   return [...context.getImageData(0, 0, 1, 1).data];
 }
 
-// What the artboard has drawn, if it is there (in a frame) and seen:
-// ArtboardCanvas's drawn(), else null.
-function seenArtboard(artboard) {
-  return artboard && isSeen(artboard.canvas) ? artboard.drawn() : null;
+// What the stage's picture of the photo has drawn (PlanCanvas's drawn()), if it is there
+// and seen, else null: not in the split tool, where it is kept hidden.
+function seenPlan(h) {
+  const plan = h.planCanvasRef?.current;
+  return plan && isSeen(plan.canvas) ? plan.drawn() : null;
+}
+
+// The same of the artboard: null without a frame.
+function seenArtboard(h) {
+  const drawn = seenPlan(h);
+  return drawn?.mode === "artboard" ? drawn : null;
 }
 
 // ── The photo's picture on the stage ─────────────────────────────────────────
@@ -108,31 +114,21 @@ function seenArtboard(artboard) {
 // null where it shows none of them (the split tool, before the photo is drawn). In a
 // frame, the one the artboard was drawn from.
 function planTierOf(h) {
-  if (h.artboardRef?.current) return seenArtboard(h.artboardRef.current)?.tier ?? null;
-  if (h.roiPaintedRef?.current && isSeen(h.roiCanvasRef?.current)) return "roi";
-  return isSeen(h.imageCanvasRef?.current) ? "preview" : null;
+  return seenPlan(h)?.tier ?? null;
 }
 
 // What getPlanCanvas says of it: how many times it was drawn and how long the last draw
-// took (the artboard, the photo's canvas and the raster are each counted, EditorOverlay's
-// planDrawsRef), the tier, what is drawn (the artboard's key; the raster's without a
-// frame; null for the whole preview, which the photo's canvas holds), whether that is
-// what was last asked of it, and the size of the canvas that shows it.
+// took (EditorOverlay's planDrawsRef: each PlanCanvas on the stage tells of its draws), the
+// tier, what is drawn (the picture's key, the draft's in a frame), whether that is what was
+// last asked of it, the size of the canvas, and whether a plan threw and the last good one
+// is drawn (usePlanView).
 function planCanvasOf(h) {
   const { draws, lastDrawMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null };
-  const tier = planTierOf(h);
-  const artboard = h.artboardRef?.current ? seenArtboard(h.artboardRef.current) : null;
-  if (artboard) {
-    const { key, settled, width, height } = artboard;
-    return { draws, lastDrawMs, tier, key, settled, width, height };
-  }
-  const canvas = { roi: h.roiCanvasRef?.current, preview: h.imageCanvasRef?.current }[tier] ?? null;
-  return {
-    draws, lastDrawMs, tier,
-    key: tier === "roi" ? h.roi?.key ?? null : null,
-    settled: !!tier,
-    width: canvas?.width ?? null, height: canvas?.height ?? null,
-  };
+  const failed = !!h.planView?.failed;
+  const drawn = seenPlan(h);
+  if (!drawn) return { draws, lastDrawMs, tier: null, key: null, settled: false, width: null, height: null, failed };
+  const { tier, key, settled, width, height } = drawn;
+  return { draws, lastDrawMs, tier, key, settled, width, height, failed };
 }
 
 // The bytes of a file, as base64: what leaves the page as a string.
@@ -156,17 +152,14 @@ function targetOf(width, height, smooth = true) {
   return { canvas, ctx };
 }
 
-// `picture` on `ctx` through `m` (its px → the target's), and over it at the LUT's
-// strength the copy of it graded, as the stage mixes the two.
+// `picture` on `ctx` through `m` (its px → the target's), and with it at the LUT's
+// strength the copy of it graded, as the stage mixes the two (mixInto).
 function drawMixed(ctx, m, picture, graded, strength) {
   ctx.setTransform(...affine.toCanvas(m));
-  ctx.drawImage(picture, 0, 0);
-  if (graded) {
-    ctx.globalAlpha = strength;
-    ctx.drawImage(graded, 0, 0);
-    ctx.globalAlpha = 1;
-  }
+  mixInto(ctx, picture, graded, strength ?? 1);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
 }
 
 // The artboard of the view plan at the photo's own size, as the stage draws it
@@ -213,8 +206,8 @@ async function drawPhotoAt(h, plan, tier) {
   return canvas;
 }
 
-// The preview graded by the LUT, where the stage shows it so (EditorOverlay's draw of
-// the photo's canvas).
+// The preview graded by the LUT, where the stage shows it so (PlanCanvas's draw of the
+// preview, pickPicture's).
 function previewGraded(base, lut) {
   const graded = lut.shown ? lut.gradedTransformed : null;
   return graded && graded.width === base.width && graded.height === base.height ? graded : null;
@@ -844,22 +837,28 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // Sticker tool: getStickerSelection, the part of the photo selected for
     // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
     ...h.stickerTool.testApi,
-    // The preview as drawn (graded at the current strength), 0..1 coords. Null in
-    // a frame, where the artboard is drawn instead (sampleVisiblePixel).
+    // The stage's picture of the whole photo as drawn (graded at the current strength),
+    // 0..1 across the photo as it is turned: the preview, or the sharp raster where it is
+    // drawn instead, null where that does not cover the point. Null in a frame, where the
+    // artboard is drawn instead (sampleVisiblePixel).
     sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {
-      const canvas = h.imageCanvasRef.current;
-      if (!canvas?.width) return null;
-      const x = Math.min(canvas.width - 1, Math.max(0, Math.round(fx * (canvas.width - 1))));
-      const y = Math.min(canvas.height - 1, Math.max(0, Math.round(fy * (canvas.height - 1))));
+      const drawn = h.planCanvasRef?.current?.drawn();
+      if (drawn?.mode !== "photo") return null;
+      const { canvas } = h.planCanvasRef.current;
+      const { x: bx, y: by, w: bw, h: bh } = drawn.box;
+      const [u, v] = [(fx - bx) / bw, (fy - by) / bh];
+      if (u < -1e-9 || u > 1 + 1e-9 || v < -1e-9 || v > 1 + 1e-9) return null;
+      const x = Math.min(canvas.width - 1, Math.max(0, Math.round(u * (canvas.width - 1))));
+      const y = Math.min(canvas.height - 1, Math.max(0, Math.round(v * (canvas.height - 1))));
       return [...canvas.getContext("2d").getImageData(x, y, 1, 1).data];
     },
     // The sharp raster (useRoiRaster): whether it is what is seen, going by the
     // page, and the LUT it is drawn graded by then. It is over the preview, or, in a
     // frame, what the photo on the artboard is cut out of.
     getRoi: () => {
-      const artboard = seenArtboard(h.artboardRef.current);
-      const shown = h.artboardRef.current ? artboard?.tier === "roi" : isSeen(h.roiCanvasRef.current);
-      const gradedId = artboard ? artboard.lutId : h.roiPaintedRef.current?.gradedId;
+      const drawn = seenPlan(h);
+      const shown = drawn?.tier === "roi";
+      const gradedId = drawn?.lutId;
       return {
         shown,
         gradedId: shown ? gradedId ?? null : null,
@@ -879,30 +878,31 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         boxes: Object.fromEntries(Object.entries(layout.boxes).map(([id, { quad }]) => [id, affine.bbox(quad)])),
       };
     },
-    // The artboard, as it is drawn (ArtboardCanvas): { key, tier, lutId, width,
-    // height, content, settled }. Null without a frame, and before it is drawn.
-    getArtboard: () => seenArtboard(h.artboardRef.current),
+    // The artboard, as it is drawn (PlanCanvas): { key, tier, lutId, width, height,
+    // content, settled }. Null without a frame, and before it is drawn.
+    getArtboard: () => {
+      const drawn = seenArtboard(h);
+      if (!drawn) return null;
+      const { mode: _mode, ...artboard } = drawn;
+      return artboard;
+    },
     // The photo's pixel that is seen at a point of the content, 0..1 across what
     // the crop keeps: the raster's if it is seen, else the preview's. In a frame the
     // artboard's there, which on a camera's "screen" can be the camera. Null when
     // none is, and in the tools that show the whole photo.
     sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
-      if (h.artboardRef.current) {
-        const artboard = seenArtboard(h.artboardRef.current);
-        if (!artboard) return null;
-        const { content, width, height } = artboard;
+      const drawn = seenPlan(h);
+      if (drawn?.mode === "artboard") {
+        const { content, width, height } = drawn;
         return pixelAt(
-          h.artboardRef.current.canvas,
+          h.planCanvasRef.current.canvas,
           (content.x + fx * content.width) / width, (content.y + fy * content.height) / height,
         );
       }
-      if (!h.frames) return null;
+      if (!h.frames || !drawn) return null;
       const [u, v] = h.frames.P("S3n", "S2n")([fx, fy]);
-      if (h.roi && isSeen(h.roiCanvasRef.current)) {
-        const rect = roiRectInS2n(h.frames, h.roi.box);
-        return pixelAt(h.roiCanvasRef.current, (u - rect.x) / rect.w, (v - rect.y) / rect.h);
-      }
-      return isSeen(h.imageCanvasRef.current) ? pixelAt(h.imageCanvasRef.current, u, v) : null;
+      const { box } = drawn;
+      return pixelAt(h.planCanvasRef.current.canvas, (u - box.x) / box.w, (v - box.y) / box.h);
     },
     // Split tool (read through refs so the values are always current). `rect`: the region
     // as it is read (doc/slices.resolveSlices: the default one where none was dragged),

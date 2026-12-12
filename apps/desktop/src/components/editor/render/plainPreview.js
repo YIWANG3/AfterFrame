@@ -88,8 +88,10 @@ export function planPlain({
 // next call: draw it at once, and keep none.
 //
 //   content(plan)     the plain preview
-//   palette(plan)     its colours, as the frame's background takes them. Cuts are read
-//                     back once each; a strength costs no more
+//   palette(plan)     its colours, as the frame's background takes them: the preview's,
+//                     graded as it is, whichever picture is drawn (R4's 乙 1), so they do
+//                     not change when the sharp raster comes. Cuts are read back once
+//                     each; a strength costs no more
 //   clear()           releases all of it
 export function createPlainCache({ maxBytes = MAX_CUT_BYTES, release = releaseCanvasImage } = {}) {
   const cuts = createRoiStore({ maxBytes, release });
@@ -106,27 +108,27 @@ export function createPlainCache({ maxBytes = MAX_CUT_BYTES, release = releaseCa
     return there ? shown : preview;
   }
 
-  // The cuts a strength needs: [cut] when it is one of them alone.
-  function cutsOf(plan) {
-    const { base, graded } = partsOf(plan);
+  // The cuts a strength needs of a picture's parts: [cut] when it is one of them alone.
+  function cutsOf({ base, graded }, strength) {
     if (!graded) return cut(base);
-    return plan.strength >= 1 ? cut(graded) : cut(base, graded);
+    return strength >= 1 ? cut(graded) : cut(base, graded);
   }
 
   return {
     content(plan) {
-      const { base, graded } = partsOf(plan);
-      if (!graded || plan.strength >= 1) return cutsOf(plan)[0];
+      const parts = partsOf(plan);
+      const { base, graded } = parts;
+      if (!graded || plan.strength >= 1) return cutsOf(parts, plan.strength)[0];
       const key = [base.key, graded.key, plan.strength].join("|");
       if (mix?.key !== key) {
-        const made = mixContent(...cutsOf(plan), plan.strength);
+        const made = mixContent(...cutsOf(parts, plan.strength), plan.strength);
         if (mix) release(mix.canvas);
         mix = { key, canvas: made };
       }
       return mix.canvas;
     },
     palette(plan) {
-      const [first, graded = null] = cutsOf(plan);
+      const [first, graded = null] = cutsOf(plan.preview, plan.strength);
       return mixedPalette(first, graded, plan.strength);
     },
     clear() {

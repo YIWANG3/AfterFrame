@@ -300,6 +300,20 @@ describe("its colours", () => {
     expect(plain).toEqual(photoPalette(cache.content(planPlain({ base, crop: CROP }))));
   });
 
+  // R4's 乙 1: the background's colours do not change when the raster comes, nor with it.
+  it("are the preview's, graded as it is, while the sharp raster is drawn", () => {
+    const { frames, roi, gradedRoi } = sharp();
+    const base = picture("base"), graded = picture("graded");
+    const options = { base, graded, strength: 0.5, crop: CROP, ...GRADED };
+    const cache = createPlainCache();
+    const sharpPlan = planPlain({ ...options, roi, gradedRoi, frames });
+    expect(sharpPlan.tier).toBe("roi");
+    const colours = cache.palette(sharpPlan);
+    expect(drawn().filter((of) => !/^c\d+$/.test(of))).toEqual(["base", "graded"]); // cut, then read
+    expect(colours).toEqual(createPlainCache().palette(planPlain(options)));
+    expect(planPlain({ ...options, roi, gradedRoi, frames }).layoutKey).toBe(planPlain(options).layoutKey);
+  });
+
   it("use the cuts the picture is made of", () => {
     const cache = createPlainCache();
     const base = picture("base"), graded = picture("graded");

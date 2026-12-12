@@ -1,18 +1,28 @@
-// When the artboard is drawn, and of what: the real component on react-dom, with
-// composeArtboard written down instead of drawn (render/composeArtboard.test.js has
-// what it draws).
+// When the stage's picture of the photo is drawn, and of what: the real component on
+// react-dom. In a frame with composeArtboard written down instead of drawn
+// (render/composeArtboard.test.js has what it draws); without one with what is drawn on
+// the canvas written down.
 
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ArtboardCanvas from "./ArtboardCanvas";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { framedViewOf, photoKeyOf } from "../state/usePlanView";
+import PlanCanvas, { PlanDepthMap } from "./PlanCanvas";
 
 const composed = vi.hoisted(() => []);
 vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
+// The depth map's draws: [the field, where it is placed, the matrix, the canvas's size].
+const depthDraws = vi.hoisted(() => []);
+vi.mock("../render/depthProjection", () => ({
+  depthPlacement: (field, s1) => ({ field: field.name, s1 }),
+  drawDepthField: (ctx, field, placement, m) => depthDraws.push([field.name, placement, m, [ctx.canvas.width, ctx.canvas.height]]),
+}));
 
 // Two cameras, with wide displays, whose pictures load when the test says so.
 const cameras = vi.hoisted(() => ({ assets: {}, loaded: {}, waiting: {} }));
-vi.mock("../mockups", () => ({
+vi.mock("../mockups", async (importOriginal) => ({
+  ...(await importOriginal()),
   mockupById: (id) => cameras.assets[id] || null,
   mockupImageIfLoaded: (id) => cameras.loaded[id] || null,
   loadMockupImage: (id) => new Promise((resolve) => { (cameras.waiting[id] ||= []).push(resolve); }),
@@ -35,7 +45,7 @@ const density = (dpr) => act(async () => {
 });
 class FakeNode {
   constructor(tag, document) {
-    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {} });
+    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {}, dataset: {} });
     this.namespaceURI = "http://www.w3.org/1999/xhtml";
   }
 
@@ -59,7 +69,14 @@ function fakeCanvas(document) {
       },
     });
   }
-  node.getContext = () => ({ setTransform() {}, clearRect() {} });
+  // What is drawn on it: the pictures, with the alpha and the compositing of each.
+  node.drawn = [];
+  const ctx = {
+    canvas: node, globalAlpha: 1, globalCompositeOperation: "source-over",
+    setTransform() {}, clearRect() { node.drawn = []; },
+    drawImage(picture) { node.drawn.push([picture.of, ctx.globalAlpha, ctx.globalCompositeOperation]); },
+  };
+  node.getContext = () => ctx;
   canvas = node;
   return node;
 }
@@ -90,14 +107,40 @@ const plainOf = (key, photo = { width: 1000, height: 600, of: key }) => ({
   key, tier: "preview", lutId: null, get: () => photo, palette: () => { paletteAsked += 1; return PALETTE; },
 });
 
+// The view plan of an artboard of the shape `rect` shows, the photo where `contentRect`
+// has it on it (not their size on screen: a plan is the same for any zoom), with the
+// background, the photo's style and the camera given; at 2400 px across. `drawn` false:
+// nothing around the photo (the split tool's stand-in of a photo without a frame).
+const near = (v) => Math.round(v * 1e6) / 1e6;
+function planOf({ rect, contentRect, bg, photoStyle, mockup, drawn = true }) {
+  const k = 2400 / rect.width;
+  const asset = mockup ? cameras.assets[mockup.id] : null;
+  return {
+    size: { w: 2400, h: near(rect.height * k) },
+    fill: { drawn, bg },
+    ops: [
+      ...(asset ? [{ op: "camera", spec: mockup, asset }] : []),
+      {
+        op: "image", style: photoStyle,
+        place: { x: near((contentRect.x - rect.x) * k), y: near((contentRect.y - rect.y) * k), w: near(contentRect.width * k), h: near(contentRect.height * k) },
+      },
+    ],
+  };
+}
+
 let root;
 let container;
 let strict;
 let handle;
 let props;
+// The props of before the plan (a background, a style, a camera and the draft given
+// one by one), as usePlanView makes them into a view.
 const show = (patch = {}) => {
   props = { ...props, ...patch };
-  const artboard = <ArtboardCanvas ref={handle} {...props} />;
+  const { contentDims, bg, photoStyle, mockup, plain, drawn, ...rest } = props;
+  const view = framedViewOf(planOf({ ...props }), { draft: plain, contentDims });
+  const palette = { key: `palette:${plain.key}`, get: plain.palette };
+  const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} {...rest} />;
   return act(async () => root.render(strict ? <StrictMode>{artboard}</StrictMode> : artboard));
 };
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -116,6 +159,7 @@ beforeEach(() => {
   container = stubDocument();
   root = createRoot(container);
   props = { ...view(), contentDims: { width: 2000, height: 1200 }, bg: { color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
+  depthDraws.length = 0;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -145,14 +189,20 @@ describe("what is drawn", () => {
 
   it("says on the page what it shows", async () => {
     await show({ bg: null });
-    expect(canvas.attributes).toMatchObject({ "data-frame-background": "solid", "data-artboard-tier": "preview" });
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "solid" });
     expect(canvas.attributes).not.toHaveProperty("data-frame-mockup");
     expect(canvas.attributes).not.toHaveProperty("data-mockup-ready");
     expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
     await show({ bg: { mode: "blur" }, mockup: { id: "a" }, plain: { ...plainOf("photo"), tier: "roi" } });
-    expect(canvas.attributes).toMatchObject({
-      "data-frame-background": "blur", "data-artboard-tier": "roi", "data-frame-mockup": "a", "data-mockup-ready": "false",
-    });
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "blur", "data-frame-mockup": "a", "data-mockup-ready": "false" });
+  });
+
+  it("says nothing of a frame where there is nothing around the photo (the split tool's stand-in)", async () => {
+    await show({ drawn: false, mockup: { id: "a" } });
+    expect(composed).toHaveLength(1);
+    for (const name of ["data-frame-background", "data-frame-mockup", "data-mockup-ready", "data-plan-canvas", "data-plan-tier"]) {
+      expect(canvas.attributes).not.toHaveProperty(name);
+    }
   });
 
   it("as the stage's picture of the photo says so, and which tier it is drawn from, and tells of each draw", async () => {
@@ -379,11 +429,206 @@ describe("the camera's picture", () => {
 it("tells the tests what is on it", async () => {
   await show();
   expect(handle.current.canvas).toBe(canvas);
+  expect(handle.current.mode).toBe("artboard");
   expect(handle.current.drawn()).toEqual({
-    key: "photo", tier: "preview", lutId: null, width: 1200, height: 1000, content: { x: 100, y: 100, width: 1000, height: 600 }, settled: true,
+    mode: "artboard", key: "photo", tier: "preview", lutId: null, width: 1200, height: 1000,
+    content: { x: 100, y: 100, width: 1000, height: 600 }, settled: true,
   });
   await show({ plain: { ...plainOf("sharp"), tier: "roi", lutId: "lut" } });
   expect(handle.current.drawn()).toMatchObject({ key: "sharp", tier: "roi", lutId: "lut", settled: true });
   await show({ plain: plainOf("next", null) }); // with none to draw it has the last
   expect(handle.current.drawn()).toMatchObject({ key: "sharp", lutId: "lut", settled: false });
+});
+
+// ── Without a frame ──────────────────────────────────────────────────────────
+
+// A picture of the photo turned (pickPicture's `turned`): `of` names it on the canvas.
+const picture = (of, w, h) => ({ of, width: w, height: h });
+const PREVIEW = picture("preview", 2200, 1467);
+const GRADED = picture("graded", 2200, 1467);
+const RASTER = picture("raster", 1200, 350);
+const RASTER_GRADED = picture("raster-graded", 1200, 350);
+const turnedOf = (base, graded = null) => ({ base, graded, matrix: affine.identity(), size: { w: base.width, h: base.height } });
+const PREVIEW_PICTURE = { turned: turnedOf(PREVIEW), tier: "preview", key: "preview|1", box: { x: 0, y: 0, w: 1, h: 1 } };
+const ROI_BOX = { x: 0.25, y: 0.5, w: 0.5, h: 0.25 };
+// usePlanView's view of the photo without a frame: `photo` the picture to draw, with the
+// LUT's id and strength, and the one under it.
+function photoView({ turned = PREVIEW_PICTURE.turned, tier = "preview", key = "preview|1", box = PREVIEW_PICTURE.box, lutId = null, strength = 1, lower = null, turn = "q0" } = {}) {
+  const photo = { turned, tier, key, box, lutId, strength, lower };
+  return { mode: "photo", plan: null, draft: null, photo, camera: null, keys: { content: photoKeyOf(photo, turn) }, ready: true, failed: false };
+}
+const ROI_VIEW = (more = {}) => photoView({ turned: turnedOf(RASTER), tier: "roi", key: "roi|box", box: ROI_BOX, lower: PREVIEW_PICTURE, ...more });
+// The whole photo turned, on screen: 1100×733.5 at (10, 20).
+const PHOTO_RECT = { x: 10, y: 20, width: 1100, height: 733.5 };
+
+describe("without a frame", () => {
+  let draws;
+  let photoProps;
+  const showPhoto = (patch = {}) => {
+    photoProps = { ...photoProps, ...patch };
+    const photo = <PlanCanvas ref={handle} mode="photo" {...photoProps} />;
+    return act(async () => root.render(strict ? <StrictMode>{photo}</StrictMode> : photo));
+  };
+  const boxOnScreen = () => ["left", "top", "width", "height"].map((side) => parseFloat(canvas.style[side]));
+  beforeEach(() => {
+    draws = 0;
+    photoProps = { rect: PHOTO_RECT, view: photoView(), stage: true, onDraw: () => { draws += 1; } };
+  });
+
+  it("is the turned picture 1:1, where it is on the photo", async () => {
+    await showPhoto();
+    expect([canvas.width, canvas.height]).toEqual([2200, 1467]);
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(draws).toBe(1);
+    expect(handle.current.mode).toBe("photo");
+    expect(handle.current.drawn()).toEqual({
+      mode: "photo", key: "preview|1", tier: "preview", lutId: null, width: 2200, height: 1467,
+      box: { x: 0, y: 0, w: 1, h: 1 }, settled: true, fallback: false,
+    });
+  });
+
+  it("mixes in the LUT's graded copy by its strength", async () => {
+    await showPhoto({ view: photoView({ turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.25 }) });
+    expect(canvas.drawn).toEqual([["preview", 0.75, "source-over"], ["graded", 0.25, "lighter"]]);
+    await showPhoto({ view: photoView({ turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.6 }) });
+    expect(draws).toBe(2);
+    expect(canvas.drawn).toEqual([["preview", 0.4, "source-over"], ["graded", 0.6, "lighter"]]);
+  });
+
+  it("the sharp raster in its own part of the photo, the picture and its box changed in one render", async () => {
+    await showPhoto();
+    await showPhoto({ view: ROI_VIEW() });
+    expect([canvas.width, canvas.height]).toEqual([1200, 350]);
+    expect(canvas.drawn).toEqual([["raster", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10 + 0.25 * 1100, 20 + 0.5 * 733.5, 0.5 * 1100, 0.25 * 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ tier: "roi", key: "roi|box", box: ROI_BOX, settled: true });
+    expect(canvas.dataset.planTier).toBe("roi");
+    await showPhoto({ view: photoView() });
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(canvas.dataset.planTier).toBe("preview");
+    expect(draws).toBe(3);
+  });
+
+  it("is not drawn again for a pan or a zoom, which move its box, nor for a render that changes nothing", async () => {
+    await showPhoto({ view: ROI_VIEW() });
+    await showPhoto({ rect: { x: -400.25, y: 3, width: 2200, height: 1467 } });
+    expect(boxOnScreen()).toEqual([-400.25 + 550, 3 + 733.5, 1100, 366.75]);
+    await showPhoto({ view: ROI_VIEW() });
+    await wait(1000);
+    expect(draws).toBe(1);
+  });
+
+  it("is drawn again for another picture, turn or mirror, LUT or strength", async () => {
+    await showPhoto();
+    const views = [
+      photoView({ key: "preview|2" }), photoView({ key: "preview|2", turn: "q1" }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, GRADED), lutId: "lut" }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.5 }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, picture("graded", 2200, 1467)), lutId: "lut", strength: 0.5 }),
+    ];
+    for (const [k, view] of views.entries()) {
+      await showPhoto({ view });
+      expect(draws).toBe(k + 2);
+    }
+  });
+
+  it("falls back on the preview under the raster where the raster has been let go of", async () => {
+    await showPhoto({ view: ROI_VIEW({ turned: turnedOf(picture("raster", 0, 0)) }) });
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ tier: "preview", key: "preview|1", fallback: true, settled: true });
+    // Graded as the raster was to be.
+    await showPhoto({
+      view: ROI_VIEW({
+        turned: turnedOf(picture("raster", 0, 0), RASTER_GRADED), lutId: "lut", strength: 0.5,
+        lower: { ...PREVIEW_PICTURE, turned: turnedOf(PREVIEW, GRADED) },
+      }),
+    });
+    expect(canvas.drawn).toEqual([["preview", 0.5, "source-over"], ["graded", 0.5, "lighter"]]);
+  });
+
+  it("is nothing before there is a picture, and keeps the last where none is given", async () => {
+    await showPhoto({ view: { ...photoView(), photo: null, keys: { content: null } } });
+    expect(draws).toBe(0);
+    expect(handle.current.drawn()).toBe(null);
+    await showPhoto({ view: photoView() });
+    await showPhoto({ view: { ...photoView(), photo: null, keys: { content: null } } });
+    expect(draws).toBe(1);
+    expect(handle.current.drawn()).toMatchObject({ tier: "preview", settled: false });
+  });
+
+  it("lets the pointer through, unless it is what the photo is taken hold of by", async () => {
+    await showPhoto();
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+    const hit = { onPointerDown: () => {}, onDoubleClick: () => {}, cursor: "grab" };
+    await showPhoto({ hit });
+    expect(canvas.className || canvas.attributes.class).not.toContain("pointer-events-none");
+    expect(canvas.style.cursor).toBe("grab");
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]); // React's style leaves the box alone
+    await showPhoto({ hit: null });
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+  });
+
+  it("says nothing of a frame, and is the stage's picture only as it", async () => {
+    await showPhoto({ view: ROI_VIEW() });
+    for (const name of ["data-frame-background", "data-frame-mockup", "data-mockup-ready"]) expect(canvas.attributes).not.toHaveProperty(name);
+    expect(canvas.attributes["data-plan-canvas"]).toBe("true");
+    expect(canvas.dataset.planTier).toBe("roi");
+    await showPhoto({ stage: false });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-canvas");
+    expect(canvas.dataset).not.toHaveProperty("planTier");
+  });
+
+  it.each([["plain", false], ["StrictMode", true]])("a canvas mounted anew is drawn before it is seen, though it shows what the last one did (%s)", async (_, isStrict) => {
+    strict = isStrict;
+    // Back from another tool (Split → Crop): the same view, another canvas.
+    await showPhoto();
+    const first = canvas;
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await showPhoto();
+    expect(canvas).not.toBe(first);
+    expect(draws).toBe(2);
+    expect([canvas.width, canvas.height]).toEqual([2200, 1467]);
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ settled: true });
+  });
+});
+
+it.each([["plain", false], ["StrictMode", true]])("in a frame, a canvas mounted anew is drawn before it is seen (%s)", async (_, isStrict) => {
+  strict = isStrict;
+  await show();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await show();
+  expect(composed).toHaveLength(2);
+  expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+  expect(handle.current.drawn()).toMatchObject({ settled: true });
+});
+
+describe("the depth map", () => {
+  const FIELD = { name: "depth" };
+  const NEXT = { name: "depth again" };
+  const showDepth = (props) => act(async () => root.render(<PlanDepthMap {...props} />));
+
+  it("is drawn by the field's pixels, turned and mirrored as the photo is, and again only for another field, turn or mirror", async () => {
+    const preview = { w: 2200, h: 1467 };
+    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1 }, style: { left: "0px" } });
+    expect(depthDraws).toHaveLength(1);
+    const [name, placement, m, size] = depthDraws[0];
+    expect([name, placement, size]).toEqual(["depth", { field: "depth", s1: preview }, [1467, 2200]]);
+    // The photo's top left corner goes to the top right, turned a quarter clockwise.
+    expect(affine.apply(m, [0, 0]).map((v) => Math.round(v))).toEqual([1467, 0]);
+    await showDepth({ field: FIELD, preview: { ...preview }, turn: { quarterTurns: 1 }, style: { left: "-30px", width: "4000px" } });
+    expect(depthDraws).toHaveLength(1);
+    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
+    await showDepth({ field: NEXT, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
+    expect(depthDraws.map(([field, , , drawnSize]) => [field, drawnSize])).toEqual([
+      ["depth", [1467, 2200]], ["depth", [1467, 2200]], ["depth again", [1467, 2200]],
+    ]);
+    expect(canvas.attributes["data-depth-map"]).toBe("true");
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+  });
 });

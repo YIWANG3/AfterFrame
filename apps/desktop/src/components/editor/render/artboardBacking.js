@@ -1,5 +1,5 @@
 // How the artboard on screen is drawn on a canvas: how many pixels it gets, and what
-// makes it be drawn again (components/ArtboardCanvas.jsx). Pure.
+// makes it be drawn again (components/PlanCanvas.jsx). Pure.
 
 // The artboard zoomed in is larger than the stage, and the preview has no more than
 // this to show. Past it the canvas is stretched.
@@ -34,7 +34,7 @@ export function artboardBacking({ rect, contentRect, dpr = 1, maxEdge = MAX_EDGE
 // plain fraction, a half often, and must not fall half way between two steps, where a
 // rounding error in the view would move it back and forth.
 const LAYOUT_STEPS = 1e5 * Math.SQRT1_2;
-const inSteps = (part, whole) => Math.round((part / whole) * LAYOUT_STEPS);
+export const inSteps = (part, whole) => Math.round((part / whole) * LAYOUT_STEPS);
 
 // What the canvas shows, as two strings:
 //   content  what is in it: the photo, what is around it, and where. Not where the

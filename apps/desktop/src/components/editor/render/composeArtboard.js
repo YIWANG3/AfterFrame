@@ -1,6 +1,6 @@
 // A photo on its artboard: the background, the camera it plays back on, its
 // shadow, its rounded corners and the photo. One drawing for the editor's
-// preview (components/ArtboardCanvas.jsx), the saved file, the template
+// preview (components/PlanCanvas.jsx), the saved file, the template
 // thumbnails and the agent's apply_frame, so they can't drift apart. It works
 // out no sizes and draws no layers; a scrim on the photo is the caller's, who
 // knows whether it has one to draw on.
