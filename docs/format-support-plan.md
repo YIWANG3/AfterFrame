@@ -234,6 +234,8 @@ export const EXPORT_FORMATS = { jpeg: ".jpg", png: ".png", webp: ".webp" };
 
 ### 4.8 不做什么
 
+> 2026-12-11 更新：[配乐试听方案](audio-library.md) 在桌面版加入纯音频，以下是当时的范围。
+
 - 不做 Eagle 的"任意文件入库 + 自定义缩略图"。AfterFrame 的定位是选片，catalog 里只放照片和视频。
 - 不做音频、字体、Office、3D、源文件（除 PSD）。
 - 不做第三方格式插件；注册表的 `decode` 字段是将来插件声明的接口雏形，但本文到内部注册表为止。

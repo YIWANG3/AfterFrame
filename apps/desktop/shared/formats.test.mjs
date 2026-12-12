@@ -16,6 +16,7 @@ import {
   mimeForExport,
   needsBrowserTranscode,
   saveFilters,
+  mediaMime,
   videoMime,
 } from "./formats.mjs";
 
@@ -54,6 +55,17 @@ test("an <img> shows JPEG-like originals and a transcoded HEIF, PSD or TIFF, not
   assert.equal(browserDecodesOriginal("/p/B0000333.3FR"), false);
   assert.equal(browserShowsOriginal("/p/B0000333.3FR"), false);
   assert.equal(browserShowsOriginal(""), false);
+});
+
+test("standalone audio is watched and streamed, never decoded as a photo", () => {
+  for (const [ext, mime] of Object.entries({ MP3: "mpeg", wav: "wav", flac: "flac", m4a: "mp4", aac: "aac", ogg: "ogg" })) {
+    const path = "track." + ext;
+    assert.equal(kindOf(path), "audio");
+    assert.ok(isImportable(path) && MEDIA_RE.test(path));
+    assert.equal(browserShowsOriginal(path), false);
+    assert.equal(mediaMime(path), "audio/" + mime);
+  }
+  assert.equal(mediaMime("clip.mov"), "video/quicktime");
 });
 
 test("video MIME types for the range server", () => {

@@ -67,6 +67,7 @@ class DetailSourcePendingTest(unittest.TestCase):
         with mock.patch.object(detail_module, "probe", side_effect=AssertionError("statted the share")):
             detail = asset_detail(self.connection, self.catalog.root, asset_id=asset_id, live_source=False)
         assert detail is not None
+        self.assertFalse(detail["source_local"])
         self.assertEqual((detail["exists_on_disk"], detail["source_offline"], detail["source_pending"]), (True, False, True))
 
     def test_the_agents_and_a_photo_on_the_system_disk_get_the_live_stat(self) -> None:
@@ -74,12 +75,14 @@ class DetailSourcePendingTest(unittest.TestCase):
         shared.unlink()
         detail = asset_detail(self.connection, self.catalog.root, asset_id=on_share)
         assert detail is not None
+        self.assertFalse(detail["source_local"])
         self.assertEqual((detail["exists_on_disk"], detail["source_pending"]), (False, False))
 
         local, original = self.photo(self.base / "Local")
         original.unlink()
         detail = asset_detail(self.connection, self.catalog.root, asset_id=local, live_source=False)
         assert detail is not None
+        self.assertTrue(detail["source_local"])
         self.assertEqual((detail["exists_on_disk"], detail["source_pending"]), (False, False))
 
     def test_the_command_takes_the_inspectors_flag(self) -> None:

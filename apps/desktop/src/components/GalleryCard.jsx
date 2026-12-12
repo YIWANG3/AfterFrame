@@ -4,23 +4,15 @@
 
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Unlink, Unplug, ScanFace, Flag, FlagOff, Play } from "lucide-react";
+import { Unlink, Unplug, ScanFace, Flag, FlagOff, AudioLines, Play } from "lucide-react";
 import api from "../api";
-import { fileName, galleryInfoLabel, localFileUrl } from "../utils/format";
+import { fileName, formatDuration, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
+import AudioArtwork from "./AudioArtwork";
+import { AuditionButton, NowPlayingBars } from "./AuditionControl";
+import { useAuditionStatus } from "./audioAudition";
 import { awaitingThumbnail, cardImagePath } from "./galleryRepair";
 import { CAPTION_HEIGHT } from "./galleryLayout";
-
-// mm:ss (or h:mm:ss) for the video duration badge.
-function formatDuration(seconds) {
-  const total = Math.round(Number(seconds) || 0);
-  if (total <= 0) return "0:00";
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
 
 function clearAssetDragMarkers() {
   window.__mediaWorkspaceDraggingAssetId = null;
@@ -114,6 +106,8 @@ const GalleryCard = memo(function GalleryCard({
   onPreviewLoaded,
 }) {
   const { t } = useTranslation("nav");
+  const isAudio = item.asset_type === "audio";
+  const audition = useAuditionStatus(isAudio ? item.asset_id : null);
   const title = fileName(item.image_path) || item.stem;
   // Nothing to show until the thumbnail is made. While an import runs, it is
   // on its way: the import makes thumbnails in batches behind its reading.
@@ -125,6 +119,7 @@ const GalleryCard = memo(function GalleryCard({
   // Video hover-scrub: lazily fetch a keyframe filmstrip on first hover, then
   // map cursor-x → frame so dragging across the card scrubs the clip.
   const isVideo = item.asset_type === "video";
+  const duration = item.image_metadata?.duration;
   const [hoverFrames, setHoverFrames] = useState(null);
   // Natural aspect of the loaded preview: in contain mode (justified) the
   // drawn photo can be smaller than the cell, and the selection frame must
@@ -245,7 +240,17 @@ const GalleryCard = memo(function GalleryCard({
         onMouseMove={isVideo ? onVideoMove : undefined}
         onMouseLeave={isVideo ? onVideoLeave : undefined}
       >
-        {awaiting ? (
+        {isAudio ? (
+          <AudioArtwork
+            item={item}
+            className="h-full w-full"
+            fit={fit}
+            eager={false}
+            scrollRootRef={containerRef}
+            revision={bustToken}
+            onNaturalSize={onNaturalSize}
+          />
+        ) : awaiting ? (
           <div className="flex h-full w-full items-center justify-center text-[11px] text-muted" data-preview-pending={importRunning ? "true" : undefined}>
             {importRunning ? t("gallery.previewPending") : t("gallery.noPreview")}
           </div>
@@ -315,10 +320,12 @@ const GalleryCard = memo(function GalleryCard({
             {t("gallery.rawPair")}
           </div>
         ) : null}
-        {item.asset_type === "video" ? (
+        {isAudio ? <AuditionButton item={item} /> : null}
+        {isVideo || (isAudio && (cardPath || duration || audition)) ? (
           <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
-            <Play className="h-2.5 w-2.5 fill-current" />
-            {formatDuration(item.image_metadata?.duration)}
+            {isVideo && <Play className="h-2.5 w-2.5 fill-current" />}
+            {isAudio && (audition ? <NowPlayingBars status={audition} /> : cardPath && <AudioLines size={12} />)}
+            {isVideo || duration ? formatDuration(duration) : null}
           </div>
         ) : null}
       </div>
@@ -331,7 +338,7 @@ const GalleryCard = memo(function GalleryCard({
               selected ? "text-text" : "text-text/92",
             ].join(" ")}
           >
-            {title}
+            {isAudio ? item.image_metadata?.title || item.stem || title : title}
           </div>
           <div className={`mt-0.5 truncate text-[10px] leading-[1.3] ${selected ? "text-muted" : "text-muted2"}`}>
             {galleryInfoLabel(item)}

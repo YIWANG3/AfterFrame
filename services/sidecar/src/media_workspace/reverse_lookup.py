@@ -14,6 +14,7 @@ from sqlite3 import Row
 from typing import Any
 
 from . import exiftool, formats, source_presence
+from .audio import probe as probe_audio
 from .config import Thresholds
 from .db import (
     get_registry,
@@ -26,10 +27,10 @@ from .db import (
     load_raw_candidates_taken_between,
     rejected_raw_sources,
     upsert_catalog_root,
+    upsert_clip_asset,
     upsert_image_asset,
     upsert_raw_asset,
     upsert_registry,
-    upsert_video_asset,
 )
 from .db.maintenance import claim_moved_original
 from .db.raw_pairs import pair_asset
@@ -958,7 +959,7 @@ def resolve_image_batch(
                         # The catalog doesn't hold what matching reads: read it.
                         known_asset_id = None
                 if known_asset_id is not None and decision is None:
-                    if kind != "video" and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
+                    if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
                         raw_pairs_made += 1
                     registry = get_registry(connection, resolved, resolved=True)
                     if registry is not None:
@@ -1007,7 +1008,7 @@ def resolve_image_batch(
                     if kind == "raw":
                         has_raw_assets = True
                         has_raw_sources = True
-                if kind != "video" and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
+                if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
                     raw_pairs_made += 1
                 counts.setdefault(decision.status, 0)
                 counts[decision.status] += 1
@@ -1066,8 +1067,8 @@ def _index_file(connection, path: Path, kind: str | None, *, thresholds: Thresho
     if nested:
         connection.execute("SAVEPOINT import_file")
     try:
-        if kind == "video":
-            decision = index_video_file(connection, path.resolve(), commit=False)
+        if kind in ("video", "audio"):
+            decision = index_clip_file(connection, path.resolve(), kind, commit=False)
         elif kind == "raw":
             decision = index_raw_file(connection, path.resolve(), commit=False)
         else:
@@ -1102,7 +1103,7 @@ def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision
     """Index a RAW as a browseable asset_type='raw' entry — EXIF + dims, no RAW
     matching. The original RAW can't be displayed by the renderer, so its preview
     (rendered by macOS) is the stand-in everywhere; see the preview pipeline.
-    Mirrors index_video_file: rides the registry-based browse as 'unmatched'."""
+    Mirrors index_clip_file: rides the registry-based browse as 'unmatched'."""
     resolved = path.resolve()
     # Its size is LibRaw's, cropped to the image the camera delivers.
     metadata = extract_raw_metadata(resolved, fingerprint_mode="head-tail", metadata_profile="full")
@@ -1140,24 +1141,25 @@ def index_raw_file(connection, path: Path, commit: bool = True) -> MatchDecision
     return decision
 
 
-def index_video_file(connection, path: Path, commit: bool = True) -> MatchDecision:
-    """Index a video as asset_type='video' — probe metadata, no RAW matching."""
+def index_clip_file(connection, path: Path, kind: str, commit: bool = True) -> MatchDecision:
+    """Audio and video use the same file identity and never take a RAW partner."""
     resolved = path.resolve()
     stat = resolved.stat()
     with resolved.open("rb") as handle:
         fingerprint = quick_fingerprint_from_handle(handle, stat.st_size, mode="head-tail")
-    claimed = claim_moved_original(connection, "video", resolved, fingerprint) is not None
+    claimed = claim_moved_original(connection, kind, resolved, fingerprint) is not None
     previous_signature = _previous_asset_signature(connection, resolved)
     existing = connection.execute(
         "SELECT asset_id FROM asset_files WHERE path = ?", (str(resolved),)
     ).fetchone()
     preexisting = existing is not None
-    asset_id = str(existing["asset_id"]) if existing else stable_asset_id("video", fingerprint, str(resolved))
-    metadata = probe_video(resolved) or {}
+    asset_id = str(existing["asset_id"]) if existing else stable_asset_id(kind, fingerprint, str(resolved))
+    metadata = probe_audio(resolved) if kind == "audio" else probe_video(resolved) or {}
     # Lightroom can't write stars into a clip, so a rated video has a sidecar.
-    sidecar = sidecar_path(resolved)
-    upsert_video_asset(
+    sidecar = sidecar_path(resolved) if kind == "video" else None
+    upsert_clip_asset(
         connection,
+        asset_type=kind,
         path=str(resolved),
         asset_id=asset_id,
         stem=resolved.stem,
@@ -1191,7 +1193,7 @@ def index_video_file(connection, path: Path, commit: bool = True) -> MatchDecisi
     return decision
 
 
-# Image exports, RAWs and videos share the "import an image folder" scan; the
+# Image exports, RAWs, videos and audio share the "import an image folder" scan; the
 # batch loop branches by kind (videos skip RAW matching). The registry says
 # what counts.
 MEDIA_EXTENSIONS = formats.IMPORTABLE_EXTENSIONS

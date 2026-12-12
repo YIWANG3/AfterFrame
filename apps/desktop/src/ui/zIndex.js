@@ -19,6 +19,7 @@ export const Z = {
   drawer: 200, //          the sidebar on a small screen (index.css, .compact-menu and around), over the gallery's toolbar
   designSystem: 9000, //   the dev-only design system panel (its launcher sits one rung below)
   lightbox: 10050,
+  audio: 10060, // the audition controls stay reachable over the filmstrip
   editor: 10100, //        editor / full-screen work surfaces
   overlay: 10200, //       collage, before/after compare
   overlayTop: 10210, //    modals stacked above the editor (provider/style modals, the collage's picker)

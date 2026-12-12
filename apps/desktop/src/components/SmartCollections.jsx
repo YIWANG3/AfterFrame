@@ -3,6 +3,7 @@
 // in them is decided by their conditions (hooks/workspaceLogic.rulesFromScope).
 // Like the other two sections the heading has a search, which narrows the rows
 // to the names that hold it (the same rule as the manager's Smart tab).
+import { coverImagePath } from "./galleryRepair";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EyeOff, FolderCog, FolderInput, Image as ImageIcon, List, ListFilter, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
@@ -58,7 +59,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
         if (c.rules && (c.item_count || 0) > 0) {
           try {
             const rows = await api.browseImages({ status: "all", base: c.rules, limit: 1, offset: 0 });
-            path = rows?.[0]?.preview_path || rows?.[0]?.image_path || null;
+            path = coverImagePath(rows?.[0]);
           } catch { path = null; }
         }
         next[c.collection_id] = { path, key: `${c.item_count || 0}:${JSON.stringify(c.rules || null)}` };

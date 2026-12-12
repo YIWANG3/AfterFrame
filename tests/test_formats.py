@@ -23,7 +23,7 @@ class RegistryTest(unittest.TestCase):
     def test_every_extension_is_lower_case_dotted_and_listed_once(self) -> None:
         seen: dict[str, str] = {}
         for fmt in formats.REGISTRY:
-            self.assertIn(fmt.kind, ("image", "raw", "video"), fmt.family)
+            self.assertIn(fmt.kind, ("image", "raw", "video", "audio"), fmt.family)
             for ext in fmt.extensions:
                 self.assertTrue(ext.startswith(".") and ext == ext.lower(), ext)
                 self.assertNotIn(ext, seen, f"{ext} is both {seen.get(ext)} and {fmt.family}")
@@ -37,6 +37,7 @@ class RegistryTest(unittest.TestCase):
             ".png", ".psd", ".tif", ".tiff", ".webp",
         })
         self.assertEqual(formats.VIDEO_EXTENSIONS, {".3gp", ".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mts", ".webm"})
+        self.assertEqual(formats.AUDIO_EXTENSIONS, {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav"})
         self.assertEqual(len(formats.RAW_EXTENSIONS), 38)
         self.assertEqual(MEDIA_EXTENSIONS, formats.IMPORTABLE_EXTENSIONS)
         self.assertEqual(SUPPORTED_IMAGE_EXTS, {".bmp", ".gif", ".jpg", ".jpeg", ".jfif", ".jpe", ".insp", ".png", ".psd", ".webp", ".tif", ".tiff"})
@@ -113,6 +114,7 @@ class DockDropTypesTest(unittest.TestCase):
             return {f".{ext}" for ext in declared[name]["CFBundleTypeExtensions"]}
 
         self.assertEqual(extensions("Photo"), formats.IMAGE_EXTENSIONS | formats.RAW_EXTENSIONS)
+        self.assertEqual(extensions("Audio"), formats.AUDIO_EXTENSIONS)
         self.assertEqual(extensions("Video"), formats.VIDEO_EXTENSIONS)
         self.assertEqual(declared["Folder"]["LSItemContentTypes"], ["public.folder"])
         # Accepts drops, but never becomes what Finder opens these files with.

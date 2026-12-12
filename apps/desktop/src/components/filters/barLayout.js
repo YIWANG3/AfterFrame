@@ -6,7 +6,7 @@
 // taken. Library: the state of the catalog record, for upkeep.
 export const FACET_GROUPS = [
   { id: "organize", slots: ["rating", "flag", "tag", "in_collection"] },
-  { id: "capture", slots: ["date", "camera", "lens", "extension", "orientation", "iso", "aperture", "focal"] },
+  { id: "capture", slots: ["date", "camera", "lens", "asset_type", "extension", "orientation", "iso", "aperture", "focal"] },
   { id: "content", slots: ["person_group", "color", "text"] },
   { id: "place", slots: ["country", "city"] },
   { id: "library", slots: ["missing", "has_raw", "annotated", "location_source"] },

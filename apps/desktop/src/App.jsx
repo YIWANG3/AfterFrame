@@ -29,6 +29,7 @@ import Toolbar, { DISPLAY_MODE_KEYS } from "./components/Toolbar";
 import Gallery from "./components/Gallery";
 import Inspector from "./components/Inspector";
 import JobDock from "./components/JobDock";
+import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import EditorOverlay from "./components/EditorOverlay";
 import SettingsOverlay from "./components/SettingsOverlay";
@@ -154,6 +155,7 @@ export default function App() {
   // shows (the view, the filters) starts fresh.
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
   const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
+  const audioPlayer = useRef(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   // A phone or a tablet held upright (the web build): one pane at a time.
   const phoneLayout = usePhoneLayout();
@@ -193,6 +195,7 @@ export default function App() {
   // export can join that folder, so it is taken at open time, not at export.
   const [collageSourceId, setCollageSourceId] = useState(null);
   function openCollage(items) {
+    if (items.some((item) => item.asset_type === "audio")) return;
     setCollageSourceId(workspace.activeCollectionId || null);
     setCollageItems(items);
   }
@@ -843,6 +846,9 @@ export default function App() {
   agentViewRef.current = ({ view, assetIds }) => {
     const ids = (assetIds || []).map(String);
     const items = ids.map((id) => itemById.get(id)).filter(Boolean);
+    if (["editor", "collage"].includes(view) && items.some((item) => item.asset_type === "audio")) {
+      throw new Error("cannot edit audio");
+    }
     switch (view) {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
@@ -978,6 +984,11 @@ export default function App() {
   function openLightboxForItem(assetId) {
     if (!assetId) return;
     selectSingle(assetId);
+    const item = itemById.get(assetId);
+    if (item?.asset_type === "audio") {
+      audioPlayer.current?.audition(item);
+      return;
+    }
     setProofMode(false);
     setLightboxOpen(true);
   }
@@ -1331,7 +1342,7 @@ export default function App() {
           : itemById.get(workspace.selectedAssetId);
     if (!nextItem) return;
     // The image editor (crop/text/stickers/repaint) doesn't apply to video.
-    if (nextItem.asset_type === "video") return;
+    if (nextItem.asset_type === "video" || nextItem.asset_type === "audio") return;
     // Decision (a): no full-quality editing on a missing original — the editor
     // would have only the downscaled preview to work from. Send them to relink.
     if (nextItem.exists_on_disk === false) {
@@ -1351,7 +1362,7 @@ export default function App() {
     if (assetIds?.length !== 2) return;
     const a = itemById.get(assetIds[0]);
     const b = itemById.get(assetIds[1]);
-    if (!a?.image_path || !b?.image_path) return;
+    if (!a?.image_path || !b?.image_path || a.asset_type === "audio" || b.asset_type === "audio") return;
     setCompareState({ items: [a, b] });
   }
 
@@ -1394,7 +1405,8 @@ export default function App() {
   }
 
   function openPhotoExport(ids) {
-    const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video");
+    // Video and audio have no picture for the export presets to render.
+    const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video" && item.asset_type !== "audio");
     if (photos.length) setExportItems(photos);
     else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
   }
@@ -1501,6 +1513,10 @@ export default function App() {
         return true;
       case "lightbox.toggle":
         if (!workspace.selectedAssetId) return false;
+        if (!lightboxOpen && itemById.get(workspace.selectedAssetId)?.asset_type === "audio") {
+          audioPlayer.current?.audition(itemById.get(workspace.selectedAssetId));
+          return true;
+        }
         setLightboxOpen((current) => !current);
         return true;
       case "lightbox.proof":
@@ -1579,7 +1595,8 @@ export default function App() {
     }
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
-      if (hit.id === "photo.openExternal" && event.repeat) {
+      if (event.repeat && (hit.id === "photo.openExternal" ||
+        (hit.id === "lightbox.toggle" && itemById.get(workspace.selectedAssetId)?.asset_type === "audio"))) {
         event.preventDefault();
         return;
       }
@@ -1622,6 +1639,11 @@ export default function App() {
   // The selected photo's details: the grid's right pane, and the lightbox's.
   const inspectorProps = {
     detail: workspace.detail,
+    // The gallery's row, not the detail: the player compares the two.
+    onAudition: (assetId) => {
+      const item = itemById.get(assetId);
+      if (item) audioPlayer.current?.audition(item);
+    },
     // The folder on disk the photo is in, opened as a place.
     onOpenFolder: api.has("listFolders") ? (path) => {
       goToGallery();
@@ -2106,7 +2128,9 @@ export default function App() {
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
       </div>
+      <AudioPlayer key={activeCatalogPath} ref={audioPlayer} dark={lightboxOpen} />
       <Lightbox
+        onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}
         items={featureView ? featureViewState.lightboxItems : currentItems}
         currentIndex={featureView ? featureViewState.lightboxIndex : Math.max(selectedIndex, 0)}

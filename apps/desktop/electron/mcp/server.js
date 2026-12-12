@@ -24,7 +24,7 @@ const SERVER_INFO = { name: "afterframe", version: require("../../package.json")
 const SERVER_INSTRUCTIONS = `AfterFrame is a desktop photo library the user is running right now. You are operating on their real catalog.
 
 Domain model:
-- ASSET: one photo or video (an export/processed file, optionally paired with its RAW source file). Identified by asset_id; asset_type tells photos and videos apart.
+- ASSET: one photo, video or audio file (an export/processed file, optionally paired with its RAW source file). Identified by asset_id; asset_type identifies the media type.
 - RESOURCE SET (version stack): a family of versions of the same photo — original, crops, text overlays, AI repaints. crop_assets/add_text add versions. No tool here writes over an original file; the user can, with Overwrite in the app's editor, and the photo then keeps its asset_id with the new pixels.
 - COLLECTION: an album the user arranges in the app. A manual collection holds the photos added to it (collections nest, any depth); a SMART collection is a saved filter (the same conditions search_assets takes) that fills itself and stays current; create and edit both with manage_collections. Photos cannot be added to a smart collection by hand. The app calls these Collections; older versions called the manual ones folders.
 - FOLDER: a directory on disk the library's photos are in, a read-only mirror of the disk (maintain_library list_folders). The app never renames, moves or deletes a folder; the user can move photos' files from one folder to another with Move Files To… in the app. search_assets folder filters by one. A collection never follows a folder.

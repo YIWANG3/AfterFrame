@@ -153,6 +153,8 @@
     "formatsSubtitle": "导入时会收下的文件类型。文件夹里的其他文件会被跳过并在导入结果里计数；边车文件（.xmp、.thm）静默跳过。",
     "formatsPhotos": "照片",
     "formatsRaw": "RAW",
+    "formatsAudio": "音频",
+    "audioCount_other": " · {{count}} 段音频",
     "formatsVideo": "视频",
     "cacheStorage": "缓存与存储",
     "cacheSummary": "AfterFrame 会自动清理较早的缓存。视频代理上限为 2 GB，原图渲染为 1 GB，深度图和视频预览帧各为 256 MB。",

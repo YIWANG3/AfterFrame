@@ -816,6 +816,7 @@ def summary(connection: sqlite3.Connection) -> dict[str, int]:
         "assets": sum(by_type.values()),
         "raw_assets": by_type.get("raw", 0),
         "image_assets": by_type.get("image", 0),
+        "audio_assets": by_type.get("audio", 0),
         "browse_assets": views["browse_assets"],
         "roots": int(connection.execute("SELECT COUNT(*) FROM catalog_roots WHERE is_active = 1").fetchone()[0]),
         "preview_ready": previews.get("preview", 0),

@@ -110,9 +110,14 @@ def _run(command: Sequence[str], timeout: float | None) -> bytes:
     return out
 
 
-def _probe_json(ffprobe: str, path: Path) -> dict[str, Any]:
+# Standalone recordings are local files, never playlists or other protocols.
+_AUDIO_INPUT = ["-protocol_whitelist", "file", "-format_whitelist", "mp3,aac,ogg,flac,wav,mov"]
+
+
+def _probe_json(ffprobe: str, path: Path, *, audio_only: bool = False) -> dict[str, Any]:
+    options = _AUDIO_INPUT if audio_only else []
     out = _run(
-        [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+        [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", *options, str(path)],
         PROBE_TIMEOUT_SECONDS,
     )
     try:
@@ -128,6 +133,41 @@ def _number(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+
+def audio_info(path: Path) -> tuple[float | None, bool]:
+    """Recording duration and whether the container has an attached picture."""
+    tools = find_tools()
+    if tools is None:
+        return None, False
+    try:
+        info = _probe_json(tools[1], path, audio_only=True)
+    except (VideoToolError, OSError):
+        return None, False
+    streams = info.get("streams") or []
+    attached = any((stream.get("disposition") or {}).get("attached_pic") for stream in streams)
+    for stream in streams:
+        if stream.get("codec_type") == "audio":
+            duration = _number(stream.get("duration")) or _number((info.get("format") or {}).get("duration"))
+            return duration, attached
+    return None, False
+
+
+def attached_picture(path: Path, limit: int) -> bytes | None:
+    """Copy only an attached picture, never a movie frame. Some Ogg FLAC
+    streams expose their cover to FFprobe but not to ExifTool."""
+    tools = find_tools()
+    if tools is None:
+        return None
+    try:
+        data = _run([
+            tools[0], "-v", "error", "-nostdin", *_AUDIO_INPUT, "-i", str(path),
+            "-map", "0:v:disp:attached_pic", "-c", "copy", "-frames:v", "1",
+            "-fs", str(limit), "-f", "image2pipe", "-",
+        ], PROBE_TIMEOUT_SECONDS)
+    except (VideoToolError, OSError):
+        return None
+    return data if 0 < len(data) <= limit else None
 
 
 def _ratio(value: Any) -> float | None:
