@@ -13,7 +13,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const readline = require("node:readline");
+const { traceImport, requestsDuringImport } = require("./helpers/importTrace");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
@@ -27,7 +27,7 @@ let ctx;
 let root;
 let shoot;
 let files;
-const asked = []; // { at, command, done } for each command the resident sidecar answered
+let asked;
 
 const w = () => ctx.window;
 const card = (file) => w().locator(`[data-gallery-item='true']${byImagePath(file)}`);
@@ -54,11 +54,7 @@ test.beforeAll(async () => {
   files = [];
   for (let index = 0; index < FILES; index += 1) files.push(await writeUniqueJpeg(path.join(shoot, `ImportRefresh_${index}.jpg`)));
   ctx = await launchApp({ testName: "import-refresh-lighter", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
-  const trace = readline.createInterface({ input: ctx.app.process().stdout, crlfDelay: Infinity });
-  trace.on("line", (line) => {
-    const match = /\[sidecar:resident\] (\S+) (\S+) in \d+ms/.exec(line);
-    if (match) asked.push({ at: Date.now(), command: match[2], done: match[1] === "done" });
-  });
+  asked = traceImport(ctx.app);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
 });
 
@@ -75,16 +71,7 @@ test("the grid follows an import as it runs; the filter bar's options are asked 
   // Photos came in all along: the grid was asked again, every few seconds.
   expect(between("browse-images", startedAt, endedAt), `grid pages during a ${seconds} s import`).toBeGreaterThanOrEqual(3);
 
-  // The window can refresh before our next latest-job poll sees the end.
-  // With one import and no queue, only useJobs asks for its result by ID
-  // (get-job). Split the trace there, even if both lines arrived together.
-  let finish;
-  await expect.poll(() => {
-    finish = asked.findIndex((entry, i) => i >= traceStart && entry.command === "get-job" && entry.done);
-    if (finish < 0) return 0;
-    return asked.slice(finish + 1).filter((entry) => entry.command === "facet-values" && entry.done).length;
-  }, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
-  const during = asked.slice(traceStart, finish).filter((entry) => entry.command === "facet-values");
+  const during = await requestsDuringImport(asked, traceStart, "facet-values");
   expect(during.length, `filter options during a ${seconds} s import`).toBeLessThanOrEqual(1);
   for (const file of files) await expect(card(file)).toBeVisible({ timeout: 10_000 });
 });
