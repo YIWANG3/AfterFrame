@@ -103,7 +103,10 @@ function Track({ item, ref, volume, onVolume, onClose }) {
           <span className="text-[11px] tabular-nums text-muted">{formatDuration(elapsed)}</span>
           <div className="audio-seek relative flex h-8 min-w-0 flex-1 items-center">
             {data ? (
-              <WaveformBars data={data} progress={progress} />
+              <>
+                <WaveformBars data={data} progress={progress} />
+                <span aria-hidden="true" className="audio-playhead" style={{ left: `${progress * 100}%` }} />
+              </>
             ) : (
               <div className="h-1 w-full rounded-full bg-muted2/30"><div className="h-full rounded-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
             )}

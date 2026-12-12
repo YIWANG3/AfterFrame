@@ -110,6 +110,10 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     const envelope = "[data-audio-envelope]";
     await expect(track.locator(envelope)).toBeVisible();
     await expectGrid(track.locator(envelope));
+    const edge = track.locator(envelope).locator("use").last();
+    await expect(edge).toBeVisible();
+    await expect(edge).toHaveAttribute("href", "#" + await track.locator(envelope).locator("path").getAttribute("id"));
+    await expect(track.locator(".audio-playhead")).toHaveCount(0);
     await expect(page.locator('[data-image-path$="Damaged.mp3"] [data-audio-placeholder]')).toBeVisible();
     await expect(track.locator(envelope)).toHaveCSS("stroke-linecap", "round");
     await expect(track.locator("[data-audio-artwork]")).toHaveText("");
@@ -155,8 +159,15 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await volume.click();
     await expect.poll(async () => Number(await volume.inputValue())).toBeCloseTo(0.5, 1);
     const seek = player.getByRole("slider", { name: "Seek" });
+    const playhead = player.locator(".audio-playhead");
+    await expect(playhead).toBeVisible();
+    const beforeSeek = await playhead.boundingBox();
     await seek.click();
     await expect(seek).toHaveAttribute("aria-valuetext", /0:(29|30|31)/);
+    const bounds = await waveform.boundingBox();
+    const afterSeek = await playhead.boundingBox();
+    expect(afterSeek.x).toBeGreaterThan(beforeSeek.x);
+    expect(Math.abs(afterSeek.x - bounds.x - bounds.width / 2)).toBeLessThan(2);
     await player.getByRole("button", { name: "Play", exact: true }).click();
     await expect(pause).toBeVisible();
 
@@ -194,6 +205,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(player.locator("img")).toHaveCount(0);
     await expect(player.locator(envelope)).toBeVisible();
     await expectGrid(player.locator(envelope), true);
+    await expect(player.locator(envelope).locator("use")).toHaveCount(0);
     await expect(player).toContainText("Morning.WAV");
     await page.getByRole("button", { name: /Play or pause/ }).click();
     await expect(player).toContainText("Sundown.wav");

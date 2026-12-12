@@ -1,12 +1,18 @@
-/* Use the local colour scheme: the lightbox stays dark in either theme. */
+/* Let the recording read as one object in a mixed grid. The local colour
+   scheme also handles the lightbox in an otherwise light window. */
 .sound-artwork {
   grid-template: 100% / 100%;
-  background: radial-gradient(110% 125% at 39% -22%, light-dark(#fafafb, #3b3b42), light-dark(#dedee2, #1a1a1d));
+  background:
+    radial-gradient(ellipse 70% 61% at 50% 44%, light-dark(#fff9, #ffffff14), transparent),
+    linear-gradient(light-dark(#f2f2f4, #202124), light-dark(#d9dade, #0c0d0f));
+  box-shadow: inset 0 0 0 1px light-dark(#0000000a, #ffffff0d);
 }
 
 .sound-artwork [data-audio-envelope] {
-  width: 74%;
-  aspect-ratio: 160 / 72;
+  width: 82%;
+  aspect-ratio: 2.6;
   max-height: 56%;
-  opacity: 0.9;
+  color: light-dark(#1b1c20, #fff);
 }
+
+.sound-artwork-shadow { stroke: light-dark(#fffc, #0009); }
