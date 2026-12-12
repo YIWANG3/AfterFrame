@@ -19,6 +19,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { traceImport, requestsDuringImport } = require("./helpers/importTrace");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 const FILE_DELAY_MS = 2_000;
@@ -26,17 +27,6 @@ const FILES = 12;
 
 // A backslash starts a CSS escape: a Windows path has its own doubled.
 const css = (value) => value.replace(/[\\"]/g, "\\$&");
-
-// The folder tree's asks, as the sidecar answered them (AFTERFRAME_SIDECAR_TRACE).
-function countFolderLists(app) {
-  const at = [];
-  app.process().stdout.on("data", (chunk) => {
-    for (const line of String(chunk).split("\n")) {
-      if (/\[sidecar:resident\] \S+ list-folders in \d+ms/.test(line)) at.push(Date.now());
-    }
-  });
-  return at;
-}
 
 test.describe("the folder tree while an import runs", () => {
   test.describe.configure({ mode: "serial" });
@@ -60,18 +50,19 @@ test.describe("the folder tree while an import runs", () => {
     }
     ctx = await launchApp({ testName: "folder-list-lighter", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
     const w = ctx.window;
-    const asked = countFolderLists(ctx.app);
+    const asked = traceImport(ctx.app);
     await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
     const running = () => w.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running));
 
     await importThroughToolbar(ctx.app, w, [trip]);
     await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
     const startedAt = Date.now();
+    const traceStart = asked.length;
     await expect.poll(running, { timeout: 90_000, intervals: [250] }).toBe(false);
     const endedAt = Date.now();
     // The grid followed the import every 4 s all along; the tree, every 30 s at most.
     expect(endedAt - startedAt).toBeGreaterThan(FILES * FILE_DELAY_MS * 0.8);
-    const during = asked.filter((at) => at >= startedAt && at <= endedAt);
+    const during = await requestsDuringImport(asked, traceStart, "list-folders");
     expect(during.length, `folder lists during a ${Math.round((endedAt - startedAt) / 1000)} s import`).toBeLessThanOrEqual(2);
 
     // Asked when it ended: the folders it brought in are in the tree at once.
