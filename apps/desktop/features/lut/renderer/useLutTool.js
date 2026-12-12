@@ -12,14 +12,15 @@ import { useTranslation } from "react-i18next";
 import api from "../../../src/api";
 import { confirm } from "../../../src/components/confirm";
 import { numberIn, readPref, writePref } from "../../../src/utils/prefs";
-import { buildTransformedCanvas, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
+import { IN_MEMORY, buildTransformedCanvas, releaseCanvasImage } from "../../../src/components/editor/render/canvasHelpers";
+import { paint } from "../../../src/components/editor/render/executors/canvas2d";
+import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
 import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
-import { affine } from "../../../shared/editGeometry.mjs";
 import {
   forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, lutPoolInfo, releaseLutWorkers,
   thumbnailConcurrency,
 } from "./lut/lutPool";
-import { lutThumbFrame, lutThumbGeometryKey } from "./lut/lutThumb";
+import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
 
 // A crop or an angle still moving under the open tool (an undo or redo, held down)
 // has the thumbnails made again once it has been still this long.
@@ -332,8 +333,10 @@ export function useLutTool({
   ), []);
 
   // ── thumbnails ──────────────────────────────────────────────────────────
-  // The photo as the crop leaves it, ungraded, small (lutThumb.js); each LUT
-  // is applied to a copy of it. Cached per photo state, made only for the
+  // The photo as the crop leaves it, ungraded, small: its layer before the LUT
+  // (lutThumb.js), drawn from the preview and read back in a worker
+  // (inMemoryCopy), so nothing here waits for the GPU; each LUT is applied to a
+  // copy of its pixels. Cached per photo state, made only for the
   // cells on screen (the panel asks through requestThumb), a few at a time.
   // None while the picture is about to be replaced (a RAW's Apple render on
   // its way): they'd be of the camera's JPEG, and thrown away in a moment.
@@ -342,7 +345,7 @@ export function useLutTool({
   const thumbSource = open && active && baseReady ? previewSource : null;
   const thumbTurn = thumbSource ? `${discreteRotationDeg}|${flipX}|${flipY}` : null;
   const thumbGeometry = { quarterTurns: discreteRotationDeg / 90, flipX, flipY, freeAngle, normalizedCrop };
-  const thumbKey = thumbSource ? lutThumbGeometryKey(thumbGeometry) : null;
+  const thumbKey = thumbSource ? lutThumbKey(thumbSource, thumbGeometry) : null;
   const thumbNow = { source: thumbSource, turn: thumbTurn, key: thumbKey, geometry: thumbGeometry };
   const [thumbSettled, setThumbSettled] = useState(thumbNow);
   let thumbPicture = thumbSettled;
@@ -357,19 +360,31 @@ export function useLutTool({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stillMoving, thumbSource, thumbTurn, thumbKey]);
-  const thumbBase = useMemo(() => {
-    const { source, geometry } = thumbPicture;
-    if (!source) return null;
-    const { width, height, matrix } = lutThumbFrame(source, geometry);
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.imageSmoothingQuality = "high";
-    ctx.setTransform(...affine.toCanvas(matrix));
-    ctx.drawImage(source, 0, 0);
-    return { width, height, pixels: ctx.getImageData(0, 0, width, height).data };
+  const thumbPlan = useMemo(() => {
+    const { source, geometry, key } = thumbPicture;
+    return source ? { key, source, plan: lutThumbPlan(source, geometry) } : null;
   }, [thumbPicture]);
+  // Its pixels, { key, width, height, pixels }, once read: none of another picture's.
+  const [thumbRead, setThumbRead] = useState(null);
+  useEffect(() => {
+    if (!thumbPlan) return undefined;
+    const { key, source, plan } = thumbPlan;
+    let alive = true;
+    const canvas = document.createElement("canvas");
+    canvas.width = plan.size.w;
+    canvas.height = plan.size.h;
+    paint(plan, {}, canvas.getContext("2d"), { layers: false, picture: { base: source } });
+    inMemoryCopy(canvas)
+      .then((copy) => {
+        const { width, height } = copy;
+        const pixels = copy.getContext("2d", IN_MEMORY).getImageData(0, 0, width, height).data;
+        releaseCanvasImage(copy);
+        if (alive) setThumbRead({ key, width, height, pixels });
+      }, (error) => console.warn("[useLutTool] the thumbnails' picture could not be read:", error?.message || error))
+      .finally(() => releaseCanvasImage(canvas));
+    return () => { alive = false; };
+  }, [thumbPlan]);
+  const thumbBase = thumbRead && thumbRead.key === thumbPlan?.key ? thumbRead : null;
 
   const queueRef = useRef([]);
   const inFlightRef = useRef(new Set()); // { id, base }
@@ -408,11 +423,13 @@ export function useLutTool({
       gradePixels(id, base.pixels.slice(), 1)
         .then((pixels) => {
           if (base !== thumbBaseRef.current) return;
+          // In memory: its JPEG is encoded of what is there, nothing read back from the GPU.
           const canvas = document.createElement("canvas");
           canvas.width = base.width;
           canvas.height = base.height;
-          canvas.getContext("2d").putImageData(new ImageData(pixels, base.width, base.height), 0, 0);
+          canvas.getContext("2d", IN_MEMORY).putImageData(new ImageData(pixels, base.width, base.height), 0, 0);
           thumbsRef.current.set(id, canvas.toDataURL("image/jpeg", 0.85));
+          releaseCanvasImage(canvas);
           setErrors((e) => (e[id] ? { ...e, [id]: undefined } : e));
         })
         .catch((error) => {
@@ -624,7 +641,7 @@ export function useLutTool({
     gradedPreview, gradedId, gradedBytes, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, testApi,
     gradedRoi, gradeCurrent, whenGraded,
-    requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbBase ? thumbBase.width / thumbBase.height : 1,
+    requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
   };
 }
 

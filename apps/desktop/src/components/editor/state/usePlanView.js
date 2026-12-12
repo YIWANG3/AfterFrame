@@ -2,7 +2,7 @@
 // and what says it is to be drawn again. components/PlanCanvas.jsx draws it.
 //
 // In a frame ("artboard"): the document's own view plan at the photo's own size (scale 1),
-// drawn stretched to the canvas, from the draft, the photo as it is seen (usePlainPreview's
+// drawn stretched to the canvas, from the draft, the photo as it is seen (useStageDraft's
 // get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
 // turned and mirrored (photoView.js), drawn 1:1 from the picture pickPicture picks; the
 // crop, the angle, the zoom and the pan are the CSS's.
@@ -51,7 +51,7 @@ export function cameraOf(plan, contentDims) {
 
 /**
  * A framed view of `plan`: { plan, draft, photo: null, camera, keys, ready, failed }.
- * `draft` is usePlainPreview's (key, tier, lutId, get()).
+ * `draft` is useStageDraft's (key, tier, lutId, get()).
  */
 export function framedViewOf(plan, { draft, contentDims = null, failed = false }) {
   const camera = cameraOf(plan, contentDims);
@@ -98,7 +98,7 @@ export function photoKeyOf(photo, turn) {
  *   active     false: no view (all of it null)
  *   doc, layout  the edit's document and its layout
  *   s1         the photo's own size { w, h }, null before it is decoded
- *   draft      usePlainPreview's: what a framed view's photo is drawn from
+ *   draft      useStageDraft's: what a framed view's photo is drawn from
  *   contentDims  the size the layout put the content at (the camera's turn)
  *   pictures   pickPicture's input (the preview, its turned copy, the raster, their graded
  *              copies, whether the LUT is seen, the geometry)

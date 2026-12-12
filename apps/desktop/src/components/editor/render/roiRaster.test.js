@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createRoiStore, drawnWhole, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDense, roiDisplayMatrix, roiGradeKey, roiPaint,
+  createRoiStore, drawnWhole, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDense, roiGradeKey, roiPaint,
   roiRectInS2n, roiServes,
 } from "./roiRaster";
 import { contentRect, previewCutRect } from "./renderContent";
@@ -342,10 +342,18 @@ describe("renderRoi", () => {
   });
 });
 
+// The raster's px → S2n, where on the turned photo a pixel of it is shown: the canvas
+// roiPaint turns it into, in the place roiRectInS2n gives that.
+function displayOf(frames, roi) {
+  const { size, matrix } = roiPaint(frames, roi);
+  const rect = roiRectInS2n(frames, roi.box);
+  return affine.mul(affine.translate(rect.x, rect.y), affine.scale(rect.w / size.w, rect.h / size.h), matrix);
+}
+
 // What catches a raster shown turned the wrong way, mirrored, shifted or off in
 // size: a pixel of the photo, followed through what renderRoi drew and where the
 // raster is shown, lands where the photo's own geometry puts it.
-describe("roiDisplayMatrix", () => {
+describe("roiPaint in the place roiRectInS2n gives it", () => {
   it("puts every pixel of the raster where the turned photo has it", () => {
     let uneven = 0;
     for (const { patch, label } of CASES) {
@@ -355,7 +363,7 @@ describe("roiDisplayMatrix", () => {
       const [, sx, sy, sw, sh, dx, dy, dw, dh] = renderRoi(source, roi).draws[0].args;
       if (dw / sw !== dh / sh) uneven += 1; // the size is whole pixels, so the axes' scales differ a little
       const toRaster = ([x, y]) => [dx + ((x - sx) * dw) / sw, dy + ((y - sy) * dh) / sh];
-      const display = roiDisplayMatrix(frames, roi);
+      const display = displayOf(frames, roi);
       const photo = frames.M("S1", "S2n");
       for (const point of [...randomPoints(40, roi.box), ...randomPoints(10, { x: 0, y: 0, ...S1 })]) {
         const shown = affine.apply(display, toRaster(point));
@@ -376,13 +384,13 @@ describe("roiDisplayMatrix", () => {
       const frames = framesOf(patch);
       const roi = plan(patch);
       const raster = { x: 0, y: 0, ...roi.size };
-      const right = roiDisplayMatrix(frames, roi);
+      const right = displayOf(frames, roi);
       for (const orient of D4) {
         if (orient.q === patch.orient.q && orient.flop === patch.orient.flop) continue;
-        expect(far(roiDisplayMatrix(framesOf({ ...patch, orient }), roi), right, raster), label).toBeGreaterThan(0.01);
+        expect(far(displayOf(framesOf({ ...patch, orient }), roi), right, raster), label).toBeGreaterThan(0.01);
       }
       const shifted = { ...roi, box: { ...roi.box, x: roi.box.x + 1 } };
-      expect(far(roiDisplayMatrix(frames, shifted), right, raster), label).toBeGreaterThan(1e-4);
+      expect(far(displayOf(frames, shifted), right, raster), label).toBeGreaterThan(1e-4);
     }
   });
 
@@ -395,7 +403,7 @@ describe("roiDisplayMatrix", () => {
       expect(paint.matrix.every(Number.isInteger), label).toBe(true);
       expect(affine.bbox(affine.quad(paint.matrix, { x: 0, y: 0, ...roi.size })), label).toEqual({ x: 0, y: 0, ...paint.size });
       const rect = roiRectInS2n(frames, roi.box);
-      const shown = affine.bbox(affine.quad(roiDisplayMatrix(frames, roi), { x: 0, y: 0, ...roi.size }));
+      const shown = affine.bbox(affine.quad(displayOf(frames, roi), { x: 0, y: 0, ...roi.size }));
       for (const field of ["x", "y", "w", "h"]) expect(shown[field], label).toBeCloseTo(rect[field], 9);
       // Not squashed: the canvas has the shape of its place on the photo, to the
       // rounding of its size.
@@ -448,7 +456,7 @@ describe("roiContentRect", () => {
       const crop = normalized(patch.crop);
       const rect = roiContentRect(frames, roi, crop);
       const { matrix } = roiPaint(frames, roi);
-      const toPaint = affine.mul(matrix, affine.invert(roiDisplayMatrix(frames, roi)));
+      const toPaint = affine.mul(matrix, affine.invert(displayOf(frames, roi)));
       const corner = (fx, fy) => affine.apply(toPaint, [crop.x + fx * crop.width, crop.y + fy * crop.height]);
       for (const [fx, fy] of [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0.5]]) {
         // Fractions of the raster: its px run to thousands.
@@ -626,18 +634,13 @@ describe("paintRoi", () => {
     }
   });
 
-  it("the graded copy over it at the strength, the plain one again without", () => {
+  it("draws it alone, over nothing of the one before", () => {
     const roi = roiAt({ crop: CROPS.wide });
-    const graded = { ...roi.canvas };
     const frames = framesOf({ crop: CROPS.wide });
-    const { canvas, draws, clears, context } = paintedCanvas();
-    expect(paintRoi(canvas, frames, roi, graded, 0.6)).toBe(true);
-    expect(draws.map((draw) => [draw.image, draw.alpha])).toEqual([[roi.canvas, 1], [graded, 0.6]]);
-    expect(draws[1].to).toEqual(draws[0].to);
-    expect(context.globalAlpha).toBe(1);
+    const { canvas, draws, clears } = paintedCanvas();
     paintRoi(canvas, frames, roi);
-    expect(draws).toHaveLength(3);
-    expect(draws[2]).toMatchObject({ image: roi.canvas, alpha: 1 });
+    paintRoi(canvas, frames, roi);
+    expect(draws.map((draw) => [draw.image, draw.alpha])).toEqual([[roi.canvas, 1], [roi.canvas, 1]]);
     expect(clears).toHaveLength(2); // what is part transparent is not drawn over the one before
   });
 
@@ -660,13 +663,12 @@ describe("paintRoi", () => {
     }
   });
 
-  it("draws nothing of a raster, or a copy, that has been released", () => {
+  it("draws nothing of a raster that has been released", () => {
     const frames = framesOf({ crop: CROPS.wide });
     const gone = { width: 0, height: 0 };
     const { canvas, draws } = paintedCanvas();
     const roi = roiAt({ crop: CROPS.wide });
     expect(paintRoi(canvas, frames, { ...roi, canvas: gone })).toBe(false);
-    expect(paintRoi(canvas, frames, roi, gone, 1)).toBe(false);
     expect(draws).toEqual([]);
   });
 });

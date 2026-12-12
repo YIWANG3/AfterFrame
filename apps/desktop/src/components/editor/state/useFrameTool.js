@@ -22,14 +22,14 @@ import { frameLoaders } from "./frameLoaders";
 import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
 
-// `plain` is the content as it is seen (usePlainPreview): what a thumbnail frames.
+// `plain` is the content as it is seen (usePlainLayer): what a thumbnail frames.
 // `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
 // shows (but for the template on it); `blobs`, `stickerImageCache`: its pixels and its
 // stickers' pictures (useStickerImageCache).
 export function useFrameTool({
-  active, transformedPreview, normalizedCrop, freeAngle = 0, plain, resources, doc = null, blobs = null, stickerImageCache = null,
+  active, transformedPreview, plain, resources, doc = null, blobs = null, stickerImageCache = null,
 }) {
-  const { layoutKey, ready: plainReady, layoutPlain } = plain;
+  const { key: plainKey, ready: plainReady, draw: drawPlain } = plain;
   const { exif, exifKey, profile, userTemplates, logos, loadLogos } = resources;
 
   const [thumbs, setThumbs] = useState(new Map()); // templateId -> dataURL
@@ -127,12 +127,12 @@ export function useFrameTool({
     await loadLogos();
   }
 
-  // What a set of thumbnails is of, besides the photo as it is seen (layoutKey): the edit
+  // What a set of thumbnails is of, besides the photo as it is seen (plainKey): the edit
   // but for the template on it (thumbnailKey), the EXIF, the profile and the user's
   // templates, by what they are; the logos by which read of them it is.
   const docKey = useMemo(() => (doc ? thumbnailKey(doc) : null), [doc]);
   const dataKey = useMemo(() => stableHash({ profile, userTemplates }), [profile, userTemplates]);
-  const thumbsKey = `${layoutKey}|${exifKey}|${docKey}|${dataKey}`;
+  const thumbsKey = `${plainKey}|${exifKey}|${docKey}|${dataKey}`;
 
   // Small framed previews of every template, each what clicking it puts on, so the panel
   // shows what each looks like instead of a bare name list. Made again only for another
@@ -153,7 +153,8 @@ export function useFrameTool({
     (async () => {
       await ensureFrameFontsLoaded(); // measure against Outfit, not a fallback
       if (!alive) return;
-      const content = layoutPlain(transformedPreview, normalizedCrop, freeAngle);
+      const content = drawPlain();
+      if (!content) return;
       const scaled = thumbPhoto(content);
       releaseCanvasImage(content);
       // Every thumbnail is read back, and one drawn on the GPU waits for it
@@ -167,7 +168,7 @@ export function useFrameTool({
       const pictures = picturesRef.current;
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
-        doc, small, photoKey: layoutKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
+        doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],
         exif, profile, logos, blobs, resources: thumbResources(), pictures, isAlive: () => alive,
       });
       if (!made || !alive) return;

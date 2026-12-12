@@ -13,8 +13,8 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
 import { useArtboardFit } from "../state/useArtboardFit";
 import { useEditorViewport } from "../state/useEditorViewport";
-import { usePlainPreview } from "../state/usePlainPreview";
 import { framedViewOf } from "../state/usePlanView";
+import { useStageDraft } from "../state/useStageDraft";
 import PlanCanvas from "./PlanCanvas";
 
 // Just enough of a document for react-dom to build a canvas in, and canvases that log
@@ -64,7 +64,11 @@ function Editor({ size, base, state }) {
     kind: "artboard", hasPicture: true, viewportSize, turned: false, editorState: state, editorStateRef: { current: state },
     fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
   });
-  const plain = usePlainPreview({ open: true, base, gradeCurrent: true, crop, freeAngle: 0 });
+  const plain = useStageDraft({
+    open: true, gradeCurrent: true,
+    pictures: { preview: base, transformedPreview: base, s1: { w: 6000, h: 4000 } },
+    edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop },
+  });
   const shown = outputView && transformOutputView(outputView, view);
   const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: getContentDims(base, crop) });
   return (

@@ -46,7 +46,7 @@ function paint(canvas, small) {
  * @param {object} props
  *   source: { key, ready, make() }: key says what the photo is as it is seen (null without
  *     a picture), ready that it is graded by the LUT chosen; make() gives a canvas of it
- *     that is this one's to let go of (usePlainPreview's layoutKey, ready, layoutPlain)
+ *     that is this one's to let go of (usePlainLayer's key, ready, draw)
  *   onDrawn(): once for each picture drawn (the test backdoor's getLayerThumbsMade)
  *   fallback: shown until there is a picture (the row's icon)
  *   dimmed: drawn faintly, as the row's name is

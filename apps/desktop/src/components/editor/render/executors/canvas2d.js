@@ -268,8 +268,8 @@ function paintCut(ctx, plan, image, { content, place = image.place }, { palette,
   ctx.drawImage(content, 0, 0, content.width, content.height, place.x, place.y, place.w, place.h);
 }
 
-// A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent,
-// usePlainPreview's layoutPlain), not through a matrix. The cut is in px of the turned
+// A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent),
+// not through a matrix. The cut is in px of the turned
 // preview its tier is the size of: of the raster, or of another size, it would be another
 // part of the photo.
 function paintPlain(ctx, plan, image, picture, strength) {

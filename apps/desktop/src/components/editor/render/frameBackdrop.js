@@ -234,20 +234,27 @@ export function photoPalette(source) {
 }
 
 const cutSamples = new WeakMap();
-function sampleOfCut(cut) {
+/** The pixels a cut of the photo is judged by (photoPalette's), kept as long as the
+ *  cut is: one handed in here is not drawn on again. Null where they can't be read. */
+export function paletteSampleOf(cut) {
   if (!cutSamples.has(cut)) cutSamples.set(cut, paletteSample(cut));
   return cutSamples.get(cut);
+}
+
+/** The palette of two samples (paletteSampleOf), the photo's without a LUT and with the
+ *  whole of it (null: no LUT), mixed at the LUT's `strength` (0..1). */
+export function paletteOfSamples(base, graded, strength) {
+  return paletteFromSample(base && graded ? base.map((v, i) => v * (1 - strength) + graded[i] * strength) : base);
 }
 
 /** photoPalette of a photo under a LUT at `strength` (0..1), from its cut
  *  without the LUT and its cut with the whole of it (null: no LUT): the
  *  samples are mixed instead of the pictures, so a new strength reads no
- *  pixels back. A cut's sample is kept as long as the cut is: one handed in
- *  here is not drawn on again. */
+ *  pixels back. */
 export function mixedPalette(baseCut, gradedCut, strength) {
-  const base = baseCut ? sampleOfCut(baseCut) : null;
-  const graded = base && gradedCut ? sampleOfCut(gradedCut) : null;
-  return paletteFromSample(graded ? base.map((v, i) => v * (1 - strength) + graded[i] * strength) : base);
+  const base = baseCut ? paletteSampleOf(baseCut) : null;
+  const graded = base && gradedCut ? paletteSampleOf(gradedCut) : null;
+  return paletteOfSamples(base, graded, strength);
 }
 
 /** The photo-colour gradient as a regular gradient (to hand the user an

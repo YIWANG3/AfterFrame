@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { affine, d4Dims, d4Matrix, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { pickPicture, picturesOf } from "./pickPicture";
+import { pickPicture, pickTier, picturesOf } from "./pickPicture";
 import { roiCovers } from "./roiRaster";
 
 const S1 = { w: 6000, h: 4000 };
@@ -81,5 +81,21 @@ describe("pickPicture", () => {
     expect(pickPicture({ ...pictures(), preview: null })).toBeNull();
     expect(picturesOf({ ...pictures(), frames: null })).toEqual({ preview: null, roi: null, lutId: null });
     expect(picturesOf({ ...pictures(), frames: null, s1: S1 }).roi).toBeNull();
+  });
+});
+
+describe("pickTier", () => {
+  it.each([
+    // a raster, the LUT shown, the LUT the raster is graded by → seen from
+    [false, null, null, "preview"],
+    [false, "a", null, "preview"],
+    [false, "a", "a", "preview"],
+    [true, null, null, "roi"],
+    [true, null, "a", "roi"], // comparing: the raster as it is
+    [true, "a", null, "preview"], // not graded yet
+    [true, "a", "b", "preview"], // by another
+    [true, "a", "a", "roi"],
+  ])("a raster %s, under %s, graded by %s: from the %s", (there, lutId, gradedBy, tier) => {
+    expect(pickTier({ roi: there ? {} : null, lutId, gradedRoi: gradedBy && { id: gradedBy } })).toBe(tier);
   });
 });

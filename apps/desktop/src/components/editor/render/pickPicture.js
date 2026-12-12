@@ -8,7 +8,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { roiCovers, roiPaint, sourceId } from "./roiRaster";
 
 /** The tier a picture is drawn from, of what there is: the raster as long as it is graded as
- *  the preview is, the preview wherever there is none (the rule usePlainPreview had).
+ *  the preview is, the preview wherever there is none.
  *    roi       the raster, or null
  *    lutId     the LUT the preview is shown under, or null
  *    gradedRoi the raster's copy graded by a LUT, { id }, or null */

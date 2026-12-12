@@ -1,0 +1,168 @@
+// The photo's plain layer for the editor: what it is drawn of, and its colours, read in a
+// worker as two samples and mixed at the strength.
+
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { recorder } from "../render/testing/recordingContext";
+import { usePlainLayer } from "./usePlainLayer";
+
+// The worker's copy: a canvas in memory of the same size, made at once.
+const copies = vi.hoisted(() => ({ made: [], hold: null }));
+vi.mock("../render/inMemoryCopy", () => ({
+  inMemoryCopy: async (source) => {
+    if (copies.hold) await copies.hold;
+    const copy = document.createElement("canvas");
+    copy.width = source.width;
+    copy.height = source.height;
+    copy.getContext("2d", { willReadFrequently: true });
+    copies.made.push(source);
+    return copy;
+  },
+}));
+
+const S1 = { w: 6000, h: 4000 };
+const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
+
+let r;
+function stubDocument() {
+  r = recorder();
+  const on = { addEventListener: () => {}, removeEventListener: () => {} };
+  const document = { ...on, nodeType: 9, createElement: r.document.createElement };
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
+}
+const reads = () => r.log.filter(([, method]) => method === "getImageData").length;
+
+let root;
+let plain; // what the hook returned last
+let props;
+let strict;
+function Host(hookProps) {
+  plain = usePlainLayer(hookProps);
+  return null;
+}
+const show = (patch = {}) => {
+  props = { ...props, ...patch };
+  const host = <Host {...props} />;
+  return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
+};
+const edit = (patch = {}) => ({ quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: CROP, ...patch });
+const picturesOf = ({ lut = false } = {}) => ({
+  preview: r.picture("preview", 2200, 1467),
+  transformedPreview: r.picture("turned", 2200, 1467),
+  gradedPreview: lut ? r.picture("graded preview", 2200, 1467) : null,
+  gradedTransformed: lut ? r.picture("graded turned", 2200, 1467) : null,
+  gradedId: lut ? "lut" : null,
+  lutShown: lut,
+  frames: makeFrames(geometryFromLegacy(edit()), { s1: S1 }),
+  s1: S1,
+});
+
+beforeEach(() => {
+  strict = false;
+  copies.made = [];
+  copies.hold = null;
+  root = createRoot(stubDocument());
+  props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedBytes: 1000 };
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+describe("the plain layer", () => {
+  it("is nothing without a picture, nor closed", async () => {
+    await show({ open: false });
+    expect([plain.key, plain.ready, plain.draw()]).toEqual([null, false, null]);
+    await show({ open: true, pictures: { ...picturesOf(), transformedPreview: null } });
+    expect([plain.key, plain.draw()]).toEqual([null, null]);
+  });
+
+  it("is drawn when asked for, a new canvas each time, of the plan's cut of the turned preview", async () => {
+    await show();
+    expect(r.log).toEqual([]);
+    const a = plain.draw();
+    const b = plain.draw();
+    expect(a).not.toBe(b);
+    // 0.5 × 2200 by 0.6 × 1467, whole px
+    expect([a.width, a.height]).toEqual([1100, 880]);
+    expect(r.log.filter(([, method, of]) => method === "drawImage" && of === "turned")).toHaveLength(2);
+  });
+
+  it("is not ready while the LUT chosen is not the one it is under", async () => {
+    await show({ gradeCurrent: false });
+    expect(plain.ready).toBe(false);
+    await show({ gradeCurrent: true });
+    expect(plain.ready).toBe(true);
+  });
+
+  it("has a key that goes by the picture, the cut, the angle, and the LUT and its strength where it is seen", async () => {
+    const pictures = picturesOf({ lut: true });
+    await show({ pictures, strength: 0.5 });
+    const key = plain.key;
+    const draw = plain.draw;
+    const changed = [{ strength: 0.6 }, { edit: edit({ freeAngle: 1 }) }, { edit: edit({ normalizedCrop: { ...CROP, x: 0.2 } }) }, { gradedBytes: 1001 }];
+    for (const patch of changed) {
+      await show(patch);
+      expect(plain.key).not.toBe(key);
+      await show({ strength: 0.5, edit: edit(), gradedBytes: 1000 });
+      expect(plain.key).toBe(key);
+    }
+    expect(plain.draw).toBe(draw); // the same function, of the latest render
+    await show({ pictures: { ...pictures, lutShown: false } });
+    expect(plain.key).not.toBe(key);
+  });
+});
+
+describe("its colours", () => {
+  it("are none until they are read, never another picture's, and read only where wanted", async () => {
+    await show({ paletteWanted: false });
+    await act(async () => {});
+    expect([plain.palette.ready, plain.palette.get(), copies.made.length]).toEqual([false, null, 0]);
+    let let_;
+    copies.hold = new Promise((resolve) => { let_ = resolve; });
+    await show({ paletteWanted: true });
+    const reading = plain.palette.key;
+    expect([plain.palette.ready, plain.palette.get()]).toEqual([false, null]);
+    await act(async () => { let_(); });
+    expect(plain.palette.ready).toBe(true);
+    expect(plain.palette.key).not.toBe(reading);
+    expect(plain.palette.get()).toEqual({ top: expect.stringMatching(/^#/), bottom: expect.stringMatching(/^#/) });
+    copies.hold = new Promise((resolve) => { let_ = resolve; });
+    await show({ pictures: picturesOf() }); // another picture of the photo
+    expect([plain.palette.ready, plain.palette.get()]).toEqual([false, null]);
+    await act(async () => { let_(); });
+    expect(plain.palette.ready).toBe(true);
+  });
+
+  it("under a LUT are two samples, at 0 and at 1, each read once in the worker: a strength reads nothing", async () => {
+    await show({ pictures: picturesOf({ lut: true }), strength: 0.3, paletteWanted: true });
+    await act(async () => {});
+    expect(copies.made).toHaveLength(2);
+    const [read, at3] = [reads(), plain.palette.get()];
+    for (const strength of [0.4, 0.8, 1, 0.3]) {
+      await show({ strength });
+      await act(async () => {});
+      expect(plain.palette.ready).toBe(true);
+      expect(plain.palette.get()).toBeTruthy();
+    }
+    expect([copies.made.length, reads()]).toEqual([2, read]);
+    expect(plain.palette.get()).toEqual(at3);
+    // Nothing of the GPU is read on the main thread: the samples are of the copies in memory.
+    const onGpu = r.log.filter(([on, method]) => method === "getImageData" && !r.log.some(
+      ([of, asked, , options]) => of === on.replace(".ctx", "") && asked === "getContext" && /willReadFrequently/.test(options ?? ""),
+    ));
+    expect(onGpu).toEqual([]);
+  });
+
+  it("are read in StrictMode too", async () => {
+    strict = true;
+    await show({ paletteWanted: true });
+    await act(async () => {});
+    expect(plain.palette.get()).toBeTruthy();
+  });
+});

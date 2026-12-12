@@ -859,7 +859,9 @@ describe("the stage's picture of the photo", () => {
         transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
         editorState: edits.state, docFramed: !!template,
         frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3),
-        plain: { tier: "preview", get: () => rec.picture("plain", 300, 240), palette: () => null }, contentDims: { width: 300, height: 240 },
+        // The stage's draft: of the preview, and of the sharp raster where one is asked for.
+        stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
+        palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
         ...patch,
       };
       return { api: buildEditorTestApi(handles, () => handles), doc: edits.live.doc, layout: handles.layoutRef.current };
@@ -957,7 +959,7 @@ describe("the stage's picture of the photo", () => {
       expect(drawn()).toEqual([["source", 0, 0, PREVIEW.width, PREVIEW.height]]);
     });
 
-    it("in a frame draws the artboard from the tier it was drawn from, and will not draw another", async () => {
+    it("in a frame draws the artboard from the tier asked for, and not of one there is none of", async () => {
       const { api, doc, layout } = stage({ template: "bar-id" });
       // As the stage draws it: the view plan at the photo's own size, stretched to a quarter
       // of it, the artboard's own pixels made smaller.
@@ -971,7 +973,10 @@ describe("the stage's picture of the photo", () => {
       const { place } = imageOf(plan);
       const [kx, ky] = [W / plan.size.w, H / plan.size.h];
       expect(drawn().find(([what]) => what === "plain")).toEqual(["plain", 0, 0, 300, 240, place.x * kx, place.y * ky, place.w * kx, place.h * ky]);
-      await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/drawn from the preview tier, not the roi one/);
+      expect(drawn().filter(([what]) => what === "plain")).toHaveLength(1);
+      await api.renderPreviewAt(0.25, { tier: "preview" });
+      expect(drawn().filter(([what]) => what === "plain")).toHaveLength(2);
+      await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
       await expect(api.renderPreviewAt(0.25, { tier: "preview", raw: true })).rejects.toThrow(/raw/);
       await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);
     });

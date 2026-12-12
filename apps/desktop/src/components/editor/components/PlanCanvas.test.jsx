@@ -137,9 +137,9 @@ let props;
 // one by one), as usePlanView makes them into a view.
 const show = (patch = {}) => {
   props = { ...props, ...patch };
-  const { contentDims, bg, photoStyle, mockup, plain, drawn, ...rest } = props;
+  const { contentDims, bg, photoStyle, mockup, plain, drawn, paletteRead = true, ...rest } = props;
   const view = framedViewOf(planOf({ ...props }), { draft: plain, contentDims });
-  const palette = { key: `palette:${plain.key}`, get: plain.palette };
+  const palette = { key: `palette:${plain.key}:${paletteRead}`, ready: paletteRead, get: paletteRead ? plain.palette : () => null };
   const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} {...rest} />;
   return act(async () => root.render(strict ? <StrictMode>{artboard}</StrictMode> : artboard));
 };
@@ -185,6 +185,23 @@ describe("what is drawn", () => {
     await show({ bg: { mode: "palette" } });
     expect(last().palette).toBe(PALETTE);
     expect(paletteAsked).toBe(1);
+  });
+
+  // They are read in a worker (usePlainLayer): what is drawn changes in one step, once they
+  // are there, and the page does not say there is a palette background before.
+  it("waits for the photo's colours, keeping what it drew, and draws them once they are read", async () => {
+    await show({ bg: { color: "#000" } });
+    expect(composed).toHaveLength(1);
+    await show({ bg: { mode: "palette" }, paletteRead: false });
+    expect(composed).toHaveLength(1);
+    expect(paletteAsked).toBe(0);
+    expect(canvas.attributes).not.toHaveProperty("data-frame-background");
+    expect(handle.current.drawn().settled).toBe(false);
+    await show({ paletteRead: true });
+    expect(composed).toHaveLength(2);
+    expect(last().palette).toBe(PALETTE);
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "palette" });
+    expect(handle.current.drawn().settled).toBe(true);
   });
 
   it("says on the page what it shows", async () => {

@@ -58,8 +58,10 @@ function useDevicePixelRatio() {
  *                in the parent's px
  *   contentRect  artboard: the photo on screen
  *   view         usePlanView's { plan, draft, photo, camera, keys }
- *   palette      { key, get() } the colours of a palette background (丙 9), given: not read
- *                off the draft. Asked for only where the background is made of them
+ *   palette      { key, ready, get() } the colours of a palette background (丙 9), given:
+ *                not read off the draft. Asked for only where the background is made of
+ *                them; until they are read nothing new is drawn (what is drawn comes in
+ *                one step), and data-frame-background does not say "palette" yet
  *   hit          { onPointerDown, onDoubleClick, cursor }: it is what the photo is taken
  *                hold of by (the crop, sticker and AI tools); without it the pointer goes
  *                through
@@ -72,15 +74,16 @@ function useDevicePixelRatio() {
  *              (the picture's part of the photo, fractions of it as it is turned)
  */
 export default function PlanCanvas({ mode = "artboard", ref, ...props }) {
-  return mode === "photo" ? <PhotoCanvas ref={ref} {...props} /> : <ArtboardCanvas ref={ref} {...props} />;
+  return mode === "photo" ? <PhotoCanvas ref={ref} {...props} /> : <FramedCanvas ref={ref} {...props} />;
 }
 
-function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false, onDraw, ref }) {
+function FramedCanvas({ rect, contentRect, view, palette = null, stage = false, onDraw, ref }) {
   const canvasRef = useRef(null);
   const { plan, draft, camera } = view;
   const asset = camera?.asset ?? null;
   const image = useMockupImage(asset?.id);
   const usesPalette = !!palette && plan?.fill.bg?.mode === "palette";
+  const waitsForPalette = usesPalette && !palette.ready;
 
   const dpr = useDevicePixelRatio();
   const photoRect = contentRect ?? rect;
@@ -102,6 +105,7 @@ function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false
   function draw() {
     const canvas = canvasRef.current;
     const began = performance.now();
+    if (waitsForPalette) return;
     const photo = draft?.get();
     if (!canvas || !plan?.size || !photo?.width || !(rect.width > 0 && rect.height > 0)) return;
     const { W, H } = backing;
@@ -183,7 +187,7 @@ function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false
   return (
     <canvas
       ref={canvasRef}
-      data-frame-background={fill ? fill.bg?.mode || "solid" : undefined}
+      data-frame-background={fill && !waitsForPalette ? fill.bg?.mode || "solid" : undefined}
       data-frame-mockup={fill && asset ? camera.spec.id : undefined}
       data-mockup-ready={fill && asset ? String(!!image) : undefined}
       data-plan-canvas={stage ? "true" : undefined}

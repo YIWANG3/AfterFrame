@@ -123,7 +123,7 @@ const alive = (canvas) => !!canvas?.width;
  *   env: depth (the photo's field, or null), grade (the LUT tool's grader), pictures
  *     (drawLayers.layerDrawer), blobs, measure, pictureSize; graded: the LUT tool's grade
  *     of the preview { canvas, id, bytes, current } (gradedPreview, gradedId, gradedBytes,
- *     gradeCurrent); palette: a palette background's colours { key, get() }, the window
+ *     gradeCurrent); palette: a palette background's colours { key, ready, get() }, the window
  *     view's (丙 9); roi: the window's last raster (useRoiRaster's `kept`); decodeBlock:
  *     blockDecode.decodeBlock where blocks are decoded off the main thread, else null.
  *     For the tests: mockupImage, prepare, paint (plan, assets, picture, { palette }) → a
@@ -254,6 +254,8 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
         toS1: affine.scale(s1.w / key.preview.width, s1.h / key.preview.height),
       } : null;
       const res = { depth: key.depth, pictures: key.pictures, mockupImage, blobs, trace: null };
+      // Its colours are read in a worker; the key changes as they come.
+      if (key.palette?.ready === false) return;
       const paletteNow = key.palette?.get?.() ?? undefined;
       const drawWith = (picture, assets) => paintStage(plan, assets, picture, { palette: paletteNow });
 

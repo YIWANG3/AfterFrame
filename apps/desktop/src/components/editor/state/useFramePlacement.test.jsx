@@ -1,6 +1,6 @@
 // What the Frame panel puts in the frame: one of the user's own on the artboard, where
 // there is room on it as it is laid out, coloured by the photo as it is seen (waited for
-// while its LUT is being graded) or by the margin.
+// while its LUT is being graded, and read before it is looked at) or by the margin.
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +26,7 @@ import { measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
 import { outputGeometry } from "../frameUserTemplates";
 import { placeLogo, placeText } from "../logoPlacement";
+import { photoLightness } from "../render/sampleBase";
 import { createDefaultLayer } from "../textState";
 import { createTurns } from "./useTurns";
 import { occupiedOn, useFramePlacement } from "./useFramePlacement";
@@ -73,7 +74,8 @@ let hook; // what it returned last
 let props;
 let grey; // of the photo as it is seen
 let colors; // of it, when they are not its grey; null without a photo
-let cuts; // every layoutPlain() canvas, with what it was asked for
+let cuts; // every read of the photo as it is seen (useLayoutEnv's photoLight): { geom, grey }
+let reading; // where set, a read waits for it: () => promise
 let waiting; // resolves whenGraded()s
 let edit; // the photo's edit (doc/testing/boardEdit.js)
 let log; // what was done to it, in order
@@ -113,6 +115,7 @@ const near = (value, expected) => expect(value).toBeCloseTo(expected, 9);
 
 beforeEach(async () => {
   cuts = [];
+  reading = null;
   waiting = [];
   log = [];
   selected = new Set();
@@ -122,15 +125,15 @@ beforeEach(async () => {
   colors = undefined;
   root = createRoot(stubDocument());
   props = {
-    transformedPreview: BASE, normalizedCrop: CROP, freeAngle: 7,
-    plain: {
-      layoutPlain: (...asked) => {
-        const canvas = { width: 1500, height: 2000, grey, asked };
-        cuts.push(canvas);
-        return canvas;
-      },
-      palette: () => (colors === undefined ? (grey < 128 ? DARK : LIGHT) : colors),
+    transformedPreview: BASE, normalizedCrop: CROP,
+    // The photo as it is seen, read at the time it is asked for: what it is then.
+    photoLight: async (geom) => {
+      await reading?.();
+      const canvas = { width: 1500, height: 2000, grey };
+      cuts.push({ geom, grey });
+      return (spot) => photoLightness(canvas, geom, spot);
     },
+    palette: { get: () => (colors === undefined ? (grey < 128 ? DARK : LIGHT) : colors) },
     whenGraded: () => new Promise((resolve) => { waiting.push(resolve); }),
     editorStateRef: { current: null },
     editRef: { get current() { return { doc: edit.doc }; } },
@@ -295,7 +298,7 @@ describe("a logo of mine", () => {
     await act(() => done);
     expect(logos.prepared).toEqual([color]);
     expect(own().map(({ source, tint }) => [source, tint])).toEqual([[{ kind: "personal-logo", key: "mine" }, { color }]]);
-    expect(cuts.map(({ asked, width }) => [asked, width])).toEqual([[[BASE, CROP, 7], 0]]);
+    expect(cuts.map(({ geom }) => [geom.fullW, geom.fullH, geom.contentW, geom.contentH])).toEqual([[3000, 2000, 1500, 2000]]);
   });
 
   it("goes clear of what was put in the bar while it waited", async () => {
@@ -320,10 +323,10 @@ describe("a logo of mine", () => {
     await open({ pad: NO_MARGINS, bg: null });
     const done = hook.placePersonalLogo(LOGO);
     const turned = { width: 2000, height: 3000 };
-    await show({ transformedPreview: turned, normalizedCrop: null, freeAngle: 3 });
+    await show({ transformedPreview: turned, normalizedCrop: null });
     await graded();
     await act(() => done);
-    expect(cuts.map(({ asked }) => asked)).toEqual([[turned, null, 3]]);
+    expect(cuts.map(({ geom }) => [geom.fullW, geom.fullH, geom.contentW, geom.contentH])).toEqual([[2000, 3000, 2000, 3000]]);
   });
 });
 
@@ -338,14 +341,42 @@ it("a logo of the camera's is coloured by the photo under its LUT", async () => 
   await act(() => done);
   expect(asked.at(-1)).toBe("#ffffff");
   expect(own().map(({ source, tint, name }) => [source.kind, source.logoRef.scope, tint.color, name])).toEqual([["brand-logo", "brand", "#ffffff", "Canon"]]);
-  expect(cuts.map(({ width }) => width)).toEqual([0]);
+  expect(cuts.map((read) => read.grey)).toEqual([20]);
 });
 
 it.each([[20, "#f4f4f4"], [235, "#1a1a1a"]])("added text does not wait, and is coloured by what is seen, %i: %s", async (seen, color) => {
   grey = seen;
   expect(await hook.addFrameText({ text: "f/8" })).toBe(true);
   expect(own().map(colourOf)).toEqual([color]);
-  expect([waiting.length, cuts.length, cuts[0].width]).toEqual([0, 1, 0]);
+  expect([waiting.length, cuts.length]).toEqual([0, 1]);
+});
+
+// R4's C6: the photo is read in a worker (useLayoutEnv's photoLight). What goes on it
+// waits for that read, and goes by what was read, not by what there was before.
+it.each([
+  ["text", () => hook.addFrameText({ text: "f/8" }), "#f4f4f4"],
+  ["a logo of mine", () => hook.placePersonalLogo(LOGO), "#ffffff"],
+])("%s on the photo waits for the photo to be read, and goes by what was read", async (what, place, light) => {
+  await open({ pad: NO_MARGINS, bg: null });
+  await show({ whenGraded: async () => {} });
+  let read;
+  reading = () => new Promise((resolve) => { read = resolve; });
+  grey = 235;
+  const placing = place();
+  await flush();
+  expect(own()).toEqual([]);
+  grey = 20; // what is seen once it is read
+  await act(async () => read());
+  await act(() => placing);
+  expect(own().map(colourOf)).toEqual([light]);
+});
+
+it("a logo in a white margin reads nothing and waits for nothing", async () => {
+  await open({ bg: { color: "#ffffff" } });
+  reading = () => new Promise(() => {}); // a read would never end
+  await show({ whenGraded: async () => {} });
+  await act(() => hook.placePersonalLogo(LOGO));
+  expect([own().map(colourOf), cuts]).toEqual([["#141414"], []]);
 });
 
 it("text that is not there adds nothing", async () => {

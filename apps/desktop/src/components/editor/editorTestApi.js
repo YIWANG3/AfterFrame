@@ -163,12 +163,16 @@ function drawMixed(ctx, m, picture, graded, strength) {
 }
 
 // The artboard of the view plan at the photo's own size, as the stage draws it
-// (drawView.drawFramed): stretched to `backing`, the picture the stage's artboard was drawn
-// from (usePlainPreview's get(), of the tier it picked), the photo where the plan puts it,
-// the camera held as the stage holds it, the palette given.
-function drawFramedAt(h, plan, backing) {
-  const draft = h.plain?.get();
-  if (!draft?.width) throw new Error("renderPreviewAt: the artboard has no picture of the photo yet");
+// (drawView.drawFramed): stretched to `backing`, around the stage's draft of `tier`
+// (useStageDraft's: "auto" the one the stage picked), the photo where the plan puts it, the
+// camera held as the stage holds it, the palette given.
+function drawFramedAt(h, plan, backing, tier) {
+  const draft = h.stageDraft?.at(tier);
+  if (!draft?.width) {
+    throw new Error(tier === "roi" ? "renderPreviewAt: there is no sharp raster for the crop to draw from" : "renderPreviewAt: the artboard has no picture of the photo yet");
+  }
+  const palette = plan.fill.bg?.mode === "palette" ? h.palette?.get() : undefined;
+  if (palette === null) throw new Error("renderPreviewAt: the photo's colours are not read yet");
   const op = plan.ops.find(({ op: kind }) => kind === "camera");
   let camera = null;
   if (op) {
@@ -177,7 +181,7 @@ function drawFramedAt(h, plan, backing) {
     camera = { asset: op.asset, spec: { ...op.spec, rotation: mockupRotation(op.asset, op.spec, h.contentDims.width, h.contentDims.height) }, image };
   }
   const { canvas, ctx } = targetOf(backing.W, backing.H);
-  drawFramed(ctx, { plan, draft, camera, backing, palette: plan.fill.bg?.mode === "palette" ? h.plain.palette() : undefined });
+  drawFramed(ctx, { plan, draft, camera, backing, palette });
   return canvas;
 }
 
@@ -230,7 +234,7 @@ function previewPixels(h) {
 // photo on whole pixels at that size, a camera up to a pixel from where the file has it).
 // Without one, the view plan at `scale` (the export at the photo's own size times it),
 // drawn through its matrix. `tier` "auto" is the one the stage shows; another is drawn as
-// asked without a frame, and in a frame must be the one the artboard was drawn from.
+// asked, framed or not, where there is one.
 // `raw`: the preview's own pixels (previewPixels), `scale` not used.
 async function previewAt(h, scale, { tier, raw }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
@@ -249,11 +253,7 @@ async function previewAt(h, scale, { tier, raw }) {
   const plan = planAt(framed ? 1 : scale);
   if (!plan?.size) throw new Error("renderPreviewAt: the artboard has no size yet");
   if (framed) {
-    const drawnFrom = h.plain?.tier ?? null;
-    if (tier !== "auto" && tier !== drawnFrom) {
-      throw new Error(`renderPreviewAt: in a frame the artboard is drawn from the ${drawnFrom} tier, not the ${tier} one asked for`);
-    }
-    return drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) });
+    return drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) }, tier);
   }
   return drawPhotoAt(h, plan, tier);
 }

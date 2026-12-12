@@ -50,8 +50,7 @@ function sidOf(doc) {
  *   doc: the edit's document as it is now
  *   sourceImage: the picture the edit is of, whose size a document is exported at
  *   blobs: the edit's blob store
- *   plain: usePlainPreview's; whenGraded: useLutTool's
- *   transformedPreview, normalizedCrop, freeAngle: the photo as it is turned, and the edit
+ *   plain: usePlainLayer's, the photo as it is seen; whenGraded: useLutTool's
  *   envRef: { current }, set to `env` as soon as it is known in a render: the edit's
  *     history lays its document out with it (useEditDocument)
  *   layoutOf(doc): the history's layout of the edit's document, with its colours, without
@@ -80,8 +79,7 @@ function sidOf(doc) {
  *   tried: the `make` laid out, if one is
  */
 export function useLayoutEnv({
-  open, item, itemKey, active, doc, sourceImage, blobs = null, plain, whenGraded,
-  transformedPreview, normalizedCrop, freeAngle = 0, envRef = null, layoutOf = null,
+  open, item, itemKey, active, doc, sourceImage, blobs = null, plain, whenGraded, envRef = null, layoutOf = null,
 }) {
   // Another photo, and the same one opened again: nothing is known of it. The editor
   // stays mounted while it is closed, so a time it is open is counted.
@@ -186,9 +184,8 @@ export function useLayoutEnv({
   // what is under them. What is drawn of the board is of the layout alone (the photo's
   // style and what is visible are parts of it): it is not drawn again for a drag of what
   // is attached to the photo.
-  const { ready: plainReady, layoutKey: plainKey, layoutPlain } = plain;
+  const { ready: plainReady, key: plainKey, draw: cut } = plain;
   const board = useMemo(() => layout && sampledBoard(laid, layout), [layout]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cut = () => layoutPlain(transformedPreview, normalizedCrop, freeAngle);
   const sampledPhotoRef = useRef(null);
   useLayoutEffect(() => {
     if (sampledPhotoRef.current !== photoKey) {
@@ -201,7 +198,7 @@ export function useLayoutEnv({
     }
     if (!plainReady) return;
     samples.update(board && { board, photoKey: plainKey, cut });
-  }, [samples, photoKey, layout, board, plainReady, plainKey, layoutPlain, transformedPreview, normalizedCrop, freeAngle]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [samples, photoKey, layout, board, plainReady, plainKey, cut]);
   useEffect(() => () => samples.clear(), [samples]);
 
   // The logos read again, laid out with once what the frame draws with them has come, or
@@ -239,7 +236,7 @@ export function useLayoutEnv({
   // ── Waiting for it ─────────────────────────────────────────────────────────
   const committed = useRef(null);
   useLayoutEffect(() => {
-    committed.current = { laid, env, made, resources, plainReady, plainKey, cut, whenGraded, labelled, parts, logos };
+    committed.current = { open, laid, env, made, resources, plainReady, plainKey, cut, whenGraded, labelled, parts, logos };
   });
 
   const settle = useCallback(async ({ limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
@@ -309,6 +306,24 @@ export function useLayoutEnv({
     if (!committed.current?.laid) return isWanted();
     return readPhotoBy(performance.now() + limit, isWanted);
   }, [readPhotoBy]);
+
+  /**
+   * How light the photo as it is seen is at spots of `geom` (frameUserTemplates'
+   * outputGeometry of it), for what is put on it or in a margin made from it: once it is
+   * graded by its LUT, read in a worker where it was not yet, whatever the frame reads, and
+   * also where nothing is laid out (a logo put on the photo alone). Not a value read before
+   * the edit was as it is now.
+   * @param {object} geom
+   * @param {object} options  limit (ms), isWanted, as readPhoto's
+   * @returns {Promise<((spot) => number) | null>} null while the editor is closed, or where
+   *   the photo could not be read in time or is not wanted any more
+   */
+  const photoLight = useCallback(async (geom, { limit = SETTLE_LIMIT_MS, isWanted = () => true } = {}) => {
+    if (!committed.current?.open) return null;
+    if (!(await readPhotoBy(performance.now() + limit, isWanted))) return null;
+    const { plainKey: key, cut: cutNow } = committed.current;
+    return samples.photoLight({ photoKey: key, cut: cutNow }, geom);
+  }, [readPhotoBy, samples]);
 
   /**
    * Until what a command makes of the edit can be drawn whole, as a template always was
@@ -388,6 +403,7 @@ export function useLayoutEnv({
     settle,
     prepare,
     readPhoto,
+    photoLight,
     tryOn,
     tried: trying?.make ?? null,
   };

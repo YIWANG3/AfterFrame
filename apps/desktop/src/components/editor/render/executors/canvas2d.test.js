@@ -236,7 +236,7 @@ describe("prepare and paint", () => {
   });
 
   // R4's 丙 13: a layer as it is seen is the preview's cut of its turned picture, as
-  // usePlainPreview's layoutPlain makes it (previewContent), with the LUT and without.
+  // the preview made it before the plan (previewContent), with the LUT and without.
   it("draw a plain layer as the preview cuts it, graded or not, call for call", async () => {
     for (const name of ["layers/lut-margins", "geometry/o1/q1-a7-fraction/text", "geometry/o8/q0-a7-centre"]) {
       for (const strength of [null, 0.4, 1]) {
@@ -258,16 +258,16 @@ describe("prepare and paint", () => {
 
         r = recorder();
         vi.stubGlobal("document", r.document);
-        const layoutPlain = previewContent({
+        const cutToday = previewContent({
           base: r.picture("turned", turnedSize.w, turnedSize.h), graded: strength ? r.picture("gradedTurned", turnedSize.w, turnedSize.h) : null,
           strength: strength ?? 1, rect, freeAngle,
         });
         // The same canvases, one on: the target is c0 there.
         const shifted = (name) => name.replace(/^c(\d+)/, (_, n) => `c${Number(n) + 1}`);
         const today = r.log.map(([on, ...call]) => [shifted(on), ...call.map((v) => (typeof v === "string" && /^c\d+$/.test(v) ? shifted(v) : v))]);
-        const made = shifted(r.nameOf(layoutPlain));
+        const made = shifted(r.nameOf(cutToday));
         const cutting = painted.filter(([on]) => !on.startsWith("c0"));
-        // The cut, as layoutPlain makes it, then let go of once it is drawn on the target.
+        // The cut, as the preview made it, then let go of once it is drawn on the target.
         expect(cutting, at).toEqual([...today, [made, "width", 0], [made, "height", 0]]);
         expect(painted.filter(([on, method]) => on === "c0.ctx" && method === "drawImage"), at).toEqual([["c0.ctx", "drawImage", made, 0, 0]]);
       }

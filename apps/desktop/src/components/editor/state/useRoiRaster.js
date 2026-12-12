@@ -1,7 +1,7 @@
 // The sharp raster of what the crop keeps (render/roiRaster.js), for the tools that
 // show what is saved, in a frame or without: when there is one to make, and which
 // one is the picture's. EditorOverlay lays it over the preview; in a frame the photo
-// is drawn from it (usePlainPreview). useLutTool grades it.
+// is drawn from it (useStageDraft). useLutTool grades it.
 //
 // Nothing is made while the crop or the view is moving, nor while the pointer holds
 // either (`busy`): one is made once they have been still for a moment, and is not

@@ -4,7 +4,7 @@ import {
 } from "../../../../shared/editGeometry.mjs";
 import { DECODE_DEADLINE_MS } from "./canvasHelpers";
 import {
-  MIN_REGION_EDGE, REGION_MAX_EDGE, photoRegionPng, planRegion, renderPhotoRegion,
+  MIN_REGION_EDGE, REGION_MAX_EDGE, photoRegionPng, planRegion, regionPlanOf, renderPhotoRegion,
 } from "./renderPhotoRegion";
 
 // The encoder is the test's: it says what it was given, or fails.
@@ -209,6 +209,8 @@ function recordCanvases() {
       const context = {
         setTransform: (...args) => calls.push(["setTransform", ...args]),
         drawImage: (...args) => calls.push(["drawImage", ...args]),
+        set globalAlpha(v) { calls.push(["globalAlpha", v]); },
+        set globalCompositeOperation(v) { calls.push(["globalCompositeOperation", v]); },
       };
       const canvas = { tag, width: 0, height: 0, calls, context, asked: [], getContext: (...args) => { canvas.asked.push(args); return context; } };
       canvases.push(canvas);
@@ -217,8 +219,35 @@ function recordCanvases() {
   });
 }
 
+describe("the region's plan", () => {
+  // The layer of a document of the photo alone, at its geometry stage: planRegion's
+  // numbers, so the very pixels the region had before it was a plan.
+  it("is planRegion's size and matrix, for every turn, angle and region", () => {
+    for (const turn of D4) {
+      for (const freeAngle of [0, 12.5]) {
+        for (const region of [null, ...REGIONS]) {
+          const g = geometry({ ...turn, freeAngle });
+          const { size, matrix, tooSmall } = planRegion({ geometry: g, region, s1: S1 });
+          const plan = regionPlanOf({ geometry: g, region, s1: S1 });
+          const [image] = plan.ops;
+          expect(plan.ops).toHaveLength(1);
+          expect(plan.size).toEqual(size);
+          expect(image.source.matrix).toEqual(matrix);
+          expect(image.tooSmall).toBe(tooSmall);
+          expect(image.adjust).toEqual([]);
+        }
+      }
+    }
+  });
+});
+
 describe("drawing the region", () => {
-  const photo = { naturalWidth: 1000, naturalHeight: 800, decode: vi.fn(async () => {}) };
+  const photo = { width: 1000, height: 800, naturalWidth: 1000, naturalHeight: 800, decode: vi.fn(async () => {}) };
+  // One draw of the photo through the plan's matrix, as the canvas executor draws a layer
+  // of the photo's own pixels (drawView.paintPhoto), and the transform left as it was.
+  const drawnThrough = (matrix, source, { w, h }) => [
+    ["setTransform", ...affine.toCanvas(matrix)], ["drawImage", source, 0, 0, w, h], ["setTransform", 1, 0, 0, 1, 0, 0],
+  ];
   const rotated = geometry({ quarterTurns: 1, freeAngle: 12.5 });
 
   beforeEach(() => {
@@ -229,12 +258,12 @@ describe("drawing the region", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("is one transform and one drawImage on a canvas with transparency", () => {
-    const plan = planRegion({ geometry: rotated, region: REGIONS[0], s1: { w: 1000, h: 800 } });
+    const plan = regionPlanOf({ geometry: rotated, region: REGIONS[0], s1: { w: 1000, h: 800 } });
     const canvas = renderPhotoRegion(photo, plan);
     expect(canvases).toEqual([canvas]);
     expect({ w: canvas.width, h: canvas.height }).toEqual(plan.size);
     expect(canvas.asked).toEqual([["2d"]]);
-    expect(canvas.calls).toEqual([["setTransform", ...affine.toCanvas(plan.matrix)], ["drawImage", photo, 0, 0]]);
+    expect(canvas.calls).toEqual(drawnThrough(plan.ops[0].source.matrix, photo, { w: 1000, h: 800 }));
     expect(canvas.context).toMatchObject({ imageSmoothingEnabled: true, imageSmoothingQuality: "high" });
   });
 
@@ -244,7 +273,7 @@ describe("drawing the region", () => {
     encoder.encodeCanvas = vi.fn(async (canvas, type) => {
       order.push("encode");
       expect(type).toBe("image/png");
-      expect(canvas.calls).toHaveLength(2);
+      expect(canvas.calls).toHaveLength(3);
       expect(canvas.width).toBeGreaterThan(0);
       return new ArrayBuffer(8);
     });
@@ -265,7 +294,7 @@ describe("drawing the region", () => {
       await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
       expect(await input).toMatchObject({ pngBytes: expect.any(ArrayBuffer) });
       expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[sticker\] /)]]);
-      expect(canvases[0].calls.at(-1)).toEqual(["drawImage", late, 0, 0]);
+      expect(canvases[0].calls.at(-2)).toEqual(["drawImage", late, 0, 0, 1000, 800]);
     } finally {
       warn.mockRestore();
       vi.useRealTimers();
@@ -283,7 +312,7 @@ describe("drawing the region", () => {
     const canvasPhoto = { width: 500, height: 400, naturalWidth: 500, naturalHeight: 400, downsampled: true };
     const input = await photoRegionPng(canvasPhoto, { geometry: geometry({ normalizedCrop: null }) });
     expect(input).toMatchObject({ width: 500, height: 400 });
-    expect(canvases[0].calls).toEqual([["setTransform", 1, 0, 0, 1, 0, 0], ["drawImage", canvasPhoto, 0, 0]]);
+    expect(canvases[0].calls).toEqual(drawnThrough(affine.identity(), canvasPhoto, { w: 500, h: 400 }));
   });
 
   it("draws nothing for a box that is too small", async () => {

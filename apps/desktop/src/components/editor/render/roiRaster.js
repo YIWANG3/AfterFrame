@@ -1,7 +1,7 @@
 // The ROI raster: the part of the photo the crop keeps, drawn from the decoded
 // original. The editor's preview is the whole photo at 2200 px, so a tight crop
 // is left with few of its pixels; this is laid over it, sharp, and in a frame the
-// photo is cut out of it (plainPreview.js).
+// photo is cut out of it (stageDraft.js).
 //
 // It is cut out of the photo as decoded (S1 in shared/editGeometry.mjs): an
 // upright rectangle of its pixels, not turned, mirrored, straightened or graded.
@@ -186,19 +186,11 @@ export function roiContentRect(frames, plan, crop) {
   return { x: (x - rect.x) * kx, y: (y - rect.y) * ky, width: width * kx, height: height * ky };
 }
 
-// The two together, the raster's px → S2n: where on the turned photo a pixel of
-// the raster is shown.
-export function roiDisplayMatrix(frames, plan) {
-  const { size, matrix } = roiPaint(frames, plan);
-  const rect = roiRectInS2n(frames, plan.box);
-  return affine.mul(affine.translate(rect.x, rect.y), affine.scale(rect.w / size.w, rect.h / size.h), matrix);
-}
-
-// Draws the raster on the canvas it is shown on; over it, at `strength`, the copy
-// of it graded by a LUT (the mix the preview shows and the save computes). False,
-// and nothing drawn, when one of them has been released.
-export function paintRoi(canvas, frames, roi, graded = null, strength = 1) {
-  if (!roi.canvas.width || (graded && !graded.width)) return false;
+// Draws the raster on the canvas it is shown on, turned and mirrored as the photo is
+// (a graded copy is drawn so by passing it as the raster). False, and nothing drawn,
+// when it has been released.
+export function paintRoi(canvas, frames, roi) {
+  if (!roi.canvas.width) return false;
   const { size, matrix } = roiPaint(frames, roi);
   if (canvas.width !== size.w || canvas.height !== size.h) {
     canvas.width = size.w;
@@ -210,11 +202,6 @@ export function paintRoi(canvas, frames, roi, graded = null, strength = 1) {
   context.clearRect(0, 0, size.w, size.h);
   context.setTransform(...affine.toCanvas(matrix));
   context.drawImage(roi.canvas, 0, 0);
-  if (graded) {
-    context.globalAlpha = strength;
-    context.drawImage(graded, 0, 0);
-    context.globalAlpha = 1;
-  }
   return true;
 }
 

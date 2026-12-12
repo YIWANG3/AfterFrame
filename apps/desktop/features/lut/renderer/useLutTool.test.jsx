@@ -32,6 +32,9 @@ vi.mock("./lut/lutPool", () => ({
   lutPoolInfo: () => ({}),
 }));
 
+// The thumbnails' picture read back as a worker would: here, the canvas itself.
+vi.mock("../../../src/components/editor/render/inMemoryCopy", () => ({ inMemoryCopy: async (canvas) => canvas }));
+
 // Just enough of a document for a component that draws nothing, and canvases
 // that remember which photo they hold: its number goes into the pixels and
 // comes out of the "JPEG".

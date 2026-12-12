@@ -68,8 +68,9 @@ import { useEditDocument } from "./editor/state/useEditDocument";
 import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
-import { usePlainPreview } from "./editor/state/usePlainPreview";
+import { usePlainLayer } from "./editor/state/usePlainLayer";
 import { usePlanView } from "./editor/state/usePlanView";
+import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
@@ -787,26 +788,39 @@ export default function EditorOverlay({
     apply: applyState, record: recordState, pushToast,
   });
 
-  // The photo as it is seen, cropped, straightened and graded: what the artboard is
-  // drawn from.
-  const plain = usePlainPreview({
-    open, base: transformedPreview, graded: lutTool.gradedTransformed, gradedId: lutTool.gradedId,
-    gradedBytes: lutTool.gradedBytes, strength: lutTool.strength, lutShown: lutTool.shown, gradeCurrent: lutTool.gradeCurrent,
-    crop: normalizedCrop, freeAngle, roi, gradedRoi: lutTool.gradedRoi, frames,
+  // What the stage's picture of the photo is drawn of (PlanCanvas): in a frame the document's
+  // view plan around the draft (useStageDraft), without one the whole photo turned, from the
+  // picture there is (pickPicture).
+  const s1 = useMemo(() => sizeOfSource(sourceImage), [sourceImage]);
+  const pictures = {
+    preview: previewSource, gradedPreview: lutTool.gradedPreview, gradedId: lutTool.gradedId,
+    transformedPreview, gradedTransformed: lutTool.gradedTransformed,
+    roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
+  };
+  const turns = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
+  const grading = {
+    strength: lutTool.strength, gradedBytes: lutTool.gradedBytes, gradeCurrent: lutTool.gradeCurrent,
+  };
+  const stageDraft = useStageDraft({ open, pictures, edit: turns, ...grading });
+  // The photo as it is seen, cropped, straightened and graded, of the preview (the photo's
+  // plain layer): what the photo's row, the layout's samples and the Frame tool's thumbnails
+  // are made of. Its colours, for the Frame panel's swatch of them and a palette background
+  // (on the stage, in Split): of the preview, whatever the sharp raster does (乙 1), so they
+  // do not change when it comes; given to what draws them, not read off the picture drawn
+  // (丙 9). Read once the Frame tool is open, or the background is of them.
+  const plain = usePlainLayer({
+    open, pictures, edit: turns, ...grading,
+    paletteWanted: frameAtHand || editorState.canvas?.bg?.mode === "palette",
   });
-  // Its colours, for the Frame panel's swatch of them and a palette background on the stage:
-  // of the preview, whatever the sharp raster does (乙 1), so they do not change when it
-  // comes. Given to what draws them, not read off the picture drawn (丙 9).
-  const plainPalette = useMemo(() => ({ key: plain.layoutKey, get: plain.palette }), [plain.layoutKey, plain.palette]);
-  const bgPalette = useSettledPalette(frameAtHand, { key: plainPalette.key, palette: plainPalette.get });
+  const bgPalette = useSettledPalette(frameAtHand, plain.palette);
   // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
-  // the Frame tool's thumbnails are, again for another layoutKey; and how many were drawn
-  // (the test backdoor's getLayerThumbsMade).
+  // the Frame tool's thumbnails are, again for another key; and how many were drawn (the
+  // test backdoor's getLayerThumbsMade).
   const layerThumbsMadeRef = useRef(0);
   const photoThumb = {
-    key: plain.layoutKey,
+    key: plain.key,
     ready: plain.ready,
-    make: () => plain.layoutPlain(transformedPreview, normalizedCrop, freeAngle),
+    make: plain.draw,
     onDrawn: () => {
       layerThumbsMadeRef.current += 1;
     },
@@ -817,17 +831,9 @@ export default function EditorOverlay({
     [transformedPreview, normalizedCrop],
   );
 
-  // What the stage's picture of the photo is drawn of (PlanCanvas): in a frame the document's
-  // view plan, without one the whole photo turned, from the picture there is (pickPicture).
-  const s1 = useMemo(() => sizeOfSource(sourceImage), [sourceImage]);
-  const pictures = {
-    preview: previewSource, gradedPreview: lutTool.gradedPreview, gradedId: lutTool.gradedId,
-    transformedPreview, gradedTransformed: lutTool.gradedTransformed,
-    roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
-  };
   const planViewOf = (mode, active) => ({
     mode, active: open && active && !!transformedPreview, doc: edit.doc, layout: editLayout, s1,
-    draft: plain, contentDims, pictures, strength: lutTool.strength,
+    draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
   });
   const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true));
   // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
@@ -959,7 +965,7 @@ export default function EditorOverlay({
     env: {
       depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize,
       graded: { canvas: lutTool.gradedPreview, id: lutTool.gradedId, bytes: lutTool.gradedBytes, current: lutTool.gradeCurrent },
-      palette: plainPalette, roi: keptRoi, decodeBlock: splitDecode,
+      palette: plain.palette, roi: keptRoi, decodeBlock: splitDecode,
     },
   });
   const splitExportRef = useRef(null);
@@ -982,7 +988,7 @@ export default function EditorOverlay({
   // one waited for and read pixels for.
   const layoutEnv = useLayoutEnv({
     open, item, itemKey, active: frameAtHand, doc: edit.doc, sourceImage, blobs,
-    plain, whenGraded: lutTool.whenGraded, transformedPreview, normalizedCrop, freeAngle,
+    plain, whenGraded: lutTool.whenGraded,
     envRef: layoutEnvRef, layoutOf: edit.transition.layoutOf,
   });
   layoutSettleRef.current = layoutEnv.settle;
@@ -995,8 +1001,6 @@ export default function EditorOverlay({
   const frameTool = useFrameTool({
     active: tool === "frame" || (tool === "inspect" && (panel === "artboard" || panel === "instance")),
     transformedPreview,
-    normalizedCrop,
-    freeAngle,
     plain,
     resources: layoutEnv.resources,
     doc: edit.doc,
@@ -1196,7 +1200,7 @@ export default function EditorOverlay({
     placePersonalLogo, placeCameraLogo, chooseCameraLogo, addFrameText, saveFrameTemplate,
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
-    transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
+    transformedPreview, normalizedCrop, photoLight: layoutEnv.photoLight, palette: plain.palette, whenGraded: lutTool.whenGraded,
     editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, blobs, stickerImageCache, frameToolRef,
     command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
   });
@@ -1218,7 +1222,7 @@ export default function EditorOverlay({
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count.
-    plain, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
+    stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
@@ -1571,7 +1575,7 @@ export default function EditorOverlay({
     canvasAspect: editorState.canvas?.aspect ?? null,
     canvasPhoto: editorState.canvas?.photo ?? null,
     bgPalette,
-    bgPaletteNow: plain.palette,
+    bgPaletteNow: plain.palette.get,
     onCanvasPad: (patch) => {
       // Live (no history) while dragging the slider — keeps it smooth.
       const s = editorStateRef.current;
@@ -1692,7 +1696,7 @@ export default function EditorOverlay({
                     rect={windowView.rect}
                     contentRect={windowView.contentRect}
                     view={stageView}
-                    palette={plainPalette}
+                    palette={plain.palette}
                     stage
                     onDraw={countPlanDraw}
                   />
@@ -1868,7 +1872,7 @@ export default function EditorOverlay({
                     rect={splitBox}
                     contentRect={splitPhotoRectOf(editLayout, splitBox)}
                     view={splitView}
-                    palette={plainPalette}
+                    palette={plain.palette}
                   />
                 )}
               </div>
