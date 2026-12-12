@@ -47,6 +47,7 @@
   "noCatalogMsg": "导入前请先新建或打开一个图库。",
   "browseFailed": "浏览失败",
   "queuedChanges": "排队中的更改：{{media}} 个媒体目录 · {{sources}} 个源目录",
+  "importStartFailed": "无法开始导入，请重试。",
   "dismiss": "关闭",
   "showInFinder": "在访达中显示",
   "revealManyTitle": "要打开 {{folders}} 个访达窗口吗？",

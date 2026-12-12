@@ -49,6 +49,7 @@
   "noCatalogMsg": "Create or open a catalog before importing.",
   "browseFailed": "Browse failed",
   "queuedChanges": "Queued changes: {{media}} media · {{sources}} sources",
+  "importStartFailed": "Couldn't start the import. Please try again.",
   "dismiss": "Dismiss",
   "showInFinder": "Show in Finder",
   "revealManyTitle": "Open {{folders}} Finder windows?",

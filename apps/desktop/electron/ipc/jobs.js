@@ -8,17 +8,24 @@ function register({
   ipcMain,
   catalog: { state: getCatalogState },
   commands,
+  services,
   tasks: {
     formatJobStatus, latestJobStatus,
-    startImportTask, startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask, startVerifyTask,
+    startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask, startVerifyTask,
     listActiveJobsFormatted, resumeJob,
   },
 }) {
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
   const status = (jobType) => jobStatusHandler({ getCatalogState, latestJobStatus, formatJobStatus }, jobType);
 
-  ipcMain.handle("workspace:import-status", status("import"));
-  ipcMain.handle("workspace:import-start", (_event, options) => startImportTask(options));
+  // The next import may already be running by the time the window
+  // observes a finish. Its toast needs the result of the job that ended.
+  const latestImport = status("import");
+  ipcMain.handle("workspace:import-status", guarded(() => formatJobStatus(null), async (_event, jobId) => {
+    if (!jobId) return latestImport();
+    return formatJobStatus(await commands.getJob(jobId));
+  }));
+  ipcMain.handle("workspace:import-start", (_event, options) => services.pipeline.startImport(options, { fromWindow: true }));
 
   ipcMain.handle("workspace:enrichment-status", status("enrichment"));
   ipcMain.handle("workspace:enrich-start", () => startEnrichmentTask());
@@ -64,7 +71,13 @@ function register({
   // an empty list as "everything finished" and would fire finish side effects
   // for jobs that are still running, then stop polling. Let it reject so the
   // caller can tell "query failed" apart from "nothing is active".
-  ipcMain.handle("workspace:active-jobs", guarded([], () => listActiveJobsFormatted()));
+  ipcMain.handle("workspace:active-jobs", guarded([], async () => {
+    const jobs = await listActiveJobsFormatted();
+    for (const job of jobs) {
+      if (job.jobType === "import") job.queuedChanges = services.pipeline.queuedChanges(job.jobId);
+    }
+    return jobs;
+  }));
 
   // Cooperative cancel: flags the job; the runner notices at its next
   // progress checkpoint and exits with status='cancelled'.
