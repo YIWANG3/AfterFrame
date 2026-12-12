@@ -1,14 +1,12 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pause, Play, Volume1, VolumeX, X } from "lucide-react";
-import { fileName, formatDuration, httpMediaUrl, localFileUrl } from "../utils/format";
+import { fileName, formatDuration, httpMediaUrl } from "../utils/format";
 import { Z } from "../ui";
 import AudioArtwork from "./AudioArtwork";
 import { peakPath } from "./audioWaveform";
+import { useAudioWaveform } from "./useAudioWaveform";
 import "./audioPlayer.css";
-
-const WAVEFORM_MAX_BYTES = 64 * 1024 ** 2;
-const WAVEFORM_MAX_SECONDS = 10 * 60;
 
 function trackKey(item) {
   return JSON.stringify([item.asset_id, item.image_path, item.modified_time, item.exists_on_disk]);
@@ -41,16 +39,14 @@ function Track({ item, ref, volume, onVolume, onClose }) {
   const [failed, setFailed] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const [waveform, setWaveform] = useState("");
   const meta = item.image_metadata || {};
   const name = meta.title || fileName(item.image_path);
   const original = item.exists_on_disk !== false ? item.image_path : null;
   const error = !original || failed;
-  const size = Number(meta.file_size);
   const progress = duration ? Math.min(1, elapsed / duration) : 0;
   const src = httpMediaUrl(original);
-  const drawWaveform = !error && item.source_local !== false && duration > 0 && duration <= WAVEFORM_MAX_SECONDS
-    && size > 0 && size <= WAVEFORM_MAX_BYTES;
+  const data = useAudioWaveform(item, { duration: error ? 0 : duration });
+  const waveform = useMemo(() => data && peakPath(data), [data]);
 
   useEffect(() => { audio.current.volume = volume; }, [volume]);
 
@@ -67,24 +63,6 @@ function Track({ item, ref, volume, onVolume, onClose }) {
       element.load();
     };
   }, [src]);
-
-  // Never fetch a whole recording from a share. Playback and seeking use
-  // the range server independently of this optional, bounded second read.
-  useEffect(() => {
-    if (!drawWaveform) return undefined;
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function decode() {
-      const response = await fetch(localFileUrl(original, item.modified_time), { signal });
-      if (!response.ok || Number(response.headers.get("Content-Length")) > WAVEFORM_MAX_BYTES) return;
-      const bytes = await response.arrayBuffer();
-      if (signal.aborted || bytes.byteLength > WAVEFORM_MAX_BYTES) return;
-      const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(bytes);
-      if (!signal.aborted) setWaveform(peakPath(buffer));
-    }
-    void decode().catch(() => {}); // An undecodable waveform leaves a plain seek bar.
-    return () => controller.abort();
-  }, [drawWaveform, item.modified_time, original]);
 
   useImperativeHandle(ref, () => ({ toggle }));
 
@@ -125,7 +103,7 @@ function Track({ item, ref, volume, onVolume, onClose }) {
         <>
           <span className="text-[11px] tabular-nums text-muted">{formatDuration(elapsed)}</span>
           <div className="audio-seek relative flex h-8 min-w-0 flex-1 items-center">
-            {waveform && drawWaveform ? (
+            {waveform ? (
               <svg data-waveform viewBox="0 0 480 32" preserveAspectRatio="none" className="h-full w-full" aria-hidden="true">
                 <path d={waveform} stroke="currentColor" strokeWidth="1.8" className="text-muted2/45" />
                 <path d={waveform} stroke="currentColor" strokeWidth="1.8" className="text-accent" style={{ clipPath: `inset(0 ${100 - progress * 100}% 0 0)` }} />

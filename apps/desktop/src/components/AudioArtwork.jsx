@@ -1,20 +1,39 @@
+import { memo, useMemo, useRef } from "react";
+import { AudioLines } from "lucide-react";
 import { localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
+import { artworkPath } from "./audioWaveform";
+import { useAudioWaveform } from "./useAudioWaveform";
+import "./audioArtwork.css";
+
+// Only an uncovered track requests measurements. The player also uses
+// this component, so keep playback time updates out of the artwork.
+const SoundArtwork = memo(function SoundArtwork({ item }) {
+  const artwork = useRef(null);
+  const data = useAudioWaveform(item, { artwork });
+  const paths = useMemo(() => data && [10, 40, 80].map((count) => (
+    <path key={count} data-bars={count} d={artworkPath(data, count)} />
+  )), [data]);
+  return (
+    <div ref={artwork} className="sound-artwork grid h-full w-full place-items-center text-text" aria-hidden="true">
+      {paths ? (
+        <svg data-audio-envelope="" viewBox="0 0 160 72" fill="none" stroke="currentColor" strokeLinecap="round">
+          {paths}
+        </svg>
+      ) : (
+        <AudioLines data-audio-placeholder="" className="h-1/3 w-1/3 opacity-40" strokeWidth={1.5} />
+      )}
+    </div>
+  );
+});
 
 // Only the cached artwork is an image. Never let an absent or broken
-// thumbnail trigger an attempt to decode the audio file itself.
+// thumbnail trigger an attempt to decode the audio file itself as an image.
 export default function AudioArtwork({
   item, className, title, fit = "contain", eager = true, scrollRootRef, revision, onNaturalSize,
 }) {
   const path = item.preview_path || item.image_preview_path;
-  const fallback = (
-    <div className="grid h-full w-full place-items-center bg-selected text-text">
-      {/* Phosphor Music Notes (Fill), see licenses/phosphor-icons.txt. */}
-      <svg aria-hidden="true" className="h-2/5 w-2/5 opacity-[0.34]" viewBox="0 0 256 256" fill="currentColor">
-        <path d="M212.92,17.71a7.89,7.89,0,0,0-6.86-1.46l-128,32A8,8,0,0,0,72,56V166.1A36,36,0,1,0,88,196V102.25l112-28V134.1A36,36,0,1,0,216,164V24A8,8,0,0,0,212.92,17.71Z" />
-      </svg>
-    </div>
-  );
+  const fallback = <SoundArtwork item={item} />;
   return (
     <div className={className} title={title} data-audio-artwork="">
       {path ? (

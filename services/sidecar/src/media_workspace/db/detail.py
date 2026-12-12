@@ -85,6 +85,7 @@ def asset_detail(
         "tags": row_tags(row),
         **description_fields(row),
         "exists_on_disk": present,
+        "source_local": bool(path) and is_local_path(path),
         "source_offline": state == "offline",
         "source_pending": pending,
         "imported_at": row["imported_at"],

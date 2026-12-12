@@ -9,7 +9,7 @@ const { launchApp, closeApp, galleryCards, callTool, importAndWait } = require("
 
 const { clickLightboxControl } = require("./helpers/lightbox");
 
-function writeTrack(file, seconds) {
+function writeTrack(file, seconds, level = (i) => Math.sin(i / 2700) ** 2) {
   const rate = 8000;
   const bytes = rate * seconds * 2;
   const wav = Buffer.alloc(44 + bytes);
@@ -26,7 +26,7 @@ function writeTrack(file, seconds) {
   wav.write("data", 36);
   wav.writeUInt32LE(bytes, 40);
   for (let i = 0; i < bytes / 2; i++) {
-    const envelope = Math.sin(i / 2700) ** 2;
+    const envelope = level(i);
     wav.writeInt16LE(Math.round(8 * envelope * Math.sin(i / 8)), 44 + i * 2);
   }
   fs.writeFileSync(file, wav);
@@ -86,17 +86,21 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(gallery).toHaveCount(4, { timeout: 15_000 });
     await expect(track.getByText("1:00")).toBeVisible();
     await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
-    const note = '[data-audio-artwork] svg[fill="currentColor"]';
-    await expect(track.locator(note)).toBeVisible();
+    const envelope = "[data-audio-envelope]";
+    await expect(track.locator(envelope)).toBeVisible();
+    await expect(track.locator('[data-bars="40"]')).toBeVisible();
+    await expect(track.locator('[data-bars="10"]')).toBeHidden();
+    await expect(page.locator('[data-image-path$="Damaged.mp3"] [data-audio-placeholder]')).toBeVisible();
+    await expect(track.locator(envelope)).toHaveCSS("stroke-linecap", "round");
     await expect(track.locator("[data-audio-artwork]")).toHaveText("");
     await expect(track.getByText("Morning", { exact: true })).toBeVisible();
     const sundown = page.locator('[data-gallery-item][data-image-path$="Sundown.wav"]');
     const cover = await expectArt(sundown);
-    await expect(sundown.locator(note)).toHaveCount(0);
+    await expect(sundown.locator(envelope)).toHaveCount(0);
     await sundown.click();
     await expectArt(page.locator("[data-inspector-variant]"), cover);
     await track.click();
-    await expect(page.locator("[data-inspector-variant]").locator(note)).toBeVisible();
+    await expect(page.locator("[data-inspector-variant]").locator(envelope)).toBeVisible();
     await expect(player).toHaveCount(0);
     await page.keyboard.press("4");
     await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
@@ -165,9 +169,12 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     const stripTrack = page.locator('button[title="Sundown.wav"]');
     await clickLightboxControl(page, stripTrack);
     await expectArt(stripTrack, cover);
+    await expect(page.locator('button[title="Morning.WAV"]').locator(envelope)).toBeVisible();
     await expectArt(page.locator("[data-lightbox-viewport]"), cover);
     await expect(player.locator("img")).toHaveCount(0);
-    await expect(player.locator(note)).toBeVisible();
+    await expect(player.locator(envelope)).toBeVisible();
+    await expect(player.locator('[data-bars="10"]')).toBeVisible();
+    await expect(player.locator('[data-bars="40"]')).toBeHidden();
     await expect(player).toContainText("Morning.WAV");
     await page.getByRole("button", { name: /Play or pause/ }).click();
     await expect(player).toContainText("Sundown.wav");
@@ -207,5 +214,47 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test("uncovered sounds get distinct cached envelopes before playback and refresh after replacement", async () => {
+  const ctx = await launchApp({ testName: "audio-covers", catalogFixture: "empty" });
+  const page = ctx.window;
+  const dir = path.join(ctx.userDataDir, "sounds");
+  fs.mkdirSync(dir);
+  const hit = path.join(dir, "Attack.wav");
+  const tail = path.join(dir, "Tail.wav");
+  try {
+    writeTrack(hit, 1, (i) => Number(i < 400));
+    writeTrack(tail, 1, (i) => Number(i >= 7600));
+    const attack = page.locator('[data-gallery-item][data-image-path$="Attack.wav"]');
+    const release = page.locator('[data-gallery-item][data-image-path$="Tail.wav"]');
+    const bars = '[data-bars="40"]';
+    await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    await expect(attack.locator(bars)).toBeVisible();
+    const shape = await attack.locator(bars).getAttribute("d");
+    expect(shape).toMatch(/^M2 6v60.*M158 36v0$/);
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+    await expect(page.locator("audio")).toHaveCount(0);
+
+    // A cold renderer can draw the covers even with decoding unavailable.
+    await page.addInitScript(() => {
+      window.restoreAudioDecoder = window.OfflineAudioContext;
+      window.OfflineAudioContext = undefined;
+    });
+    await page.reload();
+    await expect(attack.locator(bars)).toHaveAttribute("d", shape, { timeout: 15_000 });
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+
+    // Replace it with a longer recording, loud only in the second half.
+    await page.evaluate(() => { window.OfflineAudioContext = window.restoreAudioDecoder; });
+    writeTrack(hit, 2, (i) => Number(i >= 8000));
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    await expect(attack.getByText("0:02")).toBeVisible({ timeout: 15_000 });
+    await expect(attack.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M78 36v0M82 6v60.*M158 6v60$/);
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
   }
 });

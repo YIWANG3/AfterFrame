@@ -1,0 +1,24 @@
+/* Use the local colour scheme: the lightbox stays dark in either theme. */
+.sound-artwork {
+  container-type: inline-size;
+  background: radial-gradient(110% 125% at 39% -22%, light-dark(#fafafb, #3b3b42), light-dark(#dedee2, #1a1a1d));
+}
+
+.sound-artwork [data-audio-envelope] {
+  width: 74%;
+  height: 56%;
+  opacity: 0.9;
+  mask-image: linear-gradient(to right, #0009, black 12%, black 88%, #0009);
+}
+
+/* Keep the entire recording visible even in the 36px player thumbnail. */
+.sound-artwork [data-bars] { display: none; }
+@container (width < 112px) {
+  .sound-artwork [data-bars="10"] { display: inline; stroke-width: 8; }
+}
+@container (112px <= width < 320px) {
+  .sound-artwork [data-bars="40"] { display: inline; stroke-width: 2; }
+}
+@container (width >= 320px) {
+  .sound-artwork [data-bars="80"] { display: inline; stroke-width: 1; }
+}
