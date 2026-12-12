@@ -1,0 +1,102 @@
+"""Standalone audio follows the catalog lifecycle without photo processing."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+
+from media_workspace import audio, cli, db, formats
+from media_workspace.catalog import ensure_catalog
+from media_workspace.db.stats import catalog_stats
+from media_workspace.reverse_lookup import resolve_image_batch
+
+
+class AudioTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        catalog = ensure_catalog(root / "test.afcatalog")
+        self.conn = db.connect(catalog.db_path)
+        self.addCleanup(self.conn.close)
+        db.init_db(self.conn)
+        db.set_catalog_path(self.conn, catalog.root)
+        self.folder = root / "shoot"
+        self.folder.mkdir()
+        self.track = self.folder / "morning.WAV"
+        with wave.open(str(self.track), "wb") as wav:
+            wav.setparams((1, 2, 8000, 0, "NONE", ""))
+            wav.writeframes(bytes(24000))
+
+    def test_an_audio_asset_keeps_its_rating_tags_and_membership_on_reimport_and_move(self):
+        Image.new("RGB", (12, 12)).save(self.folder / "morning.jpg")
+        imported = resolve_image_batch(self.conn, [self.folder])
+        self.assertEqual(imported["newly_added"], 2)
+        track, = db.list_image_assets(self.conn, "all", filters={"asset_type": "audio"})
+        self.assertEqual(track["asset_type"], "audio")
+        self.assertIsNone(track["raw_asset_id"])
+        self.assertIsNone(track["preview_relative_path"])
+        self.assertAlmostEqual(json.loads(track["image_metadata_json"])["duration"], 1.5)
+        asset = track["asset_id"]
+        self.assertEqual([row["asset_type"] for row in db.list_assets_for_preview(self.conn)], ["image"])
+        self.assertFalse(db.list_assets_for_annotation(self.conn, asset_ids=[asset]))
+        with self.assertRaisesRegex(ValueError, "Audio tracks"):
+            cli._cmd_annotate_asset(SimpleNamespace(image=self.track, languages="en"), self.conn, None, None)
+        db.set_asset_rating(self.conn, [asset], 4)
+        db.add_asset_tag(self.conn, asset, "bgm")
+        collection = db.create_collection(self.conn, "Trip")["collection_id"]
+        db.add_collection_items(self.conn, collection, [asset])
+        filters = {"asset_type": "audio", "rating_min": 4, "extension": "wav", "tag": "bgm"}
+        db.create_collection(self.conn, "Shortlist", "smart", json.dumps({"version": 1, "filters": filters}))
+        self.assertEqual(resolve_image_batch(self.conn, [self.folder])["newly_added"], 0)
+        moved = self.track.rename(self.folder / "dawn.wav")
+        self.assertEqual(resolve_image_batch(self.conn, [moved])["claimed_moved"], 1)
+        row, = db.browse_collection(self.conn, collection, filters=filters)
+        self.assertEqual(row["asset_id"], asset)
+        self.assertEqual(row["image_path"], str(moved))
+        self.assertEqual({row["name"]: row["item_count"] for row in db.list_collections(self.conn)}, {"Trip": 1, "Shortlist": 1})
+        stats = catalog_stats(self.conn)
+        self.assertEqual([stats["overview"][key] for key in ("photos", "videos", "audio", "total")], [1, 0, 1, 2])
+        self.assertEqual(stats["formats"]["audio"], 1)
+        self.assertEqual(stats["storage"]["by_kind"]["audio"], moved.stat().st_size)
+
+    def test_all_formats_are_browsable_even_if_tags_are_unreadable(self):
+        for ext in formats.AUDIO_EXTENSIONS - {".wav"}:
+            (self.folder / ("broken" + ext)).write_bytes(b"bad track")
+        with patch("media_workspace.exiftool.shared", return_value=None), patch("media_workspace.ffmpeg_video.find_tools", return_value=None):
+            self.assertEqual(audio.probe(self.track)["duration"], 1.5)
+            resolve_image_batch(self.conn, [self.folder])
+        self.assertEqual(len(db.list_image_assets(self.conn, "all", filters={"asset_type": "audio"})), 6)
+        self.assertFalse(db.list_image_assets(self.conn, "all", filters={"asset_type": ["image", "video", "raw"]}))
+
+    def test_utf8_wav_titles_with_no_declared_code_page_and_western_tags(self):
+        tags = {"RIFF:Title": "æ…¢é•œå¤´", "RIFF:Artist": "éŸ³ä¹\x90"}
+        with patch("media_workspace.exiftool.read", return_value=tags):
+            self.assertEqual(audio.probe(self.track), {"title": "慢镜头", "artist": "音乐", "duration": 1.5})
+        tags = {"RIFF:Title": "Après-midi", "RIFF:Artist": "小林"}
+        with patch("media_workspace.exiftool.read", return_value=tags):
+            self.assertEqual(audio.probe(self.track), {"title": "Après-midi", "artist": "小林", "duration": 1.5})
+
+    def test_stream_clock_wins_over_an_estimate_and_ignores_cover_art(self):
+        streams = [{"codec_type": "video", "duration": "0.04"}, {"codec_type": "audio", "duration": "90.5"}]
+        with (
+            patch("media_workspace.exiftool.read", return_value={"Composite:Duration": 110}),
+            patch("media_workspace.ffmpeg_video.find_tools", return_value=("ffmpeg", "ffprobe")),
+            patch("media_workspace.ffmpeg_video._probe_json", return_value={"streams": streams}),
+        ):
+            self.assertEqual(audio.probe(self.folder / "song.mp3")["duration"], 90.5)
+
+    def test_title_and_artist_are_searchable_and_tag_duration_must_be_finite(self):
+        tags = {"RIFF:Title": "  Nightfall  ", "RIFF:Artist": "Sea Breeze", "Other:Duration": "NaN"}
+        with patch("media_workspace.exiftool.read", return_value=tags):
+            resolve_image_batch(self.conn, [self.track])
+        for search in ("Nightfall", "Sea Breeze"):
+            row, = db.list_image_assets(self.conn, "all", search=search)
+            meta = json.loads(row["image_metadata_json"])
+            self.assertEqual((meta["title"], meta["artist"], meta["duration"]), ("Nightfall", "Sea Breeze", 1.5))

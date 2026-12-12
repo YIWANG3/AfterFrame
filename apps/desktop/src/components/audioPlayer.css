@@ -1,0 +1,6 @@
+/* Keep the gallery's last row and the lightbox filmstrip above the player. */
+.noise-overlay:has(> [data-audio-player]) { --audio-height: 56px; }
+.noise-overlay:has(> [data-audio-player]) > .grid { height: calc(100% - var(--audio-height)); }
+.noise-overlay:has(> [data-audio-player]) > [data-layer="lightbox"] { bottom: var(--audio-height); }
+[data-audio-player] { height: var(--audio-height); -webkit-app-region: no-drag; }
+.audio-seek:has(input:focus-visible) { outline: 2px solid rgb(var(--accent-color)); outline-offset: 2px; }

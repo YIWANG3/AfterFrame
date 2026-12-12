@@ -12,6 +12,7 @@
 // startDrag.
 
 const path = require("node:path");
+const { kindOf } = require("../../shared/formats.mjs");
 const originals = require("../media/originalFiles");
 
 // Electron starts one NSDraggingItem per file, every one carrying the same
@@ -38,7 +39,7 @@ function pileSafeDragIcon(nativeImage, icon, count) {
 const BLANK_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 function register({
-  ipcMain, nativeImage, BrowserWindow, nativeBin,
+  app, ipcMain, nativeImage, BrowserWindow, nativeBin,
   addonPath = path.join(nativeBin || "", "file-drag.node"),
   platform = process.platform, loadAddon = require,
 }) {
@@ -63,9 +64,15 @@ function register({
     // macOS requires a drag icon. Prefer the item's preview (RAW originals
     // don't decode via nativeImage); fall back through the files themselves.
     let icon = nativeImage.createEmpty();
-    const iconCandidates = [payload?.iconPath, ...files].filter(Boolean);
+    const iconCandidates = new Set([payload?.iconPath, ...files].filter(Boolean));
     for (const candidate of iconCandidates) {
-      icon = nativeImage.createFromPath(candidate);
+      // A track has no thumbnail. Use its OS icon without trying to read
+      // a potentially large recording as an image on the main thread.
+      if (kindOf(candidate) === "audio") {
+        try { icon = await app.getFileIcon(candidate, { size: "large" }); } catch { continue; }
+      } else {
+        icon = nativeImage.createFromPath(candidate);
+      }
       if (!icon.isEmpty()) break;
     }
     const blank = icon.isEmpty();

@@ -31,6 +31,7 @@ Download the latest version from [Releases](../../releases):
   - [People & Pets](#people--pets)
   - [Edit](#edit)
   - [Video](#video)
+  - [Audio](#audio)
   - [AI Repaint (BYOK)](#ai-repaint-byok)
   - [AI Auto-Annotation (BYOK)](#ai-auto-annotation-byok)
   - [Agent-Native (MCP)](#agent-native-mcp)
@@ -45,7 +46,7 @@ Download the latest version from [Releases](../../releases):
 The core of AfterFrame — a catalog-based workflow that keeps your originals on disk and everything else indexed and fast.
 
 - Catalog-based workflow — one `.afcatalog` per project
-- Import pipeline with automatic metadata extraction and preview generation; on a large import, photos show up a batch at a time, thumbnails included. On a Mac, drop photos, videos or folders on the Dock icon to import them. Importing a folder again reads only the files that changed
+- Import pipeline with automatic metadata extraction and preview generation; on a large import, photos show up a batch at a time, thumbnails included. On a Mac, drop photos, videos, audio files or folders on the Dock icon to import them. Importing a folder again reads only the files that changed
 - Metadata read with [ExifTool](https://exiftool.org/): camera, lens, exposure, capture time, GPS and colour space from JPEG, HEIF and RAW files, CR3 and IIQ included
 - RAW files from 1,200+ cameras read with [LibRaw](https://www.libraw.org/): the camera's embedded preview when it's big enough, a full decode when it isn't; RAW HD previews are made when you open the photo, not at import
 - Two preview tiers: fast 512px thumbnails always, plus optional 2000px HD previews (toggle in Settings → Library, off by default to save disk)
@@ -156,6 +157,11 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - Gallery cards show the poster with a duration badge; hover to scrub a keyframe filmstrip without opening anything
 - Full playback in the lightbox via a custom player (play/pause, scrubber, volume, fullscreen, spacebar). On macOS, AVPlayer plays the original file at full resolution, ProRes included, with nothing transcoded
 - On Windows, and on a Mac when AVPlayer can't open a clip: an automatic on-the-fly H.264 proxy for codecs the OS can't decode natively (e.g. 10-bit HEVC), so clips still play back
+
+### Audio
+
+- Import MP3, WAV, FLAC, M4A, AAC and Ogg recordings on desktop. Under Filters → Add filter, choose Media type → Audio. Search by track title or artist, rate tracks and save them alongside photos in collections.
+- Double-click a track or press Space to listen. Click the waveform to seek while browsing photos. Long or remote recordings use a plain seek bar. Drag the original into a video editor when you have a shortlist.
 
 ### AI Repaint (BYOK)
 Bring your own API key. AfterFrame does not bundle or proxy any AI service — you connect your own provider and all requests go directly from your machine to the API.

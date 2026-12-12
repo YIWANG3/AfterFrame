@@ -110,9 +110,11 @@ def _run(command: Sequence[str], timeout: float | None) -> bytes:
     return out
 
 
-def _probe_json(ffprobe: str, path: Path) -> dict[str, Any]:
+def _probe_json(ffprobe: str, path: Path, *, audio_only: bool = False) -> dict[str, Any]:
+    # Standalone recordings are local files, never playlists or other protocols.
+    options = ["-protocol_whitelist", "file", "-format_whitelist", "mp3,aac,ogg,flac,wav,mov"] if audio_only else []
     out = _run(
-        [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+        [ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", *options, str(path)],
         PROBE_TIMEOUT_SECONDS,
     )
     try:
@@ -128,6 +130,21 @@ def _number(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
+
+def audio_duration(path: Path) -> float | None:
+    """Read the recording clock even when the only video stream is cover art."""
+    tools = find_tools()
+    if tools is None:
+        return None
+    try:
+        info = _probe_json(tools[1], path, audio_only=True)
+    except (VideoToolError, OSError):
+        return None
+    for stream in info.get("streams") or []:
+        if stream.get("codec_type") == "audio":
+            return _number(stream.get("duration")) or _number((info.get("format") or {}).get("duration"))
+    return None
 
 
 def _ratio(value: Any) -> float | None:

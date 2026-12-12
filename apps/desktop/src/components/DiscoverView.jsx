@@ -8,6 +8,7 @@
 // Every tile is backed by a real photo; entries without a cover are hidden.
 // Clicking never intersects with the previous gallery state — `onOpen` hands
 // App a complete destination (status / filters / collection / map).
+import { coverImagePath } from "./galleryRepair";
 import { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
@@ -224,7 +225,7 @@ export default function DiscoverView({
   const months = page?.months || [];
   const pinnedCovers = page?.pinnedCovers || {};
 
-  const thumb = (item) => (item ? localFileUrl(item.preview_path || item.image_path) : null);
+  const thumb = (item) => localFileUrl(coverImagePath(item)) || null;
   const rangeLabel = (from, to) => formatDayRange(from, to, locale);
   const monthLabel = (g) => new Date(g.year, g.month - 1, 1).toLocaleDateString(locale, { year: "numeric", month: "long" });
   const countLabel = (count) => t("discover.folderMeta", { count });

@@ -227,6 +227,19 @@
               "mts",
               "webm"
             ]
+          },
+          {
+            "CFBundleTypeName": "Audio",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "None",
+            "CFBundleTypeExtensions": [
+              "aac",
+              "flac",
+              "m4a",
+              "mp3",
+              "ogg",
+              "wav"
+            ]
           }
         ]
       }

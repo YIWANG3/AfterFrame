@@ -1,0 +1,136 @@
+// Standalone music is a library asset. Auditioning is deliberate and stays
+// with the catalog while the user narrows the grid and looks at pictures.
+// Everything here, including the short PCM recordings, is private to this run.
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, galleryCards, callTool, importAndWait } = require("./helpers/app");
+
+const { clickLightboxControl } = require("./helpers/lightbox");
+
+function writeTrack(file, seconds) {
+  const rate = 8000;
+  const bytes = rate * seconds * 2;
+  const wav = Buffer.alloc(44 + bytes);
+  wav.write("RIFF");
+  wav.writeUInt32LE(bytes + 36, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(bytes, 40);
+  for (let i = 0; i < bytes / 2; i++) {
+    const envelope = Math.sin(i / 2700) ** 2;
+    wav.writeInt16LE(Math.round(8 * envelope * Math.sin(i / 8)), 44 + i * 2);
+  }
+  fs.writeFileSync(file, wav);
+}
+
+test("filter a mixed shoot, seek on the waveform and audition music while viewing photos", async () => {
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "audio", catalogFixture: "empty" });
+  const page = ctx.window;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-audio-"));
+  try {
+    writeTrack(path.join(dir, "Morning.WAV"), 60);
+    writeTrack(path.join(dir, "Sundown.wav"), 40);
+    fs.copyFileSync(path.join(__dirname, "fixtures/test-image.jpg"), path.join(dir, "Morning.jpg"));
+    fs.writeFileSync(path.join(dir, "Damaged.mp3"), "unreadable recording");
+    await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
+    const result = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    expect(result.status).toBe("succeeded");
+    const { assets } = await callTool(ctx.mcpPort, "search_assets", { asset_type: "audio" });
+    expect(assets).toHaveLength(3);
+    expect(assets.find((item) => item.image_path.endsWith("Morning.WAV")).duration).toBeCloseTo(60);
+    const gallery = galleryCards(page);
+    const track = page.locator('[data-gallery-item][data-image-path$="Morning.WAV"]');
+    const photo = page.locator('[data-gallery-item][data-image-path$="Morning.jpg"]');
+    const player = page.locator("[data-audio-player]");
+    const pause = player.getByRole("button", { name: "Pause" });
+    await expect(gallery).toHaveCount(4, { timeout: 15_000 });
+    await expect(track.getByText("1:00")).toBeVisible();
+    await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
+    await track.click();
+    await expect(player).toHaveCount(0);
+    await page.keyboard.press("4");
+    await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+
+    await page.getByRole("button", { name: "Filters" }).click();
+    await page.getByRole("button", { name: "Add filter", exact: true }).click();
+    await page.locator('[data-facet-slot="asset_type"]').click();
+    await page.keyboard.press("Escape");
+    const type = page.locator('[data-facet-chip="asset_type"]');
+    await type.click();
+    const audioOption = page.locator('[data-facet-option="audio"]');
+    await audioOption.click();
+    await page.keyboard.press("Escape");
+    await expect(gallery).toHaveCount(3);
+    await expect(photo).toHaveCount(0);
+
+    await track.click();
+    await page.keyboard.press("Space");
+    await expect(pause).toBeVisible();
+    await expect(player.locator("[data-waveform]")).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(player.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+    const volume = player.getByRole("slider", { name: "Volume" });
+    await volume.click();
+    await expect.poll(async () => Number(await volume.inputValue())).toBeCloseTo(0.5, 1);
+    const seek = player.getByRole("slider", { name: "Seek" });
+    await seek.click();
+    await expect(seek).toHaveAttribute("aria-valuetext", /0:(29|30|31)/);
+    await player.getByRole("button", { name: "Play", exact: true }).click();
+    await expect(pause).toBeVisible();
+
+    await type.click();
+    await audioOption.click();
+    await page.keyboard.press("Escape");
+    await photo.dblclick();
+    await expect(page.locator("[data-lightbox-viewport]")).toBeVisible();
+    await expect(pause).toBeVisible();
+    await expect(player).toContainText("Morning.WAV");
+    await pause.click();
+    await player.getByRole("button", { name: "Play", exact: true }).click();
+    await expect(pause).toBeVisible();
+    await clickLightboxControl(page, page.locator('button[title="Sundown.wav"]'));
+    await expect(page.locator("[data-lightbox-viewport] img")).toHaveCount(0);
+    await expect(player).toContainText("Morning.WAV");
+    await page.getByRole("button", { name: /Play or pause/ }).click();
+    await expect(player).toContainText("Sundown.wav");
+    await expect(pause).toBeVisible();
+    await page.keyboard.press("Escape");
+    await track.dblclick();
+    await expect(player).toContainText("Morning.WAV");
+    await expect(pause).toBeVisible();
+    await expect(page.locator("audio")).toHaveCount(1);
+    await player.getByRole("button", { name: "Close player" }).click();
+    await expect(page.locator("audio")).toHaveCount(0);
+
+    await page.locator('[data-gallery-item][data-image-path$="Damaged.mp3"]').dblclick();
+    await expect(player.getByRole("alert")).toContainText("Can’t play");
+    await track.dblclick();
+    await expect(pause).toBeVisible();
+    await expect(player.getByRole("alert")).toHaveCount(0);
+    const other = path.join(ctx.userDataDir, "other.afcatalog");
+    fs.mkdirSync(other);
+    // Stub only the native file picker. Use the app's switch so both the
+    // renderer and the sidecar actually change catalogs.
+    await ctx.app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    }, other);
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Library", exact: true }).click();
+    await expect(page.locator('[data-format-list="audio"]')).toContainText("mp3");
+    await page.getByRole("button", { name: "Open…", exact: true }).click();
+    await expect(player).toHaveCount(0, { timeout: 15_000 });
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});

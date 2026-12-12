@@ -165,6 +165,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
    *   on disk, which `error` says)
    */
   async function editSourceFor(detail, { withHd = withHdPreview } = {}) {
+    if (detail?.asset_type === "audio") throw new Error("An audio track has no image to edit.");
     if (detail?.asset_type !== "raw") return { path: detail.image_path, source: "original" };
     const raw = await withHd(detail);
     const hdPath = raw.image_preview_hd_path || raw.preview_hd_path || null;

@@ -31,6 +31,8 @@
     "rawFile": "RAW file",
     "rating": "Rating",
     "dimensions": "Dimensions",
+    "track": "Track",
+    "artist": "Artist",
     "duration": "Duration",
     "codec": "Codec",
     "size": "Size",

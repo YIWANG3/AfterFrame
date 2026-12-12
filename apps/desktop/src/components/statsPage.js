@@ -147,9 +147,8 @@ export function filtersFor(kind, entry, base = {}) {
     case "month": return within(base, `${entry.month}-01`, lastDayOfMonth(entry.month));
     case "year": return within(base, `${entry.year}-01-01`, `${entry.year}-12-31`);
     case "format": {
-      // RAW-only and video have no facet on the bar (asset_type is not
-      // one), so they open nothing.
       const byFormat = {
+        audio: { asset_type: "audio" },
         raw_pair: { has_raw: true },
         jpeg: { extension: "jpeg", has_raw: false },
         heif: { extension: "heif", has_raw: false },

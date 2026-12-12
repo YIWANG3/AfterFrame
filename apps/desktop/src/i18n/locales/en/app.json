@@ -144,7 +144,7 @@
   "importClaimedMsg": "Their records came along: ratings, tags and collections are kept.",
   "importSkippedUnsupported_one": "Skipped 1 unsupported file",
   "importSkippedUnsupported_other": "Skipped {{count}} unsupported files",
-  "importSkippedUnsupportedMsg": "Not a photo, RAW or video format the catalog imports: {{kinds}}.",
+  "importSkippedUnsupportedMsg": "The catalog doesn’t support these formats: {{kinds}}.",
   "importSkippedNoExtension": "no extension",
   "importUnreadable_one": "Couldn't read 1 file",
   "importUnreadable_other": "Couldn't read {{count}} files",
@@ -164,7 +164,7 @@
   "watchedCatchUpTitle_one": "1 new file in synced folders",
   "watchedCatchUpTitle_other": "{{count}} new files in synced folders",
   "watchedCatchUpMsg": "Importing them now…",
-  "webUnsupportedFiles": "{{count}} file(s) skipped: videos and RAW need the desktop app",
+  "webUnsupportedFiles": "{{count}} file(s) skipped: video, audio and RAW require the desktop app",
   "smartCollection": {
     "saved": "Smart collection saved",
     "updated": "Smart collection updated",

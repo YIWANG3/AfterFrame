@@ -24,6 +24,7 @@ async function server(t, { reply = null, getMainWindow = () => ({}), addText } =
   fs.writeFileSync(raw, "a RAW");
   await sharp({ create: { width: 64, height: 48, channels: 3, background: "#808080" } }).jpeg().toFile(hd);
   const assets = {
+    audio: { asset_id: "audio", asset_type: "audio", image_path: path.join(dir, "song.wav") },
     photo: { asset_id: "photo", asset_type: "image", image_path: photo },
     raw: { asset_id: "raw", asset_type: "raw", image_path: raw, image_preview_hd_path: hd, image_metadata: { width: 64, height: 48 } },
     heic: { asset_id: "heic", asset_type: "image", image_path: path.join(dir, "IMG_2.HEIC") },
@@ -67,6 +68,15 @@ async function server(t, { reply = null, getMainWindow = () => ({}), addText } =
 const drawn = (asked) => asked.filter(({ kind }) => kind !== "frameCheck");
 
 const CROP = { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+
+test("audio stays out of image edits and collages", async (t) => {
+  const { asked, call } = await server(t);
+  const edit = await call("edit_asset", { asset_id: "audio", geometry: CROP });
+  assert.match(edit.error, /audio track/);
+  const collage = await call("render_collage", { asset_ids: ["photo", "audio"] });
+  assert.match(collage.error, /audio track/);
+  assert.deepEqual(asked, []);
+});
 
 test("add_text sends the original units to the editor and returns a derived version", async (t) => {
   const { asked, call, assets } = await server(t);

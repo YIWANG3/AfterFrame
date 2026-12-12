@@ -1164,6 +1164,8 @@ def _cmd_annotate_asset(args, connection, catalog, parser):
     tag_groups = _annotation.reuse_hints(connection)
 
     src = _Path(args.image)
+    if formats.kind_of(src) == "audio":
+        raise ValueError("Audio tracks cannot be visually annotated.")
     tmp_dir = None
     try:
         # Video: PIL can't open it — sample frames and send them as one

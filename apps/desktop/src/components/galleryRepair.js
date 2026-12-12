@@ -59,15 +59,23 @@ export function dropHealthyRepairs(pending, healthyIds) {
 // the network for every card in view (50 MB for a 100 MP JPEG), and on a
 // drive that went away, a stat that blocks the main process.
 export function awaitingThumbnail(item) {
-  if (!item?.asset_id || item.preview_path || item.exists_on_disk === false) return false;
+  if (!item?.asset_id || item.asset_type === "audio" || item.preview_path || item.exists_on_disk === false) return false;
   return item.asset_type === "raw" || item.asset_type === "video" || item.source_local === false
     || !browserDecodesOriginal(item.image_path);
+}
+
+// A collection or Discover tile has space for one image. Leave the
+// fallback icon in place when its first item is a recording.
+export function coverImagePath(item) {
+  if (item?.asset_type === "audio") return null;
+  return item?.preview_path || item?.image_path || null;
 }
 
 // The file a card shows: its thumbnail, else the original while the
 // thumbnail is on the way, if that is something a card may load (see
 // awaitingThumbnail); else nothing.
 export function cardImagePath(item) {
+  if (item?.asset_type === "audio") return null;
   if (item?.preview_path) return item.preview_path;
   if (!item?.image_path || item.exists_on_disk === false || item.source_local === false) return null;
   return item.image_path;

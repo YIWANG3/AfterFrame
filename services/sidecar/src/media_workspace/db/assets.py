@@ -233,7 +233,7 @@ def upsert_raw_asset(
         connection.commit()
 
 
-def upsert_video_asset(
+def upsert_clip_asset(
     connection: sqlite3.Connection,
     *,
     path: str,
@@ -246,6 +246,7 @@ def upsert_video_asset(
     file_size: int,
     modified_time: str,
     metadata: dict,
+    asset_type: str,
     rating: int | None = None,
     sidecar_modified_time: str | None = None,
     commit: bool = True,
@@ -275,8 +276,10 @@ def upsert_video_asset(
         "modified_time": modified_time,
         "sidecar_modified_time": sidecar_modified_time,
     }
+    if asset_type == "audio":
+        asset_metadata.update(title=metadata.get("title"), artist=metadata.get("artist"), has_audio=True)
     _upsert_asset_row(
-        connection, "video",
+        connection, asset_type,
         _AssetFile(asset_id, path, stem, normalized_stem, stem_key, extension, fingerprint, file_size, modified_time),
         asset_metadata,
         app_rating=rating,
@@ -579,7 +582,7 @@ def list_assets_for_preview(
         LEFT JOIN preview_entries
             ON preview_entries.asset_id = assets.asset_id
            AND preview_entries.kind = ?
-        WHERE assets.exists_on_disk = 1
+        WHERE assets.exists_on_disk = 1 AND assets.asset_type != 'audio'
         """
     ]
     params: list[object] = [kind]

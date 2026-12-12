@@ -13,7 +13,7 @@ import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 // media_workspace/formats.py through shared/formats.generated.mjs): one line
 // of extensions per kind. Not a document: this is where the import summary's
 // "Supported formats" lands, and it can't go stale.
-const EXTENSIONS_BY_KIND = Object.fromEntries(["image", "raw", "video"].map((kind) => [
+const EXTENSIONS_BY_KIND = Object.fromEntries(["image", "raw", "video", "audio"].map((kind) => [
   kind,
   FORMATS.filter((format) => format.kind === kind).flatMap((format) => format.extensions).map((ext) => ext.slice(1)).sort(),
 ]));
@@ -145,11 +145,12 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
   const catalogPath = info?.catalogPath || null;
   const isScratch = !catalogPath || catalogPath === info?.scratchCatalogPath;
 
-  // summary breaks out image/raw; videos are the remainder of the total.
+  // summary breaks out image/raw/audio; videos are the remainder of the total.
   const totalAssets = summary?.assets ?? 0;
   const imageAssets = summary?.image_assets ?? 0;
   const rawAssets = summary?.raw_assets ?? 0;
-  const videoAssets = Math.max(0, totalAssets - imageAssets - rawAssets);
+  const audioAssets = summary?.audio_assets ?? 0;
+  const videoAssets = Math.max(0, totalAssets - imageAssets - rawAssets - audioAssets);
 
   const switchTo = useCallback(async (resolver) => {
     if (switching) return;
@@ -200,6 +201,7 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
         <FieldRow label={t("library.catalogContents")}>
           <span className="text-[11px] tabular-nums text-muted">
             {t("library.catalogStats", { assets: totalAssets, photos: imageAssets, videos: videoAssets })}
+            {audioAssets > 0 && t("library.audioCount", { count: audioAssets })}
           </span>
         </FieldRow>
         {api.has?.("rawPairsStatus") ? <RawPairsRow /> : null}
@@ -241,6 +243,7 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
         <FieldRow label={t("library.formatsPhotos")} stack><FormatList kind="image" /></FieldRow>
         <FieldRow label={t("library.formatsRaw")} stack><FormatList kind="raw" /></FieldRow>
         <FieldRow label={t("library.formatsVideo")} stack><FormatList kind="video" /></FieldRow>
+        <FieldRow label={t("library.formatsAudio")} stack><FormatList kind="audio" /></FieldRow>
       </Group>
       <Group title={t("library.previewsTitle")}>
         <FieldRow label={t("library.generateHd")} hint={t("library.generateHdHint")}>

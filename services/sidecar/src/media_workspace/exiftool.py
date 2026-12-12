@@ -39,6 +39,9 @@ from .processes import end_with_this_process, no_window
 # Composite:LensID's lookup.
 TAGS = [
     "FileType",
+    "Duration#",
+    "Title",
+    "Artist",
     "DateTimeOriginal",
     "CreateDate",
     "ModifyDate",

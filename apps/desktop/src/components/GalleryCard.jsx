@@ -4,23 +4,12 @@
 
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Unlink, Unplug, ScanFace, Flag, FlagOff, Play } from "lucide-react";
+import { Unlink, Unplug, ScanFace, Flag, FlagOff, Music2, Play } from "lucide-react";
 import api from "../api";
-import { fileName, galleryInfoLabel, localFileUrl } from "../utils/format";
+import { fileName, formatDuration, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
 import { awaitingThumbnail, cardImagePath } from "./galleryRepair";
 import { CAPTION_HEIGHT } from "./galleryLayout";
-
-// mm:ss (or h:mm:ss) for the video duration badge.
-function formatDuration(seconds) {
-  const total = Math.round(Number(seconds) || 0);
-  if (total <= 0) return "0:00";
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-}
 
 function clearAssetDragMarkers() {
   window.__mediaWorkspaceDraggingAssetId = null;
@@ -114,6 +103,7 @@ const GalleryCard = memo(function GalleryCard({
   onPreviewLoaded,
 }) {
   const { t } = useTranslation("nav");
+  const isAudio = item.asset_type === "audio";
   const title = fileName(item.image_path) || item.stem;
   // Nothing to show until the thumbnail is made. While an import runs, it is
   // on its way: the import makes thumbnails in batches behind its reading.
@@ -245,7 +235,13 @@ const GalleryCard = memo(function GalleryCard({
         onMouseMove={isVideo ? onVideoMove : undefined}
         onMouseLeave={isVideo ? onVideoLeave : undefined}
       >
-        {awaiting ? (
+        {isAudio ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-accent/15 to-chrome px-3 text-center" title={t("audio.audition")}>
+            <Music2 className="h-1/4 max-h-10 w-auto shrink-0 text-accent" />
+            <div className="w-full truncate text-[12px] font-medium text-text">{item.image_metadata?.title || item.stem}</div>
+            <div className="max-w-full truncate text-[10px] uppercase tracking-wider text-muted">{title.split(".").pop()}</div>
+          </div>
+        ) : awaiting ? (
           <div className="flex h-full w-full items-center justify-center text-[11px] text-muted" data-preview-pending={importRunning ? "true" : undefined}>
             {importRunning ? t("gallery.previewPending") : t("gallery.noPreview")}
           </div>
@@ -315,7 +311,7 @@ const GalleryCard = memo(function GalleryCard({
             {t("gallery.rawPair")}
           </div>
         ) : null}
-        {item.asset_type === "video" ? (
+        {isVideo || (isAudio && item.image_metadata?.duration) ? (
           <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
             <Play className="h-2.5 w-2.5 fill-current" />
             {formatDuration(item.image_metadata?.duration)}

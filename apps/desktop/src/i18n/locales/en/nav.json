@@ -343,6 +343,13 @@
     "camera": "Camera",
     "lens": "Lens",
     "tag": "Tag",
+    "mediaType": {
+      "label": "Media type",
+      "image": "Photo",
+      "raw": "RAW",
+      "video": "Video",
+      "audio": "Audio"
+    },
     "format": "Format",
     "annotated": "AI annotation",
     "annotatedValue": {
@@ -567,6 +574,18 @@
     "preparingVideo": "Preparing video…",
     "stars": "{{count}} stars"
   },
+  "audio": {
+    "player": "Audio player",
+    "play": "Play",
+    "pause": "Pause",
+    "volume": "Volume",
+    "seek": "Seek",
+    "close": "Close player",
+    "audition": "Double-click to listen",
+    "toggle": "Play or pause",
+    "failed": "Can’t play this recording. Check the file or try a different encoding.",
+    "missing": "The original audio file is offline or missing."
+  },
   "gallery": {
     "loading": "Loading…",
     "noPreview": "No preview",
@@ -704,6 +723,8 @@
     "overview": {
       "photos": "Photos",
       "videos_one": "and {{formatted}} video",
+      "audio_one": "{{formatted}} audio track",
+      "audio_other": "{{formatted}} audio tracks",
       "videos_other": "and {{formatted}} videos",
       "days": "Shooting days",
       "perDay": "{{count}} a day on average",
@@ -769,7 +790,8 @@
       "jpeg": "JPEG",
       "heif": "HEIF",
       "other": "Other images",
-      "video": "Video"
+      "video": "Video",
+      "audio": "Audio"
     },
     "culling": {
       "title": "Culling",
@@ -819,7 +841,8 @@
         "jpeg": "JPEG",
         "heif": "HEIF",
         "other": "Other images",
-        "video": "Video"
+        "video": "Video",
+        "audio": "Audio"
       },
       "cleanup": "Could go",
       "cleanupSubtitle": "Opens them in the gallery; nothing is deleted from here",

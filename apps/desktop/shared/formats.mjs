@@ -63,7 +63,7 @@ export function formatFor(filePath) {
   return BY_EXTENSION.get(extensionOf(filePath)) || null;
 }
 
-// "image" | "raw" | "video" | null.
+// "image" | "raw" | "video" | "audio" | null.
 export function kindOf(filePath) {
   return formatFor(filePath)?.kind || null;
 }
@@ -89,7 +89,11 @@ export function browserDecodesOriginal(filePath) {
   return browserShowsOriginal(filePath) && !needsBrowserTranscode(filePath);
 }
 
-// What the video range server answers with.
+// The range server serves both kinds of playable original.
+export function mediaMime(filePath) {
+  return formatFor(filePath)?.mime || "application/octet-stream";
+}
+
 export function videoMime(filePath) {
   return VIDEO_MIME[extensionOf(filePath)] || "application/octet-stream";
 }

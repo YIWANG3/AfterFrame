@@ -203,7 +203,7 @@ function StatsBody({ stats, open }) {
     { key: "versions", label: t("stats.funnel.versions"), value: culling.versions },
   ];
 
-  const formatRows = ["raw_pair", "jpeg", "heif", "raw", "other", "video"]
+  const formatRows = ["raw_pair", "jpeg", "heif", "raw", "other", "video", "audio"]
     .filter((key) => formats[key])
     .map((key) => {
       const target = filtersFor("format", { format: key });
@@ -217,7 +217,10 @@ function StatsBody({ stats, open }) {
   return (
     <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6" data-testid="stats-overview">
-        <Tile testId="stats-tile-photos" label={t("stats.overview.photos")} value={n(photos)} detail={overview.videos ? t("stats.overview.videos", { count: overview.videos, formatted: n(overview.videos) }) : null} />
+        <Tile testId="stats-tile-photos" label={t("stats.overview.photos")} value={n(photos)} detail={[
+          overview.videos && t("stats.overview.videos", { count: overview.videos, formatted: n(overview.videos) }),
+          overview.audio && t("stats.overview.audio", { count: overview.audio, formatted: n(overview.audio) }),
+        ].filter(Boolean).join(" · ")} />
         <Tile label={t("stats.overview.days")} value={n(overview.days)} detail={overview.days ? t("stats.overview.perDay", { count: Math.round(overview.total / overview.days) }) : null} />
         <Tile label={t("stats.overview.span")} value={span} />
         <Tile label={t("stats.overview.keepRate")} value={rate(overview.picks, overview.rejects)} detail={t("stats.overview.keepRateDetail", { picks: n(overview.picks), rejects: n(overview.rejects) })} />
@@ -515,7 +518,7 @@ function StatsBody({ stats, open }) {
         <div className="grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <Card title={t("stats.storage.byKind")} subtitle={bytes(storage.total_bytes)} testId="stats-storage">
             <BarRows
-              rows={["raw", "jpeg", "heif", "other", "video"].filter((k) => storage.by_kind[k]).map((k) => ({
+              rows={["raw", "jpeg", "heif", "other", "video", "audio"].filter((k) => storage.by_kind[k]).map((k) => ({
                 key: k, label: t(`stats.storage.kinds.${k}`), value: storage.by_kind[k], valueLabel: bytes(storage.by_kind[k]),
                 detail: t("stats.share", { share: pct(storage.by_kind[k], storage.total_bytes) }),
               }))}

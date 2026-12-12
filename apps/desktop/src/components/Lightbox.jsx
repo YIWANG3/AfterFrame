@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Music2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -166,7 +166,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
               />
             ) : (
               <span className="flex h-full w-full items-center justify-center text-muted">
-                <ImageOff size={14} data-filmstrip-placeholder="true" />
+                {item.asset_type === "audio" ? <Music2 size={18} /> : <ImageOff size={14} data-filmstrip-placeholder="true" />}
               </span>
             )}
           </button>
@@ -183,6 +183,7 @@ export default function Lightbox({
   catalogKey = null,
   proofMode,
   onToggleProof,
+  onAudition,
   onEdit,
   onClose,
   // What Escape does (App: leave proof first); onClose without it.
@@ -285,6 +286,8 @@ export default function Lightbox({
   // the image zoom/pan machinery. Fall back to the poster <img>
   // below when the original is missing.
   const isVideo = currentItem?.asset_type === "video";
+  const isAudio = currentItem?.asset_type === "audio";
+  const isPicture = !isVideo && !isAudio;
   const videoSrc = isVideo && currentItem?.exists_on_disk !== false ? currentItem?.image_path : null;
   const title = fileName(currentItem?.image_path) || currentItem?.stem || "Selected asset";
 
@@ -320,7 +323,7 @@ export default function Lightbox({
   const showInfo = Boolean(infoOpen && info && !proofMode);
   const showSheet = showInfo && sheet;
   // The native video surface sits above the DOM and needs its reserved space.
-  const floatingControls = (touch || !controlsPinned) && !proofMode && !isVideo;
+  const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
   const canGoNext = clampedIndex < (items?.length || 0) - 1;
 
@@ -650,7 +653,7 @@ export default function Lightbox({
   }
 
   const touchHandlers = useTouchGestures({
-    enabled: touch && open && !isVideo,
+    enabled: touch && open && isPicture,
     viewportRef,
     viewRef,
     getSize: () => logicalSizeRef.current,
@@ -833,7 +836,7 @@ export default function Lightbox({
       data-lightbox-touch={touch || undefined}
       data-lightbox-sheet={showSheet || undefined}
       data-lightbox-floating={floatingControls || undefined}
-      data-lightbox-inset={proofMode || isVideo || undefined}
+      data-lightbox-inset={proofMode || !isPicture || undefined}
       data-lightbox-controls-hidden={(floatingControls && !controlsRevealed) || undefined}
       className={[
         "fixed inset-0 flex flex-col",
@@ -894,7 +897,7 @@ export default function Lightbox({
           ) : null}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
-          {onEdit && !isVideo && !onPassOn && (
+          {onEdit && isPicture && !onPassOn && (
             <ActionPill
               icon={Pencil}
               label={t("lightbox.edit")}
@@ -905,7 +908,7 @@ export default function Lightbox({
               }}
             />
           )}
-          {onToggleProof && !isVideo && !touch && (
+          {onToggleProof && isPicture && !touch && (
             <ActionPill
               icon={SwatchBook}
               label={t("lightbox.proof")}
@@ -925,7 +928,7 @@ export default function Lightbox({
               onClick={onToggleInfo}
             />
           ) : null}
-          {!isVideo && !touch && (
+          {isPicture && !touch && (
             <Button
               variant="icon"
               pill
@@ -983,7 +986,7 @@ export default function Lightbox({
         ref={viewportRef}
         data-lightbox-viewport="true"
         onClick={(event) => event.stopPropagation()}
-        onDoubleClick={touch ? undefined : handleDoubleClick}
+        onDoubleClick={touch || isAudio ? undefined : handleDoubleClick}
         onPointerDown={touch ? touchHandlers.onPointerDown : handlePointerDown}
         onPointerMove={touch ? touchHandlers.onPointerMove : handlePointerMove}
         onPointerUp={touch ? touchHandlers.onPointerUp : handlePointerUp}
@@ -994,13 +997,20 @@ export default function Lightbox({
         ].join(" ")}
         style={{ touchAction: "none" }}
       >
-        {loadState === "error" ? (
+        {!isAudio && loadState === "error" ? (
           <div className="absolute inset-0 grid place-items-center text-[14px] text-white/70">
             {t("lightbox.failedToLoad")}
           </div>
         ) : null}
 
-        {isVideo && videoSrc ? (
+        {isAudio ? (
+          <button type="button" className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-white"
+            onPointerDown={(event) => event.stopPropagation()} onClick={() => onAudition?.(currentItem)}>
+            <Music2 size={48} />
+            <span>{currentItem.image_metadata?.title || title}</span>
+            <span className="text-sm text-white/70">{t("audio.toggle")}</span>
+          </button>
+        ) : isVideo && videoSrc ? (
           <>
             <VideoPlayer
               key={httpMediaUrl(proxySrc || videoSrc)}
@@ -1035,7 +1045,7 @@ export default function Lightbox({
           />
         ) : null}
 
-        {!isVideo && gpuDetail ? (
+        {isPicture && gpuDetail ? (
           <LargeImageLayer
             ref={gpuLayerRef}
             layerKey={detailUrl}
@@ -1047,7 +1057,7 @@ export default function Lightbox({
           />
         ) : null}
 
-        {!isVideo && canUseDetail ? (
+        {isPicture && canUseDetail ? (
           <img
             key={detailUrl}
             data-lightbox-layer="detail"
@@ -1071,14 +1081,14 @@ export default function Lightbox({
           />
         ) : null}
 
-        {!isVideo && loadState === "loading" && showLoadingText ? (
+        {isPicture && loadState === "loading" && showLoadingText ? (
           <div className="absolute inset-0 grid place-items-center text-[14px] text-white/70">
             {t("lightbox.loadingLarge")}
           </div>
         ) : null}
       </div>
 
-      {!isVideo && onPassOn ? (
+      {isPicture && onPassOn ? (
         <div
           data-lightbox-control="bottom"
           className="pointer-events-none flex shrink-0 items-center justify-center gap-3 py-3"
@@ -1093,7 +1103,7 @@ export default function Lightbox({
           />
         </div>
       ) : null}
-      {!isVideo && !onPassOn && (
+      {isPicture && !onPassOn && (
         <div
           data-lightbox-control="bottom"
           className={[
