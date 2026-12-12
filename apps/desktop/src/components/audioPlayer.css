@@ -1,8 +1,22 @@
-/* Keep the gallery's last row and the lightbox filmstrip above the player. */
-.noise-overlay:has(> [data-audio-player]) { --audio-height: 56px; }
+/* The player is a fourth pane: the same 8px gutter, radius and fill as the
+   sidebar, gallery and Inspector (index.css §4). The panes above give up its
+   56px plus one gutter; their own bottom margin is the gap between them.
+   The gallery's last row and the lightbox filmstrip stay above it. */
+.noise-overlay:has(> [data-audio-player]) { --audio-height: 64px; }
 .noise-overlay:has(> [data-audio-player]) > .grid { height: calc(100% - var(--audio-height)); }
 .noise-overlay:has(> [data-audio-player]) > [data-layer="lightbox"] { bottom: var(--audio-height); }
-[data-audio-player] { height: var(--audio-height); -webkit-app-region: no-drag; }
+[data-audio-player] {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  height: 56px;
+  border-radius: 18px;
+  background: var(--pane);
+  -webkit-app-region: no-drag;
+}
+.audio-seek .audio-unplayed { color: rgb(var(--text-color) / 0.22); }
+.audio-seek .audio-played { color: rgb(var(--accent-color)); }
 .audio-seek:has(input:focus-visible) { outline: 2px solid rgb(var(--accent-color)); outline-offset: 2px; }
 .audio-seek {
   container-type: inline-size;
@@ -21,7 +35,6 @@
   left: 0;
   width: 1px;
   transform: translateX(calc(var(--audio-progress) * 100cqw));
-  background: currentColor;
-  box-shadow: 0 0 0 1px rgb(var(--chrome-bg) / 0.8);
+  background: rgb(var(--accent-color));
   pointer-events: none;
 }

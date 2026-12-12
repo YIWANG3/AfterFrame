@@ -61,9 +61,9 @@ async function expectArt(container, source) {
   return path;
 }
 
-// Measure both edges in device pixels. The artwork uses a tighter pitch
-// only in the small player and filmstrip thumbnails.
-async function expectGrid(svg, compact = false) {
+// Measure both edges in device pixels. Covers and the seek bar both draw
+// one-pixel lines on a 3 px pitch, from 320 measured positions.
+async function expectGrid(svg) {
   const path = svg.locator("path").first();
   await expect(path).toBeVisible();
   await expect(path).toHaveCSS("vector-effect", "non-scaling-stroke");
@@ -74,10 +74,10 @@ async function expectGrid(svg, compact = false) {
     thickness: parseFloat(getComputedStyle(el).strokeWidth) * devicePixelRatio,
     centers: [...el.getAttribute("d").matchAll(/M([\d.]+)/g)].map((m) => Number(m[1])),
   }));
-  const pitch = Math.round((compact ? 3 : 5) * scale);
+  const pitch = Math.round(3 * scale);
   expect(width).toBeCloseTo(viewport, 1);
   expect(thickness).toBeCloseTo(Math.round(scale));
-  expect(centers.length).toBe(Math.min(160, Math.floor(width / pitch)));
+  expect(centers.length).toBe(Math.min(320, Math.floor(width / pitch)));
   expect(centers.every((x) => Number.isInteger(x - Math.round(thickness) / 2))).toBe(true);
   expect(centers.slice(1).every((x, i) => x - centers[i] >= pitch)).toBe(true);
 }
@@ -220,14 +220,18 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     const stripTrack = page.locator('button[title="Sundown.wav"]');
     await clickLightboxControl(page, stripTrack);
     await expectArt(stripTrack, cover);
-    await expect(page.locator('button[title="Morning.WAV"]').locator(envelope)).toBeVisible();
+    // Thumbnails too small for a waveform show a note instead.
+    await expect(page.locator('button[title="Morning.WAV"]').locator("[data-audio-note]")).toBeVisible();
+    await expect(page.locator('button[title="Morning.WAV"]').locator(envelope)).toHaveCount(0);
     await expectArt(page.locator("[data-lightbox-viewport]"), cover);
     await expect(player.locator("img")).toHaveCount(0);
-    await expect(player.locator(envelope)).toBeVisible();
-    await expectGrid(player.locator(envelope), true);
-    await expect(player.locator(envelope).locator("use")).toHaveCount(0);
+    await expect(player.locator("[data-audio-note]")).toBeVisible();
+    await expect(player.locator(envelope)).toHaveCount(0);
     await expect(player).toContainText("Morning.WAV");
-    await page.getByRole("button", { name: /Play or pause/ }).click();
+    const coverToggle = page.getByRole("button", { name: /Play or pause/ });
+    await expect(coverToggle).toHaveAttribute("aria-pressed", "false");
+    await coverToggle.click();
+    await expect(coverToggle).toHaveAttribute("aria-pressed", "true");
     await expect(player).toContainText("Sundown.wav");
     await expectArt(player, cover);
     await expect(pause).toBeVisible();
@@ -330,10 +334,15 @@ test("the last row of a scrolling gallery and the filmstrip stay above the playe
     const fullHeight = await height();
     await galleryCards(page).first().dblclick();
     await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+    // A pane like the others: one 8px gutter on three sides and above it.
     const dock = await player.boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     expect(dock.height).toBe(56);
-    expect(dock.y + dock.height).toBe(await page.evaluate(() => innerHeight));
-    await expect.poll(height).toBe(fullHeight - dock.height);
+    expect(dock.x).toBe(8);
+    expect(dock.width).toBe(viewport.width - 16);
+    expect(dock.y + dock.height).toBe(viewport.height - 8);
+    await expect(player).toHaveCSS("border-radius", "18px");
+    await expect.poll(height).toBe(fullHeight - dock.height - 8);
 
     for (let i = 0; i < 36; i++) {
       fs.copyFileSync(path.join(__dirname, "fixtures/test-image.jpg"), path.join(dir, "photo-" + i + ".jpg"));
@@ -356,9 +365,87 @@ test("the last row of a scrolling gallery and the filmstrip stay above the playe
     expect(await player.boundingBox()).toEqual(dock);
     await page.keyboard.press("Escape");
     await expect(strip).toHaveCount(0);
-    await expect.poll(height).toBe(fullHeight - dock.height);
+    await expect.poll(height).toBe(fullHeight - dock.height - 8);
     await player.getByRole("button", { name: "Close player" }).click();
     await expect.poll(height).toBe(fullHeight);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("a track's cover plays it and shows which track is in the player", async () => {
+  const ctx = await launchApp({ testName: "audio-now-playing", catalogFixture: "empty" });
+  const page = ctx.window;
+  try {
+    const dir = path.join(ctx.userDataDir, "music");
+    fs.mkdirSync(dir);
+    writeTrack(path.join(dir, "First.wav"), 30);
+    writeTrack(path.join(dir, "Second.wav"), 30);
+    await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    const first = page.locator('[data-gallery-item][data-image-path$="First.wav"]');
+    const second = page.locator('[data-gallery-item][data-image-path$="Second.wav"]');
+    const player = page.locator("[data-audio-player]");
+    const overlay = (card) => card.locator("[data-audition-button]");
+    const mark = (card) => overlay(card).locator("[data-audition-glyph]");
+    const play = player.getByRole("button", { name: "Play", exact: true });
+    await expect(galleryCards(page)).toHaveCount(2, { timeout: 15_000 });
+
+    // The mark shows only under the pointer, and passing over makes no sound.
+    await page.mouse.move(0, 0);
+    await expect(overlay(first)).toHaveCSS("opacity", "0");
+    await first.hover();
+    await expect(overlay(first)).toHaveCSS("opacity", "1");
+    await expect(player).toHaveCount(0);
+    await mark(first).click();
+    await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+    await expect(player).toContainText("First");
+    await expect(first).toHaveAttribute("data-selected", "true");
+    await expect(first.locator('[data-now-playing="playing"]')).toBeVisible();
+    await expect(second.locator("[data-now-playing]")).toHaveCount(0);
+
+    // Its cover lights up to where it has played; the others stay still.
+    const position = (card) => card.locator(".sound-artwork").evaluate((el) => el.style.getPropertyValue("--audio-progress"));
+    await expect(first.locator("[data-cover-played]")).toHaveCount(1);
+    await expect(second.locator("[data-cover-played]")).toHaveCount(0);
+    const started = Number(await position(first));
+    await expect.poll(async () => Number(await position(first))).toBeGreaterThan(started);
+    expect(await position(second)).toBe("");
+
+    // Away from the pointer the playing track keeps its mark, as a pause.
+    await page.mouse.move(0, 0);
+    await expect(overlay(first)).toHaveCSS("opacity", "1");
+    await expect(overlay(second)).toHaveCSS("opacity", "0");
+    await expect(first.getByRole("button", { name: "Pause First" })).toBeVisible();
+
+    // The Inspector's cover is the same control.
+    const inspector = page.locator("[data-inspector-variant]");
+    await inspector.getByRole("button", { name: "Pause First" }).click();
+    await expect(play).toBeVisible();
+    await expect(first.locator('[data-now-playing="paused"]')).toBeVisible();
+    await expect(inspector.getByRole("button", { name: "Play First" })).toBeVisible();
+    const pausedAt = await position(first);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await position(first)).toBe(pausedAt);
+
+    // Another cover replaces the track; a double-click on it is one press.
+    await second.hover();
+    await mark(second).click();
+    await expect(player).toContainText("Second");
+    await expect(second.locator('[data-now-playing="playing"]')).toBeVisible();
+    await expect(first.locator("[data-now-playing]")).toHaveCount(0);
+    await expect(first.locator("[data-cover-played]")).toHaveCount(0);
+    expect(await position(first)).toBe("");
+    await expect(second.locator("[data-cover-played]")).toHaveCount(1);
+    await mark(second).dblclick();
+    await expect(play).toBeVisible();
+    await expect(second.locator('[data-now-playing="paused"]')).toBeVisible();
+    await expect(page.locator("audio")).toHaveCount(1);
+
+    await player.getByRole("button", { name: "Close player" }).click();
+    await expect(page.locator("[data-now-playing]")).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await expect(overlay(second)).toHaveCSS("opacity", "0");
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }

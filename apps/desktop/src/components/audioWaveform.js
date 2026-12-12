@@ -1,8 +1,11 @@
+// Enough positions for a 3 px pitch across a wide player.
+export const BUCKETS = 320;
+
 // One measurement per seek position. Keep both the loudest transient and
 // mean power, including hard-panned sound, with a single pass over the PCM.
 export function measureAudio(buffer) {
-  const peaks = new Float32Array(160);
-  const power = new Float32Array(160);
+  const peaks = new Float32Array(BUCKETS);
+  const power = new Float32Array(BUCKETS);
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     const samples = buffer.getChannelData(channel);
     for (let i = 0; i < peaks.length; i++) {
@@ -24,10 +27,11 @@ export function measureAudio(buffer) {
 
 // Width, pitch and the left edge of each stroke are in physical pixels.
 // Center the group, then round the edges, so a one-pixel line never straddles
-// two columns. Wide players spread all 160 samples across the seek range.
+// two columns. Covers and the seek bar both draw one-pixel lines on a 3 px
+// pitch; a player wider than the measurements spreads them further apart.
 export function waveformPath({ peaks, power }, width, scale, artwork) {
   const stroke = Math.max(1, Math.round(scale));
-  const pitch = Math.max(stroke + 1, Math.round((artwork && width < 56 * scale ? 3 : 5) * scale));
+  const pitch = Math.max(stroke + 1, Math.round(3 * scale));
   const count = Math.min(peaks.length, Math.max(1, Math.floor(width / pitch)));
   const step = Math.max(pitch, width / peaks.length);
   const left = (width - (count - 1) * step - stroke) / 2;

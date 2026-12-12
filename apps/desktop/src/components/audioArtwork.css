@@ -17,3 +17,77 @@
 }
 
 .sound-artwork-shadow { stroke: light-dark(#fffc, #0009); }
+.sound-artwork .audio-played { clip-path: inset(0 calc((1 - var(--audio-progress, 0)) * 100%) 0 0); }
+
+/* Under ~56 CSS pixels (player, filmstrip) a waveform is only noise. */
+.sound-artwork[data-compact] svg { width: 46%; height: 46%; opacity: 0.62; }
+
+/* Play / pause over a cover. Only the round mark takes clicks, and only while
+   it shows: hovering the cover, or this track is the one in the player. */
+.audition-button {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.group:hover .audition-button,
+.audition-button[data-state] { opacity: 1; }
+.group:hover .audition-button .audition-glyph,
+.audition-button[data-state] .audition-glyph { pointer-events: auto; }
+
+.audition-glyph {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(0 0 0 / 0.58);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+  /* The soft halo dims the bars right around the mark so it reads over them. */
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 0 18px 8px rgb(0 0 0 / 0.28);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+.audition-glyph svg { width: 40%; height: 40%; stroke-linejoin: round; }
+/* A triangle's visual centre sits right of its box. */
+.audition-glyph .audition-glyph-play { transform: translateX(7%); }
+.audition-glyph[data-audition-glyph="lg"] {
+  width: 64px;
+  height: 64px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 0 36px 18px rgb(0 0 0 / 0.32);
+}
+.audition-button:hover .audition-glyph,
+button:hover > .audition-glyph { transform: scale(1.06); background: rgb(0 0 0 / 0.7); }
+
+/* Now playing: dances while the track sounds, holds still while paused. */
+.now-playing-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 9px;
+}
+.now-playing-bars i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: bottom;
+  animation: now-playing 0.9s ease-in-out infinite alternate;
+}
+.now-playing-bars i:nth-child(1) { animation-delay: -0.2s; }
+.now-playing-bars i:nth-child(2) { animation-duration: 0.7s; animation-delay: -0.5s; }
+.now-playing-bars i:nth-child(3) { animation-duration: 1.1s; animation-delay: -0.8s; }
+.now-playing-bars[data-now-playing="paused"] i { animation-play-state: paused; }
+@keyframes now-playing {
+  from { transform: scaleY(0.3); }
+  to { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-playing-bars i { animation: none; }
+  .now-playing-bars i:nth-child(1) { transform: scaleY(0.55); }
+  .now-playing-bars i:nth-child(3) { transform: scaleY(0.75); }
+}

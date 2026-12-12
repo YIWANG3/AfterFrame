@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { localFileUrl } from "../utils/format";
 import { timesReplaced } from "../utils/replacedFiles";
-import { measureAudio } from "./audioWaveform";
+import { BUCKETS, measureAudio } from "./audioWaveform";
 import { readWaveform, saveWaveform } from "./waveformCache";
 
 const MAX_BYTES = 64 * 1024 ** 2;
@@ -87,7 +87,9 @@ export function useAudioWaveform(item, { artwork, duration } = {}) {
   const id = item.asset_id;
   const path = item.image_path;
   const modified = item.modified_time || meta.modified_time;
-  const revision = JSON.stringify([modified, meta.file_size, timesReplaced(path)]);
+  // The bucket count is part of the version, so a cache from before a
+  // change in resolution is measured again.
+  const revision = JSON.stringify([modified, meta.file_size, timesReplaced(path), BUCKETS]);
   const enabled = id && path && canMeasureAudio(item, artwork ? meta.duration : duration);
   const key = enabled ? JSON.stringify([id, revision]) : null;
   useEffect(() => {

@@ -1625,6 +1625,11 @@ export default function App() {
   // The selected photo's details: the grid's right pane, and the lightbox's.
   const inspectorProps = {
     detail: workspace.detail,
+    // The gallery's row, not the detail: the player compares the two.
+    onAudition: (assetId) => {
+      const item = itemById.get(assetId);
+      if (item) audioPlayer.current?.audition(item);
+    },
     // The folder on disk the photo is in, opened as a place.
     onOpenFolder: api.has("listFolders") ? (path) => {
       goToGallery();
@@ -2108,7 +2113,7 @@ export default function App() {
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
       </div>
-      <AudioPlayer key={activeCatalogPath} ref={audioPlayer} />
+      <AudioPlayer key={activeCatalogPath} ref={audioPlayer} dark={lightboxOpen} />
       <Lightbox
         onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}

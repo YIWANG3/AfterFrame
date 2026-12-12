@@ -9,6 +9,8 @@ import api from "../api";
 import { fileName, formatDuration, galleryInfoLabel, localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
 import AudioArtwork from "./AudioArtwork";
+import { AuditionButton, NowPlayingBars } from "./AuditionControl";
+import { useAuditionStatus } from "./audioAudition";
 import { awaitingThumbnail, cardImagePath } from "./galleryRepair";
 import { CAPTION_HEIGHT } from "./galleryLayout";
 
@@ -105,6 +107,7 @@ const GalleryCard = memo(function GalleryCard({
 }) {
   const { t } = useTranslation("nav");
   const isAudio = item.asset_type === "audio";
+  const audition = useAuditionStatus(isAudio ? item.asset_id : null);
   const title = fileName(item.image_path) || item.stem;
   // Nothing to show until the thumbnail is made. While an import runs, it is
   // on its way: the import makes thumbnails in batches behind its reading.
@@ -240,7 +243,6 @@ const GalleryCard = memo(function GalleryCard({
         {isAudio ? (
           <AudioArtwork
             item={item}
-            title={t("audio.audition")}
             className="h-full w-full"
             fit={fit}
             eager={false}
@@ -318,10 +320,11 @@ const GalleryCard = memo(function GalleryCard({
             {t("gallery.rawPair")}
           </div>
         ) : null}
-        {isVideo || (isAudio && (cardPath || duration)) ? (
+        {isAudio ? <AuditionButton item={item} /> : null}
+        {isVideo || (isAudio && (cardPath || duration || audition)) ? (
           <div className="pointer-events-none absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
             {isVideo && <Play className="h-2.5 w-2.5 fill-current" />}
-            {isAudio && cardPath && <AudioLines size={12} />}
+            {isAudio && (audition ? <NowPlayingBars status={audition} /> : cardPath && <AudioLines size={12} />)}
             {isVideo || duration ? formatDuration(duration) : null}
           </div>
         ) : null}

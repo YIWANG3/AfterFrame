@@ -12,13 +12,14 @@ describe("audio previews", () => {
     right[320] = 1;
     const data = measureAudio({ numberOfChannels: 2, getChannelData: (channel) => [left, right][channel] });
     const { d: path } = waveformPath(data, 800, 1, false);
-    expect(path.split("M").slice(1)).toHaveLength(160);
-    expect(path.startsWith("M2.5 8v16M7.5 15v2")).toBe(true);
+    // 266 one-pixel lines on a 3 px pitch, from 320 measured positions.
+    expect(path.split("M").slice(1)).toHaveLength(266);
+    expect(path.startsWith("M2.5 8v16M5.5 15v2")).toBe(true);
     expect(path.endsWith("M797.5 1v30")).toBe(true);
   });
 
   it("normalizes quiet material and leaves silence as a hairline", () => {
-    const samples = new Float32Array(160);
+    const samples = new Float32Array(320);
     const buffer = { numberOfChannels: 1, getChannelData: () => samples };
     expect(waveformPath(measureAudio(buffer), 800, 1, false).d.startsWith("M2.5 15v2")).toBe(true);
     samples[0] = 0.00001;
@@ -30,7 +31,7 @@ describe("audio previews", () => {
     samples[0] = 1;
     samples.fill(-1, 7200);
     const data = measureAudio({ numberOfChannels: 1, getChannelData: () => samples });
-    for (const [width, count] of [[27, 9], [30, 10], [200, 40], [252, 50], [400, 80]]) {
+    for (const [width, count] of [[27, 9], [30, 10], [200, 66], [252, 84], [400, 133]]) {
       const { d } = waveformPath(data, width, 1, true);
       const bars = d.split("M").slice(1).map((bar) => Number(bar.split("v")[1]));
       expect(bars).toHaveLength(count);
@@ -53,7 +54,7 @@ describe("audio previews", () => {
         const xs = [...d.matchAll(/M([\d.]+)/g)].map((match) => Number(match[1]));
         expect(xs.every((x) => Number.isInteger(x - stroke / 2) && x > 0 && x < width)).toBe(true);
         const gaps = xs.slice(1).map((x, i) => x - xs[i] - stroke);
-        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(artwork && width === 27 ? 2 : 4);
+        expect(Math.min(...gaps)).toBeGreaterThanOrEqual(Math.round(2 * scale));
         expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(1);
         expect(d.endsWith(artwork ? "v60" : "v30")).toBe(true);
       }

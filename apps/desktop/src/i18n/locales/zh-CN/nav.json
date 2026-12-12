@@ -547,7 +547,8 @@
     "volume": "音量",
     "seek": "播放进度",
     "close": "关闭播放器",
-    "audition": "双击试听",
+    "playTrack": "播放 {{name}}",
+    "pauseTrack": "暂停 {{name}}",
     "toggle": "播放或暂停",
     "failed": "无法播放这段音频，请检查原文件或尝试其他编码。",
     "missing": "原音频文件离线或缺失。"

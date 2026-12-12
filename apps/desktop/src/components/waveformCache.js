@@ -38,7 +38,7 @@ export async function saveWaveform(id, revision, measurements) {
     const db = await open();
     const store = db.transaction(STORE, "readwrite").objectStore(STORE);
     store.put({ revision, measurements, saved: Date.now() }, id);
-    // Each entry contains two 160-element Float32Arrays. Trim in batches.
+    // Each entry contains two 320-element Float32Arrays. Trim in batches.
     if (await result(store.count()) > 4096) {
       for (const key of await result(store.index("saved").getAllKeys(null, 256))) store.delete(key);
     }

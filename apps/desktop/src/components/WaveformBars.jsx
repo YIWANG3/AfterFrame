@@ -1,11 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { waveformPath } from "./audioWaveform";
 
-// The edge and its shadow borrow the same measured path as the bright core.
-// Skip them on the filmstrip and the player thumbnail to keep tiny gaps clear.
-function CoverBars({ path, compact }) {
+// On a 3 px pitch a wider edge or shadow would fill the gaps, so the shadow
+// is the same one-pixel path, dropped a little. While the track plays, the
+// bars dim and the played part lights up as the seek bar's does.
+function CoverBars({ path, progress }) {
   const id = useId();
-  if (compact) return <path {...path} vectorEffect="non-scaling-stroke" />;
   return (
     <>
       <defs>
@@ -15,12 +15,12 @@ function CoverBars({ path, compact }) {
           <stop offset="1" stopColor="currentColor" stopOpacity="0.66" />
         </linearGradient>
       </defs>
-      <g strokeWidth={path.strokeWidth + 2}>
-        <use href={"#" + id} y="1.5" className="sound-artwork-shadow" />
-        <use href={"#" + id} strokeOpacity="0.26" />
-      </g>
+      <use href={"#" + id} y="1.5" strokeWidth={path.strokeWidth} className="sound-artwork-shadow" />
       <g stroke={`url(#${id}-tone)`} strokeWidth={path.strokeWidth}>
-        <path id={id} d={path.d} vectorEffect="non-scaling-stroke" />
+        <g strokeOpacity={progress ? 0.36 : undefined}>
+          <path id={id} d={path.d} vectorEffect="non-scaling-stroke" />
+        </g>
+        {progress ? <path d={path.d} vectorEffect="non-scaling-stroke" className="audio-played" data-cover-played="" /> : null}
       </g>
     </>
   );
@@ -28,7 +28,7 @@ function CoverBars({ path, compact }) {
 
 // Both the static cover and the two layers of the seek bar use the same
 // pixel grid. Only a resize or a new recording changes the geometry.
-export default function WaveformBars({ data, artwork = true }) {
+export default function WaveformBars({ data, artwork = true, progress = false }) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
   useLayoutEffect(() => {
@@ -51,11 +51,11 @@ export default function WaveformBars({ data, artwork = true }) {
       data-audio-envelope={artwork ? "" : undefined} data-waveform={artwork ? undefined : ""}
       className={artwork ? undefined : "h-full w-full"} strokeLinecap="round">
       {path && (artwork ? (
-        <CoverBars path={path} compact={size.width < 56 * size.scale} />
+        <CoverBars path={path} progress={progress} />
       ) : (
         <>
-          <path {...path} vectorEffect="non-scaling-stroke" className="text-muted2/45" />
-          <path {...path} vectorEffect="non-scaling-stroke" className="audio-played text-accent" />
+          <path {...path} vectorEffect="non-scaling-stroke" className="audio-unplayed" />
+          <path {...path} vectorEffect="non-scaling-stroke" className="audio-played" />
         </>
       ))}
     </svg>

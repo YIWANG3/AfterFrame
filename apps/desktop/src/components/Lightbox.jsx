@@ -13,6 +13,8 @@ import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { Button, Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
 import AudioArtwork from "./AudioArtwork";
+import { AuditionGlyph } from "./AuditionControl";
+import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
 import { drawsOnGpu } from "./lightbox/largeImage";
@@ -159,7 +161,7 @@ function Filmstrip({ items, index, onPick, hidden }) {
             title={fileName(item.image_path) || item.stem}
           >
             {item.asset_type === "audio" ? (
-              <AudioArtwork item={item} className="h-full w-full" fit="cover" eager={Math.abs(i - index) <= STRIP_EAGER} />
+              <AudioArtwork item={item} className="h-full w-full" fit="cover" eager={Math.abs(i - index) <= STRIP_EAGER} compact />
             ) : src ? (
               <PreviewImage
                 src={localFileUrl(src, item.modified_time)}
@@ -175,6 +177,27 @@ function Filmstrip({ items, index, onPick, hidden }) {
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// A track in the lightbox: its cover is the play / pause control and shows
+// whether this is the track in the player. Only the cover takes the click.
+function LightboxTrack({ item, title, onAudition }) {
+  const { t } = useTranslation("nav");
+  const status = useAuditionStatus(item.asset_id);
+  const meta = item.image_metadata || {};
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 text-white" onPointerDown={(event) => event.stopPropagation()}>
+      <button type="button" aria-label={t("audio.toggle")} aria-pressed={status === "playing"} onClick={() => onAudition?.(item)}
+        className="relative grid aspect-square h-[min(52vh,56vw,512px)] place-items-center overflow-hidden rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)]">
+        <AudioArtwork item={item} className="absolute inset-0" />
+        <AuditionGlyph status={status} size="lg" />
+      </button>
+      <div className="max-w-[min(56vw,512px)] text-center">
+        <div className="truncate text-[15px] font-medium">{meta.title || item.stem || title}</div>
+        {meta.artist ? <div className="mt-1 truncate text-[13px] text-white/60">{meta.artist}</div> : null}
+      </div>
     </div>
   );
 }
@@ -1007,12 +1030,7 @@ export default function Lightbox({
         ) : null}
 
         {isAudio ? (
-          <button type="button" className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-white"
-            onPointerDown={(event) => event.stopPropagation()} onClick={() => onAudition?.(currentItem)}>
-            <AudioArtwork item={currentItem} className="h-[min(52vh,56vw,512px)] aspect-square overflow-hidden rounded-lg" />
-            <span>{currentItem.image_metadata?.title || title}</span>
-            <span className="text-sm text-white/70">{t("audio.toggle")}</span>
-          </button>
+          <LightboxTrack item={currentItem} title={title} onAudition={onAudition} />
         ) : isVideo && videoSrc ? (
           <>
             <VideoPlayer

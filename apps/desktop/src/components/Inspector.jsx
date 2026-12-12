@@ -5,6 +5,7 @@ import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Fla
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
 import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
 import AudioArtwork from "./AudioArtwork";
+import { AuditionButton } from "./AuditionControl";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
 import DescriptionSection from "./DescriptionSection";
@@ -170,7 +171,7 @@ function SimilarStrip({ assetId, onSelect }) {
 // The directory a file is in, either separator.
 const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, pushToast }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -573,8 +574,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {lightbox ? null : (
           <>
-            <div className={`relative mb-4 flex h-[200px] items-center justify-center overflow-hidden ${isAudio ? "mx-auto aspect-square max-w-full" : ""}`}>
-              {isAudio ? <AudioArtwork item={detail} className="h-full w-full overflow-hidden rounded-md" /> : previewPath ? (
+            <div className={`relative mb-4 flex h-[200px] items-center justify-center overflow-hidden ${isAudio ? "group mx-auto aspect-square max-w-full rounded-md" : ""}`}>
+              {isAudio ? (
+                <>
+                  <AudioArtwork item={detail} className="h-full w-full overflow-hidden rounded-md" />
+                  {onAudition ? <AuditionButton item={detail} onAudition={() => onAudition(detail.asset_id)} /> : null}
+                </>
+              ) : previewPath ? (
                 <div className="relative max-h-full max-w-full">
                   <img src={localFileUrl(previewPath)} alt={detail.stem} className="max-h-[200px] max-w-full object-contain" draggable={false} />
                   {/* The img box hugs the rendered image (auto size + max constraints),

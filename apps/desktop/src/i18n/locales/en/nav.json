@@ -581,7 +581,8 @@
     "volume": "Volume",
     "seek": "Seek",
     "close": "Close player",
-    "audition": "Double-click to listen",
+    "playTrack": "Play {{name}}",
+    "pauseTrack": "Pause {{name}}",
     "toggle": "Play or pause",
     "failed": "Can’t play this recording. Check the file or try a different encoding.",
     "missing": "The original audio file is offline or missing."
