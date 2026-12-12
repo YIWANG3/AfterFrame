@@ -1,9 +1,13 @@
-// The canvas executor's drawing of a plan (renderPlan.js), as the save before the plan drew
-// an edit: the photo cut and graded (renderContent), the background, the
-// camera, the photo's style and the photo (composeArtboard, which the preview and the
-// sampling draw with too, until R4 makes them nodes of their own), then each node over the
-// photo, one that is behind the subject on a canvas of its own first. Every number is the
-// plan's; what it is given are the pictures, decoded.
+// The canvas executor's drawing of a plan (renderPlan.js), in two halves (R4's 丙 4):
+// prepare() loads what it is drawn with, paint() draws it at once. An export and a thumbnail
+// are drawn as the save before the plan drew an edit: the photo cut and graded
+// (renderContent), the background, the camera, the photo's style and the photo
+// (composeArtboard), then each node over the photo, one that is behind the subject on a
+// canvas of its own first. A view is drawn from the picture of the photo its caller picked
+// (pickPicture) through the plan's matrix (drawView.paintPhoto), in a frame onto the
+// artboard (drawView.drawFramed); a layer alone is that picture alone. Every number is the
+// plan's; what it is given are the pictures, decoded. run() is the two, onto a canvas of
+// its own, and hands on what was drawn.
 
 import { affine, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
 import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
@@ -11,9 +15,10 @@ import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
 import { drawablesOf } from "../drawables";
+import { drawFramed, paintPhoto } from "../drawView";
 import { loadLayerFonts } from "../drawLayers";
 import { encodeOutput } from "../encodeOutput";
-import { renderContent } from "../renderContent";
+import { previewContent, renderContent } from "../renderContent";
 import { imageOf } from "../renderPlan";
 
 // `attrs`: its context's options, made at once where there are any (IN_MEMORY).
@@ -47,7 +52,7 @@ function cutsWithin(picture, { quarterTurns, flipX, flipY, freeAngle }, cut, lim
 // as large as it is there (M(S1 → target) less the place's corner), from the picture, which
 // a canvas draws whatever its size.
 async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit }) {
-  const { edit, cut, matrix } = image.source;
+  const { edit, cut } = image.source;
   if (cutsWithin(picture, edit, cut, limit)) {
     const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
     const { canvas } = await renderContent({
@@ -57,10 +62,7 @@ async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit 
   }
   const { place, s1 } = image;
   const canvas = canvasOf(place, attrs);
-  const ctx = canvas.getContext("2d");
-  smooth(ctx);
-  ctx.setTransform(...affine.toCanvas(affine.mul(affine.translate(-place.x, -place.y), matrix)));
-  ctx.drawImage(picture, 0, 0, s1.w, s1.h);
+  paintPhoto(canvas.getContext("2d"), { base: picture, size: s1 }, image, { at: affine.translate(-place.x, -place.y) });
   trace?.("cut");
   if (!grade) return canvas;
   const graded = await grade(canvas);
@@ -68,11 +70,30 @@ async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit 
   return graded;
 }
 
+// What is drawn of the artboard's nodes over the photo: none of a layer alone.
+const layersOf = (plan, blobs) => (plan.target.kind === "layer" ? [] : drawablesOf(plan, { blobs }).map(({ layer }) => layer));
+
+// The background, the camera and the photo are drawn at once (composeArtboard): what a
+// document that is not sound (driver-order) has under the photo has nowhere to go.
+function cameraOf(plan, image) {
+  if (plan.ops.slice(0, plan.ops.indexOf(image)).some(({ op }) => op === "node")) {
+    throw new RangeError("canvas2d: nothing is drawn under the photo");
+  }
+  return plan.ops.find(({ op }) => op === "camera") ?? null;
+}
+
+const drawsContent = (plan) => plan.target.kind === "export" || plan.target.kind === "thumbnail";
+
 /**
- * Draws a plan, and hands on what was drawn.
+ * What a plan is drawn with, loaded: the text's fonts, the pictures of what is on it, the
+ * camera's picture; for an export and a thumbnail the photo decoded, cut and graded at its
+ * own pixels too (renderContent). A view loads what is on it only where its layers are
+ * drawn (`layers`: the split tool's, not the stage's, whose camera is its own to load), and
+ * a layer alone nothing: the picture it is drawn from is its caller's (pickPicture).
  * @param {object} plan  planDocument's, of a photo whose picture is known
  * @param {object} res  the pictures it is drawn with, and how to load what is not yet
- *   picture: the photo's (sourceImage), of the size the plan was made for
+ *   picture: the photo's (sourceImage), of the size the plan was made for: what an export
+ *     and a thumbnail are cut from
  *   grade: the LUT's step, async (canvas) => graded canvas, or null
  *   depth: the photo's depth field { canvas, fw, fh }, or null
  *   pictures: { loadLayerPictures, drawLayersToCtx } (drawLayers.layerDrawer)
@@ -82,25 +103,31 @@ async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit 
  *     (a template's thumbnail): nothing of it is read back from the GPU
  *   limit: how large a canvas draws (canvasLimit.takeCanvasLimit), Chromium's by default:
  *     no canvas it makes is larger
- * @param {object} sink  { kind: "encoded", format, quality, mainEncodes }: the file's
- *   bytes (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
- *   caller's to release
- * @returns {Promise<{ bytes } | { canvas }>}
+ * @param {object} [o]  layers: whether the nodes over the photo are drawn (paint's)
+ * @returns {Promise<object>} the assets: { layers, cameraImage, content, graded, depth,
+ *   pictures, attrs, limit, trace }; `content` the photo cut and graded, an export's and a
+ *   thumbnail's, which paint() lets go of (`graded`: whether a LUT's step graded it)
  */
-export async function run(plan, res, sink) {
+export async function prepare(plan, res, { layers: withLayers = true } = {}) {
   const { picture, grade = null, depth = null, pictures, mockupImage, blobs, trace = null, inMemory = false, limit = CANVAS_LIMIT } = res;
   const attrs = inMemory ? IN_MEMORY : undefined;
   const image = imageOf(plan);
-  // The background, the camera and the photo are drawn at once (composeArtboard): what a
-  // document that is not sound (driver-order) has under the photo has nowhere to go.
-  if (plan.ops.slice(0, plan.ops.indexOf(image)).some(({ op }) => op === "node")) {
-    throw new RangeError("canvas2d: nothing is drawn under the photo");
+  const camera = cameraOf(plan, image);
+  const assets = { layers: [], cameraImage: null, content: null, graded: !!grade, depth, pictures, attrs, limit, trace };
+  if (!drawsContent(plan)) {
+    if (!withLayers || plan.target.kind === "layer") return assets;
+    const layers = layersOf(plan, blobs);
+    const [, , cameraImage] = await Promise.all([
+      loadLayerFonts(layers),
+      pictures?.loadLayerPictures?.(layers),
+      camera && mockupImage?.(camera.spec.id),
+    ]);
+    return { ...assets, layers, cameraImage: cameraImage ?? null };
   }
-  const camera = plan.ops.find(({ op }) => op === "camera") ?? null;
 
   // Text in its own font, not the fallback a canvas draws while the font loads, and every
   // picture there is to draw: nothing on screen may have loaded them.
-  const layers = drawablesOf(plan, { blobs }).map(({ layer }) => layer);
+  const layers = layersOf(plan, blobs);
   const [, , cameraImage] = await Promise.all([
     loadLayerFonts(layers),
     pictures.loadLayerPictures?.(layers),
@@ -115,40 +142,105 @@ export async function run(plan, res, sink) {
   }
   trace?.("decoded");
   const content = await contentOf(picture, image, { grade, trace, inMemory, attrs, limit });
+  return { ...assets, layers, cameraImage, content };
+}
 
-  // The photo in a larger output (margins, a ratio, a camera); the cut itself, its
-  // context still turned as it was cut; or, graded or of another size, a copy of it on a
-  // canvas as an ungraded one would be, on which the layers come out the same.
+// The strength of the plan's LUT, 1 without one (its graded picture is then none).
+const lutStrengthOf = (image) => image.adjust.find(({ kind, lut }) => kind === "lut" && lut)?.strength ?? 1;
+
+// Whether a picture of the photo can be drawn: it, and its graded copy where it has one, have
+// not been let go of.
+const usable = (picture) => !!picture?.base?.width && (!picture.graded || !!picture.graded.width);
+
+/**
+ * Draws a plan on `ctx`, at once: nothing is waited for. What has not come is drawn without.
+ * @param {object} plan  planDocument's
+ * @param {object} assets  prepare()'s of it
+ * @param {CanvasRenderingContext2D} ctx  of a canvas of the plan's size; an export's and a
+ *   thumbnail's may be that of their cut, where the cut is what is saved (run)
+ * @param {object} [o]
+ *   layers: whether the nodes over the photo are drawn
+ *   picture: what a view or a layer alone is drawn from, pickPicture's: { base, graded,
+ *     toS1, turned, lower }; where it has been let go of, the one under it (`lower`), and
+ *     `fallback` says so. A plain layer is cut of its `turned` picture
+ *   strength: the LUT's, 0..1; the plan's LUT's where not given
+ *   palette: a palette background's colours, given (R4's 丙 9)
+ *   camera: the camera's picture, where prepare() did not load it (the stage's own)
+ * @returns {{ fallback: boolean }} whether the picture under the one asked for was drawn, or
+ *   none
+ */
+export function paint(plan, assets, ctx, { layers: withLayers = true, picture = null, strength, palette, camera: cameraImage } = {}) {
+  const image = imageOf(plan);
+  const camera = cameraOf(plan, image);
+  let fallback = false;
+  if (drawsContent(plan)) {
+    paintContent(plan, assets, ctx, image, camera);
+  } else {
+    const shown = usable(picture) ? picture : usable(picture?.lower) ? picture.lower : null;
+    fallback = shown !== picture;
+    const at = strength ?? lutStrengthOf(image);
+    if (shown) {
+      if (plan.target.kind === "layer" && plan.target.stage === "plain") paintPlain(ctx, image, shown, at);
+      else if (plan.fill.drawn) paintFramed(ctx, plan, image, shown, { strength: at, palette, camera, cameraImage: cameraImage ?? assets.cameraImage, attrs: assets.attrs });
+      else paintPhoto(ctx, shown, image, { strength: at });
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  }
+  if (withLayers) paintLayers(plan, assets, ctx, image);
+  return { fallback };
+}
+
+// An export's or a thumbnail's photo, cut and graded already (prepare), as the save before
+// the plan drew it: in a larger output (margins, a ratio, a camera); the cut itself, its
+// context still turned as it was cut, where it is the output (run); or, graded or of another
+// size, a copy of it on a canvas as an ungraded one would be, on which the layers come out
+// the same. The cut is let go of where it is not the output.
+function paintContent(plan, assets, ctx, image, camera) {
+  const { content, cameraImage, limit } = assets;
   const { size } = plan;
   const { place } = image;
-  const contentRect = { x: place.x, y: place.y, width: place.w, height: place.h };
-  const asCut = content.width === size.w && content.height === size.h;
-  let output, ctx;
   if (plan.fill.drawn) {
-    output = canvasOf(size, attrs);
-    ctx = output.getContext("2d");
     smooth(ctx);
     composeArtboard(ctx, {
-      W: size.w, H: size.h, contentRect, short: image.short, photo: content,
+      W: size.w, H: size.h, contentRect: { x: place.x, y: place.y, width: place.w, height: place.h }, short: image.short, photo: content,
       bg: plan.fill.bg, photoStyle: image.style,
       mockup: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage } : null, limit,
     });
     releaseCanvasImage(content);
-  } else if (!grade && asCut) {
-    output = content;
-    ctx = output.getContext("2d");
+  } else if (ctx.canvas === content) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     smooth(ctx);
   } else {
-    output = canvasOf(size, attrs);
-    ctx = output.getContext("2d");
     smooth(ctx);
     ctx.drawImage(content, 0, 0, content.width, content.height, 0, 0, size.w, size.h);
     releaseCanvasImage(content);
   }
+}
 
-  // In the order they are drawn. One behind the subject is drawn alone first, and what the
-  // photo's nearer parts hide of it taken away there; the margins are in front of it.
+// A view in a frame: the photo through the plan's matrix onto a canvas of its place, then
+// the artboard around it (drawView.drawFramed), as the stage draws its draft.
+function paintFramed(ctx, plan, image, picture, { strength, palette, camera, cameraImage, attrs }) {
+  const { place } = image;
+  const draft = canvasOf(place, attrs);
+  paintPhoto(draft.getContext("2d"), picture, image, { strength, at: affine.translate(-place.x, -place.y) });
+  smooth(ctx);
+  drawFramed(ctx, { plan, draft, palette, camera: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage ?? null } : null });
+  releaseCanvasImage(draft);
+}
+
+// A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent,
+// usePlainPreview's layoutPlain), not through a matrix.
+function paintPlain(ctx, image, picture, strength) {
+  const { base, graded } = picture.turned;
+  const cut = previewContent({ base, graded, strength, rect: image.source.cut, freeAngle: image.source.edit.freeAngle });
+  ctx.drawImage(cut, 0, 0);
+  releaseCanvasImage(cut);
+}
+
+// In the order they are drawn. One behind the subject is drawn alone first, and what the
+// photo's nearer parts hide of it taken away there; the margins are in front of it.
+function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
+  const { size } = plan;
   const behind = image.masks?.depth;
   let placement = null;
   for (const layer of layers) {
@@ -164,6 +256,26 @@ export async function run(plan, res, sink) {
     ctx.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
   }
+}
+
+/**
+ * Draws a plan onto a canvas of its own, and hands on what was drawn: prepare(), the canvas
+ * (an export's cut itself where it is what is saved: not graded, of the plan's size), paint().
+ * @param {object} plan  planDocument's, of a photo whose picture is known
+ * @param {object} res  prepare()'s; and `view`: paint()'s options for a view or a layer
+ *   alone ({ picture, strength, palette })
+ * @param {object} sink  { kind: "encoded", format, quality, mainEncodes }: the file's
+ *   bytes (encodeOutput), every canvas released; or { kind: "raster" }: the canvas, the
+ *   caller's to release
+ * @returns {Promise<{ bytes } | { canvas }>}
+ */
+export async function run(plan, res, sink) {
+  const assets = await prepare(plan, res);
+  const { content, attrs, trace } = assets;
+  const { size } = plan;
+  const asCut = !!content && !plan.fill.drawn && !assets.graded && content.width === size.w && content.height === size.h;
+  const output = asCut ? content : canvasOf(size, attrs);
+  paint(plan, assets, output.getContext("2d"), res.view);
   trace?.("composed");
 
   // The cut is the output, or released already.

@@ -23,20 +23,21 @@ import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
 import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
-import { mockupById, mockupImageIfLoaded } from "./mockups";
+import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
-import { composeArtboard } from "./render/composeArtboard";
+import { drawFramed } from "./render/drawView";
 import { mockupRotation } from "./render/mockupLayout";
-import { exportPixelsOf } from "./render/renderPlan";
+import { pickPicture } from "./render/pickPicture";
+import { imageOf, planDocument } from "./render/renderPlan";
 import { previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { encodeCanvas, lastEncode } from "./render/encodeCanvas";
-import { roiDisplayMatrix, roiRectInS2n } from "./render/roiRaster";
+import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
-import { adoptTestDepthEngine } from "./render/executors";
+import { adoptTestDepthEngine, canvas2d } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
@@ -168,55 +169,47 @@ function drawMixed(ctx, m, picture, graded, strength) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-// The artboard, as ArtboardCanvas draws it, at W × H: the picture the stage's artboard
-// was drawn from (usePlainPreview's get(), of the tier it picked), the photo where the
-// layout puts it.
-function drawFramedAt(h, W, H) {
-  const layout = h.layoutRef.current;
-  const photo = h.plain?.get();
-  if (!photo?.width || !layout?.photo) throw new Error("renderPreviewAt: the artboard has no picture of the photo yet");
-  const { box } = layout.photo;
-  const kx = W / layout.size.w;
-  const ky = H / layout.size.h;
-  const content = { x: box.x * kx, y: box.y * ky, width: box.w * kx, height: box.h * ky };
-  const { bg, photo: photoStyle } = h.editorState?.canvas ?? {};
-  const mockup = h.planCamera ?? null;
-  const asset = mockupById(mockup?.id);
-  const image = asset ? mockupImageIfLoaded(asset.id) : null;
-  if (asset && !image) throw new Error("renderPreviewAt: the camera's picture has not loaded");
-  const spec = asset && { ...mockup, rotation: mockupRotation(asset, mockup, h.contentDims.width, h.contentDims.height) };
-  const { canvas, ctx } = targetOf(W, H);
-  composeArtboard(ctx, {
-    W, H, contentRect: content, short: Math.min(content.width, content.height), photo,
-    bg, photoStyle, mockup: asset && { asset, spec, image },
-    palette: bg?.mode === "palette" ? h.plain.palette() : undefined,
-  });
+// The artboard of the view plan at the photo's own size, as the stage draws it
+// (drawView.drawFramed): stretched to `backing`, the picture the stage's artboard was drawn
+// from (usePlainPreview's get(), of the tier it picked), the photo where the plan puts it,
+// the camera held as the stage holds it, the palette given.
+function drawFramedAt(h, plan, backing) {
+  const draft = h.plain?.get();
+  if (!draft?.width) throw new Error("renderPreviewAt: the artboard has no picture of the photo yet");
+  const op = plan.ops.find(({ op: kind }) => kind === "camera");
+  let camera = null;
+  if (op) {
+    const image = mockupImageIfLoaded(op.asset.id);
+    if (!image) throw new Error("renderPreviewAt: the camera's picture has not loaded");
+    camera = { asset: op.asset, spec: { ...op.spec, rotation: mockupRotation(op.asset, op.spec, h.contentDims.width, h.contentDims.height) }, image };
+  }
+  const { canvas, ctx } = targetOf(backing.W, backing.H);
+  drawFramed(ctx, { plan, draft, camera, backing, palette: plan.fill.bg?.mode === "palette" ? h.plain.palette() : undefined });
   return canvas;
 }
 
-// The photo without a frame at W × H, from the preview or the sharp raster: cropped and
-// straightened in one draw (the crop's window and the angle: S2, or the raster's px, to
-// S3, then to the target), graded as the stage mixes it.
-function drawPhotoAt(h, W, H, tier) {
-  const { geometry } = photoOf(h.editRef.current.doc);
+// The photo without a frame, from the picture pickPicture picks (the preview, or the sharp
+// raster where it serves; `tier` that one, which must be there): cropped and straightened
+// in one draw through the plan's matrix (drawView.paintPhoto, by the canvas executor's
+// paint), graded as the LUT is mixed (mixInto).
+async function drawPhotoAt(h, plan, tier) {
   const lut = h.lutTool ?? {};
-  if (tier === "roi") {
-    const graded = lut.shown ? lut.gradedRoi : null;
-    const { width, height } = getSourceDimensions(h.sourceImageRef.current);
-    if (!h.roi?.canvas?.width || (lut.shown && !graded?.canvas?.width) || !width) {
-      throw new Error("renderPreviewAt: there is no sharp raster for the crop to draw from");
-    }
-    const { canvas, ctx } = targetOf(W, H);
-    const frames = makeFrames(geometry, { s1: { w: width, h: height } });
-    const m = affine.mul(affine.scale(W / frames.s3.w, H / frames.s3.h), frames.M("S2n", "S3"), roiDisplayMatrix(frames, h.roi));
-    drawMixed(ctx, m, h.roi.canvas, graded?.canvas ?? null, lut.strength);
-    return canvas;
+  const image = imageOf(plan);
+  const picture = pickPicture({
+    preview: h.previewSource, gradedPreview: lut.gradedPreview, gradedId: lut.gradedId,
+    transformedPreview: h.transformedPreview, gradedTransformed: lut.gradedTransformed,
+    roi: h.roi, gradedRoi: lut.gradedRoi, lutShown: lut.shown, frames: makeFrames(image.geometry, { s1: image.s1 }),
+  }, { tier });
+  if (!picture) {
+    throw new Error(tier === "roi" ? "renderPreviewAt: there is no sharp raster for the crop to draw from" : "renderPreviewAt: the photo is not decoded yet");
   }
-  const base = h.transformedPreview;
-  const { canvas, ctx } = targetOf(W, H);
-  const frames = makeFrames(geometry, { s1: { w: h.previewSource.width, h: h.previewSource.height } });
-  const m = affine.mul(affine.scale(W / frames.s3.w, H / frames.s3.h), frames.M("S2", "S3"));
-  drawMixed(ctx, m, base, previewGraded(base, lut), lut.strength);
+  const assets = await canvas2d.prepare(plan, {}, { layers: false });
+  const { canvas, ctx } = targetOf(plan.size.w, plan.size.h);
+  const { fallback } = canvas2d.paint(plan, assets, ctx, { layers: false, picture, strength: lut.strength ?? 1 });
+  if (fallback && tier !== "auto") {
+    releaseCanvasImage(canvas);
+    throw new Error(`renderPreviewAt: the ${tier} tier was let go of while it was drawn`);
+  }
   return canvas;
 }
 
@@ -238,12 +231,15 @@ function previewPixels(h) {
   return canvas;
 }
 
-// The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt):
-// the artboard's native lattice times `scale`, no layers. `tier` "auto" is the one the
-// stage shows; another is drawn as asked without a frame, and in a frame must be the one
-// the artboard was drawn from. `raw`: the preview's own pixels (previewPixels), `scale`
-// not used.
-function previewAt(h, scale, { tier, raw }) {
+// The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt), no
+// layers. In a frame, as the stage draws it: the document's view plan at the photo's own
+// size (scale 1), stretched to `scale` of it (a plan at `scale` puts each margin and the
+// photo on whole pixels at that size, a camera up to a pixel from where the file has it).
+// Without one, the view plan at `scale` (the export at the photo's own size times it),
+// drawn through its matrix. `tier` "auto" is the one the stage shows; another is drawn as
+// asked without a frame, and in a frame must be the one the artboard was drawn from.
+// `raw`: the preview's own pixels (previewPixels), `scale` not used.
+async function previewAt(h, scale, { tier, raw }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
   if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
   const framed = !!h.docFramed;
@@ -253,24 +249,25 @@ function previewAt(h, scale, { tier, raw }) {
   }
   if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
   const { width, height } = getSourceDimensions(h.sourceImageRef.current);
-  const board = width && height ? exportPixelsOf(h.editRef.current.doc, h.layoutRef.current, { w: width, h: height }, { native: true }) : null;
-  if (!board) throw new Error("renderPreviewAt: the artboard has no size yet");
-  const W = Math.max(1, Math.round(board.w * scale));
-  const H = Math.max(1, Math.round(board.h * scale));
+  const doc = h.editRef.current.doc;
+  const planAt = (k) => (width && height && h.layoutRef.current?.photo
+    ? planDocument(doc, h.layoutRef.current, { kind: "view", scale: k }, { sources: { [photoOf(doc).source.sid]: { w: width, h: height } } })
+    : null);
+  const plan = planAt(framed ? 1 : scale);
+  if (!plan?.size) throw new Error("renderPreviewAt: the artboard has no size yet");
   if (framed) {
     const drawnFrom = h.plain?.tier ?? null;
     if (tier !== "auto" && tier !== drawnFrom) {
       throw new Error(`renderPreviewAt: in a frame the artboard is drawn from the ${drawnFrom} tier, not the ${tier} one asked for`);
     }
-    return drawFramedAt(h, W, H);
+    return drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) });
   }
-  const shown = h.roiPaintedRef?.current ? "roi" : "preview";
-  return drawPhotoAt(h, W, H, tier === "auto" ? shown : tier);
+  return drawPhotoAt(h, plan, tier);
 }
 
 async function renderPreviewAt(latest, scale, options) {
   await renderCaughtUp(latest, "renderPreviewAt");
-  const canvas = previewAt(latest(), scale, options);
+  const canvas = await previewAt(latest(), scale, options);
   try {
     // Not a save: the count of the saves encoded (getLastEncode) stays as it is.
     const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
@@ -835,11 +832,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // height } (planCanvasOf).
     getPlanCanvas: () => planCanvasOf(h),
     // The stage's picture of the photo drawn again, once the render has caught up, at
-    // `scale` of the artboard's own pixels (exportPixelsOf, native), with no layers:
-    // { width, height, png } (base64). `tier`: "auto" (what the stage shows), "preview"
-    // or "roi"; `raw`: the preview's own pixels of what the crop keeps (previewAt). Drawn
-    // as the stage draws it today, on a canvas of its own that is let go of after: nothing
-    // on the stage changes, and no save is counted (getLastEncode).
+    // `scale` of the artboard's own pixels (the document's view plan, the export at the
+    // photo's own size times it), with no layers: { width, height, png } (base64). `tier`:
+    // "auto" (what the stage shows), "preview" or "roi"; `raw`: the preview's own pixels
+    // of what the crop keeps (previewAt). Drawn by the plan, from the picture the stage
+    // has, on a canvas of its own that is let go of after: nothing on the stage changes,
+    // and no save is counted (getLastEncode).
     renderPreviewAt: (scale, { tier = "auto", raw = false } = {}) => renderPreviewAt(latest, scale, { tier, raw }),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,

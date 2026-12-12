@@ -16,15 +16,15 @@ import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
-import { canvasActive, canvasMockupAsset, getOutputDimensions, resolveCanvasPad } from "../imageMath";
+import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { depthMatrixForOutput } from "./depthProjection";
 import { mockupOutputScale } from "./mockupLayout";
-import { contentRect } from "./renderContent";
-import { drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, savedScaleOf } from "./renderPlan";
+import { contentRect, previewContentRect } from "./renderContent";
+import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, planRegion, savedScaleOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { legacySavedEdit } from "./testing/legacySave";
-import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
+import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
 
 const EXPORT = { kind: "export" };
 const GROUPS = corpusGroups();
@@ -208,12 +208,220 @@ describe("a document's render plan", () => {
   });
 
   // A slice is no target (R3): the export, cut into panels (saveDocument).
-  it("is of the export or of a thumbnail: the preview and a layer alone are later steps', and there is no slice", () => {
+  it("is of an export, a thumbnail, a view or a layer alone, and there is no slice", () => {
     const entry = named("layers/text-plain");
     const layout = transitionOf(entry).layoutOf(entry.doc);
-    for (const [kind, step] of [["slice", /there is no target "slice"/], ["view", /R4/], ["layer", /R4/], ["print", /no target/]]) {
-      expect(() => planDocument(entry.doc, layout, { kind }, { sources: sourcesOf(entry) })).toThrow(step);
+    const sources = sourcesOf(entry);
+    for (const [target, refused] of [
+      [{ kind: "slice" }, /there is no target "slice"/],
+      [{ kind: "print" }, /there is no target "print"/],
+      [{ kind: "view" }, /a view is drawn at a scale above 0, not undefined/],
+      [{ kind: "view", scale: 0 }, /above 0, not 0/],
+      [{ kind: "layer", stage: "finished" }, /not "finished" \(not yet\)/],
+      [{ kind: "layer" }, /geometry, before-lut, plain, not "undefined"/],
+      [{ kind: "layer", stage: "plain" }, /its \{ w, h \} is the target's tier/],
+      [{ kind: "layer", stage: "before-lut" }, /`maxEdge` long/],
+      [{ kind: "layer", stage: "geometry", id: "text-1" }, /"text-1" is not the photo/],
+    ]) {
+      expect(() => planDocument(entry.doc, layout, target, { sources }), JSON.stringify(target)).toThrow(refused);
     }
+    expect(planDocument(entry.doc, layout, { kind: "view", scale: 0.5 }, { sources }).target).toEqual({ kind: "view", scale: 0.5 });
+    const photoId = photoOf(entry.doc).id;
+    expect(imageOf(planDocument(entry.doc, layout, { kind: "layer", stage: "geometry", id: photoId }, { sources })).id).toBe(photoId);
+  });
+
+  // What is seen (the stage, the split tool's picture; R4's 丙 1): the export at the photo's
+  // own size, drawn smaller by the scale, field for field, but that nothing is encoded. Every
+  // document of the corpus, at its size, about a third and a twentieth.
+  describe("of a view", () => {
+    for (const [group, make] of Object.entries({ ...GROUPS, ...marginGroups() })) {
+      it(`is the export at the photo's own size times its scale: ${group}`, () => {
+        for (const entry of make()) {
+          const layout = transitionOf(entry).layoutOf(entry.doc);
+          const sources = sourcesOf(entry);
+          for (const scale of [1, 0.37, 0.05]) {
+            const at = `${entry.name} at ${scale}`;
+            const view = () => planDocument(entry.doc, layout, { kind: "view", scale }, { sources });
+            let exported;
+            try {
+              exported = planDocument(entry.doc, layout, { kind: "export", native: true }, { sources, shrink: scale });
+            } catch (error) {
+              // Too thin to be drawn that small: the view says so as the export does.
+              expect(view, at).toThrow(error.message);
+              continue;
+            }
+            const { target, encode, ...drawn } = view();
+            const { target: _export, encode: _file, ...asExported } = exported;
+            expect(target, at).toEqual({ kind: "view", scale });
+            expect(encode, at).toBeNull();
+            expect(drawn, at).toEqual(asExported);
+          }
+        }
+      });
+    }
+  });
+
+  // A layer alone (R4's 丙 13): the photo's picture, at three stages, and nothing else.
+  describe("of a layer alone", () => {
+    const S1 = { w: 6007, h: 4001 };
+    const TIER = { w: 2200, h: 1465 };
+    const layerOf = (legacy, target, s1 = S1) => {
+      const doc = photoDoc({ s1, photo: { geometry: geometryFromLegacy(legacy) } });
+      const sid = photoOf(doc).source.sid;
+      const layout = resolveArtboard(doc, { ...envOf(EXIF["Canon R5"]), renditions: { [sid]: s1 }, version: 1 });
+      return planDocument(doc, layout, { kind: "layer", ...target }, { sources: { [sid]: { ...s1, downsampled: false } } });
+    };
+
+    it("is one op, the photo's picture: no background, camera, node or depth, nothing encoded", () => {
+      for (const name of ["layers/lut-margins", "layers/camera-stack-sticker", "layers/lut-text"]) {
+        const entry = named(name);
+        const layout = transitionOf(entry).layoutOf(entry.doc);
+        const photo = photoOf(entry.doc);
+        const exported = imageOf(planOf(entry));
+        for (const target of [
+          { stage: "geometry" }, { stage: "before-lut", maxEdge: 280 }, { stage: "plain", tier: { w: entry.s1.w / 4, h: entry.s1.h / 4 } },
+        ]) {
+          const at = `${name} ${target.stage}`;
+          const plan = planDocument(entry.doc, layout, { kind: "layer", ...target }, { sources: sourcesOf(entry) });
+          expect(plan.ops.map(({ op }) => op), at).toEqual(["image"]);
+          expect(plan.fill, at).toEqual({ drawn: false, bg: null });
+          expect(plan.encode, at).toBeNull();
+          expect(drawOrder(plan), at).toEqual([]);
+          const image = imageOf(plan);
+          expect(image, at).toMatchObject({ id: photo.id, style: null, masks: null, children: [], place: { x: 0, y: 0, ...plan.size } });
+          // Graded where it is as it is seen; before the LUT, and of the geometry, not.
+          expect(image.adjust, at).toEqual(target.stage === "plain" ? exported.adjust : []);
+          expect(plan.need.adjustments.length, at).toBe(target.stage === "plain" ? exported.adjust.length : 0);
+          expect(Number.isInteger(plan.size.w) && Number.isInteger(plan.size.h), at).toBe(true);
+        }
+      }
+      expect(imageOf(planOf(named("layers/lut-margins"))).adjust.length).toBeGreaterThan(0);
+    });
+
+    // R4's 6.1: the layer's geometry is the sticker tool's region (planRegion, from
+    // renderPhotoRegion.js).
+    it("of the geometry is the region of the photo at its own pixels, the long edge to 4096", () => {
+      for (const legacy of [{}, { quarterTurns: 1, flipX: true, freeAngle: 12.5 }, { quarterTurns: 3, normalizedCrop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } }]) {
+        const region = { cx: 0.3, cy: 0.35, w: 0.22, h: 0.16 };
+        for (const [s1, given] of [[S1, {}], [S1, { region }], [{ w: 8256, h: 5504 }, {}], [S1, { region, maxEdge: 300 }]]) {
+          const plan = layerOf(legacy, { stage: "geometry", ...given }, s1);
+          const want = planRegion({ geometry: geometryFromLegacy(legacy), region: given.region ?? null, s1, maxEdge: given.maxEdge });
+          const at = JSON.stringify([legacy, s1, given]);
+          expect(plan.size, at).toEqual(want.size);
+          expect(imageOf(plan).source.matrix, at).toEqual(want.matrix);
+          expect(imageOf(plan).geometry, at).toEqual(want.geometry);
+          expect(imageOf(plan).k, at).toBe(want.scale);
+          expect(Math.max(plan.size.w, plan.size.h), at).toBeLessThanOrEqual(given.maxEdge ?? REGION_MAX_EDGE);
+        }
+      }
+    });
+
+    // renderPhotoRegion.test.js's, of the plan: not made smaller nor straightened, each pixel
+    // of the box on screen is copied as it is, turned and mirrored like it.
+    it("of the geometry copies the very pixels that are in the box on screen, turned and mirrored like it", () => {
+      const W = 60;
+      const H = 40;
+      const photo = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => y * W + x));
+      const mirror = { x: (rows) => rows.map((row) => [...row].reverse()), y: (rows) => [...rows].reverse() };
+      const turnRight = (rows) => rows[0].map((_, x) => rows.map((row) => row[x]).reverse());
+      for (const quarterTurns of [0, 1, 2, 3]) {
+        for (const [flipX, flipY] of [[false, false], [true, false], [false, true]]) {
+          let onScreen = photo;
+          if (flipX) onScreen = mirror.x(onScreen);
+          if (flipY) onScreen = mirror.y(onScreen);
+          for (let i = 0; i < quarterTurns; i += 1) onScreen = turnRight(onScreen);
+          const box = { x: 5, y: 3, w: 13, h: 21 };
+          const s2 = { w: onScreen[0].length, h: onScreen.length };
+          const plan = layerOf({ quarterTurns, flipX, flipY }, {
+            stage: "geometry",
+            region: { cx: (box.x + box.w / 2) / s2.w, cy: (box.y + box.h / 2) / s2.h, w: box.w / s2.w, h: box.h / s2.h },
+          }, { w: W, h: H });
+          expect(plan.size).toEqual({ w: box.w, h: box.h });
+          const back = affine.invert(imageOf(plan).source.matrix);
+          const drawn = Array.from({ length: box.h }, (_, y) => Array.from({ length: box.w }, (_, x) => {
+            const [px, py] = affine.apply(back, [x + 0.5, y + 0.5]);
+            return photo[Math.floor(py)][Math.floor(px)];
+          }));
+          expect(drawn).toEqual(onScreen.slice(box.y, box.y + box.h).map((row) => row.slice(box.x, box.x + box.w)));
+        }
+      }
+    });
+
+    // renderPhotoRegion.test.js's too: made smaller, each side by its own rounding, the box
+    // corner to corner on the picture, a thin one's long side not cut by what its short one is.
+    it("made smaller puts the box corner to corner on its picture, each side rounded on its own", () => {
+      for (const { s1, legacy, maxEdge } of [
+        { s1: { w: 8256, h: 5504 }, legacy: { normalizedCrop: { x: 0, y: 0.4 - 125.5 / 5504, width: 1, height: 251 / 5504 } }, maxEdge: 4096 },
+        { s1: { w: 4200, h: 40 }, legacy: { quarterTurns: 1, flipX: true }, maxEdge: 4096 },
+        { s1: { w: 9000, h: 6000 }, legacy: { freeAngle: -12.5, normalizedCrop: { x: 0.1, y: 0.49, width: 0.8, height: 0.02 } }, maxEdge: 4096 },
+        { s1: S1, legacy: { quarterTurns: 3, freeAngle: 12.5 }, maxEdge: 280 },
+      ]) {
+        for (const stage of ["geometry", "before-lut"]) {
+          const plan = layerOf(legacy, { stage, maxEdge }, s1);
+          const image = imageOf(plan);
+          const frames = makeFrames(image.geometry, { s1 });
+          const { w, h } = frames.s3;
+          const at = JSON.stringify([s1, legacy, stage]);
+          expect(image.k, at).toBeLessThan(1);
+          expect(Math.max(plan.size.w, plan.size.h), at).toBe(maxEdge);
+          expect(Math.abs(plan.size.w - w * image.k), at).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(plan.size.h - h * image.k), at).toBeLessThanOrEqual(0.5);
+          const corners = affine.quad(affine.mul(image.source.matrix, frames.M("S3", "S1")), { x: 0, y: 0, w, h });
+          const own = affine.quad(affine.identity(), { x: 0, y: 0, ...plan.size });
+          corners.forEach(([x, y], i) => {
+            expect(Math.abs(x - own[i][0]), at).toBeLessThan(1e-9);
+            expect(Math.abs(y - own[i][1]), at).toBeLessThan(1e-9);
+          });
+        }
+      }
+    });
+
+    // The LUT thumbnails' (useLutTool, lutThumb.js): cut and straightened, 280 long, not
+    // graded, and no region.
+    it("before its LUT is the crop, straightened, `maxEdge` long, whatever region is asked", () => {
+      const legacy = { quarterTurns: 1, freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } };
+      const plan = layerOf(legacy, { stage: "before-lut", maxEdge: 280, region: { cx: 0.3, cy: 0.3, w: 0.1, h: 0.1 } });
+      const want = planRegion({ geometry: geometryFromLegacy(legacy), s1: S1, maxEdge: 280 });
+      expect(plan.size).toEqual(want.size);
+      expect(imageOf(plan).source.matrix).toEqual(want.matrix);
+      // Never larger than the photo's own pixels.
+      expect(layerOf({}, { stage: "before-lut", maxEdge: 280 }, { w: 200, h: 100 }).size).toEqual({ w: 200, h: 100 });
+    });
+
+    // Pinned to the cut the preview makes of its turned picture (usePlainPreview's
+    // layoutPlain): what the layout samples, the photo row's and the templates' thumbnails.
+    it("as it is seen is the preview's cut of its turned picture, in that picture's whole pixels", () => {
+      for (const legacy of [
+        {}, { quarterTurns: 1, flipX: true }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } },
+        { quarterTurns: 3, freeAngle: -12.5, normalizedCrop: { x: 0.23, y: 0.11, width: 0.41, height: 0.57 } },
+        { normalizedCrop: { x: 0.6, y: 0.7, width: 0.4003, height: 0.3001 } },
+      ]) {
+        const geometry = geometryFromLegacy(legacy);
+        const tier = legacy.quarterTurns % 2 ? { w: TIER.h, h: TIER.w } : TIER;
+        const plan = layerOf(legacy, { stage: "plain", tier });
+        const image = imageOf(plan);
+        const freeAngle = legacy.freeAngle ?? 0;
+        const crop = getNormalizedCrop({ crop: geometry.crop, freeAngle });
+        const cut = previewContentRect(crop, tier.w, tier.h, freeAngle);
+        const at = JSON.stringify(legacy);
+        expect(image.source.cut, at).toEqual(cut);
+        expect(plan.size, at).toEqual({ w: cut.width, h: cut.height });
+        // Its matrix is where the cut puts the photo's pixels: the cut's corners are those of
+        // the box it is turned about.
+        const frames = makeFrames(geometry, { s1: S1 });
+        const onTier = affine.mul(affine.scale(tier.w / frames.s2.w, tier.h / frames.s2.h), frames.M("S1", "S2"));
+        const middle = affine.apply(affine.mul(image.source.matrix, affine.invert(onTier)), [cut.x + cut.width / 2, cut.y + cut.height / 2]);
+        const wanted = freeAngle ? [cut.width / 2, cut.height / 2] : [cut.width / 2 + cut.x - Math.round(cut.x), cut.height / 2 + cut.y - Math.round(cut.y)];
+        middle.forEach((v, i) => expect(v, at).toBeCloseTo(wanted[i], 9));
+      }
+      // The picture it is cut of is the target's: a plan without the photo's pixels has the
+      // size all the same.
+      const doc = photoDoc({ s1: S1, photo: { geometry: geometryFromLegacy({}) } });
+      const layout = resolveArtboard(doc, { ...envOf(EXIF["Canon R5"]), renditions: {}, version: 1 });
+      const unknown = planDocument(doc, layout, { kind: "layer", stage: "plain", tier: TIER }, { sources: {} });
+      expect(unknown.size).toEqual({ w: TIER.w, h: TIER.h });
+      expect(imageOf(unknown).source.matrix).toBeNull();
+    });
   });
 
   // A template's thumbnail (R2's C9): of a small picture of the photo, at that picture's own

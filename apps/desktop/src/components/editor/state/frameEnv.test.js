@@ -71,6 +71,19 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("envFor", () => {
+  // What the agent's apply_frame, the template thumbnails (frameThumbnails.js) and the
+  // site's film frames (site/scripts/film/frames.cjs, run by nobody's test) take of it:
+  // R4 draws plans in two halves, and this stays as it is.
+  it("gives the photo's labelled EXIF, its env as it is now, the pictures laid out with and settle()", () => {
+    const made = open(loaders().load);
+    expect(Object.keys(made).sort()).toEqual(["env", "exif", "pictures", "settle"]);
+    expect(Object.getOwnPropertyDescriptor(made, "env").get).toBeTypeOf("function");
+    expect(made.pictures).toBeInstanceOf(Map);
+    expect(made.settle).toBeTypeOf("function");
+    expect(made.env).toBe(made.env);
+    expect(made.env.renditions).toEqual({ s1: { w: 6000, h: 4000 } });
+  });
+
   it("lays a photo's document out with the photo's parts, at once where it needs nothing", async () => {
     const made = open(loaders().load);
     const layout = await made.settle({ name: "bare" });

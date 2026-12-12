@@ -16,7 +16,7 @@ import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { lastEncode } from "./render/encodeCanvas";
-import { exportPixelsOf } from "./render/renderPlan";
+import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
 import { editOf, screenCrop } from "./state/cropGestures";
@@ -796,7 +796,7 @@ describe("the stage's picture of the photo", () => {
         edit: edits.live, editRef: { get current() { return edits.live; } },
         layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
         cropView: view, cropViewRef: { get current() { return view; } },
-        sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: PREVIEW,
+        sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: rec.picture("source", PREVIEW.width, PREVIEW.height),
         transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
         editorState: edits.state, roiPaintedRef: ref(), docFramed: !!template,
         frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3),
@@ -808,16 +808,34 @@ describe("the stage's picture of the photo", () => {
     const transforms = () => rec.log.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
     const drawn = () => rec.log.filter(([, method]) => method === "drawImage").map(([, , what, ...at]) => [what, ...at]);
 
-    it("draws the preview through the crop's window and the angle, at the scale of the artboard's own pixels", async () => {
+    // The document's view plan at the scale (R4's C3): its size, and its matrix after the
+    // preview's px to the photo's own.
+    const viewOf = (doc, layout, scale) => planDocument(doc, layout, { kind: "view", scale }, { sources: { [photoOf(doc).source.sid]: S1 } });
+    const TO_S1 = affine.scale(S1.w / PREVIEW.width, S1.h / PREVIEW.height);
+
+    it("draws the preview through the crop's window and the angle in one draw, at the scale of the artboard's own pixels", async () => {
       const { api, doc, layout } = stage();
-      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      const plan = viewOf(doc, layout, 0.5);
       const got = await api.renderPreviewAt(0.5);
-      expect(got).toEqual({ width: Math.round(board.w * 0.5), height: Math.round(board.h * 0.5), png: "iVBORw==" });
-      const frames = makeFrames(geometryFromLegacy(TURNED), { s1: { w: PREVIEW.width, h: PREVIEW.height } });
-      const m = affine.mul(affine.scale(got.width / frames.s3.w, got.height / frames.s3.h), frames.M("S2", "S3"));
+      expect(got).toEqual({ width: plan.size.w, height: plan.size.h, png: "iVBORw==" });
+      // The artboard's own pixels made smaller: half of them, to a pixel.
+      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      expect(Math.abs(got.width - board.w * 0.5)).toBeLessThanOrEqual(1);
+      expect(Math.abs(got.height - board.h * 0.5)).toBeLessThanOrEqual(1);
+      // The preview as it lies, not turned: turned, mirrored, cropped and straightened by
+      // the one matrix, the plan's.
+      const m = affine.mul(imageOf(plan).source.matrix, TO_S1);
       const [first] = transforms();
       affine.toCanvas(m).forEach((v, i) => expect(first[i]).toBeCloseTo(v, 9));
-      expect(drawn()).toEqual([["preview", 0, 0]]);
+      expect(drawn()).toEqual([["source", 0, 0, PREVIEW.width, PREVIEW.height]]);
+      // Where the plan puts the crop's corners: the corners of the picture, to the half
+      // pixel its whole pixels round it by.
+      const frames = makeFrames(geometryFromLegacy(TURNED), { s1: S1 });
+      const corners = affine.quad(affine.mul(imageOf(plan).source.matrix, frames.M("S3", "S1")), { x: 0, y: 0, w: frames.s3.w, h: frames.s3.h });
+      [[0, 0], [got.width, got.height]].forEach(([x, y], i) => {
+        expect(Math.abs(corners[2 * i][0] - x)).toBeLessThan(0.5);
+        expect(Math.abs(corners[2 * i][1] - y)).toBeLessThan(0.5);
+      });
     });
 
     it("leaves the stage as it was: the thumbnails made and the saves encoded are as many", async () => {
@@ -829,12 +847,22 @@ describe("the stage's picture of the photo", () => {
       expect(rec.log.filter(([, method]) => method === "getImageData")).toEqual([]);
     });
 
-    it("mixes in the LUT as the stage does, at its strength", async () => {
-      const graded = rec.picture("graded", 400, 600);
-      const { api } = stage({ patch: { lutTool: { testApi: {}, shown: true, strength: 0.4, gradedTransformed: graded } } });
+    // As the save mixes it (mixInto): added, each by its share. The same as the stage's for
+    // an opaque photo; the stage mixes so from R4's C4.
+    it("mixes in the LUT at its strength as the save does: added, each by its share", async () => {
+      const lutTool = {
+        testApi: {}, shown: true, strength: 0.4, gradedId: "film",
+        gradedTransformed: rec.picture("graded", 400, 600), gradedPreview: rec.picture("gradedSource", PREVIEW.width, PREVIEW.height),
+      };
+      const { api } = stage({ patch: { lutTool } });
       await api.renderPreviewAt(0.5);
-      expect(drawn()).toEqual([["preview", 0, 0], ["graded", 0, 0]]);
-      expect(rec.log).toContainEqual(["c0.ctx", "globalAlpha", 0.4]);
+      expect(drawn()).toEqual([["source", 0, 0], ["gradedSource", 0, 0]]);
+      const mix = rec.log.filter(([on, key]) => on === "c0.ctx" && ["globalAlpha", "globalCompositeOperation", "drawImage"].includes(key));
+      expect(mix.map(([, ...call]) => call)).toEqual([
+        ["globalAlpha", 0.6], ["drawImage", "source", 0, 0],
+        ["globalCompositeOperation", "lighter"], ["globalAlpha", 0.4], ["drawImage", "gradedSource", 0, 0],
+        ["globalAlpha", 1], ["globalCompositeOperation", "source-over"],
+      ]);
     });
 
     it("raw is the preview's own pixels of what the crop keeps, unscaled and unsmoothed", async () => {
@@ -848,18 +876,42 @@ describe("the stage's picture of the photo", () => {
 
     it("draws the sharp raster where it is asked for, and says so where there is none", async () => {
       await expect(stage().api.renderPreviewAt(0.5, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
-      const roi = { key: "k", box: { x: 0, y: 0, w: 1200, h: 800 }, scale: 1, size: { w: 1200, h: 800 }, canvas: rec.picture("raster", 1200, 800) };
-      const { api } = stage({ patch: { roi } });
+      // Of the half of the photo the crop is in, at 0.8 of its pixels.
+      const box = { x: 200, y: 100, w: 800, h: 600 };
+      const roi = { key: "k", box, scale: 0.8, size: { w: 640, h: 480 }, canvas: rec.picture("raster", 640, 480) };
+      const { api, doc, layout } = stage({ patch: { roi } });
       await api.renderPreviewAt(0.5, { tier: "roi" });
-      expect(drawn()).toEqual([["raster", 0, 0]]);
+      expect(drawn()).toEqual([["raster", 0, 0, 640, 480]]);
+      const m = affine.mul(imageOf(viewOf(doc, layout, 0.5)).source.matrix, affine.translate(box.x, box.y), affine.scale(box.w / 640, box.h / 480));
+      affine.toCanvas(m).forEach((v, i) => expect(transforms()[0][i]).toBeCloseTo(v, 9));
+      // What the stage shows: the raster, where it is one.
+      rec.log.length = 0;
+      await stage({ patch: { roi, roiPaintedRef: ref({}) } }).api.renderPreviewAt(0.5);
+      expect(drawn()).toEqual([["raster", 0, 0, 640, 480]]);
+    });
+
+    it("does not draw a sharp raster that leaves part of what is seen out", async () => {
+      const roi = { key: "k", box: { x: 0, y: 0, w: 400, h: 300 }, scale: 1, size: { w: 400, h: 300 }, canvas: rec.picture("raster", 400, 300) };
+      const { api } = stage({ patch: { roi } });
+      await expect(api.renderPreviewAt(0.5, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
+      await api.renderPreviewAt(0.5);
+      expect(drawn()).toEqual([["source", 0, 0, PREVIEW.width, PREVIEW.height]]);
     });
 
     it("in a frame draws the artboard from the tier it was drawn from, and will not draw another", async () => {
       const { api, doc, layout } = stage({ template: "bar-id" });
-      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      // As the stage draws it: the view plan at the photo's own size, stretched to a quarter
+      // of it, the artboard's own pixels made smaller.
+      const plan = viewOf(doc, layout, 1);
       const got = await api.renderPreviewAt(0.25);
-      expect([got.width, got.height]).toEqual([Math.round(board.w * 0.25), Math.round(board.h * 0.25)]);
-      expect(drawn().map(([what]) => what)).toContain("plain");
+      const [W, H] = [Math.round(plan.size.w * 0.25), Math.round(plan.size.h * 0.25)];
+      expect([got.width, got.height]).toEqual([W, H]);
+      const board = exportPixelsOf(doc, layout, S1, { native: true });
+      expect([W, H]).toEqual([Math.round(board.w * 0.25), Math.round(board.h * 0.25)]);
+      // The stage's picture of the photo where the plan puts it, in the target's px.
+      const { place } = imageOf(plan);
+      const [kx, ky] = [W / plan.size.w, H / plan.size.h];
+      expect(drawn().find(([what]) => what === "plain")).toEqual(["plain", 0, 0, 300, 240, place.x * kx, place.y * ky, place.w * kx, place.h * ky]);
       await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/drawn from the preview tier, not the roi one/);
       await expect(api.renderPreviewAt(0.25, { tier: "preview", raw: true })).rejects.toThrow(/raw/);
       await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);

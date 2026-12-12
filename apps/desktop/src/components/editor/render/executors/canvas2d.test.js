@@ -3,13 +3,17 @@
 // memory for that (R2's C9). A save's canvases are as they were.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { affine, legacyFromGeometry } from "../../../../../shared/editGeometry.mjs";
 import { photoOf } from "../../doc/commands";
 import { createTransition } from "../../doc/transition";
+import { getNormalizedCrop } from "../../imageMath";
 import { layerDrawer } from "../drawLayers";
-import { planDocument } from "../renderPlan";
-import { corpusEnv, layerGroups } from "../testing/saveCorpus";
+import { previewContent, previewContentRect } from "../renderContent";
+import { imageOf, planDocument } from "../renderPlan";
+import { corpusEnv, corpusGroups, layerGroups } from "../testing/saveCorpus";
 import { recorder } from "../testing/recordingContext";
-import { run } from "./canvas2d";
+import { paint, prepare, run } from "./canvas2d";
+import { canvas2d } from ".";
 
 let r;
 beforeEach(() => {
@@ -43,5 +47,195 @@ describe("a plan drawn in memory", () => {
     const contexts = await drawn({ kind: "export" });
     expect(contexts.length).toBeGreaterThan(1);
     expect(contexts.filter(([, options]) => options !== null)).toEqual([]);
+  });
+});
+
+// ── R4's C3: the two halves ─────────────────────────────────────────────────
+
+const ALL = Object.values(corpusGroups()).flatMap((make) => make());
+const byName = (name) => ALL.find((each) => each.name === name);
+const layoutOf = (doc, of) => createTransition({ s1: of.s1, blobs: of.blobs, env: () => corpusEnv(of.exif) }).layoutOf(doc);
+const planOf = (of, target, sources = { [photoOf(of.doc).source.sid]: of.s1 }) => planDocument(of.doc, layoutOf(of.doc, of), target, { sources });
+// The calls made on a context, by its canvas's name.
+const callsOn = (on) => r.log.filter(([of]) => of === `${on}.ctx`).map(([, ...call]) => call);
+
+describe("prepare and paint", () => {
+  // A LUT's step as the save's: a canvas of its own, as large.
+  const grade = async (canvas) => {
+    const graded = document.createElement("canvas");
+    graded.width = canvas.width;
+    graded.height = canvas.height;
+    graded.getContext("2d").drawImage(canvas, 0, 0);
+    return graded;
+  };
+  // Each layer drawn as a call that says which, on which context.
+  const drawer = { loadLayerPictures: async () => {}, drawLayersToCtx: (ctx, w, h, layers) => layers.forEach(({ id }) => ctx.fillText(String(id), w, h)) };
+  const resOf = (of, graded) => ({
+    picture: r.picture("photo", of.s1.w, of.s1.h), grade: graded ? grade : null,
+    pictures: drawer, mockupImage: async () => r.picture("camera", 1000, 800), blobs: of.blobs,
+  });
+
+  it("draw an export and a thumbnail as run does, call for call", async () => {
+    for (const name of ["layers/margin-text", "layers/text-plain", "layers/lut-margins", "layers/camera-stack-sticker", "geometry/o1/q1-a7-fraction/text"]) {
+      for (const [target, graded] of [[{ kind: "export" }, false], [{ kind: "export" }, true], [{ kind: "thumbnail", maxEdge: 300 }, false]]) {
+        const of = byName(name);
+        const at = `${name} ${target.kind}${graded ? " graded" : ""}`;
+        const plan = planOf(of, target);
+        r = recorder();
+        vi.stubGlobal("document", r.document);
+        const { canvas } = await run(plan, resOf(of, graded), { kind: "raster" });
+        const ran = [r.log, r.nameOf(canvas)];
+
+        r = recorder();
+        vi.stubGlobal("document", r.document);
+        const assets = await prepare(plan, resOf(of, graded));
+        const { content } = assets;
+        const asCut = !plan.fill.drawn && !graded && content.width === plan.size.w && content.height === plan.size.h;
+        let output = content;
+        if (!asCut) {
+          output = document.createElement("canvas");
+          output.width = plan.size.w;
+          output.height = plan.size.h;
+        }
+        expect(paint(plan, assets, output.getContext("2d")), at).toEqual({ fallback: false });
+        expect(ran[0].length, at).toBeGreaterThan(5);
+        expect([r.log, r.nameOf(output)], at).toEqual(ran);
+      }
+    }
+  });
+
+  it("are the canvas executor's, beside run", () => {
+    expect(canvas2d.prepare).toBe(prepare);
+    expect(canvas2d.paint).toBe(paint);
+    expect(canvas2d.run).toBe(run);
+  });
+
+  // R4's 丙 3: a view without a frame draws the photo in one draw, through the plan's
+  // matrix after the picture's px to the photo's own.
+  it("draw a view's photo from the picture given in one draw, through the plan's matrix", async () => {
+    for (const name of ["layers/text-plain", "geometry/o1/q1-a7-fraction/text", "geometry/o8/q0-a7-centre"]) {
+      r = recorder();
+      vi.stubGlobal("document", r.document);
+      const of = byName(name);
+      const plan = planOf(of, { kind: "view", scale: 0.37 });
+      expect(plan.fill.drawn, name).toBe(false);
+      const preview = { w: Math.round(of.s1.w / 3), h: Math.round(of.s1.h / 3) };
+      const toS1 = affine.scale(of.s1.w / preview.w, of.s1.h / preview.h);
+      const picture = { base: r.picture("preview", preview.w, preview.h), graded: null, toS1, lower: null };
+      const assets = await prepare(plan, {}, { layers: false });
+      const canvas = document.createElement("canvas");
+      expect(paint(plan, assets, canvas.getContext("2d"), { layers: false, picture }), name).toEqual({ fallback: false });
+      const calls = callsOn("c0");
+      expect(calls.filter(([method]) => method === "drawImage"), name).toEqual([["drawImage", "preview", 0, 0, preview.w, preview.h]]);
+      const [set] = calls.filter(([method]) => method === "setTransform");
+      affine.toCanvas(affine.mul(imageOf(plan).source.matrix, toS1)).forEach((v, i) => expect(set[i + 1], name).toBeCloseTo(v, 9));
+      expect(calls.at(-1), name).toEqual(["setTransform", 1, 0, 0, 1, 0, 0]);
+    }
+  });
+
+  it("draw a view in a frame: the photo onto its place, the artboard around it", async () => {
+    const of = byName("layers/lut-margins");
+    const plan = planOf(of, { kind: "view", scale: 0.5 });
+    expect(plan.fill.drawn).toBe(true);
+    const picture = { base: r.picture("preview", 600, 400), toS1: affine.scale(of.s1.w / 600, of.s1.h / 400) };
+    const canvas = document.createElement("canvas");
+    paint(plan, await prepare(plan, {}, { layers: false }), canvas.getContext("2d"), { layers: false, picture, strength: 0 });
+    const { place } = imageOf(plan);
+    // The photo on a canvas of its place, then that canvas where the plan puts it.
+    expect(r.log.filter(([on, key]) => on === "c1" && (key === "width" || key === "height")).map(([, , v]) => v)).toEqual([place.w, place.h, 0, 0]);
+    expect(callsOn("c1").filter(([method]) => method === "drawImage")).toEqual([["drawImage", "preview", 0, 0, 600, 400]]);
+    const [set] = callsOn("c1").filter(([method]) => method === "setTransform");
+    const m = affine.mul(affine.translate(-place.x, -place.y), imageOf(plan).source.matrix, picture.toS1);
+    affine.toCanvas(m).forEach((v, i) => expect(set[i + 1]).toBeCloseTo(v, 9));
+    expect(callsOn("c0").filter(([method, what]) => method === "drawImage" && what === "c1").at(-1).slice(-4)).toEqual([place.x, place.y, place.w, place.h]);
+  });
+
+  it("load nothing for a view whose layers are not drawn; for one whose are, what they are drawn with", async () => {
+    const of = byName("layers/camera-stack-sticker");
+    const plan = planOf(of, { kind: "view", scale: 0.5 });
+    const fonts = { load: vi.fn(async () => []) };
+    vi.stubGlobal("document", { ...r.document, fonts });
+    const asked = () => ({ loadLayerPictures: vi.fn(async () => {}), drawLayersToCtx: vi.fn() });
+    const mockupImage = vi.fn(async () => "camera");
+    const none = asked();
+    const assets = await prepare(plan, { pictures: none, mockupImage, blobs: of.blobs }, { layers: false });
+    expect([none.loadLayerPictures.mock.calls.length, mockupImage.mock.calls.length, fonts.load.mock.calls.length]).toEqual([0, 0, 0]);
+    expect(assets).toMatchObject({ layers: [], cameraImage: null, content: null });
+    const some = asked();
+    const loaded = await prepare(plan, { pictures: some, mockupImage, blobs: of.blobs }, { layers: true });
+    expect(loaded.layers.length).toBeGreaterThan(0);
+    expect(some.loadLayerPictures).toHaveBeenCalledWith(loaded.layers);
+    expect(mockupImage).toHaveBeenCalledTimes(1);
+    expect(loaded.cameraImage).toBe("camera");
+    // A layer alone loads nothing, whatever is asked.
+    const alone = asked();
+    await prepare(planOf(of, { kind: "layer", stage: "geometry" }), { pictures: alone, mockupImage, blobs: of.blobs });
+    expect([alone.loadLayerPictures.mock.calls.length, mockupImage.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  it("draw from the picture under the one given where that has been let go of, and say so", async () => {
+    const of = byName("layers/text-plain");
+    const plan = planOf(of, { kind: "view", scale: 0.25 });
+    const assets = await prepare(plan, {}, { layers: false });
+    const lower = { base: r.picture("preview", 300, 200), toS1: affine.scale(of.s1.w / 300, of.s1.h / 200) };
+    const ctx = document.createElement("canvas").getContext("2d");
+    const gone = { base: r.picture("raster", 0, 0), toS1: affine.identity(), lower };
+    expect(paint(plan, assets, ctx, { layers: false, picture: gone })).toEqual({ fallback: true });
+    expect(callsOn("c0").filter(([method]) => method === "drawImage").map(([, what]) => what)).toEqual(["preview"]);
+    r.log.length = 0;
+    expect(paint(plan, assets, ctx, { layers: false, picture: { ...gone, lower: null } })).toEqual({ fallback: true });
+    expect(callsOn("c0").filter(([method]) => method === "drawImage")).toEqual([]);
+    const ungraded = { base: r.picture("raster", 10, 10), graded: r.picture("graded", 0, 0), toS1: affine.identity(), lower };
+    expect(paint(plan, assets, ctx, { layers: false, picture: ungraded })).toEqual({ fallback: true });
+  });
+
+  it("draw a layer's geometry in one draw through the region's matrix", async () => {
+    const of = byName("geometry/o1/q1-a7-fraction/text");
+    const plan = planOf(of, { kind: "layer", stage: "geometry" });
+    const canvas = document.createElement("canvas");
+    paint(plan, await prepare(plan, {}), canvas.getContext("2d"), { picture: { base: r.picture("photo", of.s1.w, of.s1.h) } });
+    const calls = callsOn("c0").filter(([method]) => method === "setTransform" || method === "drawImage");
+    expect(calls).toEqual([
+      ["setTransform", ...affine.toCanvas(imageOf(plan).source.matrix)], ["drawImage", "photo", 0, 0, of.s1.w, of.s1.h], ["setTransform", 1, 0, 0, 1, 0, 0],
+    ]);
+  });
+
+  // R4's 丙 13: a layer as it is seen is the preview's cut of its turned picture, as
+  // usePlainPreview's layoutPlain makes it (previewContent), with the LUT and without.
+  it("draw a plain layer as the preview cuts it, graded or not, call for call", async () => {
+    for (const name of ["layers/lut-margins", "geometry/o1/q1-a7-fraction/text", "geometry/o8/q0-a7-centre"]) {
+      for (const strength of [null, 0.4, 1]) {
+        const of = byName(name);
+        const at = `${name} ${strength}`;
+        const photo = photoOf(of.doc);
+        const { freeAngle } = legacyFromGeometry(photo.geometry);
+        const turnedSize = photo.geometry.orient.q % 2 ? { w: 400, h: 600 } : { w: 600, h: 400 };
+        const plan = planOf(of, { kind: "layer", stage: "plain", tier: turnedSize });
+        const rect = previewContentRect(getNormalizedCrop({ crop: photo.geometry.crop, freeAngle }), turnedSize.w, turnedSize.h, freeAngle);
+        expect(plan.size, at).toEqual({ w: rect.width, h: rect.height });
+
+        r = recorder();
+        vi.stubGlobal("document", r.document);
+        const turned = { base: r.picture("turned", turnedSize.w, turnedSize.h), graded: strength ? r.picture("gradedTurned", turnedSize.w, turnedSize.h) : null };
+        const target = document.createElement("canvas");
+        paint(plan, await prepare(plan, {}), target.getContext("2d"), { picture: { base: turned.base, turned }, strength: strength ?? 1 });
+        const painted = r.log;
+
+        r = recorder();
+        vi.stubGlobal("document", r.document);
+        const layoutPlain = previewContent({
+          base: r.picture("turned", turnedSize.w, turnedSize.h), graded: strength ? r.picture("gradedTurned", turnedSize.w, turnedSize.h) : null,
+          strength: strength ?? 1, rect, freeAngle,
+        });
+        // The same canvases, one on: the target is c0 there.
+        const shifted = (name) => name.replace(/^c(\d+)/, (_, n) => `c${Number(n) + 1}`);
+        const today = r.log.map(([on, ...call]) => [shifted(on), ...call.map((v) => (typeof v === "string" && /^c\d+$/.test(v) ? shifted(v) : v))]);
+        const made = shifted(r.nameOf(layoutPlain));
+        const cutting = painted.filter(([on]) => !on.startsWith("c0"));
+        // The cut, as layoutPlain makes it, then let go of once it is drawn on the target.
+        expect(cutting, at).toEqual([...today, [made, "width", 0], [made, "height", 0]]);
+        expect(painted.filter(([on, method]) => on === "c0.ctx" && method === "drawImage"), at).toEqual([["c0.ctx", "drawImage", made, 0, 0]]);
+      }
+    }
   });
 });

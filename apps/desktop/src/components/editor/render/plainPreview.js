@@ -8,20 +8,15 @@
 
 import { cutRotatedCrop, releaseCanvasImage } from "./canvasHelpers";
 import { mixedPalette } from "./frameBackdrop";
+import { pickTier } from "./pickPicture";
 import { mixContent, previewContentRect, previewCutRect } from "./renderContent";
 import { createRoiStore, paintRoi, roiContentRect, roiPaint, sourceId } from "./roiRaster";
 
 const MAX_CUT_BYTES = 64 * 1024 * 1024; // two at their largest, graded and not
 
-// What the photo is seen from: the raster as long as it is graded as the preview is,
-// the preview wherever there is none.
-//   roi       the raster, or null
-//   lutId     the LUT the preview is shown under, or null
-//   gradedRoi the raster's copy graded by a LUT, { id }, or null
-export function pickTier({ roi, lutId = null, gradedRoi = null }) {
-  if (!roi) return "preview";
-  return lutId === null || gradedRoi?.id === lutId ? "roi" : "preview";
-}
+// What the photo is seen from: the rule is the one every view picks a picture by
+// (pickPicture.js).
+export { pickTier };
 
 // A cut of a raster as a key, which says what the pixels are, and what makes it.
 // `from` is the canvas it is cut out of.
