@@ -195,7 +195,7 @@ export const CORE_IPC_METHODS = [
   ["setAiProviderToken", "workspace:set-ai-provider-token", 2],
   ["deleteAiProviderToken", "workspace:delete-ai-provider-token", 1],
   ["getAiPreferences", "workspace:get-ai-preferences", 0],
-  ["saveAiPreferences", "workspace:save-ai-preferences", 1],
+  ["updateAiPreferences", "workspace:update-ai-preferences", 1],
   ["getTextImageStatus", "workspace:text-image-status", 0],
   ["startTextImage", "workspace:text-image-start", 1],
   ["pickHandwritingRef", "workspace:pick-handwriting-ref", 0],

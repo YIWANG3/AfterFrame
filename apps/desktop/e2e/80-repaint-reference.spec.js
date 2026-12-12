@@ -39,9 +39,8 @@ test.beforeAll(async () => {
   // A mock repaint provider: no network, the job copies the photo and
   // records what it was sent.
   await ctx.window.evaluate(async () => {
-    await window.mediaWorkspace.saveAiPreferences({
-      providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }],
-      activeProvider: "p_mock",
+    await window.mediaWorkspace.updateAiPreferences({
+      kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" },
     });
     await window.mediaWorkspace.setAiProviderToken("p_mock", "mock-token");
   });

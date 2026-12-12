@@ -232,6 +232,7 @@
     "credentials": "Credentials",
     "apiToken": "API Token",
     "apiKeyPlaceholder": "API key...",
+    "withoutKey": "{{name}} (no key)",
     "savedNote": "Credentials saved (encrypted). Leave blank to keep existing.",
     "create": "Create",
     "save": "Save",

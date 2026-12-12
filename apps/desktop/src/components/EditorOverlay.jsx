@@ -4,8 +4,6 @@ import { useTranslation } from "react-i18next";
 import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import useRawEditSource from "../hooks/useRawEditSource";
-// AI Repaint is a feature module (features/repaint); its panel stays mounted
-// (manifest `mount: "always"`, honoured below by hand).
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
@@ -277,9 +275,15 @@ export default function EditorOverlay({
   // photo, the editor is on Crop from the first render.
   const toolOwner = open ? itemKey : null;
   const [toolFor, setToolFor] = useState(toolOwner);
+  // Keep the prompt and job poller through tool switches, but never touch
+  // AI credentials for a photo that only uses the other tools.
+  const [usedRepaint, setUsedRepaint] = useState(false);
   if (toolFor !== toolOwner) {
+    setUsedRepaint(false);
     setToolFor(toolOwner);
     setTool("crop");
+  } else if (tool === "ai" && !usedRepaint) {
+    setUsedRepaint(true);
   }
   const lastToolRef = useLastTool(tool, toolOwner);
   // The layers panel, open or collapsed as it was left, read as the editor opens on a
@@ -2102,22 +2106,24 @@ export default function EditorOverlay({
                 </Suspense>
               </div>
             ) : null}
-            {/* Always mounted so data loads when editor opens, hidden when not active;
-                named the panel shown (data-editor-panel) only while active */}
-            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
-              <AiRepaintPanel
-                sourcePath={sourcePath}
-                inputPath={pixelPath}
-                outputBasePath={saveBasePath}
-                onCompareChange={setCompareState}
-                compareState={compareState}
-                onRepaintComplete={onSaveComplete}
-                folder={folderJoin.folder}
-                addToFolder={folderJoin.addToFolder}
-                onAddToFolderChange={folderJoin.setAddToFolder}
-                targetCollectionId={folderJoin.targetCollectionId}
-              />
-            </div>
+            {usedRepaint && (
+              <Suspense fallback={null}>
+                <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
+                  <AiRepaintPanel
+                    sourcePath={sourcePath}
+                    inputPath={pixelPath}
+                    outputBasePath={saveBasePath}
+                    onCompareChange={setCompareState}
+                    compareState={compareState}
+                    onRepaintComplete={onSaveComplete}
+                    folder={folderJoin.folder}
+                    addToFolder={folderJoin.addToFolder}
+                    onAddToFolderChange={folderJoin.setAddToFolder}
+                    targetCollectionId={folderJoin.targetCollectionId}
+                  />
+                </div>
+              </Suspense>
+            )}
           </PanelChrome>
 
           <ToolRail tool={tool} onSelect={selectTool} t={t} />
