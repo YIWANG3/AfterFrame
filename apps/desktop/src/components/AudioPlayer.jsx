@@ -1,10 +1,10 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pause, Play, Volume1, VolumeX, X } from "lucide-react";
 import { fileName, formatDuration, httpMediaUrl } from "../utils/format";
 import { Z } from "../ui";
 import AudioArtwork from "./AudioArtwork";
-import { peakPath } from "./audioWaveform";
+import WaveformBars from "./WaveformBars";
 import { useAudioWaveform } from "./useAudioWaveform";
 import "./audioPlayer.css";
 
@@ -46,7 +46,6 @@ function Track({ item, ref, volume, onVolume, onClose }) {
   const progress = duration ? Math.min(1, elapsed / duration) : 0;
   const src = httpMediaUrl(original);
   const data = useAudioWaveform(item, { duration: error ? 0 : duration });
-  const waveform = useMemo(() => data && peakPath(data), [data]);
 
   useEffect(() => { audio.current.volume = volume; }, [volume]);
 
@@ -103,11 +102,8 @@ function Track({ item, ref, volume, onVolume, onClose }) {
         <>
           <span className="text-[11px] tabular-nums text-muted">{formatDuration(elapsed)}</span>
           <div className="audio-seek relative flex h-8 min-w-0 flex-1 items-center">
-            {waveform ? (
-              <svg data-waveform viewBox="0 0 480 32" preserveAspectRatio="none" className="h-full w-full" aria-hidden="true">
-                <path d={waveform} stroke="currentColor" strokeWidth="1.8" className="text-muted2/45" />
-                <path d={waveform} stroke="currentColor" strokeWidth="1.8" className="text-accent" style={{ clipPath: `inset(0 ${100 - progress * 100}% 0 0)` }} />
-              </svg>
+            {data ? (
+              <WaveformBars data={data} progress={progress} />
             ) : (
               <div className="h-1 w-full rounded-full bg-muted2/30"><div className="h-full rounded-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
             )}

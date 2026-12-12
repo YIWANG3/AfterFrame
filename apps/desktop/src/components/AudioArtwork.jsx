@@ -1,8 +1,8 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useRef } from "react";
 import { AudioLines } from "lucide-react";
 import { localFileUrl } from "../utils/format";
 import PreviewImage from "./PreviewImage";
-import { artworkPath } from "./audioWaveform";
+import WaveformBars from "./WaveformBars";
 import { useAudioWaveform } from "./useAudioWaveform";
 import "./audioArtwork.css";
 
@@ -11,15 +11,10 @@ import "./audioArtwork.css";
 const SoundArtwork = memo(function SoundArtwork({ item }) {
   const artwork = useRef(null);
   const data = useAudioWaveform(item, { artwork });
-  const paths = useMemo(() => data && [10, 40, 80].map((count) => (
-    <path key={count} data-bars={count} d={artworkPath(data, count)} />
-  )), [data]);
   return (
     <div ref={artwork} className="sound-artwork grid h-full w-full place-items-center text-text" aria-hidden="true">
-      {paths ? (
-        <svg data-audio-envelope="" viewBox="0 0 160 72" fill="none" stroke="currentColor" strokeLinecap="round">
-          {paths}
-        </svg>
+      {data ? (
+        <WaveformBars data={data} />
       ) : (
         <AudioLines data-audio-placeholder="" className="h-1/3 w-1/3 opacity-40" strokeWidth={1.5} />
       )}

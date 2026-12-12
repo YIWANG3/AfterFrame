@@ -22,30 +22,35 @@ export function measureAudio(buffer) {
   return { peaks, power };
 }
 
-export function peakPath({ peaks }) {
-  const max = Math.max(...peaks) || 1;
-  return Array.from(peaks, (peak, i) => {
-    const height = Math.max(1, Math.round(15 * peak / max));
-    return `M${i * 3 + 1.5} ${16 - height}v${2 * height}`;
-  }).join("");
-}
+// Width, pitch and the left edge of each stroke are in physical pixels.
+// Center the group, then round the edges, so a one-pixel line never straddles
+// two columns. Wide players spread all 160 samples across the seek range.
+export function waveformPath({ peaks, power }, width, scale, artwork) {
+  const stroke = Math.max(1, Math.round(scale));
+  const pitch = Math.max(stroke + 1, Math.round((artwork && width < 56 * scale ? 3 : 5) * scale));
+  const count = Math.min(peaks.length, Math.max(1, Math.floor(width / pitch)));
+  const step = Math.max(pitch, width / peaks.length);
+  const left = (width - (count - 1) * step - stroke) / 2;
+  const middle = artwork ? 36 : 16;
 
-// Pool the whole timeline again at each display density. RMS gives sustained
-// sound its shape. A smaller peak component keeps brief clicks visible.
-export function artworkPath({ peaks, power }, count) {
-  const stride = peaks.length / count;
+  // Combine adjacent time buckets without dropping transients. The cover
+  // mixes RMS and attack, while the seek bar always shows the loudest peak.
   const levels = Array.from({ length: count }, (_, i) => {
+    const start = Math.round(i * peaks.length / count);
+    const end = Math.round((i + 1) * peaks.length / count);
     let energy = 0;
     let peak = 0;
-    for (let j = i * stride; j < (i + 1) * stride; j++) {
+    for (let j = start; j < end; j++) {
       energy += power[j];
       peak = Math.max(peak, peaks[j]);
     }
-    return Math.sqrt(energy / stride) + 0.15 * peak;
+    return artwork ? Math.sqrt(energy / (end - start)) + 0.15 * peak : peak;
   });
   const max = Math.max(...levels) || 1;
-  return levels.map((level, i) => {
-    const half = Math.round(30 * level / max);
-    return `M${(i + 0.5) * 160 / count} ${36 - half}v${2 * half}`;
+  const d = levels.map((level, i) => {
+    const x = Math.round(left + i * step) + stroke / 2;
+    const half = artwork ? Math.round(30 * level / max) : Math.max(1, Math.round(15 * level / max));
+    return `M${x} ${middle - half}v${2 * half}`;
   }).join("");
+  return { d, strokeWidth: stroke / scale };
 }

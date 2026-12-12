@@ -3,6 +3,4 @@
 .noise-overlay:has(> [data-audio-player]) > .grid { height: calc(100% - var(--audio-height)); }
 .noise-overlay:has(> [data-audio-player]) > [data-layer="lightbox"] { bottom: var(--audio-height); }
 [data-audio-player] { height: var(--audio-height); -webkit-app-region: no-drag; }
-/* Stretch the 160 sample positions across the seek bar, not their 1.8px strokes. */
-.audio-seek [data-waveform] path { vector-effect: non-scaling-stroke; }
 .audio-seek:has(input:focus-visible) { outline: 2px solid rgb(var(--accent-color)); outline-offset: 2px; }

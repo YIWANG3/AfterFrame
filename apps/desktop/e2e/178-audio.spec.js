@@ -61,6 +61,27 @@ async function expectArt(container, source) {
   return path;
 }
 
+// Measure both edges in device pixels. The artwork uses a tighter pitch
+// only in the small player and filmstrip thumbnails.
+async function expectGrid(svg, compact = false) {
+  const path = svg.locator("path").first();
+  await expect(path).toBeVisible();
+  await expect(path).toHaveCSS("vector-effect", "non-scaling-stroke");
+  const { width, viewport, scale, thickness, centers } = await path.evaluate((el) => ({
+    width: el.ownerSVGElement.viewBox.baseVal.width,
+    viewport: el.ownerSVGElement.getBoundingClientRect().width * devicePixelRatio,
+    scale: devicePixelRatio,
+    thickness: parseFloat(getComputedStyle(el).strokeWidth) * devicePixelRatio,
+    centers: [...el.getAttribute("d").matchAll(/M([\d.]+)/g)].map((m) => Number(m[1])),
+  }));
+  const pitch = Math.round((compact ? 3 : 5) * scale);
+  expect(width).toBeCloseTo(viewport, 1);
+  expect(thickness).toBeCloseTo(Math.round(scale));
+  expect(centers.length).toBe(Math.min(160, Math.floor(width / pitch)));
+  expect(centers.every((x) => Number.isInteger(x - Math.round(thickness) / 2))).toBe(true);
+  expect(centers.slice(1).every((x, i) => x - centers[i] >= pitch)).toBe(true);
+}
+
 test("filter a mixed shoot, seek on the waveform and audition music while viewing photos", async () => {
   test.setTimeout(120_000);
   const ctx = await launchApp({ testName: "audio", catalogFixture: "empty" });
@@ -88,8 +109,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
     const envelope = "[data-audio-envelope]";
     await expect(track.locator(envelope)).toBeVisible();
-    await expect(track.locator('[data-bars="40"]')).toBeVisible();
-    await expect(track.locator('[data-bars="10"]')).toBeHidden();
+    await expectGrid(track.locator(envelope));
     await expect(page.locator('[data-image-path$="Damaged.mp3"] [data-audio-placeholder]')).toBeVisible();
     await expect(track.locator(envelope)).toHaveCSS("stroke-linecap", "round");
     await expect(track.locator("[data-audio-artwork]")).toHaveText("");
@@ -125,10 +145,10 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     // The wide seek bar must not thicken either the played or unplayed bars.
     const strokes = waveform.locator("path");
     await expect(strokes).toHaveCount(2);
-    for (const stroke of await strokes.all()) {
-      await expect(stroke).toHaveCSS("vector-effect", "non-scaling-stroke");
-      await expect(stroke).toHaveCSS("stroke-width", "1.8px");
-    }
+    await expectGrid(waveform);
+    await expect(strokes.last()).toHaveCSS("vector-effect", "non-scaling-stroke");
+    await expect(strokes.last()).toHaveCSS("stroke-width", await strokes.first().evaluate((el) => getComputedStyle(el).strokeWidth));
+    await expect(strokes.last()).toHaveAttribute("d", await strokes.first().getAttribute("d"));
     await page.keyboard.press("Space");
     await expect(player.getByRole("button", { name: "Play", exact: true })).toBeVisible();
     const volume = player.getByRole("slider", { name: "Volume" });
@@ -173,8 +193,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expectArt(page.locator("[data-lightbox-viewport]"), cover);
     await expect(player.locator("img")).toHaveCount(0);
     await expect(player.locator(envelope)).toBeVisible();
-    await expect(player.locator('[data-bars="10"]')).toBeVisible();
-    await expect(player.locator('[data-bars="40"]')).toBeHidden();
+    await expectGrid(player.locator(envelope), true);
     await expect(player).toContainText("Morning.WAV");
     await page.getByRole("button", { name: /Play or pause/ }).click();
     await expect(player).toContainText("Sundown.wav");
@@ -229,13 +248,13 @@ test("uncovered sounds get distinct cached envelopes before playback and refresh
     writeTrack(tail, 1, (i) => Number(i >= 7600));
     const attack = page.locator('[data-gallery-item][data-image-path$="Attack.wav"]');
     const release = page.locator('[data-gallery-item][data-image-path$="Tail.wav"]');
-    const bars = '[data-bars="40"]';
+    const bars = "[data-audio-envelope] path";
     await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
     await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
     await expect(attack.locator(bars)).toBeVisible();
     const shape = await attack.locator(bars).getAttribute("d");
-    expect(shape).toMatch(/^M2 6v60.*M158 36v0$/);
-    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+    expect(shape).toMatch(/^M[\d.]+ 6v60.*M[\d.]+ 36v0$/);
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M[\d.]+ 36v0.*M[\d.]+ 6v60$/);
     await expect(page.locator("audio")).toHaveCount(0);
 
     // A cold renderer can draw the covers even with decoding unavailable.
@@ -245,15 +264,19 @@ test("uncovered sounds get distinct cached envelopes before playback and refresh
     });
     await page.reload();
     await expect(attack.locator(bars)).toHaveAttribute("d", shape, { timeout: 15_000 });
-    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M[\d.]+ 36v0.*M[\d.]+ 6v60$/);
 
     // Replace it with a longer recording, loud only in the second half.
     await page.evaluate(() => { window.OfflineAudioContext = window.restoreAudioDecoder; });
     writeTrack(hit, 2, (i) => Number(i >= 8000));
     await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
     await expect(attack.getByText("0:02")).toBeVisible({ timeout: 15_000 });
-    await expect(attack.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M78 36v0M82 6v60.*M158 6v60$/);
-    await expect(release.locator(bars)).toHaveAttribute("d", /^M2 36v0.*M158 6v60$/);
+    await expect(attack.locator(bars)).toHaveAttribute("d", /^M[\d.]+ 36v0.*M[\d.]+ 6v60$/);
+    const heights = [...(await attack.locator(bars).getAttribute("d")).matchAll(/v(\d+)/g)].map((m) => Number(m[1]));
+    const half = Math.floor(heights.length / 2);
+    expect(heights.slice(0, half)).toEqual(Array(half).fill(0));
+    expect(heights.slice(-half)).toEqual(Array(half).fill(60));
+    await expect(release.locator(bars)).toHaveAttribute("d", /^M[\d.]+ 36v0.*M[\d.]+ 6v60$/);
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }
