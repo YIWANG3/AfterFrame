@@ -3,6 +3,7 @@
 // is FoldersView, the Folders tab DiskFoldersManager. Each card opens its
 // place in the gallery; a right click (or the card's ⋯) has what the sidebar
 // row's menu has.
+import { coverImagePath } from "./galleryRepair";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderInput, ListFilter, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
@@ -31,7 +32,7 @@ function useCovers(entries) {
       for (const entry of missing) {
         try {
           const rows = await api.browseImages({ status: "all", base: entry.base, limit: 1, offset: 0 });
-          next[entry.key] = rows?.[0]?.preview_path || rows?.[0]?.image_path || null;
+          next[entry.key] = coverImagePath(rows?.[0]);
         } catch { next[entry.key] = null; }
         if (cancelled) return;
       }

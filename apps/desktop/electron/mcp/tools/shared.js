@@ -26,7 +26,8 @@ function compactAsset(row, port) {
     // How it shows (width/height are the pixels as stored, which a camera's
     // upright shot keeps landscape). Absent until its thumbnail was read.
     shape: row.display_shape || undefined,
-    duration: row.asset_type === "video" ? meta.duration ?? null : undefined,
+    ...(row.asset_type === "audio" ? { title: meta.title, artist: meta.artist } : {}),
+    duration: ["video", "audio"].includes(row.asset_type) ? meta.duration ?? null : undefined,
     match_status: row.match_status,
     // The description as shown: the user's if written, else the AI's caption.
     caption: row.description ?? row.annotation?.caption ?? null,

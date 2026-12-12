@@ -309,6 +309,13 @@
     "camera": "相机",
     "lens": "镜头",
     "tag": "标签",
+    "mediaType": {
+      "label": "媒体类型",
+      "image": "照片",
+      "raw": "RAW",
+      "video": "视频",
+      "audio": "音频"
+    },
     "format": "格式",
     "annotated": "AI 标注",
     "annotatedValue": {
@@ -533,6 +540,19 @@
     "preparingVideo": "正在准备视频…",
     "stars": "{{count}} 星"
   },
+  "audio": {
+    "player": "音频播放器",
+    "play": "播放",
+    "pause": "暂停",
+    "volume": "音量",
+    "seek": "播放进度",
+    "close": "关闭播放器",
+    "playTrack": "播放 {{name}}",
+    "pauseTrack": "暂停 {{name}}",
+    "toggle": "播放或暂停",
+    "failed": "无法播放这段音频，请检查原文件或尝试其他编码。",
+    "missing": "原音频文件离线或缺失。"
+  },
   "gallery": {
     "loading": "加载中…",
     "noPreview": "无预览",
@@ -668,6 +688,7 @@
     "weekdaysShort": ["周一", "周二", "周三", "周四", "周五", "周六", "周日"],
     "overview": {
       "photos": "照片",
+      "audio_other": "{{formatted}} 段音频",
       "videos_other": "另有 {{formatted}} 段视频",
       "days": "拍摄天数",
       "perDay": "平均每天 {{count}} 张",
@@ -727,7 +748,8 @@
       "jpeg": "JPEG",
       "heif": "HEIF",
       "other": "其他图片",
-      "video": "视频"
+      "video": "视频",
+      "audio": "音频"
     },
     "culling": {
       "title": "挑片与整理",
@@ -774,7 +796,8 @@
         "jpeg": "JPEG",
         "heif": "HEIF",
         "other": "其他图片",
-        "video": "视频"
+        "video": "视频",
+        "audio": "音频"
       },
       "cleanup": "可以清理",
       "cleanupSubtitle": "在图库里打开逐张确认，这里不会删除任何东西",

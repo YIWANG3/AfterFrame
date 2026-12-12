@@ -180,6 +180,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     ? t(`filter.unavailable.${id}`, { defaultValue: t("filter.unavailable.default", { label: slotLabel(id) }) })
     : undefined);
   const slotLabel = (id) => ({
+    asset_type: t("filter.mediaType.label"),
     camera: t("filter.camera"), lens: t("filter.lens"), tag: t("filter.tag"), extension: t("filter.format"),
     location_source: t("filter.locationSource.label"), country: t("filter.country"), city: t("filter.city"),
     text: t("filter.textContains"), color: t("filter.color"), annotated: t("filter.annotated"), has_raw: t("filter.hasRaw.label"), missing: t("filter.missing.label"),
@@ -255,6 +256,16 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
             "tag_match", mode === "all" || mode === "by_group" ? mode : undefined,
           ))}
           excluded={excludedFacets.includes("tag")}
+        />
+      );
+      case "asset_type": return (
+        <ListPopover
+          label={t("filter.mediaType.label")}
+          value={f.asset_type}
+          options={["image", "raw", "video", "audio"].map((value) => ({ value }))}
+          labelOf={(value) => t(`filter.mediaType.${value}`)}
+          {...exclusion("asset_type")}
+          onSelect={(v) => onChange(setFacet("asset_type", "asset_type", v))}
         />
       );
       case "extension": return (

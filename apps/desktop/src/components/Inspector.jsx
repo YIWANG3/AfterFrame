@@ -3,7 +3,9 @@ import api from "../api";
 import { useTranslation } from "react-i18next";
 import { Star, Copy, AlertTriangle, Link2, UserRoundX, UserRoundPen, Images, Flag, FlagOff, ScanSearch } from "lucide-react";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { fileName, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
+import { fileName, formatDuration, escapePathLabel, formatBytes, formatTimestamp, localFileUrl, formatShutterSpeed, formatAperture, formatFocalLength, formatISO, displaySize } from "../utils/format";
+import AudioArtwork from "./AudioArtwork";
+import { AuditionButton } from "./AuditionControl";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
 import DescriptionSection from "./DescriptionSection";
@@ -169,7 +171,7 @@ function SimilarStrip({ assetId, onSelect }) {
 // The directory a file is in, either separator.
 const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, pushToast }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -290,16 +292,9 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const focal = formatFocalLength(exposureMeta.focal_length);
   const hasExposure = aperture || shutter || iso || focal;
 
+  const isAudio = detail.asset_type === "audio";
   const isVideo = detail.asset_type === "video";
-  const videoDuration = (() => {
-    const total = Math.round(Number(imageMeta.duration) || 0);
-    if (total <= 0) return null;
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
-    return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
-  })();
+  const duration = imageMeta.duration > 0 ? formatDuration(imageMeta.duration) : null;
   const videoFps = imageMeta.fps ? `${Math.round(Number(imageMeta.fps))} fps` : null;
   const videoCodec = imageMeta.codec ? String(imageMeta.codec).toUpperCase() : null;
 
@@ -366,8 +361,10 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <DetailRow label={t("rows.flag")}>
         <FlagControl value={detail.app_flag} onChange={(next) => onFlagChange?.(next)} />
       </DetailRow>
-      <DetailRow label={t("rows.dimensions")}>{dimensions}</DetailRow>
-      {isVideo && videoDuration ? <DetailRow label={t("rows.duration")}>{videoDuration}</DetailRow> : null}
+      {!isAudio && <DetailRow label={t("rows.dimensions")}>{dimensions}</DetailRow>}
+      {isAudio && imageMeta.title && <DetailRow label={t("rows.track")}>{imageMeta.title}</DetailRow>}
+      {isAudio && imageMeta.artist && <DetailRow label={t("rows.artist")}>{imageMeta.artist}</DetailRow>}
+      {(isAudio || isVideo) && duration ? <DetailRow label={t("rows.duration")}>{duration}</DetailRow> : null}
       <DetailRow label={t("rows.size")}>{fileSize}</DetailRow>
       <DetailRow label={t("rows.type")}>{formatValue}</DetailRow>
       {isVideo && videoCodec ? (
@@ -451,7 +448,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
           </button>
         </DetailRow>
       ) : null}
-      {detail.pair_raw_path && !detail.raw_path ? null : (
+      {isAudio || (detail.pair_raw_path && !detail.raw_path) ? null : (
       <DetailRow label={t("rows.rawSource")}>
         {detail.raw_path ? (
           <span className="inline-flex max-w-full items-start justify-end gap-1.5">
@@ -507,7 +504,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     </Section>
   ) : null;
 
-  const cameraSection = !isVideo ? (
+  const cameraSection = !isVideo && !isAudio ? (
     <Section title={t("sections.camera")}>
       <DetailRow label={t("rows.camera")}>{rawMeta.camera_model || imageMeta.camera_model || "—"}</DetailRow>
       <DetailRow label={t("rows.lens")}>{rawMeta.lens_model || imageMeta.lens_model || "—"}</DetailRow>
@@ -526,7 +523,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
   const datesSection = (
     <Section title={t("sections.dates")}>
       <DetailRow label={t("rows.imported")}><span data-testid="inspector-imported">{formatTimestamp(detail.imported_at || imageMeta.imported_at, { zoneless: "utc" })}</span></DetailRow>
-      <DetailRow label={t("rows.captured")}><span data-testid="inspector-captured">{formatTimestamp(rawMeta.capture_time || imageMeta.capture_time)}</span></DetailRow>
+      {!isAudio && <DetailRow label={t("rows.captured")}><span data-testid="inspector-captured">{formatTimestamp(rawMeta.capture_time || imageMeta.capture_time)}</span></DetailRow>}
       <DetailRow label={t("rows.modified")}><span data-testid="inspector-modified">{formatTimestamp(imageMeta.modified_time || detail.updated_at, { zoneless: "utc" })}</span></DetailRow>
     </Section>
   );
@@ -577,8 +574,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {lightbox ? null : (
           <>
-            <div className="relative mb-4 flex h-[200px] items-center justify-center overflow-hidden">
-              {previewPath ? (
+            <div className={`relative mb-4 flex h-[200px] items-center justify-center overflow-hidden ${isAudio ? "group mx-auto aspect-square max-w-full rounded-md" : ""}`}>
+              {isAudio ? (
+                <>
+                  <AudioArtwork item={detail} className="h-full w-full overflow-hidden rounded-md" />
+                  {onAudition ? <AuditionButton item={detail} onAudition={() => onAudition(detail.asset_id)} /> : null}
+                </>
+              ) : previewPath ? (
                 <div className="relative max-h-full max-w-full">
                   <img src={localFileUrl(previewPath)} alt={detail.stem} className="max-h-[200px] max-w-full object-contain" draggable={false} />
                   {/* The img box hugs the rendered image (auto size + max constraints),
@@ -663,13 +665,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 </div>
               ) : null}
 
-              <SimilarStrip assetId={detail.asset_id} onSelect={onSelectAsset} />
+              {!isAudio && <SimilarStrip assetId={detail.asset_id} onSelect={onSelectAsset} />}
 
               {peopleSection}
               {propertiesSection}
               {descriptionSection}
               {tagsSection}
-              {annotationsSection}
+              {!isAudio && annotationsSection}
               {sourceSection}
               {cameraSection}
               {exposureSection}

@@ -30,13 +30,14 @@ test("pileSafeDragIcon: scales every premultiplied channel, keeps size, re-wraps
 
 // The handler with stand-ins for Electron and the addon; `file` is a real path.
 function dragHandler({ platform = "darwin", addon, file }) {
-  const calls = { start: [], startDrag: [], piled: 0 };
+  const calls = { start: [], startDrag: [], piled: 0, fileIcons: [] };
   const icon = {
     isEmpty: () => false, resize: () => icon, getSize: () => ({ width: 192, height: 128 }), toPNG: () => Buffer.from("png"),
     toBitmap: () => { calls.piled += 1; return Buffer.alloc(4); },
   };
   let handler;
   register({
+    app: { getFileIcon: async (candidate) => { calls.fileIcons.push(candidate); return icon; } },
     ipcMain: { handle: (_channel, fn) => { handler = fn; } },
     nativeImage: { createEmpty: () => ({ isEmpty: () => true }), createFromPath: () => icon, createFromBitmap: () => "piled" },
     BrowserWindow: { fromWebContents: () => ({ getNativeWindowHandle: () => Buffer.alloc(8) }) },
@@ -46,6 +47,16 @@ function dragHandler({ platform = "darwin", addon, file }) {
   const sender = { startDrag: (options) => calls.startDrag.push(options) };
   return { calls, drag: (files = [file, file]) => handler({ sender }, { files }) };
 }
+
+test("a music drag carries the original and uses its file icon", async (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-drag-")), "theme.WAV");
+  fs.writeFileSync(file, "x");
+  t.after(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }));
+  const { calls, drag } = dragHandler({ file, platform: "win32" });
+  assert.deepEqual(await drag([file]), { ok: true, count: 1 });
+  assert.deepEqual(calls.fileIcons, [file]);
+  assert.deepEqual(calls.startDrag[0].files, [file]);
+});
 
 test("macOS drags through the addon: every file, one unfaded icon at half its pixel size", async (t) => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "af-drag-")), "a.jpg");
@@ -82,13 +93,13 @@ test("the addon's pasteboard has every file once, and the URL list Chromium read
   if (process.platform !== "darwin" || !fs.existsSync(built)) return t.skip("file-drag.node isn't built");
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-drag-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const files = ["a b.jpg", "照片.jpg", "c.dng"].map((name) => path.join(dir, name));
+  const files = ["a b.jpg", "照片.jpg", "c.dng", "配乐.wav"].map((name) => path.join(dir, name));
   for (const file of files) fs.writeFileSync(file, "x");
   const board = JSON.parse(require(built).pasteboard({ files }));
-  assert.equal(board.items, 3);
+  assert.equal(board.items, 4);
   assert.deepEqual(board.files, files, "one file URL per item, as Finder reads them");
   assert.deepEqual(board.urlList.map((url) => require("node:url").fileURLToPath(url)), files);
-  assert.deepEqual(board.titles, ["", "", ""]);
+  assert.deepEqual(board.titles, ["", "", "", ""]);
   assert.equal(board.sameByName, true, "the same entry under its WebURLsWithTitlesPboardType name");
   // The extra entry is on the first item only; the rest are what NSURL writes.
   assert.deepEqual(board.firstTypes.filter((type) => !board.secondTypes.includes(type)).length, 1);

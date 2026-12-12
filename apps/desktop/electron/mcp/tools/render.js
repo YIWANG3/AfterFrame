@@ -156,6 +156,7 @@ module.exports = (ctx) => {
         for (const id of ids) {
           const detail = await commands.assetDetail({ assetId: id });
           if (!detail?.image_path) throw new Error(`No file path for asset ${id}.`);
+          if (detail.asset_type === "audio") throw new Error("An audio track cannot be used in a collage.");
           details.push(detail);
         }
         // The renderer can't decode a RAW, so a RAW cell is drawn from its preview.

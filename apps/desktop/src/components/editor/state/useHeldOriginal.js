@@ -14,7 +14,7 @@ import { exportFormatOf } from "../../../../shared/formats.mjs";
 /** The file Overwrite writes: the photo itself, in a format an edit is saved
  *  in. Null for a RAW, a HEIC and the rest, and without an original. */
 export function overwriteTarget(item) {
-  if (!item?.image_path || item.asset_type === "raw" || item.asset_type === "video") return null;
+  if (!item?.image_path || item.asset_type === "raw" || item.asset_type === "video" || item.asset_type === "audio") return null;
   return exportFormatOf(item.image_path) ? item.image_path : null;
 }
 

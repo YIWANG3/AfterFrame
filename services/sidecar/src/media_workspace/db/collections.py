@@ -402,7 +402,7 @@ def add_collection_paths(
         SELECT assets.asset_id, registry.image_path
         FROM image_lookup_registry AS registry
         JOIN assets ON assets.asset_id = registry.image_asset_id
-        WHERE assets.asset_type IN ('image', 'video', 'raw') AND ({where})
+        WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio') AND ({where})
         ORDER BY registry.image_path
         """,
         params,

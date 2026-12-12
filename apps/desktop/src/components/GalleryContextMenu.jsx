@@ -111,7 +111,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const menuRef = useRef(null);
   useDismiss(menuRef, onClose);
@@ -157,7 +157,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       className="fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, zIndex: Z.popover }}
     >
-      <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />
+      {item.asset_type !== "audio" && <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />}
       {onManageEditors && (
         <MenuItem icon={ExternalLink} label={assetIds.length > 1 ? t("gallery.menu.openWithMany", { count: assetIds.length }) : t("gallery.menu.openWith")}>
           {editors?.length > 0 && (
@@ -183,16 +183,16 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           <SubMenuItem icon={Settings2} label={t("gallery.menu.manageEditors")} onClick={() => { onClose(); onManageEditors(); }} />
         </MenuItem>
       )}
-      {assetIds?.length === 2 && (
+      {!hasAudio && assetIds?.length === 2 && (
         <MenuItem icon={Columns2} label={t("gallery.menu.compare")} shortcut={shortcutLabel("photo.compare")} onClick={() => { onCompare?.(assetIds); onClose(); }} />
       )}
-      {assetIds?.length >= 2 && (
+      {!hasAudio && assetIds?.length >= 2 && (
         <MenuItem icon={LayoutGrid} label={t("gallery.menu.collage")} onClick={() => { onCollage?.(assetIds); onClose(); }} />
       )}
       {onShowInAllAssets && (
         <MenuItem icon={LocateFixed} label={t("gallery.menu.showInAllAssets")} onClick={() => { onShowInAllAssets(item.asset_id); onClose(); }} />
       )}
-      {onFindSimilar && (
+      {item.asset_type !== "audio" && onFindSimilar && (
         <MenuItem icon={ScanSearch} label={t("gallery.menu.findSimilar")} onClick={() => { onFindSimilar(item.asset_id); onClose(); }} />
       )}
 
@@ -215,7 +215,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           )}
         </MenuItem>
       )}
-      <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
+      {!hasAudio && <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
         <button
           type="button"
           className="flex w-full cursor-pointer rounded-md items-center gap-2.5 whitespace-nowrap px-3 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
@@ -230,7 +230,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
         >
           {t("gallery.menu.reannotate", { suffix: assetIds?.length > 1 ? ` ${assetIds.length}` : "" })}
         </button>
-      </MenuItem>
+      </MenuItem>}
 
       {(manualFolders.length > 0 || inActiveFolder) && (
         <div role="separator" className="my-1 border-t border-border/40" />

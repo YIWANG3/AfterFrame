@@ -237,7 +237,9 @@ export default function Gallery({
       ? selectedAssetIds
       : [item.asset_id];
     onContextSelect?.(item.asset_id);
-    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds });
+    const hasAudio = item.asset_type === "audio" || (contextAssetIds.length > 1
+      && items.some((entry) => entry.asset_type === "audio" && selectedIdSet.has(entry.asset_id)));
+    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio });
   }
 
   useEffect(() => {
@@ -601,6 +603,7 @@ export default function Gallery({
           y={contextMenu.y}
           item={contextMenu.item}
           assetIds={contextMenu.assetIds}
+          hasAudio={contextMenu.hasAudio}
           collections={collections}
           activeCollectionId={activeCollectionId}
           removeFromSubtree={removeFromSubtree}

@@ -13,7 +13,7 @@ from typing import BinaryIO
 import numpy as np
 from PIL import Image, ImageCms
 
-from . import formats, image_io_previews, raw_decode, video
+from . import audio, formats, image_io_previews, raw_decode, video
 from .catalog import CatalogPaths
 from .color_profiles import adobe_rgb_icc
 from .colors import extract_palette
@@ -388,7 +388,28 @@ class PreviewService:
         def validate() -> None:
             validate_source_unchanged(source_path, source_marker)
 
-        if video.is_video(source_path):
+        if formats.kind_of(source_path) == "audio":
+            has_cover = _row_metadata(row).get("has_cover")
+            if has_cover is None:  # indexed before the catalog recorded covers
+                has_cover = audio.probe(source_path).get("has_cover")
+            art = audio.cover_bytes(source_path) if has_cover else None
+            try:
+                if not art:
+                    raise ValueError("no embedded image")
+                # Audio tags can contain arbitrary binary data. Check the
+                # format and pixel count before allowing a full decode.
+                with Image.open(BytesIO(art), formats=("JPEG", "PNG", "WEBP", "GIF")) as picture:
+                    if picture.width * picture.height > 25_000_000:
+                        raise ValueError("oversize cover")
+                rendered = self._atomic(
+                    output_path, lambda tmp: render_pillow_preview(BytesIO(art), tmp, KIND_SIZES[kind]), validate=validate
+                )
+            except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+                # A damaged or removed cover doesn't make a track unplayable.
+                validate()
+                output_path.unlink(missing_ok=True)
+                return PreviewResult(row["asset_id"], kind, "", None, None, "no-cover")
+        elif video.is_video(source_path):
             # Videos: a poster frame via the video tool (AVFoundation on the
             # Mac, FFmpeg on Windows). Where there is Quick Look it is the
             # fallback; elsewhere the tool's own error is the one to report,
@@ -498,7 +519,10 @@ class PreviewService:
             # Skip Path.resolve() when nothing is forced: on a network share
             # resolving every unchanged photo's path costs a round trip each.
             row_force = force or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
-            if row["existing_relative_path"] and row["existing_status"] == "ready" and not row_force and self._preview_on_disk(row["asset_id"], kind):
+            no_cover = row["asset_type"] == "audio" and row["existing_status"] == "no-cover"
+            if not row_force and (no_cover or (
+                row["existing_relative_path"] and row["existing_status"] == "ready" and self._preview_on_disk(row["asset_id"], kind)
+            )):
                 # A preview from before colours existed: read its colours now.
                 if colors_apply(row["asset_type"]) and not row["has_colors"]:
                     analyze_asset_colors(connection, row["asset_id"], self.catalog.root / row["existing_relative_path"])
@@ -553,7 +577,7 @@ class PreviewService:
                                 if measured is not None:
                                     analyzer().store(result.asset_id, row["asset_type"], *measured)
                                 # And how it shows (portrait / landscape), for the filter.
-                                if kind == "preview" and result.relative_path:
+                                if kind == "preview" and row["asset_type"] != "audio" and result.relative_path:
                                     set_display_shape(connection, result.asset_id, preview_shape(self.catalog.root / result.relative_path), commit=False)
                                 upsert_preview_entry(
                                     connection,
@@ -565,7 +589,10 @@ class PreviewService:
                                     status=result.status,
                                     commit=False,
                                 )
-                                generated += 1
+                                if result.status == "no-cover":
+                                    skipped += 1
+                                else:
+                                    generated += 1
                             except SourceNotReadyError:
                                 # Keep an existing good preview/DB entry. A later watcher
                                 # change event retries after the editor finishes writing.

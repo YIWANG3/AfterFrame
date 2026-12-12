@@ -34,11 +34,11 @@ from .assets import (
     set_asset_rating,
     set_display_shape,
     upsert_catalog_root,
+    upsert_clip_asset,
     upsert_image_asset,
     upsert_preview_entry,
     upsert_raw_asset,
     upsert_registry,
-    upsert_video_asset,
 )
 from .browse import (
     browse_collection,
