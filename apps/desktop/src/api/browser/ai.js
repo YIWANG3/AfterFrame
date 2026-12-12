@@ -2,6 +2,7 @@
 // AI settings store the repaint panel reads on mount. Preferences/styles
 // persist in localStorage; provider keys are the BYOK tokens of state.js.
 
+import { applyAiPreference } from "../../../shared/aiPreferences.mjs";
 import { assets, jobStatus, persistTokens, sessionTokens } from "./state";
 import { ingestFile } from "./files";
 import { collectionMethods } from "./collections";
@@ -85,13 +86,16 @@ async function runRepaint(opts) {
 
 const repaintStatus = () => (repaintJob ? jobStatus(repaintJob) : jobStatus());
 
+function readAiPreferences() {
+  try { return JSON.parse(localStorage.getItem("afterframe.aiPrefs")) || {}; } catch { return {}; }
+}
+
 export const aiMethods = {
-  // ── AI settings store (consumed by AiRepaintPanel on mount) ──
-  getAiPreferences: async () => {
-    try { return JSON.parse(localStorage.getItem("afterframe.aiPrefs")) || {}; } catch { return {}; }
-  },
-  saveAiPreferences: async (prefs) => {
-    localStorage.setItem("afterframe.aiPrefs", JSON.stringify(prefs || {}));
+  getAiPreferences: async () => readAiPreferences(),
+  updateAiPreferences: async (change) => {
+    const prefs = applyAiPreference(readAiPreferences(), change);
+    localStorage.setItem("afterframe.aiPrefs", JSON.stringify(prefs));
+    return prefs;
   },
   getAiStyles: async () => {
     try { return JSON.parse(localStorage.getItem("afterframe.aiStyles")); } catch { return null; }

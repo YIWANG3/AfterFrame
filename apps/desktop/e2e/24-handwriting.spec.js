@@ -125,9 +125,8 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     // can't be created through the UI, so seed it through the app's own
     // settings IPC (a raw settings.json write races the app's startup writes).
     await window.evaluate(() =>
-      window.mediaWorkspace.saveAiPreferences({
-        providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }],
-        activeProvider: "p_mock",
+      window.mediaWorkspace.updateAiPreferences({
+        kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" },
       })
     );
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), fixturePath);

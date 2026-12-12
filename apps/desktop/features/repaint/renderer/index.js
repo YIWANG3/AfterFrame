@@ -1,10 +1,9 @@
-// What the repaint feature gives the renderer (features/index.js reads it by
-// the manifest's id). The panel is a plain import, not a lazy chunk: the
-// editor keeps it mounted from the moment it opens (manifest `mount: "always"`),
-// so a chunk would load on every editor open anyway.
+// The editor loads the panel on the first use of AI Repaint.
+import { lazy } from "react";
 import { Sparkles, Wand2 } from "lucide-react";
 
-export { default as Panel } from "./AiRepaintPanel.jsx";
+export const Panel = lazy(() => import("./AiRepaintPanel.jsx"));
+export { useRepaintPreferences } from "./preferences";
 export { default as SettingsTab } from "./RepaintSettings.jsx";
 export const icon = Sparkles;
 export const settingsTabIcon = Wand2;

@@ -7,7 +7,8 @@
 // a key field.
 
 import api from "../../../api";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useRepaintPreferences } from "../../../../features/repaint/renderer/index.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { X, Sparkles, Loader2, ImagePlus, ChevronDown } from "lucide-react";
 import { cx, Modal, Select, TextArea, TextInput } from "../../../ui";
@@ -76,13 +77,18 @@ async function waitForTextImageJob(startStatus, isAlive = () => true) {
 
 export default function HandwritingModal({ onAdd, onClose }) {
   const { t } = useTranslation("editor");
-  const [providers, setProviders] = useState([]);
-  // Remembered: the one from last time until the list loads, then one of it.
-  const [providerId, setProviderId] = usePref(PROVIDER_PREF, "", textOf(200));
-  const rememberedProviderRef = useRef(providerId);
+  // Handwriting may be the first AI tool this session. Use the same
+  // migration and provider list, but keep its own provider and model choices.
+  const prefs = useRepaintPreferences();
+  const providers = (prefs?.providers || []).filter((p) => TEXT_IMAGE_CAPABLE_TYPES.has(p.type));
+  const [rememberedProvider, setProviderId] = usePref(PROVIDER_PREF, "", textOf(200));
+  const provider = providers.find((p) => p.id === rememberedProvider)
+    || providers.find((p) => p.id === prefs.activeProvider)
+    || providers[0];
+  const providerId = provider?.id || "";
+  const providerType = provider?.type || "nanobanana";
   const [providerConfigured, setProviderConfigured] = useState(null);
-  const [modelsByProvider, setModelsByProvider] = useState({});
-  const [model, setModel] = useState("");
+  const modelsByProvider = prefs?.modelsCache;
   const [text, setText] = useState("");
   const [styleId, setStyleId] = usePref(STYLE_PREF, HANDWRITING_STYLES[0].id, checkStyle);
   const [presetsExpanded, setPresetsExpanded] = useState(false);
@@ -113,8 +119,6 @@ export default function HandwritingModal({ onAdd, onClose }) {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
-
-  const providerType = providers.find((p) => p.id === providerId)?.type || "nanobanana";
 
   // The result block sits at the bottom of the scroll area — bring it into
   // view when generation starts/finishes so the outcome is never hidden.
@@ -149,17 +153,8 @@ export default function HandwritingModal({ onAdd, onClose }) {
   }, [refPath, isCjkText(text)]);
 
   useEffect(() => {
-    (async () => {
-      const prefs = (await api.getAiPreferences()) || {};
-      const capable = (prefs.providers || []).filter((p) => TEXT_IMAGE_CAPABLE_TYPES.has(p.type));
-      setProviders(capable);
-      setModelsByProvider(prefs.modelsCache || {});
-      const initial = capable.find((p) => p.id === rememberedProviderRef.current)
-        || capable.find((p) => p.id === prefs.activeProvider)
-        || capable[0];
-      if (initial) setProviderId(initial.id);
-    })();
-  }, [setProviderId]); // stable (usePref): runs once
+    if (providerId && providerId !== rememberedProvider) setProviderId(providerId);
+  }, [providerId, rememberedProvider, setProviderId]);
 
   // Advisory precheck only (drives the settings hint) — it never blocks the
   // button: dev builds can't read the packaged app's keychain tokens yet may
@@ -184,29 +179,16 @@ export default function HandwritingModal({ onAdd, onClose }) {
     return () => { cancelled = true; };
   }, [providerId, providerType]);
 
-  // providerId included: switching between two providers of the SAME type must
-  // also reset the model — the old provider's model id may not exist there.
-  // The model last used with this provider comes back, if it still lists it.
-  const modelForProvider = useEffectEvent(() => {
-    const remembered = modelByProvider[providerId];
-    const listed = remembered && (modelsByProvider[providerId] || []).some((m) => m.id === remembered);
-    return listed ? remembered : TEXT_IMAGE_DEFAULT_MODELS[providerType] || "";
-  });
-  useEffect(() => {
-    setModel(modelForProvider());
-  }, [providerId, providerType]);
-
-  function chooseProvider(id) {
-    setProviderId(id);
-  }
+  const remembered = modelByProvider[providerId];
+  const listed = remembered && modelsByProvider?.[providerId]?.some((m) => m.id === remembered);
+  const model = listed ? remembered : TEXT_IMAGE_DEFAULT_MODELS[providerType] || "";
 
   function chooseModel(id) {
-    setModel(id);
     setModelByProvider((current) => ({ ...current, [providerId]: id }));
   }
 
   const modelOptions = useMemo(() => {
-    const cached = modelsByProvider[providerId] || [];
+    const cached = modelsByProvider?.[providerId] || [];
     const fallback = TEXT_IMAGE_DEFAULT_MODELS[providerType];
     const ids = new Set(cached.map((m) => m.id));
     const merged = [...cached];
@@ -471,7 +453,7 @@ export default function HandwritingModal({ onAdd, onClose }) {
             size="lg"
             className="min-w-0 flex-1"
             value={providerId}
-            onChange={chooseProvider}
+            onChange={setProviderId}
             data-testid="handwriting-provider-select"
           >
             {providers.length === 0 && (

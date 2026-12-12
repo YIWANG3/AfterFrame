@@ -4,6 +4,7 @@
 // is a result made earlier. The photo and its repaint come from the site's
 // before/after screenshot (scripts: demo-assets/).
 
+import { applyAiPreference } from "../../shared/aiPreferences.mjs";
 import beforeUrl from "../../demo-assets/repaint-before.jpg?url";
 import afterUrl from "../../demo-assets/repaint-after.jpg?url";
 import { browserBridge } from "../api/browser/bridge";
@@ -22,7 +23,10 @@ export function fakeRepaint() {
   let styles = null;
   Object.assign(browserBridge, {
     getAiPreferences: async () => prefs,
-    saveAiPreferences: async (next) => { prefs = next || {}; },
+    updateAiPreferences: async (change) => {
+      prefs = applyAiPreference(prefs, change);
+      return prefs;
+    },
     getAiStyles: async () => styles,
     saveAiStyles: async (next) => { styles = next ?? null; },
     getAiProviderToken: async (id) => (id === PROVIDER.id ? { token: "demo" } : null),
