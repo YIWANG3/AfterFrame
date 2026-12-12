@@ -66,6 +66,17 @@
   "missingTitle": "Original file missing",
   "missingMsg": "Relink the original from the inspector to edit at full quality.",
   "saved": "Saved",
+  "exportPhotos": {
+    "title_one": "Export {{count}} photo",
+    "title_other": "Export {{count}} photos",
+    "noPhotos": "Select a photo to export",
+    "choose": "Choose folder…",
+    "done_one": "Exported {{count}} photo",
+    "done_other": "Exported {{count}} photos",
+    "failed_one": "Couldn’t export {{count}} photo",
+    "failed_other": "Couldn’t export {{count}} photos",
+    "unavailable": "Couldn’t read the original file"
+  },
   "collageExported": "Collage exported",
   "deleteTitle": "Remove from catalog",
   "deleteMsg_one": "Remove this asset from the catalog?",

@@ -34,12 +34,12 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
 // its own size; `overwriteReason`: why one of such a format can't be ("size"), or null.
 export default function EditorHeader({
   sourceLabel, edited, dimsLabel, saving, ready, offersOverwrite, canOverwrite, overwriteReason = null, hasChanges,
-  onSaveAs, onOverwrite, onClose, t, choosing, showPresets,
+  onSaveAs, onOverwrite, onClose, t, choosing, showPresets, split,
   folder, addToFolder, onAddToFolderChange,
 }) {
   useShortcuts();
-  const withKey = (label, id) => {
-    const key = shortcutLabel(id);
+  const withKey = (label, ...ids) => {
+    const key = ids.filter(Boolean).map(shortcutLabel).filter(Boolean).join(" / ");
     return key ? `${label} (${key})` : label;
   };
   const busy = !!saving || choosing || !ready;
@@ -64,7 +64,8 @@ export default function EditorHeader({
         <SaveButton
           icon={Download}
           label={choosing ? t("exports.waiting", { ns: "settings" }) : offersOverwrite ? t("overlay.saveAs") : t("overlay.saveButton")}
-          title={offersOverwrite ? withKey(t("overlay.saveAs"), "editor.saveAs") : t("overlay.save")}
+          title={withKey(offersOverwrite ? t("overlay.saveAs") : t("overlay.save"),
+            offersOverwrite && "editor.saveAs", !split && "app.export")}
           secondary={offersOverwrite && canOverwrite}
           saving={saving === "saveAs"}
           disabled={busy}

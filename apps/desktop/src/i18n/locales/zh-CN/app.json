@@ -64,6 +64,14 @@
   "missingTitle": "原文件缺失",
   "missingMsg": "在检视器中重新连接原文件,以进行全质量编辑。",
   "saved": "已保存",
+  "exportPhotos": {
+    "title_other": "导出 {{count}} 张照片",
+    "noPhotos": "请选择要导出的照片",
+    "choose": "选择文件夹…",
+    "done_other": "已导出 {{count}} 张照片",
+    "failed_other": "有 {{count}} 张照片导出失败",
+    "unavailable": "无法读取原图"
+  },
   "collageExported": "拼图已导出",
   "deleteTitle": "从图库移除",
   "deleteMsg_one": "确定要从图库移除这个素材吗？",
