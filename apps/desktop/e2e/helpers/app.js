@@ -5,6 +5,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
+const { checkRenderer } = require("../../scripts/lib/renderer-build.cjs");
 const net = require("node:net");
 const { execFileSync } = require("node:child_process");
 const { _electron: electron, expect } = require("@playwright/test");
@@ -188,6 +189,7 @@ const E2E_WINDOW = (() => {
 })();
 
 async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+  checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
   }
