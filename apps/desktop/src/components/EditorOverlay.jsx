@@ -1391,9 +1391,18 @@ export default function EditorOverlay({
       else handleUndo();
       return;
     }
-    // Overwrite and Save As (⌘S and ⇧⌘S unless rebound in Settings → Keyboard
-    // Shortcuts).
-    const shortcut = matchShortcut(event, ["editor"])?.id;
+    // Export follows the tool. Save and Save As always act on the full edit.
+    const shortcut = matchShortcut(event, ["editor", "global"])?.id;
+    if (shortcut === "app.export") {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (tool === "split") {
+        if (splitCanExport) void splitExportRef.current?.();
+      } else {
+        void handleSaveAs();
+      }
+      return;
+    }
     if (shortcut === "editor.save" || (shortcut === "editor.saveAs" && offersOverwrite)) {
       event.preventDefault();
       void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
@@ -1645,6 +1654,7 @@ export default function EditorOverlay({
         saving={saving}
         choosing={choosing}
         showPresets={api.can("fileSystem")}
+        split={tool === "split"}
         ready={loadState === "ready"}
         offersOverwrite={offersOverwrite}
         canOverwrite={canOverwrite}

@@ -78,6 +78,9 @@ export const SHORTCUT_ACTIONS = [
 
   { id: "app.settings", group: "app", scope: "global", defaults: ["Mod+Comma"], menu: "app:open-settings" },
   { id: "app.shortcuts", group: "app", scope: "global", defaults: ["Mod+Slash"] },
+  // One key across the library, editor and collage. Only the front surface
+  // handles it, and a shortcut the user set there first keeps the key.
+  { id: "app.export", group: "app", scope: "global", defaults: ["Mod+Shift+KeyE"], yields: true },
   { id: "catalog.new", group: "app", scope: "global", defaults: ["Mod+KeyN"], menu: "catalog:new", desktop: true },
   { id: "catalog.open", group: "app", scope: "global", defaults: ["Mod+KeyO"], menu: "catalog:open", desktop: true },
   { id: "import.run", group: "app", scope: "global", defaults: ["Mod+KeyI"], menu: "import:start", desktop: true },

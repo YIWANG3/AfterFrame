@@ -62,6 +62,7 @@ import ToastStack, { useToasts } from "./components/Toast";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
+import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
@@ -177,6 +178,7 @@ export default function App() {
   // The tab Settings opens on when something asks for one (⌘/ → shortcuts);
   // null opens the tab it was left on.
   const [settingsTab, setSettingsTab] = useState(null);
+  const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
   const [findListOpen, setFindListOpen] = useState(false);
@@ -1391,6 +1393,12 @@ export default function App() {
     }
   }
 
+  function openPhotoExport(ids) {
+    const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video");
+    if (photos.length) setExportItems(photos);
+    else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
+  }
+
   function handleCollage(assetIds) {
     if (!assetIds?.length || assetIds.length < 2) return;
     const items = assetIds.map((id) => itemById.get(id)).filter(Boolean);
@@ -1564,6 +1572,11 @@ export default function App() {
     }
 
     if (viewMode !== "assets") return;
+    if (global?.id === "app.export" && api.can("fileSystem")) {
+      event.preventDefault();
+      if (!event.repeat) openPhotoExport(shownTargetIds());
+      return;
+    }
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
       if (hit.id === "photo.openExternal" && event.repeat) {
@@ -2011,6 +2024,7 @@ export default function App() {
                   onCopyPath={(ids) => copyAssetField(ids, "path")}
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
+                  onExport={api.can("fileSystem") ? openPhotoExport : undefined}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
@@ -2136,6 +2150,9 @@ export default function App() {
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
       />
+      {exportItems && (
+        <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
+      )}
       {tagDialog && (
         <TagBatchDialog
           assetIds={tagDialog.ids}

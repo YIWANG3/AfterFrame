@@ -1,5 +1,5 @@
-// #559. Choose a preset in Settings and use it across the four desktop
-// export actions. The only native dialog we answer is the initial picker.
+// #559. Use one preset across the desktop export actions, with the buttons
+// and with the Lightroom Classic shortcut. Stub only the native pickers.
 // All originals we write next to are generated in the temporary user data.
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
@@ -37,6 +37,14 @@ async function fixedFolder(ctx) {
   return out;
 }
 
+// At the smallest window size a completed export's 20-second notification
+// covers the Split button or the next preset control.
+async function dismissResults(w) {
+  const dismiss = w.getByTestId("toast-card").getByRole("button", { name: "Dismiss" });
+  while (await dismiss.count()) await dismiss.first().click({ timeout: 2_000 }).catch(() => {});
+}
+
+const exportKey = "ControlOrMeta+Shift+e";
 const picker = (w) => w.getByRole("combobox", { name: "Export preset", exact: true });
 async function registered(w, file, format) {
   await expect.poll(() => w.evaluate(
@@ -65,12 +73,23 @@ test("Save As and Split share an export folder, keep existing files and report a
     await saveAs.click();
     await registered(w, path.join(out, "panorama_edited 2.png"), "png");
     expect(fs.readFileSync(existing, "utf8")).toBe("keep this");
+    await expect(saveAs).toBeEnabled();
+    await w.keyboard.press(exportKey);
+    await registered(w, path.join(out, "panorama_edited 3.png"), "png");
+    await expect(saveAs).toBeEnabled();
+    await dismissResults(w);
     await w.getByTestId("tool-split").click();
     const split = w.getByTestId("split-export");
     await split.click();
     await registered(w, path.join(out, "panorama_split_01.png"), "png");
     await registered(w, path.join(out, "panorama_split_02.png"), "png");
     await expect(split).toBeEnabled({ timeout: 15_000 });
+    await w.keyboard.press(exportKey);
+    await registered(w, path.join(out, "panorama_split_01 2.png"), "png");
+    await registered(w, path.join(out, "panorama_split_02 2.png"), "png");
+    await expect(split).toBeEnabled();
+    expect(fs.existsSync(path.join(out, "panorama_edited 4.png"))).toBe(false);
+    await dismissResults(w);
     await w.getByTestId("tool-crop").click();
     // Point the preset at a fresh folder and take that one away: Windows
     // may still have open handles to the previous outputs.
@@ -91,6 +110,7 @@ test("Save As and Split share an export folder, keep existing files and report a
     await saveAs.click();
     await expect(w.getByTestId("toast-card").filter({ hasText: "Reconnect the drive" })).toBeVisible();
     expect(fs.existsSync(missing)).toBe(false);
+    await dismissResults(w);
 
     await picker(w).selectOption("manage");
     await settings.getByRole("button", { name: "New preset" }).click();
@@ -102,6 +122,8 @@ test("Save As and Split share an export folder, keep existing files and report a
     await w.keyboard.press("Escape");
     await w.keyboard.press("ControlOrMeta+Shift+s");
     await registered(w, path.join(path.dirname(source), "Deliveries", "panorama_edited.jpg"), "jpeg");
+    await expect(saveAs).toBeEnabled();
+    await dismissResults(w);
     await picker(w).selectOption({ label: "Prints" });
     await picker(w).selectOption("manage");
     await settings.getByRole("button", { name: "Delete preset" }).click();
@@ -135,6 +157,10 @@ test("single and batch collages use a preset without a save panel and Tool defau
     for (const name of ["collage_01.png", "collage_02.png"]) await registered(w, path.join(out, name), "png");
     expect(await app.evaluate(() => globalThis.__exportDialogs)).toEqual(["folder"]);
 
+    await expect(w.getByRole("button", { name: /Export 2 to folder/ })).toBeEnabled();
+    await w.keyboard.press(exportKey);
+    for (const name of ["collage_01 2.png", "collage_02 2.png"]) await registered(w, path.join(out, name), "png");
+
     await w.getByRole("button", { name: "Single", exact: true }).click();
     await picker(w).selectOption("");
     await app.evaluate(({ dialog }) => {
@@ -147,7 +173,93 @@ test("single and batch collages use a preset without a save panel and Tool defau
     await expect.poll(() => app.evaluate(() => !!globalThis.__cancelExport)).toBe(true);
     await app.evaluate(() => globalThis.__cancelExport());
     await expect(save).toBeEnabled();
-    expect(fs.readdirSync(out).filter((file) => file.endsWith(".png"))).toHaveLength(3);
+    await app.evaluate(() => { globalThis.__cancelExport = null; });
+    await w.keyboard.press(exportKey);
+    await expect.poll(() => app.evaluate(() => !!globalThis.__cancelExport), { timeout: 20_000 }).toBe(true);
+    await app.evaluate(() => globalThis.__cancelExport());
+    await expect(save).toBeEnabled();
+    expect(fs.readdirSync(out).filter((file) => file.endsWith(".png"))).toHaveLength(5);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("Export follows the grid selection, only the visible lightbox photo, and a custom shortcut", async () => {
+  const ctx = await launchApp({ testName: "export-shortcut" });
+  const { app, window: w, userDataDir } = ctx;
+  try {
+    const cards = galleryCards(w);
+    await cards.first().waitFor();
+    await cards.first().click();
+    await w.keyboard.press("ControlOrMeta+f");
+    await expect(w.locator("input:focus")).toBeVisible();
+    await w.keyboard.press(exportKey);
+    await expect(w.getByRole("dialog", { name: /^Export/ })).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    const out = await fixedFolder(ctx);
+    const outputs = await Promise.all([0, 1].map(async (i) => {
+      const source = await cards.nth(i).getAttribute("data-image-path");
+      return path.join(out, path.parse(source).name + ".png");
+    }));
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ["Shift"] });
+    const dialog = w.getByRole("dialog", { name: /^Export \d+ photo/ });
+    await w.keyboard.press(exportKey);
+    await expect(dialog).toHaveAccessibleName("Export 2 photos");
+    await expect(dialog.getByText(out, { exact: true })).toBeVisible();
+    await w.keyboard.press(exportKey);
+    await expect(dialog).toHaveCount(1);
+    expect(fs.readdirSync(out)).toEqual([]);
+    await expect(dialog.getByRole("button", { name: "Export", exact: true })).toBeFocused();
+    await w.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    for (const output of outputs) expect((await sharp(output).metadata()).format).toBe("png");
+
+    await w.keyboard.press("Space");
+    await expect(w.locator("[data-lightbox-viewport]")).toBeVisible();
+    await w.keyboard.press(exportKey);
+    await expect(dialog).toHaveAccessibleName("Export 1 photo");
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(fs.readdirSync(out).sort()).toEqual([...outputs, outputs[1].replace(/\.png$/, " 2.png")].map((p) => path.basename(p)).sort());
+    await w.keyboard.press("Escape");
+
+    await w.keyboard.press("ControlOrMeta+Slash");
+    const row = w.locator("[data-shortcut-row='app.export']");
+    await row.locator("[data-shortcut-key='Mod+Shift+KeyE']").click();
+    await w.keyboard.press("Shift+k");
+    await expect(row.locator("[data-shortcut-key='Shift+KeyK']")).toBeVisible();
+    await w.keyboard.press("Escape");
+    await cards.first().click();
+    await cards.first().click({ button: "right" });
+    const menu = w.getByTestId("gallery-context-menu");
+    await menu.getByText("File Actions", { exact: true }).hover();
+    const key = process.platform === "darwin" ? "⇧K" : "Shift+K";
+    const item = menu.getByRole("button", { name: `Export… ${key}`, exact: true });
+    await expect(item).toBeVisible();
+    await item.click();
+    await expect(dialog).toHaveAccessibleName("Export 1 photo");
+    await w.keyboard.press("Escape");
+    await w.keyboard.press(exportKey);
+    await expect(dialog).toHaveCount(0);
+    await w.keyboard.press("Shift+k");
+    await expect(dialog).toBeVisible();
+    await picker(w).selectOption("");
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+    });
+    const choose = dialog.getByRole("button", { name: "Choose folder…" });
+    await choose.click();
+    await expect(choose).toBeEnabled();
+    expect(fs.readdirSync(out)).toHaveLength(3);
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, out);
+    await choose.click();
+    await expect(dialog).toHaveCount(0);
+    const jpeg = outputs[0].replace(/\.png$/, ".jpg");
+    expect((await sharp(jpeg).metadata()).format).toBe("jpeg");
+    expect(fs.readdirSync(out)).toHaveLength(4);
   } finally {
     await closeApp(app, userDataDir);
   }
