@@ -79,10 +79,6 @@ Describe what the user gets in plain words. CI checks the PR title
 - **Dev restarts.** `npm run dev` hot-reloads the renderer only. Changes in
   `apps/desktop/electron/` (main process) or `services/sidecar/` need the dev
   app restarted.
-- **Native helpers** (`apps/desktop/native/*.swift`) are built by
-  `npm run build:native` with Xcode's toolchain. Their binaries, the Core ML
-  models (face and depth) and ExifTool are fetched or built, never committed.
-  Rebuild them after pulling a change to a `.swift` file: a stale helper
-  doesn't fail, the sidecar quietly works around it (an `image-features`
-  from before its "thumb" request leaves every preview to Pillow, at a
-  fraction of the speed).
+- **Native helpers.** On macOS, `npm run check` verifies the local binaries.
+  Rebuild with `npm run build:native --prefix apps/desktop`. Keep binaries,
+  Core ML models and ExifTool out of Git.

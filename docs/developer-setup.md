@@ -43,6 +43,11 @@ MEDIA_WORKSPACE_CATALOG=../../data/default.afcatalog npm start
 
 ### Quality checks
 
+On macOS, first run `npm run build:native --prefix apps/desktop` with Xcode.
+The local check compares source and binary hashes with the last successful
+development build. Rebuild when it reports missing or changed files.
+Intel and macOS 12 packages build into separate directories.
+
 Run the standard repository gate from the repository root:
 
 ```bash
