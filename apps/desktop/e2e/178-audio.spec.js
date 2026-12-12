@@ -116,7 +116,15 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await track.click();
     await page.keyboard.press("Space");
     await expect(pause).toBeVisible();
-    await expect(player.locator("[data-waveform]")).toBeVisible();
+    const waveform = player.locator("[data-waveform]");
+    await expect(waveform).toBeVisible();
+    // The wide seek bar must not thicken either the played or unplayed bars.
+    const strokes = waveform.locator("path");
+    await expect(strokes).toHaveCount(2);
+    for (const stroke of await strokes.all()) {
+      await expect(stroke).toHaveCSS("vector-effect", "non-scaling-stroke");
+      await expect(stroke).toHaveCSS("stroke-width", "1.8px");
+    }
     await page.keyboard.press("Space");
     await expect(player.getByRole("button", { name: "Play", exact: true })).toBeVisible();
     const volume = player.getByRole("slider", { name: "Volume" });
@@ -136,7 +144,23 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(pause).toBeVisible();
     await expect(player).toContainText("Morning.WAV");
     await pause.click();
-    await player.getByRole("button", { name: "Play", exact: true }).click();
+    const play = player.getByRole("button", { name: "Play", exact: true });
+    await expect(play).toBeVisible();
+    // The only photo neighbours an audio item whichever way the import
+    // sorted the files. Walking past it must not start, switch or seek music.
+    const stripPhoto = page.locator('button[title="Morning.jpg"]');
+    const first = await stripPhoto.evaluate((el) => !el.previousElementSibling);
+    const pausedAt = await seek.inputValue();
+    await page.keyboard.press(first ? "ArrowRight" : "ArrowLeft");
+    await expect(page.locator("[data-lightbox-viewport] [data-audio-artwork]")).toBeVisible();
+    await expect(play).toBeVisible();
+    await expect(player).toContainText("Morning.WAV");
+    await page.keyboard.press(first ? "ArrowLeft" : "ArrowRight");
+    await expect(stripPhoto).toHaveAttribute("data-on", "true");
+    await expect(page.locator('[data-lightbox-layer="preview"]')).toBeVisible();
+    await expect(play).toBeVisible();
+    await expect(seek).toHaveValue(pausedAt);
+    await play.click();
     await expect(pause).toBeVisible();
     const stripTrack = page.locator('button[title="Sundown.wav"]');
     await clickLightboxControl(page, stripTrack);
@@ -149,6 +173,12 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(player).toContainText("Sundown.wav");
     await expectArt(player, cover);
     await expect(pause).toBeVisible();
+    await seek.click();
+    await clickLightboxControl(page, stripPhoto);
+    await expect(page.locator('[data-lightbox-layer="preview"]')).toBeVisible();
+    await expect(player).toContainText("Sundown.wav");
+    await expect(pause).toBeVisible();
+    await expect.poll(async () => Number(await seek.inputValue())).toBeGreaterThan(18);
     await page.keyboard.press("Escape");
     await track.dblclick();
     await expect(player).toContainText("Morning.WAV");
