@@ -4,7 +4,7 @@
 // (features/manifests.mjs).
 export default {
   // The shape this manifest follows (features/manifestSchema.mjs).
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: "sticker",
   // The flag api.can() checks (shared/capabilities.mjs). Declared false off
   // macOS, and on the macOS 12 builds that leave the helper out (mac-builds.cjs).
@@ -14,7 +14,6 @@ export default {
   // at native/extract-sticker.swift: the build scripts know that path.
   helper: "extract-sticker",
   web: false,
-  trust: "bundled",
   contributes: {
     // The rail button, locked (not hidden) where the flag is false, and a
     // canvas overlay while the tool is active: the drag-to-draw rect that
