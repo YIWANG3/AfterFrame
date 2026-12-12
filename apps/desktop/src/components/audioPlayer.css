@@ -4,23 +4,24 @@
 .noise-overlay:has(> [data-audio-player]) > [data-layer="lightbox"] { bottom: var(--audio-height); }
 [data-audio-player] { height: var(--audio-height); -webkit-app-region: no-drag; }
 .audio-seek:has(input:focus-visible) { outline: 2px solid rgb(var(--accent-color)); outline-offset: 2px; }
+.audio-seek {
+  container-type: inline-size;
+  --audio-progress: 0;
+}
+.audio-seek .audio-played { clip-path: inset(0 calc((1 - var(--audio-progress)) * 100%) 0 0); }
+.audio-seek .audio-progress-fill {
+  transform-origin: left;
+  transform: scaleX(var(--audio-progress));
+}
 /* Keep the marker off the artwork. Only the seek bar represents elapsed time. */
 .audio-playhead {
   position: absolute;
   top: -1px;
   bottom: -1px;
+  left: 0;
   width: 1px;
+  transform: translateX(calc(var(--audio-progress) * 100cqw));
   background: currentColor;
   box-shadow: 0 0 0 1px rgb(var(--chrome-bg) / 0.8);
   pointer-events: none;
-}
-.audio-playhead::before {
-  content: "";
-  position: absolute;
-  left: -2px;
-  top: -1px;
-  width: 5px;
-  height: 5px;
-  background: currentColor;
-  border-radius: 50%;
 }

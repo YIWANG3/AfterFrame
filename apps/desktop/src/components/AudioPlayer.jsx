@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pause, Play, Volume1, VolumeX, X } from "lucide-react";
 import { fileName, formatDuration, httpMediaUrl } from "../utils/format";
@@ -34,6 +34,7 @@ export default function AudioPlayer({ ref }) {
 
 function Track({ item, ref, volume, onVolume, onClose }) {
   const audio = useRef(null);
+  const seek = useRef(null);
   const { t } = useTranslation("nav");
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -43,9 +44,25 @@ function Track({ item, ref, volume, onVolume, onClose }) {
   const name = meta.title || fileName(item.image_path);
   const original = item.exists_on_disk !== false ? item.image_path : null;
   const error = !original || failed;
-  const progress = duration ? Math.min(1, elapsed / duration) : 0;
   const src = httpMediaUrl(original);
   const data = useAudioWaveform(item, { duration: error ? 0 : duration });
+
+  // timeupdate is enough for the clock and slider value, but too coarse
+  // for motion. Only the seek bar needs a repaint on each playing frame.
+  const pausedAt = playing ? null : elapsed;
+  useLayoutEffect(() => {
+    const bar = seek.current;
+    const media = audio.current;
+    if (!bar || !duration) return;
+    let frame;
+    function paint() {
+      const time = pausedAt ?? media.currentTime;
+      bar.style.setProperty("--audio-progress", Math.min(1, time / duration));
+      if (pausedAt === null) frame = requestAnimationFrame(paint);
+    }
+    paint();
+    return () => cancelAnimationFrame(frame);
+  }, [duration, pausedAt, error]);
 
   useEffect(() => { audio.current.volume = volume; }, [volume]);
 
@@ -79,7 +96,7 @@ function Track({ item, ref, volume, onVolume, onClose }) {
       <audio
         ref={audio}
         onPlaying={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPause={(event) => { setPlaying(false); setElapsed(event.currentTarget.currentTime); }}
         onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
         onDurationChange={(event) => {
           const seconds = event.currentTarget.duration;
@@ -101,14 +118,14 @@ function Track({ item, ref, volume, onVolume, onClose }) {
       ) : (
         <>
           <span className="text-[11px] tabular-nums text-muted">{formatDuration(elapsed)}</span>
-          <div className="audio-seek relative flex h-8 min-w-0 flex-1 items-center">
+          <div ref={seek} className="audio-seek relative flex h-8 min-w-0 flex-1 items-center">
             {data ? (
               <>
-                <WaveformBars data={data} progress={progress} />
-                <span aria-hidden="true" className="audio-playhead" style={{ left: `${progress * 100}%` }} />
+                <WaveformBars data={data} artwork={false} />
+                <span aria-hidden="true" className="audio-playhead" />
               </>
             ) : (
-              <div className="h-1 w-full rounded-full bg-muted2/30"><div className="h-full rounded-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
+              <div className="h-1 w-full rounded-full bg-muted2/30"><div className="audio-progress-fill h-full rounded-full bg-accent" /></div>
             )}
             <input type="range" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label={t("audio.seek")}
               min="0" max={duration} step="0.01" value={elapsed} disabled={!duration}

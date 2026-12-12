@@ -13,6 +13,7 @@
   aspect-ratio: 2.6;
   max-height: 56%;
   color: light-dark(#1b1c20, #fff);
+  opacity: 0.78;
 }
 
 .sound-artwork-shadow { stroke: light-dark(#fffc, #0009); }

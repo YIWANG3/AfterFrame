@@ -28,8 +28,7 @@ function CoverBars({ path, compact }) {
 
 // Both the static cover and the two layers of the seek bar use the same
 // pixel grid. Only a resize or a new recording changes the geometry.
-export default function WaveformBars({ data, progress }) {
-  const artwork = progress === undefined;
+export default function WaveformBars({ data, artwork = true }) {
   const ref = useRef(null);
   const [size, setSize] = useState(null);
   useLayoutEffect(() => {
@@ -56,8 +55,7 @@ export default function WaveformBars({ data, progress }) {
       ) : (
         <>
           <path {...path} vectorEffect="non-scaling-stroke" className="text-muted2/45" />
-          <path {...path} vectorEffect="non-scaling-stroke" className="text-accent"
-            style={{ clipPath: `inset(0 ${100 - progress * 100}% 0 0)` }} />
+          <path {...path} vectorEffect="non-scaling-stroke" className="audio-played text-accent" />
         </>
       ))}
     </svg>

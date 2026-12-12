@@ -7,7 +7,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards, callTool, importAndWait } = require("./helpers/app");
 
-const { clickLightboxControl } = require("./helpers/lightbox");
+const { clickLightboxControl, revealLightboxControl } = require("./helpers/lightbox");
 
 function writeTrack(file, seconds, level = (i) => Math.sin(i / 2700) ** 2) {
   const rate = 8000;
@@ -109,6 +109,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(track.locator("img, [data-preview-pending]")).toHaveCount(0);
     const envelope = "[data-audio-envelope]";
     await expect(track.locator(envelope)).toBeVisible();
+    await expect(track.locator(envelope)).toHaveCSS("opacity", "0.78");
     await expectGrid(track.locator(envelope));
     const edge = track.locator(envelope).locator("use").last();
     await expect(edge).toBeVisible();
@@ -146,6 +147,25 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(pause).toBeVisible();
     const waveform = player.locator("[data-waveform]");
     await expect(waveform).toBeVisible();
+    const playhead = player.locator(".audio-playhead");
+    await expect(playhead).toBeVisible();
+    await expect(playhead).toHaveCSS("width", "1px");
+    expect(await playhead.evaluate((el) => getComputedStyle(el, "::before").content)).toBe("none");
+    // Check actual motion between media events without assuming a particular refresh rate.
+    await expect.poll(() => player.evaluate(async (el) => {
+      const audio = el.querySelector("audio");
+      const line = el.querySelector(".audio-playhead");
+      const positions = new Set();
+      let updates = 0;
+      const count = () => updates++;
+      audio.addEventListener("timeupdate", count);
+      for (let i = 0; i < 12; i++) {
+        await new Promise(requestAnimationFrame);
+        positions.add(line.getBoundingClientRect().x);
+      }
+      audio.removeEventListener("timeupdate", count);
+      return positions.size - updates;
+    })).toBeGreaterThan(2);
     // The wide seek bar must not thicken either the played or unplayed bars.
     const strokes = waveform.locator("path");
     await expect(strokes).toHaveCount(2);
@@ -159,8 +179,6 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await volume.click();
     await expect.poll(async () => Number(await volume.inputValue())).toBeCloseTo(0.5, 1);
     const seek = player.getByRole("slider", { name: "Seek" });
-    const playhead = player.locator(".audio-playhead");
-    await expect(playhead).toBeVisible();
     const beforeSeek = await playhead.boundingBox();
     await seek.click();
     await expect(seek).toHaveAttribute("aria-valuetext", /0:(29|30|31)/);
@@ -168,6 +186,8 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     const afterSeek = await playhead.boundingBox();
     expect(afterSeek.x).toBeGreaterThan(beforeSeek.x);
     expect(Math.abs(afterSeek.x - bounds.x - bounds.width / 2)).toBeLessThan(2);
+    await playhead.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await playhead.boundingBox()).x).toBeCloseTo(afterSeek.x);
     await player.getByRole("button", { name: "Play", exact: true }).click();
     await expect(pause).toBeVisible();
 
@@ -289,6 +309,56 @@ test("uncovered sounds get distinct cached envelopes before playback and refresh
     expect(heights.slice(0, half)).toEqual(Array(half).fill(0));
     expect(heights.slice(-half)).toEqual(Array(half).fill(60));
     await expect(release.locator(bars)).toHaveAttribute("d", /^M[\d.]+ 36v0.*M[\d.]+ 6v60$/);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("the last row of a scrolling gallery and the filmstrip stay above the player", async () => {
+  const ctx = await launchApp({ testName: "audio-layout", catalogFixture: "empty" });
+  const page = ctx.window;
+  try {
+    const dir = path.join(ctx.userDataDir, "shoot");
+    fs.mkdirSync(dir);
+    writeTrack(path.join(dir, "Music.wav"), 60);
+    await expect(page.locator("[data-toolbar-search]")).toBeVisible({ timeout: 15_000 });
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    const gallery = page.getByTestId("gallery-scroll");
+    const player = page.locator("[data-audio-player]");
+    const height = () => gallery.evaluate((el) => el.clientHeight);
+    await expect(galleryCards(page)).toHaveCount(1);
+    const fullHeight = await height();
+    await galleryCards(page).first().dblclick();
+    await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+    const dock = await player.boundingBox();
+    expect(dock.height).toBe(56);
+    expect(dock.y + dock.height).toBe(await page.evaluate(() => innerHeight));
+    await expect.poll(height).toBe(fullHeight - dock.height);
+
+    for (let i = 0; i < 36; i++) {
+      fs.copyFileSync(path.join(__dirname, "fixtures/test-image.jpg"), path.join(dir, "photo-" + i + ".jpg"));
+    }
+    await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    await expect.poll(() => gallery.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await gallery.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const last = galleryCards(page).last();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    const row = await last.boundingBox();
+    expect(row.y + row.height).toBeLessThanOrEqual(dock.y);
+    expect(await player.boundingBox()).toEqual(dock);
+
+    await gallery.locator('[data-gallery-item][data-image-path$=".jpg"]').last().dblclick();
+    const strip = page.locator(".lightbox-filmstrip");
+    await revealLightboxControl(page, strip);
+    const film = await strip.boundingBox();
+    expect(film.y + film.height).toBeLessThanOrEqual(dock.y);
+    await player.getByRole("button", { name: "Pause" }).click();
+    expect(await player.boundingBox()).toEqual(dock);
+    await page.keyboard.press("Escape");
+    await expect(strip).toHaveCount(0);
+    await expect.poll(height).toBe(fullHeight - dock.height);
+    await player.getByRole("button", { name: "Close player" }).click();
+    await expect.poll(height).toBe(fullHeight);
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }
