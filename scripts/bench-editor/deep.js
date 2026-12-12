@@ -39,6 +39,7 @@ async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
 }
 
 // Main-thread time spent during fn, from CDP's cumulative counters.
+// `events`: how many fn sends, or a function that says it once fn is done.
 async function cost(cdp, window, fn, events) {
   const read = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
   const a = await read();
@@ -46,7 +47,8 @@ async function cost(cdp, window, fn, events) {
   const b = await read();
   const ms = (k) => Math.round((b[k] - a[k]) * 1000);
   const task = ms("TaskDuration");
-  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), perEventMs: events ? +(task / events).toFixed(2) : null, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
+  const n = typeof events === "function" ? events() : events;
+  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), events: n, perEventMs: n ? +(task / n).toFixed(2) : null, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
 }
 
 async function openRow(window, row) {
@@ -320,13 +322,15 @@ async function main() {
 // ── drags (R4's I1, I4, I5, I6, ST) ─────────────────────────────────────────
 
 // One drag segment REPS times: its cost (main-thread ms per event, frames, long tasks),
-// the stage's draws and the main-thread readbacks; the median after.
-async function segment(label, { cdp, window }, fn, events) {
+// the stage's draws and the main-thread readbacks; the median after. `after` runs after
+// each, untimed (what puts back what the next one starts from).
+async function segment(label, { cdp, window }, fn, events, after = null) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
     const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
     runs.push({ ...out, draws, readbacks: readbacks.total });
     console.log("drags", label, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
+    if (after) await after(rep);
     await pause(400);
   }
   if (runs.length > 1) console.log("drags", label, "median", fmt(medianOf(runs)));
@@ -347,7 +351,7 @@ async function sliderDrag(window, testId) {
 
 async function drags({ app, window, cdp, row, userDataDir }) {
   const api = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
-  const seg = (label, fn, events = 120) => segment(label, { cdp, window }, fn, events);
+  const seg = (label, fn, events = 120, after = null) => segment(label, { cdp, window }, fn, events, after);
   writeLuts(userDataDir);
   await openRow(window, row);
   await api("refreshLuts");
@@ -405,14 +409,17 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   const text = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
   if (!text) throw new Error("bar-id has no words on this photo (make-photos.js gives them a camera)");
   const at0 = text && { x: text.x, y: text.y };
+  // Its words: a template's text's wrapper is as large as the artboard, and its middle is
+  // on the photo (which a drag there pans).
+  const words = () => window.locator(`[data-editor-layer-wrapper='${text.id}']`).getByText(text.text, { exact: true }).boundingBox();
   await seg("text-drag", async () => {
-    const b = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).boundingBox();
+    const b = await words();
     await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 140, 20, 1);
   });
   // The drag comes back to where it began: that it is the text that is dragged, by one
   // 40 px to the right, untimed, then undone.
   {
-    const b = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).boundingBox();
+    const b = await words();
     const from = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
     await window.mouse.move(from.x, from.y);
     await window.mouse.down();
@@ -452,24 +459,26 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   });
   const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
   await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+  // Each run from the fit (scale 1), in to `times` that; zoomed in, once settled (R4's ST),
+  // the renderer's and the GPU process's memory; then back out to the fit, untimed.
+  const zoom = async () => (await state(window)).viewTransform?.scale ?? 1;
   for (const times of [5, 20]) {
     let events = 0;
     const runs = await seg(`sticker-outline-wheel-${times}x`, async () => {
       events = 0;
-      const start = (await state(window)).viewTransform?.scale ?? 1;
-      while (((await state(window)).viewTransform?.scale ?? 1) < start * times && events < 400) {
+      while ((await zoom()) < times && events < 400) {
         await window.mouse.wheel(0, -40);
         events += 1;
         await pause(8);
       }
-    }, 60);
-    console.log("drags", `sticker-outline-wheel-${times}x`, "events", events, "zoom", (await state(window)).viewTransform?.scale, runs.length);
-    // Zoomed in (R4's ST): the renderer's and the GPU process's memory, once settled.
-    await pause(1500);
-    console.log("drags", `sticker-outline-mem-${times}x`, fmt(await memory(app)));
-    // Back out to where it was.
-    for (let i = 0; i < 400 && ((await state(window)).viewTransform?.scale ?? 1) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
-    await pause(600);
+    }, () => events, async (rep) => {
+      console.log("drags", `sticker-outline-wheel-${times}x`, `rep ${rep + 1}`, "events", events, "zoom", await zoom());
+      await pause(1500);
+      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt(await memory(app)));
+      for (let i = 0; i < 400 && (await zoom()) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
+      await pause(600);
+    });
+    console.log("drags", `sticker-outline-wheel-${times}x`, "runs", runs.length);
   }
   await closeEd(window);
 }

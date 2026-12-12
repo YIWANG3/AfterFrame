@@ -15,7 +15,7 @@ REPS=3 node scripts/bench-editor/open-save.js
 STEMS=p24,p45,p12,p100 REPS=5 node scripts/bench-editor/open-save.js
 ```
 
-每张照片打开 `REPS` 次：多久能显示、多久能编辑（`edit`）、舞台上照片的画第一次画好（`basePainted`，测试后门 `getPlanCanvas().draws` 比打开前多了的那一刻），打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。`STEMS` 是要开的照片，缺省 `p24,p45,p12`。编辑器总在裁剪工具里打开；`TOOL=frame` 一打开就换到边框工具，照片的画在那里第一次画好。
+每张照片打开 `REPS` 次：多久能显示、多久能编辑（`edit`）、舞台上照片的画第一次画好（`basePainted`，测试后门 `getPlanCanvas().draws` 比打开前多了的那一刻），打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。`STEMS` 是要开的照片，缺省 `p24,p45,p12`。编辑器总在裁剪工具里打开；`TOOL=frame` 一打开就换到边框工具，照片的画在那里第一次画好。`basePainted` 数的是能编辑之后（或同一帧里）的那一下：编辑器挂上时舞台会先画一次，那时这张照片的画还没到。同一次启动里，一张照片只有第一次打开是冷的（要解码），之后再开是热的；要冷的数就多启动几次（`REPS=2`：第一次冷、第二次热）。
 
 ```bash
 node scripts/bench-editor/interaction.js p45
@@ -44,7 +44,7 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 - `heic`：第一次打开 HEIC 时主进程卡多久；HEIC 和 JPEG 的拆图导出。
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。
 - `close`：关掉编辑器后渲染进程的内存（噪声大，只作参考）。
-- `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮放大到 5 倍和 20 倍，放大停下后报内存 `sticker-outline-mem-…`）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`；内存是渲染进程和 GPU 进程的 `workingSetSize`。
+- `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮每次从适配放大到 5 倍和 20 倍，每事件 ms 按真滚了几下算，放大停下后报内存 `sticker-outline-mem-…`，再缩回适配）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`；内存是渲染进程和 GPU 进程的 `workingSetSize`。
 - `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从进边框工具到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
 
 `reentry` 的进工具和强度拖动也报 `readbacks`。
