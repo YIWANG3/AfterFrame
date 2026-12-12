@@ -183,14 +183,14 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
   // Unified job polling lives in useJobs; domain reactions flow through this
   // bridge ref (reassigned every render → the timer never sees stale closures).
   const jobsBridgeRef = useRef({});
-  const { activeJobs, lastFinishedJob, pokeJobs, importRunning, cancelJob, pauseJob, resumeJob, resetJobs } = useJobs(jobsBridgeRef);
+  const { activeJobs, lastFinishedJob, pokeJobs, cancelJob, pauseJob, resumeJob, resetJobs } = useJobs(jobsBridgeRef);
 
   // The three domain hooks below read this hook's state through the same
   // kind of ref: assigned after the state they need exists, before anything
   // can call them (the first calls come from effects and events).
   const importBridgeRef = useRef({});
-  const importPipeline = useImportPipeline(importBridgeRef, lastFinishedJob);
-  const { importTask, mirrorTask, startIncrementalImport } = importPipeline;
+  const importPipeline = useImportPipeline(importBridgeRef, activeJobs, lastFinishedJob);
+  const { importTask } = importPipeline;
   const collectionsBridgeRef = useRef({});
   const collectionsApi = useCollections(collectionsBridgeRef, info?.catalogPath || null);
   const { collections, setCollections, hasSmartCollections, loadCollections } = collectionsApi;
@@ -200,9 +200,6 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
 
   jobsBridgeRef.current = {
     refreshAll: (opts) => refreshAll(opts),
-    startIncrementalImport,
-    consumeQueuedImport: importPipeline.consumeQueuedImport,
-    mirrorTask,
     // Colours changed nothing about which photos are in the grid or their
     // order: only the Colour chip (options exist now) and the open photo's
     // palette. A full refresh would re-browse and lose a scrolled position.
@@ -226,16 +223,10 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     },
   };
   importBridgeRef.current = {
-    t, pushToast, info, summary, rawDirs, imageDirs, setRoots, pokeJobs, importRunning,
+    t, pushToast, info, summary, rawDirs, imageDirs, setRoots, pokeJobs,
     refreshAll: (opts) => refreshAll(opts),
     refreshDuringImport: () => loadBrowser({ scope: scopeRef.current, preserveView: true, live: true }),
     setSummary,
-    // Imported photos went into a folder: its count, and its grid if it is open.
-    filed: async () => {
-      bumpCatalogRevision();
-      await loadCollections();
-      if (scopeRef.current.collectionId) await refreshBrowse();
-    },
   };
   collectionsBridgeRef.current = {
     t, pushToast, scopeRef, updateScope,
@@ -629,6 +620,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
       setLastAgentChange({ scope: scope_, ids: payload?.ids || null, at: Date.now() });
     }
     if (scope_ === "jobs") {
+      if (payload.importFailed) pushToast?.({ title: t("importStartFailed"), tone: "error", ttl: 6000 });
       // Agent started/cancelled a background job — wake the polling loop so
       // JobDock picks it up (it self-stops when no jobs are known active).
       // Seeding with the job id guarantees finish side effects (refresh,
@@ -996,7 +988,7 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     updateScope({ filters: {}, query: "" });
   }
 
-  // Status/summary/roots/tasks/collections, then the gallery. `scope` is
+  // Status/summary/roots/collections, then the gallery. `scope` is
   // explicit when the caller has just changed it (switchCatalog) — the
   // rendered value would still be the old one. Every browse supersedes the
   // one before it, so there is no "force": a refresh always refetches.
@@ -1021,20 +1013,14 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
     const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal }) : Promise.resolve();
-    const [nextInfo, nextSummary, nextRoots, nextImportTask, nextPreviewTask, nextEnrichmentTask] = await Promise.all([
+    const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),
       api.getCatalogRoots(),
-      api.getImportStatus(),
-      api.getPreviewStatus(),
-      api.getEnrichmentStatus(),
     ]);
     setInfo(nextInfo);
     setSummary(nextSummary);
     setRoots(nextRoots);
-    mirrorTask("import", nextImportTask);
-    mirrorTask("preview", nextPreviewTask);
-    mirrorTask("enrichment", nextEnrichmentTask);
     await Promise.all([loadCollections(), browsing]);
     setCatalogRevision((revision) => revision + 1);
     // Refresh facet options too (camera/lens/tag lists, ranges) so the filter
@@ -1059,7 +1045,6 @@ export default function useWorkspace({ pushToast, onShowMissing, editorOpenRef =
     setBrowserLoading(false);
     setBrowserOffset(0);
     setBrowserHasMore(true);
-    importPipeline.resetImportPipeline();
     setCollections([]);
     resetJobs();
     await refreshAll({ scope: fresh });

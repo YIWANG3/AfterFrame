@@ -243,12 +243,12 @@ const tasks = createTaskStarters({
   onJobResumed: (jobId) => services.pipeline?.jobResumed(jobId),
   pinRepaintInput: heldOriginals.pin,
 });
-const { startImportTask } = tasks;
 
-async function registerRoots(rootType, paths) {
+async function registerRoots(rootType, paths, catalogPath = catalog.path()) {
   // A dropped file the catalog doesn't import is no root (the import's
   // summary counts it as skipped); folders are, whatever they hold.
   const uniquePaths = await importableRoots([...new Set((paths || []).filter(Boolean))]);
+  if (catalog.path() !== catalogPath) return null;
   if (!uniquePaths.length) {
     return [];
   }
@@ -287,7 +287,7 @@ const sample = createSampleCatalog({
   catalog, source: samplePhotosSource,
   transport: sidecarTransport, commands: sidecarCommands,
   // Through the pipeline: behind an import already running it waits its turn.
-  startImportTask: (options) => (services.pipeline ? services.pipeline.startImport(options) : startImportTask(options)),
+  startImportTask: (options) => services.pipeline.startImport(options),
   switchCatalogTo, registerRoots,
 });
 
@@ -295,12 +295,14 @@ async function switchCatalogTo(nextCatalogPath) {
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
     catalog.set(null);
+    services.pipeline?.catalogChanged();
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
     stopResidentSidecar();
     return true;
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
+  services.pipeline?.catalogChanged();
   services.watcher?.rebuild?.();
   console.log("[ipc:switch-catalog] catalog set to:", catalog.path());
   stopResidentSidecar(); // next sidecar call restarts it bound to the new catalog
@@ -313,7 +315,6 @@ async function switchCatalogTo(nextCatalogPath) {
   services.mcp?.clearPreviewCache();
   await sample.prepareCatalogPath();
   void services.people?.recoverQueuedPeopleJobs?.();
-  services.pipeline?.catalogChanged();
   // Persist last catalog path for next launch
   if (catalog.path()) {
     await updateAppSettings((s) => ({ ...s, lastCatalogPath: catalog.path() }));
@@ -324,7 +325,7 @@ async function switchCatalogTo(nextCatalogPath) {
 ipcMain.handle("workspace:switch-catalog", (_event, nextCatalogPath) => switchCatalogTo(nextCatalogPath));
 ipcMain.handle("workspace:open-sample-catalog", () => sample.openSampleCatalog());
 ipcMain.handle("workspace:reset-sample-catalog", () => sample.openSampleCatalog({ reset: true }));
-ipcMain.handle("workspace:register-roots", (_event, rootType, paths) => registerRoots(rootType, paths));
+ipcMain.handle("workspace:register-roots", (_event, rootType, paths, catalogPath) => registerRoots(rootType, paths, catalogPath));
 
 const dialogs = dialogsIpc.createDialogs({ dialog, BrowserWindow, readAppSettings, updateAppSettings });
 
@@ -359,8 +360,7 @@ jobsIpc.register(host);
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
 services.set("people", peopleIpc.register(host));
-// What happens around imports: follow-ups, analysis making way, the queue
-// for callers without one (./pipeline.js).
+// The import queue, follow-ups and analysis making way (./pipeline.js).
 services.set("pipeline", createImportPipeline({
   commands: sidecarCommands,
   tasks,
@@ -371,6 +371,8 @@ services.set("pipeline", createImportPipeline({
   announce: (jobId, jobType) => {
     if (jobId) agentBridge.broadcastCatalogChanged("jobs", { jobId, jobType });
   },
+  filed: () => agentBridge.broadcastCatalogChanged("collections", { reason: "import" }),
+  importFailed: () => agentBridge.broadcastCatalogChanged("jobs", { reason: "import", importFailed: true }),
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
 browseIpc.register(host);

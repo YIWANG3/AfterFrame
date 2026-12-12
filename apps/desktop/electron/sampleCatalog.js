@@ -87,7 +87,7 @@ async function repairLegacySamplePreviews({ catalogPath, source, transport, comm
 //   source           the bundled sample-photos directory
 //   transport        sidecar transport (withCatalogPaused)
 //   commands         sidecar verb layer
-//   startImportTask  tasks.js
+//   startImportTask  pipeline.js
 //   switchCatalogTo  main.js — catalog switching stays there (see catalog.js)
 //   registerRoots    main.js — allowlist + sidecar register-roots
 function createSampleCatalog({ catalog, source, transport, commands, startImportTask, switchCatalogTo, registerRoots }) {
@@ -134,9 +134,9 @@ function createSampleCatalog({ catalog, source, transport, commands, startImport
       originals = copySampleOriginals(source, photosDir);
     }
     await switchCatalogTo(samplePath);
-    if (fresh) {
+    if (fresh && catalog.path() === samplePath) {
       await registerRoots("image", [photosDir]);
-      await startImportTask({ mode: "processed_only", imageDirs: originals });
+      if (catalog.path() === samplePath) await startImportTask({ mode: "processed_only", imageDirs: originals });
     }
     return { path: samplePath, fresh };
   }

@@ -57,6 +57,23 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
   await expect(page.getByText("ISO 3200")).toBeVisible();
 });
 
+test("a second drop while the first photo decodes imports both photos", async ({ page }) => {
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...args) => {
+      window.createImageBitmap = decode;
+      await new Promise((resolve) => { window.releaseFirstPhoto = resolve; });
+      return decode(...args);
+    };
+  });
+  await dropFiles(page, [FIXTURE]);
+  await page.waitForFunction(() => Boolean(window.releaseFirstPhoto));
+  await dropFiles(page, [FIXTURE2]);
+  await page.evaluate(() => window.releaseFirstPhoto());
+  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
+  await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
+});
+
 test("imported photos stay session-only and reset on reload", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });

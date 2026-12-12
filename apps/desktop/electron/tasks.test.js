@@ -36,6 +36,24 @@ test("listActiveJobsFormatted: every active job in the renderer's shape, with it
   assert.equal(jobs[0].phase, "scan");
 });
 
+test("switching catalogs during import startup cannot create a row or launch a runner in the next catalog", async () => {
+  for (const switchAt of ["latest", "create"]) {
+    let switched = false;
+    let created = false;
+    const tasks = starters({
+      commands: {
+        latestJob: async () => { switched = switchAt === "latest"; return null; },
+        createJob: async () => { created = true; switched = true; return { job_id: "job" }; },
+      },
+      launchSidecarJob: () => assert.fail("must not launch"),
+    });
+    await assert.rejects(tasks.startImportTask({ mode: "processed_only", imageDirs: ["/old"] }, () => {
+      if (switched) throw new Error("catalog switched");
+    }), /catalog switched/);
+    assert.equal(created, switchAt === "create");
+  }
+});
+
 test("resumeJob: people_index goes through the people worker relaunch, everything else resumes in the sidecar", async () => {
   const sidecar = [];
   const people = [];
