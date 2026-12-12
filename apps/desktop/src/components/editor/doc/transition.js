@@ -12,7 +12,7 @@
 // head's own again, so that there and back is no step.
 
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
 import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
@@ -28,6 +28,7 @@ import {
   FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
 } from "./legacy";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};
 
@@ -141,17 +142,14 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   // ── What of a geometry a v1 layer's numbers depend on ───────────────────────
 
   // geometry → { key, frames, k }: k is the turned photo's width, in widths of the photo.
+  // (shownBasis.js has the key and the frames: what the editor shows of the numbers is read
+  // on the same.)
   const bases = new WeakMap();
   function basisOf(geometry) {
     let basis = bases.get(geometry);
     if (!basis) {
-      const { orient, angle, crop } = geometry;
-      const { cx, cy } = angle ? crop : { cx: 0.5, cy: 0.5 };
-      // Without the crop's own size, whose only say in it would be in the last digit.
-      const frames = makeFrames({ ...geometry, crop: { cx, cy, w: 1, h: 1 } }, { s1 });
-      // The centre in pixels: two that are a last bit apart can be on the same ones.
-      const key = [orient.q, orient.flop, angle, frames.crop.cx, frames.crop.cy].join();
-      basis = { key, frames, k: frames.s2.w / frames.s1.w };
+      const frames = storedFramesOf(geometry, s1);
+      basis = { key: basisKeyOf(geometry, s1), frames, k: frames.s2.w / frames.s1.w };
       bases.set(geometry, basis);
     }
     return basis;
@@ -375,5 +373,8 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   return {
     layers, read, sizeBasis, state, writeLayers, writeState, writeGeometry, layoutOf: board.layoutOf, offBoardOf: board.offBoardOf,
     placedLayer: board.placedLayer,
+    /** The photo's pixels the layers are read with: what the editor shows them on too
+     *  (shownBasis.js). */
+    s1,
   };
 }

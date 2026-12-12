@@ -67,7 +67,7 @@ export default function TextPanel({
   // Where a layer on the photo is in its depth (LayerInspector).
   onDepthPosition,
   onDepthCommit,
-  // What the sizes on this panel are shown against (imageMath.styleBasisOf).
+  // What the sizes on this panel are shown against (EditorOverlay's styleBasis).
   styleBasis = "",
   // A template's element in the inspector: whether it can be restored and detached, and
   // those (LayerInspector).

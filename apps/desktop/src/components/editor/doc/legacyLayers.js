@@ -46,7 +46,7 @@ function positionOf({ u, v }, frames) {
 }
 
 // The photo's width as it is turned, in widths of the photo. Sizes are only
-// multiplied where it is not 1, as everywhere (imageMath.rescaleLayerSize): a
+// multiplied where it is not 1, as everywhere (doc/shownBasis.js too): a
 // size a layer leaves out is the renderers' default, in whichever unit it is in.
 const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
 

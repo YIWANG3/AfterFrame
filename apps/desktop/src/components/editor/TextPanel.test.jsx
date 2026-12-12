@@ -6,7 +6,7 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
 import { deleteNodes, setShown } from "./doc/layerCommands";
-import { layersFromDisplay, layersToDisplay } from "./imageMath";
+import { shownView } from "./doc/testing/shownView";
 import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
@@ -56,12 +56,7 @@ const HANDWRITING = {
 const text = (id, patch) => createDefaultLayer({ id, text: id, x: 0.3, y: 0.6, fontSize: 40, ...patch });
 
 // The editor: its layers, in a crop of the photo's right half, and the panel on them.
-const PREVIEW = { width: 3000, height: 2000 };
-const CROP = { x: 0.5, y: 0, width: 0.5, height: 1 };
-const view = {
-  toDisplay: (layers) => layersToDisplay(layers, PREVIEW, CROP, null),
-  fromDisplay: (layers) => layersFromDisplay(layers, PREVIEW, CROP, null),
-};
+const view = shownView({ s1: { w: 3000, h: 2000 }, crop: { x: 0.5, y: 0, width: 0.5, height: 1 } });
 let edits;
 const write = (name, change, ...rest) => {
   const next = change(edits.layers, edits.headLayers);

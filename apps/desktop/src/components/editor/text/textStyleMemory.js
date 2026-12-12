@@ -23,7 +23,7 @@ export function rememberedTextStyle() {
  * layer alone changes nothing, and a text on the artboard, with a look of its own, is left
  * out: only what is on the photo counts. Undo and redo of a style count: what is on screen
  * is what was chosen. Another crop or margin, or a turn, does not: the same look, in other
- * numbers (`styleBasis`, imageMath.styleBasisOf).
+ * numbers (`styleBasis`: EditorOverlay's, of transition.sizeBasis and doc/shownBasis.js's `k`).
  */
 export function useRememberTextStyle(current, isAttached, styleBasis) {
   const styleSource = isTextLayer(current) && isAttached(current.id) ? current : null;

@@ -39,6 +39,7 @@ import {
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
+import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { exportPixelsOf, savedScaleOf } from "./editor/render/renderPlan";
@@ -109,13 +110,10 @@ import {
   canvasMockupAsset,
   canvasShapeEquals,
   getContentDims,
-  layersToDisplay,
-  layersFromDisplay,
   layersInsetFor,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
   stageCenterX,
-  styleBasisOf,
 } from "./editor/imageMath";
 
 const SPLIT_DIR_PREF = "split.outputDir";
@@ -619,21 +617,19 @@ export default function EditorOverlay({
     if (baseSnapshotRef.current && sourceImage) setEditedPhoto(editedPhoto());
   }, [sourceImage]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Layers are STORED in full-photo coords; the panels edit in the current
-  // display basis. Derive display layers on render, and write back what is
-  // edited, field by field (layerEdits) — a pure, drift-free boundary (a field
-  // that was not edited keeps its stored value) that replaces the old
-  // imperative basis remapping.
-  const displayLayers = useMemo(
-    () => layersToDisplay(layers, transformedPreview, normalizedCrop, layoutPad),
-    [layers, transformedPreview, normalizedCrop, layoutPad],
-  );
-  const toDisplay = (stored) => layersToDisplay(stored, transformedPreview, normalizedCrop, layoutPad);
-  const fromDisplay = (shown) => layersFromDisplay(shown, transformedPreview, normalizedCrop, layoutPad);
-  // The middle of what the crop keeps, as a layer's place is stored: an angle turns the
-  // photo about it.
-  const contentCentre = { x: editorState.crop.cx, y: editorState.crop.cy };
-  displayBasisRef.current = { toDisplay, fromDisplay, contentCentre };
+  // Layers are STORED on the whole photo; the panels and the canvas show them on the
+  // output, the crop with its margins. The way between is read of the document (its
+  // photo's geometry, the pixels the history reads the layers with, the artboard's layout:
+  // doc/shownBasis.js), not of the preview, and what is edited is written back field by
+  // field (layerEdits), so a field that was not edited keeps its stored value. Its
+  // `contentCentre` is the middle of what the crop keeps, as a layer's place is stored: an
+  // angle turns the photo about it.
+  const shownBasis = shownBasisOf({ geometry: photoOf(edit.doc).geometry, s1: edit.transition.s1, layout: editLayout });
+  const displayLayers = useMemo(() => shownBasis.toDisplay(layers), [layers, shownBasis]);
+  displayBasisRef.current = shownBasis;
+  // What the sizes the panels show depend on, to tell one that was changed from the same
+  // one in other numbers: what the stored ones go by (transition.sizeBasis), and the scale.
+  const styleBasis = [edit.transition.sizeBasis(edit.doc), shownBasis.k].join();
   // What the panels and the canvas change, by id, in the numbers they show: those of
   // the latest render by the time it is written, whichever one they were made in.
   const patching = (write) => (patches, ...rest) => (
@@ -666,13 +662,13 @@ export default function EditorOverlay({
     return (id) => {
       if (!read.has(id)) {
         const layer = inspectedOf(edit.doc, id, edit.transition);
-        read.set(id, layer && layersToDisplay([layer], transformedPreview, normalizedCrop, layoutPad)[0]);
+        read.set(id, layer && shownBasis.toDisplay([layer])[0]);
       }
       return read.get(id);
     };
     // The layout and the layers are of edit.doc, and are other objects where it reads otherwise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edit, editLayout, layers, transformedPreview, normalizedCrop, layoutPad]);
+  }, [edit, editLayout, layers, shownBasis]);
 
   const baseView = baseViewFor(view, outputView);
 
@@ -892,9 +888,9 @@ export default function EditorOverlay({
     drawDepthField(canvas.getContext("2d"), depthField, depthPlacement(depthField, s1), frames.M("S1", "S2"));
   }, [depthMapVisible, depthField, previewSource, transformedPreview, quarterTurns, flipX, flipY, windowActive, hasImageRect]);
 
-  // Layers are stored in full-photo coords and converted to the current display
-  // basis at render (displayLayers, below) — pad/crop changes need no imperative
-  // layer remap, and undo/redo can't drift them.
+  // Layers are stored on the whole photo and shown on the output as each render reads
+  // them (displayLayers, above): a change of the margins or the crop moves nothing that is
+  // stored, and an undo or a redo has nothing to drift.
 
   // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
   // other tools' to clear.
@@ -1559,7 +1555,7 @@ export default function EditorOverlay({
     onPatchCoalesced: coalescePatch,
     isAttached: (id) => attachedIds.has(id),
     hasSceneDepth: !!depthField,
-    styleBasis: styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad),
+    styleBasis,
     onReset: clearFramePreset,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -2065,7 +2061,7 @@ export default function EditorOverlay({
                   onDepthSignpost={openDepthFrom}
                   isAttached={(id) => attachedIds.has(id)}
                   {...depthPosition}
-                  styleBasis={styleBasisOf(edit.transition.sizeBasis(edit.doc), transformedPreview, normalizedCrop, layoutPad)}
+                  styleBasis={styleBasis}
                   {...elementEdits}
                 />
               </div>

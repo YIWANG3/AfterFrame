@@ -2,7 +2,8 @@
 // U2), not picked out of the array today's tools draw from, which has no hidden layer in it.
 // A node the user hid is inspected and written as it would be shown (doc/hiddenLayers.js).
 // It is still today's v1 layer, which the panels show in their numbers (EditorOverlay's
-// toDisplay, layersToDisplay): that conversion goes with R4, and this with it.
+// toDisplay, doc/shownBasis.js, read of the document since R4): that conversion goes when
+// the panels read the plan's numbers, and this with it.
 
 import { nodeLayerOf } from "../doc/hiddenLayers";
 
