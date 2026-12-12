@@ -448,7 +448,10 @@ catalog schema version. When changing persistent structure:
 
 1. Increment `SCHEMA_VERSION`.
 2. Add the next ordered migration to `db/migrations.py`.
-3. Add an old-catalog upgrade case to `tests/test_schema_migrations.py`.
+3. Register the target version in `VersionedUpgradeTest` in
+   `tests/test_schema_migrations.py`. Prepare data in the previous schema
+   and check what survives the upgrade. The harness runs `init_db` and
+   checks the resulting version.
 
 All migrations run in one transaction. Do not update `catalog_info.schema_version`
 from feature/domain modules or rely only on `CREATE TABLE IF NOT EXISTS` for an

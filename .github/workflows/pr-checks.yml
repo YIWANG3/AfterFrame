@@ -2,7 +2,7 @@ name: Pull request checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -14,5 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           sparse-checkout: .github/scripts
       - run: node .github/scripts/pr-checks.mjs
