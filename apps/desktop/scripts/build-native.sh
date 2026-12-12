@@ -23,6 +23,9 @@ if [ "${1:-}" = "--build" ]; then
   rm -rf "$OUT_DIR"   # all of it is packaged: nothing left from an earlier run
 fi
 mkdir -p "$OUT_DIR"
+if [ "$OUT_DIR" = "$NATIVE_DIR/bin" ]; then
+  BUILD_INPUTS="$(node scripts/lib/native-build.mjs --inputs)"
+fi
 
 # Prefer Xcode's toolchain — the CLT one on some machines has an SDK/compiler
 # skew that breaks swiftc. Fall back to the default xcrun where Xcode is absent.
@@ -84,4 +87,7 @@ if [ "$MACOS14_FEATURES" = "true" ] && [ "$ARCH" = "arm64" ]; then
     -Xlinker -undefined -Xlinker dynamic_lookup -lc++
 fi
 
+if [ "$OUT_DIR" = "$NATIVE_DIR/bin" ]; then
+  node scripts/lib/native-build.mjs --record "$BUILD_INPUTS"
+fi
 echo "build-native: done"
