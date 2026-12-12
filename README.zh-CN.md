@@ -18,6 +18,7 @@ AfterFrame 面向拥有大量导出图片的摄影师，提供快速的可视化
 
 - **Mac**：Apple Silicon 且 macOS 14 或更新版本，下载 `-arm64.dmg`。macOS 12 或 13，或者 Intel Mac，下载 `-macOS12-arm64.dmg`（Apple Silicon）或 `-macOS12-Intel.dmg`（Intel）：功能相同，只是没有人物与宠物、场景深度和贴纸，这三项需要 macOS 14。已使用 Apple Developer ID 签名。若某个版本尚未公证，macOS 首次打开时可能会提示 — 右键点选 **打开**，或前往系统设置 → 隐私与安全性中允许打开。
 - **Windows**：下载 `-setup.exe`。需要 Windows 10 或 11（64 位）。安装包暂未签名，Windows 提示「Windows 已保护你的电脑」时，点 **更多信息**，再点 **仍要运行**。贴纸、人物与宠物、场景深度和 LUT 目前仅 macOS 版支持。
+- **国内下载**：在中国大陆从 GitHub 下载慢或中途断开的话，可以从国内服务器下载最新版本：[Apple 芯片，macOS 14 或更新](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-arm64.dmg) · [Apple 芯片，macOS 12 或 13](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-arm64.dmg) · [Intel 芯片](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-macOS12-Intel.dmg) · [Windows](https://afterframe-dl-1548054176.cos.ap-hongkong.myqcloud.com/latest/AfterFrame-x64-setup.exe)。
 - **更新**：AfterFrame 会自己检查新版本并安装，在 设置 → 关于 → 软件更新。0.5.29 之前的版本做不到，要手动更新一次。
 
 ![AfterFrame — 浏览与检查](docs/assets/cn/library.webp)

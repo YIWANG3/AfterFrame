@@ -33,7 +33,7 @@ export const CORE_IPC_METHODS = [
   ["getInfo", "workspace:info", 0],
   ["getSummary", "workspace:summary", 0],
   ["getCatalogRoots", "workspace:roots", 0],
-  ["registerRoots", "workspace:register-roots", 2],
+  ["registerRoots", "workspace:register-roots", 3],
   ["switchCatalog", "workspace:switch-catalog", 1],
   // ── browse & assets ──
   ["browseImages", "workspace:browse", 1],
@@ -56,6 +56,8 @@ export const CORE_IPC_METHODS = [
   ["renditionInfo", "workspace:rendition-info", 1],
   ["refreshAssets", "workspace:refresh-assets", 1],
   ["detectEditors", "app:detect-editors", 0],
+  ["addEditor", "app:add-editor", 0],
+  ["setEditorVisible", "app:set-editor-visible", 2],
   ["openInEditor", "app:open-in-editor", 2],
   ["getWatchedDirs", "app:get-watched-dirs", 0],
   ["addWatchedDir", "app:add-watched-dir", 1],
@@ -133,7 +135,7 @@ export const CORE_IPC_METHODS = [
   ["collectionContents", "workspace:collection-contents", 1],
   ["browseCollection", "workspace:browse-collection", 2],
   // ── jobs ──
-  ["getImportStatus", "workspace:import-status", 0],
+  ["getImportStatus", "workspace:import-status", 1],
   ["startImport", "workspace:import-start", 1],
   ["getEnrichmentStatus", "workspace:enrichment-status", 0],
   ["startEnrichment", "workspace:enrich-start", 0],

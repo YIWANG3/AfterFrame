@@ -70,12 +70,18 @@ export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc,
 // ── The parts of a document the state is read from ───────────────────────────
 
 // The camera is the template's, which only its commands change (frameCommands.js); an
-// old scrim is one of its elements by now. The slices are no part of the state: the split
-// tool writes them into the document itself (doc/slices.js).
+// old scrim is one of its elements by now. With its instance hidden there is none: the
+// layout draws no camera and has none of its body in the margins (layout.js cameraAround),
+// as the whole conversion reads it (legacy.js). The view is fitted by the state's margins
+// (editorView.fitTransformFor), and an undo or a redo of the hiding is another shape
+// (outputShapeEquals). The slices are no part of the state: the split tool writes them
+// into the document itself (doc/slices.js).
 function partsOf(doc) {
   const { size, fill } = boardOf(doc);
   const { style, adjustments } = photoOf(doc);
-  return { size, fill, style, mockup: frameOf(doc)?.params.mockup ?? null, adjustments };
+  const frame = frameOf(doc);
+  const mockup = frame && frame.visible !== false ? frame.params.mockup ?? null : null;
+  return { size, fill, style, mockup, adjustments };
 }
 
 // Whether a part says the same of two states, as stateEquals has it: a LUT's

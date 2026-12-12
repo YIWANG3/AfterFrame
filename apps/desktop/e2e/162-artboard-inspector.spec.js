@@ -21,7 +21,8 @@
 // Change template opens its panel, two texts are aligned, Split opens from the artboard's
 // panel; from the keys, Undo and Escape that take a panel away hand the focus on in the
 // card, and a field's Enter, from the mouse or the keys, gives it to the page, which keeps
-// it. In Chinese the ratio's cells are one line each.
+// it. In Chinese the ratio's cells are one line each. A photo the editor could not decode
+// whole is saved at the size of the picture it has where a long edge is held to that.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -66,6 +67,8 @@ const wrapperOf = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`
 const boardOf = (doc) => doc.artboards[0];
 const photoNode = (doc) => boardOf(doc).children.find(({ id }) => id === "photo");
 const SMALLER = "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.";
+const SAVED_SMALLER = "The photo is too large to draw at full size with these edits.";
+const toast = (text) => window().getByTestId("toast-card").filter({ hasText: text });
 
 async function rendered() {
   await call("waitForRender");
@@ -104,10 +107,13 @@ async function halves() {
   return `data:image/png;base64,${png.toString("base64")}`;
 }
 
-async function saveTo(name) {
+// `says`: the size it says it was saved at, smaller than the photo, before that is dismissed
+// (soft: the file's own size is checked after it all the same).
+async function saveTo(name, { says = null } = {}) {
   const file = path.join(tmp, name);
   await call("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 30_000 }).toBe(true);
+  if (says) await expect.soft(toast(`Saved at ${says}`)).toContainText(SAVED_SMALLER);
   // It says so for 20 s, over the panel's buttons in a small window (as 133 dismisses it).
   const dismiss = window().getByTestId("toast-card").getByRole("button", { name: "Dismiss" });
   await expect.poll(async () => {
@@ -377,6 +383,52 @@ test("a long edge past the photo once it is cropped is the photo's own size: sti
   await expect(overwriteButton()).toBeEnabled();
   const saved = await readSaved(await saveTo("cropped-2048.jpg"));
   expect([saved.width, saved.height]).toEqual([1500, 2000]);
+});
+
+// A photo the editor could not decode whole (failNextDecode; Electron 43 decodes every size the
+// app opens) is edited from a picture of it, 2200 × 1467. A long edge typed in past that, held
+// to it, is that picture's size, as the header says: the file is drawn from it, that size, and
+// says it is smaller than the photo. The main process cut the whole file, 3000 × 2000 here (a
+// larger photo's 16000 px). A pixel short of it is that many px. Original is still the main
+// process's cut of the whole file (docs/edit-document.md 4.5). (The field shows the size saved:
+// from Original, the limit typed in changes nothing, so 2048 is chosen first.)
+test("a photo not decoded whole: a long edge of its picture's size is saved that size, not the file's", async () => {
+  test.setTimeout(120_000);
+  if (await call("getEditorOpen")) {
+    await expectSoundDocument(window());
+    await closeEditor(window());
+  }
+  await call("failNextDecode");
+  await open();
+  await openTool(window(), "frame");
+  await expectSizeSaid("2200 × 1467");
+  await step(() => sizeChip("2048").click());
+  // Of the picture's shape, 2200 × 1467.
+  await expectSizeSaid("2048 × 1366");
+  await sizeChip("custom").click();
+  const field = window().getByTestId("export-px");
+  await expect(field).toBeVisible();
+  await step(async () => {
+    await field.fill("3000");
+    await field.press("Enter");
+  });
+  expect(boardOf(await call("getDocument")).export.scale).toEqual({ mode: "long-edge", px: 2200 });
+  await expectSizeSaid("2200 × 1467");
+  const held = await readSaved(await saveTo("not-decoded-2200.jpg", { says: "2200 × 1467" }));
+  expect([held.width, held.height, held.asItIs]).toEqual([2200, 1467, true]);
+
+  await step(async () => {
+    await field.fill("2199");
+    await field.press("Enter");
+  });
+  await expectSizeSaid("2199 × 1466");
+  const short = await readSaved(await saveTo("not-decoded-2199.jpg"));
+  expect([short.width, short.height, short.asItIs]).toEqual([2199, 1466, true]);
+
+  await step(() => sizeChip("native").click());
+  await expectSizeSaid("2200 × 1467");
+  const own = await readSaved(await saveTo("not-decoded-original.jpg"));
+  expect([own.width, own.height, own.asItIs]).toEqual([3000, 2000, true]);
 });
 
 test("Properties: the artboard's panel with nothing selected, a text's clicked on the canvas, the arrows move it, and one size of card", async () => {

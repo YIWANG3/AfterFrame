@@ -13,7 +13,7 @@
 
 import api from "../../../api";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
-import { photoOf } from "../doc/commands";
+import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
 import { lutToLegacy } from "../doc/legacy";
 import { loadMockupImage } from "../mockups";
@@ -152,8 +152,11 @@ export async function saveDocument(doc, env, target) {
   }
 
   // The main process, where it can: the photo's own pixels, colours and metadata. Not where
-  // another program wrote the file meanwhile: the edit is of the picture on screen.
-  const sharp = sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality });
+  // another program wrote the file meanwhile: the edit is of the picture on screen. Nor for a
+  // new file of a width or a long edge held to a smaller picture's size (heldToPicture): the
+  // main process cuts the whole file, larger than asked. Overwrite is the photo at its own
+  // size whatever was asked.
+  const sharp = !overwrite && heldToPicture(doc, plan) ? null : sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality });
   if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
     // No canvas where that fails: the canvas has less of the photo (its colours in sRGB,
     // the metadata the catalog knows), and an overwrite has no other copy.
@@ -205,6 +208,15 @@ export async function saveDocument(doc, env, target) {
   });
   trace("written");
   return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
+}
+
+// A width or a long edge as large as the photo or larger is saved at its own size
+// (renderPlan.savedScaleOf): the size of the picture the editor has of it, which the header
+// says. Where that picture is smaller than the file (useEditorImage's, where the whole photo
+// was not decoded), it is drawn from it: the size asked for, or smaller, and said so.
+function heldToPicture(doc, plan) {
+  const { mode } = boardOf(doc).export?.scale ?? {};
+  return (mode === "width" || mode === "long-edge") && isNativeScale(plan.exportScale) && imageOf(plan).source.tier === "preview";
 }
 
 /**

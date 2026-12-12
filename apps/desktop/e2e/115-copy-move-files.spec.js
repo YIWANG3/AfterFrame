@@ -61,6 +61,7 @@ test.describe("copy and move a collection's files", () => {
   // The gallery's right-click menu on this photo, then one of its items.
   async function fromGalleryMenu(id, label) {
     await card(id).click({ button: "right" });
+    await w().getByRole("button", { name: "File Actions", exact: true }).hover();
     await w().getByRole("button", { name: label, exact: true }).click();
   }
 

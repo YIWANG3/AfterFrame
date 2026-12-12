@@ -91,7 +91,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   const { formatJobStatus } = tasks;
   // Through the import pipeline (../pipeline.js): behind an import already
   // running, an agent's waits its turn instead of being turned away.
-  const startImportTask = (options) => (services.pipeline ? services.pipeline.startImport(options) : tasks.startImportTask(options));
+  const startImportTask = (options) => services.pipeline.startImport(options);
   const deps = {
     // The agent ↔ app window bridge.
     revealAssetsInApp: agentBridge.revealAssetsInApp,

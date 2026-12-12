@@ -60,6 +60,7 @@ test.describe("Show in All Assets", () => {
     const first = galleryCards(window).first();
     await expect(first).toBeVisible();
     await first.click({ button: "right" });
+    await window.getByRole("button", { name: "File Actions", exact: true }).hover();
     await expect(window.getByRole("button", { name: "Copy Name", exact: true })).toBeVisible();
     await expect(menuItem()).toHaveCount(0);
     await window.keyboard.press("Escape");

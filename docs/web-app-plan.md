@@ -1,6 +1,6 @@
 # AfterFrame Web 版方案（拼图 / 加文字 / AI 重绘 BYOK）
 
-日期：2026-08-22　状态：Phase 0 + Phase 1 骨架已实现（feat/web-shell，worktree ../media-resource-management-web）
+> **历史方案（2026-08-22）**　下文保留当时的设计和待办。当前功能、数据存储和测试入口见[在线体验的支持范围](web-scope.md)。
 
 **入口形态（2026-08-23 已定，取代下文 §1.3 的落地页设想）**：web 版不做自定义落地页，直接跑真实 `App.jsx`——打开即空 catalog（侧栏/工具栏/图库/Inspector 与桌面一致），用户通过 `+` 或拖拽导入照片（文件不上传，object URL 内存 catalog），之后编辑/拼图走桌面版原有入口（选中 → E / 右键菜单）。browser bridge 扮演"内存 catalog 后端"（`src/api/browser/bridge.js`，271 行）。已在 Chrome 全链路验证：导入 → 图库 → 编辑器（文字图层）→ 拼图（单张+批量）→ 导出下载，console 干净。
 

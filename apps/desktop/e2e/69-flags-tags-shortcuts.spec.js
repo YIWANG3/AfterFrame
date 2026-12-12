@@ -173,6 +173,7 @@ test("T adds every tag to every selected photo", async () => {
   expect([annotations[a], annotations[b]]).toEqual([null, null]);
   // The menu offers the same.
   await card(a).click({ button: "right" });
+  await ctx.window.getByRole("button", { name: "Flags and Tags", exact: true }).hover();
   await expect(ctx.window.getByText("Add Tags…", { exact: true })).toBeVisible();
   await ctx.window.keyboard.press("Escape");
 });

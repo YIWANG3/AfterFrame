@@ -49,6 +49,20 @@ class JobsTest(unittest.TestCase):
             self.assertEqual(len(list_jobs(connection, job_type="import", limit=5)), 1)
             connection.close()
 
+    def test_latest_import_breaks_same_second_ties_by_insertion(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = ensure_catalog(Path(temp_dir) / "demo.afcatalog")
+            connection = connect(catalog.db_path)
+            init_db(connection)
+            with patch("media_workspace.db.jobs._job_id", side_effect=["z", "a"]):
+                create_job(connection, "import", status="succeeded")
+                create_job(connection, "import")
+            connection.execute("UPDATE jobs SET created_at = CURRENT_TIMESTAMP")
+            for kind in ("import", None):
+                self.assertEqual(get_latest_job(connection, kind)["job_id"], "a")
+                self.assertEqual([row["job_id"] for row in list_jobs(connection, kind)], ["a", "z"])
+            connection.close()
+
     def test_priority_pause_and_resume_are_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog = ensure_catalog(Path(temp_dir) / "demo.afcatalog")

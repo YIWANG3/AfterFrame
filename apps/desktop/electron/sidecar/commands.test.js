@@ -57,3 +57,14 @@ test("the grid's refresh during an import asks for whole rows around the view on
     ["browse-images", "--status", "all", "--limit", "180", "--offset", "0"],
   ]);
 });
+
+test("Verify asks about the photos given, patiently when told to, or about the whole library", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return {}; });
+  await commands.verifyAssets();
+  await commands.verifyAssets({ assetIds: ["a", "b"], patient: true });
+  assert.deepEqual(asked, [
+    ["verify-assets", "--scope", "all"],
+    ["verify-assets", "--scope", "all", "--asset-id", "a", "--asset-id", "b", "--patient"],
+  ]);
+});

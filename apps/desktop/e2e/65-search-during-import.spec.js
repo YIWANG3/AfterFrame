@@ -137,6 +137,7 @@ test("a search, a selection, Select All and the context menu hold while an impor
   // On a chosen card: a photo that has just arrived sits first (newest import
   // first), and right-clicking it would choose it instead.
   await ctx.window.locator(`[data-gallery-item='true'][data-asset-id="${chosen[0]}"]`).click({ button: "right" });
+  await ctx.window.getByRole("button", { name: "File Actions", exact: true }).hover();
   await expect(ctx.window.getByText("Copy File Path", { exact: true })).toBeVisible();
   await ctx.window.keyboard.press("Escape");
   await expect(ctx.window.getByText("Copy File Path", { exact: true })).toHaveCount(0);

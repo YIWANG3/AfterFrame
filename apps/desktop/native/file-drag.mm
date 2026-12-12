@@ -1,5 +1,5 @@
-// In-process Node-API bridge: drags files out of the window, and (reveal, at
-// the end) shows several files in Finder at once. Electron's
+// In-process Node-API bridge for dragging files out of the window, showing
+// several in Finder at once and reading Open With icons. Electron's
 // webContents.startDrag runs the same AppKit session; this one differs in two
 // ways.
 //
@@ -202,12 +202,36 @@ static napi_value reveal(napi_env env, napi_callback_info info) {
   }
 }
 
+// Electron's getFileIcon gives every .app the same generic icon. Ask Finder's
+// workspace for this bundle's and draw 16 points at 2x for the gallery menu.
+static napi_value appIcon(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    NSURL *url = fileURLs(env, argument(env, info)).firstObject;
+    NSImage *icon = url ? [NSWorkspace.sharedWorkspace iconForFile:url.path] : nil;
+    if (!icon) return nullptr;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:nullptr pixelsWide:32 pixelsHigh:32 bitsPerSample:8
+        samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+        bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [icon drawInRect:NSMakeRect(0, 0, 32, 32)];
+    [NSGraphicsContext restoreGraphicsState];
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (!png.length) return nullptr;
+    napi_value out;
+    napi_create_buffer_copy(env, png.length, png.bytes, nullptr, &out);
+    return out;
+  }
+}
+
 static napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
     {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"pasteboard", nullptr, pasteboard, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"reveal", nullptr, reveal, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"appIcon", nullptr, appIcon, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
-  napi_define_properties(env, exports, 3, methods); return exports;
+  napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods); return exports;
 }
 NAPI_MODULE(NODE_GYP_MODULE_NAME, init)

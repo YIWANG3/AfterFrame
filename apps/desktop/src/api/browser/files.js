@@ -201,26 +201,31 @@ export const fileMethods = {
     return key || undefined;
   },
   startImport: async ({ imageDirs = [], rawDirs = [] } = {}) => {
-    if (importJob?.running) throw new Error("Please wait for the current import to finish.");
-    const incoming = [...imageDirs, ...rawDirs].flatMap(d => pendingFiles.get(d) || []);
-    const existing = assets.filter(a => a.source === "user");
-    if (existing.length + incoming.length > 30 ||
-        existing.reduce((n, a) => n + (a.image_metadata.file_size || 0), 0) + incoming.reduce((n, f) => n + f.size, 0) > 200 * 1024 * 1024) {
-      for (const d of [...imageDirs, ...rawDirs]) pendingFiles.delete(d);
-      throw new Error(getInitialLocale().startsWith("zh")
-        ? "在线体验最多导入 30 张照片、合计 200 MB，示例图片不计入限制。"
-        : "The browser demo supports up to 30 imported photos and 200 MB per session. Sample photos do not count toward this limit.");
-    }
-    const dirs = [...imageDirs, ...rawDirs];
-    const files = dirs.flatMap((d) => {
+    // A second drop while decoding extends this browser job. Count the
+    // files yet to be read too, or two drops can exceed the session limit.
+    const files = [...imageDirs, ...rawDirs].flatMap((d) => {
       const staged = pendingFiles.get(d) || [];
       pendingFiles.delete(d);
       return staged;
     });
+    const incoming = importJob?.running ? [...importJob.files.slice(importJob.done), ...files] : files;
+    const existing = assets.filter(a => a.source === "user");
+    if (existing.length + incoming.length > 30 ||
+        existing.reduce((n, a) => n + (a.image_metadata.file_size || 0), 0) + incoming.reduce((n, f) => n + f.size, 0) > 200 * 1024 * 1024) {
+      throw new Error(getInitialLocale().startsWith("zh")
+        ? "在线体验最多导入 30 张照片、合计 200 MB，示例图片不计入限制。"
+        : "The browser demo supports up to 30 imported photos and 200 MB per session. Sample photos do not count toward this limit.");
+    }
+    if (importJob?.running) {
+      importJob.files.push(...files);
+      importJob.total = importJob.files.length;
+      importJob.progress = importJob.done / importJob.total;
+      return { ...importJobStatus(), queued: true };
+    }
     importJob = {
       jobId: `web-import-${Date.now()}`,
       running: true, status: "running", progress: 0,
-      done: 0, total: files.length,
+      files, done: 0, total: files.length,
       startedAt: Date.now(), finishedAt: null,
     };
     void (async () => {
@@ -229,6 +234,7 @@ export const fileMethods = {
         importJob.done += 1;
         importJob.progress = importJob.total ? importJob.done / importJob.total : 1;
       }
+      importJob.files = [];
       importJob.running = false;
       importJob.status = "succeeded";
       importJob.finishedAt = Date.now();

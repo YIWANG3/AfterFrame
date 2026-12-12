@@ -59,6 +59,7 @@ test("a context menu keeps the arrows from the grid under it; Escape closes the 
   await cards().first().click();
   await expect(cards().first()).toHaveAttribute("data-selected", "true");
   await cards().first().click({ button: "right" });
+  await window.getByRole("button", { name: "File Actions", exact: true }).hover();
   const menuItem = window.getByText("Copy File Path", { exact: true });
   await expect(menuItem).toBeVisible();
 

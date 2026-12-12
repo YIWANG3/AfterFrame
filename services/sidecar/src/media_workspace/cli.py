@@ -508,6 +508,8 @@ def build_parser() -> argparse.ArgumentParser:
     verify_assets_p.add_argument("--scope", choices=["all", "image", "raw"], default="all")
     verify_assets_p.add_argument("--under", default=None, help="Only the files in this folder on disk and below")
     verify_assets_p.add_argument("--path", action="append", default=None, help="Only the assets whose original is this file")
+    verify_assets_p.add_argument("--asset-id", action="append", default=None, help="Only this asset")
+    verify_assets_p.add_argument("--patient", action="store_true", help="Wait for a slow volume instead of giving up on it")
 
     subparsers.add_parser("list-folders", parents=[common])
     locate_folder_p = subparsers.add_parser("locate-folder", parents=[common])
@@ -2173,7 +2175,10 @@ def _cmd_export_assets(args, connection, catalog, parser):
 
 
 def _cmd_verify_assets(args, connection, catalog, parser):
-    payload = verify_assets(connection, scope=args.scope, under=args.under, paths=args.path, catalog_root=catalog.root)
+    payload = verify_assets(
+        connection, scope=args.scope, under=args.under, paths=args.path, asset_ids=args.asset_id,
+        catalog_root=catalog.root, patient=args.patient,
+    )
     print(json.dumps(payload, indent=2))
     return 0
 

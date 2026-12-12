@@ -138,6 +138,8 @@ def get_job(connection: sqlite3.Connection, job_id: str) -> dict[str, object] | 
 
 
 def get_latest_job(connection: sqlite3.Connection, job_type: str | None = None) -> dict[str, object] | None:
+    # A second import can start in the same second as the first. Job ids
+    # are random, so break ties by insertion order, as in list_jobs.
     if job_type:
         row = connection.execute(
             """
@@ -145,7 +147,7 @@ def get_latest_job(connection: sqlite3.Connection, job_type: str | None = None) 
                    resume_cursor_json, attempt_count, error_text, cancel_requested, created_at, updated_at
             FROM jobs
             WHERE job_type = ?
-            ORDER BY created_at DESC, job_id DESC
+            ORDER BY created_at DESC, rowid DESC
             LIMIT 1
             """,
             (job_type,),
@@ -156,7 +158,7 @@ def get_latest_job(connection: sqlite3.Connection, job_type: str | None = None) 
             SELECT job_id, job_type, status, payload_json, result_json, progress, priority, pause_requested,
                    resume_cursor_json, attempt_count, error_text, cancel_requested, created_at, updated_at
             FROM jobs
-            ORDER BY created_at DESC, job_id DESC
+            ORDER BY created_at DESC, rowid DESC
             LIMIT 1
             """
         ).fetchone()
@@ -171,7 +173,7 @@ def list_jobs(connection: sqlite3.Connection, job_type: str | None = None, limit
                    resume_cursor_json, attempt_count, error_text, cancel_requested, created_at, updated_at
             FROM jobs
             WHERE job_type = ?
-            ORDER BY created_at DESC, job_id DESC
+            ORDER BY created_at DESC, rowid DESC
             LIMIT ?
             """,
             (job_type, limit),
@@ -182,7 +184,7 @@ def list_jobs(connection: sqlite3.Connection, job_type: str | None = None, limit
             SELECT job_id, job_type, status, payload_json, result_json, progress, priority, pause_requested,
                    resume_cursor_json, attempt_count, error_text, cancel_requested, created_at, updated_at
             FROM jobs
-            ORDER BY created_at DESC, job_id DESC
+            ORDER BY created_at DESC, rowid DESC
             LIMIT ?
             """,
             (limit,),

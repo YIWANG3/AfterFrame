@@ -151,7 +151,9 @@ module.exports = (ctx) => {
         }
         const mode = imageDirs.length && rawDirs.length ? "combined" : imageDirs.length ? "processed_only" : "source_only";
         if (rawDirs.length) await registerRoots("raw", rawDirs);
+        if (getCatalogState().currentCatalogPath !== currentCatalogPath) throw new Error("Catalog changed during import.");
         if (imageDirs.length) await registerRoots("image", imageDirs);
+        if (getCatalogState().currentCatalogPath !== currentCatalogPath) throw new Error("Catalog changed during import.");
         // With an import already running these dirs are queued behind it
         // (../../pipeline.js) and the status is that import's: say so, and
         // don't poll a stranger's job as if it were this one.
