@@ -173,6 +173,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
                   >
                     {ed.icon ? <img src={ed.icon} alt="" className="h-4 w-4 shrink-0" /> : <ExternalLink className="h-4 w-4 shrink-0" />}
                     <span className="truncate">{ed.label}</span>
+                    {ed.isDefault && <span aria-hidden="true" className="ml-auto shrink-0 pl-3 text-[10px] text-muted2">{shortcutLabel("photo.openExternal")}</span>}
                   </button>
                 ))}
               </div>

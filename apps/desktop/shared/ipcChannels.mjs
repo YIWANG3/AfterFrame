@@ -58,6 +58,7 @@ export const CORE_IPC_METHODS = [
   ["detectEditors", "app:detect-editors", 0],
   ["addEditor", "app:add-editor", 0],
   ["setEditorVisible", "app:set-editor-visible", 2],
+  ["setDefaultEditor", "app:set-default-editor", 1],
   ["openInEditor", "app:open-in-editor", 2],
   ["getWatchedDirs", "app:get-watched-dirs", 0],
   ["addWatchedDir", "app:add-watched-dir", 1],

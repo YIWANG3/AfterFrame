@@ -58,6 +58,19 @@ with the system picker or use the minus button to remove it from the menu.
 A removed built-in can be restored here. Removing a custom app leaves the
 application on disk and you can pick it again.
 
+**Opening with a shortcut**
+
+Choose a **Default external editor** in **Settings → Integrations**. Press
+**⌘E** on macOS or **Ctrl+E** on Windows to send the selected originals to
+that app. In the lightbox the shortcut sends only the current photo.
+Change or clear the shortcut in **Settings → Keyboard Shortcuts**. An
+existing custom binding keeps its key.
+
+Each computer starts with no default. With photos selected, pressing the
+shortcut then opens Integrations so you can choose an app. Removing the
+default from the menu clears the choice. **Open With** still lets you pick
+a different app for a single batch without changing your default.
+
 The main process detects editors under `/Applications` and
 `~/Applications` on macOS and from Start menu shortcuts on Windows.
 It remembers hidden built-ins by name across version upgrades, and custom
