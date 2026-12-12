@@ -14,7 +14,8 @@ const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks,
 } = require("./helpers/app");
-const { readRaw, difference } = require("./helpers/pixels");
+const { readRaw, difference, markCentroid } = require("./helpers/pixels");
+const { resizedRaw } = require("./helpers/parity");
 const { writeSyntheticDng } = require("./helpers/images");
 const { stitch, sameRaster, meanDiff, windowOf, spanOf, writeStriped, writeWaves, registerPhoto } = require("./helpers/slices");
 
@@ -1206,6 +1207,170 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   // The ratio is remembered: back to 3:4 for what follows.
   await button("3:4").click();
   await expect.poll(async () => (await split()).aspectKey).toBe("3:4");
+});
+
+// ── A tight crop's sharp picture (R4's C5) ──────────────────────────────────────
+
+// A photo 4800 × 3200 as it is shown, of soft colour fields with three small discs about
+// (0.3, 0.3) of it (TURNED_MARKS), in colours the fields never come near; and the crop about
+// them, 0.08 × 0.12 of the photo: 384 px of it a side, too few of the preview's for the
+// stage in any window, so Split draws it from the photo (R3's threshold).
+const TURNED = { width: 4800, height: 3200 };
+const TURNED_MARKS = [
+  { at: [1320, 840], rgb: [255, 0, 255] }, { at: [1560, 880], rgb: [0, 255, 255] }, { at: [1380, 1080], rgb: [255, 255, 0] },
+];
+const TURNED_CROP = { cx: 0.3, cy: 0.3, w: 0.08, h: 0.12 };
+function turnedUpright() {
+  const { width, height } = TURNED;
+  const buf = Buffer.alloc(width * height * 3);
+  const wave = (v, period) => Math.sin((2 * Math.PI * v) / period);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      buf[i] = Math.round(128 + 60 * wave(x, width / 1.5));
+      buf[i + 1] = Math.round(128 + 60 * wave(y, height / 1.25));
+      buf[i + 2] = Math.round(128 + 50 * wave(x + y, (width + height) / 2));
+    }
+  }
+  const radius = 24;
+  for (const { at: [cx, cy], rgb } of TURNED_MARKS) {
+    for (let y = cy - radius - 1; y <= cy + radius + 1; y++) {
+      for (let x = cx - radius - 1; x <= cx + radius + 1; x++) {
+        const cover = Math.min(1, Math.max(0, radius + 0.5 - Math.hypot(x + 0.5 - cx, y + 0.5 - cy)));
+        const i = (y * width + x) * 3;
+        for (let c = 0; c < 3; c++) buf[i + c] = Math.round(rgb[c] * cover + buf[i + c] * (1 - cover));
+      }
+    }
+  }
+  return buf;
+}
+// The upright picture stored as an EXIF orientation says (sharp flips before it turns), so
+// that every one of them is shown as the same picture.
+const STORED = {
+  1: (image) => image, 2: (image) => image.flop(), 3: (image) => image.rotate(180), 4: (image) => image.flip(),
+  5: (image) => image.rotate(-90).flop(), 6: (image) => image.rotate(-90), 7: (image) => image.rotate(90).flop(), 8: (image) => image.rotate(90),
+};
+async function writeTurned(file, upright, orientation) {
+  const raw = { width: TURNED.width, height: TURNED.height, channels: 3 };
+  const stored = await STORED[orientation](sharp(upright, { raw })).raw().toBuffer({ resolveWithObject: true });
+  await sharp(stored.data, { raw: stored.info }).withMetadata({ orientation }).jpeg({ quality: 95 }).toFile(file);
+}
+
+// The photo cropped to `crop` (the document's geometry, loaded as an undo would), and Split
+// on it again.
+async function cropInSplit(crop) {
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = crop;
+  await backdoor("loadDocument", doc);
+  await openTool(ctx.window, "crop");
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+}
+
+// The split tool's picture on the stage, read in the test (never by the app).
+async function stageRaw() {
+  const png = await ctx.window.locator("[data-split-picture]").evaluate((canvas) => canvas.toDataURL("image/png").split(",")[1]);
+  return readRaw(Buffer.from(png, "base64"));
+}
+
+// Split draws a tight crop from the photo (R3's threshold), turned as its EXIF orientation
+// says: in each of the eight the stage's picture is the photo as Save As writes it, each disc
+// where the file has it, and as near the file as a picture resampled twice is. It is drawn
+// from the photo decoded whole: no platform decodes the block from the file yet
+// (EditorOverlay's BLOCK_DECODE_PLATFORMS; blockDecode.test.js holds that way's boxes).
+test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is the photo as Save As writes it", async () => {
+  test.setTimeout(300_000);
+  const upright = turnedUpright();
+  for (let orientation = 1; orientation <= 8; orientation += 1) {
+    const what = `orientation ${orientation}`;
+    const photo = path.join(tmp, `turned-${orientation}.jpg`);
+    await writeTurned(photo, upright, orientation);
+    await registerPhoto(ctx.window, photo);
+    await openSplit(photo);
+    await pictureDrawn();
+    const { generation } = (await split()).picture;
+    await cropInSplit(TURNED_CROP);
+    await pictureDrawn(generation);
+    expect((await split()).picture.from, what).toBe("whole");
+    const stage = await stageRaw();
+    const saved = path.join(tmp, `turned-${orientation}.png`);
+    await saveAs(saved);
+    await clearToasts();
+    const file = await readRaw(saved);
+    expect([file.width, file.height], what).toEqual([384, 384]);
+    const shrunk = await resizedRaw(stage, file.width, file.height);
+    for (const { rgb } of TURNED_MARKS) {
+      const [a, b] = [markCentroid(file, rgb), markCentroid(shrunk, rgb)];
+      expect(a?.count, `${what}: the disc ${rgb} in the file`).toBeGreaterThan(400);
+      expect(b?.count, `${what}: the disc ${rgb} on the stage`).toBeGreaterThan(400);
+      expect(Math.hypot(a.x - b.x, a.y - b.y), `${what}: the disc ${rgb}`).toBeLessThanOrEqual(1);
+    }
+    const diff = meanDiff(shrunk, file);
+    test.info().annotations.push({ type: `${what}: mean difference`, description: String(diff) });
+    expect(diff, what).toBeLessThanOrEqual(3);
+  }
+});
+
+// Until the sharp picture of a tight crop is there, a soft one of the preview stands in,
+// with what is on the artboard (定10): in the placeholder, counted apart, the picture still
+// "drawing" and its count as it was; it goes as the sharp one comes, a frame or more after.
+// The crop is changed in Split (as an undo does), to another shape (the picture of one of
+// the same shape stays until the next is drawn, as in R3), far from the window's raster.
+test("a tight crop: a soft picture of the preview, with the text on it, stands in until the sharp one is drawn", async () => {
+  test.setTimeout(120_000);
+  const photo = path.join(tmp, "soft.jpg");
+  await writeTurned(photo, turnedUpright(), 1);
+  await registerPhoto(ctx.window, photo);
+  await openSplit(photo);
+  await pictureDrawn();
+  // In the middle of the photo, where the crop below is.
+  await addLayers(text("soft", { fillColor: "#ff00ff", x: 0.5, y: 0.5, fontSize: 40 }));
+  let { generation } = (await split()).picture;
+  await cropInSplit(TURNED_CROP);
+  await pictureDrawn(generation);
+  const before = (await split()).picture.generation;
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = { cx: 0.5, cy: 0.5, w: 0.1, h: 0.12 };
+  const seen = await ctx.window.evaluate((next) => new Promise((resolve, reject) => {
+    const t0 = performance.now();
+    const out = { soft: null, readyAt: null };
+    window.__afterframeTest.loadDocument(next).catch(reject);
+    const tick = () => {
+      const t = performance.now() - t0;
+      const canvas = document.querySelector("[data-split-placeholder] [data-split-soft-gen]");
+      if (canvas && !out.soft) {
+        const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+        let magenta = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] > 200) magenta += 1;
+        const { picture } = window.__afterframeTest.getSplitState();
+        out.soft = { at: t, magenta, generation: Number(canvas.getAttribute("data-split-soft-gen")), picture };
+      }
+      const { picture } = window.__afterframeTest.getSplitState();
+      if (picture?.status === "ready" && picture.generation > out.before) {
+        out.readyAt = t;
+        out.ready = picture;
+        resolve(out);
+        return;
+      }
+      if (t > 20_000) {
+        reject(new Error(`no sharp picture in 20 s: ${JSON.stringify(out)}`));
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    out.before = window.__afterframeTest.getSplitState().picture.generation;
+    requestAnimationFrame(tick);
+  }), doc);
+  expect(seen.soft, `a soft picture before the sharp one: ${JSON.stringify(seen)}`).toBeTruthy();
+  test.info().annotations.push({ type: "soft, then sharp (ms)", description: `${Math.round(seen.soft.at)}, ${Math.round(seen.readyAt)}` });
+  expect(seen.soft.magenta, "the text on the soft picture").toBeGreaterThan(50);
+  expect(seen.soft.picture).toMatchObject({ status: "drawing", generation: before, soft: { generation: seen.soft.generation } });
+  expect(seen.soft.at).toBeLessThan(seen.readyAt);
+  expect(seen.ready).toMatchObject({ generation: before + 1, soft: null, from: "whole" });
+  await pictureDrawn(before);
+  await expect(ctx.window.locator("[data-split-soft-gen]")).toHaveCount(0);
+  await expect(ctx.window.locator("[data-split-placeholder]")).toHaveCount(0);
+  expect(await onPicture(MAGENTA), "the text on the sharp picture").toBeGreaterThan(50);
 });
 
 // Nothing in Split is read back from the GPU on the main thread (125's watch) while the

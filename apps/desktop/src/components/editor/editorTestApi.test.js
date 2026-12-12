@@ -751,8 +751,20 @@ describe("the split", () => {
   it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {
     expect(split().getSplitState()).toEqual({
       aspectKey: "1:1", count: 2, isAutoCount: true, auto: true, rect: REGION, rectPx: null, boardRect: BOX,
-      board: { w: 1001, h: 600 }, windows: WINDOWS, picture: { status: "ready", generation: 3 }, custom: { width: 4, height: 5 },
+      board: { w: 1001, h: 600 }, windows: WINDOWS, picture: { status: "ready", generation: 3, from: null, soft: null, softMs: null },
+      custom: { width: 4, height: 5 },
       outputDir: null, subfolder: true, resolvedOutputDir: "/photos/a_split", exporting: false,
+    });
+  });
+
+  it("says what the picture was drawn from, and the soft one's own count while it stands in", () => {
+    const picture = { canvas: null, status: "drawing", generation: 3, size: null, from: null, soft: { canvas: {}, generation: 2 }, softMs: 12.5 };
+    expect(split({ splitPicture: picture }).getSplitState().picture).toEqual({
+      status: "drawing", generation: 3, from: null, soft: { generation: 2 }, softMs: 12.5,
+    });
+    const ready = { canvas: {}, status: "ready", generation: 4, size: { w: 1, h: 1 }, from: "block", soft: null, softMs: 12.5 };
+    expect(split({ splitPicture: ready }).getSplitState().picture).toEqual({
+      status: "ready", generation: 4, from: "block", soft: null, softMs: 12.5,
     });
   });
 

@@ -30,7 +30,7 @@ node scripts/bench-editor/interaction.js p45
 - `window-roi`：裁剪工具里裁到中间 30%，从切到文字工具到 `getState().planTier === "roi"`（清晰档到位）的毫秒数、这段的最长任务和长动画帧（`loaf`）、渲染进程和 GPU 进程每 50 ms 取一次的内存峰值。每次先重新打开照片：做好的清晰档在照片开着时留着，同一个裁剪再来一次就是现成的。`ROI_ANGLE=7` 再拉直 7°（段名 `window-roi-angle7`）。
 - `tool-switch 甲-乙`：裁剪 ↔ 文字、裁剪 ↔ 边框，从换工具到新工具里 `getPlanCanvas().settled` 的第一帧，中间没画好的帧数。
 - `split-region-drag`：拆图工具里来回拖拆图框，前后的 `data-split-picture-gen`（拖的时候舞台图不重画，它就不变）。
-- `split-enter`：每次重新打开照片，从 `openTool("split")` 到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；今天只有后者）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
+- `split-enter`：每次重新打开照片，从 `openTool("split")` 到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；`firstWasSoft` 先到的是软图），软图上台的时间（`softAtMs`）和那一次画的时间（`softMs`，有软图时才有）、清晰图从哪来（`from`：`preview`、`roi`、`block`、`whole`、`stored`）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
 
 `REPS=5` 每段跑五次，最后打一行 `median`（各数的中位）。`WINDOW=2560x1440` 先把窗口调到那么大；macOS 的窗口不比屏幕的工作区高，调不到时改用 CDP 把页面的视口设成那么大（`Emulation.setDeviceMetricsOverride`，像素密度照屏幕的），开头打一行实际的 `innerWidth`、`innerHeight`、`devicePixelRatio`，用了视口的带 `emulated`。每段都报 `draws`（这段里舞台上照片的画画了几次，`getPlanCanvas().draws` 的差）和 `readbacks`（主线程 GPU 读回的次数差，见下）。
 

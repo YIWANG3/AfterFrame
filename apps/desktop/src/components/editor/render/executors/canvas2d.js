@@ -5,7 +5,9 @@
 // (composeArtboard), then each node over the photo, one that is behind the subject on a
 // canvas of its own first. A view is drawn from the picture of the photo its caller picked
 // (pickPicture) through the plan's matrix (drawView.paintPhoto), in a frame onto the
-// artboard (drawView.drawFramed); a layer alone is that picture alone. Every number is the
+// artboard (drawView.drawFramed), or from the photo cut and graded as an export's is
+// (cutContent: the split tool's whole photo under a LUT); a layer alone is that picture
+// alone. Every number is the
 // plan's; what it is given are the pictures, decoded. run() is the two, onto a canvas of
 // its own, and hands on what was drawn.
 
@@ -145,12 +147,32 @@ export async function prepare(plan, res, { layers: withLayers = true } = {}) {
   return { ...assets, layers, cameraImage, content };
 }
 
+/**
+ * The photo of a view plan cut at its picture's own pixels and graded by the LUT's step,
+ * as an export's is (contentOf), for paint()'s `{ content, place }`: the split tool's photo
+ * decoded whole, under a LUT, which is not graded whole (R4's C5, the exception to 乙 12).
+ * The picture is decoded off the main thread first where it is an <img>.
+ * @param {object} plan  a view plan of a photo whose picture is `picture`'s size
+ * @param {object} picture  the photo (sourceImage)
+ * @param {object} [o]  grade: the LUT's step, async (canvas) => graded canvas, or null;
+ *   limit: how large a canvas draws
+ * @returns {Promise<{ content, place }>} the content, the caller's to release
+ */
+export async function cutContent(plan, picture, { grade = null, limit = CANVAS_LIMIT } = {}) {
+  const image = imageOf(plan);
+  if (typeof HTMLImageElement !== "undefined" && picture instanceof HTMLImageElement) await decodeWithin(picture, "splitImage");
+  const content = await contentOf(picture, image, { grade, trace: null, inMemory: false, attrs: undefined, limit });
+  return { content, place: image.place };
+}
+
 // The strength of the plan's LUT, 1 without one (its graded picture is then none).
 const lutStrengthOf = (image) => image.adjust.find(({ kind, lut }) => kind === "lut" && lut)?.strength ?? 1;
 
 // Whether a picture of the photo can be drawn: it, and its graded copy where it has one, have
-// not been let go of.
-const usable = (picture) => !!picture?.base?.width && (!picture.graded || !!picture.graded.width);
+// not been let go of. The content of an export's way (cutContent) is one canvas.
+const usable = (picture) => (picture?.content
+  ? !!picture.content.width
+  : !!picture?.base?.width && (!picture.graded || !!picture.graded.width));
 
 /**
  * Draws a plan on `ctx`, at once: nothing is waited for. What has not come is drawn without.
@@ -163,7 +185,9 @@ const usable = (picture) => !!picture?.base?.width && (!picture.graded || !!pict
  *   picture: what a view or a layer alone is drawn from, pickPicture's: { base, graded,
  *     toS1, turned, lower }; where it has been let go of, the one under it (`lower`), and
  *     `fallback` says so. A plain layer is cut of its `turned` picture, which is the
- *     preview's, of the size of the plan's tier: of any other it throws
+ *     preview's, of the size of the plan's tier: of any other it throws. A view's may be
+ *     the photo cut and graded already, { content, place } (cutContent): drawn into its
+ *     place as an export's is, its LUT in it
  *   strength: the LUT's, 0..1; the plan's LUT's where not given. A layer of the geometry or
  *     before the LUT is not graded, whatever is given
  *   palette: a palette background's colours, given (R4's 丙 9)
@@ -185,6 +209,7 @@ export function paint(plan, assets, ctx, { layers: withLayers = true, picture = 
     const at = ungraded ? 0 : strength ?? lutStrengthOf(image);
     if (shown) {
       if (plan.target.kind === "layer" && plan.target.stage === "plain") paintPlain(ctx, plan, image, shown, at);
+      else if (shown.content) paintCut(ctx, plan, image, shown, { palette, camera, cameraImage: cameraImage ?? assets.cameraImage });
       else if (plan.fill.drawn) paintFramed(ctx, plan, image, shown, { strength: at, palette, camera, cameraImage: cameraImage ?? assets.cameraImage, attrs: assets.attrs });
       else paintPhoto(ctx, shown, image, { strength: at });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -230,6 +255,17 @@ function paintFramed(ctx, plan, image, picture, { strength, palette, camera, cam
   smooth(ctx);
   drawFramed(ctx, { plan, draft, palette, camera: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage ?? null } : null });
   releaseCanvasImage(draft);
+}
+
+// A view drawn from the photo cut and graded already (cutContent), as an export is: into its
+// place, in a frame onto the artboard around it. The content is its caller's.
+function paintCut(ctx, plan, image, { content, place = image.place }, { palette, camera, cameraImage }) {
+  smooth(ctx);
+  if (plan.fill.drawn) {
+    drawFramed(ctx, { plan, draft: content, palette, camera: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage ?? null } : null });
+    return;
+  }
+  ctx.drawImage(content, 0, 0, content.width, content.height, place.x, place.y, place.w, place.h);
 }
 
 // A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent,

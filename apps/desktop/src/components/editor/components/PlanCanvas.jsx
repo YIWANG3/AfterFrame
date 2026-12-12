@@ -123,6 +123,23 @@ function ArtboardCanvas({ rect, contentRect, view, palette = null, stage = false
     onDraw?.(performance.now() - began);
   }
 
+  // Its backing let go of once it is unmounted, not when it is collected: the split tool's
+  // soft picture takes the stand-in's place on the stage just before the photo is drawn
+  // whole, the largest draw there is (R4 plan 9). After this task, so that one mounted again
+  // at once (StrictMode) keeps what it has drawn.
+  const releaseRef = useRef(null);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    clearTimeout(releaseRef.current);
+    releaseRef.current = null;
+    return () => {
+      releaseRef.current = setTimeout(() => {
+        if (!canvas) return;
+        canvas.width = 0;
+        canvas.height = 0;
+      }, 0);
+    };
+  }, []);
   const latest = useRef(null);
   useLayoutEffect(() => {
     latest.current = { draw, keys };

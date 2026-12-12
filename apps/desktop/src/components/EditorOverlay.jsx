@@ -54,7 +54,7 @@ import CropOverlay from "./editor/components/CropOverlay";
 import AngleRuler from "./editor/components/AngleRuler";
 import SplitPanel from "./editor/components/SplitPanel";
 import SplitOverlay from "./editor/components/SplitOverlay";
-import SplitPicture from "./editor/components/SplitPicture";
+import SplitPicture, { SplitSoft } from "./editor/components/SplitPicture";
 // The LUT tool is a feature module (features/lut): its hooks are called here
 // like the core tools' (rules of hooks), its panel is a lazy chunk.
 import { Panel as LutPanel, useTool as useLutTool, useLutSource } from "../../features/lut/renderer/index.js";
@@ -92,6 +92,7 @@ import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
 import { loadSticker } from "./editor/render/stickerPictures";
+import { canDecodeBlocks, decodeBlock } from "./editor/render/blockDecode";
 import { useLayoutEnv } from "./editor/state/useLayoutEnv";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useRendition } from "./editor/state/useRendition";
@@ -144,6 +145,16 @@ async function dirExists(dir) {
 // The canvas as it is laid out (doc/layout.js): the margins with the camera's body and
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
+
+// The platforms (the bridge's, not the browser's user agent) where the split tool's sharp
+// picture of a tight crop is decoded from the file off the main thread (blockDecode.js):
+// only where that is no slower than drawing the photo whole (R4 plan 9, 17). None yet. On
+// macOS the photo is decoded already when the editor opens it, and in the app the worker
+// came later and higher: a 100 MP photo cropped to 30 % ready in about 430 ms against 330,
+// the renderer's peak about 920 MB against 600 to 820 (C5's S1, without the main thread's
+// 300 ms task). The web build and Windows have never had it.
+const BLOCK_DECODE_PLATFORMS = new Set();
+const splitBlockDecoder = () => (BLOCK_DECODE_PLATFORMS.has(api.platform) && canDecodeBlocks() ? decodeBlock : null);
 
 // A picture's own pixels, { w, h }, or null before there is one.
 function sizeOfSource(source) {
@@ -761,7 +772,7 @@ export default function EditorOverlay({
   // The part of the photo the crop keeps, sharp, in place of the preview's: the
   // preview is all of the photo at 2200 px, so a tight crop of it is soft.
   const roiBusy = viewPanning || !!activeInteraction;
-  const { roi, frames } = useRoiRaster({
+  const { roi, frames, kept: keptRoi } = useRoiRaster({
     open, active: open && isWindowView(view), busy: roiBusy,
     source: sourceImage, previewSource, viewTransform: artboardView, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
   });
@@ -941,10 +952,15 @@ export default function EditorOverlay({
   // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
   // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's.
   const splitPictures = useMemo(() => layerDrawer(stickerImageCache), [stickerImageCache]);
+  const [splitDecode] = useState(splitBlockDecoder);
   const splitPicture = useSplitPicture({
     open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
-    env: { depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize },
+    env: {
+      depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize,
+      graded: { canvas: lutTool.gradedPreview, id: lutTool.gradedId, bytes: lutTool.gradedBytes, current: lutTool.gradeCurrent },
+      palette: plainPalette, roi: keptRoi, decodeBlock: splitDecode,
+    },
   });
   const splitExportRef = useRef(null);
   splitExportRef.current = (outputDir = splitOutputDir, subfolder = splitSubfolder) => splitExport.exportSplit({ outputDir, subfolder });
@@ -1844,13 +1860,17 @@ export default function EditorOverlay({
                 background and camera, as Properties draws them. The picture covers it. */}
             {tool === "split" && splitBox && !splitPicture.canvas && contentDims && (
               <div data-split-placeholder="true">
-                <PlanCanvas
-                  mode="artboard"
-                  rect={splitBox}
-                  contentRect={splitPhotoRectOf(editLayout, splitBox)}
-                  view={splitView}
-                  palette={plainPalette}
-                />
+                {splitPicture.soft ? (
+                  <SplitSoft soft={splitPicture.soft} box={splitBox} />
+                ) : (
+                  <PlanCanvas
+                    mode="artboard"
+                    rect={splitBox}
+                    contentRect={splitPhotoRectOf(editLayout, splitBox)}
+                    view={splitView}
+                    palette={plainPalette}
+                  />
+                )}
               </div>
             )}
             {tool === "split" && splitBox && <SplitPicture picture={splitPicture} box={splitBox} />}

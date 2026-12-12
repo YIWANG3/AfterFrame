@@ -449,6 +449,21 @@ describe("the camera's picture", () => {
   });
 });
 
+// The split tool's soft picture takes the stand-in's place while the photo is drawn whole
+// (R4's C5): its backing goes then, not when it is collected; in StrictMode's second mount it
+// stays, drawn once.
+it.each([["plain", false], ["StrictMode", true]])("lets go of its backing once it is unmounted (%s)", async (_, isStrict) => {
+  strict = isStrict;
+  await show();
+  await wait(0);
+  expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+  expect(composed).toHaveLength(1);
+  const was = canvas;
+  await act(async () => root.render(null));
+  await wait(0);
+  expect([was.width, was.height]).toEqual([0, 0]);
+});
+
 it("tells the tests what is on it", async () => {
   await show();
   expect(handle.current.canvas).toBe(canvas);

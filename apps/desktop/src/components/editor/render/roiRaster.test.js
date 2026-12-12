@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createRoiStore, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDisplayMatrix, roiGradeKey, roiPaint,
+  createRoiStore, drawnWhole, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDense, roiDisplayMatrix, roiGradeKey, roiPaint,
   roiRectInS2n, roiServes,
 } from "./roiRaster";
 import { contentRect, previewCutRect } from "./renderContent";
@@ -329,6 +329,17 @@ describe("renderRoi", () => {
     const [, , , sw, sh, , , dw, dh] = renderRoi(source, plan({ crop: CROPS.tight }, { source })).draws[0].args;
     expect([dw, dh]).toEqual([sw, sh]);
   });
+
+  // R4's P1: a block of a photo drawn at its own pixels once is cut in a few ms after;
+  // before, the first decodes and uploads all of it (the split tool decodes that one of
+  // the file off the main thread instead).
+  it("says the photo has been drawn whole since", () => {
+    const source = new Photo();
+    expect(drawnWhole(source)).toBe(false);
+    renderRoi(source, plan({ crop: CROPS.wide }, { source }));
+    expect(drawnWhole(source)).toBe(true);
+    expect(drawnWhole(new Photo())).toBe(false);
+  });
 });
 
 // What catches a raster shown turned the wrong way, mirrored, shifted or off in
@@ -550,6 +561,17 @@ describe("roiCovers and roiServes", () => {
     expect(roiServes(roi, at({ crop: CROPS.tight }).roi)).toBe(false);
     // One that is sharper than it need be does all the more.
     expect(roiServes(at({ crop: CROPS.tight }).roi, roi)).toBe(true);
+  });
+
+  // The split tool's picture of a tight crop on a large stage wants more of the photo's
+  // pixels than the window's raster has (R4's C5): one at 0.6 of them is not drawn from
+  // where the stage wants them all, nor one that gives less than a tenth under what it wants.
+  it("is dense enough for a picture drawn at a scale when it gives no less than a tenth under it", () => {
+    expect(roiDense({ scale: 0.6 }, 2.1)).toBe(false);
+    expect(roiDense({ scale: 0.6 }, 0.66)).toBe(true);
+    expect(roiDense({ scale: 0.6 }, 0.67)).toBe(false);
+    expect(roiDense({ scale: 0.91 }, 1.4)).toBe(true);
+    expect(roiDense({ scale: 1 }, 7)).toBe(true);
   });
 
   it("one raster lasts a straightened crop through many small changes of it", () => {

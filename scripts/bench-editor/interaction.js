@@ -408,6 +408,7 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
             marks.first = t;
             marks.firstWasSoft = now.soft !== null && now.soft !== was.soft;
           }
+          if (marks.soft == null && now.soft !== null && now.soft !== was.soft) marks.soft = t;
           if (document.querySelector("[data-split-picture='ready']")) marks.ready = t;
           if (marks.ready != null && marks.first != null) return resolve();
           if (t > 30000) return reject(new Error("the split's picture not ready in 30 s"));
@@ -420,8 +421,13 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
     polling = false;
     await poll;
     const marks = await window.evaluate(() => window.__split);
+    // Where a soft picture stood in (R4's C5, S1): when it was on the stage, and how long it
+    // took to paint.
+    const softMs = marks.soft != null ? await window.evaluate(() => window.__afterframeTest.getSplitState().picture?.softMs ?? null) : null;
+    const from = await window.evaluate(() => window.__afterframeTest.getSplitState().picture?.from ?? null);
     const result = {
       readyMs: Math.round(marks.ready), firstMs: Math.round(marks.first), firstWasSoft: marks.firstWasSoft,
+      softAtMs: marks.soft == null ? null : Math.round(marks.soft), softMs: softMs == null ? null : +softMs.toFixed(1), from,
       longestTask: out.longestTask, draws, readbacks: readbacks.total, peakTabMB: peaks.Tab, peakGpuMB: peaks.GPU,
     };
     if (afterText) {

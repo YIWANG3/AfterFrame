@@ -122,6 +122,14 @@ export function roiServes(roi, plan) {
   return plan.scale / roi.scale <= MIN_GAIN;
 }
 
+// Is it as dense as a picture drawn at `scale` (target px per S1 px) wants, near enough:
+// as many of its pixels as the photo's own would give there, less MIN_GAIN. The split
+// tool's picture of a tight crop on a large stage wants more than the window's 2200 px
+// along the content (R4's C5).
+export function roiDense(roi, scale) {
+  return roi.scale * MIN_GAIN >= Math.min(1, scale);
+}
+
 // The key of a raster's copy graded by a LUT, { id, bytes }. `bytes` is the LUT
 // file's size, as a file replaced in place keeps its id. Both are what the grade
 // the preview shows was made from, not what the library has now: the raster
@@ -132,6 +140,15 @@ export function roiGradeKey(roiKey, lut) {
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
+// The photos a part of which has been drawn at their own pixels on the main thread: the
+// browser has them decoded whole since, and a block of one is cut in a few ms (R4's P1).
+// Until then a block of it decodes and uploads all of it first (blockDecode.js).
+const drawnWholeSet = new WeakSet();
+export const drawnWhole = (source) => !!source && drawnWholeSet.has(source);
+export function noteDrawnWhole(source) {
+  if (source && typeof source === "object") drawnWholeSet.add(source);
+}
+
 // `source` is the photo the plan was made for, decoded already.
 export function renderRoi(source, { box, size }) {
   const canvas = document.createElement("canvas");
@@ -141,6 +158,7 @@ export function renderRoi(source, { box, size }) {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, size.w, size.h);
+  noteDrawnWhole(source);
   return canvas;
 }
 

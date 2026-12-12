@@ -919,7 +919,10 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         aspectKey: st.aspectKey, count: st.count, isAutoCount: st.isAutoCount, auto: st.auto,
         rect: st.rect, rectPx: st.rectPx, boardRect: h.splitBox ?? null,
         board: st.board, windows: st.windows,
-        picture: h.splitPicture ? { status: h.splitPicture.status, generation: h.splitPicture.generation } : null,
+        picture: h.splitPicture ? {
+          status: h.splitPicture.status, generation: h.splitPicture.generation, from: h.splitPicture.from ?? null,
+          soft: h.splitPicture.soft ? { generation: h.splitPicture.soft.generation } : null, softMs: h.splitPicture.softMs ?? null,
+        } : null,
         custom: st.custom,
         outputDir: dest.outputDir, subfolder: dest.subfolder,
         resolvedOutputDir: resolveSplitOutputDir(h.saveBasePath, dest.outputDir, dest.subfolder),

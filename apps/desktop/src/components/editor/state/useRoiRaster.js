@@ -27,6 +27,9 @@ const SETTLE_MS = 150;
 //           which also pins what is in use); it ends with the photo, and releases
 //           all of them.
 //   frames  the photo's geometry (shared/editGeometry.mjs), null unless active
+//   kept    the last raster made of this photo, as `roi` is, whether active or not: the
+//           split tool draws from it where it covers the content and is dense enough
+//           (useSplitPicture). Null where there is none, or it has been let go of
 export function useRoiRaster({
   open, active, busy, source, previewSource, viewTransform,
   quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
@@ -89,5 +92,6 @@ export function useRoiRaster({
     };
   }, [open, missing, busy, viewTransform, source]);
 
-  return { roi, frames };
+  const kept = made?.source === source && made.canvas?.width > 0 ? made : null;
+  return { roi, frames, kept };
 }

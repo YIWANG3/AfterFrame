@@ -1,0 +1,130 @@
+// A block of the photo decoded from its file (R4's C5): what the file's head says of how it
+// is turned, the box Chromium is asked for in each of the eight EXIF orientations, and the
+// file fetched once a photo.
+
+import { describe, expect, it, vi } from "vitest";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { blockToS1, decodeBlock, decodeBoxOf, fileOf, orientationOf } from "./blockDecode";
+
+// A JPEG's first bytes: SOI, a JFIF APP0, an APP1 "Exif" whose first IFD has `entries`
+// ([tag, value] as SHORTs) in the byte order `order`, then the start of the scan.
+function jpegHead({ order = "II", entries = [], exif = true } = {}) {
+  const little = order === "II";
+  const u16 = (v) => (little ? [v & 0xff, v >> 8] : [v >> 8, v & 0xff]);
+  const u32 = (v) => (little ? [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, v >>> 24] : [v >>> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff]);
+  const tiff = [...order.split("").map((c) => c.charCodeAt(0)), ...u16(42), ...u32(8), ...u16(entries.length)];
+  for (const [tag, value] of entries) tiff.push(...u16(tag), ...u16(3), ...u32(1), ...u16(value), 0, 0);
+  tiff.push(...u32(0));
+  const app1Body = [..."Exif".split("").map((c) => c.charCodeAt(0)), 0, 0, ...tiff];
+  const app0 = [0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0];
+  const app1 = exif ? [0xff, 0xe1, (app1Body.length + 2) >> 8, (app1Body.length + 2) & 0xff, ...app1Body] : [];
+  return Uint8Array.from([0xff, 0xd8, ...app0, ...app1, 0xff, 0xda, 0, 2]);
+}
+
+// A PNG's first bytes: the signature, IHDR, then the chunks named.
+function pngHead(...types) {
+  const chunk = (type, length = 0) => [0, 0, 0, length, ...type.split("").map((c) => c.charCodeAt(0)), ...new Array(length).fill(0), 0, 0, 0, 0];
+  return Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk("IHDR", 13), ...types.flatMap((type) => chunk(type, 4))]);
+}
+
+describe("orientationOf", () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])("reads EXIF orientation %i, in either byte order", (o) => {
+    expect(orientationOf(jpegHead({ entries: [[0x010f, 7], [0x0112, o]] }))).toBe(o);
+    expect(orientationOf(jpegHead({ order: "MM", entries: [[0x0112, o]] }))).toBe(o);
+  });
+
+  it("is 1 for a JPEG without EXIF or without the tag, and for a value out of range", () => {
+    expect(orientationOf(jpegHead({ exif: false }))).toBe(1);
+    expect(orientationOf(jpegHead({ entries: [[0x010f, 7]] }))).toBe(1);
+    expect(orientationOf(jpegHead({ entries: [[0x0112, 9]] }))).toBe(1);
+  });
+
+  it("is 1 for a PNG without an EXIF chunk, none for one with it, another format or a head cut short", () => {
+    expect(orientationOf(pngHead("IDAT"))).toBe(1);
+    expect(orientationOf(pngHead("eXIf", "IDAT"))).toBeNull();
+    expect(orientationOf(Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]))).toBeNull(); // GIF89a
+    expect(orientationOf(jpegHead({ entries: [[0x0112, 6]] }).subarray(0, 24))).toBeNull();
+  });
+});
+
+describe("decodeBoxOf", () => {
+  // As Chromium 150 (Electron 43) crops a file shown upright 640 × 400, measured for each
+  // orientation against the same block of the <img> (r4/c5 probe, at 640 × 400 and at
+  // 6000 × 4000 with a resize): the box as it is, but for the two turned a quarter, whose
+  // box it takes reflected through the middle.
+  const S1 = { w: 640, h: 400 };
+  const BOX = { x: 60, y: 40, w: 300, h: 200 };
+  it.each([
+    [1, BOX], [2, BOX], [3, BOX], [4, BOX], [5, BOX], [7, BOX],
+    [6, { x: 280, y: 160, w: 300, h: 200 }], [8, { x: 280, y: 160, w: 300, h: 200 }],
+  ])("orientation %i", (o, box) => {
+    expect(decodeBoxOf(BOX, o, S1)).toEqual(box);
+  });
+
+  it("a box in the middle is itself in every orientation", () => {
+    const middle = { x: 170, y: 100, w: 300, h: 200 };
+    for (let o = 1; o <= 8; o++) expect(decodeBoxOf(middle, o, S1)).toEqual(middle);
+  });
+});
+
+it("a block's px are where its box is on the photo", () => {
+  const m = blockToS1({ box: { x: 64, y: 128, w: 1280, h: 640 }, size: { w: 640, h: 320 } });
+  expect(affine.apply(m, [0, 0])).toEqual([64, 128]);
+  expect(affine.apply(m, [640, 320])).toEqual([1344, 768]);
+});
+
+describe("decodeBlock", () => {
+  const photo = (src = "afterframe://photo.jpg") => ({ src, currentSrc: src, naturalWidth: 640, naturalHeight: 400 });
+  const BLOCK = { box: { x: 60, y: 40, w: 300, h: 200 }, size: { w: 150, h: 100 } };
+  const file = (head) => new Blob([head]);
+  const bitmap = (w, h) => ({ width: w, height: h, close: vi.fn() });
+
+  it("asks for the box as Chromium takes it, at the block's size, and hands on its canvas", async () => {
+    const fetch = vi.fn(async () => file(jpegHead({ entries: [[0x0112, 6]] })));
+    const decode = vi.fn(async (_blob, _box, size) => bitmap(size.w, size.h));
+    const toCanvas = vi.fn((b) => ({ canvasOf: b }));
+    const made = await decodeBlock(photo(), BLOCK, { fetch, decode, toCanvas });
+    expect(decode).toHaveBeenCalledWith(expect.any(Blob), { x: 280, y: 160, w: 300, h: 200 }, { w: 150, h: 100 }, { bake: true });
+    expect(made.canvasOf).toMatchObject({ width: 150, height: 100 });
+  });
+
+  // Chromium's bitmaprenderer stretches a bitmap of a file turned a quarter: one turned at
+  // all is drawn again in the worker first (blockDecodeWorker.js).
+  it("has the bitmap of a turned file drawn again, of one upright not", async () => {
+    const decode = vi.fn(async (_blob, _box, size) => bitmap(size.w, size.h));
+    for (const o of [1, 2, 5, 8]) {
+      await decodeBlock(photo(), BLOCK, { fetch: async () => file(jpegHead({ entries: [[0x0112, o]] })), decode, toCanvas: (b) => b });
+    }
+    expect(decode.mock.calls.map((call) => call[3].bake)).toEqual([false, true, true, true]);
+    await decodeBlock(photo(), BLOCK, { fetch: async () => file(pngHead("IDAT")), decode, toCanvas: (b) => b });
+    expect(decode.mock.calls[4][3]).toEqual({ bake: false });
+  });
+
+  it("fetches the file once a photo, however many blocks", async () => {
+    const fetch = vi.fn(async () => file(jpegHead()));
+    const decode = async (_blob, _box, size) => bitmap(size.w, size.h);
+    const one = photo();
+    await Promise.all([decodeBlock(one, BLOCK, { fetch, decode, toCanvas: (b) => b }), decodeBlock(one, BLOCK, { fetch, decode, toCanvas: (b) => b })]);
+    await decodeBlock(one, BLOCK, { fetch, decode, toCanvas: (b) => b });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await decodeBlock(photo(), BLOCK, { fetch, decode, toCanvas: (b) => b });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("fetches again after a fetch that failed", async () => {
+    const one = photo();
+    await expect(fileOf(one, { fetch: async () => { throw new Error("gone"); } })).rejects.toThrow("gone");
+    await Promise.resolve();
+    const { orientation } = await fileOf(one, { fetch: async () => file(jpegHead({ entries: [[0x0112, 3]] })) });
+    expect(orientation).toBe(3);
+  });
+
+  it("decodes nothing of a file it does not read the orientation of, and refuses a block of another size", async () => {
+    const decode = vi.fn(async () => bitmap(150, 100));
+    await expect(decodeBlock(photo(), BLOCK, { fetch: async () => file(pngHead("eXIf", "IDAT")), decode })).rejects.toThrow();
+    expect(decode).not.toHaveBeenCalled();
+    const wrong = bitmap(149, 100);
+    await expect(decodeBlock(photo(), BLOCK, { fetch: async () => file(pngHead("IDAT")), decode: async () => wrong })).rejects.toThrow("149");
+    expect(wrong.close).toHaveBeenCalled();
+  });
+});

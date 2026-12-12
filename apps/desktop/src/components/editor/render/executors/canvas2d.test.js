@@ -151,6 +151,40 @@ describe("prepare and paint", () => {
     expect(callsOn("c0").filter(([method, what]) => method === "drawImage" && what === "c1").at(-1).slice(-4)).toEqual([place.x, place.y, place.w, place.h]);
   });
 
+  // R4's C5: the split tool's photo decoded whole, under a LUT, is cut and graded at its own
+  // pixels as an export's is (cutContent), then drawn into its place as an export draws it:
+  // not through the plan's matrix.
+  it("draw a view from the photo cut and graded already into its place, as an export draws it", async () => {
+    for (const name of ["layers/text-plain", "layers/lut-margins"]) {
+      r = recorder();
+      vi.stubGlobal("document", r.document);
+      const of = byName(name);
+      const plan = planOf(of, { kind: "view", scale: 0.25 });
+      const { place, source } = imageOf(plan);
+      const w = Math.round(source.cut.width);
+      const h = Math.round(source.cut.height);
+      const assets = await prepare(plan, {}, { layers: false });
+      const canvas = document.createElement("canvas");
+      const picture = { content: r.picture("content", w, h), place };
+      expect(paint(plan, assets, canvas.getContext("2d"), { layers: false, picture, strength: 0.5 }), name).toEqual({ fallback: false });
+      const drawn = r.log.filter(([, method, what]) => method === "drawImage" && what === "content").map(([, , , ...args]) => args);
+      expect(drawn.length, name).toBeGreaterThan(0);
+      // The content whole, into the photo's place: nothing turned under it.
+      expect(drawn.at(-1).slice(-4), name).toEqual([place.x, place.y, place.w, place.h]);
+      const turned = callsOn("c0").filter(([method]) => method === "setTransform").filter((call) => call.slice(1).join() !== "1,0,0,1,0,0");
+      expect(turned, name).toEqual([]);
+    }
+  });
+
+  it("refuse to draw a view from content that has been let go of", async () => {
+    const of = byName("layers/text-plain");
+    const plan = planOf(of, { kind: "view", scale: 0.25 });
+    const ctx = document.createElement("canvas").getContext("2d");
+    const picture = { content: r.picture("content", 0, 0), place: imageOf(plan).place };
+    expect(paint(plan, await prepare(plan, {}, { layers: false }), ctx, { layers: false, picture })).toEqual({ fallback: true });
+    expect(r.log.filter(([, method]) => method === "drawImage")).toEqual([]);
+  });
+
   it("load nothing for a view whose layers are not drawn; for one whose are, what they are drawn with", async () => {
     const of = byName("layers/camera-stack-sticker");
     const plan = planOf(of, { kind: "view", scale: 0.5 });

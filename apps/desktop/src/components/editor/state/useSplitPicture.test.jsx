@@ -1,9 +1,11 @@
 // The split tool's picture of the artboard: what it is drawn from and at what size, when it
-// is drawn again and when not, and that one of another shape is never shown.
+// is drawn again and when not, and that one of another shape is never shown; for a tight
+// crop the sharp picture, a soft one first where it is not at hand (R4's C5, 定10).
 
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE } from "./editorStateModel";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
@@ -12,9 +14,11 @@ import { setSliceCount, setSliceRegion } from "../doc/slices";
 import { framed } from "../doc/testing/boardEdit";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { photoOf } from "../doc/commands";
-import { drawOrder } from "../render/renderPlan";
+import { blockToS1 } from "../render/blockDecode";
+import { drawOrder, imageOf, planDocument } from "../render/renderPlan";
+import { noteDrawnWhole } from "../render/roiRaster";
 import { createStickerLayer } from "../textState";
-import { stagePlanOf, useSplitPicture } from "./useSplitPicture";
+import { SOFT_SCALE, stagePlanOf, splitBlockOf, useSplitPicture } from "./useSplitPicture";
 
 const taken = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../render/canvasLimit", async (original) => {
@@ -42,21 +46,53 @@ const CROPPED = { ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.3 } };
 describe("what it is drawn from", () => {
   it("is the preview, for a photo not cropped however large it is drawn", () => {
     const doc = opened();
-    const { picture, plan } = stagePlanOf(doc, layoutOf(doc), { long: 3000, preview: PREVIEW, source: SOURCE });
-    expect(picture).toBe(PREVIEW);
+    const { sharp, plan } = stagePlanOf(doc, layoutOf(doc), { long: 3000, preview: PREVIEW, source: SOURCE });
+    expect(sharp).toBe(false);
     expect(Math.abs(longOf(plan) - 3000)).toBeLessThanOrEqual(1);
   });
 
   it("is the full-size picture where the crop leaves under half of it on the preview", () => {
     const doc = opened(CROPPED);
-    const { picture, plan } = stagePlanOf(doc, layoutOf(doc), { long: 1800, preview: PREVIEW, source: SOURCE });
-    expect(picture).toBe(SOURCE);
+    const { sharp, plan } = stagePlanOf(doc, layoutOf(doc), { long: 1800, preview: PREVIEW, source: SOURCE });
+    expect(sharp).toBe(true);
     expect(Math.abs(longOf(plan) - 1800)).toBeLessThanOrEqual(1);
   });
 
   it("is the preview where the crop leaves half of it or more", () => {
     const doc = opened(CROPPED);
-    expect(stagePlanOf(doc, layoutOf(doc), { long: 1300, preview: PREVIEW, source: SOURCE }).picture).toBe(PREVIEW);
+    expect(stagePlanOf(doc, layoutOf(doc), { long: 1300, preview: PREVIEW, source: SOURCE }).sharp).toBe(false);
+  });
+
+  // The plan is a view of the photo's own size (S1): the export at its own size, made
+  // smaller (C3's equivalence), of the shape and size R3's export at the picture's own
+  // size drew, to a pixel.
+  it.each([
+    ["the bare photo, cropped", () => opened(CROPPED)],
+    ["a photo in bar-id", () => {
+      opened(CROPPED);
+      h.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
+      return h.live.doc;
+    }],
+  ])("is the export at the photo's own size, smaller, and R3's shape: %s", (_what, make) => {
+    const doc = make();
+    const layout = layoutOf(doc);
+    const { sid } = photoOf(doc).source;
+    for (const long of [900, 1800, 3800]) {
+      const { plan, scale, s1 } = stagePlanOf(doc, layout, { long, preview: PREVIEW, source: SOURCE });
+      expect(s1).toEqual(S1);
+      const exported = planDocument(doc, layout, { kind: "export", native: true }, { sources: { [sid]: S1 }, shrink: scale });
+      expect(plan.size, `${long}`).toEqual(exported.size);
+      expect(imageOf(plan).place).toEqual(imageOf(exported).place);
+      expect(imageOf(plan).source.cut).toEqual(imageOf(exported).source.cut);
+      imageOf(plan).source.matrix.forEach((v, i) => expect(v).toBeCloseTo(imageOf(exported).source.matrix[i], 9));
+      // R3: the export at the picture's own size (here the preview's), made `long` px.
+      const r3At = (shrink) => planDocument(doc, layout, { kind: "export", native: true }, {
+        sources: { [sid]: { w: PREVIEW.width, h: PREVIEW.height, downsampled: true } }, shrink,
+      });
+      const r3 = r3At(long / longOf(r3At(1)));
+      expect(Math.abs(plan.size.w / plan.size.h / (r3.size.w / r3.size.h) - 1)).toBeLessThan(0.01);
+      expect(Math.abs(longOf(plan) - longOf(r3)), `${long}`).toBeLessThanOrEqual(1);
+    }
   });
 
   it.each([
@@ -99,6 +135,21 @@ describe("what it is drawn from", () => {
   });
 });
 
+// A picture made in the tests: the size it was asked for.
+const canvasOf = (w, h, more = {}) => ({ width: w, height: h, ...more });
+// A promise and its resolve, for what the tests hold back.
+const held = () => {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+};
+// The photo decoded (planRoi takes only an <img>, of the photo's own size).
+class Img {
+  constructor(w, h) {
+    Object.assign(this, { naturalWidth: w, naturalHeight: h, width: w, height: h, src: "afterframe://a.jpg" });
+  }
+}
+
 describe("when it is drawn", () => {
   const on = { addEventListener: () => {}, removeEventListener: () => {}, appendChild: () => {}, removeChild: () => {}, insertBefore: () => {} };
   let root;
@@ -107,6 +158,7 @@ describe("when it is drawn", () => {
   let draws;
   let released;
   let strict;
+  let source;
   function Host(hookProps) {
     hook = useSplitPicture(hookProps);
     return null;
@@ -115,8 +167,10 @@ describe("when it is drawn", () => {
     props = { ...props, ...patch };
     return act(async () => root.render(strict ? <StrictMode><Host {...props} /></StrictMode> : <Host {...props} />));
   };
+  const withEnv = (patch) => show({ env: { ...props.env, ...patch } });
   // The layout as the editor has it: the same object for a document of another slices.
   const live = () => ({ doc: h.live.doc, layout: h.layoutOf(h.live.doc) });
+  const GRADED = canvasOf(2200, 1467, { graded: true });
 
   beforeEach(() => {
     const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
@@ -124,20 +178,25 @@ describe("when it is drawn", () => {
     vi.stubGlobal("document", document);
     vi.stubGlobal("window", { ...on, document, HTMLIFrameElement: class {} });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("HTMLImageElement", Img);
     root = createRoot({ ...node, ownerDocument: document });
     draws = [];
     released = [];
     strict = false;
     taken.count = 0;
+    source = new Img(SOURCE.width, SOURCE.height);
     opened();
     props = {
-      open: true, active: true, ...live(), box: { width: 900, height: 600 }, dpr: 2, preview: PREVIEW, source: SOURCE,
+      open: true, active: true, ...live(), box: { width: 900, height: 600 }, dpr: 2, preview: PREVIEW, source,
       env: {
         depth: null, grade: null, pictures: {}, blobs: null, mockupImage: async () => null,
-        draw: async (plan, res) => {
-          draws.push({ plan, res });
-          return { canvas: { width: plan.size.w, height: plan.size.h } };
+        graded: { canvas: GRADED, id: "a", bytes: 10, current: true },
+        prepare: async () => ({ assets: true }),
+        paint: (plan, _assets, picture, { palette }) => {
+          draws.push({ plan, picture, palette });
+          return canvasOf(plan.size.w, plan.size.h);
         },
+        nextFrame: async () => {},
         release: (canvas) => released.push(canvas),
       },
     };
@@ -150,9 +209,10 @@ describe("when it is drawn", () => {
   it("goes into Split drawn once, as large as the box has device pixels, by no canvas limit", async () => {
     await show();
     expect(draws).toHaveLength(1);
-    expect(hook).toMatchObject({ status: "ready", generation: 1 });
+    expect(hook).toMatchObject({ status: "ready", generation: 1, from: "preview", soft: null });
     expect(Math.abs(Math.max(hook.size.w, hook.size.h) - 1800)).toBeLessThanOrEqual(1);
     expect(hook.canvas).toEqual({ width: hook.size.w, height: hook.size.h });
+    expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: null });
     expect(taken.count).toBe(0);
   });
 
@@ -221,15 +281,12 @@ describe("when it is drawn", () => {
     vi.useFakeTimers();
     try {
       const finish = [];
-      props.env = { ...props.env, draw: (plan, res) => new Promise((done) => {
-        draws.push({ plan, res });
-        finish.push(() => done({ canvas: { width: plan.size.w, height: plan.size.h } }));
-      }) };
+      props.env = { ...props.env, prepare: () => new Promise((done) => { finish.push(() => done({})); }) };
       await show();
       await show({ box: { width: 1200, height: 800 } });
-      expect(draws.map(({ plan }) => Math.max(plan.size.w, plan.size.h))).toEqual([1800, expect.closeTo(2400, -1)]);
+      expect(finish).toHaveLength(2);
       await act(async () => finish.forEach((go) => go()));
-      expect(released).toHaveLength(1); // the first, drawn for nothing
+      expect(draws.map(({ plan }) => Math.max(plan.size.w, plan.size.h))).toEqual([expect.closeTo(2400, -1)]);
       expect([hook.status, Math.max(hook.size.w, hook.size.h)]).toEqual(["ready", expect.closeTo(2400, -1)]);
     } finally {
       vi.useRealTimers();
@@ -238,19 +295,19 @@ describe("when it is drawn", () => {
 
   it("shows none of another shape: a placeholder while the new one is drawn", async () => {
     await show();
-    let finish;
-    props.env = { ...props.env, draw: (plan) => new Promise((done) => { finish = () => done({ canvas: { width: plan.size.w, height: plan.size.h } }); }) };
-    h.record({ ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.3, h: 0.6 } });
+    const wait = held();
+    props.env = { ...props.env, prepare: () => wait.promise };
+    h.record({ ...BASE_STATE, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.9 } });
     await show(live());
     expect([hook.canvas, hook.status]).toEqual([null, "drawing"]);
-    await act(async () => finish());
+    await act(async () => wait.resolve({}));
     expect(hook.status).toBe("ready");
     expect(hook.canvas).not.toBeNull();
   });
 
   it("says it failed, and shows none, where it cannot be drawn", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    props.env = { ...props.env, draw: async () => { throw new Error("no"); } };
+    props.env = { ...props.env, paint: () => { throw new Error("no"); } };
     await show();
     expect([hook.status, hook.canvas]).toEqual(["failed", null]);
     expect(warn).toHaveBeenCalled();
@@ -265,5 +322,161 @@ describe("when it is drawn", () => {
     await show({ active: false });
     await show({ active: true });
     expect(draws).toHaveLength(drawn);
+  });
+
+  describe("a tight crop: the sharp picture (R4's C5)", () => {
+    const tight = (more = {}) => {
+      h.record({ ...CROPPED, ...more });
+      return live();
+    };
+    // What the window's raster is, as useRoiRaster keeps it: around the crop's 1800 × 1200 of
+    // the photo, at `scale` of its pixels.
+    const roiAt = (scale, more = {}) => {
+      const box = { x: 2048, y: 1344, w: 1920, h: 1280 };
+      const size = { w: Math.round(box.w * scale), h: Math.round(box.h * scale) };
+      return { key: `roi@${scale}`, source, box, scale, size, canvas: canvasOf(size.w, size.h, { roi: true }), ...more };
+    };
+
+    it("is drawn soft of the preview first, then sharp of a block decoded off the main thread", async () => {
+      const decoded = held();
+      const decodeBlock = vi.fn(() => decoded.promise);
+      const loaded = held();
+      props.env = { ...props.env, decodeBlock, prepare: () => loaded.promise };
+      await show(tight());
+      // What is drawn on it still loading (a font): the placeholder, no soft one.
+      expect(decodeBlock).toHaveBeenCalledTimes(1);
+      expect([hook.status, hook.canvas, hook.soft, draws.length]).toEqual(["drawing", null, null, 0]);
+      await act(async () => loaded.resolve({}));
+      expect(draws).toHaveLength(1);
+      expect(draws[0].picture.base).toBe(PREVIEW);
+      expect(hook).toMatchObject({ status: "drawing", canvas: null, generation: 0, soft: { generation: 1 } });
+      expect(hook.softMs).toBeGreaterThanOrEqual(0);
+      const soft = hook.soft.canvas;
+      // The block is of the crop, as dense as the stage wants it, no more than the photo's own.
+      const [, block] = decodeBlock.mock.calls[0];
+      expect(decodeBlock.mock.calls[0][0]).toBe(source);
+      expect(block.box.x <= 2100 && block.box.x + block.box.w >= 3900).toBe(true);
+      expect(block.scale).toBeCloseTo(1, 5);
+      const raster = canvasOf(block.size.w, block.size.h, { block: true });
+      await act(async () => decoded.resolve(raster));
+      expect(draws).toHaveLength(2);
+      expect(draws[1].picture).toMatchObject({ base: raster, toS1: blockToS1(block) });
+      expect(hook).toMatchObject({ status: "ready", generation: 1, from: "block", soft: null });
+      expect(hook.canvas).not.toBe(soft);
+      expect(released).toContain(soft);
+      // The soft one at half the stage's px (SOFT_SCALE), of its shape: as large on the screen.
+      const [softPlan, sharpPlan] = [draws[0].plan, draws[1].plan];
+      expect(Math.max(softPlan.size.w, softPlan.size.h)).toBeCloseTo(Math.max(sharpPlan.size.w, sharpPlan.size.h) * SOFT_SCALE, -0.5);
+      expect(softPlan.size.w / softPlan.size.h).toBeCloseTo(sharpPlan.size.w / sharpPlan.size.h, 2);
+    });
+
+    it("is sharp at once, no soft one, where the window's raster covers the crop and is dense enough", async () => {
+      const decodeBlock = vi.fn();
+      props.env = { ...props.env, decodeBlock, roi: roiAt(1) };
+      await show(tight());
+      expect(draws).toHaveLength(1);
+      expect(draws[0].picture).toMatchObject({ base: props.env.roi.canvas, toS1: blockToS1(props.env.roi) });
+      expect(hook).toMatchObject({ status: "ready", from: "roi", soft: null });
+      expect(decodeBlock).not.toHaveBeenCalled();
+    });
+
+    // 2560 × 1440 at DPR 2: the stage's long edge about 3800, more than the crop's 1800 px of
+    // the photo; a raster of 2200 px along it would give it 0.6 of them.
+    it("does not draw from a raster that covers the crop but is not dense enough", async () => {
+      noteDrawnWhole(source);
+      props.env = { ...props.env, decodeBlock: vi.fn(), roi: roiAt(0.6) };
+      await show({ ...tight(), box: { width: 1900, height: 1267 } });
+      expect(draws).toHaveLength(2);
+      expect(draws[0].picture.base).toBe(PREVIEW);
+      expect(draws[1].picture).toMatchObject({ base: source, size: S1 });
+      expect(hook).toMatchObject({ status: "ready", from: "whole" });
+      // Drawn whole before: the block is cut of it on the main thread, not decoded again.
+      expect(props.env.decodeBlock).not.toHaveBeenCalled();
+    });
+
+    it("draws the photo whole where blocks are not decoded off the main thread, the soft one on the screen first", async () => {
+      const order = [];
+      props.env = { ...props.env, nextFrame: async () => { order.push("frame"); } };
+      const paint = props.env.paint;
+      props.env.paint = (...args) => { order.push(args[2].base === PREVIEW ? "soft" : "sharp"); return paint(...args); };
+      await show(tight());
+      expect(order).toEqual(["soft", "frame", "sharp"]);
+      expect(hook).toMatchObject({ status: "ready", from: "whole" });
+    });
+
+    it("draws the photo whole where the block's decode fails", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      props.env = { ...props.env, decodeBlock: async () => { throw new Error("no"); } };
+      await show(tight());
+      expect(hook).toMatchObject({ status: "ready", from: "whole" });
+      warn.mockRestore();
+    });
+
+    it("under a LUT: the sharp one graded by the save's step, kept, and not graded again", async () => {
+      const step = vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { gradedOf: canvas }));
+      const grade = vi.fn(() => step);
+      props.env = { ...props.env, grade, roi: roiAt(1) };
+      await show(tight({ lut: { id: "a", name: "A", strength: 0.5 } }));
+      expect(grade).toHaveBeenCalledWith(expect.objectContaining({ id: "a", strength: 0.5 }));
+      expect(draws[0].picture.base.gradedOf).toBe(props.env.roi.canvas);
+      expect(hook).toMatchObject({ status: "ready", from: "roi" });
+      vi.useFakeTimers();
+      try {
+        await show({ box: { width: 800, height: 533 } });
+        await act(async () => vi.advanceTimersByTime(200));
+        await act(async () => {});
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(draws).toHaveLength(2);
+      expect(step).toHaveBeenCalledTimes(1);
+      expect(hook.from).toBe("stored");
+    });
+
+    it("under a LUT, of the photo whole: the content cut and graded at its own pixels, drawn into its place", async () => {
+      const step = async (canvas) => canvas;
+      const content = canvasOf(1800, 1200, { content: true });
+      const cut = vi.fn(async (plan) => ({ content, place: imageOf(plan).place }));
+      props.env = { ...props.env, grade: () => step, cut };
+      await show(tight({ lut: { id: "a", name: "A", strength: 0.5 } }));
+      expect(cut).toHaveBeenCalledWith(expect.anything(), source, { grade: step });
+      expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: GRADED });
+      expect(draws[1].picture).toEqual({ content, place: imageOf(draws[1].plan).place });
+      expect(hook).toMatchObject({ status: "ready", from: "whole" });
+    });
+
+    // Just after another LUT is chosen the LUT tool's grade of the preview is still the last
+    // one's: not drawn from, nor are the thumbnails cut of it; drawn once the new one comes.
+    it("waits for the preview's grade of the document's LUT", async () => {
+      props.env = { ...props.env, graded: { canvas: GRADED, id: "a", bytes: 10, current: false } };
+      h.record({ ...BASE_STATE, lut: { id: "b", name: "B", strength: 1 } });
+      await show(live());
+      expect([draws.length, hook.status, hook.canvas, hook.soft]).toEqual([0, "drawing", null, null]);
+      const B = canvasOf(2200, 1467, { b: true });
+      await withEnv({ graded: { canvas: B, id: "b", bytes: 12, current: true } });
+      expect(draws).toHaveLength(1);
+      expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: B });
+      expect(hook.status).toBe("ready");
+    });
+
+    it("says it failed where the preview could not be graded by the document's LUT", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      props.env = { ...props.env, graded: { canvas: null, id: null, bytes: null, current: true } };
+      h.record({ ...BASE_STATE, lut: { id: "b", name: "B", strength: 1 } });
+      await show(live());
+      expect([draws.length, hook.status]).toEqual([0, "failed"]);
+      warn.mockRestore();
+    });
+
+    it("plans the block as dense as the stage, no denser than the photo", () => {
+      h.record(CROPPED);
+      const { plan, scale } = stagePlanOf(h.live.doc, h.layoutOf(h.live.doc), { long: 900, preview: PREVIEW, source });
+      const image = imageOf(plan);
+      const frames = makeFrames(image.geometry, { s1: image.s1 });
+      const block = splitBlockOf(source, frames, PREVIEW, scale);
+      expect(block.scale).toBeGreaterThanOrEqual(scale);
+      expect(block.scale).toBeLessThan(scale * 1.1);
+      expect(splitBlockOf(source, frames, PREVIEW, 3).scale).toBe(1);
+    });
   });
 });
