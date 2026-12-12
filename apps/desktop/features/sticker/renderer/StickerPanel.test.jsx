@@ -4,6 +4,8 @@
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recorder } from "../../../src/components/editor/render/testing/recordingContext";
+import { drawOutlinePreview } from "./bakeOutline";
 import StickerPanel from "./StickerPanel";
 
 const api = vi.hoisted(() => ({
@@ -230,5 +232,38 @@ describe("what the caption says will be looked at", () => {
     expect(shown()).toContain("limitedToSelection");
     expect(shown()).toContain("25% × 10%");
     expect(shown()).not.toContain("detectsCrop");
+  });
+});
+
+// What will be saved, with the outline as thick against the picture as it will be in the
+// file (bakeOutline): no filter of its own.
+describe("the outline's preview", () => {
+  it("is a canvas", async () => {
+    await show();
+    await detect();
+    const preview = all(container).filter((node) => node.attributes["data-outline-preview"] !== undefined);
+    expect(preview.map((node) => node.nodeName)).toEqual(["CANVAS"]);
+    expect(all(container).filter((node) => /^(filter|feMorphology)$/.test(node.nodeName)).length).toBe(0);
+  });
+
+  it("is the file made to fit the box at the screen's pixels: the outline as wide against the picture", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const canvas = r.document.createElement("canvas");
+    drawOutlinePreview(canvas, r.picture("cut", 100, 50), { width: 8, color: "#00ff00", side: 200, dpr: 2 });
+    // The file is 124 × 74 (12 of room a side); 400 px wide, it is 400 / 124 times that.
+    const k = 400 / 124;
+    expect([canvas.width, canvas.height]).toEqual([400, 400]);
+    const stamps = r.log.filter(([on, method]) => on === "c1.ctx" && method === "drawImage");
+    expect(stamps).toHaveLength(24);
+    for (const [, , , x, y, w, h] of stamps) {
+      expect(Math.hypot(x - (400 - 100 * k) / 2, y - (400 - 50 * k) / 2)).toBeCloseTo(8 * k, 9);
+      expect([w, h]).toEqual([100 * k, 50 * k]);
+    }
+    expect(r.log.filter(([on, method]) => on === "c0.ctx" && method === "drawImage").map((call) => call.slice(2))).toEqual([
+      ["c1", 0, 0],
+      ["cut", (400 - 100 * k) / 2, (400 - 50 * k) / 2, 100 * k, 50 * k],
+    ]);
+    expect(r.log).toContainEqual(["c1.ctx", "fillStyle", "#00ff00"]);
   });
 });

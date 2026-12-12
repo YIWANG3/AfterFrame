@@ -62,11 +62,12 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
 // reads the edit, which may change meanwhile. `inTurn`: what is placed comes after what
 // was asked for before (EditorOverlay's frameTurns): a template still on its way would
 // be put on after it. `layoutRef`: useEditDocument's, the artboard as it is laid out;
-// `measure`: useLayoutEnv's, what a text is measured with there. `command`: a step of the
+// `measure`, `pictureSize`: useLayoutEnv's, what a text is measured with there and a
+// sticker's picture's size. `command`: a step of the
 // document's (useEditDocument).
 export function useFramePlacement({
   transformedPreview, normalizedCrop, freeAngle, plain, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
-  blobs, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
+  blobs, pictureSize, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
 }) {
   const { layoutPlain, palette } = plain; // by the latest render, as the geometry is
   const geometryRef = useRef(null);
@@ -107,7 +108,7 @@ export function useFramePlacement({
   function put(layer, { cx, cy }, g) {
     const { fullW, short } = g.geom;
     const sized = { ...layer, ...scaledSizes(layer, fullW / short) };
-    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs });
+    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs, pictureSize });
     command((doc) => addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node));
     setSelectedIds(new Set([node.id]));
   }

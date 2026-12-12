@@ -382,6 +382,7 @@ export function useLayoutEnv({
     env,
     version: store.env.version,
     measure: store.env.measure,
+    pictureSize,
     fonts,
     measured: () => store.measured,
     settle,

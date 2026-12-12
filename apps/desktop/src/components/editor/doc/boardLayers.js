@@ -9,6 +9,7 @@ import { layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
 import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode } from "./legacyLayers";
+import { pictureShapeOf } from "./layout";
 import { logoPicture, pictureFromLegacy } from "./pictures";
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -126,6 +127,8 @@ function spanAlong(quad, [dx, dy]) {
 //   layout: resolveArtboard's, that `was` was read from
 //   measure: a text's width, as resolveArtboard's env has it
 //   blobs: as in attachedFromLegacy
+//   pictureSize: resolveArtboard's env's, a sticker's picture's size as decoded; without
+//     it a sticker is the shape its naturalWidth and naturalHeight say
 
 const PICTURE = ["stickerPath", "logoRef", "handwriting", "naturalWidth", "naturalHeight"];
 // What is not a field of the node under the same name. A layer on the artboard is in
@@ -210,11 +213,20 @@ function pictureFieldsOf(layer, blobs) {
 // ── Where it is ──────────────────────────────────────────────────────────────
 
 // A layer's own size on the artboard, before it is turned.
-function sizeOf(layer, { frames, measure }) {
+function sizeOf(layer, { frames, measure, pictureSize, blobs }) {
   const sizes = scaledSizes(layer, widthInR(frames));
   if (layer.type !== "sticker") return nodeSize({ ...layer, ...sizes, type: "text" }, { measure });
-  const { naturalWidth: w, naturalHeight: h } = layer;
+  const { w, h } = stickerShape(layer, { pictureSize, blobs });
   return { w: sizes.scale, h: sizes.scale / (w > 0 && h > 0 ? w / h : 1) };
+}
+
+// A sticker's shape, as the layout has it (pictureShapeOf): its picture's, decoded, where
+// `pictureSize` is given and has it, else the size it was put there with. A logo's is
+// the logo's, which that is.
+function stickerShape(layer, { pictureSize, blobs }) {
+  const natural = { w: layer.naturalWidth, h: layer.naturalHeight };
+  if (!pictureSize || layer.logoRef) return natural;
+  return pictureShapeOf({ source: pictureFromLegacy(layer, blobs).source, natural }, { pictureSize });
 }
 
 // The pins that change. Along an axis it was moved along it is pinned to what it is
@@ -223,12 +235,13 @@ function sizeOf(layer, { frames, measure }) {
 // artboard, or for a template's line of its band) is the same one: written down as it is
 // now, the line would no longer follow its template to a margin of another size.
 // Null for none; all of them for what had no place, an element on the photo.
-function changedPlace(before, changed, now, { frames, layout, measure, isResized = isGrown(changed) }) {
+function changedPlace(before, changed, now, ctx) {
+  const { frames, layout, isResized = isGrown(changed) } = ctx;
   const moved = { h: changed.has("x"), v: changed.has("y") };
   if (!moved.h && !moved.v && !isResized) return null;
   const board = boardBox(layout);
   const { x, y } = centreOnBoard(now, frames, board);
-  const size = sizeOf(now, { frames, measure });
+  const size = sizeOf(now, ctx);
   const made = pinsAt({ x, y }, size, now.rotation, { x: 0, y: 0, w: board.w, h: board.h });
   if (!before) return made;
   const { ew, eh } = extent(size.w, size.h, now.rotation);

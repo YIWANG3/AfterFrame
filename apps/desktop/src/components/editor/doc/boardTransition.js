@@ -277,7 +277,8 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
 
   // `head` below is the document of the history's current entry, if there is one yet.
 
-  const contextOf = (doc, layout) => ({ frames: framesOf(doc), layout, measure: env().measure, blobs });
+  // A sticker resized or put down is the shape it is shown in: its picture's (pictureShapeOf).
+  const contextOf = (doc, layout) => ({ frames: framesOf(doc), layout, measure: env().measure, blobs, pictureSize: env().pictureSize });
 
   // The document with the head's own nodes and, where the template is the same, the head's
   // changes of its elements: where each of the head's would be seen here, as the photo may
@@ -385,7 +386,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   function add(doc, layer, head, { offPhoto = false, locked = false } = {}) {
     if (isOverlayLayer(layer)) throw new RangeError("A wash is the photo's");
     const { [TEMPLATES]: _templates, [PICKED]: picked, ...own } = layer;
-    const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs });
+    const node = placedFromLegacy(own, framesOf(doc), boardBox(layoutOf(doc)), { measure: env().measure, blobs, pictureSize: env().pictureSize });
     const placed = node.type === "text" ? { ...node, autoColor: !picked && !offPhoto } : node;
     return withHeads(addPlaced(doc, locked ? { ...placed, locked: true } : placed), layer, head);
   }

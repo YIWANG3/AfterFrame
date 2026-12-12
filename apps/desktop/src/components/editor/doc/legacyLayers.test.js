@@ -110,4 +110,33 @@ describe("placedAt", () => {
     const { x, y, w, h } = affine.bbox(laidOut(node).quad);
     expect([x + w / 2, y + h / 2, w, h].map((n) => n.toFixed(9))).toEqual([1.2, 1.2, 0.2, 0.2 / 3].map((n) => n.toFixed(9)));
   });
+
+  // A library sticker's entry says 900 × 300 and its file, outline and all, is 924 × 324:
+  // the layout lays it out in the file's shape, and it is put down that shape, as wide as
+  // it was put down.
+  describe("a sticker whose picture is of another shape than it says", () => {
+    const decoded = { w: 924, h: 324 };
+    const sticker = createStickerLayer({ stickerPath: "/library/cat.png", naturalWidth: 900, naturalHeight: 300 }, { id: "cat", scale: 0.05 });
+    const shown = { ...env, pictureSize: (source) => (source.path === "/library/cat.png" ? decoded : null) };
+    const widthOf = (node) => affine.bbox(resolveArtboard(docOf([node]), shown).boxes[node.id].quad).w;
+
+    it("is as wide as it was put down, in the picture's shape", () => {
+      const node = placedAt(sticker, { x: 0.5, y: 1.2 }, size, { measure, pictureSize: shown.pictureSize });
+      expect(node.height).toBeCloseTo((0.05 * 324) / 924, 12);
+      expect(widthOf(node)).toBeCloseTo(0.05, 12);
+    });
+
+    it("without the picture's size, is the shape it says, as it was", () => {
+      const node = placedAt(sticker, { x: 0.5, y: 1.2 }, size, { measure });
+      expect(node.height).toBeCloseTo(0.05 / 3, 12);
+      expect(widthOf(node)).toBeCloseTo((0.05 / 3) * (924 / 324), 12);
+    });
+
+    it("a logo is the logo's shape", () => {
+      const asked = [];
+      const logoOf = createStickerLayer({ stickerPath: "/logo.png", naturalWidth: 300, naturalHeight: 100 }, { id: "logo", scale: 0.2, logoRef: { source: "personal", id: "me", color: null } });
+      const node = placedAt(logoOf, { x: 1.2, y: 1.2 }, size, { measure, pictureSize: (source) => asked.push(source) && decoded });
+      expect([node.height, asked]).toEqual([expect.closeTo(0.2 / 3, 12), []]);
+    });
+  });
 });

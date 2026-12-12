@@ -90,6 +90,7 @@ import { editOf, minZoomOf } from "./editor/state/cropGestures";
 import { useArtboardFit } from "./editor/state/useArtboardFit";
 import { useCarriedCrop } from "./editor/state/useCarriedCrop";
 import { useStickerImageCache } from "./editor/state/useStickerImageCache";
+import { loadSticker } from "./editor/render/stickerPictures";
 import { useLayoutEnv } from "./editor/state/useLayoutEnv";
 import { useDepthModel } from "./editor/state/useDepthModel";
 import { useRendition } from "./editor/state/useRendition";
@@ -353,6 +354,13 @@ export default function EditorOverlay({
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
   const stickerImageCache = useStickerImageCache(layers);
+  // A sticker's picture as the save draws it, for the stage's outline and shape: loading
+  // where it was not asked for yet.
+  const stickerPicture = useCallback((path) => {
+    if (!path) return null;
+    if (!stickerImageCache.has(path)) stickerImageCache.set(path, loadSticker(path));
+    return stickerImageCache.get(path);
+  }, [stickerImageCache]);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
@@ -1212,7 +1220,7 @@ export default function EditorOverlay({
     logoDropActive, handleLogoDrop, handleLogoDragOver, handleLogoDragLeave,
   } = useFramePlacement({
     transformedPreview, normalizedCrop, freeAngle, plain, whenGraded: lutTool.whenGraded,
-    editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, blobs, stickerImageCache, frameToolRef,
+    editorStateRef, editRef, layersRef, layoutRef, measure: layoutEnv.measure, pictureSize: layoutEnv.pictureSize, blobs, stickerImageCache, frameToolRef,
     command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
   });
 
@@ -1852,6 +1860,7 @@ export default function EditorOverlay({
                   lockedIds={lockedLayerIds}
                   hoverId={hoverId}
                   onHover={hoverLayer}
+                  stickerPicture={stickerPicture}
                 />
                 {stageOutlines.map(({ kind, how, rect }) => (
                   <div

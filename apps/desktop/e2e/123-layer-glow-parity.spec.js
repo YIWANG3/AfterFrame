@@ -153,10 +153,9 @@ test.describe("Glow and shadow, on screen and in the file", () => {
 });
 
 // A sticker's outline in the saved file is the one the editor shows: as wide, and of the
-// sticker's own picture, whatever size its layer says the picture is (F19). The editor
-// draws it one way (an SVG filter, clipped to a fifth of the sticker past its edge, sized
-// by the layer's natural size) and the file another (the picture stamped round a circle,
-// sized by the picture as it is decoded): R4's C1 makes them one.
+// sticker's own picture, whatever size its layer says the picture is (F19). Both draw it
+// one way (render/stickerOutline: the picture stamped round a circle, sized by the
+// picture as it is decoded), the editor on a canvas under the sticker's <img>.
 const OUTLINE_FIX = path.join(__dirname, "fixtures", "layer-outline-1600.jpg");
 const OUTLINED = [
   // A 64 × 64 picture with an outline of 24: wider than the editor's filter reaches.
@@ -207,7 +206,7 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     const at = { left: Math.round(rect.x * k), top: Math.round(rect.y * k), width: Math.round(rect.width * k), height: Math.round(rect.height * k) };
     const raw = (img) => img.raw().toBuffer({ resolveWithObject: true });
     screen = await raw(shot.clone().extract(at));
-    file = await raw(sharp(out).removeAlpha().resize(at.width, at.height, { fit: "fill" }));
+    file = await inScreenPixels(out, rect, at, k);
     const png = (p) => sharp(p.data, { raw: { width: p.info.width, height: p.info.height, channels: 3 } }).png();
     await png(screen).toFile(path.join(shots, "screen.png"));
     await png(file).toFile(path.join(shots, "file.png"));
@@ -219,6 +218,34 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(OUTLINE_FIX, { force: true });
   });
+
+  // The saved file in the screen's own pixels: each pixel of the screen's crop takes
+  // the file's colour where that pixel's centre falls on it (bilinear). Not sharp's
+  // resize, as the glow's: enlarging moves the picture half a pixel right and down,
+  // and the photo's edge can lie on half a device pixel (top 99.25 at a scale of 2),
+  // which the crop rounds. A pixel off on every edge is more than a thin sticker's
+  // whole difference: 7.2 against 2.9 for outline-40-natural-off (2026-12-11).
+  const inScreenPixels = async (out, rect, at, k) => {
+    const { data, info } = await sharp(out).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const [w, h] = [info.width, info.height];
+    const sx = (rect.width * k) / w, sy = (rect.height * k) / h;
+    const clamp = (v, most) => Math.max(0, Math.min(most, v));
+    const pixels = Buffer.alloc(at.width * at.height * 3);
+    for (let j = 0; j < at.height; j++) {
+      const v = clamp((at.top + j + 0.5 - rect.y * k) / sy - 0.5, h - 1);
+      const y0 = Math.floor(v), y1 = Math.min(h - 1, y0 + 1), ay = v - y0;
+      for (let i = 0; i < at.width; i++) {
+        const u = clamp((at.left + i + 0.5 - rect.x * k) / sx - 0.5, w - 1);
+        const x0 = Math.floor(u), x1 = Math.min(w - 1, x0 + 1), ax = u - x0;
+        for (let c = 0; c < 3; c++) {
+          const of = (x, y) => data[(y * w + x) * 3 + c];
+          const top = of(x0, y0) * (1 - ax) + of(x1, y0) * ax, bottom = of(x0, y1) * (1 - ax) + of(x1, y1) * ax;
+          pixels[(j * at.width + i) * 3 + c] = Math.round(top * (1 - ay) + bottom * ay);
+        }
+      }
+    }
+    return { data: pixels, info: { width: at.width, height: at.height, channels: 3 } };
+  };
 
   // As the glow's: the mean difference per pixel either of them draws on, over the
   // sticker's part of the photo: { mean, drawn }.
@@ -246,8 +273,6 @@ test.describe("Sticker outlines, on screen and in the file", () => {
 
   for (const layer of OUTLINED) {
     test(layer.id, async () => {
-      // F19: the editor's outline and the file's are not the same today; C1 makes them one.
-      test.fail();
       const { mean } = apart(layer);
       test.info().annotations.push({ type: "mean difference", description: String(mean) });
       expect(mean).toBeLessThan(6);
