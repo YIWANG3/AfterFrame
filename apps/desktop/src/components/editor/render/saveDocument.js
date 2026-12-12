@@ -111,6 +111,7 @@ export async function saveDocument(doc, env, target) {
     mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
+  const output = target.unique ? { unique: true } : {};
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
 
   const log = nextSaveTrace;
@@ -146,7 +147,7 @@ export async function saveDocument(doc, env, target) {
   const grade = lut ? grader(lut) : null;
   if (slices) {
     return await saveSlices({
-      doc, layout, slices, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace,
+      doc, layout, slices, output, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace,
       bridge, capabilities, res: { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit },
     });
   }
@@ -166,7 +167,7 @@ export async function saveDocument(doc, env, target) {
     let saved = null;
     try {
       saved = await bridge.processAndSave({
-        sourcePath: pixelPath, savePath, ...sharp.transform, quality: sharp.quality,
+        sourcePath: pixelPath, savePath, ...output, ...sharp.transform, quality: sharp.quality,
         ...(sharp.metadataPath ? { metadataPath: sharp.metadataPath } : null),
       });
       written = true;
@@ -174,7 +175,7 @@ export async function saveDocument(doc, env, target) {
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
     }
     if (written) {
-      const record = await registered(bridge, savePath, originPath, register);
+      const record = await registered(bridge, saved?.path ?? savePath, originPath, register);
       return { ...record, catalog: null, path: saved?.path ?? savePath, ...made, width: saved?.width ?? null, height: saved?.height ?? null };
     }
   }
@@ -203,11 +204,12 @@ export async function saveDocument(doc, env, target) {
   }
   // The EXIF of the file it is a version of (a RAW's), the XMP the pixels' file's: as the
   // main process's own save has them (saveFile's exifOf).
-  await bridge.saveImage(savePath, bytes, pixelPath, {
-    quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
+  const saved = await bridge.saveImage(savePath, bytes, pixelPath, {
+    ...output, quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
   });
   trace("written");
-  return { ...(await registered(bridge, savePath, originPath, register)), catalog: null, path: savePath, ...made };
+  const path = saved?.path ?? savePath;
+  return { ...(await registered(bridge, path, originPath, register)), catalog: null, path, ...made };
 }
 
 // A width or a long edge as large as the photo or larger is saved at its own size
@@ -232,7 +234,7 @@ function heldToPicture(doc, plan) {
  *   drawn, panel { w: [narrowest, widest], h }; else null
  */
 async function saveSlices(on) {
-  const { doc, layout, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace, bridge, capabilities, res } = on;
+  const { doc, layout, output, slices: { savePaths, onProgress = null }, plan, planOf, picture, pixelPath, version, metadataPath, originPath, encode, grade, register, limit, trace, bridge, capabilities, res } = on;
   // What the caller greys out first (the Export button); here, so that no file is half a set.
   if (!picture) throw new Error("Image not loaded");
   const { region, count } = resolveSlices(doc, layout);
@@ -255,7 +257,7 @@ async function saveSlices(on) {
     let cut = null;
     try {
       cut = await bridge.processAndSavePanels({
-        sourcePath: pixelPath, savePaths, ...sharp.transform, region, count,
+        sourcePath: pixelPath, savePaths, ...output, ...sharp.transform, region, count,
         size: sharp.transform.lattice.expected ? plan.size : null, quality: sharp.quality,
         ...(sharp.metadataPath ? { metadataPath: sharp.metadataPath } : null),
       });
@@ -296,10 +298,10 @@ async function saveSlices(on) {
       // The main process writes each file, and encodes a WebP itself (encodeOutput); the
       // EXIF of the file it is a version of, as Save As.
       const bytes = await encodeOutput(canvas, { ...encode, mainEncodes: bridge.has("processAndSave"), rect });
-      await bridge.saveImage(savePaths[i], bytes, pixelPath, {
-        quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
+      const saved = await bridge.saveImage(savePaths[i], bytes, pixelPath, {
+        ...output, quality: encode.quality, ...(metadataPath && metadataPath !== pixelPath ? { exifPath: metadataPath } : null),
       });
-      await written(i, savePaths[i], rect.width, rect.height);
+      await written(i, saved?.path ?? savePaths[i], rect.width, rect.height);
     }
   } finally {
     releaseCanvasImage(canvas);

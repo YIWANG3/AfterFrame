@@ -1,9 +1,10 @@
 // Rendering in the app's own pipeline, inside the renderer (agentBridge.askRenderer).
 // Shape and ctx: see tools/index.js.
 
+const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { TRANSCODE_RE } = require("../../../shared/formats.mjs");
+const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { thumbnailUrl } = require("./shared");
 
 // A JPEG's quality as an agent asks for it, 92 where it does not: checked before the
@@ -60,6 +61,50 @@ module.exports = (ctx) => {
     source: edit.source === "original" && TRANSCODE_RE.test(String(edit.path)) && out?.route !== "sharp" ? "transcode" : edit.source,
     ...(edit.error ? { source_error: edit.error } : null),
   });
+
+  function versionOf(assetId, newId, file) {
+    if (!newId || !file) throw new Error("No registered version returned for the edit.");
+    rememberPreview(newId, null, null);
+    deps.broadcastCatalogChanged?.("assets", { ids: [assetId] });
+    return {
+      source_asset_id: assetId,
+      new_asset_id: newId,
+      path: file,
+      thumbnail_url: thumbnailUrl(port, newId),
+    };
+  }
+
+  async function renderEdit(assetId, recipe, format) {
+    if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+    const detail = await commands.assetDetail({ assetId });
+    if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
+    // Resolve the pixels before the renderer's timeout starts: a RAW's
+    // first render takes seconds. Register against the asset's own file.
+    const edit = await pixelsOf(detail);
+    const stem = path.parse(detail.image_path).name;
+    const name = recipe.textOverlay
+      ? `${stem}_text_${randomUUID().slice(0, 8)}.${exportExtension(detail.image_path)}`
+      : `${stem}_edit_${Date.now()}.${format === "png" ? "png" : "jpg"}`;
+    const savePath = path.join(derivedOutputDir(), name);
+    const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
+      pixelPath: edit.path,
+      originPath: detail.image_path,
+      assetId: detail.asset_id ?? assetId,
+      savePath,
+      ...recipe,
+    }));
+    // add_text has always returned the catalog's canonical path, even
+    // when its derived directory is reached through a symlink.
+    const file = recipe.textOverlay ? out.asset?.image_path ?? out.saved_path : out.saved_path;
+    return {
+      ...versionOf(assetId, out.asset?.asset_id, file),
+      width: out.width,
+      height: out.height,
+      ...smallerOf(out),
+      ...sourceOf(edit, out),
+    };
+  }
+
   return [
     {
       name: "get_editor_capabilities",
@@ -162,6 +207,50 @@ module.exports = (ctx) => {
       },
     },
     {
+      name: "add_text",
+      description:
+        "Add one text block to a new version of a photo. The block center (x,y) uses fractions of the upright " +
+        "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. With the app window open this " +
+        "uses edit_asset's text renderer, retaining JPEG, PNG or WebP and saving other formats as JPEG. " +
+        "Without a window the sidecar draws the text with system fonts on supported originals. Handles CJK.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          asset_id: { type: "string" },
+          text: { type: "string" },
+          x: { type: "number", description: "Normalized center x (0-1), default 0.5" },
+          y: { type: "number", description: "Normalized center y (0-1), default 0.9" },
+          size: { type: "number", description: "Font height as a fraction of image height, default 0.05" },
+          color: { type: "string", description: "Hex color, default #FFFFFF" },
+          stroke_color: { type: "string", description: "Outline color, default #000000" },
+          stroke_width: { type: "number", description: "Outline width in px; default scales with size" },
+          opacity: { type: "number", description: "0-1, default 1" },
+          align: { type: "string", enum: ["left", "center", "right"] },
+        },
+        required: ["asset_id", "text"],
+      },
+      async handler(args) {
+        requireCatalog();
+        const assetId = String(args.asset_id);
+        const text = String(args.text ?? "");
+        if (!text.trim()) throw new Error("text is empty");
+        if (args.align && !["left", "center", "right"].includes(args.align)) throw new Error("align must be left, center or right");
+        if (args.stroke_width != null && !Number.isInteger(args.stroke_width)) throw new Error("stroke_width must be a whole number");
+        const textOverlay = {
+          text, x: args.x, y: args.y, size: args.size,
+          color: args.color, strokeColor: args.stroke_color, strokeWidth: args.stroke_width,
+          opacity: args.opacity, align: args.align,
+        };
+        // On macOS the last window can close while MCP stays up. Decide before
+        // dispatch: a timed-out renderer could still register its version.
+        if (deps.getMainWindow && !deps.getMainWindow()) {
+          const saved = await commands.addText({ assetId, ...textOverlay });
+          return versionOf(assetId, saved.asset_id, saved.image_path || saved.path);
+        }
+        return renderEdit(assetId, { textOverlay, quality: 95 });
+      },
+    },
+    {
       name: "edit_asset",
       description:
         "Composite edit on one photo using the app's editor pipeline: geometry (crop rect / rotation / flip), " +
@@ -183,7 +272,7 @@ module.exports = (ctx) => {
         "Non-destructive: the result is a new derived version in the original's version stack (a RAW's is paired with " +
         "the RAW, with its EXIF, and heads a stack of its own); a file that could not be registered in the catalog is an " +
         "error, and removed. " +
-        "Requires the app window to be open. For a plain crop use crop_assets; for one-line text add_text also works.",
+        "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
         properties: {
@@ -249,45 +338,14 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
-        const detail = await commands.assetDetail({ assetId: String(args.asset_id) });
-        if (!detail?.image_path) throw new Error(`No file path for asset ${args.asset_id}.`);
-        const hasWork = args.geometry || args.canvas || (args.layers || []).length;
-        if (!hasWork) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
+        const { geometry, canvas, layers } = args;
+        if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
         const quality = qualityOf(args);
         const refused = recipeError(args);
         if (refused) throw new Error(refused);
-        // Before the renderer is asked, whose wait is for the drawing: a RAW's
-        // first render takes seconds.
-        const edit = await pixelsOf(detail);
-        const derivedDir = derivedOutputDir();
-        const ext = args.format === "png" ? ".png" : ".jpg";
-        const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
-        const savePath = path.join(derivedDir, `${stem}_edit_${Date.now()}${ext}`);
-        const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
-          // The pixels are read from one file; the result is a version of the
-          // asset's own, with its EXIF (a RAW's rendition and the RAW).
-          pixelPath: edit.path,
-          originPath: detail.image_path,
-          assetId: detail.asset_id ?? String(args.asset_id),
-          savePath,
-          geometry: args.geometry || {},
-          canvas: args.canvas || {},
-          layers: args.layers || [],
-          quality,
-        }));
-        rememberPreview(out.asset?.asset_id, null, null);
-        deps.broadcastCatalogChanged?.("assets", { ids: [String(args.asset_id)] });
-        return {
-          source_asset_id: String(args.asset_id),
-          new_asset_id: out.asset?.asset_id,
-          path: out.saved_path,
-          width: out.width,
-          height: out.height,
-          ...smallerOf(out),
-          thumbnail_url: out.asset?.asset_id ? thumbnailUrl(port, out.asset.asset_id) : undefined,
-          ...sourceOf(edit, out),
-        };
+        return renderEdit(String(args.asset_id), {
+          geometry: geometry || {}, canvas: canvas || {}, layers: layers || [], quality,
+        }, args.format);
       },
     },
     {

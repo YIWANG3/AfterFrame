@@ -32,6 +32,7 @@ AfterFrame is a photo library app on the user's computer. While it runs, it serv
 - People and pets: `list_people`, `update_person` to name, merge or hide groups.
 - Location: `set_asset_location`.
 - Crops, collages, frames and text: `crop_assets`, `render_collage`, `apply_frame`, `edit_asset`. Check `get_editor_capabilities` for valid template and font ids first. `edit_asset` and `apply_frame` accept `quality`; RAW works. Results land in the library as new photos or versions, and the original files are left as they are. None of these tools writes over a photo; only the user can, with Overwrite in the app's editor.
+- For a single text block, `add_text` uses the editor when a window is open. Its `size` is a fraction of the photo's height (`edit_asset` uses width). `stroke_width` is in pixels. Without a window it uses system fonts and supports fewer source formats.
 - Exports to a folder: `export_assets`.
 - `delete_assets` removes photos from the library. The original files stay on disk; files AfterFrame made inside the catalog (edits, collages, frames) go to the Trash. Confirm with the user first unless they asked for it in so many words.
 

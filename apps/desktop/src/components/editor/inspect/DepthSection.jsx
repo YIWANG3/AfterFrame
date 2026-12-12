@@ -7,7 +7,7 @@
 import { useTranslation } from "react-i18next";
 import { Layers, Sparkles } from "lucide-react";
 import api from "../../../api";
-import { Chip, SliderRow } from "../../../ui";
+import { AdvancedOptions, Chip, SliderRow } from "../../../ui";
 import { LOCKED_HINT_KEY } from "../../DesktopOnly";
 import { Section } from "../text/controls";
 
@@ -109,9 +109,10 @@ export default function DepthSection({
           </label>
         </>
       )}
-      {/* The model: the one the app comes with, or a file of the user's, by its name. */}
-      <div className="mt-2">
-        <div className="mb-1 text-[10px] uppercase tracking-wide text-muted2">{t("text.depth.model")}</div>
+      <AdvancedOptions
+        label={t("text.depth.model")}
+        status={depthModel && t(custom ? "text.depth.customModel" : "text.depth.modelBundled")}
+      >
         <div className="flex min-w-0 gap-1.5">
           <Chip
             variant="option"
@@ -134,7 +135,7 @@ export default function DepthSection({
             <span className="block truncate">{custom ? depthModel.name : t("text.depth.modelCustom")}</span>
           </Chip>
         </div>
-      </div>
+      </AdvancedOptions>
     </Section>
   );
 }

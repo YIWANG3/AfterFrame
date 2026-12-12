@@ -14,7 +14,7 @@ const {
   makeFrames, rotatedBounds, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
-const { writeWhole } = require("../atomicReplace");
+const { writeWhole, writeNew } = require("../atomicReplace");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
@@ -93,6 +93,24 @@ function register({
     return result.filePaths[0];
   });
 
+  // Fixed destinations must still be mounted. Only the optional single
+  // subfolder may be created, never the parent of a missing destination.
+  ipcMain.handle("workspace:prepare-export-directory", async (_event, folder, child) => {
+    if (typeof folder !== "string" || !path.isAbsolute(folder)) return null;
+    try {
+      if (!(await fs.promises.stat(folder)).isDirectory()) return null;
+      if (!child) return folder;
+      if (typeof child !== "string" || /[/\\:\0]/.test(child) || child === "." || child === "..") return null;
+      const dir = path.join(folder, child);
+      await fs.promises.mkdir(dir).catch((err) => {
+        if (err.code !== "EEXIST") throw err;
+      });
+      return (await fs.promises.lstat(dir)).isDirectory() ? dir : null;
+    } catch {
+      return null;
+    }
+  });
+
   ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath, options) => {
     if (!targetPath) throw new Error("Missing target path");
     const quality = qualityOf(options);
@@ -106,7 +124,7 @@ function register({
     // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
     // file's (a RAW's edit), the XMP the pixels' file's all the same.
     const exifPath = options?.exifPath ? String(options.exifPath) : null;
-    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath });
+    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath, ...(options?.unique ? { unique: true } : {}) });
   });
 
   // Orientation + user transforms + crop, as one sharp pipeline positioned at
@@ -298,6 +316,10 @@ function register({
 
     const exif = await exifOf(options);
     const pipeline = await encodeRegion({ ...options, exif }, exportFormatForTarget(savePath));
+    if (options.unique) {
+      const { path: actual, result } = await writeNew(savePath, (temp) => pipeline.toFile(temp));
+      return { path: actual, width: result.width, height: result.height };
+    }
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
     // Beside the target first: it may be the very file the pixels are read
     // from, under a name that doesn't show it (another case, a link).
@@ -353,8 +375,10 @@ function register({
       // Lossless to the writer, which encodes it to the panel's format (as save-image).
       const png = await sharp(data, { raw, limitInputPixels: false }).extract(window).png().toBuffer();
       addAllowedMediaDir?.(path.dirname(savePath));
-      await writeImageWithSourceMetadata(savePath, png, sourcePath, { quality, ...(parts ? { parts } : { exifPath: metadataPath }) });
-      panels.push({ path: savePath, width: window.width, height: window.height, index, window });
+      const saved = await writeImageWithSourceMetadata(savePath, png, sourcePath, {
+        quality, ...(options.unique ? { unique: true } : {}), ...(parts ? { parts } : { exifPath: metadataPath }),
+      });
+      panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
     }
     const widths = [...new Set(windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");
     console.log(`[process-and-save-panels] ${count} × ${widths}×${windows[0].height} from ${cut.w}×${cut.h} in ${Date.now() - t0}ms → ${path.dirname(savePaths[0])}`);

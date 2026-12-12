@@ -134,6 +134,8 @@ test("only the native picker can add an executable, and removing it revokes it",
   const add = handlers["app:add-editor"];
   const show = handlers["app:set-editor-visible"];
   const open = handlers["app:open-in-editor"];
+  const choose = handlers["app:set-default-editor"];
+  await assert.rejects(choose(null, exe), /Unknown or hidden/);
   assert.equal(await add(), null);
   picked = menu.exe("Photo Lab/readme.txt");
   assert.equal(await add(), false);
@@ -142,9 +144,14 @@ test("only the native picker can add an executable, and removing it revokes it",
   picked = exe;
   await add();
   assert.deepEqual((await add()).map((ed) => ed.label), ["Photo Lab"]);
+  assert.equal((await choose(null, exe))[0].isDefault, true);
+  assert.equal((await choose(null, null))[0].isDefault, false);
+  assert.equal((await choose(null, exe))[0].isDefault, true);
   assert.deepEqual(await open(null, [], exe), { ok: false, unavailable: true });
   assert.deepEqual(await show(null, exe, false), []);
   assert.deepEqual(await open(null, [], exe), { ok: false });
+  assert.equal(settings.externalEditors.defaultEditor, null);
+  await assert.rejects(choose(null, exe), /Unknown or hidden/);
   assert.equal(settings.locale, "zh-CN");
   assert.ok(fs.existsSync(exe));
 });

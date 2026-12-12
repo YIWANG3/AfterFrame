@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const { renameWithRetry, replaceFile, writeWhole, removeUnfinished } = require("./atomicReplace");
+const { renameWithRetry, replaceFile, writeWhole, writeNew, removeUnfinished } = require("./atomicReplace");
 
 const OLD = Buffer.from("the old photo");
 const NEW = Buffer.from("the new photo, a little longer");
@@ -21,6 +21,26 @@ function folder(t) {
   fs.writeFileSync(photo, OLD);
   return { dir, photo };
 }
+
+test("concurrent exports keep the old file and publish each finished copy under a different name", async (t) => {
+  const { dir, photo } = folder(t);
+  const results = await Promise.all(["first", "second"].map((body) =>
+    writeNew(photo, (file) => fs.promises.writeFile(file, body))));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["photo 2.jpg", "photo 3.jpg", "photo.jpg"]);
+  assert.deepEqual(fs.readFileSync(photo), OLD);
+  assert.deepEqual(results.map((saved) => fs.readFileSync(saved.path, "utf8")), ["first", "second"]);
+});
+
+test("a failed preset export leaves no placeholder and never recreates a disconnected folder", async (t) => {
+  const { dir, photo } = folder(t);
+  await assert.rejects(writeNew(photo, async (temp) => {
+    await fs.promises.writeFile(temp, NEW);
+    throw new Error("interrupted");
+  }), /interrupted/);
+  assert.deepEqual(fs.readdirSync(dir), ["photo.jpg"]);
+  await assert.rejects(writeNew(path.join(dir, "gone", "photo.jpg"), (temp) => fs.promises.writeFile(temp, NEW)), { code: "ENOENT" });
+  assert.deepEqual(fs.readdirSync(dir), ["photo.jpg"]);
+});
 
 const failing = (code) => async () => { throw Object.assign(new Error(code), { code }); };
 

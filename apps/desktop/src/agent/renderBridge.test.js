@@ -86,6 +86,33 @@ async function edit(payload) {
 const calls = (name) => io.calls.filter(([call]) => call === name).map(([, ...args]) => args);
 
 describe("edit_asset's handler", () => {
+  it("converts add_text defaults using the decoded height for type and pixels for the outline", async () => {
+    const fonts = vi.fn();
+    io.fonts = fonts;
+    const reply = await edit({ ...RAW, textOverlay: { text: "雪" }, quality: 95 });
+    expect(reply).toMatchObject({ layers: 1, asset: { asset_id: "new" }, width: 1200, height: 800, route: "canvas" });
+    expect(fonts.mock.calls[0][0][0]).toMatchObject({
+      text: "雪", x: 0.5, y: 0.9, align: "center", fontSize: 40 * 1920 / 1200,
+      fillColor: "#FFFFFF", opacity: 100, strokeEnabled: true, strokeColor: "#000000", strokeWidth: 2 * 1920 / 1200,
+    });
+    expect(calls("encodeCanvas")).toEqual([["image/jpeg", 0.95]]);
+    expect(calls("quickRegister")).toEqual([["/out/IMG_1_edit.jpg", RAW.originPath]]);
+  });
+
+  it("keeps add_text's minimum, half-pixel rounding, disabled stroke and zero opacity", async () => {
+    const fonts = vi.fn();
+    io.fonts = fonts;
+    await edit({ ...RAW, textOverlay: { text: "雪", x: 0, y: 0, size: 0, opacity: 0, strokeWidth: 0 } });
+    expect(fonts.mock.calls[0][0][0]).toMatchObject({
+      x: 0, y: 0, fontSize: 8 * 1920 / 1200, opacity: 0, strokeEnabled: false,
+    });
+    await edit({ ...RAW, textOverlay: { text: "雪", size: 50.5 / 800, opacity: 1.3, color: "#f0a8" } });
+    expect(fonts.mock.calls[1][0][0]).toMatchObject({
+      fontSize: 50 * 1920 / 1200, opacity: 100, strokeWidth: 2 * 1920 / 1200,
+      fillColor: "#ff00aa", fillOpacity: 136 / 255 * 100,
+    });
+  });
+
   it("on a canvas: reads the rendition, writes the RAW's EXIF, registers a version of the RAW, at the quality asked", async () => {
     const reply = await edit({ ...RAW, layers: [CAPTION], quality: 40 });
     expect(reply).toMatchObject({ saved_path: "/out/IMG_1_edit.jpg", layers: 1, asset: { asset_id: "new" }, width: 1200, height: 800, route: "canvas" });

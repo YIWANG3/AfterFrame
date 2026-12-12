@@ -173,10 +173,9 @@ function createTaskStarters({
     return formatJobStatus(job);
   }
 
-  // A request made while an import runs is not imported here: the caller
-  // gets that import back, marked `busy`, and queues its own (the window's
-  // pendingImport; ./pipeline.js for the agent and the sample catalog).
-  async function startImportTask(options) {
+  // The pipeline serializes this check and the launch, and keeps a busy
+  // request in its queue until the current import ends.
+  async function startImportTask(options, checkCatalog = () => {}) {
     const mode = String(options?.mode || "combined");
     const rawDirs = [...new Set((options?.rawDirs || []).filter(Boolean))];
     const imageDirs = [...new Set((options?.imageDirs || []).filter(Boolean))];
@@ -189,11 +188,13 @@ function createTaskStarters({
       throw new Error("choose at least one image folder");
     }
     const current = await latestJobStatus("import");
+    checkCatalog();
     if (current.running) {
       return { ...current, busy: true };
     }
     const job = await createJob("import", { raw_dirs: rawDirs, image_dirs: imageDirs, mode },
       { priority: options?.auto === true ? PRIORITY.auto : PRIORITY.user });
+    checkCatalog();
     launchSidecarJob(jobArgv.importJob({
       jobId: job.job_id,
       mode,

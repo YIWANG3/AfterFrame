@@ -385,48 +385,6 @@ module.exports = (ctx) => {
       },
     },
     {
-      name: "add_text",
-      description:
-        "Render a text overlay onto a photo (caption, date stamp, watermark text). Position/size are " +
-        "normalized 0-1 (x,y = text center; size = fraction of image height). Handles CJK. Non-destructive: " +
-        "the result is a new derived version in the original's version stack. For rich multi-layer layouts " +
-        "the user has the app's editor — this is the simple one-line variant.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          asset_id: { type: "string" },
-          text: { type: "string" },
-          x: { type: "number", description: "Normalized center x (0-1), default 0.5" },
-          y: { type: "number", description: "Normalized center y (0-1), default 0.9" },
-          size: { type: "number", description: "Font height as a fraction of image height, default 0.05" },
-          color: { type: "string", description: "Hex color, default #FFFFFF" },
-          stroke_color: { type: "string", description: "Outline color, default #000000" },
-          stroke_width: { type: "number", description: "Outline width in px; default scales with size" },
-          opacity: { type: "number", description: "0-1, default 1" },
-          align: { type: "string", enum: ["left", "center", "right"] },
-        },
-        required: ["asset_id", "text"],
-      },
-      async handler(args) {
-        requireCatalog();
-        const payload = await commands.addText({
-          assetId: String(args.asset_id),
-          text: String(args.text),
-          x: args.x, y: args.y, size: args.size,
-          color: args.color, strokeColor: args.stroke_color, strokeWidth: args.stroke_width,
-          opacity: args.opacity, align: args.align,
-        });
-        rememberPreview(payload.asset_id, null, null);
-        deps.broadcastCatalogChanged?.("assets", { ids: [String(args.asset_id)] });
-        return {
-          source_asset_id: String(args.asset_id),
-          new_asset_id: payload.asset_id,
-          path: payload.image_path || payload.path,
-          thumbnail_url: payload.asset_id ? thumbnailUrl(port, payload.asset_id) : undefined,
-        };
-      },
-    },
-    {
       name: "generate_previews",
       description:
         "Generate preview thumbnails for specific assets — 'hd' (2000px) before view_assets on detail-critical " +

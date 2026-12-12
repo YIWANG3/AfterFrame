@@ -11,6 +11,7 @@
 | [developer-setup.md](developer-setup.md) | 开发环境、命令、质量门（lint / 单测 / E2E / Python ruff+mypy） |
 | [../apps/desktop/features/README.md](../apps/desktop/features/README.md) | feature module 的目录形状和约定（清单、`electron/`、`renderer/`、测试和 lint 怎么找到它们）；已迁：LUT（#257）、AI 重绘（#258）、贴纸提取（#259）；清单 v2 的字段表在文末；每个功能自己的 i18n namespace |
 | [agent-native-mcp.md](agent-native-mcp.md) | 内嵌 MCP server 设计与 38 个 tool 的现状（顶部状态行持续更新） |
+| [web-scope.md](web-scope.md) | 在线体验支持的操作、手机布局、照片和密钥的存储范围、功能取舍与验证 |
 | [settings-scope.md](settings-scope.md) | 哪些设置属于 app、哪些属于 catalog |
 | [auto-update.md](auto-update.md) | 应用内更新：去哪找新版本、每个 Mac 包的 channel、发版要传的文件、发版前怎么手动验真替换 |
 | [naming.md](naming.md) | 产品为什么有四个名字（AfterFrame / media-workspace / …） |
@@ -27,7 +28,6 @@
 | [tags-redesign.md](tags-redesign.md) | 标签分组 / 同义归并 / 标签页：设计与实现备注（2026-11-09，schema 14，feat/tag-groups） |
 | [geo-map-design.md](geo-map-design.md) | Phase 1（GPS）+ Phase 2（AI 地名离线解析）已实现；Phase 3 未开始 |
 | [mcp-parity-plan.md](mcp-parity-plan.md) | Phase 1–2 已实现（17→34 tools）；Phase 3–4 未开始 |
-| [web-app-plan.md](web-app-plan.md) | Phase 0 + Phase 1 骨架已实现 |
 | [liquid-glass-redesign.md](liquid-glass-redesign.md) | 视觉重构的调研、原型与定调；材质规则是现行约束 |
 | [local-models-plan.md](local-models-plan.md) | 本地小模型与开源库的扩展规划（不做修图、不碰 1 GB 以上）：A 近似重复/相似照片第一步已实现（feat/similar-images），挑片、OCR、视频场景、语义搜索、离线标签待做 |
 | [lut-plan.md](lut-plan.md) | 套 LUT 的编辑器工具：P1（只做 Mac）已随 0.5.11 发布（#190），2026-11-02 迁成 `features/lut/`；P2 未开始 |
@@ -45,6 +45,7 @@
 
 | 文档 | 落地 |
 |---|---|
+| [web-app-plan.md](web-app-plan.md) | Web 版早期方案，当前支持范围见 [web-scope.md](web-scope.md) |
 | [next-features-plan.md](next-features-plan.md) | A MCP 接入配置、B 导入后分析人脸、D 智能合集（#91/#102）、E 相框模板与水印档案（#103/#107）已落地；C 手动地点搁置，F 拷贝/粘贴编辑暂停（草稿 PR #89 已关闭） |
 | [people-recognition-design.md](people-recognition-design.md) | 本地人物识别，已实现（`ipc/people.js`、`db/people.py`、`native/people-worker.swift`）；0.5.7 起 ArcFace 模型随 app 内置 |
 | [integration-plan.md](integration-plan.md) | 「打开方式」和监听文件夹，两项都已落地（`IntegrationsSettings.jsx`、`electron/watcher.js`，e2e 16 / 17）；文中「灯箱懒切换」一条已撤回 |

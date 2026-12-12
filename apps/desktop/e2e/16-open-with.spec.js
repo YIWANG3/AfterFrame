@@ -60,6 +60,9 @@ test.describe("Open with external editor", () => {
     const [ed] = await window.evaluate(() => window.mediaWorkspace.detectEditors());
     test.skip(!ed, "no supported editor installed");
     await manage();
+    const choice = settings().getByRole("combobox", { name: "Default external editor" });
+    await choice.selectOption(ed.appPath);
+    await expect(choice).toHaveValue(ed.appPath);
     await button(settings(), `Remove ${ed.label} from the menu`).click();
     await expect(button(settings(), `Restore ${ed.label}`)).toBeVisible();
     await window.keyboard.press("Escape");
@@ -69,15 +72,15 @@ test.describe("Open with external editor", () => {
     await button(menu(), "Manage Applications…").click();
     await button(settings(), `Restore ${ed.label}`).click();
     await expect(button(settings(), `Remove ${ed.label} from the menu`)).toBeVisible();
+    await expect(choice).toHaveValue("");
     await window.keyboard.press("Escape");
     await openWith();
     await expect(button(menu(), ed.label)).toBeVisible();
     await window.keyboard.press("Escape");
   });
 
-  test("add an app, open the selected originals in it, and remove it without uninstalling", async () => {
+  async function stubEditor(label) {
     const win = process.platform === "win32";
-    const label = "Photo Lab";
     const editor = path.join(userDataDir, label + (win ? ".exe" : ".app"));
     if (win) fs.writeFileSync(editor, "");
     else fs.mkdirSync(editor);
@@ -101,6 +104,13 @@ test.describe("Open with external editor", () => {
         return child;
       };
     }, editor);
+    const args = win ? [editor] : ["/usr/bin/open", "-a", editor];
+    const calls = () => app.evaluate(() => globalThis.__editorCalls);
+    return { label, args, calls, editor };
+  }
+
+  test("add an app, open the selected originals in it, and remove it without uninstalling", async () => {
+    const { label, args, calls, editor } = await stubEditor("Photo Lab");
     await manage();
     const add = button(settings(), "Add Application…");
     const remove = button(settings(), `Remove ${label} from the menu`);
@@ -113,8 +123,6 @@ test.describe("Open with external editor", () => {
     await window.reload();
     await expect(cards().first()).toBeVisible({ timeout: 15_000 });
     const paths = await Promise.all([0, 1, 2, 3].map((n) => cards().nth(n).getAttribute("data-image-path")));
-    const args = win ? [editor] : ["/usr/bin/open", "-a", editor];
-    const calls = () => app.evaluate(() => globalThis.__editorCalls);
     await cards().first().click();
     await cards().nth(2).click({ modifiers: ["Shift"] });
     await openWith(1, 3);
@@ -155,6 +163,66 @@ test.describe("Open with external editor", () => {
     await openWith();
     await expect(button(menu(), label)).toHaveCount(0);
     expect(fs.existsSync(editor)).toBe(true);
+    await window.keyboard.press("Escape");
+  });
+
+  test("the shortcut uses the chosen app for the selection or just the lightbox photo, and follows a rebind", async () => {
+    const { label, args, calls, editor } = await stubEditor("Batch Studio");
+    const choice = settings().getByRole("combobox", { name: "Default external editor" });
+    const chord = "ControlOrMeta+e";
+    await cards().first().click();
+    // No implicit first app, even when editors were detected.
+    await window.keyboard.press(chord);
+    await button(settings(), "Add Application…").click();
+    await expect(button(settings(), `Remove ${label} from the menu`)).toBeVisible();
+    await expect(choice).toHaveValue("");
+    await choice.selectOption(editor);
+    await expect(choice).toHaveValue(editor);
+    await window.keyboard.press("Escape");
+    await window.reload();
+    await expect(cards().first()).toBeVisible({ timeout: 15_000 });
+
+    const first = await cards().first().getAttribute("data-image-path");
+    const second = await cards().nth(1).getAttribute("data-image-path");
+    await cards().first().click();
+    await cards().nth(1).click({ modifiers: ["Shift"] });
+    await openWith(1, 2);
+    await expect(button(menu(), label)).toContainText(process.platform === "darwin" ? "⌘E" : "Ctrl+E");
+    await window.keyboard.press("Escape");
+    await window.keyboard.down(process.platform === "darwin" ? "Meta" : "Control");
+    await window.keyboard.down("e");
+    await window.keyboard.down("e"); // key repeat must not launch twice
+    await window.keyboard.up("e");
+    await window.keyboard.up(process.platform === "darwin" ? "Meta" : "Control");
+    const batch = [...args, first, second];
+    await expect.poll(calls).toEqual([batch]);
+
+    await window.keyboard.press("Space");
+    await expect(window.locator("[data-lightbox-viewport]")).toBeVisible();
+    await window.keyboard.press(chord);
+    await expect.poll(calls).toEqual([batch, [...args, second]]);
+    await window.keyboard.press("Escape");
+    await window.keyboard.press("ControlOrMeta+Slash");
+    const row = settings().locator("[data-shortcut-row='photo.openExternal']");
+    await row.locator("[data-shortcut-key='Mod+KeyE']").click();
+    await window.keyboard.press("k");
+    await expect(row.locator("[data-shortcut-key='KeyK']")).toBeVisible();
+    await window.keyboard.press("Escape");
+
+    await cards().first().click();
+    await openWith();
+    await expect(button(menu(), label)).toContainText("K");
+    await window.keyboard.press("Escape");
+    await window.keyboard.press(chord);
+    await window.keyboard.press("k");
+    await expect.poll(calls).toEqual([batch, [...args, second], [...args, first]]);
+    await manage();
+    await button(settings(), `Remove ${label} from the menu`).click();
+    await expect(button(settings(), `Remove ${label} from the menu`)).toHaveCount(0);
+    await window.keyboard.press("Escape");
+    await window.keyboard.press("k");
+    await expect(settings().getByText("External editors", { exact: true })).toBeVisible();
+    expect(await calls()).toHaveLength(3);
     await window.keyboard.press("Escape");
   });
 });

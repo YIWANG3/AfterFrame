@@ -57,6 +57,23 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
   await expect(page.getByText("ISO 3200")).toBeVisible();
 });
 
+test("a second drop while the first photo decodes imports both photos", async ({ page }) => {
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...args) => {
+      window.createImageBitmap = decode;
+      await new Promise((resolve) => { window.releaseFirstPhoto = resolve; });
+      return decode(...args);
+    };
+  });
+  await dropFiles(page, [FIXTURE]);
+  await page.waitForFunction(() => Boolean(window.releaseFirstPhoto));
+  await dropFiles(page, [FIXTURE2]);
+  await page.evaluate(() => window.releaseFirstPhoto());
+  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
+  await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
+});
+
 test("imported photos stay session-only and reset on reload", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
@@ -177,4 +194,45 @@ test("ignores macOS metadata companions during browser import", async ({ page })
   await expect(card(page, "portrait")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
   await expect(card(page, "._portrait")).toHaveCount(0);
+});
+
+test("a repaint provider and its model persist without contacting it in a regular edit", async ({ page }) => {
+  let requests = 0;
+  await page.route("https://generativelanguage.googleapis.com/**", (route) => {
+    requests++;
+    return route.fulfill({ json: { models: [
+      { name: "models/image-first", displayName: "First", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/image-second", displayName: "Second", supportedGenerationMethods: ["generateContent"] },
+    ] } });
+  });
+
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.locator("[data-settings-overlay]");
+  await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+  await settings.getByRole("button", { name: "Add provider" }).click();
+  await page.getByPlaceholder("Provider name").fill("Web test");
+  await page.getByPlaceholder("nb_live_xxx...").fill("test-only");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(settings.getByText("Web test", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await dropFiles(page, [FIXTURE]);
+  await card(page, "IMG_0695-Enhanced-NR-3").click();
+  await page.keyboard.press("e");
+  await expect(page.getByTestId("tool-crop")).toBeVisible();
+  expect(requests).toBe(0);
+  await page.getByTestId("tool-ai-repaint").click();
+  const model = page.locator('[data-editor-panel="ai"]').getByRole("combobox").nth(1);
+  await expect(model).toHaveValue("image-first");
+  await model.selectOption("image-second");
+  await expect(model).toHaveValue("image-second");
+  expect(requests).toBe(1);
+
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("navigation").getByRole("button", { name: "AI Repaint" }).click();
+  await expect(settings.getByText("Web test", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("combobox")).toHaveValue("image-second");
+  expect(requests).toBe(1);
 });

@@ -7,6 +7,7 @@
 // does (whatever two chunks share runs before either), so the phone's specs run
 // on the build too: what they check hangs on a switch read before the app. So
 // does the map's: only the build shows whether the worker file is shipped.
+// The capture sort runs against the same four photos as the desktop test.
 // testMatch takes file names: a regular expression is matched against the
 // whole absolute path.
 const { defineConfig } = require("@playwright/test");
@@ -19,7 +20,7 @@ module.exports = defineConfig({
   use: { trace: "retain-on-failure" },
   projects: [
     { name: "dev", use: { baseURL: "http://127.0.0.1:5190" } },
-    { name: "built", testMatch: ["08-try-phone.spec.js", "09-web-map.spec.js"], use: { baseURL: "http://127.0.0.1:5192" } },
+    { name: "built", testMatch: ["08-try-phone.spec.js", "09-web-map.spec.js", "10-capture-sort.spec.js"], use: { baseURL: "http://127.0.0.1:5192" } },
   ],
   webServer: [
     {
