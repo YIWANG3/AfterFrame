@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import api from "../api";
-import { exportDirectory, exportOptions, inFolder, saveTarget } from "./presets";
+import { exportDirectory, exportName, exportOptions, inFolder, saveTarget } from "./presets";
 
 vi.mock("../api", () => ({ default: { pickSavePath: vi.fn(), pickDirectory: vi.fn(), prepareExportDirectory: vi.fn() } }));
 
@@ -8,6 +8,11 @@ const preset = { destination: "source", subfolder: "Edits", format: "jpeg", qual
 const t = (key) => key;
 
 describe("desktop export presets", () => {
+  it("gives even an extensionless photo its export suffix", () => {
+    expect(exportName("/folder.with.dots/portrait", preset)).toBe("/folder.with.dots/portrait.jpg");
+    expect(exportName("photo.v2.tiff", preset)).toBe("photo.v2.jpg");
+  });
+
   it("keeps the tool defaults and the system's cancel result without a preset", async () => {
     const defaults = { defaultPath: "a.png", filters: [] };
     api.pickSavePath.mockResolvedValueOnce(null);

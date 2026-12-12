@@ -20,7 +20,9 @@ import { bool, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, write
 import { EXPORT_WIDTHS, MAX_SPACING_PX } from "./collage/PanelControls";
 import { Button, Checkbox, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
-import { LayerScope, insideRefs, useLayer } from "../ui/layers";
+import { LayerScope, insideRefs, ownsKeys, useLayer } from "../ui/layers";
+import { matchShortcut, shortcutLabel, useShortcuts } from "../shortcuts/store";
+import { shouldIgnoreKey } from "./editor/keys";
 import { parentDir } from "./editor/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
@@ -1022,6 +1024,22 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     }
   }
 
+  useShortcuts();
+  const exportCurrent = mode === "batch" ? handleBatchExport : handleExport;
+  const canExport = !exporting && (mode === "batch" ? groups.length > 0 : images.length >= 2);
+  const onExportKey = useEffectEvent((event) => {
+    if (event.defaultPrevented || !ownsKeys(collageLayer) || shouldIgnoreKey(event)) return;
+    if (matchShortcut(event, ["global"])?.id !== "app.export") return;
+    event.preventDefault();
+    if (!event.repeat && canExport) void exportCurrent();
+  });
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event) => onExportKey(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
   // Exclude IDs for picker
   const excludeIds = useMemo(() => new Set(images.map((img) => img.asset_id)), [images]);
 
@@ -1076,8 +1094,9 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
             variant="tint"
             pill
             size="sm"
-            onClick={mode === "batch" ? handleBatchExport : handleExport}
-            disabled={exporting || (mode === "batch" ? groups.length === 0 : images.length < 2)}
+            title={shortcutLabel("app.export") || undefined}
+            onClick={exportCurrent}
+            disabled={!canExport}
           >
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             {choosing ? t("exports.waiting", { ns: "settings" }) : exporting

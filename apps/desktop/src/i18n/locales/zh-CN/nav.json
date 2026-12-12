@@ -591,6 +591,7 @@
       "manageEditors": "管理打开方式…",
       "flagsAndTags": "旗标与标签",
       "fileActions": "文件操作",
+      "export": "导出…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"

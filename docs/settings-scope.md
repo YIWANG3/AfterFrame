@@ -30,17 +30,28 @@ app settings are the default and do not need a repeated label:
 ## Export presets
 
 **Settings → Export** manages named presets on this computer. The active
-preset is shared by Save As, Split and both collage modes. Select one in a
+preset is shared by the library, Save As, Split and both collage modes. Select one in a
 tool's header or choose **Manage presets…** there. Each change takes effect
 immediately. The presets and selection stay in the renderer's
 `afterframe.pref.export.presets` local storage entry, outside the catalog
 and settings transfer file.
 
+**Export** uses ⇧⌘E on macOS and Ctrl+Shift+E on Windows. Change it under
+**Settings → Shortcuts → App**. The default yields to existing custom keys.
+⌘E or Ctrl+E still opens the default external editor.
+
+In the desktop grid, select photos and use the shortcut or **File Actions →
+Export…** in the context menu. The lightbox exports only the photo on screen.
+Confirm the format and destination in the dialog. By default, select a folder
+and export full-size JPEGs at quality 92 or choose PNG. Copies stay outside
+the catalog. Videos are excluded. In the editor the key runs Save As, or
+exports panels in Split. In a collage it exports the current page or batch.
+
 - **Tool defaults** keeps the previous behaviour. Save As and collages ask
   for a location. Split uses its own destination and subfolder controls.
 - A preset can **ask every time**, use a **fixed folder** or save **next
   to the original**, optionally in a single subfolder. The first photo
-  supplies the source folder for the whole collage batch. Reconnect a missing
+  supplies the source folder for the whole batch. Reconnect a missing
   drive or pick another preset before retrying.
 - Presets offer PNG or JPEG with quality 1–100. Automatic names follow the
   tool's naming convention. A collision appends a number before the extension,
@@ -48,7 +59,9 @@ and settings transfer file.
 - Overwrite, adding exports to a collection and browser downloads keep
   their existing behaviour.
 
-[Dark theme](assets/cn/export-presets.png) · [Light theme](assets/cn/light/export-presets.png)
+[Export dialog, dark](assets/cn/export-selection.png) · [Light](assets/cn/light/export-selection.png)
+
+[Preset settings, dark](assets/cn/export-presets.png) · [Light](assets/cn/light/export-presets.png)
 
 ## Remembered choices
 

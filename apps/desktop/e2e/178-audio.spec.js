@@ -127,6 +127,10 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await track.click();
     await expect(page.locator("[data-inspector-variant]").locator(envelope)).toBeVisible();
     await expect(player).toHaveCount(0);
+    // A track has no picture for the photo export to render.
+    await page.keyboard.press("ControlOrMeta+Shift+E");
+    await expect(page.getByText("Select a photo to export")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^Export \d+ photo/ })).toHaveCount(0);
     await page.keyboard.press("4");
     await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
 

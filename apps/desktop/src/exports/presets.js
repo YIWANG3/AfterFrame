@@ -42,7 +42,7 @@ export function useExportPresets() {
 }
 
 export function exportName(name, preset) {
-  return preset ? name.replace(/\.[^.]+$/, preset.format === "png" ? ".png" : ".jpg") : name;
+  return preset ? name.replace(/(?:\.[^./\\]+)?$/, preset.format === "png" ? ".png" : ".jpg") : name;
 }
 
 export function inFolder(dir, name) {

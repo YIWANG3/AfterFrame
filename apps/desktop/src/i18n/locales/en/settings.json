@@ -18,10 +18,10 @@
   "exports": {
     "active": "Active preset",
     "title": "Export presets",
-    "subtitle": "Use the same preset for collages, Save As and split panels. Overwrite always keeps the original format and location.",
+    "subtitle": "Use the same preset for library exports, collages, Save As and split panels. Overwrite always keeps the original format and location.",
     "preset": "Export preset",
     "defaults": "Tool defaults",
-    "defaultHint": "Collages and Save As ask where to save. Split uses its own folder settings.",
+    "defaultHint": "Library exports, collages and Save As ask where to save. Split uses its own folder settings.",
     "manage": "Manage presets…",
     "add": "New preset",
     "newName": "Preset {{n}}",
@@ -32,7 +32,7 @@
     "ask": "Ask every time",
     "fixed": "Fixed folder",
     "source": "Next to the original",
-    "first": "Collages use the first photo’s folder for the entire export.",
+    "first": "Photo batches and collages use the first photo’s folder for the entire export.",
     "choose": "Change folder…",
     "subfolder": "Subfolder",
     "optional": "Optional",
@@ -526,7 +526,8 @@
       },
       "app": {
         "settings": "Settings",
-        "shortcuts": "Keyboard Shortcuts"
+        "shortcuts": "Keyboard Shortcuts",
+        "export": "Export"
       },
       "catalog": {
         "new": "New Catalog",

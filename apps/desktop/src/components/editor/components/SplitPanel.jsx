@@ -14,6 +14,7 @@ import {
 } from "../splitMath";
 import { AspectButton } from "./CropPanel";
 import api from "../../../api";
+import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 import { Button, Checkbox, cx } from "../../../ui";
 
 // Long paths keep their head and tail (the folder name is what matters).
@@ -123,6 +124,8 @@ export default function SplitPanel({
   exporting, progress, onExport,
   onUndo, canUndo, onRedo, canRedo,
 }) {
+  useShortcuts();
+  const exportKey = shortcutLabel("app.export");
   const presets = SPLIT_ASPECT_KEYS.map((key) => ASPECT_PRESETS.find((p) => p.key === key)).filter(Boolean);
   // Each panel's window on the stage picture, which is the artboard drawn smaller.
   const scaled = picture?.size && board?.w ? { x: picture.size.w / board.w, y: picture.size.h / board.h } : null;
@@ -292,6 +295,7 @@ export default function SplitPanel({
           onClick={onExport}
           disabled={!canExport}
           primary
+          title={exportKey && !exporting ? [t("split.exportN", { count }), exportKey].join(" · ") : undefined}
           testId="split-export"
         />
       </div>
