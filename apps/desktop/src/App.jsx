@@ -869,19 +869,23 @@ export default function App() {
     return registerRenderBridge({ openView: (payload) => agentViewRef.current(payload) });
   }, []);
 
-  // External editors for the right-click "Open with" submenu (auto-detected once).
+  // Settings and the gallery share the same list, including hidden built-ins.
   useEffect(() => {
     Promise.resolve(api.detectEditors?.())
       .then((list) => setExternalEditors(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
   async function handleOpenWith(assetIds, appPath) {
-    const ids = assetIds?.length ? assetIds : selectedAssetIds;
-    const paths = (ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean);
-    if (!paths.length || !appPath) return;
-    const res = await api.openInEditor(paths, appPath);
-    if (res && res.ok === false) {
-      pushToast({ title: t("openWithFailed"), message: res.error || "", tone: "error", ttl: 5000 });
+    const paths = assetIds.map((id) => itemById.get(id)?.image_path).filter(Boolean);
+    try {
+      const res = await api.openInEditor(paths, appPath);
+      if (!res?.ok) {
+        pushToast({ title: t("openWithFailed"), message: res?.unavailable ? t("openWithUnavailable") : t("openWithCheckApp"), tone: "error", ttl: 5000 });
+      } else if (res.count < assetIds.length) {
+        pushToast({ title: t("openWithPartial", { sent: res.count, total: assetIds.length }), message: t("openWithUnavailable"), ttl: 5000 });
+      }
+    } catch (err) {
+      pushToast({ title: t("openWithFailed"), message: err.message, tone: "error", ttl: 5000 });
     }
   }
 
@@ -2003,6 +2007,7 @@ export default function App() {
                   onEdit={openEditor}
                   onOpenWith={handleOpenWith}
                   editors={externalEditors}
+                  onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
                   onCollage={handleCollage}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
@@ -2109,6 +2114,8 @@ export default function App() {
       <SettingsOverlay
         open={settingsOpen}
         initialTab={settingsTab}
+        editors={externalEditors}
+        onEditorsChange={setExternalEditors}
         onClose={() => { setSettingsOpen(false); setSettingsTab(null); }}
         theme={workspace.theme}
         setTheme={workspace.setTheme}

@@ -40,8 +40,15 @@ test("right-click lists the single-asset actions; a pair adds Compare and Collag
   await cards().nth(0).click({ button: "right" });
   // Windows says File Explorer for Finder (src/i18n/platformCopy.js).
   const reveal = process.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder";
-  for (const label of ["Edit…", reveal, "Refresh from Disk", "Copy", "Copy File Path", "Copy Name", "Delete from Catalog", "Delete from Disk…"]) {
+  for (const label of ["Edit…", "Open With", "Flags and Tags", reveal, "Copy", "File Actions", "Delete from Catalog", "Delete from Disk…"]) {
     await expect(ctx.window.getByText(label, { exact: true })).toBeVisible();
+  }
+  const menu = ctx.window.getByTestId("gallery-context-menu");
+  await expect(menu.getByRole("separator").first()).toBeVisible();
+  await expect(menu.getByText("Copy File Path", { exact: true })).toHaveCount(0);
+  await menu.getByText("File Actions", { exact: true }).hover();
+  for (const label of ["Refresh from Disk", "Copy File Path", "Copy Name"]) {
+    await expect(menu.getByText(label, { exact: true })).toBeVisible();
   }
   // The Inspector carries the same "Annotate with AI" label; the menu adds a second.
   await expect(ctx.window.getByText("Annotate with AI", { exact: true })).toHaveCount(2);
@@ -56,6 +63,7 @@ test("right-click lists the single-asset actions; a pair adds Compare and Collag
   await cards().nth(1).click({ button: "right" });
   await expect(ctx.window.getByText("Compare", { exact: true })).toBeVisible();
   await expect(ctx.window.getByText("Collage", { exact: true })).toBeVisible();
+  await menu.getByText("File Actions", { exact: true }).hover();
   await expect(ctx.window.getByText("Refresh 2 from Disk", { exact: true })).toBeVisible();
   await ctx.window.keyboard.press("Escape");
 });
@@ -164,7 +172,7 @@ test("folders: create, add from the menu, open, remove, rename, delete", async (
   await cards().nth(0).click({ button: "right" });
   await ctx.window.getByText("Add to Collection", { exact: true }).hover();
   await ctx.window.getByRole("button", { name: "Trip", exact: true }).click();
-  await expect(ctx.window.getByText("Copy File Path", { exact: true })).toHaveCount(0);
+  await expect(ctx.window.getByTestId("gallery-context-menu")).toHaveCount(0);
 
   await folder().click();
   await expect(cards()).toHaveCount(1, { timeout: 10_000 });

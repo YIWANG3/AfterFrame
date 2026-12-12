@@ -240,8 +240,12 @@
   },
   "integrations": {
     "editorsTitle": "External editors",
-    "editorsSubtitle": "Auto-detected photo editors available in the gallery right-click → Open With.",
-    "noEditors": "No supported editors detected.",
+    "editorsSubtitle": "Choose which apps appear in the gallery’s Open With menu. Removing an app here leaves it installed.",
+    "noEditors": "No apps in the menu yet.",
+    "addEditor": "Add Application…",
+    "removeEditor": "Remove {{name}} from the menu",
+    "restoreEditor": "Restore {{name}}",
+    "editorsError": "Couldn’t update the list. Check that the app is available and try again.",
     "mcpTitle": "AI agents (MCP)",
     "mcpSubtitle": "AfterFrame runs a local MCP server so agents like Claude Code can search, organise and edit this library. It only accepts connections from this Mac.",
     "mcpStatus": {

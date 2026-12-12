@@ -82,12 +82,14 @@ test.describe("Catalog browse", () => {
   test("context menu copies the file path and name to the clipboard", async () => {
     const firstCard = galleryCards(window).first();
     await firstCard.click({ button: "right" });
+    await window.getByRole("button", { name: "File Actions", exact: true }).hover();
     await window.getByText("Copy File Path", { exact: true }).click();
     const fullPath = await app.evaluate(({ clipboard }) => clipboard.readText());
     expect(fullPath).toMatch(/\.[a-z0-9]+$/i);
     expect(fullPath).toContain(path.sep);
 
     await firstCard.click({ button: "right" });
+    await window.getByRole("button", { name: "File Actions", exact: true }).hover();
     await window.getByText("Copy Name", { exact: true }).click();
     const name = await app.evaluate(({ clipboard }) => clipboard.readText());
     expect(name).not.toContain(path.sep);
@@ -101,11 +103,13 @@ test.describe("Catalog browse", () => {
 
     await first.click();
     await first.click({ button: "right" });
+    await window.getByRole("button", { name: "File Actions", exact: true }).hover();
     await expect(window.getByText("Refresh from Disk", { exact: true })).toBeVisible();
     await window.keyboard.press("Escape");
 
     await second.click({ modifiers: ["Meta"] });
     await second.click({ button: "right" });
+    await window.getByRole("button", { name: "File Actions", exact: true }).hover();
     await window.getByText("Refresh 2 from Disk", { exact: true }).click();
     await expect(window.getByText("2 assets refreshed", { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(first).toHaveAttribute("data-selected", "true");

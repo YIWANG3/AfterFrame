@@ -567,7 +567,10 @@
       "copyPath": "复制文件路径",
       "copyName": "复制名称",
       "openWith": "打开方式",
-      "flag": "旗标",
+      "openWithMany": "打开方式（{{count}} 项）",
+      "manageEditors": "管理打开方式…",
+      "flagsAndTags": "旗标与标签",
+      "fileActions": "文件操作",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"

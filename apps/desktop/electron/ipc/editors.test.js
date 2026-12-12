@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { commandLineBatches, detectEditors, openOnWindows } = require("./editors");
+const { commandLineBatches, detectEditors, openOnWindows, register } = require("./editors");
 
 // A Start menu as Windows lays it out, under a temp ProgramData and APPDATA:
 // shortcuts at the top and in vendor folders, pointing at .exe files.
@@ -103,4 +103,48 @@ test("Windows: an editor that won't start is reported, not thrown", async () => 
   assert.deepEqual(await openOnWindows("C:\\gone.exe", ["C:\\a.jpg"], spawnProcess), { ok: false, error: "ENOENT" });
   const throwing = () => { throw new Error("EINVAL"); };
   assert.deepEqual(await openOnWindows("C:\\bad.exe", ["C:\\a.jpg"], throwing), { ok: false, error: "EINVAL" });
+});
+
+test("macOS: a batch fits in bytes even for long non-ASCII filenames", () => {
+  const files = ["/照片/秋天.jpg", "/照片/冬天.jpg", "/照片/春天.jpg"];
+  const batches = commandLineBatches("/A.app", files, 50, Buffer.byteLength);
+  assert.deepEqual(batches, files.map((file) => [file]));
+});
+
+test("only the native picker can add an executable, and removing it revokes it", async (t) => {
+  const menu = startMenu();
+  t.after(() => fs.rmSync(menu.root, { recursive: true, force: true }));
+  const exe = menu.exe("Photo Lab/Photo Lab.exe");
+  let picked = null;
+  let settings = { locale: "zh-CN" };
+  const handlers = {};
+  register({
+    platform: "win32",
+    ipcMain: { handle: (name, handler) => { handlers[name] = handler; } },
+    readAppSettings: () => settings,
+    updateAppSettings: (change) => { settings = change(settings); },
+    dialogs: {
+      showOpenDialogFor: async (_event, options) => {
+        assert.deepEqual(options.filters[0].extensions, ["exe"]);
+        return picked ? { filePaths: [picked] } : { canceled: true };
+      },
+    },
+    app: { getFileIcon: async () => { throw new Error("no icon"); } },
+  });
+  const add = handlers["app:add-editor"];
+  const show = handlers["app:set-editor-visible"];
+  const open = handlers["app:open-in-editor"];
+  assert.equal(await add(), null);
+  picked = menu.exe("Photo Lab/readme.txt");
+  assert.equal(await add(), false);
+  assert.equal(await show(null, exe, true), false);
+  assert.deepEqual(settings, { locale: "zh-CN" });
+  picked = exe;
+  await add();
+  assert.deepEqual((await add()).map((ed) => ed.label), ["Photo Lab"]);
+  assert.deepEqual(await open(null, [], exe), { ok: false, unavailable: true });
+  assert.deepEqual(await show(null, exe, false), []);
+  assert.deepEqual(await open(null, [], exe), { ok: false });
+  assert.equal(settings.locale, "zh-CN");
+  assert.ok(fs.existsSync(exe));
 });

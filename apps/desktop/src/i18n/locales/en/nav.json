@@ -601,7 +601,10 @@
       "copyPath": "Copy File Path",
       "copyName": "Copy Name",
       "openWith": "Open With",
-      "flag": "Flag",
+      "openWithMany": "Open {{count}} Items With",
+      "manageEditors": "Manage Applications…",
+      "flagsAndTags": "Flags and Tags",
+      "fileActions": "File Actions",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
       "removeTags_other": "Remove Tags…"
