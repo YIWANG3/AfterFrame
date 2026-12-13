@@ -4,13 +4,14 @@
 // the parent computes `dimsLabel` and passes flags. Extracted from EditorOverlay
 // (Phase 4). The three columns are in index.css (4c).
 
-import { Download, Loader2, Save, X } from "lucide-react";
+import { Download, Loader, Save, X } from "lucide-react";
 import ExportPresetPicker from "../../ExportPresetPicker";
 import { Button, Checkbox } from "../../../ui";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 
 // One of the two saves. `saving`: this one is going on (a full-size save of a
-// 100 MP photo takes seconds: show it working).
+// 100 MP photo takes seconds: show it working). The spinner turns in steps, not
+// smoothly (index.css .spinner-steps says why).
 function SaveButton({ icon: Icon, label, title, secondary = false, saving, disabled, onClick, t }) {
   return (
     <Button
@@ -23,7 +24,7 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
       disabled={disabled}
       title={title}
     >
-      {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+      {saving ? <Loader className="spinner-steps h-3.5 w-3.5" data-saving-spinner="true" /> : <Icon className="h-3.5 w-3.5" />}
       {saving ? t("overlay.saving") : label}
     </Button>
   );
