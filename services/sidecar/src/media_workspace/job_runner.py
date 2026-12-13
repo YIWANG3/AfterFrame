@@ -52,7 +52,7 @@ from .db import (
 )
 from .preview_service import PreviewService
 from .processes import no_window
-from .reverse_lookup import resolve_image_batch
+from .reverse_lookup import ImportSources, ImportSourceUnavailable, resolve_image_batch
 from .scanner import enrich_raw_assets, scan_raw_directory
 
 
@@ -830,6 +830,15 @@ def _build_import_phases(
     return phases
 
 
+def _import_root_path(path: Path) -> str:
+    # Follow-ups match these roots against assets.canonical_path. A dropped
+    # share can fail resolution before we even start walking the other roots.
+    try:
+        return str(path.resolve())
+    except OSError:
+        return str(path.absolute())
+
+
 def run_import_job(
     connection,
     catalog_path: Path,
@@ -847,6 +856,16 @@ def run_import_job(
     batched_thumbnails = False
     # What the import's batches made, for the thumbnail phase's totals.
     batch_preview_results: list[dict[str, Any]] = []
+    raw_sources = ImportSources()
+    image_sources = ImportSources()
+
+    def summary() -> dict[str, Any]:
+        result: dict[str, Any] = {"phase_results": phase_results, "current_phase": None}
+        failed = raw_sources.failed + image_sources.failed
+        if failed:
+            result["failed_sources"] = list(dict.fromkeys(str(p) for p in failed))
+        return result
+
     phases = _build_import_phases(mode, bool(raw_dirs), bool(image_dirs), generate_hd)
     if not phases:
         result: dict[str, Any] = {"phase_results": [], "current_phase": None}
@@ -855,8 +874,8 @@ def run_import_job(
             job_id,
             status="succeeded",
             payload={
-                "raw_dirs": [str(path.resolve()) for path in raw_dirs],
-                "image_dirs": [str(path.resolve()) for path in image_dirs],
+                "raw_dirs": [_import_root_path(path) for path in raw_dirs],
+                "image_dirs": [_import_root_path(path) for path in image_dirs],
                 "mode": mode,
                 "phase": None,
                 "phase_label": None,
@@ -869,8 +888,8 @@ def run_import_job(
         )
         return result
     payload = {
-        "raw_dirs": [str(path.resolve()) for path in raw_dirs],
-        "image_dirs": [str(path.resolve()) for path in image_dirs],
+        "raw_dirs": [_import_root_path(path) for path in raw_dirs],
+        "image_dirs": [_import_root_path(path) for path in image_dirs],
         "mode": mode,
         "phase": phases[0]["key"],
         "phase_label": phases[0]["label"],
@@ -896,8 +915,11 @@ def run_import_job(
                 }
 
                 scan_gate = _ProgressGate()
+                last_scan: dict[str, Any] = {}
 
                 def scan_progress(update: dict[str, int | str]) -> None:
+                    nonlocal last_scan
+                    last_scan = update
                     _check_cancel(connection, job_id)
                     if not scan_gate.due(update):
                         return
@@ -923,21 +945,34 @@ def run_import_job(
                     )
 
                 for raw_dir in raw_dirs:
-                    result = scan_raw_directory(
-                        connection,
-                        raw_dir,
-                        workers=8,
-                        fingerprint_mode="head-only",
-                        metadata_profile="matcher",
-                        progress_callback=scan_progress,
-                    )
+                    if not os.path.exists(raw_dir):
+                        if not respect_tombstones:
+                            raw_sources.failed.append(raw_dir)
+                        continue
+                    last_scan = {}
+                    try:
+                        result = scan_raw_directory(
+                            connection,
+                            raw_dir,
+                            workers=8,
+                            fingerprint_mode="head-only",
+                            metadata_profile="matcher",
+                            progress_callback=scan_progress,
+                        )
+                    except OSError as error:
+                        if not (error.filename and Path(error.filename).is_relative_to(raw_dir)):
+                            raise
+                        raw_sources.failed.append(raw_dir)
+                        result = last_scan
+                    else:
+                        raw_sources.completed.append(raw_dir)
                     for key in ("indexed", "skipped", "unchanged", "forced", "processed"):
                         scan_totals[key] = int(scan_totals.get(key, 0)) + int(result.get(key, 0))
                     scan_totals["discovered"] = int(scan_totals.get("discovered", 0)) + int(result.get("discovered", 0))
                     scan_totals["total"] = scan_totals["discovered"]
-                    scan_totals["workers"] = result["workers"]
-                    scan_totals["fingerprint_mode"] = result["fingerprint_mode"]
-                    scan_totals["metadata_profile"] = result["metadata_profile"]
+                    for key in ("workers", "fingerprint_mode", "metadata_profile"):
+                        if key in result:
+                            scan_totals[key] = result[key]
                 phase_results.append(_phase_result(scan_phase, scan_totals))
                 phase_cursor += 1
 
@@ -1011,12 +1046,13 @@ def run_import_job(
                 # that didn't is still matched against the RAW sources, from
                 # the metadata the catalog holds ("Match with RAW").
                 skip_unchanged=True,
-                # One the user asked for fails on a folder that isn't there
-                # (a drive that isn't connected) rather than "succeeding" with
-                # nothing; an automatic one (watched folders, the catch-up)
-                # passes it over (#518).
+                # An automatic import silently skips already absent roots.
                 require_sources=not respect_tombstones,
+                sources=image_sources,
             )
+            # Empty paths means the whole catalog to the preview service.
+            # Keep the original selection in the job payload for retry.
+            image_dirs = image_sources.completed
             batched_thumbnails = batch_previews is not None
             changed_paths = [Path(path) for path in resolve_result.get("changed_paths", [])]
             # Create resource sets for any exports that don't have one yet
@@ -1029,7 +1065,7 @@ def run_import_job(
             phase_results.append(_phase_result(resolve_phase, resolve_result))
             phase_cursor += 1
 
-        if phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews":
+        if image_dirs and phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews":
             preview_phase = phases[phase_cursor]
             update_job(
                 connection,
@@ -1141,7 +1177,7 @@ def run_import_job(
             phase_results.append(_phase_result(preview_phase, preview_result))
             phase_cursor += 1
 
-        if phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews_hd":
+        if image_dirs and phase_cursor < len(phases) and phases[phase_cursor]["key"] == "generate_previews_hd":
             preview_hd_phase = phases[phase_cursor]
             update_job(
                 connection,
@@ -1189,7 +1225,11 @@ def run_import_job(
                 force_paths=changed_paths,
             )
             phase_results.append(_phase_result(preview_hd_phase, preview_hd_result))
-        result = {"phase_results": phase_results, "current_phase": None}
+        result = summary()
+        if result.get("failed_sources"):
+            if not (raw_sources.completed or image_sources.completed):
+                raise ImportSourceUnavailable(result["failed_sources"][0])
+            result["partial"] = True
         update_job(
             connection,
             job_id,
@@ -1208,7 +1248,7 @@ def run_import_job(
     except JobCancelled:
         return _mark_cancelled(
             connection, job_id, payload,
-            result={"phase_results": phase_results},
+            result=summary(),
             progress=max(0.0, len(phase_results) / len(phases)),
         )
     except Exception as error:
@@ -1217,7 +1257,7 @@ def run_import_job(
             job_id,
             status="failed",
             payload=payload,
-            result={"phase_results": phase_results},
+            result=summary(),
             progress=max(0.0, len(phase_results) / len(phases)),
             error_text=str(error),
         )

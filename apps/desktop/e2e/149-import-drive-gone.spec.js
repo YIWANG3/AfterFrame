@@ -102,15 +102,20 @@ test.describe("an import whose drive isn't there", () => {
     expect((await pathsIn(trip)).length).toBeLessThan(6);
   });
 
-  test("not connected when it starts: Run Import Pipeline fails at once and changes nothing", async () => {
+  test("Run Import Pipeline reports both offline folders and finishes the local roots", async () => {
     await dismissToasts();
     const before = [...await pathsIn(shoot), ...await pathsIn(trip)];
     const last = (await importStatus())?.jobId;
     expect(await runImportPipeline()).toBe(true);
-    await nextImportEnds(last).toBe("failed");
-    // Named by the first of the drive's folders the import was given.
-    expect((await importStatus())?.error).toMatch(/^import_source_unavailable: \/Volumes\/.+\/(Shoot|Trip)$/);
-    await expect(w().getByText(/^Couldn't import “(Shoot|Trip)”$/)).toBeVisible({ timeout: 10_000 });
+    // The fixture catalog also has three connected local roots.
+    await nextImportEnds(last).toBe("succeeded");
+    const job = await importStatus();
+    expect(job.result.partial).toBe(true);
+    expect([...job.result.failed_sources].sort()).toEqual([shoot, trip].sort());
+    expect(job.phaseResults.find((p) => p.result.already_in_catalog != null).result.already_in_catalog).toBeGreaterThan(0);
+    const warning = w().getByTestId("toast-card").filter({ hasText: "Import partially completed" });
+    await expect(warning).toContainText("Shoot", { timeout: 10_000 });
+    await expect(warning).toContainText("Trip");
     // Its photos are still in the library, as they were.
     expect([...await pathsIn(shoot), ...await pathsIn(trip)]).toEqual(before);
     expect(await pathsIn(shoot)).toHaveLength(2);
@@ -125,5 +130,29 @@ test.describe("an import whose drive isn't there", () => {
     await expect(card(path.join(trip, "Day 2", "Trip_f.jpg"))).toBeVisible({ timeout: 15_000 });
     expect(await pathsIn(trip)).toHaveLength(6);
     expect(await pathsIn(shoot)).toHaveLength(2);
+  });
+
+  test("ejecting one drive mid-import still brings in the next local folder", async () => {
+    await dismissToasts();
+    const remote = path.join(volume, "Remote");
+    const local = path.join(root, "Local");
+    fs.mkdirSync(remote);
+    fs.mkdirSync(local);
+    for (let i = 0; i < 6; i++) await writeUniqueJpeg(path.join(remote, `remote-${i}.jpg`));
+    const photo = path.join(local, "local.jpg");
+    await writeUniqueJpeg(photo);
+    const last = (await importStatus())?.jobId;
+    await importThroughToolbar(ctx.app, w(), [remote, local]);
+    await expect.poll(async () => Number((await importStatus())?.result?.current_phase?.result?.processed || 0), {
+      timeout: 30_000, intervals: [100],
+    }).toBeGreaterThanOrEqual(1);
+    await detach();
+    await nextImportEnds(last).toBe("succeeded");
+    expect((await importStatus()).result).toMatchObject({ partial: true, failed_sources: [remote] });
+    await expect(w().getByText("Import partially completed", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(card(photo)).toBeVisible({ timeout: 15_000 });
+    const kept = await pathsIn(remote);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(6);
   });
 });

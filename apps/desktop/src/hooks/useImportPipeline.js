@@ -216,7 +216,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     const already = resolve?.result?.already_in_catalog || 0;
     const added = resolve?.result?.newly_added || 0;
     const { t, pushToast } = bridgeRef.current;
-    if (already > 0) {
+    if (already > 0 && !lastFinishedJob.result?.failed_sources?.length) {
       pushToast?.({
         title: added > 0
           ? t("importMixed", { added, already })

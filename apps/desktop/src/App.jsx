@@ -694,13 +694,18 @@ export default function App() {
         pendingWatchedCatchUpRef.current.clear();
         void runWatchedCatchUpRef.current?.(queued);
       }
-    } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
-      // A folder of the import isn't there, or its drive went during it
-      // (#518): said in words, with what to do, not as the sidecar's error.
+    } else if (fin.jobType === "import" && (
+      (fin.status === "succeeded" && fin.result?.partial) ||
+      (fin.status === "failed" && unavailableImportSource(fin.error))
+    )) {
+      const partial = fin.status === "succeeded";
       const folder = unavailableImportSource(fin.error);
+      const failed = fin.result?.failed_sources || [folder];
       pushToast?.({
-        title: t("importSourceGone", { name: fileName(folder) || folder }),
-        message: t("importSourceGoneMsg"),
+        title: partial ? tNav("activity.importPartial") : t("importSourceGone", { name: fileName(folder) || folder }),
+        message: partial || failed.length > 1
+          ? t("importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
+          : t("importSourceGoneMsg"),
         ttl: 15_000,
         tone: "error",
       });

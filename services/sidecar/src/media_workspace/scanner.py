@@ -13,6 +13,7 @@ from .file_types import in_system_folder, is_source_file
 from .metadata import extract_raw_metadata, iso_mtime
 from .models import RawMetadata
 from .progress import ProgressCallback, report_progress
+from .source_presence import OFFLINE_ERRNOS
 
 DEFAULT_SCAN_WORKERS = min(8, max(4, os.cpu_count() or 8))
 DEFAULT_BATCH_SIZE = 250
@@ -219,7 +220,13 @@ def iter_candidate_paths(raw_dir: Path):
     if raw_dir.is_file():
         yield raw_dir
         return
-    for current_root, dir_names, file_names in os.walk(raw_dir):
+
+    def listing_error(error: OSError) -> None:
+        # os.walk otherwise reports an inaccessible root as an empty one.
+        if error.errno in OFFLINE_ERRNOS or error.filename == str(raw_dir) or not os.path.exists(raw_dir):
+            raise error
+
+    for current_root, dir_names, file_names in os.walk(raw_dir, onerror=listing_error):
         # Don't descend into a volume's Recycle Bin / .Trashes at all.
         dir_names[:] = sorted(name for name in dir_names if not in_system_folder(Path(name)))
         file_names.sort()
