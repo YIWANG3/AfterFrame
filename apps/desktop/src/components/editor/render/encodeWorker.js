@@ -4,14 +4,22 @@
 // "bitmaprenderer" exists, else it is drawn onto a 2D one; either way the
 // readback from the GPU and the encode happen here. The worker is kept for the
 // next (workerPool.js), so each message gets a canvas of its own, as when a
-// worker encoded one snapshot, let go of once the bytes are out.
+// worker encoded one snapshot.
+//
+// Once the bytes are out the canvas lets go of the snapshot. Zeroing a
+// "bitmaprenderer" canvas does not: the context holds the bitmap it was given
+// until it is given another, so it is given none (transferFromImageBitmap(null)).
+// Without that a kept worker held its last snapshot until the next encode: after
+// 45 MP saves, about one full-size copy (182 MB) more in the GPU process, and its
+// readback in the renderer, still there 35 s after the editor closed.
 
 self.onmessage = async (event) => {
   const { id, bitmap, type, quality } = event.data;
   let canvas = null;
+  let renderer = null;
   try {
     canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const renderer = canvas.getContext("bitmaprenderer");
+    renderer = canvas.getContext("bitmaprenderer");
     if (renderer) {
       renderer.transferFromImageBitmap(bitmap);
     } else {
@@ -25,6 +33,11 @@ self.onmessage = async (event) => {
     bitmap.close?.();
     self.postMessage({ id, ok: false, error: String(error?.message || error) });
   } finally {
+    try {
+      renderer?.transferFromImageBitmap(null);
+    } catch {
+      // It held none.
+    }
     if (canvas) {
       canvas.width = 0;
       canvas.height = 0;
