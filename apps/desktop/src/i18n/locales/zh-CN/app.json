@@ -97,7 +97,7 @@
   "diskDeletePermanentFailed_one": "有 {{count}} 个文件未能永久删除",
   "diskDeletePermanentFailed_other": "有 {{count}} 个文件未能永久删除",
   "diskDeleteOffline_other": "{{count}} 张照片没有删除",
-  "diskDeleteOfflineMsg": "它们所在的硬盘或网络共享没有连接，照片仍留在图库中。连接后再试。",
+  "diskDeleteOfflineMsg": "无法确认原文件的状态，照片仍留在图库中。请检查硬盘或网络共享的连接后重试。",
   "copiedPath_other": "已复制 {{count}} 个路径",
   "copiedName_other": "已复制 {{count}} 个名称",
   "copiedFiles_other": "已拷贝 {{count}} 张照片",

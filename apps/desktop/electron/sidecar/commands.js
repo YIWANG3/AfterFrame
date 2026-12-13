@@ -6,6 +6,9 @@
 // Functions are thin: argv assembly + result normalization only. Transport,
 // catalog binding and secrets handling stay in main.js's call layer.
 
+// Also enforced by _cmd_check_sources in the sidecar.
+const CHECK_SOURCES_MAX = 500;
+
 // argv for the view a facet query is counted inside; shared by facet-values
 // and search-facet so the two can never disagree about it.
 // `includeDescendants`: inside a folder, read the folders under it too.
@@ -77,7 +80,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     // carry the catalog's stored flag; the grid asks this about the cards in
     // view. The sidecar answers within about 2 s whatever the drives do.
     checkSources({ assetIds = [] } = {}) {
-      const ids = [...new Set((assetIds || []).filter(Boolean).map(String))].slice(0, 500);
+      const ids = [...new Set((assetIds || []).filter(Boolean).map(String))].slice(0, CHECK_SOURCES_MAX);
       if (!ids.length) return Promise.resolve({});
       return callJson(["check-sources", "--asset-ids", JSON.stringify(ids)]).then((states) => states || {});
     },
@@ -853,4 +856,4 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
   };
 }
 
-module.exports = { createSidecarCommands };
+module.exports = { createSidecarCommands, CHECK_SOURCES_MAX };

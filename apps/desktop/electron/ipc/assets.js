@@ -229,7 +229,6 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
   ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
     commands,
     assetIds: payload?.assetIds,
-    paths: payload?.paths,
     permanent: Boolean(payload?.permanent),
     files: payload?.permanent ? payload?.files : null,
     trashItem: (file) => shell.trashItem(file),
