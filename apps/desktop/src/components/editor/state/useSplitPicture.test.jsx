@@ -558,6 +558,29 @@ describe("when it is drawn", () => {
       expect(hook).toMatchObject({ status: "ready", from: "block", soft: null });
     });
 
+    // The block is kept as it was decoded, not only cut and graded: another crop in it (an
+    // undo, a nudge) is cut of it and graded, the block not decoded from the file again.
+    it("under a LUT: another crop in a block decoded before is cut of it and graded, not decoded again", async () => {
+      const step = stepOf();
+      const raster = canvasOf(1800, 1200, { block: true });
+      const decodeBlock = vi.fn(async () => raster);
+      props.env = { ...props.env, grade: () => step, decodeBlock };
+      await show(tight(UNDER_A_LUT));
+      expect(hook).toMatchObject({ status: "ready", from: "block" });
+      const nudged = { ...UNDER_A_LUT, crop: { ...CROPPED.crop, cx: 0.5005 } };
+      const blockOf = (doc) => {
+        const image = imageOf(stagePlanOf(doc, h.layoutOf(doc), { long: 1800, preview: PREVIEW, source, pictureSize: null }).plan);
+        return splitBlockOf(source, makeFrames(image.geometry, { s1: image.s1 }), PREVIEW, 1).key;
+      };
+      const before = blockOf(h.live.doc);
+      await show(tight(nudged));
+      expect(blockOf(h.live.doc)).toBe(before);
+      expect(decodeBlock).toHaveBeenCalledTimes(1);
+      expect(cuts.filter(({ picture }) => picture.base === raster)).toHaveLength(2);
+      expect(draws.at(-1).picture).toEqual({ content: cuts.at(-1).content });
+      expect(hook).toMatchObject({ status: "ready", from: "stored", soft: null });
+    });
+
     // Of the photo whole the content is cut at its own pixels (canvas2d.cutContent) and
     // graded by the step through a copy in memory (gradingInMemory): the cut is read back in
     // a worker, not on the main thread.

@@ -169,18 +169,31 @@ export async function cutContent(plan, picture, { grade = null, limit = CANVAS_L
 /**
  * A LUT's step that grades a copy of the canvas in memory, read back in a worker
  * (inMemoryCopy), not the canvas: the step's first draw of a canvas on the GPU onto one in
- * memory would read it back on the main thread. One read a grade.
+ * memory would read it back on the main thread. One read a grade. The copy is let go of
+ * once graded, unless it is what the step gave (a step that grades in place).
  * @param {Function} grade  the LUT's step, async (canvas) => graded canvas
  * @param {Function} [copy]  inMemoryCopy's (canvas) => Promise of a copy in memory
  */
 export const gradingInMemory = (grade, copy = inMemoryCopy) => async (canvas) => {
   const inMemory = await copy(canvas);
+  let graded = null;
   try {
-    return await grade(inMemory);
+    graded = await grade(inMemory);
+    return graded;
   } finally {
-    if (inMemory !== canvas) releaseCanvasImage(inMemory);
+    if (inMemory !== canvas && graded !== inMemory) releaseCanvasImage(inMemory);
   }
 };
+
+// The whole pixels of a picture `size` px around `box`: what a cut of it copies as they are.
+function wholeAround(box, size) {
+  const x = Math.max(0, Math.floor(box.x + 1e-6));
+  const y = Math.max(0, Math.floor(box.y + 1e-6));
+  const right = Math.min(size.width, Math.ceil(box.x + box.w - 1e-6));
+  const bottom = Math.min(size.height, Math.ceil(box.y + box.h - 1e-6));
+  return { x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y) };
+}
+const onWholePixels = (box) => [box.x, box.y, box.w, box.h].every((v) => Math.abs(v - Math.round(v)) < 1e-6);
 
 /**
  * The photo of a view plan cut and straightened from a picture of it at that picture's own
@@ -191,6 +204,10 @@ export const gradingInMemory = (grade, copy = inMemoryCopy) => async (canvas) =>
  * S1), is taken to the base turned as the photo is (d4Matrix): the same part of the photo,
  * at the base's density, turned by the angle about its middle. For paint()'s `{ content }`,
  * drawn into the place, of whatever plan of the same edit and cut, as large as it is there.
+ * Not straightened, a cut of a smaller picture is mostly at fractions of its pixels, and a
+ * straight cut copies whole ones (cutRotatedCrop): the whole pixels around it are cut and
+ * graded, and the box itself is taken of them after the grade (a resample, as the stage's
+ * is after it), so that it is where the plan's cut is, not up to half a pixel off.
  * @param {object} plan  a view plan of the photo
  * @param {object} picture  { base, toS1 }
  * @param {object} [o]  grade: the LUT's step, async (canvas) => graded canvas, or null (it is
@@ -209,12 +226,19 @@ export async function cutPicture(plan, picture, { grade = null, copy = inMemoryC
   );
   const box = affine.bbox(affine.quad(toTurned, { x: cut.x, y: cut.y, w: cut.width, h: cut.height }));
   const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+  const around = !freeAngle && !onWholePixels(box) ? wholeAround(box, rotatedBounds(width, height, quarterTurns * 90)) : null;
   const { canvas } = await renderContent({
     sourceImage: picture.base, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
-    cut: { x: box.x, y: box.y, width: box.w, height: box.h },
+    cut: around ?? { x: box.x, y: box.y, width: box.w, height: box.h },
     gradeContent: grade ? gradingInMemory(grade, copy) : null,
   });
-  return { content: canvas, place: image.place };
+  if (!around) return { content: canvas, place: image.place };
+  const content = canvasOf({ w: Math.max(1, Math.round(box.w)), h: Math.max(1, Math.round(box.h)) });
+  const ctx = content.getContext("2d");
+  smooth(ctx);
+  ctx.drawImage(canvas, box.x - around.x, box.y - around.y, box.w, box.h, 0, 0, content.width, content.height);
+  releaseCanvasImage(canvas);
+  return { content, place: image.place };
 }
 
 // The strength of the plan's LUT, 1 without one (its graded picture is then none).

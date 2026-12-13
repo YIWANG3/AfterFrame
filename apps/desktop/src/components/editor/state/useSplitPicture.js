@@ -312,20 +312,24 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       const roiKey = roiNow && `roi|${roiNow.key}`;
       const contentKey = `content|${sourceId(key.source)}`;
 
-      // At hand: kept already, or the window's raster (cut and graded first under a LUT).
+      // At hand: kept already, a block decoded before, or the window's raster. Under a LUT
+      // what is kept cut and graded is of this cut; a block or the window's raster is cut and
+      // graded first (`gradeKey`: what it is kept by), so a block decoded for another cut in
+      // it is not decoded again.
       let hand = null;
       if (gradeStep) {
         const kept = (roiNow && stored(gradedKey(roiKey))) || (block && stored(gradedKey(blockKey))) || stored(gradedKey(contentKey));
         if (kept) hand = { picture: { content: kept }, from: "stored" };
-      } else {
-        const blockRaster = block && stored(blockKey);
-        if (blockRaster) hand = { picture: rasterPicture(block, blockRaster), from: "stored" };
       }
-      if (!hand && roiNow) hand = { picture: rasterPicture(roiNow, roiNow.canvas), from: "roi", roiKey };
+      if (!hand) {
+        const blockRaster = block && stored(blockKey);
+        if (blockRaster) hand = { picture: rasterPicture(block, blockRaster), from: "stored", gradeKey: blockKey };
+      }
+      if (!hand && roiNow) hand = { picture: rasterPicture(roiNow, roiNow.canvas), from: "roi", gradeKey: roiKey };
       if (hand) {
         const [assets, content] = await Promise.all([
           prepareAssets(plan, res, { layers: true }),
-          hand.roiKey && gradeStep ? gradedCut(hand.roiKey, hand.picture) : null,
+          hand.gradeKey && gradeStep ? gradedCut(hand.gradeKey, hand.picture) : null,
         ]);
         if (cancelled) return;
         const canvas = drawWith(content ? { content } : hand.picture, assets);

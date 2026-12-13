@@ -18,7 +18,7 @@ import { previewContent, previewContentRect } from "../renderContent";
 import { imageOf, planDocument } from "../renderPlan";
 import { corpusEnv, corpusGroups, layerGroups } from "../testing/saveCorpus";
 import { recorder } from "../testing/recordingContext";
-import { cutPicture, paint, prepare, run } from "./canvas2d";
+import { cutPicture, gradingInMemory, paint, prepare, run } from "./canvas2d";
 import { canvas2d } from ".";
 
 let r;
@@ -339,9 +339,9 @@ describe("cutPicture", () => {
       return inMemory;
     });
     const grade = vi.fn(async (canvas) => {
-      graded.push({ canvas, size: [canvas.width, canvas.height] });
       const out = document.createElement("canvas");
       Object.assign(out, { width: canvas.width, height: canvas.height });
+      graded.push({ canvas, size: [canvas.width, canvas.height], out });
       return out;
     });
     const made = await cutPicture(plan, { base, toS1: picture(base) }, { grade, copy });
@@ -376,6 +376,37 @@ describe("cutPicture", () => {
     expect(half.made.content.width).toBe(Math.round(cut.width / 2));
   });
 
+  // Not straightened, of a picture half the photo's size: the cut is at fractions of its
+  // pixels. The whole pixels around it are cut as they are (nothing resampled before the
+  // grade) and graded, then the cut itself is taken of the graded ones, which go: where the
+  // plan's cut is, not up to half a pixel off.
+  it("grades the whole pixels around a straight cut of a smaller picture, then takes the cut of them", async () => {
+    const of = byName("geometry/o1/q1-a0-fraction/text");
+    const plan = planOf(of, { kind: "view", scale: 0.3 });
+    const { cut, edit } = imageOf(plan).source;
+    expect([edit.quarterTurns, edit.freeAngle]).toEqual([1, 0]);
+    const box = { x: cut.x / 2, y: cut.y / 2, w: cut.width / 2, h: cut.height / 2 };
+    expect([box.x, box.y, box.w, box.h].some((v) => Math.abs(v - Math.round(v)) > 0.01)).toBe(true);
+    const half = await cutOf(of, plan, (base) => affine.scale(of.s1.w / base.width, of.s1.h / base.height), 0.5);
+    const [x, y] = [Math.floor(box.x), Math.floor(box.y)];
+    const around = { x, y, w: Math.ceil(box.x + box.w) - x, h: Math.ceil(box.y + box.h) - y };
+    expect(half.graded.map(({ size }) => size)).toEqual([[around.w, around.h]]);
+    const draws = r.log.filter(([, method]) => method === "drawImage");
+    const cutDraw = draws.find(([, , , ...args]) => args.length === 8 && args[2] === around.w && args[3] === around.h);
+    expect(cutDraw.slice(3)).toEqual([around.x, around.y, around.w, around.h, 0, 0, around.w, around.h]);
+    // The cut of the graded pixels, onto the content: the last draw.
+    const [, , from, ...rect] = half.last;
+    expect(from).toBe(r.nameOf(half.graded[0].out));
+    [box.x - around.x, box.y - around.y, box.w, box.h, 0, 0, Math.round(box.w), Math.round(box.h)]
+      .forEach((v, i) => expect(rect[i]).toBeCloseTo(v, 9));
+    expect([half.made.content.width, half.made.content.height]).toEqual([Math.round(box.w), Math.round(box.h)]);
+    expect(half.graded[0].out.width).toBe(0);
+    // Of the photo itself the cut is of whole pixels: cut, graded and given as it is.
+    const whole = await cutOf(of, plan, () => null, 1);
+    expect(whole.made.content).toBe(whole.graded[0].out);
+    expect(whole.made.content.width).toBe(Math.round(cut.width));
+  });
+
   it("grades nothing, and copies nothing, without a step", async () => {
     const of = byName("geometry/o1/q1-a7-fraction/text");
     const plan = planOf(of, { kind: "view", scale: 0.3 });
@@ -385,6 +416,38 @@ describe("cutPicture", () => {
     const { content } = await cutPicture(plan, { base: r.picture("photo", of.s1.w, of.s1.h), toS1: null }, { copy });
     expect(copy).not.toHaveBeenCalled();
     expect(content.width).toBe(Math.round(imageOf(plan).source.cut.width));
+  });
+});
+
+describe("gradingInMemory", () => {
+  const sized = (width) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = 10;
+    return canvas;
+  };
+
+  it("grades a copy in memory and lets the copy go once graded", async () => {
+    const source = sized(40);
+    const inMemory = sized(40);
+    const graded = sized(40);
+    const out = await gradingInMemory(async (canvas) => (canvas === inMemory ? graded : null), async () => inMemory)(source);
+    expect(out).toBe(graded);
+    expect([inMemory.width, source.width, graded.width]).toEqual([0, 40, 40]);
+  });
+
+  // A step that grades in place gives back what it was given: that is the content, kept.
+  it("keeps the copy where the step gives it back", async () => {
+    const inMemory = sized(40);
+    const out = await gradingInMemory(async (canvas) => canvas, async () => inMemory)(sized(40));
+    expect(out).toBe(inMemory);
+    expect(out.width).toBe(40);
+  });
+
+  it("lets the copy go where the step fails", async () => {
+    const inMemory = sized(40);
+    await expect(gradingInMemory(async () => { throw new Error("no table"); }, async () => inMemory)(sized(40))).rejects.toThrow("no table");
+    expect(inMemory.width).toBe(0);
   });
 });
 
