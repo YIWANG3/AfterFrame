@@ -9,14 +9,24 @@
 // OffscreenCanvas and encodes it, so the readback waits in the worker. The
 // encoder and quality are toBlob's, and the bytes come out the same.
 //
-// Where a worker, OffscreenCanvas or createImageBitmap is missing, the worker
-// cannot start, or it fails the encode (an `ok: false` answer), the canvas is
-// encoded on the main thread as before. So it is when the snapshot does not
-// come within ENCODE_DEADLINE_MS. A worker that has not answered by then is
-// warned of and waited for still: the main thread's encode would read the
-// pixels back from the same GPU the worker waits for, and freeze the window
-// for as long (PR #610's saves on the macOS CI machine, 2026-12-13: what the
-// worker waits for is the window's frames, the same as inMemoryCopy's reads).
+// The canvas is encoded on the main thread, as before, only where a worker,
+// OffscreenCanvas or createImageBitmap is missing, no worker can start, the
+// worker refuses the encode (an `ok: false` answer), or there is no snapshot
+// to give it (createImageBitmap rejects). Where a worker that had encoded
+// before fails (it is replaced), or its answer cannot be read ("failed",
+// workerPool.js), the encode goes to a worker once more, from a fresh
+// snapshot; only a second failure in a row sends it to the main thread.
+//
+// Neither the snapshot nor the worker has a deadline any more: one that has not
+// answered in ENCODE_DEADLINE_MS is warned of and waited for still. The main
+// thread's encode would read the pixels back from the same GPU the worker waits
+// for, and freeze the window for as long (PR #610's saves on the macOS CI
+// machine, 2026-12-13: what the worker waits for is the window's frames, the
+// same as inMemoryCopy's reads). createImageBitmap does not wait for the GPU, so
+// a snapshot that late means the main thread itself was held, and its timer
+// would have fired late too. (#413 had given both a 15 s deadline that sent the
+// save to the main thread, for saves held on CI; the next such hold logged
+// neither deadline's warning.)
 //
 // A block of the canvas (`rect`, R3's slices: one drawn target cut into panels) is encoded
 // as a file of its own: the snapshot is of that block alone, and the main thread's encode
@@ -49,6 +59,9 @@ export const ENCODE_DEADLINE_MS = 15_000;
 // one that waits.
 export const ENCODERS = 2;
 
+// An encode that "failed" in a worker (workerPool.js) is given to one once more.
+const WORKER_TRIES = 2;
+
 const encoders = workerPool(
   () => new Worker(new URL("./encodeWorker.js", import.meta.url), { type: "module" }),
   { cap: ENCODERS },
@@ -61,8 +74,9 @@ function canUseWorker() {
     && typeof createImageBitmap === "function";
 }
 
-// Resolves to the file's bytes; rejects where the worker could not start or
-// could not encode it. One that is slow is warned of once, and waited for.
+// Resolves to the file's bytes; rejects where the worker could not start, could
+// not encode it, or failed (the error's `kind`, workerPool.js). One that is slow
+// is warned of once, and waited for.
 async function encodeInWorker(bitmap, mimeType, quality) {
   const slow = setTimeout(() => {
     console.warn(`[encodeCanvas] the encode worker has not answered in ${ENCODE_DEADLINE_MS} ms; still waiting for it`);
@@ -75,24 +89,17 @@ async function encodeInWorker(bitmap, mimeType, quality) {
   }
 }
 
-// A snapshot of the canvas, or of a block of it, or an error when there is none
-// in time. One that comes too late is closed.
-function snapshotCanvas(canvas, rect) {
-  return new Promise((resolve, reject) => {
-    let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      reject(new Error(`createImageBitmap did not answer in ${ENCODE_DEADLINE_MS} ms`));
-    }, ENCODE_DEADLINE_MS);
-    (rect ? createImageBitmap(canvas, rect.left, rect.top, rect.width, rect.height) : createImageBitmap(canvas)).then((bitmap) => {
-      clearTimeout(timer);
-      if (late) bitmap.close?.();
-      else resolve(bitmap);
-    }, (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
+// A snapshot of the canvas, or of a block of it. One that is slow is warned of
+// once, and waited for.
+async function snapshotCanvas(canvas, rect) {
+  const slow = setTimeout(() => {
+    console.warn(`[encodeCanvas] createImageBitmap has not answered in ${ENCODE_DEADLINE_MS} ms; still waiting for it`);
+  }, ENCODE_DEADLINE_MS);
+  try {
+    return await (rect ? createImageBitmap(canvas, rect.left, rect.top, rect.width, rect.height) : createImageBitmap(canvas));
+  } finally {
+    clearTimeout(slow);
+  }
 }
 
 // The block `rect` of a canvas on a canvas of its own, to the pixel. Released by
@@ -122,7 +129,7 @@ async function encodeOnMainThread(canvas, mimeType, quality, rect) {
 // whole pixels inside the canvas, the block of it the file is of; the whole
 // canvas where it is not given.
 export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null) {
-  if (canUseWorker()) {
+  for (let tries = 1; tries <= WORKER_TRIES && canUseWorker(); tries += 1) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);
       const buffer = await encodeInWorker(bitmap, mimeType, quality);
@@ -131,7 +138,12 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
       lastFormat = formatOf(mimeType);
       return buffer;
     } catch (error) {
-      console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
+      // "failed": a worker that had worked failed (another takes its place), or its
+      // answer could not be read (workerPool.js). Anything else (no worker can start,
+      // an `ok: false`, no snapshot) is the main thread's.
+      const again = error?.kind === "failed" && tries < WORKER_TRIES;
+      console.warn(`[encodeCanvas] ${again ? "the encode worker failed; trying a worker again" : "encoding on the main thread instead"}:`, error?.message || error);
+      if (!again) break;
     }
   }
   const blob = await encodeOnMainThread(canvas, mimeType, quality, rect);

@@ -16,6 +16,11 @@ function fakeCanvas() {
   };
 }
 
+// What `reply` gives for a worker that fails (an error event) or whose answer
+// cannot be read (a messageerror) instead of answering.
+const FAIL = Symbol("fail");
+const GARBLE = Symbol("garble");
+
 // A Worker that answers each message with `reply(message)` (its id with it), or
 // fails to start with `startError`; a `silent` one answers when the test says
 // (`answer`).
@@ -34,8 +39,11 @@ function stubWorker({ reply = () => ({ ok: true, buffer: "worker-bytes" }), star
       this.posted.push({ message, transfer });
       if (silent) return;
       setTimeout(() => {
+        const data = startError ? null : reply(message);
         if (startError) this.onerror?.({ message: startError, preventDefault() {} });
-        else this.answer(reply(message));
+        else if (data === FAIL) this.onerror?.({ message: "lost", preventDefault() {} });
+        else if (data === GARBLE) this.onmessageerror?.({});
+        else this.answer(data);
       }, 0);
     }
 
@@ -102,6 +110,54 @@ describe("encodeCanvas", () => {
     expect(workers).toHaveLength(1);
     expect(workers[0].terminate).not.toHaveBeenCalled();
     expect(lastEncode()).toEqual({ count: 2, path: "worker", format: "jpeg" });
+  });
+
+  // A worker that had encoded and then fails is put aside and replaced (workerPool.js): the
+  // encode is not the main thread's, but the new worker's, from a fresh snapshot.
+  it("gives the encode to a new worker, from a fresh snapshot, when one that had worked fails", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    let n = 0;
+    const workers = stubWorker({ reply: () => { n += 1; return n === 2 ? FAIL : { ok: true, buffer: `bytes-${n}` }; } });
+    await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("bytes-1");
+    const canvas = fakeCanvas();
+    await expect(encodeCanvas(canvas, "image/jpeg")).resolves.toBe("bytes-3");
+    expect(workers).toHaveLength(2);
+    expect(workers.map((w) => w.posted.length)).toEqual([2, 1]);
+    expect(createImageBitmap).toHaveBeenCalledTimes(3);
+    expect(createImageBitmap.mock.calls[2]).toEqual([canvas]);
+    expect(workers[1].posted[0].message.bitmap).not.toBe(workers[0].posted[1].message.bitmap);
+    expect(canvas.toBlob).not.toHaveBeenCalled();
+    expect(workers.every((w) => !w.terminate.mock.calls.length)).toBe(true);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/the encode worker failed; trying a worker again/), "lost");
+    expect(lastEncode()).toEqual({ count: 2, path: "worker", format: "jpeg" });
+  });
+
+  it("encodes on the main thread only after a second failure in a row, and keeps the worker", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    let n = 0;
+    const workers = stubWorker({ reply: () => { n += 1; return n === 1 ? { ok: true, buffer: "worker-bytes" } : GARBLE; } });
+    await encodeCanvas(fakeCanvas(), "image/png");
+    const canvas = fakeCanvas();
+    await expect(encodeCanvas(canvas, "image/png")).resolves.toBe("main-bytes");
+    expect(workers).toHaveLength(1);
+    expect(workers[0].posted).toHaveLength(3);
+    expect(workers[0].terminate).not.toHaveBeenCalled();
+    expect(canvas.toBlob).toHaveBeenCalledTimes(1);
+    expect(console.warn.mock.calls.map(([what]) => what)).toEqual([
+      "[encodeCanvas] the encode worker failed; trying a worker again:",
+      "[encodeCanvas] encoding on the main thread instead:",
+    ]);
+    expect(lastEncode()).toEqual({ count: 2, path: "main", format: "png" });
+  });
+
+  it("encodes on the main thread when there is no snapshot to give a worker", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    const workers = stubWorker();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => { throw new Error("no pixels"); }));
+    await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("main-bytes");
+    expect(workers).toHaveLength(0);
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+    expect(lastEncode().path).toBe("main");
   });
 
   it("encodes on the main thread from then on when the worker cannot start, and ends that worker", async () => {
@@ -182,7 +238,9 @@ describe("encodeCanvas", () => {
     }
   });
 
-  it("encodes on the main thread when the snapshot does not come in time, and closes it when it comes late", async () => {
+  // createImageBitmap does not wait for the GPU: a snapshot this late means the main thread
+  // was held, and an encode there would read back from the GPU besides.
+  it("warns when the snapshot has not come in time and waits for it still, then encodes it in a worker", async () => {
     vi.useFakeTimers();
     try {
       const { encodeCanvas, lastEncode, ENCODE_DEADLINE_MS } = await load();
@@ -190,15 +248,24 @@ describe("encodeCanvas", () => {
       let deliver;
       const late = { close: vi.fn() };
       vi.stubGlobal("createImageBitmap", vi.fn(() => new Promise((resolve) => { deliver = () => resolve(late); })));
-      const saved = encodeCanvas(fakeCanvas(), "image/jpeg");
-      await vi.advanceTimersByTimeAsync(ENCODE_DEADLINE_MS);
-      await expect(saved).resolves.toBe("main-bytes");
-      expect(console.warn).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/createImageBitmap did not answer/));
+      const canvas = fakeCanvas();
+      let saved = null;
+      encodeCanvas(canvas, "image/jpeg").then((bytes) => { saved = bytes; });
+      await vi.advanceTimersByTimeAsync(ENCODE_DEADLINE_MS - 1);
+      expect(console.warn).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/createImageBitmap has not answered in 15000 ms; still waiting/));
+      await vi.advanceTimersByTimeAsync(4 * ENCODE_DEADLINE_MS);
+      expect(saved).toBeNull();
+      expect(canvas.toBlob).not.toHaveBeenCalled();
       expect(workers).toHaveLength(0);
-      expect(lastEncode().path).toBe("main");
       deliver();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(late.close).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(saved).toBe("worker-bytes");
+      expect(workers[0].posted[0].message.bitmap).toBe(late);
+      expect(late.close).not.toHaveBeenCalled();
+      expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+      expect(console.warn).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

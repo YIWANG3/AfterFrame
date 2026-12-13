@@ -24,12 +24,18 @@ function workers() {
     fail(message = "it broke") {
       this.onerror?.({ message, preventDefault() {} });
     }
+
+    // An answer that cannot be read on the main thread: a messageerror instead of a message.
+    garble() {
+      this.onmessageerror?.({});
+    }
   }
   return { made, make: () => new FakeWorker() };
 }
 
 const bitmap = () => ({ close: vi.fn() });
 const settled = (promise) => promise.then((value) => ({ value }), (error) => ({ error: error.message }));
+const kindOf = (promise) => promise.then(() => "resolved", (error) => error.kind);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -70,6 +76,20 @@ describe("workerPool", () => {
     // Ids are the pool's, one for each request.
     const ids = made.flatMap((w) => w.posted.map(({ message }) => message.id));
     expect(new Set(ids).size).toBe(4);
+  });
+
+  it("gives a request to the worker free last, not the one free longest", async () => {
+    const { made, make } = workers();
+    const pool = workerPool(make, { cap: 2 });
+    const first = pool.run({ n: 0 });
+    const second = pool.run({ n: 1 });
+    made[0].answer({ ok: true });
+    made[1].answer({ ok: true });
+    await Promise.all([first, second]);
+    pool.run({ n: 2 });
+    expect(made[1].posted.map(({ message }) => message.n)).toEqual([1, 2]);
+    expect(made[0].posted).toHaveLength(1);
+    expect(made).toHaveLength(2);
   });
 
   it("refuses only the request an ok:false answer is of, and keeps the worker", async () => {
@@ -151,6 +171,56 @@ describe("workerPool", () => {
     expect(late.close).toHaveBeenCalled();
     expect(made[1].posted).toHaveLength(1);
     expect(pool.size()).toBe(2);
+  });
+
+  it("refuses the request whose answer cannot be read, and the worker takes the next", async () => {
+    const { made, make } = workers();
+    const pool = workerPool(make, { cap: 2 });
+    const warm = pool.run({});
+    made[0].answer({ ok: true });
+    await warm;
+    const garbled = settled(pool.run({}));
+    made[0].garble();
+    expect(await garbled).toEqual({ error: "the worker's answer could not be read" });
+    const next = pool.run({});
+    expect(made).toHaveLength(1);
+    made[0].answer({ ok: true, again: true });
+    await expect(next).resolves.toMatchObject({ again: true });
+    expect(made[0].terminate).not.toHaveBeenCalled();
+    expect(pool.size()).toBe(1);
+    expect(pool.available()).toBe(true);
+    // One that cannot be read from a worker with no request is no one's.
+    made[0].garble();
+    expect(pool.size()).toBe(1);
+  });
+
+  it("says why a request was not done: refused, failed, or no worker can start", async () => {
+    const { made, make } = workers();
+    const pool = workerPool(make, { cap: 1 });
+    const refused = kindOf(pool.run({}));
+    made[0].answer({ ok: false, error: "too big" });
+    expect(await refused).toBe("refused");
+    const failed = kindOf(pool.run({}));
+    made[0].fail("lost");
+    expect(await failed).toBe("failed");
+    const garbled = kindOf(pool.run({}));
+    made[1].answer({ ok: true });
+    const again = kindOf(pool.run({}));
+    made[1].garble();
+    expect([await garbled, await again]).toEqual(["resolved", "failed"]);
+    const post = made[1].postMessage;
+    made[1].postMessage = () => { throw new Error("detached"); };
+    expect(await kindOf(pool.run({}))).toBe("refused");
+    made[1].postMessage = post;
+
+    const fresh = workers();
+    const other = workerPool(fresh.make, { cap: 1 });
+    const unstarted = kindOf(other.run({}));
+    const queued = kindOf(other.run({}));
+    fresh.made[0].fail("refused");
+    expect([await unstarted, await queued, await kindOf(other.run({}))]).toEqual(["unavailable", "unavailable", "unavailable"]);
+    const none = workerPool(() => { throw new Error("no workers here"); }, { cap: 1 });
+    expect(await kindOf(none.run({}))).toBe("unavailable");
   });
 
   it("puts a request whose message cannot be posted back, and the worker serves the next", async () => {

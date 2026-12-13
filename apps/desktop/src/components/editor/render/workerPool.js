@@ -14,14 +14,19 @@
 //
 // The worker's script answers each message `{ id, ...message }` with `{ id, ok, ... }`;
 // an answer is matched to its request by the id. A request no worker is free for waits
-// for the first that is. A request has no deadline here: the caller decides what a late
-// answer means.
+// for the first that is, and the worker free last takes it. A request has no deadline
+// here: the caller decides what a late answer means.
 //
-// A worker that fails to start (its script refused or missing) has touched no GPU: it is
-// ended, and the kind is unavailable from then on (`available()`), where the callers do
-// the work on the main thread, as they did before. An `ok: false` answer refuses only its
-// own request: the worker goes on. A worker that fails after it has answered is put
-// aside, kept, and another is made in its place.
+// A request that is not done rejects with an error whose `kind` says why:
+// - "unavailable": no worker could start. One that fails before it ever answered (its
+//   script refused or missing) has touched no GPU: it is ended, and the kind is
+//   unavailable from then on (`available()`), where the callers do the work on the main
+//   thread, as they did before.
+// - "refused": the worker answered `ok: false`, or the message could not be posted. Only
+//   that request is refused; the worker goes on.
+// - "failed": the worker failed after it had answered before (it is put aside, kept, and
+//   another is made in its place), or its answer could not be read here (a
+//   `messageerror`: the worker has done the work and goes on to the next).
 
 /**
  * @param {() => Worker} make  makes one worker of the kind (`new Worker(new URL(...))`
@@ -41,6 +46,8 @@ export function workerPool(make, { cap = 1 } = {}) {
   const queue = [];
   // Requests a worker has: id → { resolve, reject }.
   const waiting = new Map();
+
+  const fault = (kind, message) => Object.assign(new Error(message), { kind });
 
   // A request refused before a worker had it: what it would have handed over is closed.
   const refuse = (request, error) => {
@@ -68,7 +75,7 @@ export function workerPool(make, { cap = 1 } = {}) {
       if (request) {
         waiting.delete(data.id);
         if (data.ok) request.resolve(data);
-        else request.reject(new Error(data.error || "the worker could not do it"));
+        else request.reject(fault("refused", data.error || "the worker could not do it"));
       } else {
         data.bitmap?.close?.();
       }
@@ -78,9 +85,20 @@ export function workerPool(make, { cap = 1 } = {}) {
         pump();
       }
     };
+    // An answer that could not be read here (it fires instead of onmessage): the worker
+    // has done the work, so it takes the next; the request it was on is refused.
+    worker.onmessageerror = () => {
+      slot.answered = true;
+      if (!slots.has(slot) || slot.id == null) return;
+      waiting.get(slot.id)?.reject(fault("failed", "the worker's answer could not be read"));
+      waiting.delete(slot.id);
+      slot.id = null;
+      idle.push(slot);
+      pump();
+    };
     worker.onerror = (event) => {
       event.preventDefault?.();
-      const error = new Error(event.message || "the worker failed");
+      const error = fault(slot.answered ? "failed" : "unavailable", event.message || "the worker failed");
       if (slot.id != null) {
         waiting.get(slot.id)?.reject(error);
         waiting.delete(slot.id);
@@ -110,7 +128,7 @@ export function workerPool(make, { cap = 1 } = {}) {
         try {
           slot = start();
         } catch (error) {
-          giveUp(error);
+          giveUp(Object.assign(error instanceof Error ? error : new Error(String(error)), { kind: "unavailable" }));
           return;
         }
       }
@@ -121,7 +139,7 @@ export function workerPool(make, { cap = 1 } = {}) {
         slot.worker.postMessage({ ...request.message, id }, request.transfer);
       } catch (error) {
         idle.push(slot);
-        refuse(request, error);
+        refuse(request, Object.assign(error instanceof Error ? error : new Error(String(error)), { kind: "refused" }));
         continue;
       }
       slot.id = id;
@@ -132,13 +150,14 @@ export function workerPool(make, { cap = 1 } = {}) {
   return {
     /**
      * Hands `message` (and `transfer`) to a worker; resolves to its answer's data when it
-     * is `ok`, else rejects. Refused at once where the kind is unavailable.
+     * is `ok`, else rejects (the error's `kind` says why). Refused at once where the kind
+     * is unavailable.
      */
     run(message, transfer = []) {
       return new Promise((resolve, reject) => {
         const request = { message, transfer, resolve, reject };
         if (unavailable) {
-          refuse(request, new Error("the worker could not start"));
+          refuse(request, fault("unavailable", "the worker could not start"));
           return;
         }
         queue.push(request);
