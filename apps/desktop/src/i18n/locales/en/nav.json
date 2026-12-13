@@ -516,6 +516,7 @@
     "queued": "Queued",
     "working": "Working…",
     "workingProgress": "{{label}} · {{processed}}/{{total}}",
+    "importPartial": "Import partially completed",
     "finished": "{{label}} finished",
     "ended": "{{label}} {{status}}",
     "status": {

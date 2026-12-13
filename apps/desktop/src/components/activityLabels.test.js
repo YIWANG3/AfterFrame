@@ -30,6 +30,12 @@ describe("background activity in Chinese", () => {
     expect(finishedLine({ jobType: "import", status: "succeeded" }, t)).toBe("导入已完成");
   });
 
+  it("distinguishes a partial import from a completed one in both languages", async () => {
+    const job = { jobType: "import", status: "succeeded", result: { partial: true } };
+    expect(finishedLine(job, await translator("zh-CN"))).toBe("导入部分完成");
+    expect(finishedLine(job, await translator("en"))).toBe("Import partially completed");
+  });
+
   it("keeps English as it was, and falls back to the sidecar's label for an unknown phase", async () => {
     const t = await translator("en");
     expect(finishedLine({ jobType: "import", status: "failed" }, t)).toBe("Import failed");
