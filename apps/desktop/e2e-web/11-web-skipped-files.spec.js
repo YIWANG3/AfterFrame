@@ -47,15 +47,26 @@ const card = (page, stem) => page.locator(`img[alt="${stem}"]`);
 const toasts = (page) => page.getByTestId("toast-card");
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>';
 
-// Drops files and folders from disk on the gallery as Chrome makes a drop
-// from Finder (a page can't put a folder in a DataTransfer of its own).
-async function dropFromDisk(page, paths) {
+// Drags files and folders from disk over the gallery as Chrome makes a drag
+// from Finder (a page can't put a folder in a DataTransfer of its own), and
+// gives back the drop.
+async function dragFromDisk(page, paths) {
   const client = await page.context().newCDPSession(page);
   const box = await page.getByTestId("gallery-drop-zone").boundingBox();
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  for (const type of ["dragEnter", "dragOver", "drop"]) {
-    await client.send("Input.dispatchDragEvent", { type, ...at, data: { items: [], files: paths, dragOperationsMask: 1 } });
-  }
+  const send = (type) => client.send("Input.dispatchDragEvent", { type, ...at, data: { items: [], files: paths, dragOperationsMask: 1 } });
+  await send("dragEnter");
+  await send("dragOver");
+  return { drop: () => send("drop") };
+}
+const dropFromDisk = async (page, paths) => (await dragFromDisk(page, paths)).drop();
+
+// A folder on disk holding one of the fixtures' photos.
+function folderWith(testInfo, name, photo) {
+  const folder = testInfo.outputPath(name);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.copyFileSync(path.join(FIXTURES, "real-images", photo), path.join(folder, photo));
+  return folder;
 }
 
 test.beforeEach(async ({ page }) => {
@@ -106,6 +117,8 @@ test("each import names its own undecodable photo, though the next starts before
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
   await expect(toasts(page).filter({ hasText: "broken-2.jpg" })).toHaveCount(1);
   await expect(toasts(page).filter({ hasText: "broken.jpg" })).toHaveCount(1);
+  // Two reports, not one that names both.
+  await expect(toasts(page).filter({ hasText: "Couldn't import 1 file" })).toHaveCount(2);
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });
 
@@ -128,7 +141,7 @@ test("a JPEG whose name has no extension comes in by its type", async ({ page })
   await expect(toasts(page)).toHaveCount(0);
 });
 
-test("a RAW file and an SVG chosen in the picker are named, and nothing is added", async ({ page }, testInfo) => {
+test("a photo, a RAW file and an SVG chosen in the picker: the photo comes in, the others are named", async ({ page }, testInfo) => {
   // The toolbar's Import is there once the catalog has a photo.
   await dropFiles(page, [jpeg]);
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
@@ -141,26 +154,45 @@ test("a RAW file and an SVG chosen in the picker are named, and nothing is added
   expect(await fileChooser.element().getAttribute("accept")).toBe("image/*");
   const svg = testInfo.outputPath("logo.svg");
   fs.writeFileSync(svg, SVG);
-  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng"), svg]);
+  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng"), svg, path.join(FIXTURES, "real-images", "IMG_0695-Enhanced-NR-3.jpg")]);
+  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
   await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible({ timeout: 15_000 });
   const unsupported = toasts(page).filter({ hasText: "Skipped 1 unsupported file" });
   await expect(unsupported).toContainText("SVG");
   // The web shell has no library settings to show the supported formats in.
   await expect(unsupported.getByRole("button", { name: "Supported formats" })).toHaveCount(0);
   await expect(card(page, "luna-evening")).toHaveCount(0);
-  await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
+  await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(2);
 });
 
 test("a dropped folder is named as a folder, whatever its name looks like", async ({ page }, testInfo) => {
-  const folders = ["Shoot 2026", "Trip.2024"].map((name) => {
-    const folder = testInfo.outputPath(name);
-    fs.mkdirSync(folder, { recursive: true });
-    fs.copyFileSync(path.join(FIXTURES, "real-images", "0Y1A6707-9.jpg"), path.join(folder, "0Y1A6707-9.jpg"));
-    return folder;
-  });
+  const folders = ["Shoot 2026", "Trip.2024"].map((name) => folderWith(testInfo, name, "0Y1A6707-9.jpg"));
   await dropFromDisk(page, folders);
   await expect(toasts(page).getByText("Skipped 2 folders: drop the photos inside them instead")).toBeVisible();
   await expect(toasts(page)).toHaveCount(1);
   await expect(card(page, "0Y1A6707-9")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
+});
+
+test("a folder dropped between a photo and a RAW file is the one passed over", async ({ page }, testInfo) => {
+  // In the middle, so a file taken for the folder on either side shows.
+  const folder = folderWith(testInfo, "Shoot 2026", "B0016108.jpg");
+  await dropFromDisk(page, [path.join(FIXTURES, "real-images", "0Y1A6707-9.jpg"), folder, path.join(FIXTURES, "raw", "luna-evening.dng")]);
+  await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
+  await expect(toasts(page).getByText("Skipped 1 folder: drop the photos inside it instead")).toBeVisible();
+  await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible();
+  await expect(toasts(page)).toHaveCount(2);
+  await expect(card(page, "B0016108")).toHaveCount(0);
+  await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
+});
+
+test("macOS metadata companions are passed over: a RAW file dropped with two is counted alone", async ({ page }) => {
+  // Finder leaves "._" files beside photos on some drives; the desktop import
+  // passes them over too. Taken for files, the DNG's companion would make the
+  // count 2 and the JPEG's would come in as a card.
+  await dropFiles(page, [dng, { ...dng, name: "._luna-evening.dng" }, { ...jpeg, name: "._0Y1A6707-9.jpg" }]);
+  await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible();
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(card(page, "._0Y1A6707-9")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
 });
