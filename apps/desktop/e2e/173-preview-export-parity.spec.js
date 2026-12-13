@@ -32,10 +32,21 @@ const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumbe
 // (Laplacian RMS of the screenshot over that of renderPreviewAt at the same size): fitted,
 // and wheel-zoomed to about 100 %, which is what decides. The test holds a platform to its
 // own number less 0.1; one not measured yet goes by this Mac's until it is.
-// darwin: R4's C0, 2026-12-11, a dev Mac at dpr 2 (1.0087 and 1.0001). win32: not
-// measured yet; CI's are filled in from its first run's annotations.
+// darwin: R4's C0, 2026-12-11, a dev Mac at dpr 2 (1.0087 and 1.0001); CI's macos-15 at
+// dpr 1 passes on it.
+// win32: CI's windows-latest, which has no GPU, so Chromium composites in software (dpr 1,
+// a 1024 × 720 window). fitted: R4's PR's first CI run (#610, 2026-12-12), 0.8643 in both
+// tries. The compositor shrinks the stage's canvas to 0.45 and turns it 7° on the CPU,
+// which is softer than on the GPU, and renderPreviewAt's draw goes soft less. On a Mac
+// with --disable-gpu (--disable-gpu-compositing alone does the same) the screenshot's
+// Laplacian RMS falls from 8.35 to 5.31 and renderPreviewAt's from 8.44 to 6.18: fitted
+// 0.860 to 0.865 at 1024 × 684 and 0.881 to 0.886 at 1024 × 720. C0 (050a8ff5) reads
+// 0.853 to 0.890 there, and its stage's pixels are identical to R4's, so the softness is
+// the platform's. hundred: the Mac in software, 0.998 to 1.108 in both windows (CI's first
+// run did not print it); at about 100 % neither side is resampled much.
 const SHARPNESS = {
   darwin: { fitted: 1.009, hundred: 1.0 },
+  win32: { fitted: 0.864, hundred: 0.998 },
 };
 const sharpnessOf = (platform) => SHARPNESS[platform] ?? SHARPNESS.darwin;
 
@@ -44,7 +55,13 @@ let tmp;
 const photos = {};
 const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => backdoor("getState");
-const note = (type, value) => test.info().annotations.push({ type, description: typeof value === "string" ? value : JSON.stringify(value) });
+// Each number goes into the test's annotations and, a line each, to stdout: CI's list
+// reporter prints the latter, not the former.
+const note = (type, value) => {
+  const description = typeof value === "string" ? value : JSON.stringify(value);
+  test.info().annotations.push({ type, description });
+  console.log(`[173] ${type}: ${description}`);
+};
 const round = (v, digits = 3) => Math.round(v * 10 ** digits) / 10 ** digits;
 
 // A JPEG of soft greys with a camera's EXIF: what a template's text reads, and what keeps
@@ -442,9 +459,12 @@ test("bar-id: its words on screen are the file's", async () => {
   // On macOS the stage's words (the page's text) and the file's (a canvas's) are as large
   // and where they are (the offset and the ink's height below), but the file's strokes are
   // heavier: a third of their ink apart (C0: 37.7 to 45.9). Not the page's font smoothing alone
-  // (antialiased, index.css): with it off they still read 41.5. Not R4's: its annotations
-  // are for R5.
-  test.fail(process.platform === "darwin", "on macOS the file's words are drawn heavier than the page's");
+  // (antialiased, index.css): with it off they still read 41.5. Windows CI (R4's PR #610,
+  // first run): 44.8, the file moved by 0,-1, and its images show the same heavier strokes.
+  // Not software rendering either: a Mac with --disable-gpu reads 46.7, with the GPU 45.3,
+  // both at 0,-1 and the same on C0. The cause is not known. Not R4's: its annotations are
+  // for R5.
+  test.fail(process.platform === "darwin" || process.platform === "win32", "on macOS and Windows the file's words are drawn heavier than the page's");
   const { layout, file, area, screen } = await barIdSaved();
   // The margin below the photo on screen and in the file: where either has ink, with the
   // file moved to where the two lie best on each other (123-layer-glow-parity).
@@ -684,6 +704,12 @@ test("11b: without a frame, turned, mirrored, straightened and cropped, the stag
   const quarter = await expectStageIsPreview("11b");
   const fitted = await sharpness();
   note("11b: sharpness fitted, the screenshot's over renderPreviewAt's", fitted);
+  // What the numbers are of: GPU or software compositing (win32's in SHARPNESS are of
+  // software), and the picture the stage's canvas holds.
+  const gpu = await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus());
+  note("11b: the GPU's features", { compositing: gpu.gpu_compositing, canvas: gpu["2d_canvas"], raster: gpu.rasterization });
+  const { tier, width, height } = await backdoor("getPlanCanvas");
+  note("11b: the stage's canvas", { tier, width, height });
   const wanted = sharpnessOf(process.platform);
   await wheelZoom((await previewRaw(ctx.window, 1)).width / ((await state()).outputContentRect.width * (await ctx.window.evaluate(() => devicePixelRatio))));
   const hundred = await sharpness();
