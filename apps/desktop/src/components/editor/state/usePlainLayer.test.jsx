@@ -8,10 +8,12 @@ import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.
 import { recorder } from "../render/testing/recordingContext";
 import { usePlainLayer } from "./usePlainLayer";
 
-// The worker's copy: a canvas in memory of the same size, made at once.
-const copies = vi.hoisted(() => ({ made: [], hold: null }));
+// The worker's copy: a canvas in memory of the same size, made at once (`asked`: how many
+// were asked for, made or not).
+const copies = vi.hoisted(() => ({ made: [], hold: null, asked: 0 }));
 vi.mock("../render/inMemoryCopy", () => ({
   inMemoryCopy: async (source) => {
+    copies.asked += 1;
     if (copies.hold) await copies.hold;
     const copy = document.createElement("canvas");
     copy.width = source.width;
@@ -66,6 +68,7 @@ beforeEach(() => {
   strict = false;
   copies.made = [];
   copies.hold = null;
+  copies.asked = 0;
   root = createRoot(stubDocument());
   props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedBytes: 1000 };
 });
@@ -157,6 +160,58 @@ describe("its colours", () => {
       ([of, asked, , options]) => of === on.replace(".ctx", "") && asked === "getContext" && /willReadFrequently/.test(options ?? ""),
     ));
     expect(onGpu).toEqual([]);
+  });
+
+  // R4 review: Compare held, or the strength dragged through 0, hides the LUT; the sample
+  // without it is read already, and the graded one is kept for when it is seen again.
+  it("are not read again as the LUT is hidden and seen again: Compare, a strength of 0", async () => {
+    const pictures = picturesOf({ lut: true });
+    await show({ pictures, strength: 0.6, paletteWanted: true });
+    await act(async () => {});
+    expect([copies.asked, plain.palette.ready]).toEqual([2, true]);
+    const seen = plain.palette.get();
+    copies.hold = new Promise(() => {}); // a read now would never end
+    const hidden = { ...pictures, lutShown: false };
+    for (const patch of [{ pictures: hidden }, { pictures }, { pictures: hidden, strength: 0 }, { pictures: hidden, strength: 0.6 }, { pictures }]) {
+      await show(patch);
+      expect(plain.palette.ready).toBe(true);
+      expect(plain.palette.get()).toBeTruthy();
+    }
+    expect(copies.asked).toBe(2);
+    expect(plain.palette.get()).toEqual(seen);
+  });
+
+  // R4 review: the crop's box or the ruler dragged changes the cut at every step, where
+  // nothing shows the colours (the crop tool); they are read once it is still.
+  it("of a cut that goes on changing are read once it has been still; of one on its own, at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await show({ paletteWanted: true });
+      await act(async () => {});
+      expect([copies.asked, plain.palette.ready]).toEqual([1, true]);
+      const cut = (width) => edit({ normalizedCrop: { ...CROP, width } });
+      await act(async () => vi.advanceTimersByTime(1000));
+      for (let i = 1; i <= 30; i += 1) {
+        await show({ edit: cut(0.5 - i * 0.005) });
+        await act(async () => vi.advanceTimersByTime(8));
+      }
+      // The first step was one on its own, as far as could be told; none of the others yet.
+      expect([copies.asked, plain.palette.ready]).toEqual([2, false]);
+      await act(async () => vi.advanceTimersByTime(150));
+      await act(async () => {});
+      expect([copies.asked, plain.palette.ready]).toEqual([3, true]);
+      // Back to a cut read before (an undo): nothing to read. Another on its own: at once.
+      await act(async () => vi.advanceTimersByTime(1000));
+      await show({ edit: edit() });
+      expect([copies.asked, plain.palette.ready]).toEqual([3, true]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      await show({ edit: cut(0.3) });
+      expect(copies.asked).toBe(4);
+      await act(async () => {});
+      expect(plain.palette.ready).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("are read in StrictMode too", async () => {

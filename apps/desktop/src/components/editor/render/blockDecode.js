@@ -8,7 +8,8 @@
 // only (roiRaster.drawnWhole), and the window's raster keeps its own way.
 //
 // Only where the caller turns it on (EditorOverlay's BLOCK_DECODE_PLATFORMS, by the bridge's
-// platform): none yet, as in the app it came later than the photo drawn whole (see there).
+// platform): none yet, as in the app it came later than the photo drawn whole (see there);
+// a spec turns it on with the test api's setSplitBlockDecode.
 // JPEGs (any EXIF orientation) and PNGs without an EXIF chunk; any other file is the
 // caller's to draw as before.
 
@@ -93,8 +94,9 @@ export function orientationOf(bytes) {
  * orientation applied: S1, the <img>'s natural size). Chromium crops a file turned a
  * quarter (orientations 6 and 8) by the box turned the other way round its middle, so it
  * is asked for the box reflected through the middle; the other six it crops by the box as
- * it is (Electron 43, Chromium 150: every orientation measured, r4/c5 probe). 164's eight
- * orientations hold it to the file.
+ * it is (Electron 43, Chromium 150: every orientation measured, r4/c5 probe).
+ * blockDecode.test.js holds the arithmetic; 164 holds it to the file, in its eight
+ * orientations decoded this way (turned on for the test, on macOS: no platform has it on).
  * @param {{ x, y, w, h }} box  S1 px, whole
  * @param {number} orientation  1 to 8
  * @param {{ w, h }} s1  the photo upright

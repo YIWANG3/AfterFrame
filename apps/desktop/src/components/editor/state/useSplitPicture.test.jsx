@@ -17,6 +17,7 @@ import { photoOf } from "../doc/commands";
 import { blockToS1 } from "../render/blockDecode";
 import { drawOrder, imageOf, planDocument } from "../render/renderPlan";
 import { noteDrawnWhole } from "../render/roiRaster";
+import { VIEW_STORE_BYTES } from "../render/viewStore";
 import { createStickerLayer } from "../textState";
 import { SOFT_SCALE, stagePlanOf, splitBlockOf, useSplitPicture } from "./useSplitPicture";
 
@@ -314,6 +315,21 @@ describe("when it is drawn", () => {
     warn.mockRestore();
   });
 
+  // A palette background's colours are read in a worker (usePlainLayer): until they are,
+  // nothing is drawn, rather than the background in no colours; then with them.
+  it("on a palette background, waits for its colours, then is drawn with them", async () => {
+    const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+    h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 120 } } });
+    const colors = { top: "#102030", bottom: "#405060" };
+    props.env = { ...props.env, palette: { key: "p|reading", ready: false, get: () => null } };
+    await show(live());
+    expect([draws.length, hook.status, hook.canvas]).toEqual([0, "drawing", null]);
+    await withEnv({ palette: { key: "p|", ready: true, get: () => colors } });
+    expect(draws).toHaveLength(1);
+    expect(draws[0].palette).toBe(colors);
+    expect(hook.status).toBe("ready");
+  });
+
   it("works the same mounted twice (StrictMode)", async () => {
     strict = true;
     await show();
@@ -443,6 +459,37 @@ describe("when it is drawn", () => {
       expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: GRADED });
       expect(draws[1].picture).toEqual({ content, place: imageOf(draws[1].plan).place });
       expect(hook).toMatchObject({ status: "ready", from: "whole" });
+    });
+
+    // The store keeps 64 MB (VIEW_STORE_BYTES); what it was just given it keeps past that, so
+    // a graded content larger than that goes once it is drawn, not when the photo closes.
+    // One within them is kept, and is what Split is drawn of again (another size of box).
+    it.each([
+      ["past the store's bytes is let go of once it is drawn, and cut again", 5000, 4000, true],
+      ["within them is kept, and drawn of again", 1800, 1200, false],
+    ])("under a LUT, of the photo whole: a graded content %s", async (_what, w, height, goes) => {
+      expect(w * height * 4 > VIEW_STORE_BYTES).toBe(goes);
+      const step = async (canvas) => canvas;
+      const contents = [];
+      const cut = vi.fn(async (plan) => {
+        // A canvas, as the store counts it.
+        contents.push(canvasOf(w, height, { content: contents.length, getContext: () => ({}) }));
+        return { content: contents.at(-1), place: imageOf(plan).place };
+      });
+      props.env = { ...props.env, grade: () => step, cut };
+      await show(tight({ lut: { id: "a", name: "A", strength: 0.5 } }));
+      expect(hook).toMatchObject({ status: "ready", from: "whole" });
+      expect(released.includes(contents[0])).toBe(goes);
+      vi.useFakeTimers();
+      try {
+        await show({ box: { width: 800, height: 533 } });
+        await act(async () => vi.advanceTimersByTime(200));
+        await act(async () => {});
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(hook.status).toBe("ready");
+      expect([cut.mock.calls.length, hook.from]).toEqual(goes ? [2, "whole"] : [1, "stored"]);
     });
 
     // Just after another LUT is chosen the LUT tool's grade of the preview is still the last

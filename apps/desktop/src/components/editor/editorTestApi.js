@@ -19,7 +19,7 @@ import { isLayer } from "./doc/boardLayers";
 import { boardOf, patchBoard, photoOf } from "./doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./doc/components";
 import { applyTemplate, componentOf, frameOf, placedOf } from "./doc/frameCommands";
-import { FRAME_ID, fillFromLegacy, legacyFromDoc } from "./doc/legacy";
+import { FRAME_ID, fillFromLegacy, fillToLegacy, legacyFromDoc } from "./doc/legacy";
 import { photoDoc } from "./doc/photoDoc";
 import { EDITOR_TOOLS } from "./editorTools";
 import { isUserTemplate } from "./frameUserTemplates";
@@ -258,8 +258,23 @@ async function previewAt(h, scale, { tier, raw }) {
   return drawPhotoAt(h, plan, tier);
 }
 
+// A palette background's colours are read in a worker (usePlainLayer) a moment after the
+// photo, its cut or its LUT changes, and the stage waits for them before it draws: so does
+// a drawing of the stage, up to the time rendered() gives the editor.
+async function paletteRead(latest, caller, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    const h = latest();
+    const fill = h.docFramed ? fillToLegacy(boardOf(h.editRef.current.doc).fill) : null;
+    if (fill?.mode !== "palette" || !h.palette || h.palette.ready) return;
+    if (performance.now() > deadline) throw new Error(`${caller}: the photo's colours had not been read after ${timeoutMs} ms`);
+    await nextTask();
+  }
+}
+
 async function renderPreviewAt(latest, scale, options) {
   await renderCaughtUp(latest, "renderPreviewAt");
+  await paletteRead(latest, "renderPreviewAt");
   const canvas = await previewAt(latest(), scale, options);
   try {
     // Not a save: the count of the saves encoded (getLastEncode) stays as it is.
@@ -936,6 +951,17 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // (saveDocument's: the windows on the board the files were cut on), null before one
     // or while one runs.
     lastSplitExport: () => h.splitLastExportRef?.current ?? null,
+    // The split tool's first block of a tight crop decoded from the file off the main thread
+    // (render/blockDecode.js), whatever the platform, where `on`; as the platform has it
+    // (EditorOverlay's BLOCK_DECODE_PLATFORMS, none yet) where not. Kept until it is turned
+    // off, across photos. Gives whether it is on once that is rendered: false where blocks
+    // cannot be decoded here at all.
+    setSplitBlockDecode: async (on) => {
+      const want = h.setSplitBlockDecode(!!on);
+      const deadline = performance.now() + 5000;
+      while (latest().splitBlockDecode !== want && performance.now() < deadline) await nextTask();
+      return latest().splitBlockDecode;
+    },
   };
 }
 

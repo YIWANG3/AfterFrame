@@ -772,6 +772,22 @@ describe("the split", () => {
     expect(split({ splitBox: null, splitPicture: null }).getSplitState()).toMatchObject({ boardRect: null, picture: null });
   });
 
+  // The block decoded from the file off the main thread, for a spec: on once the editor has
+  // rendered with it, off again; false where blocks cannot be decoded here.
+  it("setSplitBlockDecode turns the block's decode on and off, once it is rendered", async () => {
+    const handles = { lutTool: { testApi: {} }, stickerTool: { testApi: {} }, splitBlockDecode: false };
+    let can = true;
+    handles.setSplitBlockDecode = (on) => {
+      setTimeout(() => { handles.splitBlockDecode = on && can; }, 10);
+      return on && can;
+    };
+    const api = buildEditorTestApi(handles, () => handles);
+    expect(await api.setSplitBlockDecode(true)).toBe(true);
+    expect(await api.setSplitBlockDecode(false)).toBe(false);
+    can = false;
+    expect(await api.setSplitBlockDecode(true)).toBe(false);
+  });
+
   it("lastSplitExport is what the last export recorded, nothing before one", () => {
     expect(split().lastSplitExport()).toBe(null);
     const last = { route: "sharp", paths: ["/a_split_01.png"], windows: [], board: { w: 1, h: 1 }, smaller: null };
@@ -979,6 +995,24 @@ describe("the stage's picture of the photo", () => {
       await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
       await expect(api.renderPreviewAt(0.25, { tier: "preview", raw: true })).rejects.toThrow(/raw/);
       await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);
+    });
+
+    // R4 review: a palette background's colours come from a worker a moment after an edit
+    // (usePlainLayer); the stage waits for them, and so does its drawing again here.
+    it("in a frame on the photo's colours, waits for them to be read, and draws with them", async () => {
+      const colors = { top: "#102030", bottom: "#405060" };
+      const palette = { ready: false, get() { return this.ready ? colors : null; } };
+      const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+      const { api } = stage({
+        state: { ...TURNED, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 0 } } },
+        patch: { docFramed: true, palette },
+      });
+      setTimeout(() => { palette.ready = true; }, 30);
+      const got = await api.renderPreviewAt(0.25);
+      expect(got.width).toBeGreaterThan(0);
+      expect(palette.ready).toBe(true);
+      const stops = rec.log.filter(([, method]) => method === "addColorStop").map(([, , , color]) => color);
+      expect(stops).toEqual(["rgba(16,32,48,1)", "rgba(64,80,96,1)"]);
     });
   });
 });

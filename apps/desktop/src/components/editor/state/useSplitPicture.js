@@ -317,7 +317,9 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
             picture = rasterPicture(hand.roi, canvas);
           }
         }
-        finish(drawWith(picture, assets), hand.from);
+        const canvas = drawWith(picture, assets);
+        store.evict();
+        finish(canvas, hand.from);
         return;
       }
 
@@ -379,7 +381,10 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
           const since = store.generation;
           const { content } = await cut(plan, key.source, { grade: gradeStep });
           const canvas = store.put(gradedKey(contentKey), content, since);
-          if (cancelled) return;
+          if (cancelled) {
+            store.evict();
+            return;
+          }
           if (!alive(canvas)) throw new Error("the photo was closed");
           picture = { content: canvas, place: image.place };
         } else {
@@ -388,6 +393,10 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
         from = "whole";
       }
       const canvas = drawWith(picture, assets);
+      // Once drawn, a picture past what the store keeps goes: a graded content of a large
+      // photo, which the store keeps as long as it is the last one given, until the photo
+      // closes. Drawn again (another size of box), it is cut again, as in R3.
+      store.evict();
       if (from === "whole") noteDrawnWhole(key.source);
       finish(canvas, from);
     })().catch((error) => {

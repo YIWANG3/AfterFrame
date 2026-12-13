@@ -79,7 +79,8 @@ const { contentRect } = await import("./renderContent");
 const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
 const { boardOf, patchBoard } = await import("../doc/commands");
 const { isNativeScale } = await import("../doc/layout");
-const { geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { depthPlacement } = await import("./depthProjection");
 const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
 
 const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
@@ -704,6 +705,30 @@ describe("the frozen save and the document's, over the corpus", () => {
     const small = await holdEditor(named("sources/read", "source/downsampled-text"));
     expect(small.unknown).toEqual([]);
     expect(small.planned.saved).toMatchObject({ route: "canvas", width: 462, height: 352 });
+  });
+
+  // K-depth-lattice explains how far the depth's mask moved from the frozen save, up to
+  // DEPTH_OFF_MOST either way; where the document's save puts it is held here, to the digit:
+  // the plan's own matrix for it (masks.depth.matrix) after the field placed on the photo
+  // (depthPlacement), on every call that draws the mask. 48 × 32: photoOf's field.
+  it("draw the depth's mask where the plan has it, to the digit", async () => {
+    let checked = 0;
+    for (const entry of corpusGroups()["layers/depth"]()) {
+      const transition = transitionOf(entry);
+      const planned = await recorded(entry, documentSave(entry, transition));
+      const { sid } = photoNodeOf(entry.doc).source;
+      const image = imageOf(planDocument(entry.doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources: { [sid]: entry.s1 } }));
+      const masks = planned.log.filter(([, key], i) => key === "setTransform" && masking(planned.log, i));
+      if (!image.masks?.depth) {
+        expect(masks, entry.name).toEqual([]);
+        continue;
+      }
+      const want = affine.toCanvas(affine.mul(image.masks.depth.matrix, depthPlacement({ fw: 48, fh: 32 }, image.s1)));
+      expect(masks.length, entry.name).toBeGreaterThan(0);
+      for (const [, , ...m] of masks) m.forEach((v, j) => expect(Math.abs(v - want[j]), `${entry.name} ${j}`).toBeLessThan(1e-9));
+      checked += 1;
+    }
+    expect(checked).toBe(5);
   });
 
   it("let through what a known row explains, on its witness, and nothing else", () => {

@@ -106,6 +106,9 @@ describe("the swatch's colours", () => {
       await wait(30);
       expect(colors).toBe(had);
     }
+    // The samples of a cut that goes on changing are read once it has been still for 150 ms
+    // (usePlainLayer, since the R4 review), and the swatch follows them 150 ms after that.
+    await wait(150);
     await wait(150);
     expect(colors).not.toBe(had);
   });

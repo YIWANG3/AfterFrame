@@ -153,9 +153,10 @@ const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup
 // macOS the photo is decoded already when the editor opens it, and in the app the worker
 // came later and higher: a 100 MP photo cropped to 30 % ready in about 430 ms against 330,
 // the renderer's peak about 920 MB against 600 to 820 (C5's S1, without the main thread's
-// 300 ms task). The web build and Windows have never had it.
+// 300 ms task). The web build and Windows have never had it. The test api turns it on
+// for a spec (setSplitBlockDecode), which holds that way to the file where it can run.
 const BLOCK_DECODE_PLATFORMS = new Set();
-const splitBlockDecoder = () => (BLOCK_DECODE_PLATFORMS.has(api.platform) && canDecodeBlocks() ? decodeBlock : null);
+const splitBlockDecoder = (forced = false) => ((forced || BLOCK_DECODE_PLATFORMS.has(api.platform)) && canDecodeBlocks() ? decodeBlock : null);
 
 // A picture's own pixels, { w, h }, or null before there is one.
 function sizeOfSource(source) {
@@ -965,7 +966,7 @@ export default function EditorOverlay({
   // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
   // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's.
   const splitPictures = useMemo(() => layerDrawer(stickerImageCache), [stickerImageCache]);
-  const [splitDecode] = useState(splitBlockDecoder);
+  const [splitDecode, setSplitDecode] = useState(() => splitBlockDecoder());
   const splitPicture = useSplitPicture({
     open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
@@ -1234,6 +1235,12 @@ export default function EditorOverlay({
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
+    splitBlockDecode: !!splitDecode,
+    setSplitBlockDecode: (on) => {
+      const next = splitBlockDecoder(on);
+      setSplitDecode(() => next);
+      return !!next;
+    },
     layersPanel: { open: layersPanel === "open", shown: layersShown },
     setLayersPanel: (value) => {
       setLayersForced(false);

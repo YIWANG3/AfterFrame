@@ -371,6 +371,19 @@ it.each([
   expect(own().map(colourOf)).toEqual([light]);
 });
 
+// R4 review: a photo that could not be read in time (photoLight gives none) counts as
+// light, as a white board does: what goes on it is dark.
+it.each([
+  ["text", () => hook.addFrameText({ text: "f/8" }), "#1a1a1a"],
+  ["a logo of mine", () => hook.placePersonalLogo(LOGO), "#141414"],
+])("%s on a photo that could not be read is dark, as on a light one", async (what, place, dark) => {
+  await open({ pad: NO_MARGINS, bg: null });
+  grey = 20; // dark, were it read
+  await show({ whenGraded: async () => {}, photoLight: async () => null });
+  await act(() => place());
+  expect(own().map(colourOf)).toEqual([dark]);
+});
+
 it("a logo in a white margin reads nothing and waits for nothing", async () => {
   await open({ bg: { color: "#ffffff" } });
   reading = () => new Promise(() => {}); // a read would never end
@@ -526,6 +539,25 @@ describe("what is placed while a change of the frame waits", () => {
     await graded();
     await act(() => placing);
     expect([log, cuts]).toEqual([[], []]);
+  });
+
+  // R4 review: the photo is read in a worker (photoLight); a Clear meanwhile drops what
+  // waited for it, and no picture of a logo is made for it.
+  it.each(places.filter(([what]) => what !== "a logo chosen for the camera"))("nor when dropped while the photo was read: %s", async (what, place) => {
+    const asked = cameraLogo();
+    await open({ pad: NO_MARGINS });
+    await show({ whenGraded: async () => {} });
+    let read;
+    reading = () => new Promise((resolve) => { read = resolve; });
+    const placing = place();
+    await flush();
+    expect(read).toBeTypeOf("function");
+    turns.drop();
+    await act(async () => read());
+    await act(() => placing);
+    expect([log, own(), logos.prepared]).toEqual([[], [], []]);
+    // The camera's logo is asked for once, for its shape, before the photo is read.
+    expect(asked).toEqual(what === "a logo of the camera's" ? ["#141414"] : []);
   });
 
   it.each(places.filter(([what]) => what !== "text"))("nor when its image was still being made: %s", async (what, place) => {

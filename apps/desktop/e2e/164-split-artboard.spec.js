@@ -1256,11 +1256,11 @@ async function writeTurned(file, upright, orientation) {
   await sharp(stored.data, { raw: stored.info }).withMetadata({ orientation }).jpeg({ quality: 95 }).toFile(file);
 }
 
-// The photo cropped to `crop` (the document's geometry, loaded as an undo would), and Split
-// on it again.
-async function cropInSplit(crop) {
+// The photo cropped to `crop` (the document's geometry, loaded as an undo would), with
+// `more` of the geometry (an angle), and Split on it again.
+async function cropInSplit(crop, more = {}) {
   const doc = await backdoor("getDocument");
-  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = crop;
+  Object.assign(doc.artboards[0].children.find(({ id }) => id === "photo").geometry, { crop, ...more });
   await backdoor("loadDocument", doc);
   await openTool(ctx.window, "crop");
   await openTool(ctx.window, "split");
@@ -1275,15 +1275,13 @@ async function stageRaw() {
 
 // Split draws a tight crop from the photo (R3's threshold), turned as its EXIF orientation
 // says: in each of the eight the stage's picture is the photo as Save As writes it, each disc
-// where the file has it, and as near the file as a picture resampled twice is. It is drawn
-// from the photo decoded whole: no platform decodes the block from the file yet
-// (EditorOverlay's BLOCK_DECODE_PLATFORMS; blockDecode.test.js holds that way's boxes).
-test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is the photo as Save As writes it", async () => {
-  test.setTimeout(300_000);
+// where the file has it, and as near the file as a picture resampled twice is. `from`: what
+// it is drawn from. Each orientation is a photo of its own, none of it drawn whole yet.
+async function tightCropInEachOrientation(label, from) {
   const upright = turnedUpright();
   for (let orientation = 1; orientation <= 8; orientation += 1) {
-    const what = `orientation ${orientation}`;
-    const photo = path.join(tmp, `turned-${orientation}.jpg`);
+    const what = `${label}, orientation ${orientation}`;
+    const photo = path.join(tmp, `${label}-${orientation}.jpg`);
     await writeTurned(photo, upright, orientation);
     await registerPhoto(ctx.window, photo);
     await openSplit(photo);
@@ -1291,9 +1289,9 @@ test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is 
     const { generation } = (await split()).picture;
     await cropInSplit(TURNED_CROP);
     await pictureDrawn(generation);
-    expect((await split()).picture.from, what).toBe("whole");
+    expect((await split()).picture.from, what).toBe(from);
     const stage = await stageRaw();
-    const saved = path.join(tmp, `turned-${orientation}.png`);
+    const saved = path.join(tmp, `${label}-${orientation}.png`);
     await saveAs(saved);
     await clearToasts();
     const file = await readRaw(saved);
@@ -1309,6 +1307,103 @@ test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is 
     test.info().annotations.push({ type: `${what}: mean difference`, description: String(diff) });
     expect(diff, what).toBeLessThanOrEqual(3);
   }
+}
+
+// As the app is: drawn from the photo decoded whole, as no platform decodes the block from
+// the file yet (EditorOverlay's BLOCK_DECODE_PLATFORMS).
+test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is the photo as Save As writes it", async () => {
+  test.setTimeout(300_000);
+  await tightCropInEachOrientation("turned", "whole");
+});
+
+// The block decoded from the file off the main thread (render/blockDecode.js), turned on for
+// this test: Chromium crops a file turned a quarter by the box reflected through its middle,
+// and stretches a bitmap of a quarter-turned file on a bitmaprenderer (both worked round
+// there), which only a real file shows. Where it would be turned on first: macOS, in
+// Electron.
+test("decoded from the file off the main thread, a tight crop in each EXIF orientation is the photo as Save As writes it", async () => {
+  test.skip(process.platform !== "darwin", "the block is decoded off the main thread on macOS only, if anywhere");
+  test.setTimeout(300_000);
+  await openSplit(photos.wide);
+  expect(await backdoor("setSplitBlockDecode", true)).toBe(true);
+  try {
+    await tightCropInEachOrientation("decoded", "block");
+  } finally {
+    if (!(await backdoor("getEditorOpen"))) await openEditorOn(ctx.window, photos.wide);
+    expect(await backdoor("setSplitBlockDecode", false)).toBe(false);
+  }
+});
+
+// Under a LUT the sharp picture is graded as the save grades it (its grader), at the
+// LUT's strength: cut of the photo at its own pixels and graded, or graded and kept. Red
+// and blue swapped, at 50 %, as Save As writes it: plain, straightened, and in black
+// margins. The magenta disc is the one the swap leaves as it is (cyan and yellow both go a
+// light green at 50 %); in margins the photo is on whole pixels of the stage's picture and
+// of the file, up to half a pixel apart each (saveDocument.parity's K3), so its disc is
+// held to a pixel and a half there.
+test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(240_000);
+  const photo = path.join(tmp, "lut-sharp.jpg");
+  await writeTurned(photo, turnedUpright(), 1);
+  await registerPhoto(ctx.window, photo);
+  await openSplit(photo);
+  await pictureDrawn();
+  const pack = path.join(ctx.userDataDir, "Split Sharp Pack");
+  fs.mkdirSync(pack);
+  const rows = [];
+  for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push([b, g, r].map((v) => v.toFixed(6)).join(" "));
+  fs.writeFileSync(path.join(pack, "Sharp Swap.cube"), `LUT_3D_SIZE 3\n${rows.join("\n")}\n`);
+  const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  await openTool(ctx.window, "lut");
+  await backdoor("refreshLuts");
+  const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Sharp Swap']");
+  await expect(cell).toHaveCount(1, { timeout: 10_000 });
+  await cell.click();
+  await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+  await ctx.window.getByTestId("lut-strength").fill("50");
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(0.5);
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+
+  const MAGENTA_DISC = TURNED_MARKS[0].rgb;
+  const asSaved = async (what, discWithin) => {
+    const { from } = (await split()).picture;
+    expect(from, `${what}: drawn sharp`).not.toBe("preview");
+    const stage = await stageRaw();
+    const saved = path.join(tmp, `lut-sharp-${what}.png`);
+    await saveAs(saved);
+    await clearToasts();
+    const file = await readRaw(saved);
+    const shrunk = await resizedRaw(stage, file.width, file.height);
+    const [a, b] = [markCentroid(file, MAGENTA_DISC), markCentroid(shrunk, MAGENTA_DISC)];
+    expect(a?.count, `${what}: the disc in the file`).toBeGreaterThan(400);
+    expect(b?.count, `${what}: the disc on the stage`).toBeGreaterThan(400);
+    const off = Math.hypot(a.x - b.x, a.y - b.y);
+    const diff = meanDiff(shrunk, file);
+    test.info().annotations.push({ type: `${what}: from, disc, mean difference`, description: `${from}, ${off.toFixed(2)}, ${diff.toFixed(2)}` });
+    expect(off, `${what}: the disc`).toBeLessThanOrEqual(discWithin);
+    expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
+  };
+
+  let { generation } = (await split()).picture;
+  await cropInSplit(TURNED_CROP);
+  await pictureDrawn(generation);
+  await asSaved("plain", 1);
+  ({ generation } = (await split()).picture);
+  // 7° by its angle: a little more of the photo, so that the turn leaves none of it empty.
+  await cropInSplit({ cx: 0.3, cy: 0.3, w: 0.1, h: 0.14 }, { angle: 7 });
+  await pictureDrawn(generation);
+  await asSaved("straightened", 1);
+  ({ generation } = (await split()).picture);
+  await openTool(ctx.window, "frame");
+  await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
+  await openTool(ctx.window, "split");
+  await pictureDrawn(generation);
+  await asSaved("in margins", 1.5);
 });
 
 // Until the sharp picture of a tight crop is there, a soft one of the preview stands in,
