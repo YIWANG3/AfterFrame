@@ -1104,7 +1104,7 @@ test("slices that fail half way leave none of the files they made, and those the
   // Replace of panel 1, the only one there: it stays the new panel; panel 2 was made.
   writes = 0;
   await sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(savePaths[0]);
-  await assert.rejects(cut({ ...slices, replace: [savePaths[0]], create: true }), /disk full/);
+  await assert.rejects(cut({ ...slices, replace: [savePaths[0]], replaceIn: fs.realpathSync(home), create: true }), /disk full/);
   assert.deepEqual(fs.readdirSync(home), ["noise_split_01.png"]);
   assert.notEqual((await sharp(savePaths[0]).metadata()).width, 3);
 
@@ -1112,4 +1112,40 @@ test("slices that fail half way leave none of the files they made, and those the
   writes = 0;
   await assert.rejects(cut(slices), /disk full/);
   assert.deepEqual(fs.readdirSync(home).sort(), ["noise_split_01.png", "noise_split_02.png"]);
+});
+
+// What the cut removes is the file it made, not whatever is at its name by then: another
+// program's saved there meanwhile (a temporary file renamed over it, as an atomic save
+// does) stays.
+test("slices that fail half way leave a file another program put at a panel's name meanwhile", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-theirs-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "noise.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const writer = metadataWriter({ readSourceMetadata: async () => null });
+  const home = path.join(dir, "noise_split");
+  const savePaths = [1, 2, 3].map((i) => path.join(home, `noise_split_0${i}.png`));
+  let writes = 0;
+  const channels = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => channels.set(channel, fn) },
+    dialogs: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: async (...args) => {
+      writes += 1;
+      if (writes === 3) {
+        const theirs = path.join(dir, "theirs.png");
+        await sharp({ create: { width: 5, height: 4, channels: 3, background: "#00ff00" } }).png().toFile(theirs);
+        await fs.promises.rename(theirs, savePaths[0]);
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      }
+      return writer.writeImageWithSourceMetadata(...args);
+    },
+    media: { addAllowedMediaDir: () => {} },
+  });
+  const cut = (options) => channels.get("workspace:process-and-save-panels")({}, options);
+  const slices = { sourcePath, savePaths, region: { x: 0, y: 0, w: 1, h: 1 }, count: 3, quality: 92 };
+  await assert.rejects(cut({ ...slices, unique: true, create: true }), /disk full/);
+  assert.deepEqual(fs.readdirSync(home), ["noise_split_01.png"]);
+  assert.equal((await sharp(savePaths[0]).metadata()).width, 5);
 });

@@ -8,12 +8,13 @@
 // (imageMetadata's `create`), so an export that fails before it leaves no empty
 // folder behind. What is found here can change before the files are written, and
 // no file is lost for it: Replace writes over only the files counted here (the
-// `replace` list, replaces() below), through a temporary file and never through a
-// link; every other name is written exclusively (atomicReplace's writeNew), so a
-// file that comes there meanwhile stays, and that one panel or page takes " 2"
-// beside it. Keep Both's free name is not held either: another export into it at
-// the same moment (none in the app runs two set exports at once) would number its
-// files beside these the same way.
+// `replace` list, replaces() below), in the folder they were counted in (`replaceIn`,
+// its real path: not one made a link to somewhere else meanwhile), through a temporary
+// file and never through a link; every other name is written exclusively
+// (atomicReplace's writeNew), so a file that comes there meanwhile stays, and that one
+// panel or page takes " 2" beside it. Keep Both's free name is not held either:
+// another export into it at the same moment (none in the app runs two set exports at
+// once) would number its files beside these the same way.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -71,11 +72,13 @@ function check(request) {
  *   name ("" for none); names: the files'
  *   keepBoth: the whole set under the first free name instead: "<folder> n", or where
  *   there is no folder, every name numbered alike
- * Resolves to { paths, existing, unreplaceable }: where each file goes; which of those
- * are taken (anything at the name: a file, a link, a folder); and what Replace refuses:
- * a taken name that is no file to write over (a link, which a write would follow out
- * of the folder; a folder; a read-only or locked file), and the set's own folder where
- * that is a link (its files are elsewhere).
+ * Resolves to { paths, existing, unreplaceable, home }: where each file goes; which of
+ * those are taken (anything at the name: a file, a link, a folder); what Replace
+ * refuses: a taken name that is no file to write over (a link, which a write would
+ * follow out of the folder; a folder; a read-only or locked file), and the set's own
+ * folder where that is a link (its files are elsewhere); and, where some are taken,
+ * the real path of the folder they are in, which Replace's writes check theirs against
+ * (`replaceIn`, replaces()).
  */
 async function exportSetTargets(request) {
   const { dir, folder, names } = check(request);
@@ -90,8 +93,9 @@ async function exportSetTargets(request) {
     existing.push(file);
     if (!(await replaceable(file, entry))) unreplaceable.push(file);
   }
-  if (existing.length && folder && (await entryAt(home))?.isSymbolicLink()) unreplaceable.unshift(home);
-  return { paths, existing, unreplaceable };
+  if (!existing.length) return { paths, existing, unreplaceable };
+  if (folder && (await entryAt(home))?.isSymbolicLink()) unreplaceable.unshift(home);
+  return { paths, existing, unreplaceable, home: await fs.promises.realpath(home) };
 }
 
 async function keepBoth({ dir, folder, names }) {
@@ -109,12 +113,16 @@ async function keepBoth({ dir, folder, names }) {
 }
 
 // Whether a write's options (save-image's, process-and-save-panels's) chose to write over
-// the file at `file`: Replace's list of the files the user was asked about. Any other
-// name of the set is written exclusively.
-function replaces(options, file) {
-  if (!Array.isArray(options?.replace)) return false;
+// the file at `file`: it is one of the files the user was asked about (Replace's list),
+// and its folder is still the one they were counted in (`replaceIn`, that folder's real
+// path then). A set folder made a link to somewhere else while the dialog was open has
+// other files at those names, which nobody was asked about. Any other name of the set,
+// and these where the folder is another, are written exclusively.
+async function replaces(options, file) {
+  if (!Array.isArray(options?.replace) || typeof options.replaceIn !== "string") return false;
   const target = path.resolve(file);
-  return options.replace.some((chosen) => typeof chosen === "string" && path.resolve(chosen) === target);
+  if (!options.replace.some((chosen) => typeof chosen === "string" && path.resolve(chosen) === target)) return false;
+  return (await fs.promises.realpath(path.dirname(target)).catch(() => null)) === options.replaceIn;
 }
 
 module.exports = { exportSetTargets, numberedNames, replaces };

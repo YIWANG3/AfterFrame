@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ has: vi.fn(() => true), exportSetTargets: vi.fn() }));
+const api = vi.hoisted(() => ({ has: vi.fn(() => true), exportSetTargets: vi.fn(), prepareExportDirectory: vi.fn() }));
 const dialog = vi.hoisted(() => ({ choose: vi.fn() }));
 vi.mock("../api", () => ({ default: api }));
 vi.mock("../components/confirm", () => dialog);
@@ -17,7 +17,7 @@ const KEPT = NAMES.map((name) => `/photos/pano_split 2/${name}`);
 function disk({ existing = [], unreplaceable = [] } = {}) {
   api.exportSetTargets.mockImplementation(async (request) => (request.keepBoth
     ? { paths: KEPT, existing: [], unreplaceable: [] }
-    : { paths: PATHS, existing, unreplaceable }));
+    : { paths: PATHS, existing, unreplaceable, ...(existing.length ? { home: "/photos/pano_split" } : null) }));
 }
 
 beforeEach(() => {
@@ -37,8 +37,11 @@ describe("a set of files to export", () => {
   it("with some taken asks once: how many and where, Replace, Keep Both, Cancel", async () => {
     disk({ existing: [PATHS[0]] });
     dialog.choose.mockResolvedValue("replace");
-    // Written over: the file the dialog counted, not one that comes at another name meanwhile.
-    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { replace: [PATHS[0]], create: true } });
+    // Written over: the file the dialog counted, not one that comes at another name meanwhile,
+    // and in the folder it was counted in.
+    expect(await claimExportSet(SET)).toStrictEqual({
+      paths: PATHS, output: { replace: [PATHS[0]], replaceIn: "/photos/pano_split", create: true },
+    });
     expect(dialog.choose).toHaveBeenCalledTimes(1);
     const [[asked]] = dialog.choose.mock.calls;
     expect(asked.title).toBe('exports.clashTitle {"ns":"settings"}');
@@ -84,6 +87,18 @@ describe("a set of files to export", () => {
       paths: NAMES.map((name) => `/photos/${name}`), output: { unique: true, create: true },
     });
     expect(api.exportSetTargets).not.toHaveBeenCalled();
+    expect(api.prepareExportDirectory).not.toHaveBeenCalled();
+  });
+
+  // Nor does it know `create`: its writes never make the folder, and the first file of a
+  // set into a new pano_split would fail.
+  it("from a main process older than the look, makes the set's own folder first", async () => {
+    api.has.mockImplementation((method) => method === "prepareExportDirectory");
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { unique: true, create: true } });
+    expect(api.prepareExportDirectory).toHaveBeenCalledWith("/photos", "pano_split");
+    api.prepareExportDirectory.mockClear();
+    await claimExportSet({ ...SET, folder: "" });
+    expect(api.prepareExportDirectory).not.toHaveBeenCalled();
   });
 
   it("names the folder the files are in, a Windows one too", async () => {

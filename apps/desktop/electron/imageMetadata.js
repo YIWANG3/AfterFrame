@@ -126,11 +126,13 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
 // this source already, where many files are written from it (the split's panels).
 // `unique`: never over a file, under the first free name (atomicReplace's writeNew), in
 // a folder that is there already unless `create`; `replace`: the files the user chose to
-// write over (Replace, exportSet.js): one of those is written over, not through a link
-// (writeOver), any other path as `unique`; `create`: make the folder first (mkdir -p), as
-// an export without a preset always did (a preset's is prepare-export-directory's, and
-// one that is missing is a drive not there); none of them: the path a save panel gave,
-// written as it is.
+// write over (Replace, exportSet.js), in the folder `replaceIn` (its real path): one of
+// those is written over, not through a link (writeOver), any other path as `unique`;
+// `create`: make the folder first (mkdir -p), as an export without a preset always did
+// (a preset's is prepare-export-directory's, and one that is missing is a drive not
+// there); none of them: the path a save panel gave, written as it is.
+// Resolves to { path }, and `created` where an exclusive write made a new file there
+// (not one written over, not a save panel's).
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
   const parts = options?.parts
     ?? await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
@@ -138,13 +140,13 @@ async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outp
   if (!exclusive || options?.create) await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
   const write = (file) => bytes ? fs.promises.writeFile(file, bytes) : pipeline.toFile(file);
-  if (replaces(options, targetPath)) {
+  if (await replaces(options, targetPath)) {
     const saved = await writeOver(targetPath, write);
-    return { path: saved.path };
+    return saved.replaced ? { path: saved.path } : { path: saved.path, created: true };
   }
   if (exclusive) {
     const saved = await writeNew(targetPath, write);
-    return { path: saved.path };
+    return { path: saved.path, created: true };
   }
   await write(targetPath);
   return { path: targetPath };

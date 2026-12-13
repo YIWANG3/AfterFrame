@@ -15,7 +15,7 @@ const {
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
-const { exportSetTargets, replaces } = require("../exportSet");
+const { exportSetTargets } = require("../exportSet");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
@@ -44,14 +44,29 @@ function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expe
 
 // How a file of a set (a split's panels, a batch collage's pages) meets one of its
 // name: `unique`, never, under the first free name; `replace`, the files the user chose
-// to write over (export-set-targets counted them first), the rest as `unique`;
-// `create`, its folder made first; none, a save panel's path (../imageMetadata.js).
+// to write over (export-set-targets counted them first) in the folder `replaceIn`, the
+// rest as `unique`; `create`, its folder made first; none, a save panel's path
+// (../imageMetadata.js).
 function writeMode(options) {
   const mode = {};
   if (options?.unique) mode.unique = true;
   if (options?.replace) mode.replace = Array.isArray(options.replace) ? options.replace.filter((file) => typeof file === "string") : [];
+  if (typeof options?.replaceIn === "string") mode.replaceIn = options.replaceIn;
   if (options?.create) mode.create = true;
   return mode;
+}
+
+// The file a write just made, as it is on disk (lstat's device and inode, whole: a
+// Windows file id is 64 bits): what a cut that fails removes, and only while it is
+// still that file.
+async function madeHere(file) {
+  const entry = await fs.promises.lstat(file, { bigint: true }).catch(() => null);
+  return entry?.isFile() ? { file, dev: entry.dev, ino: entry.ino } : null;
+}
+
+async function removeIfMade({ file, dev, ino }) {
+  const now = await fs.promises.lstat(file, { bigint: true }).catch(() => null);
+  if (now?.isFile() && now.dev === dev && now.ino === ino) await fs.promises.rm(file, { force: true }).catch(() => {});
 }
 
 // The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
@@ -391,7 +406,8 @@ function register({
     // The panels this cut wrote where there was no file: gone again where it fails, so
     // that the canvas, which then writes the set (saveDocument's saveSlices), finds their
     // names free and not " 2" beside each. One written over (Replace) is the user's
-    // choice, and the canvas writes over it again.
+    // choice, and the canvas writes over it again. Each goes only while it is the file
+    // this cut made: another program's put at its name meanwhile stays.
     const made = [];
     try {
       for (const [index, window] of windows.entries()) {
@@ -402,11 +418,12 @@ function register({
         const saved = await writeImageWithSourceMetadata(savePath, png, sourcePath, {
           quality, ...mode, ...(parts ? { parts } : { exifPath: metadataPath }),
         });
-        if ((mode.unique || mode.replace) && !replaces(mode, savePath)) made.push(saved?.path ?? savePath);
+        const own = saved?.created ? await madeHere(saved.path) : null;
+        if (own) made.push(own);
         panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
       }
     } catch (error) {
-      await Promise.all(made.map((file) => fs.promises.rm(file, { force: true }).catch(() => {})));
+      await Promise.all(made.map(removeIfMade));
       throw error;
     }
     const widths = [...new Set(windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");

@@ -112,10 +112,10 @@ export async function saveDocument(doc, env, target) {
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
   // How a new file meets one of its name (the main process's writeMode): `unique` never
-  // writes over it, `replace` writes over the files the user chose to (exports/exportSet.js),
-  // `create` makes its folder first.
+  // writes over it, `replace` writes over the files the user chose to in the folder
+  // `replaceIn` (exports/exportSet.js), `create` makes its folder first.
   const output = {
-    ...(target.unique ? { unique: true } : null), ...(target.replace ? { replace: target.replace } : null),
+    ...(target.unique ? { unique: true } : null), ...(target.replace ? { replace: target.replace, replaceIn: target.replaceIn } : null),
     ...(target.create ? { create: true } : null),
   };
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");

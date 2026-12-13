@@ -350,12 +350,14 @@ test("replace writes over the files it counted, not through a link; any other na
   const target = path.join(dir, "pano_split_01.png");
   const later = path.join(dir, "pano_split_03.png");
   await magenta(target);
-  const replace = { replace: [target, path.join(dir, "pano_split_02.png")] };
+  const replace = { replace: [target, path.join(dir, "pano_split_02.png")], replaceIn: fs.realpathSync(dir) };
   assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, replace), { path: target });
   assert.equal((await sharp(target).metadata()).width, 8);
   // A file at a name the dialog did not count (it came while the dialog was open) stays.
   await magenta(later);
-  assert.deepEqual(await writeImageWithSourceMetadata(later, await editedPixels(), null, replace), { path: path.join(dir, "pano_split_03 2.png") });
+  assert.deepEqual(await writeImageWithSourceMetadata(later, await editedPixels(), null, replace), {
+    path: path.join(dir, "pano_split_03 2.png"), created: true,
+  });
   assert.equal((await sharp(later).metadata()).width, 3);
 
   const outside = path.join(dir, "victim.png");
@@ -380,7 +382,31 @@ test("create makes the folder of an exclusive write; without it a missing folder
   const deep = path.join(dir, "out", "pano_split", "pano_split_01.png");
   await assert.rejects(writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true }), /ENOENT|No such file/);
   assert.deepEqual(fs.readdirSync(dir), []);
-  assert.deepEqual(await writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true, create: true }), { path: deep });
+  assert.deepEqual(await writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true, create: true }), { path: deep, created: true });
   const other = path.join(dir, "kept", "pano_split_01.png");
-  assert.deepEqual(await writeImageWithSourceMetadata(other, await editedPixels(), null, { replace: [], create: true }), { path: other });
+  assert.deepEqual(await writeImageWithSourceMetadata(other, await editedPixels(), null, { replace: [], create: true }), { path: other, created: true });
+});
+
+// The set's folder made a link to another while the dialog was open (#615's escape a
+// step later): Replace's file of that name there is someone else's, and stays.
+test("replace into a set folder that became a link after the look writes over nothing there", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
+  const dir = fs.realpathSync(tempDir(t));
+  const { exportSetTargets } = require("./exportSet");
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const magenta = (file) => sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(file);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  await magenta(path.join(home, "pano_split_01.png"));
+  const found = await exportSetTargets({ dir, folder: "pano_split", names: ["pano_split_01.png", "pano_split_02.png"] });
+  assert.deepEqual(found.unreplaceable, []);
+  const elsewhere = path.join(dir, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  await magenta(path.join(elsewhere, "pano_split_01.png"));
+  fs.renameSync(home, path.join(dir, "moved"));
+  fs.symlinkSync(elsewhere, home);
+  const options = { replace: found.existing, replaceIn: found.home, create: true };
+  const saved = await writeImageWithSourceMetadata(found.paths[0], await editedPixels(), null, options);
+  assert.deepEqual(saved, { path: path.join(home, "pano_split_01 2.png"), created: true });
+  assert.equal((await sharp(path.join(elsewhere, "pano_split_01.png")).metadata()).width, 3);
+  assert.equal((await sharp(path.join(dir, "moved", "pano_split_01.png")).metadata()).width, 3);
 });

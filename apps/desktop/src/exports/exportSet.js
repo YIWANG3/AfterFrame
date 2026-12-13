@@ -30,18 +30,20 @@ const CANCELLED = null;
  *   t: a translator
  * @returns {Promise<{ paths: string[], output: object } | null>} where each file goes,
  *   and how it is written (saveImage's / processAndSavePanels's `unique`, or `replace`:
- *   the files to write over, and `create`: the folder made first, as the tool always
- *   made it without a preset; a preset's is prepare-export-directory's); null where the
- *   user cancelled. Throws where Replace would write over a link, a folder or a locked
- *   file.
+ *   the files to write over, in the folder `replaceIn` (its real path, as the main
+ *   process found it), and `create`: the folder made first, as the tool always made it
+ *   without a preset; a preset's is prepare-export-directory's); null where the user
+ *   cancelled. Throws where Replace would write over a link, a folder or a locked file.
  */
 export async function claimExportSet({ dir, folder = "", names, preset = null, t }) {
   const fresh = { unique: true, ...(preset ? null : { create: true }) };
   // The browser downloads them, and a download never replaces a file. A main process
   // older than this (a dev window's, not restarted) is not asked, and writes them never
-  // over a file either.
+  // over a file either; nor does it know `create`, so the set's own folder is made
+  // here (prepare-export-directory, which makes that one folder in one that is there).
   if (!api.has("exportSetTargets")) {
     const home = folder ? inFolder(dir, folder) : dir;
+    if (folder && api.has("prepareExportDirectory")) await api.prepareExportDirectory(dir, folder);
     return { paths: names.map((name) => inFolder(home, name)), output: fresh };
   }
   const request = { dir, folder, names };
@@ -64,7 +66,7 @@ export async function claimExportSet({ dir, folder = "", names, preset = null, t
     if (found.unreplaceable.length) {
       throw new Error(t("exports.notReplaced", { ns: "settings", name: fileName(found.unreplaceable[0]) }));
     }
-    return { paths: found.paths, output: { replace: found.existing, create: true } };
+    return { paths: found.paths, output: { replace: found.existing, replaceIn: found.home, create: true } };
   }
   if (choice !== "keep") return CANCELLED;
   const free = await api.exportSetTargets({ ...request, keepBoth: true });

@@ -117,12 +117,39 @@ test("the set's own folder a link: none of its files is written over", { skip: o
   assert.equal(path.dirname((await ask(dir, { keepBoth: true })).paths[0]), path.join(dir, "pano_split 2"));
 });
 
-test("a write chose to write over only the files Replace counted", () => {
-  const dir = path.resolve("/photos/pano_split");
-  const counted = { replace: [path.join(dir, NAMES[0])] };
-  assert.equal(replaces(counted, path.join(dir, NAMES[0])), true);
-  assert.equal(replaces(counted, path.join(dir, NAMES[1])), false);
-  assert.equal(replaces({ replace: true }, path.join(dir, NAMES[0])), false);
-  assert.equal(replaces({ unique: true }, path.join(dir, NAMES[0])), false);
-  assert.equal(replaces(undefined, path.join(dir, NAMES[0])), false);
+test("a write chose to write over only the files Replace counted, in the folder it counted them in", async (t) => {
+  const dir = folder(t);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, NAMES[0]), "someone's");
+  const found = await ask(dir);
+  assert.equal(found.home, home);
+  const counted = { replace: found.existing, replaceIn: found.home };
+  assert.equal(await replaces(counted, path.join(home, NAMES[0])), true);
+  assert.equal(await replaces(counted, path.join(home, NAMES[1])), false);
+  // Without the folder it was counted in, none.
+  assert.equal(await replaces({ replace: found.existing }, path.join(home, NAMES[0])), false);
+  assert.equal(await replaces({ replace: true, replaceIn: home }, path.join(home, NAMES[0])), false);
+  assert.equal(await replaces({ unique: true }, path.join(home, NAMES[0])), false);
+  assert.equal(await replaces(undefined, path.join(home, NAMES[0])), false);
+  // The folder gone meanwhile: its names are free.
+  fs.rmSync(home, { recursive: true });
+  assert.equal(await replaces(counted, path.join(home, NAMES[0])), false);
+});
+
+// #615's escape, where the set's folder becomes a link only after the dialog counted its
+// files: the files of those names are elsewhere, and nobody was asked about them.
+test("the set's own folder made a link while the dialog is open: its file of a counted name is not written over", { skip: onWindows && "links need privileges on Windows" }, async (t) => {
+  const dir = folder(t);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, NAMES[0]), "counted");
+  const found = await ask(dir);
+  assert.deepEqual(found.unreplaceable, []);
+  const elsewhere = path.join(dir, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, NAMES[0]), "outside the photo's folder");
+  fs.renameSync(home, path.join(dir, "moved"));
+  fs.symlinkSync(elsewhere, home);
+  assert.equal(await replaces({ replace: found.existing, replaceIn: found.home }, path.join(home, NAMES[0])), false);
 });

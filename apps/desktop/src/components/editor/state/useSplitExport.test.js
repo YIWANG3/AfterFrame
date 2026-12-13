@@ -193,7 +193,8 @@ describe("a split export", () => {
 
 describe("a split export into a folder with panels of its names", () => {
   const taken = (patch = {}) => api.exportSetTargets.mockImplementationOnce(async ({ dir, folder, names }) => ({
-    paths: names.map((name) => `${dir}/${folder}/${name}`), existing: [`${dir}/${folder}/${names[0]}`], unreplaceable: [], ...patch,
+    paths: names.map((name) => `${dir}/${folder}/${name}`), existing: [`${dir}/${folder}/${names[0]}`], unreplaceable: [],
+    home: `${dir}/${folder}`, ...patch,
   }));
 
   it("with none taken writes them unasked, never over a file that comes meanwhile", async () => {
@@ -223,7 +224,8 @@ describe("a split export into a folder with panels of its names", () => {
     await mount().result.exportSplit({ outputDir: "/out" });
     const [[, { savePaths }, options]] = writeSlices.mock.calls;
     expect(savePaths).toEqual(["/out/a_split/a_split_01.jpg", "/out/a_split/a_split_02.jpg"]);
-    expect(options).toEqual({ replace: ["/out/a_split/a_split_01.jpg"], create: true });
+    // In the folder they were counted in, as the main process found it.
+    expect(options).toStrictEqual({ replace: ["/out/a_split/a_split_01.jpg"], replaceIn: "/out/a_split", create: true });
   });
 
   it("kept both writes the whole set into a folder of its own, and says where", async () => {

@@ -125,7 +125,7 @@ async function writeNew(file, write) {
 // anywhere, so a link at the name is refused and left as it is, and so is a folder.
 // Nothing of the old file is kept (it is another picture). A name that is free by
 // now is written as writeNew writes it, never over a file that comes meanwhile.
-// Resolves to { result, path }, as writeNew.
+// Resolves to { result, path }, as writeNew, and `replaced` where a file was written over.
 async function writeOver(file, write) {
   const old = await fs.promises.lstat(file).catch((err) => {
     if (err.code === "ENOENT") return null;
@@ -136,7 +136,7 @@ async function writeOver(file, write) {
     throw Object.assign(new Error(`${file} is a link: an export does not write over what a link points to`), { code: "ELINK" });
   }
   await assertReplaceable(file);
-  return { result: await throughTemp(file, write), path: file };
+  return { result: await throughTemp(file, write), path: file, replaced: true };
 }
 
 // Quitting in the middle of a write: the old file is there, what was written
