@@ -209,9 +209,16 @@ test("a lone long section expands to the foot of the sidebar, and competing long
   // collapses under a shared ancestor with the checkout's seeded fixtures.
   const ctx = await launchApp({ testName: "sidebar-expand", catalogFixture: "empty" });
   const page = ctx.window;
+  const rows = async () => (await page.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 1000 })))
+    .filter((row) => String(row.image_path || "").startsWith(root));
   try {
     await expect(page.getByTestId("sidebar-folder-scroll")).toBeVisible();
     await importThroughToolbar(ctx.app, page, [photosDir]);
+    // All 22 photos in the library before the reload below. The import status
+    // alone isn't enough: in an empty catalog it says "not running" before this
+    // import has started, and a reload while the window is still registering
+    // the folder and starting the job cuts it off, leaving no Photos to expand.
+    await expect.poll(async () => (await rows()).length, { timeout: 90_000 }).toBe(22);
     await expect.poll(
       () => page.evaluate(() => window.mediaWorkspace.getImportStatus().then((s) => !!s?.running)),
       { timeout: 90_000, intervals: [250] },
