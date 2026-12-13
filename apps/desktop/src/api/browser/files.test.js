@@ -1,0 +1,88 @@
+// What the web shell's import says when it ends (useImportPipeline turns that
+// into toasts), for a drop and for the picker; what it takes is
+// utils/webImport.test.js.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fileMethods } from "./files";
+
+const noReport = { desktop_only: 0, skipped_unsupported: { count: 0, by_extension: {} } };
+const decodes = async () => ({ width: 64, height: 48, close() {} });
+const cantDecode = () => { throw new DOMException("The source image could not be decoded.", "InvalidStateError"); };
+const jpeg = (name) => new File(["jpeg"], name, { type: "image/jpeg" });
+
+// A drop: each file's path, as App asks for it.
+const drop = (files) => fileMethods.startImport({ imageDirs: files.map((one) => fileMethods.getPathForFile(one)) });
+const ended = async (jobId) => {
+  await vi.waitFor(async () => expect((await fileMethods.getImportStatus()).running).toBe(false));
+  return (await fileMethods.getImportStatus(jobId)).phaseResults[0].result;
+};
+
+describe("the import's report", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the photos the browser couldn't decode; a dropped RAW file or metadata companion has no path", async () => {
+    vi.stubGlobal("createImageBitmap", async (blob) => (blob.name === "broken.jpg" ? cantDecode() : decodes()));
+    const raw = new File(["raw"], "IMG_0001.dng", { type: "image/x-adobe-dng" });
+    // The drop counts and names the RAW file itself (App.jsx), and passes
+    // over the companion without a word.
+    expect(fileMethods.getPathForFile(raw)).toBeUndefined();
+    expect(fileMethods.getPathForFile(jpeg("._photo.jpg"))).toBeUndefined();
+    const job = await drop([jpeg("photo.jpg"), new File(["text"], "broken.jpg", { type: "image/jpeg" })]);
+    expect(await ended(job.jobId)).toEqual({
+      ...noReport, already_in_catalog: 0, newly_added: 1, undecodable: { count: 1, paths: ["broken.jpg"] },
+    });
+  });
+
+  it("counts what the picker was given that the web shell doesn't take, and passes over metadata companions", async () => {
+    vi.stubGlobal("createImageBitmap", decodes);
+    const input = {};
+    input.click = () => {
+      input.files = [
+        jpeg("photo.jpg"),
+        new File(["raw"], "IMG_0001.dng", { type: "image/x-adobe-dng" }),
+        new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" }),
+        jpeg("._photo.jpg"),
+      ];
+      input.onchange();
+    };
+    vi.stubGlobal("document", { createElement: () => input });
+    const picked = await fileMethods.pickDirectories("image");
+    // As on main: a phone opens its photo library for it.
+    expect(input.accept).toBe("image/*");
+    const job = await fileMethods.startImport({ imageDirs: picked });
+    expect(await ended(job.jobId)).toEqual({
+      already_in_catalog: 0, newly_added: 1,
+      desktop_only: 1, skipped_unsupported: { count: 1, by_extension: { ".svg": 1 } },
+      undecodable: { count: 0, paths: [] },
+    });
+  });
+
+  it("is each import's own when the next one starts before the poller has seen the first end", async () => {
+    let release;
+    const slow = new Promise((resolve) => { release = resolve; });
+    vi.stubGlobal("createImageBitmap", async (blob) => {
+      if (blob.name === "broken.jpg") cantDecode();
+      if (blob.name === "slow.jpg") await slow;
+      return decodes();
+    });
+    const first = await drop([new File(["text"], "broken.jpg", { type: "image/jpeg" })]);
+    await vi.waitFor(async () => expect((await fileMethods.getImportStatus()).running).toBe(false));
+    const second = await drop([jpeg("slow.jpg")]);
+    expect(second.jobId).not.toBe(first.jobId);
+    expect(second.running).toBe(true);
+
+    const firstEnded = await fileMethods.getImportStatus(first.jobId);
+    expect(firstEnded.running).toBe(false);
+    expect(firstEnded.phaseResults[0].result.undecodable).toEqual({ count: 1, paths: ["broken.jpg"] });
+    // Asked again, it is not the second import's (which is running).
+    const again = await fileMethods.getImportStatus(first.jobId);
+    expect(again.jobId).toBe(first.jobId);
+    expect(again.running).toBe(false);
+    expect(again.phaseResults).toEqual([]);
+
+    release();
+    expect(await ended(second.jobId)).toEqual({
+      ...noReport, already_in_catalog: 0, newly_added: 1, undecodable: { count: 0, paths: [] },
+    });
+  });
+});

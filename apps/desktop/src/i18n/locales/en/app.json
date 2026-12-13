@@ -23,7 +23,8 @@
   "ratingFailed": "Could not save rating",
   "drop": {
     "title": "Drop to import",
-    "subtitle": "Files and folders will be added to the catalog"
+    "subtitle": "Files and folders will be added to the catalog",
+    "subtitleWeb": "Photos will be added to the catalog"
   },
   "welcome": {
     "title": "Welcome to AfterFrame",
@@ -161,6 +162,10 @@
   "importUnreadable_other": "Couldn't read {{count}} files",
   "importUnreadableMsg": "{{names}}. The rest were imported. If other apps can't open them either, renaming them or copying them again where they're stored usually fixes it.",
   "importUnreadableMore": "+{{count}} more",
+  "importUndecodable_one": "Couldn't import 1 file",
+  "importUndecodable_other": "Couldn't import {{count}} files",
+  "importUndecodableMsg_one": "{{names}}. This browser can't open it.",
+  "importUndecodableMsg_other": "{{names}}. This browser can't open them.",
   "importSourcesRetry": "Check access to {{names}} and import again. Photos already imported are safe.",
   "importSourceGone": "Couldn't import “{{name}}”",
   "importSourceGoneMsg": "Its drive or network share isn't connected (or was disconnected), or the folder has moved. Connect it and import again; what's already imported stays.",
@@ -177,6 +182,8 @@
   "watchedCatchUpTitle_other": "{{count}} new files in synced folders",
   "watchedCatchUpMsg": "Importing them now…",
   "webUnsupportedFiles": "{{count}} file(s) skipped: video, audio and RAW require the desktop app",
+  "webFolderSkipped_one": "Skipped 1 folder: drop the photos inside it instead",
+  "webFolderSkipped_other": "Skipped {{count}} folders: drop the photos inside them instead",
   "smartCollection": {
     "saved": "Smart collection saved",
     "updated": "Smart collection updated",

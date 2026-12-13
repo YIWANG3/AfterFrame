@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeSkippedExtensions, describeUnreadableFiles } from "./skippedFiles";
+import { describeSkippedExtensions, describeUnreadableFiles, skippedUnsupportedToast } from "./skippedFiles";
 
 describe("describeSkippedExtensions", () => {
   it("lists extensions upper-case, most frequent first, ties by name", () => {
@@ -26,5 +26,20 @@ describe("describeUnreadableFiles", () => {
   });
   it("is empty for nothing", () => {
     expect(describeUnreadableFiles(undefined)).toBe("");
+  });
+});
+
+describe("skippedUnsupportedToast", () => {
+  const t = (key, values) => `${key} ${JSON.stringify(values || {})}`;
+  it("counts them and names their types", () => {
+    const toast = skippedUnsupportedToast(t, { count: 2, by_extension: { ".svg": 1, "": 1 } });
+    expect(toast.title).toBe('importSkippedUnsupported {"count":2}');
+    expect(toast.message).toContain("SVG ×1");
+    expect(toast.message).toContain("importSkippedNoExtension {} ×1");
+    expect(toast).not.toHaveProperty("actions");
+  });
+  it("carries the actions it is given", () => {
+    const actions = [{ label: "Supported formats" }];
+    expect(skippedUnsupportedToast(t, { count: 1, by_extension: { ".docx": 1 } }, actions).actions).toBe(actions);
   });
 });
