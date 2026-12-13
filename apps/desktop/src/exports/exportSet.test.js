@@ -28,15 +28,17 @@ beforeEach(() => {
 describe("a set of files to export", () => {
   it("with none of its names taken is written where it goes, never over a file, unasked", async () => {
     disk();
-    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { unique: true } });
-    expect(api.exportSetTargets).toHaveBeenCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES, create: true });
+    // Its folder made at the first file's write, as the tool always made it.
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { unique: true, create: true } });
+    expect(api.exportSetTargets).toHaveBeenCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES });
     expect(dialog.choose).not.toHaveBeenCalled();
   });
 
   it("with some taken asks once: how many and where, Replace, Keep Both, Cancel", async () => {
     disk({ existing: [PATHS[0]] });
     dialog.choose.mockResolvedValue("replace");
-    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { replace: true } });
+    // Written over: the file the dialog counted, not one that comes at another name meanwhile.
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { replace: [PATHS[0]], create: true } });
     expect(dialog.choose).toHaveBeenCalledTimes(1);
     const [[asked]] = dialog.choose.mock.calls;
     expect(asked.title).toBe('exports.clashTitle {"ns":"settings"}');
@@ -48,7 +50,7 @@ describe("a set of files to export", () => {
   it("kept both: the whole set under the free name the main process made", async () => {
     disk({ existing: PATHS });
     dialog.choose.mockResolvedValue("keep");
-    expect(await claimExportSet(SET)).toEqual({ paths: KEPT, output: { unique: true } });
+    expect(await claimExportSet(SET)).toEqual({ paths: KEPT, output: { unique: true, create: true } });
     expect(api.exportSetTargets).toHaveBeenLastCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES, keepBoth: true });
   });
 
@@ -59,7 +61,7 @@ describe("a set of files to export", () => {
     expect(api.exportSetTargets).toHaveBeenCalledTimes(1);
   });
 
-  it("replaced where one of the names is a link or a folder: refused, nothing of the set written", async () => {
+  it("replaced where one of the names is a link, a folder or a locked file: refused, nothing of the set written", async () => {
     disk({ existing: PATHS, unreplaceable: [PATHS[1]] });
     dialog.choose.mockResolvedValue("replace");
     await expect(claimExportSet(SET)).rejects.toThrow('exports.notReplaced {"ns":"settings","name":"pano_split_02.png"}');
@@ -68,16 +70,19 @@ describe("a set of files to export", () => {
   it("of a preset never writes over a file and is not asked about: the free name", async () => {
     disk({ existing: [PATHS[0]] });
     const preset = { id: "p", destination: "source" };
+    // Its folder is prepare-export-directory's, not made by the write.
     expect(await claimExportSet({ ...SET, folder: "", preset })).toEqual({ paths: KEPT, output: { unique: true } });
     expect(dialog.choose).not.toHaveBeenCalled();
-    // Its folder is prepare-export-directory's, not made here.
-    expect(api.exportSetTargets.mock.calls[0][0].create).toBe(false);
   });
 
+  // A main process without the look (a dev window's, older than this) takes the same path:
+  // never over a file there.
   it("in the browser is downloaded, which never replaces a file", async () => {
     api.has.mockReturnValue(false);
-    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: {} });
-    expect(await claimExportSet({ ...SET, folder: "" })).toEqual({ paths: NAMES.map((name) => `/photos/${name}`), output: {} });
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { unique: true, create: true } });
+    expect(await claimExportSet({ ...SET, folder: "" })).toEqual({
+      paths: NAMES.map((name) => `/photos/${name}`), output: { unique: true, create: true },
+    });
     expect(api.exportSetTargets).not.toHaveBeenCalled();
   });
 

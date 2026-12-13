@@ -51,10 +51,14 @@ exports panels in Split. In a collage it exports the current page or batch.
   for a location. Split uses its own destination and subfolder controls.
   Where a Split export or a batch collage would write over files already
   there, AfterFrame asks once for the export: **Replace** writes the set over
-  the files of its names (never through a link, which is refused; files of
-  a larger earlier set are left as they are), **Keep Both** writes the whole
+  the files it counted (refused, with nothing written, where one of them is a
+  link, a folder or a locked file, or the set's folder is a link; files of a
+  larger earlier set are left as they are), **Keep Both** writes the whole
   set under one free name (a `pano_split 2` folder, or without a subfolder
   `collage_01 2.jpg`, `collage_02 2.jpg` …), **Cancel** writes nothing.
+  Where nothing is in the way, nothing is asked and no file is replaced. A
+  file that appears at one of the names meanwhile is kept, and that one
+  file of the export takes ` 2` beside it.
 - A preset can **ask every time**, use a **fixed folder** or save **next
   to the original**, optionally in a single subfolder. The first photo
   supplies the source folder for the whole batch. Reconnect a missing

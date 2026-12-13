@@ -48,7 +48,7 @@
     "clashMessage_other": "“{{folder}}” already has {{count}} files with these names.",
     "replace": "Replace",
     "keepBoth": "Keep Both",
-    "notReplaced": "{{name}} is a link or a folder, and an export doesn’t replace one. Choose Keep Both, or move it away first.",
+    "notReplaced": "{{name}} is a link, a folder or a locked file, and an export doesn’t replace it. Choose Keep Both, or move it away first.",
     "waiting": "Choose save location…"
   },
   "general": {

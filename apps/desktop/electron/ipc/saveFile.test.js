@@ -1069,3 +1069,47 @@ test("the slices and the Save As of a 16-bit photo, with a profile or none, are 
     assert.ok(off <= (profile ? 8 : 0), `${label}: the Save As is up to ${off} levels off the photo`);
   }
 });
+
+// A cut that fails half way (#615's M1): the canvas writes the set then (saveDocument's
+// saveSlices), and the panels this cut made where there was no file are gone again, so
+// that it writes them at their names, not " 2" beside each. One written over (Replace)
+// stays written over: the canvas writes over it again.
+test("slices that fail half way leave none of the files they made, and those they wrote over as they are", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-fail-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "noise.png");
+  await noise(61, 43).png().toFile(sourcePath);
+  const writer = metadataWriter({ readSourceMetadata: async () => null });
+  let writes = 0;
+  const channels = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => channels.set(channel, fn) },
+    dialogs: {},
+    rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: async (...args) => {
+      writes += 1;
+      if (writes % 3 === 0) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return writer.writeImageWithSourceMetadata(...args);
+    },
+    media: { addAllowedMediaDir: () => {} },
+  });
+  const cut = (options) => channels.get("workspace:process-and-save-panels")({}, options);
+  const home = path.join(dir, "noise_split");
+  const savePaths = [1, 2, 3].map((i) => path.join(home, `noise_split_0${i}.png`));
+  const slices = { sourcePath, savePaths, region: { x: 0, y: 0, w: 1, h: 1 }, count: 3, quality: 92 };
+
+  await assert.rejects(cut({ ...slices, unique: true, create: true }), /disk full/);
+  assert.deepEqual(fs.readdirSync(home), []);
+
+  // Replace of panel 1, the only one there: it stays the new panel; panel 2 was made.
+  writes = 0;
+  await sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(savePaths[0]);
+  await assert.rejects(cut({ ...slices, replace: [savePaths[0]], create: true }), /disk full/);
+  assert.deepEqual(fs.readdirSync(home), ["noise_split_01.png"]);
+  assert.notEqual((await sharp(savePaths[0]).metadata()).width, 3);
+
+  // A save panel's in-place write is as it was: what it wrote stays.
+  writes = 0;
+  await assert.rejects(cut(slices), /disk full/);
+  assert.deepEqual(fs.readdirSync(home).sort(), ["noise_split_01.png", "noise_split_02.png"]);
+});

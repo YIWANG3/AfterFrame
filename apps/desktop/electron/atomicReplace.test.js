@@ -222,11 +222,15 @@ test("on a Mac the creation date and the Finder's attributes stay", { skip: proc
 test("writeOver puts a new file in the old one's place in one step, or writes a free name", async (t) => {
   const { dir, photo } = folder(t);
   const before = fs.statSync(photo).ino;
-  await writeOver(photo, (temp) => fs.promises.writeFile(temp, NEW));
+  assert.equal((await writeOver(photo, (temp) => fs.promises.writeFile(temp, NEW))).path, photo);
   assert.deepEqual(fs.readFileSync(photo), NEW);
   assert.notEqual(fs.statSync(photo).ino, before);
+  // A free name as writeNew writes it: exclusively, never over a file that comes meanwhile.
   const free = path.join(dir, "free.jpg");
-  await writeOver(free, (temp) => fs.promises.writeFile(temp, NEW));
+  const comes = (temp) => fs.promises.writeFile(temp, NEW).then(() => fs.promises.writeFile(free, OLD));
+  assert.equal((await writeOver(free, comes)).path, path.join(dir, "free 2.jpg"));
+  assert.deepEqual(fs.readFileSync(free), OLD);
+  fs.renameSync(path.join(dir, "free 2.jpg"), free);
   assert.deepEqual(fs.readFileSync(free), NEW);
   assert.deepEqual(fs.readdirSync(dir).sort(), ["free.jpg", "photo.jpg"]);
   // A failed write keeps the old file.

@@ -4,9 +4,16 @@
 // is drawn, and the user chooses (src/exports/exportSet.js): written over, or the
 // whole set under one free name, never each file numbered on its own.
 //
-// The writes that follow are exclusive (atomicReplace's writeNew) or replace the
-// file of the name through a temporary one (writeOver), so a file that comes
-// between this look and the write is not lost either.
+// Nothing is made here: the set's folder is made by its first file's write
+// (imageMetadata's `create`), so an export that fails before it leaves no empty
+// folder behind. What is found here can change before the files are written, and
+// no file is lost for it: Replace writes over only the files counted here (the
+// `replace` list, replaces() below), through a temporary file and never through a
+// link; every other name is written exclusively (atomicReplace's writeNew), so a
+// file that comes there meanwhile stays, and that one panel or page takes " 2"
+// beside it. Keep Both's free name is not held either: another export into it at
+// the same moment (none in the app runs two set exports at once) would number its
+// files beside these the same way.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -31,6 +38,14 @@ async function entryAt(file) {
   }
 }
 
+// A file Replace may write over: a file, not a link or a folder, and not read-only
+// or locked, which atomicReplace's assertReplaceable refuses at the write, after
+// the set's first files would be written over already.
+async function replaceable(file, entry) {
+  if (!entry.isFile()) return false;
+  return fs.promises.access(file, fs.constants.W_OK).then(() => true, () => false);
+}
+
 // The set's names under the nth free name: " n" before each extension, as a preset's
 // single file is numbered (atomicReplace's writeNew), and the same n for all of them
 // (pano_split_01 2.png, pano_split_02 2.png …), never a set of mixed names.
@@ -51,18 +66,16 @@ function check(request) {
 }
 
 /**
- * request: { dir, folder, names, create, keepBoth }
+ * request: { dir, folder, names, keepBoth }
  *   dir: the folder the set goes into, or holds its own folder; folder: that folder's
  *   name ("" for none); names: the files'
- *   create: where none of the files is there, make the folder (mkdir -p), as an export
- *   without a preset always did; a preset's folder is made by prepare-export-directory
- *   keepBoth: the whole set under the first free name instead: a new folder
- *   "<folder> n" (made here, so that no other export takes it), or where there is no
- *   folder, every name numbered alike
+ *   keepBoth: the whole set under the first free name instead: "<folder> n", or where
+ *   there is no folder, every name numbered alike
  * Resolves to { paths, existing, unreplaceable }: where each file goes; which of those
- * are taken (anything at the name: a file, a link, a folder); and which of the taken
- * are no file to write over (a link, which a write would follow out of the folder; a
- * folder), which Replace refuses.
+ * are taken (anything at the name: a file, a link, a folder); and what Replace refuses:
+ * a taken name that is no file to write over (a link, which a write would follow out
+ * of the folder; a folder; a read-only or locked file), and the set's own folder where
+ * that is a link (its files are elsewhere).
  */
 async function exportSetTargets(request) {
   const { dir, folder, names } = check(request);
@@ -75,23 +88,17 @@ async function exportSetTargets(request) {
     const entry = await entryAt(file);
     if (!entry) continue;
     existing.push(file);
-    if (!entry.isFile()) unreplaceable.push(file);
+    if (!(await replaceable(file, entry))) unreplaceable.push(file);
   }
-  if (!existing.length && request.create) await fs.promises.mkdir(home, { recursive: true });
+  if (existing.length && folder && (await entryAt(home))?.isSymbolicLink()) unreplaceable.unshift(home);
   return { paths, existing, unreplaceable };
 }
 
 async function keepBoth({ dir, folder, names }) {
   for (let n = 2; n <= MOST; n += 1) {
     if (folder) {
-      // A folder of its own that no one else has: made here, or the next one.
       const home = path.join(dir, `${folder} ${n}`);
-      try {
-        await fs.promises.mkdir(home);
-      } catch (error) {
-        if (error.code === "EEXIST") continue;
-        throw error;
-      }
+      if (await entryAt(home)) continue;
       return { paths: names.map((name) => path.join(home, name)), existing: [], unreplaceable: [] };
     }
     const paths = numberedNames(names, n).map((name) => path.join(dir, name));
@@ -101,4 +108,13 @@ async function keepBoth({ dir, folder, names }) {
   throw new Error(`No free name for ${folder || names[0]} in ${dir}`);
 }
 
-module.exports = { exportSetTargets, numberedNames };
+// Whether a write's options (save-image's, process-and-save-panels's) chose to write over
+// the file at `file`: Replace's list of the files the user was asked about. Any other
+// name of the set is written exclusively.
+function replaces(options, file) {
+  if (!Array.isArray(options?.replace)) return false;
+  const target = path.resolve(file);
+  return options.replace.some((chosen) => typeof chosen === "string" && path.resolve(chosen) === target);
+}
+
+module.exports = { exportSetTargets, numberedNames, replaces };

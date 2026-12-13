@@ -48,7 +48,7 @@
     "clashMessage_other": "「{{folder}}」里已有 {{count}} 个同名文件。",
     "replace": "替换",
     "keepBoth": "保留两者",
-    "notReplaced": "「{{name}}」是链接或文件夹，导出不会替换它。请选择「保留两者」，或先把它移走。",
+    "notReplaced": "「{{name}}」是链接、文件夹或已锁定的文件，导出不会替换它。请选择「保留两者」，或先把它移走。",
     "waiting": "选择保存位置…"
   },
   "general": {

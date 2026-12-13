@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { exportSetTargets, numberedNames } = require("./exportSet");
+const { exportSetTargets, numberedNames, replaces } = require("./exportSet");
 
 const onWindows = process.platform === "win32";
 const NAMES = ["pano_split_01.png", "pano_split_02.png", "pano_split_03.png"];
@@ -18,18 +18,17 @@ function folder(t) {
 
 const ask = (dir, patch = {}) => exportSetTargets({ dir, folder: "pano_split", names: NAMES, ...patch });
 
-test("nothing of the set's names there: no clash, and the folder is made only where asked", async (t) => {
+// The folder is made by the first file's write (imageMetadata's `create`): an export that
+// fails before it leaves no empty folder.
+test("nothing of the set's names there: no clash, and nothing made", async (t) => {
   const dir = folder(t);
   const home = path.join(dir, "pano_split");
   assert.deepEqual(await ask(dir), { paths: NAMES.map((name) => path.join(home, name)), existing: [], unreplaceable: [] });
-  assert.equal(fs.existsSync(home), false);
-  await ask(dir, { create: true });
-  assert.ok(fs.statSync(home).isDirectory());
-  // Without a folder of their own: in `dir` itself, made with its parents as before.
+  // Without a folder of their own: in `dir` itself, which need not be there yet.
   const out = path.join(dir, "out", "deeper");
-  const flat = await exportSetTargets({ dir: out, names: NAMES, create: true });
+  const flat = await exportSetTargets({ dir: out, names: NAMES });
   assert.deepEqual(flat.paths, NAMES.map((name) => path.join(out, name)));
-  assert.ok(fs.statSync(out).isDirectory());
+  assert.deepEqual(fs.readdirSync(dir), []);
 });
 
 test("the taken names are said, and a link or a folder at one is no file to write over", { skip: onWindows && "links need privileges on Windows" }, async (t) => {
@@ -40,7 +39,7 @@ test("the taken names are said, and a link or a folder at one is no file to writ
   fs.writeFileSync(path.join(dir, "victim.png"), "outside the folder");
   fs.symlinkSync(path.join(dir, "victim.png"), path.join(home, NAMES[1]));
   fs.mkdirSync(path.join(home, NAMES[2]));
-  const found = await ask(dir, { create: true });
+  const found = await ask(dir);
   assert.deepEqual(found.existing, NAMES.map((name) => path.join(home, name)));
   assert.deepEqual(found.unreplaceable, [path.join(home, NAMES[1]), path.join(home, NAMES[2])]);
   assert.equal(fs.readFileSync(path.join(dir, "victim.png"), "utf8"), "outside the folder");
@@ -49,17 +48,15 @@ test("the taken names are said, and a link or a folder at one is no file to writ
   assert.equal((await ask(dir)).existing.length, 3);
 });
 
-test("Keep Both with a folder: the first free \"<folder> n\", made at once, the names as they were", async (t) => {
+test("Keep Both with a folder: the first free \"<folder> n\", the names as they were, nothing made", async (t) => {
   const dir = folder(t);
   fs.mkdirSync(path.join(dir, "pano_split"));
   fs.mkdirSync(path.join(dir, "pano_split 2")); // empty, but someone's
+  fs.writeFileSync(path.join(dir, "pano_split 3"), "a file of that name");
   const kept = await ask(dir, { keepBoth: true });
-  const home = path.join(dir, "pano_split 3");
+  const home = path.join(dir, "pano_split 4");
   assert.deepEqual(kept.paths, NAMES.map((name) => path.join(home, name)));
-  assert.ok(fs.statSync(home).isDirectory());
-  // Two at once each get a folder of their own.
-  const [a, b] = await Promise.all([ask(dir, { keepBoth: true }), ask(dir, { keepBoth: true })]);
-  assert.notEqual(path.dirname(a.paths[0]), path.dirname(b.paths[0]));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["pano_split", "pano_split 2", "pano_split 3"]);
 });
 
 // Each file numbered on its own made a set of mixed names: "pano_split_01 2.png" beside
@@ -87,4 +84,45 @@ test("only names in one folder: no path, no way out of it", async (t) => {
     await assert.rejects(exportSetTargets({ dir, folder: bad, names: NAMES }), /folder name/, bad);
   }
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+// Replace refused before anything is written, where the write would refuse one of the
+// files half way through the set (atomicReplace's assertReplaceable), or where the set's
+// folder is a link and its files are somewhere else.
+test("a read-only file at one of the names is no file to write over", { skip: onWindows && "permissions differ on Windows" }, async (t) => {
+  const dir = folder(t);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  for (const name of NAMES.slice(0, 2)) fs.writeFileSync(path.join(home, name), "someone's");
+  fs.chmodSync(path.join(home, NAMES[1]), 0o444);
+  const found = await ask(dir);
+  assert.deepEqual(found.existing, NAMES.slice(0, 2).map((name) => path.join(home, name)));
+  assert.deepEqual(found.unreplaceable, [path.join(home, NAMES[1])]);
+});
+
+test("the set's own folder a link: none of its files is written over", { skip: onWindows && "links need privileges on Windows" }, async (t) => {
+  const dir = folder(t);
+  const elsewhere = path.join(dir, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, NAMES[0]), "someone's, outside the photo's folder");
+  fs.symlinkSync(elsewhere, path.join(dir, "pano_split"));
+  const found = await ask(dir);
+  assert.deepEqual(found.existing, [path.join(dir, "pano_split", NAMES[0])]);
+  assert.deepEqual(found.unreplaceable, [path.join(dir, "pano_split")]);
+  // Nothing taken: nothing to refuse, the files go where the link goes, as they always did.
+  fs.rmSync(path.join(elsewhere, NAMES[0]));
+  assert.deepEqual((await ask(dir)).unreplaceable, []);
+  // Keep Both: a folder beside it.
+  fs.writeFileSync(path.join(elsewhere, NAMES[0]), "someone's");
+  assert.equal(path.dirname((await ask(dir, { keepBoth: true })).paths[0]), path.join(dir, "pano_split 2"));
+});
+
+test("a write chose to write over only the files Replace counted", () => {
+  const dir = path.resolve("/photos/pano_split");
+  const counted = { replace: [path.join(dir, NAMES[0])] };
+  assert.equal(replaces(counted, path.join(dir, NAMES[0])), true);
+  assert.equal(replaces(counted, path.join(dir, NAMES[1])), false);
+  assert.equal(replaces({ replace: true }, path.join(dir, NAMES[0])), false);
+  assert.equal(replaces({ unique: true }, path.join(dir, NAMES[0])), false);
+  assert.equal(replaces(undefined, path.join(dir, NAMES[0])), false);
 });

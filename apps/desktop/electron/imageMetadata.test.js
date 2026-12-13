@@ -341,24 +341,46 @@ test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as b
   }
 });
 
-// Split's and a batch collage's Replace: the file of the name written over, never
-// through a link; `unique` (no clash, Keep Both) never over a file.
-test("replace writes over the file of the name, not through a link; unique never over one", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
+// Split's and a batch collage's Replace: the files the dialog counted written over, never
+// through a link, and no other; `unique` (no clash, Keep Both) never over a file.
+test("replace writes over the files it counted, not through a link; any other name, and unique, never over one", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
   const dir = tempDir(t);
   const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const magenta = (file) => sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(file);
   const target = path.join(dir, "pano_split_01.png");
-  await sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(target);
-  assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, { replace: true }), { path: target });
+  const later = path.join(dir, "pano_split_03.png");
+  await magenta(target);
+  const replace = { replace: [target, path.join(dir, "pano_split_02.png")] };
+  assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, replace), { path: target });
   assert.equal((await sharp(target).metadata()).width, 8);
+  // A file at a name the dialog did not count (it came while the dialog was open) stays.
+  await magenta(later);
+  assert.deepEqual(await writeImageWithSourceMetadata(later, await editedPixels(), null, replace), { path: path.join(dir, "pano_split_03 2.png") });
+  assert.equal((await sharp(later).metadata()).width, 3);
 
   const outside = path.join(dir, "victim.png");
-  fs.copyFileSync(target, outside);
+  fs.copyFileSync(later, outside);
   const link = path.join(dir, "pano_split_02.png");
   fs.symlinkSync(outside, link);
-  await assert.rejects(writeImageWithSourceMetadata(link, await editedPixels(), null, { replace: true }), { code: "ELINK" });
+  await assert.rejects(writeImageWithSourceMetadata(link, await editedPixels(), null, replace), { code: "ELINK" });
   assert.ok(fs.lstatSync(link).isSymbolicLink());
 
   const unique = await writeImageWithSourceMetadata(target, await editedPixels(), null, { unique: true });
   assert.equal(unique.path, path.join(dir, "pano_split_01 2.png"));
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["pano_split_01 2.png", "pano_split_01.png", "pano_split_02.png", "victim.png"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [
+    "pano_split_01 2.png", "pano_split_01.png", "pano_split_02.png", "pano_split_03 2.png", "pano_split_03.png", "victim.png",
+  ]);
+});
+
+// An export without a preset makes its folder, as it always did; a preset's is there
+// (prepare-export-directory), or is a drive that is not, and is not made.
+test("create makes the folder of an exclusive write; without it a missing folder is an error", async (t) => {
+  const dir = tempDir(t);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const deep = path.join(dir, "out", "pano_split", "pano_split_01.png");
+  await assert.rejects(writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true }), /ENOENT|No such file/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(await writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true, create: true }), { path: deep });
+  const other = path.join(dir, "kept", "pano_split_01.png");
+  assert.deepEqual(await writeImageWithSourceMetadata(other, await editedPixels(), null, { replace: [], create: true }), { path: other });
 });

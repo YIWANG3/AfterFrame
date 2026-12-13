@@ -14,7 +14,7 @@
 
 import { useRef, useState } from "react";
 import api from "../../../api";
-import { exportDirectory, exportName, exportOptions, inFolder } from "../../../exports/presets";
+import { exportDirectory, exportName, exportOptions } from "../../../exports/presets";
 import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
@@ -48,7 +48,7 @@ export function resolveSplitOutputDir(saveBasePath, outputDir, subfolder = true)
 
 // The panels as a set (exports/exportSet.js): the folder they go into (default: the
 // original's), their own <stem>_split folder in it when `subfolder` is on, and their
-// names.
+// names. The main process puts them together into the paths (export-set-targets).
 export function splitPanelSet(saveBasePath, outputDir, subfolder, count, preset = null) {
   const { dir, stem, ext } = splitPath(saveBasePath);
   const base = stem.replace(/[/\\]/g, "_");
@@ -57,12 +57,6 @@ export function splitPanelSet(saveBasePath, outputDir, subfolder, count, preset 
     folder: subfolder ? `${stem}_split` : "",
     names: Array.from({ length: count }, (_, i) => exportName(`${base}_split_${pad2(i + 1)}.${ext}`, preset)),
   };
-}
-
-export function splitPanelPaths(saveBasePath, outputDir, subfolder, count, preset = null) {
-  const { dir, folder, names } = splitPanelSet(saveBasePath, outputDir, subfolder, count, preset);
-  const home = folder ? inFolder(dir, folder) : dir;
-  return names.map((name) => inFolder(home, name));
 }
 
 /**

@@ -200,9 +200,9 @@ describe("a split export into a folder with panels of its names", () => {
     await mount().result.exportSplit({ outputDir: "/out" });
     expect(dialog.choose).not.toHaveBeenCalled();
     expect(writeSlices.mock.calls[0][1].savePaths).toEqual(["/out/a_split/a_split_01.jpg", "/out/a_split/a_split_02.jpg"]);
-    expect(writeSlices.mock.calls[0][2]).toEqual({ unique: true });
+    expect(writeSlices.mock.calls[0][2]).toEqual({ unique: true, create: true });
     expect(api.exportSetTargets.mock.calls[0][0]).toEqual({
-      dir: "/out", folder: "a_split", names: ["a_split_01.jpg", "a_split_02.jpg"], create: true,
+      dir: "/out", folder: "a_split", names: ["a_split_01.jpg", "a_split_02.jpg"],
     });
   });
 
@@ -217,13 +217,13 @@ describe("a split export into a folder with panels of its names", () => {
     expect(host.result.exporting).toBe(false);
   });
 
-  it("replaced writes them over the files of their names", async () => {
+  it("replaced writes over the files of their names that were counted", async () => {
     taken();
     dialog.choose.mockResolvedValue("replace");
     await mount().result.exportSplit({ outputDir: "/out" });
     const [[, { savePaths }, options]] = writeSlices.mock.calls;
     expect(savePaths).toEqual(["/out/a_split/a_split_01.jpg", "/out/a_split/a_split_02.jpg"]);
-    expect(options).toEqual({ replace: true });
+    expect(options).toEqual({ replace: ["/out/a_split/a_split_01.jpg"], create: true });
   });
 
   it("kept both writes the whole set into a folder of its own, and says where", async () => {
@@ -232,7 +232,7 @@ describe("a split export into a folder with panels of its names", () => {
     await mount().result.exportSplit({ outputDir: "/out" });
     const [[, { savePaths }, options]] = writeSlices.mock.calls;
     expect(savePaths).toEqual(["/out/a_split 2/a_split_01.jpg", "/out/a_split 2/a_split_02.jpg"]);
-    expect(options).toEqual({ unique: true });
+    expect(options).toEqual({ unique: true, create: true });
     expect(toasts).toEqual([expect.objectContaining({ title: 'split.done {"count":2}', message: "/out/a_split 2" })]);
   });
 

@@ -15,7 +15,7 @@ const {
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
-const { exportSetTargets } = require("../exportSet");
+const { exportSetTargets, replaces } = require("../exportSet");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
@@ -43,12 +43,15 @@ function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expe
 }
 
 // How a file of a set (a split's panels, a batch collage's pages) meets one of its
-// name: `unique`, never, under the first free name; `replace`, written over, as the
-// user chose (ipc's export-set-targets asked first); neither, a save panel's path.
+// name: `unique`, never, under the first free name; `replace`, the files the user chose
+// to write over (export-set-targets counted them first), the rest as `unique`;
+// `create`, its folder made first; none, a save panel's path (../imageMetadata.js).
 function writeMode(options) {
-  if (options?.unique) return { unique: true };
-  if (options?.replace) return { replace: true };
-  return {};
+  const mode = {};
+  if (options?.unique) mode.unique = true;
+  if (options?.replace) mode.replace = Array.isArray(options.replace) ? options.replace.filter((file) => typeof file === "string") : [];
+  if (options?.create) mode.create = true;
+  return mode;
 }
 
 // The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
@@ -383,16 +386,28 @@ function register({
     }
     const parts = readSourceParts ? await readSourceParts(sourcePath, { exifPath: metadataPath }) : null;
     const raw = { width: cut.w, height: cut.h, channels: info.channels };
+    const mode = writeMode(options);
     const panels = [];
-    for (const [index, window] of windows.entries()) {
-      const savePath = savePaths[index];
-      // Lossless to the writer, which encodes it to the panel's format (as save-image).
-      const png = await sharp(data, { raw, limitInputPixels: false }).extract(window).png().toBuffer();
-      addAllowedMediaDir?.(path.dirname(savePath));
-      const saved = await writeImageWithSourceMetadata(savePath, png, sourcePath, {
-        quality, ...writeMode(options), ...(parts ? { parts } : { exifPath: metadataPath }),
-      });
-      panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
+    // The panels this cut wrote where there was no file: gone again where it fails, so
+    // that the canvas, which then writes the set (saveDocument's saveSlices), finds their
+    // names free and not " 2" beside each. One written over (Replace) is the user's
+    // choice, and the canvas writes over it again.
+    const made = [];
+    try {
+      for (const [index, window] of windows.entries()) {
+        const savePath = savePaths[index];
+        // Lossless to the writer, which encodes it to the panel's format (as save-image).
+        const png = await sharp(data, { raw, limitInputPixels: false }).extract(window).png().toBuffer();
+        addAllowedMediaDir?.(path.dirname(savePath));
+        const saved = await writeImageWithSourceMetadata(savePath, png, sourcePath, {
+          quality, ...mode, ...(parts ? { parts } : { exifPath: metadataPath }),
+        });
+        if ((mode.unique || mode.replace) && !replaces(mode, savePath)) made.push(saved?.path ?? savePath);
+        panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
+      }
+    } catch (error) {
+      await Promise.all(made.map((file) => fs.promises.rm(file, { force: true }).catch(() => {})));
+      throw error;
     }
     const widths = [...new Set(windows.map(({ width }) => width))].sort((a, b) => a - b).join("–");
     console.log(`[process-and-save-panels] ${count} × ${widths}×${windows[0].height} from ${cut.w}×${cut.h} in ${Date.now() - t0}ms → ${path.dirname(savePaths[0])}`);
