@@ -1,6 +1,7 @@
 // The split tool's picture of the artboard: what it is drawn from and at what size, when it
 // is drawn again and when not, and that one of another shape is never shown; for a tight
-// crop the sharp picture, a soft one first where it is not at hand (R4's C5, 定10).
+// crop the sharp picture, a soft one first where it is not at hand (R4's C5, 定10); under a
+// LUT each of them cut and straightened first, then graded by the save's step (#615).
 
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -171,7 +172,20 @@ describe("when it is drawn", () => {
   const withEnv = (patch) => show({ env: { ...props.env, ...patch } });
   // The layout as the editor has it: the same object for a document of another slices.
   const live = () => ({ doc: h.live.doc, layout: h.layoutOf(h.live.doc) });
-  const GRADED = canvasOf(2200, 1467, { graded: true });
+  // canvas2d.cutPicture's in the tests: the picture's crop, as large as the plan's cut of it
+  // times its own density, graded by the step given. What it was asked, in `cuts`.
+  let cuts;
+  const cutPicture = async (plan, picture, { grade }) => {
+    const { cut } = imageOf(plan).source;
+    const k = picture.toS1 ? 1 / picture.toS1[0] : 1;
+    const plain = canvasOf(Math.round(cut.width * k), Math.round(cut.height * k), { cutOf: picture.base });
+    const content = grade ? await grade(plain) : plain;
+    cuts.push({ plan, picture, grade, content });
+    return { content, place: imageOf(plan).place };
+  };
+  // The save's step, as the LUT tool's grader gives it: a canvas of its own, as large.
+  const stepOf = () => vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { gradedOf: canvas }));
+  const UNDER_A_LUT = { lut: { id: "a", name: "A", strength: 0.5 } };
 
   beforeEach(() => {
     const node = { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", style: {} };
@@ -182,6 +196,7 @@ describe("when it is drawn", () => {
     vi.stubGlobal("HTMLImageElement", Img);
     root = createRoot({ ...node, ownerDocument: document });
     draws = [];
+    cuts = [];
     released = [];
     strict = false;
     taken.count = 0;
@@ -191,8 +206,7 @@ describe("when it is drawn", () => {
       open: true, active: true, ...live(), box: { width: 900, height: 600 }, dpr: 2, preview: PREVIEW, source,
       env: {
         depth: null, grade: null, pictures: {}, blobs: null, mockupImage: async () => null,
-        graded: { canvas: GRADED, id: "a", bytes: 10, current: true },
-        prepare: async () => ({ assets: true }),
+        prepare: async () => ({ assets: true }), cutPicture,
         paint: (plan, _assets, picture, { palette }) => {
           draws.push({ plan, picture, palette });
           return canvasOf(plan.size.w, plan.size.h);
@@ -330,6 +344,80 @@ describe("when it is drawn", () => {
     expect(hook.status).toBe("ready");
   });
 
+  // Under a LUT the picture is of the photo cut, straightened and graded (#615), and the
+  // background of its colours is of that (composeArtboard samples it), as the file's is: the
+  // window view's, of the photo graded before it is cut, is neither waited for nor given.
+  it("under a LUT, on a palette background, is drawn with none given: of the graded cut's own", async () => {
+    const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+    h.record({ ...BASE_STATE, ...UNDER_A_LUT, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "palette", angle: 120 } } });
+    props.env = { ...props.env, grade: () => stepOf(), palette: { key: "p|reading", ready: false, get: () => null } };
+    await show(live());
+    expect(draws).toHaveLength(1);
+    expect(draws[0].palette).toBeUndefined();
+    expect(draws[0].picture).toEqual({ content: cuts[0].content });
+    expect(hook.status).toBe("ready");
+    // Its colours read meanwhile draw nothing again.
+    await withEnv({ palette: { key: "p|", ready: true, get: () => ({ top: "#102030", bottom: "#405060" }) } });
+    expect(draws).toHaveLength(1);
+  });
+
+  // Of the preview (the photo not cropped): cut and straightened at the preview's pixels,
+  // graded by the save's step after (canvas2d.cutPicture), not the LUT tool's grade of the
+  // whole preview; kept, and drawn of again at another size of box. Again for another
+  // version of the LUT's file (its size, as the library was read again), another strength.
+  it("under a LUT, of the preview: cut, then graded by the save's step, kept by the LUT's version and strength", async () => {
+    const step = stepOf();
+    const grade = vi.fn(() => step);
+    let version = 10;
+    const lutVersion = vi.fn(() => version);
+    props.env = { ...props.env, grade, lutVersion };
+    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    await show(live());
+    expect(grade).toHaveBeenCalledWith(expect.objectContaining({ id: "a", strength: 0.5 }));
+    expect(lutVersion).toHaveBeenCalledWith("a");
+    expect(cuts).toHaveLength(1);
+    expect(cuts[0].picture).toMatchObject({ base: PREVIEW });
+    expect(cuts[0].grade).toBe(step);
+    expect(draws[0].picture).toEqual({ content: cuts[0].content });
+    expect(draws[0].picture.content.gradedOf.cutOf).toBe(PREVIEW);
+    expect(hook).toMatchObject({ status: "ready", from: "preview", generation: 1 });
+    vi.useFakeTimers();
+    try {
+      await show({ box: { width: 800, height: 533 } });
+      await act(async () => vi.advanceTimersByTime(200));
+      await act(async () => {});
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([draws.length, cuts.length, step.mock.calls.length]).toEqual([2, 1, 1]);
+    expect(draws[1].picture).toEqual(draws[0].picture);
+    version = 12;
+    await withEnv({ lutVersion: vi.fn(() => version) });
+    expect([draws.length, cuts.length, hook.generation]).toEqual([3, 2, 3]);
+    h.record({ ...BASE_STATE, lut: { id: "a", name: "A", strength: 0.8 } });
+    await show(live());
+    expect(cuts).toHaveLength(3);
+    expect(grade).toHaveBeenLastCalledWith(expect.objectContaining({ strength: 0.8 }));
+  });
+
+  // Where there is no step to grade with (no LUT tool) it is as the save is without one.
+  it("under a LUT with no step to grade it by, is drawn of the preview as it is", async () => {
+    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    await show(live());
+    expect(cuts).toHaveLength(0);
+    expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: null });
+    expect(hook.status).toBe("ready");
+  });
+
+  it("under a LUT, says it failed where the cut could not be graded", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    props.env = { ...props.env, grade: () => async () => { throw new Error("no"); } };
+    h.record({ ...BASE_STATE, ...UNDER_A_LUT });
+    await show(live());
+    expect([draws.length, hook.status, hook.canvas]).toEqual([0, "failed", null]);
+    warn.mockRestore();
+  });
+
   it("works the same mounted twice (StrictMode)", async () => {
     strict = true;
     await show();
@@ -428,14 +516,18 @@ describe("when it is drawn", () => {
       warn.mockRestore();
     });
 
-    it("under a LUT: the sharp one graded by the save's step, kept, and not graded again", async () => {
-      const step = vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { gradedOf: canvas }));
+    it("under a LUT: the window's raster cut and straightened at its pixels, graded by the save's step, kept, and not graded again", async () => {
+      const step = stepOf();
       const grade = vi.fn(() => step);
       props.env = { ...props.env, grade, roi: roiAt(1) };
-      await show(tight({ lut: { id: "a", name: "A", strength: 0.5 } }));
+      await show(tight(UNDER_A_LUT));
       expect(grade).toHaveBeenCalledWith(expect.objectContaining({ id: "a", strength: 0.5 }));
-      expect(draws[0].picture.base.gradedOf).toBe(props.env.roi.canvas);
-      expect(hook).toMatchObject({ status: "ready", from: "roi" });
+      expect(cuts).toHaveLength(1);
+      expect(cuts[0].picture).toMatchObject({ base: props.env.roi.canvas, toS1: blockToS1(props.env.roi) });
+      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      // What the step graded is the crop, cut first: not the raster.
+      expect(step.mock.calls[0][0].cutOf).toBe(props.env.roi.canvas);
+      expect(hook).toMatchObject({ status: "ready", from: "roi", soft: null });
       vi.useFakeTimers();
       try {
         await show({ box: { width: 800, height: 533 } });
@@ -449,15 +541,44 @@ describe("when it is drawn", () => {
       expect(hook.from).toBe("stored");
     });
 
-    it("under a LUT, of the photo whole: the content cut and graded at its own pixels, drawn into its place", async () => {
-      const step = async (canvas) => canvas;
+    it("under a LUT: the soft one of the preview and the sharp one of the block, each cut and graded", async () => {
+      const decoded = held();
+      const step = stepOf();
+      props.env = { ...props.env, grade: () => step, decodeBlock: () => decoded.promise };
+      await show(tight(UNDER_A_LUT));
+      expect(draws).toHaveLength(1);
+      expect(cuts.map(({ picture }) => picture.base)).toEqual([PREVIEW]);
+      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      expect(hook).toMatchObject({ status: "drawing", soft: { generation: 1 } });
+      const block = { width: 1800, height: 1200, block: true };
+      await act(async () => decoded.resolve(canvasOf(block.width, block.height, { block: true })));
+      expect(cuts.map(({ picture }) => !!picture.base.block)).toEqual([false, true]);
+      expect(draws[1].picture).toEqual({ content: cuts[1].content });
+      expect(step).toHaveBeenCalledTimes(2);
+      expect(hook).toMatchObject({ status: "ready", from: "block", soft: null });
+    });
+
+    // Of the photo whole the content is cut at its own pixels (canvas2d.cutContent) and
+    // graded by the step through a copy in memory (gradingInMemory): the cut is read back in
+    // a worker, not on the main thread.
+    it("under a LUT, of the photo whole: the content cut at its own pixels, a copy of it graded, drawn into its place", async () => {
+      const step = stepOf();
       const content = canvasOf(1800, 1200, { content: true });
+      const copy = vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { copyOf: canvas }));
       const cut = vi.fn(async (plan) => ({ content, place: imageOf(plan).place }));
-      props.env = { ...props.env, grade: () => step, cut };
-      await show(tight({ lut: { id: "a", name: "A", strength: 0.5 } }));
-      expect(cut).toHaveBeenCalledWith(expect.anything(), source, { grade: step });
-      expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: GRADED });
-      expect(draws[1].picture).toEqual({ content, place: imageOf(draws[1].plan).place });
+      props.env = { ...props.env, grade: () => step, cut, copy };
+      await show(tight(UNDER_A_LUT));
+      expect(cut).toHaveBeenCalledWith(expect.anything(), source, { grade: expect.any(Function) });
+      const plain = canvasOf(1800, 1200);
+      const graded = await cut.mock.calls[0][2].grade(plain);
+      expect(copy).toHaveBeenCalledWith(plain);
+      expect(graded.gradedOf.copyOf).toBe(plain);
+      // The copy is let go of once graded.
+      expect((await copy.mock.results[0].value).width).toBe(0);
+      // The soft one first, of the preview cut and graded.
+      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      expect(cuts[0].picture.base).toBe(PREVIEW);
+      expect(draws[1].picture).toEqual({ content });
       expect(hook).toMatchObject({ status: "ready", from: "whole" });
     });
 
@@ -490,29 +611,6 @@ describe("when it is drawn", () => {
       }
       expect(hook.status).toBe("ready");
       expect([cut.mock.calls.length, hook.from]).toEqual(goes ? [2, "whole"] : [1, "stored"]);
-    });
-
-    // Just after another LUT is chosen the LUT tool's grade of the preview is still the last
-    // one's: not drawn from, nor are the thumbnails cut of it; drawn once the new one comes.
-    it("waits for the preview's grade of the document's LUT", async () => {
-      props.env = { ...props.env, graded: { canvas: GRADED, id: "a", bytes: 10, current: false } };
-      h.record({ ...BASE_STATE, lut: { id: "b", name: "B", strength: 1 } });
-      await show(live());
-      expect([draws.length, hook.status, hook.canvas, hook.soft]).toEqual([0, "drawing", null, null]);
-      const B = canvasOf(2200, 1467, { b: true });
-      await withEnv({ graded: { canvas: B, id: "b", bytes: 12, current: true } });
-      expect(draws).toHaveLength(1);
-      expect(draws[0].picture).toMatchObject({ base: PREVIEW, graded: B });
-      expect(hook.status).toBe("ready");
-    });
-
-    it("says it failed where the preview could not be graded by the document's LUT", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      props.env = { ...props.env, graded: { canvas: null, id: null, bytes: null, current: true } };
-      h.record({ ...BASE_STATE, lut: { id: "b", name: "B", strength: 1 } });
-      await show(live());
-      expect([draws.length, hook.status]).toEqual([0, "failed"]);
-      warn.mockRestore();
     });
 
     it("plans the block as dense as the stage, no denser than the photo", () => {

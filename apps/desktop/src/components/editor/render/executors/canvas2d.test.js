@@ -18,7 +18,7 @@ import { previewContent, previewContentRect } from "../renderContent";
 import { imageOf, planDocument } from "../renderPlan";
 import { corpusEnv, corpusGroups, layerGroups } from "../testing/saveCorpus";
 import { recorder } from "../testing/recordingContext";
-import { paint, prepare, run } from "./canvas2d";
+import { cutPicture, paint, prepare, run } from "./canvas2d";
 import { canvas2d } from ".";
 
 let r;
@@ -317,6 +317,74 @@ describe("prepare and paint", () => {
     const otherSize = { base: larger, tier: "preview", turned: { base: larger, graded: null, size: { w: 1200, h: 800 } }, lower: null };
     expect(() => paint(plan, assets, ctx, { picture: otherSize })).toThrow(/plain layer/);
     expect(r.log.filter(([, method]) => method === "drawImage")).toEqual([]);
+  });
+});
+
+// ── #615: the split tool's picture under a LUT ─────────────────────────────
+
+describe("cutPicture", () => {
+  // The calls that cut the photo out of the picture turned: [the canvas cut on, its size, the
+  // draw (its picture and where)], and what was graded.
+  async function cutOf(of, plan, picture, k) {
+    r = recorder();
+    vi.stubGlobal("document", r.document);
+    const base = r.picture("picture", Math.round(of.s1.w * k), Math.round(of.s1.h * k));
+    const copied = [];
+    const graded = [];
+    const copy = vi.fn(async (canvas) => {
+      copied.push(canvas);
+      const inMemory = document.createElement("canvas");
+      Object.assign(inMemory, { width: canvas.width, height: canvas.height });
+      inMemory.getContext("2d", { willReadFrequently: true });
+      return inMemory;
+    });
+    const grade = vi.fn(async (canvas) => {
+      graded.push({ canvas, size: [canvas.width, canvas.height] });
+      const out = document.createElement("canvas");
+      Object.assign(out, { width: canvas.width, height: canvas.height });
+      return out;
+    });
+    const made = await cutPicture(plan, { base, toS1: picture(base) }, { grade, copy });
+    const draws = r.log.filter(([, method]) => method === "drawImage");
+    return { made, base, copied, graded, last: draws.at(-1), copy, grade };
+  }
+
+  // The crop of a photo turned a quarter and straightened, cut of a picture of it half its
+  // size: the same part of it as of the photo itself, at half its pixels, turned by the angle
+  // about the same middle; graded after, a copy of it in memory (read in a worker), which is
+  // then let go of.
+  it("cuts the plan's crop of a smaller picture of the photo at its pixels, turned and straightened, and grades a copy in memory", async () => {
+    const of = byName("geometry/o1/q1-a7-fraction/text");
+    const plan = planOf(of, { kind: "view", scale: 0.3 });
+    const { cut, edit } = imageOf(plan).source;
+    expect([edit.quarterTurns, edit.freeAngle]).toEqual([1, 7]);
+    const whole = await cutOf(of, plan, () => null, 1);
+    const half = await cutOf(of, plan, (base) => affine.scale(of.s1.w / base.width, of.s1.h / base.height), 0.5);
+    expect(half.made.place).toEqual(imageOf(plan).place);
+    expect(half.graded.map(({ size }) => size)).toEqual([[Math.round(cut.width / 2), Math.round(cut.height / 2)]]);
+    expect(whole.graded.map(({ size }) => size)).toEqual([[Math.round(cut.width), Math.round(cut.height)]]);
+    // Each draws the turned picture about the crop's middle: of the half one, half as far.
+    const [wx, wy] = whole.last.slice(-2);
+    const [hx, hy] = half.last.slice(-2);
+    expect(hx).toBeCloseTo(wx / 2, 6);
+    expect(hy).toBeCloseTo(wy / 2, 6);
+    expect(wx).toBeCloseTo(-(cut.x + cut.width / 2), 6);
+    // The cut is copied, the copy graded and let go of; what the step gives is the content.
+    expect(half.copy).toHaveBeenCalledTimes(1);
+    expect(half.graded[0].canvas).not.toBe(half.copied[0]);
+    expect(half.graded[0].canvas.width).toBe(0);
+    expect(half.made.content.width).toBe(Math.round(cut.width / 2));
+  });
+
+  it("grades nothing, and copies nothing, without a step", async () => {
+    const of = byName("geometry/o1/q1-a7-fraction/text");
+    const plan = planOf(of, { kind: "view", scale: 0.3 });
+    r = recorder();
+    vi.stubGlobal("document", r.document);
+    const copy = vi.fn();
+    const { content } = await cutPicture(plan, { base: r.picture("photo", of.s1.w, of.s1.h), toS1: null }, { copy });
+    expect(copy).not.toHaveBeenCalled();
+    expect(content.width).toBe(Math.round(imageOf(plan).source.cut.width));
   });
 });
 

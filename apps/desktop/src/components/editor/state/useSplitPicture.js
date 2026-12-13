@@ -8,12 +8,22 @@
 // window's raster of the crop where that covers it and is dense enough, one decoded from
 // the file's bytes off the main thread (blockDecode.js, where the caller gives the way to),
 // else the photo decoded whole. Until that one is there a soft one, of the preview, stands
-// in (定10); none where the sharp one is at hand. Under a LUT the preview is the LUT tool's
-// grade of it (only where it is of the plan's LUT), the sharp one is graded as the save
-// grades (its grader) and kept by what it is (a view store, per photo).
+// in (定10); none where the sharp one is at hand.
+//
+// Under a LUT each of them, the soft one too, is the photo as a panel is made of it: cut
+// and straightened at that picture's own pixels, then graded by the save's step (its
+// grader), then made the stage's size as it is drawn (canvas2d.cutPicture; #615). A LUT
+// that is not linear makes another tone of a picture graded before it is straightened (a
+// resample) than after, as the save does it. The cut is read back in a worker
+// (inMemoryCopy) and graded by the LUT's workers: nothing is read back on the main thread.
+// What is cut and graded is kept by what it is of (a view store, per photo): the picture,
+// the edit and the cut, the LUT, its strength and its file's version (lutVersion). A
+// background of the photo's colours is then of the graded cut (composeArtboard samples it),
+// as the file's is, not of the window view's palette. Not the LUT tool's grade of the
+// preview, which is of the whole photo before the cut.
 //
 // Drawn again for another document but for the slices (an undo too), another layout,
-// depth field, LUT, preview grade or picture, and another size of box (after a pause);
+// depth field, LUT, version of its file or picture, and another size of box (after a pause);
 // not for a drag of the region, nor for another ratio or count. The last one is kept
 // while the editor is open: back in Split, it is there.
 
@@ -27,7 +37,8 @@ import { sliceInputsOf } from "../doc/slices";
 import { loadMockupImage } from "../mockups";
 import { blockToS1 } from "../render/blockDecode";
 import { getSourceDimensions, releaseCanvasImage } from "../render/canvasHelpers";
-import { cutContent, paint, prepare } from "../render/executors/canvas2d";
+import { cutContent, cutPicture, gradingInMemory, paint, prepare } from "../render/executors/canvas2d";
+import { inMemoryCopy } from "../render/inMemoryCopy";
 import { imageOf, planDocument } from "../render/renderPlan";
 import { drawnWhole, noteDrawnWhole, planRoi, roiCovers, roiDense, sourceId } from "../render/roiRaster";
 import { createViewStore } from "../render/viewStore";
@@ -120,15 +131,16 @@ const alive = (canvas) => !!canvas?.width;
  *   doc, layout: the live document and its layout
  *   box: the artboard's box on the stage ({ width, height }), dpr: device pixels per px
  *   preview, source: the photo's preview and its full-size picture
- *   env: depth (the photo's field, or null), grade (the LUT tool's grader), pictures
- *     (drawLayers.layerDrawer), blobs, measure, pictureSize; graded: the LUT tool's grade
- *     of the preview { canvas, id, bytes, current } (gradedPreview, gradedId, gradedBytes,
- *     gradeCurrent); palette: a palette background's colours { key, ready, get() }, the window
- *     view's (丙 9); roi: the window's last raster (useRoiRaster's `kept`); decodeBlock:
- *     blockDecode.decodeBlock where blocks are decoded off the main thread, else null.
+ *   env: depth (the photo's field, or null), grade (the LUT tool's grader: lut → the save's
+ *     step, or null), lutVersion (id → the version of the LUT's file, useLutTool's
+ *     versionOf), pictures (drawLayers.layerDrawer), blobs, measure, pictureSize; palette: a
+ *     palette background's colours { key, ready, get() }, the window view's (丙 9), used
+ *     where nothing is graded; roi: the window's last raster (useRoiRaster's `kept`);
+ *     decodeBlock: blockDecode.decodeBlock where blocks are decoded off the main thread,
+ *     else null.
  *     For the tests: mockupImage, prepare, paint (plan, assets, picture, { palette }) → a
- *     canvas, cut (canvas2d.cutContent), nextFrame, release (of a canvas), store (a view
- *     store's maker)
+ *     canvas, cut (canvas2d.cutContent), cutPicture (canvas2d.cutPicture), copy
+ *     (inMemoryCopy), nextFrame, release (of a canvas), store (a view store's maker)
  * @returns {{ canvas, status: "ready"|"drawing"|"failed"|null, generation, size, from,
  *   soft, softMs }}  the canvas is null where there is none of the artboard's shape (a
  *   placeholder is shown); `from` what it was drawn from ("preview", "roi", "block",
@@ -137,9 +149,10 @@ const alive = (canvas) => !!canvas?.width;
  */
 export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, preview, source, env }) {
   const {
-    depth = null, grade: grader = null, pictures, blobs = null, measure = null, pictureSize,
-    graded = null, palette = null, roi = null, decodeBlock = null,
+    depth = null, grade: grader = null, lutVersion = null, pictures, blobs = null, measure = null, pictureSize,
+    palette = null, roi = null, decodeBlock = null,
     mockupImage = loadMockupImage, prepare: prepareAssets = prepare, paint: paintStage = paintOnCanvas, cut = cutContent,
+    cutPicture: cutGraded = cutPicture, copy = inMemoryCopy,
     nextFrame = paintedFrame, release = releaseCanvasImage, store: makeStore = createViewStore,
   } = env;
   const [shown, setShown] = useState({ canvas: null, status: null, generation: 0, size: null, key: null, from: null });
@@ -159,11 +172,11 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
   const atHandRef = useRef(null);
   atHandRef.current = { roi, decodeBlock };
 
-  // The sharp pictures made of this photo, plain and graded, and the blocks being decoded:
-  // one store a photo opened, made and cleared by the same effect.
+  // The pictures made of this photo, sharp and plain or cut and graded, and the blocks being
+  // decoded: one store a photo opened, made and cleared by the same effect.
   const storeRef = useRef(null);
   useEffect(() => {
-    if (!open || !source) return undefined;
+    if (!open) return undefined;
     const held = { store: makeStore({ release: (canvas) => letGo(canvas) }), decoding: new Map() };
     storeRef.current = held;
     return () => {
@@ -199,19 +212,19 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
     return () => clearTimeout(timer);
   }, [waits, wanted, held]);
 
-  // What it is drawn of: another of these is another picture. The palette only where the
-  // background is of it.
+  // What it is drawn of: another of these is another picture. Under a LUT, which one, at
+  // what strength, of which version of its file (lutVersion); graded where there is the
+  // save's step to grade with, as the save is. The window view's palette only where the
+  // background is of it and the picture is not graded: a graded picture's are its own.
+  const lutNow = bare ? lutToLegacy(photoOf(bare).adjustments ?? []) : null;
+  const lutKey = lutNow && lutNow.strength > 0 && grader
+    ? `${lutNow.id}:${lutVersion?.(lutNow.id) ?? "?"}@${lutNow.strength}`
+    : null;
   const usesPalette = !!bare && fillToLegacy(bare.artboards[0]?.fill)?.mode === "palette";
-  const shownPalette = usesPalette ? palette : null;
-  const gradedCanvas = graded?.canvas ?? null;
-  const gradedId = graded?.id ?? null;
-  const gradedBytes = graded?.bytes ?? null;
-  const gradeCurrent = graded?.current ?? true;
+  const shownPalette = usesPalette && !lutKey ? palette : null;
   const key = useMemo(
-    () => (bare && layout && long ? {
-      bare, layout, long, preview, source, depth, grader, pictures, gradedCanvas, gradedId, gradedBytes, gradeCurrent, palette: shownPalette,
-    } : null),
-    [bare, layout, long, preview, source, depth, grader, pictures, gradedCanvas, gradedId, gradedBytes, gradeCurrent, shownPalette],
+    () => (bare && layout && long ? { bare, layout, long, preview, source, depth, grader, pictures, palette: shownPalette, lutKey } : null),
+    [bare, layout, long, preview, source, depth, grader, pictures, shownPalette, lutKey],
   );
 
   useEffect(() => {
@@ -240,84 +253,82 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       if (!made) throw new Error("the artboard has no size to draw");
       const { plan, s1 } = made;
       const image = imageOf(plan);
-      const lut = lutToLegacy(image.adjust);
-      const grades = !!lut && lut.strength > 0;
-      // The preview under the plan's LUT, the LUT tool's grade of it: only that one. Just
-      // after another LUT is chosen the last one's stands in on the stage for a moment;
-      // here it is waited for (the key changes as it comes), unless it could not be made.
-      const previewGraded = grades && key.gradedId === lut.id ? key.gradedCanvas : null;
-      const previewUngraded = grades && !previewGraded;
-      if (previewUngraded && !key.gradeCurrent) return;
-      const previewPicture = key.preview && !previewUngraded ? {
-        base: key.preview,
-        graded: previewGraded,
-        toS1: affine.scale(s1.w / key.preview.width, s1.h / key.preview.height),
+      // Under a LUT every picture is of the photo cut and straightened at that picture's own
+      // pixels, then graded by the save's step (cutPicture), as each panel is (#615): kept by
+      // what it is of, the edit, the cut and the LUT, in the view store.
+      const gradeStep = key.lutKey ? key.grader(lutToLegacy(image.adjust)) : null;
+      const previewPicture = key.preview ? {
+        base: key.preview, graded: null, toS1: affine.scale(s1.w / key.preview.width, s1.h / key.preview.height),
       } : null;
       const res = { depth: key.depth, pictures: key.pictures, mockupImage, blobs, trace: null };
-      // Its colours are read in a worker; the key changes as they come.
+      // Its colours are read in a worker; the key changes as they come. Under a LUT there
+      // are none: the background is of the picture's own (composeArtboard samples it).
       if (key.palette?.ready === false) return;
       const paletteNow = key.palette?.get?.() ?? undefined;
-      const drawWith = (picture, assets) => paintStage(plan, assets, picture, { palette: paletteNow });
+      const drawWith = (picture, assets, on = plan) => paintStage(on, assets, picture, { palette: paletteNow });
+      const held = storeRef.current;
+      const cutKey = JSON.stringify([image.source.edit, image.source.cut]);
+      const gradedKey = (pictureKey) => `graded|${pictureKey}|${cutKey}|${key.lutKey}`;
+      const stored = (k) => {
+        const canvas = k && held ? held.store.get(k) : null;
+        return alive(canvas) ? canvas : null;
+      };
+      // The picture cut, straightened and graded, kept: by the time it is back the step may
+      // be done. Of the plan's edit and cut, at any size of the box.
+      const gradedCut = async (pictureKey, picture) => {
+        const kept = stored(gradedKey(pictureKey));
+        if (kept) return kept;
+        if (!held) throw new Error("the photo is not open");
+        const since = held.store.generation;
+        const { content } = await cutGraded(plan, picture, { grade: gradeStep });
+        const canvas = held.store.put(gradedKey(pictureKey), content, since);
+        if (!alive(canvas)) throw new Error("the photo was closed");
+        return canvas;
+      };
+      const previewKey = key.preview ? `preview|${sourceId(key.preview)}` : null;
 
       if (!made.sharp) {
-        if (!previewPicture) throw new Error("the preview is not graded by the document's LUT");
-        const assets = await prepareAssets(plan, res, { layers: true });
-        if (!cancelled) finish(drawWith(previewPicture, assets), "preview");
+        if (!previewPicture) throw new Error("there is no preview to draw from");
+        const [assets, content] = await Promise.all([
+          prepareAssets(plan, res, { layers: true }),
+          gradeStep ? gradedCut(previewKey, previewPicture) : null,
+        ]);
+        if (cancelled) return;
+        const canvas = drawWith(content ? { content } : previewPicture, assets);
+        held?.store.evict();
+        finish(canvas, "preview");
         return;
       }
 
       // ── the sharp picture ──
-      const held = storeRef.current;
       if (!held) throw new Error("the photo is not open");
       const { store, decoding } = held;
       const { roi: windowRoi, decodeBlock: decode } = atHandRef.current;
-      const gradeStep = grades && key.grader ? key.grader(lut) : null;
-      const lutKey = gradeStep ? `${lut.id}:${previewGraded ? key.gradedBytes : "?"}@${lut.strength}` : null;
-      const gradedKey = (pictureKey) => `graded|${pictureKey}|${lutKey}`;
       const frames = makeFrames(image.geometry, { s1: image.s1 });
       const roiNow = windowRoi && windowRoi.source === key.source && alive(windowRoi.canvas)
         && roiCovers(windowRoi, frames) && roiDense(windowRoi, made.scale) ? windowRoi : null;
       const block = splitBlockOf(key.source, frames, key.preview, made.scale);
       const blockKey = block && `raster|${block.key}`;
-      const contentKey = `content|${sourceId(key.source)}|${JSON.stringify([image.source.edit, image.source.cut])}`;
-      const stored = (k) => {
-        const canvas = k ? store.get(k) : null;
-        return alive(canvas) ? canvas : null;
-      };
-      // Graded with the save's step, and kept: by the time it is back the step may be done.
-      const graded = async (pictureKey, base) => {
-        const since = store.generation;
-        return store.put(gradedKey(pictureKey), await gradeStep(base), since);
-      };
+      const roiKey = roiNow && `roi|${roiNow.key}`;
+      const contentKey = `content|${sourceId(key.source)}`;
 
-      // At hand: kept already, or the window's raster (graded first under a LUT).
+      // At hand: kept already, or the window's raster (cut and graded first under a LUT).
       let hand = null;
       if (gradeStep) {
-        const roiGraded = roiNow && stored(gradedKey(roiNow.key));
-        const blockGraded = block && stored(gradedKey(blockKey));
-        const contentGraded = stored(gradedKey(contentKey));
-        if (roiGraded) hand = { picture: rasterPicture(roiNow, roiGraded), from: "stored" };
-        else if (blockGraded) hand = { picture: rasterPicture(block, blockGraded), from: "stored" };
-        else if (contentGraded) hand = { picture: { content: contentGraded, place: image.place }, from: "stored" };
+        const kept = (roiNow && stored(gradedKey(roiKey))) || (block && stored(gradedKey(blockKey))) || stored(gradedKey(contentKey));
+        if (kept) hand = { picture: { content: kept }, from: "stored" };
       } else {
         const blockRaster = block && stored(blockKey);
         if (blockRaster) hand = { picture: rasterPicture(block, blockRaster), from: "stored" };
       }
-      if (!hand && roiNow) hand = { roi: roiNow, from: "roi" };
+      if (!hand && roiNow) hand = { picture: rasterPicture(roiNow, roiNow.canvas), from: "roi", roiKey };
       if (hand) {
-        const assets = await prepareAssets(plan, res, { layers: true });
+        const [assets, content] = await Promise.all([
+          prepareAssets(plan, res, { layers: true }),
+          hand.roiKey && gradeStep ? gradedCut(hand.roiKey, hand.picture) : null,
+        ]);
         if (cancelled) return;
-        let { picture } = hand;
-        if (hand.roi) {
-          picture = rasterPicture(hand.roi, hand.roi.canvas);
-          if (gradeStep) {
-            const canvas = await graded(hand.roi.key, hand.roi.canvas);
-            if (cancelled) return;
-            if (!alive(canvas)) throw new Error("the photo was closed");
-            picture = rasterPicture(hand.roi, canvas);
-          }
-        }
-        const canvas = drawWith(picture, assets);
+        const canvas = drawWith(content ? { content } : hand.picture, assets);
         store.evict();
         finish(canvas, hand.from);
         return;
@@ -337,14 +348,26 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
           decoded.then(() => decoding.delete(blockKey), () => decoding.delete(blockKey));
         }
       }
+      // The soft one, of the preview: under a LUT cut and graded too, as small as the preview
+      // leaves the crop. One that could not be graded is not shown.
+      const softCut = gradeStep && previewPicture ? gradedCut(previewKey, previewPicture).catch((error) => {
+        console.warn("[split] the soft picture was not graded:", error?.message || error);
+        return null;
+      }) : null;
       const assets = await prepareAssets(plan, res, { layers: true });
       if (cancelled) return;
-      if (previewPicture) {
+      let softPicture = previewPicture;
+      if (softCut) {
+        const content = await softCut;
+        if (cancelled) return;
+        softPicture = content ? { content } : null;
+      }
+      if (softPicture) {
         const t0 = performance.now();
         const softPlan = stagePlanOf(key.bare, key.layout, {
           long: Math.max(1, Math.round(key.long * SOFT_SCALE)), preview: key.preview, source: key.source, measure, blobs, pictureSize,
         })?.plan ?? plan;
-        const canvas = paintStage(softPlan, assets, previewPicture, { palette: paletteNow });
+        const canvas = drawWith(softPicture, assets, softPlan);
         softMsRef.current = performance.now() - t0;
         softGenerationRef.current += 1;
         // On the stage now, not with the sharp one should it follow at once (a long task
@@ -366,27 +389,25 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
           console.warn("[split] the block was not decoded from the file; the photo is drawn whole:", error?.message || error);
         }
         if (picture && gradeStep) {
-          const canvas = await graded(blockKey, picture.base);
+          picture = { content: await gradedCut(blockKey, picture) };
           if (cancelled) return;
-          if (!alive(canvas)) throw new Error("the photo was closed");
-          picture = rasterPicture(block, canvas);
         }
       }
       if (!picture) {
         // The photo decoded whole, as before: the soft one on the screen first, as this holds
         // the main thread while all of the photo is drawn (decoded, uploaded) once.
-        if (previewPicture) await nextFrame();
+        if (softPicture) await nextFrame();
         if (cancelled) return;
         if (gradeStep) {
           const since = store.generation;
-          const { content } = await cut(plan, key.source, { grade: gradeStep });
+          const { content } = await cut(plan, key.source, { grade: gradingInMemory(gradeStep, copy) });
           const canvas = store.put(gradedKey(contentKey), content, since);
           if (cancelled) {
             store.evict();
             return;
           }
           if (!alive(canvas)) throw new Error("the photo was closed");
-          picture = { content: canvas, place: image.place };
+          picture = { content: canvas };
         } else {
           picture = { base: key.source, graded: null, toS1: null, size: s1 };
         }

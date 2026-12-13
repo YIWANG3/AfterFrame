@@ -978,8 +978,8 @@ export default function EditorOverlay({
     open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
     env: {
-      depth: depthField, grade: lutTool.grader, pictures: splitPictures, blobs, measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize,
-      graded: { canvas: lutTool.gradedPreview, id: lutTool.gradedId, bytes: lutTool.gradedBytes, current: lutTool.gradeCurrent },
+      depth: depthField, grade: lutTool.grader, lutVersion: lutTool.versionOf, pictures: splitPictures, blobs,
+      measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize,
       palette: plain.palette, roi: keptRoi, decodeBlock: splitDecode,
     },
   });

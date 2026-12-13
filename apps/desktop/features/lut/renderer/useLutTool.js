@@ -331,6 +331,12 @@ export function useLutTool({
       ? (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true })
       : null
   ), []);
+  // Which version of a LUT's file a grade of it is of, for what keeps one (the split tool's
+  // picture, useSplitPicture): its size as the library was last read, null where it is not
+  // in it. A file replaced in place keeps its id, and the library read again (refresh) gives
+  // another function where a size changed. Only the size, as the workers keep the first
+  // table they read of an id (lutWorker.js): a LUT's revision is to come (#615).
+  const versionOf = useCallback((id) => library?.luts?.find((l) => l.id === id)?.bytes ?? null, [library]);
 
   // ── thumbnails ──────────────────────────────────────────────────────────
   // The photo as the crop leaves it, ungraded, small: its layer before the LUT
@@ -639,7 +645,7 @@ export function useLutTool({
     refresh, select, browseTo, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
     gradedPreview, gradedId, gradedBytes, grading, comparing, setComparing,
-    gradedTransformed, shown, strength, base, grader, testApi,
+    gradedTransformed, shown, strength, base, grader, versionOf, testApi,
     gradedRoi, gradeCurrent, whenGraded,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
   };

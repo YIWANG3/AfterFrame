@@ -11,7 +11,7 @@
 // plan's; what it is given are the pictures, decoded. run() is the two, onto a canvas of
 // its own, and hands on what was drawn.
 
-import { affine, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
+import { affine, d4Matrix, makeFrames, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
 import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
 import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
@@ -20,6 +20,7 @@ import { drawablesOf } from "../drawables";
 import { drawFramed, paintPhoto } from "../drawView";
 import { loadLayerFonts } from "../drawLayers";
 import { encodeOutput } from "../encodeOutput";
+import { inMemoryCopy } from "../inMemoryCopy";
 import { previewContent, renderContent } from "../renderContent";
 import { imageOf } from "../renderPlan";
 
@@ -163,6 +164,57 @@ export async function cutContent(plan, picture, { grade = null, limit = CANVAS_L
   if (typeof HTMLImageElement !== "undefined" && picture instanceof HTMLImageElement) await decodeWithin(picture, "splitImage");
   const content = await contentOf(picture, image, { grade, trace: null, inMemory: false, attrs: undefined, limit });
   return { content, place: image.place };
+}
+
+/**
+ * A LUT's step that grades a copy of the canvas in memory, read back in a worker
+ * (inMemoryCopy), not the canvas: the step's first draw of a canvas on the GPU onto one in
+ * memory would read it back on the main thread. One read a grade.
+ * @param {Function} grade  the LUT's step, async (canvas) => graded canvas
+ * @param {Function} [copy]  inMemoryCopy's (canvas) => Promise of a copy in memory
+ */
+export const gradingInMemory = (grade, copy = inMemoryCopy) => async (canvas) => {
+  const inMemory = await copy(canvas);
+  try {
+    return await grade(inMemory);
+  } finally {
+    if (inMemory !== canvas) releaseCanvasImage(inMemory);
+  }
+};
+
+/**
+ * The photo of a view plan cut and straightened from a picture of it at that picture's own
+ * pixels, then graded by the LUT's step, as an export's is cut of the photo (renderContent):
+ * the split tool's picture under a LUT (#615). The picture is pickPicture's shape:
+ * { base, toS1 }, base's px → the photo's (S1) px, null for the photo itself; the preview,
+ * or a raster of a block of the photo (roiRaster, blockDecode). The cut, the plan's (S2 px at
+ * S1), is taken to the base turned as the photo is (d4Matrix): the same part of the photo,
+ * at the base's density, turned by the angle about its middle. For paint()'s `{ content }`,
+ * drawn into the place, of whatever plan of the same edit and cut, as large as it is there.
+ * @param {object} plan  a view plan of the photo
+ * @param {object} picture  { base, toS1 }
+ * @param {object} [o]  grade: the LUT's step, async (canvas) => graded canvas, or null (it is
+ *   given a copy in memory: gradingInMemory); copy: inMemoryCopy's, for the tests
+ * @returns {Promise<{ content, place }>} the content, the caller's to release
+ */
+export async function cutPicture(plan, picture, { grade = null, copy = inMemoryCopy } = {}) {
+  const image = imageOf(plan);
+  const { edit, cut } = image.source;
+  const frames = makeFrames(image.geometry, { s1: image.s1 });
+  const { width, height } = getSourceDimensions(picture.base);
+  const toTurned = affine.mul(
+    d4Matrix(frames.orient, width, height),
+    affine.invert(picture.toS1 ?? affine.identity()),
+    frames.M("S2", "S1"),
+  );
+  const box = affine.bbox(affine.quad(toTurned, { x: cut.x, y: cut.y, w: cut.width, h: cut.height }));
+  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+  const { canvas } = await renderContent({
+    sourceImage: picture.base, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+    cut: { x: box.x, y: box.y, width: box.w, height: box.h },
+    gradeContent: grade ? gradingInMemory(grade, copy) : null,
+  });
+  return { content: canvas, place: image.place };
 }
 
 // The strength of the plan's LUT, 1 without one (its graded picture is then none).
