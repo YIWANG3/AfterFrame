@@ -9,7 +9,7 @@ description = "Local-first asset graph, metadata cache, and reverse lookup sidec
 requires-python = ">=3.11"
 dependencies = [
     # Image preprocessing for LLM annotation (resize + JPEG re-encode).
-    "Pillow>=10.0",
+    "Pillow>=13.0.0",
     # HEIC/HEIF decoding (iPhone photos) for annotation.
     "pillow-heif>=0.16",
     # Batched cosine clustering for local face embeddings.
