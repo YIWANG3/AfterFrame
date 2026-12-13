@@ -338,7 +338,9 @@ select {
    macOS activity wheel. Not a smooth turn: an animation that changes every frame has the GPU
    draw the window every frame, and on a slow GPU (the macOS CI machine's; a software one) a
    save's readback waited behind those frames for tens of seconds (PR #610, 2026-12-13). In
-   steps the picture changes 8 times a second. Even spokes turned by one would not move. */
+   steps the picture changes 8 times a second. Even spokes turned by one would not move. The
+   shading below takes lucide's path order, clockwise from the top (EditorHeader.test.jsx checks
+   it). */
 .spinner-steps { animation: spinner-steps 1s steps(8) infinite; }
 .spinner-steps > :nth-child(1) { opacity: 1; }
 .spinner-steps > :nth-child(2) { opacity: 0.2; }
