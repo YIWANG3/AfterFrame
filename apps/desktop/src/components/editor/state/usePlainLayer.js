@@ -125,9 +125,10 @@ export function usePlainLayer({
     };
     // A cut that goes on changing is read once it has been still: nothing shows the colours
     // while it does (the crop tool's stage has no frame), and they are read by the time it
-    // is left. Anything else at once.
-    const { key: cut, quick } = cutRef.current;
-    const settle = quick && cut === baseKey && keys.includes(baseKey);
+    // is left. Anything else at once, a cut that changed quickly but has been still since
+    // (dragged before the colours were wanted, the Frame tool opened after the crop) too.
+    const { key: cut, quick, at } = cutRef.current;
+    const settle = quick && cut === baseKey && performance.now() - at < SETTLE_MS && keys.includes(baseKey);
     const timer = settle ? setTimeout(read, SETTLE_MS) : null;
     if (!settle) read();
     return () => {

@@ -53,6 +53,7 @@ const show = (patch = {}) => {
   return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
 };
 const edit = (patch = {}) => ({ quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: CROP, ...patch });
+const cut = (width) => edit({ normalizedCrop: { ...CROP, width } });
 const picturesOf = ({ lut = false } = {}) => ({
   preview: r.picture("preview", 2200, 1467),
   transformedPreview: r.picture("turned", 2200, 1467),
@@ -189,7 +190,6 @@ describe("its colours", () => {
       await show({ paletteWanted: true });
       await act(async () => {});
       expect([copies.asked, plain.palette.ready]).toEqual([1, true]);
-      const cut = (width) => edit({ normalizedCrop: { ...CROP, width } });
       await act(async () => vi.advanceTimersByTime(1000));
       for (let i = 1; i <= 30; i += 1) {
         await show({ edit: cut(0.5 - i * 0.005) });
@@ -207,6 +207,28 @@ describe("its colours", () => {
       await act(async () => vi.advanceTimersByTime(1000));
       await show({ edit: cut(0.3) });
       expect(copies.asked).toBe(4);
+      await act(async () => {});
+      expect(plain.palette.ready).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // R4 second review: a cut dragged while the colours were not wanted (the crop tool, no
+  // palette background), wanted a while later (the Frame tool opened), has long been still.
+  it("of a cut dragged before they were wanted are read at once when they are", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await show({ paletteWanted: false });
+      await act(async () => vi.advanceTimersByTime(1000));
+      for (let i = 1; i <= 30; i += 1) {
+        await show({ edit: cut(0.5 - i * 0.005) });
+        await act(async () => vi.advanceTimersByTime(8));
+      }
+      await act(async () => vi.advanceTimersByTime(10_000));
+      expect(copies.asked).toBe(0);
+      await show({ paletteWanted: true });
+      expect(copies.asked).toBe(1);
       await act(async () => {});
       expect(plain.palette.ready).toBe(true);
     } finally {
