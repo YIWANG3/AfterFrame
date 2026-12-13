@@ -15,11 +15,11 @@ const SKIPPED_ONE = "1 file(s) skipped: video, audio and RAW require the desktop
 
 // Drops files on the gallery as a drag from Finder does, each File typed the
 // way Chrome types it (a DNG is image/x-adobe-dng). A file is { url } fetched
-// from the dev server, or { text } for bytes that are no image at all. Each
-// further batch is dropped `gap` ms after the one before, every file read
-// first.
-async function dropFiles(page, files, { then = [], gap = 100 } = {}) {
-  await page.evaluate(async ({ batches, gap }) => {
+// from the dev server, or { text } for bytes that are no image at all. `then`
+// is a further batch, dropped when the window event `after` fires, every file
+// read first.
+async function dropFiles(page, files, { then = [], after = null } = {}) {
+  await page.evaluate(async ({ batches, after }) => {
     const transfers = [];
     for (const files of batches) {
       const dt = new DataTransfer();
@@ -29,14 +29,15 @@ async function dropFiles(page, files, { then = [], gap = 100 } = {}) {
       }
       transfers.push(dt);
     }
-    for (const [index, dataTransfer] of transfers.entries()) {
-      if (index) await new Promise((resolve) => setTimeout(resolve, gap));
+    const drop = (dataTransfer) => {
       const zone = document.querySelector('[data-testid="gallery-drop-zone"]');
       for (const type of ["dragenter", "dragover", "drop"]) {
         zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
       }
-    }
-  }, { batches: [files, ...(then.length ? [then] : [])], gap });
+    };
+    if (transfers[1]) window.addEventListener(after, () => drop(transfers[1]), { once: true });
+    drop(transfers[0]);
+  }, { batches: [files, ...(then.length ? [then] : [])], after });
 }
 
 const jpeg = { url: JPEG, name: "0Y1A6707-9.jpg", type: "image/jpeg" };
@@ -86,11 +87,22 @@ test("a photo this browser can't decode is named once the import finishes", asyn
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });
 
-test("each import names its own undecodable photo, though the next drop comes 100 ms later", async ({ page }) => {
-  // The first import has ended before the second starts, and before the job
-  // poller (250 ms) has seen it end: its report is still its own. A report
-  // lost or handed out for both imports leaves broken.jpg unnamed.
-  await dropFiles(page, [broken], { then: [jpeg, { ...broken, name: "broken-2.jpg" }] });
+test("each import names its own undecodable photo, though the next starts before the poller has seen the first end", async ({ page }) => {
+  // The second drop comes the moment the first import has failed to decode
+  // broken.jpg and ended, inside the job poller's first 250 ms: the poller
+  // sees both end at once, or the first end while the second runs. The first
+  // one's report must still be its own; one lost, or the second's handed out
+  // for both, leaves broken.jpg unnamed.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = function (source, ...rest) {
+      const decoded = decode.call(this, source, ...rest);
+      // After the import's own handling of the failure (microtasks).
+      if (source?.name === "broken.jpg") decoded.catch(() => setTimeout(() => window.dispatchEvent(new Event("e2e:first-import-ended"))));
+      return decoded;
+    };
+  });
+  await dropFiles(page, [broken], { then: [jpeg, { ...broken, name: "broken-2.jpg" }], after: "e2e:first-import-ended" });
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
   await expect(toasts(page).filter({ hasText: "broken-2.jpg" })).toHaveCount(1);
   await expect(toasts(page).filter({ hasText: "broken.jpg" })).toHaveCount(1);
