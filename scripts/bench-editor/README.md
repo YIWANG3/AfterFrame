@@ -58,7 +58,7 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 - 帧间隔按屏幕的刷新量化：120 Hz 的屏上 p95 落在 8.4 到 9.2 或 10.0 到 10.4 ms，两轮之间能差 1.7 ms，比 +1 ms 的门槛还大。比帧 p95 时跑 `REPS=10` 两轮，比两轮的平均；每事件的主线程毫秒（`deep.js`）稳得多（1 倍 ±0.14 ms，4 倍 ±0.35 ms）。
 - 内存峰值两轮之间能差 200 多 MB（R4 的「之前」量到 227 MB）：「峰值不超过之前」要多轮的中位，单次的数只作参考。
 - 冷和热：打开照片、裁过的拆图第一次进是冷的，一次启动只量一次（`REPS=1`，多启动几次）；`window-roi` 每次重新打开照片，第一次的冷数另报。
-- 机器每天不一样（别的 App、内存、温度），隔几天的「之前」和「之后」不能直接比。读数超了门槛时，在同一天把「之前」的渲染层和新的交替跑（A B B A）：`git archive <之前的提交> apps/desktop | tar -x -C <目录>`，在那里链好 `node_modules` 再 `npx vite build`，把 `dist/` 拷出来；每段之前把工作树的 `apps/desktop/dist` 换成要量的那一份（量完换回来、`diff -rq` 确认），差在门槛的余量里就算过。R4 的 C4、C6、C8 都这么判过（`docs/review/2026-12-01-编辑管线梳理.md` 的「R4 的记录」）。
+- 机器每天不一样（别的 App、内存、温度），隔几天的「之前」和「之后」不能直接比。读数超了门槛时，在同一天把「之前」的渲染层和新的交替跑（A B B A）：`git archive <之前的提交> apps/desktop | tar -x -C <目录>`，在那里链好 `node_modules` 再 `npx vite build`，把 `dist/` 拷出来；每段之前把工作树的 `apps/desktop/dist` 换成要量的那一份（量完换回来、`diff -rq` 确认），差在门槛的余量里就算过。#602 起 `launchApp` 先查 `dist/index.html` 比 `src/` 等输入都新（`apps/desktop/scripts/lib/renderer-build.cjs`），不新就不启动：换进去的那一份用 `cp -R` 拷（拷出来的是新的时间），别用 `mv`、`ditto`、`cp -p`，它们留着构建时的时间，比工作树里后改的源旧就会被拒。R4 的 C4、C6、C8 都这么判过（`docs/review/2026-12-01-编辑管线梳理.md` 的「R4 的记录」）。
 - `WINDOW=2560x1440` 在放不下这么大窗口的屏上是 CDP 模拟的视口（开头那行带 `emulated`），不是真窗口；「之前」和「之后」要用同一种。
 - 一次只跑一个：不要和 e2e、别的 bench 并行（帧和内存都会被挤），也不要开 Instruments、xctrace 录制。
 - 仓库根的 `scripts/` 不在 `npm run lint` 里（它的 eslint 只跑 `apps/desktop`）：改了这里的脚本至少 `node --check` 一遍。
