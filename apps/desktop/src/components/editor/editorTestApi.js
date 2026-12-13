@@ -30,6 +30,7 @@ import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { lastEncode } from "./render/encodeCanvas";
+import { readsInWorker } from "./render/inMemoryCopy";
 import { roiRectInS2n } from "./render/roiRaster";
 import { traceNextSave } from "./render/saveDocument";
 import { adoptTestDepthEngine } from "./render/executors";
@@ -646,6 +647,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // Canvas saves encoded so far, and how the last one was: { count, path:
     // "worker" | "main" } (encodeCanvas).
     getLastEncode: () => lastEncode(),
+    // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
+    getWorkerReads: () => readsInWorker(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
     ...h.lutTool.testApi,
     // Sticker tool: getStickerSelection, the part of the photo selected for

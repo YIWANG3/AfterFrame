@@ -1,11 +1,13 @@
 // Encodes a snapshot of a canvas (encodeCanvas.js) off the main thread: one
-// message in ({ bitmap, type, quality }), the file's bytes out. The bitmap
-// goes onto an OffscreenCanvas without a copy where "bitmaprenderer" exists,
-// else it is drawn onto a 2D one; either way the readback from the GPU and the
-// encode happen here.
+// message in ({ id, bitmap, type, quality }), the file's bytes out ({ id, ok,
+// buffer, type }). The bitmap goes onto an OffscreenCanvas without a copy where
+// "bitmaprenderer" exists, else it is drawn onto a 2D one; either way the
+// readback from the GPU and the encode happen here. The worker is kept for the
+// next (workerPool.js), so each message gets a canvas of its own, as when a
+// worker encoded one snapshot, let go of once the bytes are out.
 
 self.onmessage = async (event) => {
-  const { bitmap, type, quality } = event.data;
+  const { id, bitmap, type, quality } = event.data;
   let canvas = null;
   try {
     canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -18,10 +20,10 @@ self.onmessage = async (event) => {
     }
     const blob = await canvas.convertToBlob(quality == null ? { type } : { type, quality });
     const buffer = await blob.arrayBuffer();
-    self.postMessage({ ok: true, buffer, type: blob.type }, [buffer]);
+    self.postMessage({ id, ok: true, buffer, type: blob.type }, [buffer]);
   } catch (error) {
     bitmap.close?.();
-    self.postMessage({ ok: false, error: String(error?.message || error) });
+    self.postMessage({ id, ok: false, error: String(error?.message || error) });
   } finally {
     if (canvas) {
       canvas.width = 0;

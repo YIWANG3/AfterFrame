@@ -16,8 +16,9 @@ function fakeCanvas() {
   };
 }
 
-// A Worker that answers each message with `reply(message)`, or fails to
-// start with `startError`.
+// A Worker that answers each message with `reply(message)` (its id with it), or
+// fails to start with `startError`; a `silent` one answers when the test says
+// (`answer`).
 function stubWorker({ reply = () => ({ ok: true, buffer: "worker-bytes" }), startError = null, silent = false } = {}) {
   const made = [];
   class FakeWorker {
@@ -34,8 +35,12 @@ function stubWorker({ reply = () => ({ ok: true, buffer: "worker-bytes" }), star
       if (silent) return;
       setTimeout(() => {
         if (startError) this.onerror?.({ message: startError, preventDefault() {} });
-        else this.onmessage?.({ data: reply(message) });
+        else this.answer(reply(message));
       }, 0);
+    }
+
+    answer(data, n = this.posted.length - 1) {
+      this.onmessage?.({ data: { id: this.posted[n].message.id, ...data } });
     }
   }
   vi.stubGlobal("Worker", FakeWorker);
@@ -54,7 +59,7 @@ afterEach(() => {
 });
 
 describe("encodeCanvas", () => {
-  it("encodes a snapshot of the canvas in a worker, at the editor's quality, and ends the worker", async () => {
+  it("encodes a snapshot of the canvas in a worker, at the editor's quality, and keeps the worker for the next", async () => {
     const { encodeCanvas, lastEncode } = await load();
     const workers = stubWorker();
     const canvas = fakeCanvas();
@@ -66,9 +71,14 @@ describe("encodeCanvas", () => {
     expect(transfer).toEqual([message.bitmap]);
     expect(workers[0].url).toMatch(/encodeWorker\.js$/);
     expect(workers[0].options).toEqual({ type: "module" });
-    expect(workers[0].terminate).toHaveBeenCalled();
     expect(canvas.toBlob).not.toHaveBeenCalled();
     expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+    // The next encode goes to the same worker; it is never ended once it has answered.
+    await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("worker-bytes");
+    expect(workers).toHaveLength(1);
+    expect(workers[0].posted).toHaveLength(2);
+    expect(workers[0].terminate).not.toHaveBeenCalled();
+    expect(lastEncode().count).toBe(2);
   });
 
   it("asks for no quality for a PNG, as toBlob is", async () => {
@@ -79,7 +89,7 @@ describe("encodeCanvas", () => {
     expect(lastEncode().format).toBe("png");
   });
 
-  it("encodes on the main thread when the worker fails one encode, and tries the worker again next time", async () => {
+  it("encodes on the main thread when the worker fails one encode, and gives the next to the same worker", async () => {
     const { encodeCanvas, lastEncode } = await load();
     let fail = true;
     const workers = stubWorker({ reply: () => (fail ? { ok: false, error: "too big" } : { ok: true, buffer: "worker-bytes" }) });
@@ -89,11 +99,12 @@ describe("encodeCanvas", () => {
     expect(lastEncode().path).toBe("main");
     fail = false;
     await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("worker-bytes");
-    expect(workers).toHaveLength(2);
+    expect(workers).toHaveLength(1);
+    expect(workers[0].terminate).not.toHaveBeenCalled();
     expect(lastEncode()).toEqual({ count: 2, path: "worker", format: "jpeg" });
   });
 
-  it("encodes on the main thread from then on when the worker cannot start", async () => {
+  it("encodes on the main thread from then on when the worker cannot start, and ends that worker", async () => {
     const { encodeCanvas, lastEncode } = await load();
     const workers = stubWorker({ startError: "refused" });
     await expect(encodeCanvas(fakeCanvas(), "image/jpeg")).resolves.toBe("main-bytes");
@@ -116,25 +127,56 @@ describe("encodeCanvas", () => {
     expect(lastEncode()).toEqual({ count: 2, path: "main", format: "jpeg" });
   });
 
-  // On CI a save twice waited until the test gave up, stuck before it wrote
-  // anything (2026-11-30, 12-01). A save must end.
-  it("encodes on the main thread when the worker does not answer in time, and tries the worker again next time", async () => {
+  // A worker that is slow is waiting for the GPU, and an encode on the main thread
+  // would read the pixels back from the same GPU there, the window frozen meanwhile
+  // (PR #610's saves on CI, 2026-12-13). Ending it would hold the main thread too.
+  it("warns when the worker has not answered in time and waits for it still, the late answer being the save's", async () => {
     vi.useFakeTimers();
     try {
       const { encodeCanvas, lastEncode, ENCODE_DEADLINE_MS } = await load();
       const workers = stubWorker({ silent: true });
       const canvas = fakeCanvas();
-      const saved = encodeCanvas(canvas, "image/jpeg");
+      let saved = null;
+      encodeCanvas(canvas, "image/jpeg").then((bytes) => { saved = bytes; });
       await vi.advanceTimersByTimeAsync(ENCODE_DEADLINE_MS - 1);
-      expect(canvas.toBlob).not.toHaveBeenCalled();
+      expect(console.warn).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      await expect(saved).resolves.toBe("main-bytes");
-      expect(workers[0].terminate).toHaveBeenCalled();
-      expect(console.warn).toHaveBeenCalledWith(expect.any(String), expect.stringMatching(/encode worker did not answer/));
-      expect(lastEncode().path).toBe("main");
+      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(/encode worker has not answered in 15000 ms; still waiting/));
+      await vi.advanceTimersByTimeAsync(4 * ENCODE_DEADLINE_MS);
+      expect(saved).toBeNull();
+      expect(canvas.toBlob).not.toHaveBeenCalled();
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      workers[0].answer({ ok: true, buffer: "late-bytes" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(saved).toBe("late-bytes");
+      expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+      expect(console.warn).toHaveBeenCalledTimes(1);
+      // The worker that answered late takes the next encode.
       encodeCanvas(fakeCanvas(), "image/jpeg");
       await vi.advanceTimersByTimeAsync(0);
-      expect(workers).toHaveLength(2);
+      expect(workers).toHaveLength(1);
+      expect(workers[0].posted).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds no more than ENCODERS workers however many encodes are late, ends none, and serves the rest as they answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { encodeCanvas, ENCODE_DEADLINE_MS, ENCODERS } = await load();
+      const workers = stubWorker({ silent: true });
+      const saves = Array.from({ length: 6 }, () => encodeCanvas(fakeCanvas(), "image/png"));
+      await vi.advanceTimersByTimeAsync(3 * ENCODE_DEADLINE_MS);
+      expect(workers).toHaveLength(ENCODERS);
+      expect(console.warn.mock.calls.length).toBeGreaterThanOrEqual(ENCODERS);
+      for (let i = 0; i < 6; i++) {
+        workers[i % ENCODERS].answer({ ok: true, buffer: `bytes-${i}` });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await expect(Promise.all(saves)).resolves.toHaveLength(6);
+      expect(workers).toHaveLength(ENCODERS);
+      expect(workers.every((w) => !w.terminate.mock.calls.length)).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -172,7 +214,7 @@ describe("encodeCanvas", () => {
     expect(createImageBitmap).toHaveBeenCalledWith(canvas, 1, 0, 2, 3);
     expect(workers[0].posted[0].message).toMatchObject({ type: "image/jpeg", quality: 0.8 });
     await encodeCanvas(canvas, "image/png", undefined, rect);
-    expect(workers[1].posted[0].message.quality).toBeUndefined();
+    expect(workers[0].posted[1].message.quality).toBeUndefined();
     await encodeCanvas(canvas, "image/jpeg");
     expect(createImageBitmap.mock.calls[2]).toEqual([canvas]);
     expect(canvas.toBlob).not.toHaveBeenCalled();
