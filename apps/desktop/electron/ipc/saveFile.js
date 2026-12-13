@@ -15,6 +15,7 @@ const {
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
+const { exportSetTargets } = require("../exportSet");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
@@ -39,6 +40,15 @@ function latticeOfFile({ quarterTurns, freeAngle, flipX, flipY, crop }, s1, expe
     mismatch(`the plan's ${JSON.stringify(expected)}, the file's ${JSON.stringify(lattice)}`, "cutting the file's");
   }
   return lattice;
+}
+
+// How a file of a set (a split's panels, a batch collage's pages) meets one of its
+// name: `unique`, never, under the first free name; `replace`, written over, as the
+// user chose (ipc's export-set-targets asked first); neither, a save panel's path.
+function writeMode(options) {
+  if (options?.unique) return { unique: true };
+  if (options?.replace) return { replace: true };
+  return {};
 }
 
 // The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
@@ -111,6 +121,10 @@ function register({
     }
   });
 
+  // Which of a set's files are there already, before it is drawn; or the whole set
+  // under one free name (Keep Both). ../exportSet.js.
+  ipcMain.handle("workspace:export-set-targets", (_event, request) => exportSetTargets(request));
+
   ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath, options) => {
     if (!targetPath) throw new Error("Missing target path");
     const quality = qualityOf(options);
@@ -124,7 +138,7 @@ function register({
     // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
     // file's (a RAW's edit), the XMP the pixels' file's all the same.
     const exifPath = options?.exifPath ? String(options.exifPath) : null;
-    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath, ...(options?.unique ? { unique: true } : {}) });
+    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath, ...writeMode(options) });
   });
 
   // Orientation + user transforms + crop, as one sharp pipeline positioned at
@@ -376,7 +390,7 @@ function register({
       const png = await sharp(data, { raw, limitInputPixels: false }).extract(window).png().toBuffer();
       addAllowedMediaDir?.(path.dirname(savePath));
       const saved = await writeImageWithSourceMetadata(savePath, png, sourcePath, {
-        quality, ...(options.unique ? { unique: true } : {}), ...(parts ? { parts } : { exifPath: metadataPath }),
+        quality, ...writeMode(options), ...(parts ? { parts } : { exifPath: metadataPath }),
       });
       panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
     }

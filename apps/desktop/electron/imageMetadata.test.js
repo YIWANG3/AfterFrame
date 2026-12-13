@@ -340,3 +340,25 @@ test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as b
     assert.ok(fs.readFileSync(target).equals(await reencodeAsBefore(canvas, parts, format)), `${format}: not the re-encode`);
   }
 });
+
+// Split's and a batch collage's Replace: the file of the name written over, never
+// through a link; `unique` (no clash, Keep Both) never over a file.
+test("replace writes over the file of the name, not through a link; unique never over one", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
+  const dir = tempDir(t);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const target = path.join(dir, "pano_split_01.png");
+  await sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(target);
+  assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, { replace: true }), { path: target });
+  assert.equal((await sharp(target).metadata()).width, 8);
+
+  const outside = path.join(dir, "victim.png");
+  fs.copyFileSync(target, outside);
+  const link = path.join(dir, "pano_split_02.png");
+  fs.symlinkSync(outside, link);
+  await assert.rejects(writeImageWithSourceMetadata(link, await editedPixels(), null, { replace: true }), { code: "ELINK" });
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+
+  const unique = await writeImageWithSourceMetadata(target, await editedPixels(), null, { unique: true });
+  assert.equal(unique.path, path.join(dir, "pano_split_01 2.png"));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["pano_split_01 2.png", "pano_split_01.png", "pano_split_02.png", "victim.png"]);
+});

@@ -26,6 +26,8 @@ from .catalog import CatalogPaths
 from .config import Thresholds
 from .db import (
     attach_asset_to_resource_set,
+    get_resource_set_for_asset,
+    reassign_asset_to_resource_set,
     set_display_shape,
     upsert_image_asset,
     upsert_preview_entry,
@@ -116,10 +118,19 @@ def register_image_file(
     Inherits the RAW binding from origin_path when given (skipping the
     matcher), attaches the asset to the origin's resource set as a derived
     version, and generates both preview sizes.
+
+    A file the catalog has under this path already, written anew (an export
+    that replaced it), keeps its asset_id and gets new previews; it joins the
+    origin's resource set where it can leave its old one whole (see
+    _rejoin_origin), and a collage's sources become the new ones.
     """
     image_path = image_path.resolve()
+    before = _file_stats(connection, image_path)
     candidate = extract_image_candidate(image_path, fingerprint_mode="head-only")
     asset_id = upsert_image_asset(connection, candidate, commit=True)
+    # Size and time: the fingerprint is of another kind (head-only) than an
+    # import's, so it differs for a file that did not change.
+    rewritten = before is not None and before != (int(candidate.file_size), str(candidate.modified_time))
     origin_asset_id = None
 
     match_status = "unmatched"
@@ -193,6 +204,8 @@ def register_image_file(
     else:
         # A RAW origin is linked above; its export heads a set of its own.
         set_origin = None if origin_is_raw else origin_asset_id
+        if rewritten and set_origin and set_origin != asset_id:
+            _rejoin_origin(connection, asset_id, set_origin, version_kind)
         attach_asset_to_resource_set(
             connection,
             asset_id,
@@ -213,17 +226,24 @@ def register_image_file(
     ).fetchone()
     if row:
         try:
-            preview_result = preview_service.generate_for_row(row, kind="preview", force=False)
+            # The previews of a file written anew are of the old picture.
+            preview_result = preview_service.generate_for_row(row, kind="preview", force=rewritten)
             upsert_preview_entry(connection, asset_id, "preview", preview_result.relative_path, preview_result.width, preview_result.height, preview_result.status)
             if preview_result.relative_path:
                 set_display_shape(connection, asset_id, preview_shape(catalog.root / preview_result.relative_path), commit=False)
-            preview_hd_result = preview_service.generate_for_row(row, kind="preview-hd", force=False)
+            preview_hd_result = preview_service.generate_for_row(row, kind="preview-hd", force=rewritten)
             upsert_preview_entry(connection, asset_id, "preview-hd", preview_hd_result.relative_path, preview_hd_result.width, preview_hd_result.height, preview_hd_result.status)
             connection.commit()
         except Exception as e:
             print(f"Warning: preview generation failed: {e}", file=sys.stderr)
 
     if collage_source_ids:
+        if rewritten:
+            # A batch collage's page written over: made of these photos now.
+            connection.execute(
+                "DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = 'collage_source'",
+                (asset_id,),
+            )
         for idx, source_id in enumerate(collage_source_ids):
             connection.execute(
                 """
@@ -242,6 +262,40 @@ def register_image_file(
         "score": match_score,
         "raw_asset_id": raw_asset_id,
     }
+
+
+def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:
+    """The size and modified time the catalog has for the file at this path."""
+    row = connection.execute(
+        """
+        SELECT assets.file_size, assets.modified_time
+        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
+        WHERE asset_files.path = ?
+        """,
+        (str(image_path),),
+    ).fetchone()
+    return None if row is None else (int(row["file_size"]), str(row["modified_time"]))
+
+
+def _rejoin_origin(connection, asset_id: str, origin_asset_id: str, version_kind: str) -> None:
+    """A file written anew as a version of `origin_asset_id` (an export that
+    replaced one of its name) belongs in the origin's resource set. It moves
+    there from its old set where that is whole without it: it was alone in it,
+    or a version in it. The main photo of a set with other versions stays,
+    or they would be left without one."""
+    current = get_resource_set_for_asset(connection, asset_id)
+    origin = get_resource_set_for_asset(connection, origin_asset_id)
+    if current is None or (origin is not None and current["set_id"] == origin["set_id"]):
+        return
+    others = connection.execute(
+        "SELECT COUNT(*) AS n FROM resource_set_items WHERE set_id = ? AND asset_id != ?",
+        (current["set_id"], asset_id),
+    ).fetchone()["n"]
+    if current["role"] == "primary" and others:
+        return
+    reassign_asset_to_resource_set(
+        connection, asset_id, origin_asset_id=origin_asset_id, version_kind=version_kind, commit=True,
+    )
 
 
 def _asset_canonical_path(connection, asset_id: str) -> tuple[str, Path]:

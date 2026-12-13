@@ -41,8 +41,14 @@
     "jpeg": "JPEG",
     "png": "PNG",
     "quality": "JPEG quality",
-    "naming": "Automatic filenames keep the usual suffix. If the name is taken, AfterFrame adds a number, starting at 2.",
+    "naming": "Automatic filenames keep the usual suffix. If a name is taken, AfterFrame adds a number, starting at 2, the same one for all the panels or pages of an export.",
     "unavailable": "Can’t use the export folder {{path}}. Reconnect the drive or change the preset in Settings → Export.",
+    "clashTitle": "Replace Existing Files?",
+    "clashMessage_one": "“{{folder}}” already has a file with one of these names.",
+    "clashMessage_other": "“{{folder}}” already has {{count}} files with these names.",
+    "replace": "Replace",
+    "keepBoth": "Keep Both",
+    "notReplaced": "{{name}} is a link or a folder, and an export doesn’t replace one. Choose Keep Both, or move it away first.",
     "waiting": "Choose save location…"
   },
   "general": {

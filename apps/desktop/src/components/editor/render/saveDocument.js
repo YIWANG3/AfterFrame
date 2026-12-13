@@ -111,7 +111,9 @@ export async function saveDocument(doc, env, target) {
     mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
-  const output = target.unique ? { unique: true } : {};
+  // How a new file meets one of its name (the main process's writeMode): `unique` never
+  // writes over it, `replace` does, as the user chose (exports/exportSet.js).
+  const output = target.unique ? { unique: true } : target.replace ? { replace: true } : {};
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
 
   const log = nextSaveTrace;

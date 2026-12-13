@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const { renameWithRetry, replaceFile, writeWhole, writeNew, removeUnfinished } = require("./atomicReplace");
+const { renameWithRetry, replaceFile, writeWhole, writeNew, writeOver, removeUnfinished } = require("./atomicReplace");
 
 const OLD = Buffer.from("the old photo");
 const NEW = Buffer.from("the new photo, a little longer");
@@ -215,4 +215,35 @@ test("on a Mac the creation date and the Finder's attributes stay", { skip: proc
   await replaceFile(photo, NEW);
   assert.equal(Math.floor(fs.statSync(photo).birthtimeMs / 1000), longAgo.getTime() / 1000);
   assert.equal(execFileSync("/usr/bin/xattr", ["-p", "com.example.afterframe", photo], { encoding: "utf8" }).trim(), "kept");
+});
+
+// Replace, for an export's set (exports/exportSet.js): the file of the name is another
+// picture, written over in one step, and never through a link to somewhere else.
+test("writeOver puts a new file in the old one's place in one step, or writes a free name", async (t) => {
+  const { dir, photo } = folder(t);
+  const before = fs.statSync(photo).ino;
+  await writeOver(photo, (temp) => fs.promises.writeFile(temp, NEW));
+  assert.deepEqual(fs.readFileSync(photo), NEW);
+  assert.notEqual(fs.statSync(photo).ino, before);
+  const free = path.join(dir, "free.jpg");
+  await writeOver(free, (temp) => fs.promises.writeFile(temp, NEW));
+  assert.deepEqual(fs.readFileSync(free), NEW);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["free.jpg", "photo.jpg"]);
+  // A failed write keeps the old file.
+  await assert.rejects(writeOver(photo, failing("ENOSPC")), { code: "ENOSPC" });
+  assert.deepEqual(fs.readFileSync(photo), NEW);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["free.jpg", "photo.jpg"]);
+});
+
+test("writeOver refuses a link at the name and leaves what it points to", { skip: onWindows && "links need privileges on Windows" }, async (t) => {
+  const { dir, photo } = folder(t);
+  const link = path.join(dir, "panel.jpg");
+  fs.symlinkSync(photo, link);
+  await assert.rejects(writeOver(link, (temp) => fs.promises.writeFile(temp, NEW)), { code: "ELINK" });
+  assert.deepEqual(fs.readFileSync(photo), OLD);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["panel.jpg", "photo.jpg"]);
+  // Nor is a folder written over.
+  fs.mkdirSync(path.join(dir, "folder.jpg"));
+  await assert.rejects(writeOver(path.join(dir, "folder.jpg"), (temp) => fs.promises.writeFile(temp, NEW)), /Not a file/);
 });

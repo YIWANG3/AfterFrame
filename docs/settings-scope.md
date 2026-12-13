@@ -47,15 +47,23 @@ and export full-size JPEGs at quality 92 or choose PNG. Copies stay outside
 the catalog. Videos are excluded. In the editor the key runs Save As, or
 exports panels in Split. In a collage it exports the current page or batch.
 
-- **Tool defaults** keeps the previous behaviour. Save As and collages ask
+- **Tool defaults** keeps each tool's own location. Save As and collages ask
   for a location. Split uses its own destination and subfolder controls.
+  Where a Split export or a batch collage would write over files already
+  there, AfterFrame asks once for the export: **Replace** writes the set over
+  the files of its names (never through a link, which is refused; files of
+  a larger earlier set are left as they are), **Keep Both** writes the whole
+  set under one free name (a `pano_split 2` folder, or without a subfolder
+  `collage_01 2.jpg`, `collage_02 2.jpg` …), **Cancel** writes nothing.
 - A preset can **ask every time**, use a **fixed folder** or save **next
   to the original**, optionally in a single subfolder. The first photo
   supplies the source folder for the whole batch. Reconnect a missing
   drive or pick another preset before retrying.
 - Presets offer PNG or JPEG with quality 1–100. Automatic names follow the
   tool's naming convention. A collision appends a number before the extension,
-  starting at 2. A single file chosen in the save dialog uses that path.
+  starting at 2, the same number for every file of a split or a batch collage.
+  A preset never asks and never replaces a file. A single file chosen in the
+  save dialog uses that path.
 - Overwrite, adding exports to a collection and browser downloads keep
   their existing behaviour.
 

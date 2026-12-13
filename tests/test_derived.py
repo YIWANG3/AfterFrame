@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -256,3 +257,119 @@ class RawOriginTest(unittest.TestCase):
             get_resource_set_for_asset(self.connection, second["asset_id"])["set_id"],
             get_resource_set_for_asset(self.connection, first["asset_id"])["set_id"],
         )
+
+
+class RewrittenFileTest(unittest.TestCase):
+    """An export can write over a file the catalog has (Split's or a batch
+    collage's Replace): registering it again shows the new picture, not the
+    previews of the old one, and puts it with the photo it is a version of."""
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.catalog = ensure_catalog(self.root / "demo.afcatalog")
+        self.connection = connect(self.catalog.db_path)
+        self.addCleanup(self.connection.close)
+        init_db(self.connection)
+        set_catalog_path(self.connection, self.catalog.root)
+        self.origin = self.root / "pano.jpg"
+        _write_solid(self.origin, (40, 120, 200), 160, 40)
+        self.origin_id = register_image_file(self.connection, self.catalog, self.origin)["asset_id"]
+        self.panel = self.root / "pano_split_01.jpg"
+
+    def _preview_colour(self, asset_id: str, kind: str = "preview") -> tuple[int, ...]:
+        row = self.connection.execute(
+            "SELECT relative_path FROM preview_entries WHERE asset_id = ? AND kind = ?", (asset_id, kind)
+        ).fetchone()
+        with Image.open(self.catalog.root / row["relative_path"]) as preview:
+            return preview.convert("RGB").resize((1, 1)).getpixel((0, 0))
+
+    def _set_of(self, asset_id: str):
+        from media_workspace.db import get_resource_set_for_asset
+
+        return get_resource_set_for_asset(self.connection, asset_id)
+
+    def _rewrite(self, path: Path, colour: tuple[int, int, int], width: int, height: int) -> None:
+        before = path.stat().st_mtime_ns
+        _write_solid(path, colour, width, height)
+        # The same second on a coarse clock: a write is a later time.
+        os.utime(path, ns=(before + 1_000_000_000, before + 1_000_000_000))
+
+    def test_a_file_written_over_gets_previews_of_its_new_picture(self) -> None:
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        first = register_image_file(self.connection, self.catalog, self.panel)
+        self.assertGreater(self._preview_colour(first["asset_id"])[0], 200)
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        again = register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        self.assertEqual(again["asset_id"], first["asset_id"])
+        for kind in ("preview", "preview-hd"):
+            red, green, blue = self._preview_colour(again["asset_id"], kind)
+            self.assertLess(red, 30, kind)
+            self.assertGreater(green, 170, kind)
+
+    def test_a_file_registered_again_unchanged_keeps_its_previews(self) -> None:
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        first = register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        row = self.connection.execute(
+            "SELECT relative_path FROM preview_entries WHERE asset_id = ? AND kind = 'preview'", (first["asset_id"],)
+        ).fetchone()
+        preview = self.catalog.root / row["relative_path"]
+        os.utime(preview, ns=(1_000_000_000, 1_000_000_000))
+        register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        self.assertEqual(preview.stat().st_mtime_ns, 1_000_000_000)
+
+    def test_an_unrelated_file_written_over_joins_the_photo_it_is_a_version_of(self) -> None:
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        unrelated = register_image_file(self.connection, self.catalog, self.panel)["asset_id"]
+        self.assertNotEqual(self._set_of(unrelated)["set_id"], self._set_of(self.origin_id)["set_id"])
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        moved = self._set_of(unrelated)
+        self.assertEqual(moved["set_id"], self._set_of(self.origin_id)["set_id"])
+        self.assertEqual((moved["role"], moved["version_kind"]), ("version", "derived"))
+        # Its old set, of it alone, is gone.
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT COUNT(*) AS n FROM resource_sets WHERE primary_asset_id = ?", (unrelated,)
+            ).fetchone()["n"],
+            0,
+        )
+
+    def test_the_main_photo_of_other_versions_stays_with_them(self) -> None:
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        main = register_image_file(self.connection, self.catalog, self.panel)["asset_id"]
+        edited = self.root / "pano_split_01_edited.jpg"
+        _write_solid(edited, (255, 0, 0), 30, 10)
+        version = register_image_file(self.connection, self.catalog, edited, origin_path=self.panel)["asset_id"]
+        own = self._set_of(main)["set_id"]
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        self.assertEqual(self._set_of(main)["set_id"], own)
+        self.assertEqual(self._set_of(version)["set_id"], own)
+        self.assertGreater(self._preview_colour(main)[1], 170)
+
+    def test_a_collage_page_written_over_is_made_of_its_new_photos(self) -> None:
+        others = []
+        for i in range(3):
+            photo = self.root / f"p{i}.jpg"
+            _write_solid(photo, (10 * i, 10, 10), 20, 20)
+            others.append(register_image_file(self.connection, self.catalog, photo)["asset_id"])
+        page = self.root / "collage_01.jpg"
+        _write_solid(page, (255, 0, 255), 30, 30)
+        first = register_image_file(self.connection, self.catalog, page, collage_source_ids=[self.origin_id, others[0]])
+        self._rewrite(page, (0, 200, 0), 40, 40)
+        register_image_file(self.connection, self.catalog, page, collage_source_ids=[others[1], others[2]])
+        sources = [
+            row["child_asset_id"]
+            for row in self.connection.execute(
+                "SELECT child_asset_id FROM asset_links WHERE parent_asset_id = ? AND relation_type = 'collage_source' "
+                "ORDER BY json_extract(recipe_json, '$.sort_order')",
+                (first["asset_id"],),
+            )
+        ]
+        self.assertEqual(sources, [others[1], others[2]])
+
+
+def _write_solid(path: Path, colour: tuple[int, int, int], width: int, height: int) -> None:
+    Image.new("RGB", (width, height), colour).save(path, quality=95)

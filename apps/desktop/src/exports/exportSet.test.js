@@ -1,0 +1,90 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ has: vi.fn(() => true), exportSetTargets: vi.fn() }));
+const dialog = vi.hoisted(() => ({ choose: vi.fn() }));
+vi.mock("../api", () => ({ default: api }));
+vi.mock("../components/confirm", () => dialog);
+
+import { claimExportSet } from "./exportSet";
+
+const t = (key, values) => (values ? `${key} ${JSON.stringify(values)}` : key);
+const NAMES = ["pano_split_01.png", "pano_split_02.png"];
+const SET = { dir: "/photos", folder: "pano_split", names: NAMES, t };
+const PATHS = NAMES.map((name) => `/photos/pano_split/${name}`);
+const KEPT = NAMES.map((name) => `/photos/pano_split 2/${name}`);
+
+// The main process's answers: what is at the names, or the set under a free name.
+function disk({ existing = [], unreplaceable = [] } = {}) {
+  api.exportSetTargets.mockImplementation(async (request) => (request.keepBoth
+    ? { paths: KEPT, existing: [], unreplaceable: [] }
+    : { paths: PATHS, existing, unreplaceable }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.has.mockReturnValue(true);
+});
+
+describe("a set of files to export", () => {
+  it("with none of its names taken is written where it goes, never over a file, unasked", async () => {
+    disk();
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { unique: true } });
+    expect(api.exportSetTargets).toHaveBeenCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES, create: true });
+    expect(dialog.choose).not.toHaveBeenCalled();
+  });
+
+  it("with some taken asks once: how many and where, Replace, Keep Both, Cancel", async () => {
+    disk({ existing: [PATHS[0]] });
+    dialog.choose.mockResolvedValue("replace");
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: { replace: true } });
+    expect(dialog.choose).toHaveBeenCalledTimes(1);
+    const [[asked]] = dialog.choose.mock.calls;
+    expect(asked.title).toBe('exports.clashTitle {"ns":"settings"}');
+    expect(asked.message).toBe('exports.clashMessage {"ns":"settings","count":1,"folder":"pano_split"}');
+    expect(asked.choices.map(({ id }) => id)).toEqual(["replace", "keep"]);
+    expect(asked.cancelLabel).toBe('actions.cancel {"ns":"common"}');
+  });
+
+  it("kept both: the whole set under the free name the main process made", async () => {
+    disk({ existing: PATHS });
+    dialog.choose.mockResolvedValue("keep");
+    expect(await claimExportSet(SET)).toEqual({ paths: KEPT, output: { unique: true } });
+    expect(api.exportSetTargets).toHaveBeenLastCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES, keepBoth: true });
+  });
+
+  it("cancelled: nothing", async () => {
+    disk({ existing: PATHS });
+    dialog.choose.mockResolvedValue(null);
+    expect(await claimExportSet(SET)).toBe(null);
+    expect(api.exportSetTargets).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaced where one of the names is a link or a folder: refused, nothing of the set written", async () => {
+    disk({ existing: PATHS, unreplaceable: [PATHS[1]] });
+    dialog.choose.mockResolvedValue("replace");
+    await expect(claimExportSet(SET)).rejects.toThrow('exports.notReplaced {"ns":"settings","name":"pano_split_02.png"}');
+  });
+
+  it("of a preset never writes over a file and is not asked about: the free name", async () => {
+    disk({ existing: [PATHS[0]] });
+    const preset = { id: "p", destination: "source" };
+    expect(await claimExportSet({ ...SET, folder: "", preset })).toEqual({ paths: KEPT, output: { unique: true } });
+    expect(dialog.choose).not.toHaveBeenCalled();
+    // Its folder is prepare-export-directory's, not made here.
+    expect(api.exportSetTargets.mock.calls[0][0].create).toBe(false);
+  });
+
+  it("in the browser is downloaded, which never replaces a file", async () => {
+    api.has.mockReturnValue(false);
+    expect(await claimExportSet(SET)).toEqual({ paths: PATHS, output: {} });
+    expect(await claimExportSet({ ...SET, folder: "" })).toEqual({ paths: NAMES.map((name) => `/photos/${name}`), output: {} });
+    expect(api.exportSetTargets).not.toHaveBeenCalled();
+  });
+
+  it("names the folder the files are in, a Windows one too", async () => {
+    disk({ existing: PATHS });
+    dialog.choose.mockResolvedValue(null);
+    await claimExportSet({ ...SET, dir: "C:\\Photos\\Trip", folder: "" });
+    expect(dialog.choose.mock.calls[0][0].message).toContain('"folder":"Trip"');
+  });
+});

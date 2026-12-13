@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn() }));
+const api = vi.hoisted(() => ({
+  has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn(), exportSetTargets: vi.fn(),
+}));
+const dialog = vi.hoisted(() => ({ choose: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
+vi.mock("../../../components/confirm", () => dialog);
 // The document's count of panels: what the edit says (doc/slices.test.js has the rest).
 vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
@@ -31,6 +35,11 @@ let joined;
 beforeEach(() => {
   vi.clearAllMocks();
   api.holdOriginal.mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
+  // The main process's look at the panels' names (exports/exportSet.js): none taken.
+  api.exportSetTargets.mockImplementation(async ({ dir, folder, names, keepBoth }) => {
+    const home = keepBoth ? `${dir}/${folder} 2` : folder ? `${dir}/${folder}` : dir;
+    return { paths: names.map((name) => `${home}/${name}`), existing: [], unreplaceable: [] };
+  });
   api.releaseOriginal.mockResolvedValue(undefined);
   edits = [];
   edit = { doc: { count: 2 }, env: { layout: {} }, photo: { sid: "s1" } };
@@ -179,6 +188,60 @@ describe("a split export", () => {
     expect(await exporting).toBe(null);
     expect(host.result.lastExportRef.current).toBe(null);
     expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
+  });
+});
+
+describe("a split export into a folder with panels of its names", () => {
+  const taken = (patch = {}) => api.exportSetTargets.mockImplementationOnce(async ({ dir, folder, names }) => ({
+    paths: names.map((name) => `${dir}/${folder}/${name}`), existing: [`${dir}/${folder}/${names[0]}`], unreplaceable: [], ...patch,
+  }));
+
+  it("with none taken writes them unasked, never over a file that comes meanwhile", async () => {
+    await mount().result.exportSplit({ outputDir: "/out" });
+    expect(dialog.choose).not.toHaveBeenCalled();
+    expect(writeSlices.mock.calls[0][1].savePaths).toEqual(["/out/a_split/a_split_01.jpg", "/out/a_split/a_split_02.jpg"]);
+    expect(writeSlices.mock.calls[0][2]).toEqual({ unique: true });
+    expect(api.exportSetTargets.mock.calls[0][0]).toEqual({
+      dir: "/out", folder: "a_split", names: ["a_split_01.jpg", "a_split_02.jpg"], create: true,
+    });
+  });
+
+  it("cancelled writes nothing and says nothing", async () => {
+    taken();
+    dialog.choose.mockResolvedValue(null);
+    const host = mount();
+    expect(await host.result.exportSplit({ outputDir: "/out" })).toBe(null);
+    expect(dialog.choose).toHaveBeenCalledTimes(1);
+    expect(writeSlices).not.toHaveBeenCalled();
+    expect(toasts).toEqual([]);
+    expect(host.result.exporting).toBe(false);
+  });
+
+  it("replaced writes them over the files of their names", async () => {
+    taken();
+    dialog.choose.mockResolvedValue("replace");
+    await mount().result.exportSplit({ outputDir: "/out" });
+    const [[, { savePaths }, options]] = writeSlices.mock.calls;
+    expect(savePaths).toEqual(["/out/a_split/a_split_01.jpg", "/out/a_split/a_split_02.jpg"]);
+    expect(options).toEqual({ replace: true });
+  });
+
+  it("kept both writes the whole set into a folder of its own, and says where", async () => {
+    taken();
+    dialog.choose.mockResolvedValue("keep");
+    await mount().result.exportSplit({ outputDir: "/out" });
+    const [[, { savePaths }, options]] = writeSlices.mock.calls;
+    expect(savePaths).toEqual(["/out/a_split 2/a_split_01.jpg", "/out/a_split 2/a_split_02.jpg"]);
+    expect(options).toEqual({ unique: true });
+    expect(toasts).toEqual([expect.objectContaining({ title: 'split.done {"count":2}', message: "/out/a_split 2" })]);
+  });
+
+  it("refused where one of the names is a link: nothing written, and said", async () => {
+    taken({ unreplaceable: ["/out/a_split/a_split_01.jpg"] });
+    dialog.choose.mockResolvedValue("replace");
+    expect(await mount().result.exportSplit({ outputDir: "/out" })).toBe(null);
+    expect(writeSlices).not.toHaveBeenCalled();
+    expect(toasts).toEqual([expect.objectContaining({ title: "split.failed", message: expect.stringContaining("exports.notReplaced") })]);
   });
 });
 

@@ -11,7 +11,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("./sharp");
-const { writeNew } = require("./atomicReplace");
+const { writeNew, writeOver } = require("./atomicReplace");
 
 const { buildExifPayload } = require("./exif");
 const {
@@ -123,15 +123,22 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
 
 // options: { quality, exifPath } (readSourceParts); `parts`: what readSourceParts gave for
 // this source already, where many files are written from it (the split's panels).
+// `unique`: never over a file, under the first free name (atomicReplace's writeNew), in
+// a folder that is there already; `replace`: over the file of the name as the user chose,
+// not through a link (writeOver); neither: the path a save panel gave, written as it is.
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
   const parts = options?.parts
     ?? await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
-  if (!options?.unique) await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+  if (!options?.unique && !options?.replace) await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
   const write = (file) => bytes ? fs.promises.writeFile(file, bytes) : pipeline.toFile(file);
   if (options?.unique) {
     const saved = await writeNew(targetPath, write);
     return { path: saved.path };
+  }
+  if (options?.replace) {
+    await writeOver(targetPath, write);
+    return { path: targetPath };
   }
   await write(targetPath);
   return { path: targetPath };
