@@ -28,27 +28,35 @@ const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.h
 const HEIC_SIZE = { width: 800, height: 533 }; // as 159-save-document has it
 const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
 
-// 11b, how sharp the stage is against renderPreviewAt, as each platform measured it
-// (Laplacian RMS of the screenshot over that of renderPreviewAt at the same size): fitted,
-// and wheel-zoomed to about 100 %, which is what decides. The test holds a platform to its
-// own number less 0.1; one not measured yet goes by this Mac's until it is.
-// darwin: R4's C0, 2026-12-11, a dev Mac at dpr 2 (1.0087 and 1.0001); CI's macos-15 at
-// dpr 1 passes on it.
-// win32: CI's windows-latest, which has no GPU, so Chromium composites in software (dpr 1,
-// a 1024 × 720 window). fitted: R4's PR's first CI run (#610, 2026-12-12), 0.8643 in both
-// tries. The compositor shrinks the stage's canvas to 0.45 and turns it 7° on the CPU,
-// which is softer than on the GPU, and renderPreviewAt's draw goes soft less. On a Mac
-// with --disable-gpu (--disable-gpu-compositing alone does the same) the screenshot's
-// Laplacian RMS falls from 8.35 to 5.31 and renderPreviewAt's from 8.44 to 6.18: fitted
-// 0.860 to 0.865 at 1024 × 684 and 0.881 to 0.886 at 1024 × 720. C0 (050a8ff5) reads
-// 0.853 to 0.890 there, and its stage's pixels are identical to R4's, so the softness is
-// the platform's. hundred: the Mac in software, 0.998 to 1.108 in both windows (CI's first
-// run did not print it); at about 100 % neither side is resampled much.
+// 11b, how sharp the stage is against renderPreviewAt, as measured (Laplacian RMS of the
+// screenshot over that of renderPreviewAt at the same size): fitted, and wheel-zoomed to
+// about 100 %. The test holds the stage to its platform's numbers less 0.1, or to the
+// software ones when Chromium composites in software (getGPUFeatureStatus()'s
+// gpu_compositing is "disabled_software"), whatever the platform; a platform not measured
+// yet goes by this Mac's until it is.
+// Only the fitted ratio catches a soft stage: the part read at about 100 % is a smooth
+// gradient, its RMS (about 0.55) is of the 8-bit steps, and the stage's part blurred or at
+// half its density still reads above 0.94 there. A part with an edge in it is for R5.
+// darwin: R4's C0, 2026-12-11, a dev Mac at dpr 2, compositing on the GPU (1.0087 and
+// 1.0001); CI's macos-15 at dpr 1 passes on it.
+// software: fitted from R4's PR's first CI run (#610, 2026-12-12), windows-latest, which
+// has no GPU: 0.8643 in both tries. That reading matches compositing in software, and 11b's
+// "the GPU's features" line says which it was. Its 1024 × 720 page has a 36 px title bar,
+// so its stage is a Mac's at 1024 × 684 (292000 px² in both traces), where the compositor
+// shrinks the stage's 1000 × 1600 canvas to 0.42 and turns it 7°: on the CPU that is
+// softer than on the GPU, and renderPreviewAt goes soft less. On a Mac at 1024 × 684 dpr 1
+// with --disable-gpu-compositing (or --disable-gpu) the screenshot's RMS falls from 8.35
+// to 5.31 and renderPreviewAt's from 8.44 to 6.18: fitted 0.860 / 0.865, and C0 (050a8ff5)
+// 0.853 / 0.859 with stage pixels identical to R4's, so the softness is the compositing's.
+// hundred: that Mac in software, 0.998 / 1.106 (CI's first run did not print it).
 const SHARPNESS = {
   darwin: { fitted: 1.009, hundred: 1.0 },
-  win32: { fitted: 0.864, hundred: 0.998 },
+  software: { fitted: 0.864, hundred: 0.998 },
 };
-const sharpnessOf = (platform) => SHARPNESS[platform] ?? SHARPNESS.darwin;
+const sharpnessKey = (platform, compositing) => {
+  if (compositing === "disabled_software") return "software";
+  return platform in SHARPNESS ? platform : "darwin";
+};
 
 let ctx;
 let tmp;
@@ -437,8 +445,37 @@ async function barIdSaved() {
   const file = await save("bar-id");
   expect((await sharp(file).metadata()).width).toBe(area.width);
   const screen = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)).extract(area));
-  barId = { layout, shown, file, area, screen };
+  barId = { layout, shown, file, area, screen, k: kx };
   return barId;
+}
+
+// bar-id's words, as the two tests of them read them, made once: the margin below the photo
+// on screen and in the file, where either has ink, with the file moved to where the two lie
+// best on each other (123-layer-glow-parity), and how high the ink is on each.
+let barIdInk = null;
+async function barIdWords() {
+  if (barIdInk) return barIdInk;
+  const { layout, file, area, screen, k } = await barIdSaved();
+  const saved = await fileRaw(file, area.width, area.height);
+  const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
+  const band = { x: 0, y: photoBottom, w: area.width, h: area.height - photoBottom };
+  const paper = pixelAt(saved, 2, area.height - 3).slice(0, 3);
+  const { best, at } = bestInk(screen, saved, band, paper, 16);
+  const heights = { screen: inkHeight(screen, band, paper), file: inkHeight(saved, band, paper) };
+  const pictures = [];
+  for (const [name, raw] of [["words on screen", screen], ["words in the file", saved]]) {
+    const part = cropOf(raw, band);
+    pictures.push([name, await sharp(part.data, { raw: { width: band.w, height: band.h, channels: 4 } }).png().toBuffer()]);
+  }
+  barIdInk = { best, at, heights, k, pictures };
+  return barIdInk;
+}
+
+async function noteWords({ best, at, heights, pictures }) {
+  for (const [name, body] of pictures) await test.info().attach(name, { body, contentType: "image/png" });
+  note("the words: mean difference where there is ink, at the best offset", round(best, 2));
+  note("the words: the file moved by", at);
+  note("the words: ink box height, screen and file (px of the screen)", heights);
 }
 
 test("bar-id: the stage's picture is the file's", async () => {
@@ -455,33 +492,37 @@ test("bar-id: the stage's picture is the file's", async () => {
   expect(base).toBeLessThanOrEqual(2);
 });
 
+test("bar-id: its words on screen are where the file's are, as large", async () => {
+  // What the test below can't hold while it is expected to fail. Measured: the file moved
+  // by 0 to 2 css px (C0 and R4, macOS's default window, CI's window and the one with the
+  // layers panel; Windows CI 0,-1); the ink 40 px high against 41 at dpr 2, as high on both
+  // at dpr 1 (13 or 14, Windows CI 13); mean differences 37.7 to 53.2 on macOS and 44.8 on
+  // Windows CI, and 101 to 112 on the same bands with the screen's words gone (R4's fix
+  // review), so a limit of 70.
+  const words = await barIdWords();
+  await noteWords(words);
+  const { best, at, heights, k } = words;
+  expect(Math.max(Math.abs(at[0]), Math.abs(at[1])) / k, `file moved by ${at}`).toBeLessThanOrEqual(3);
+  expect(Math.min(heights.screen, heights.file), "ink on both").toBeGreaterThan(0);
+  expect(Math.abs(heights.screen - heights.file) / k, `ink heights ${heights.screen} and ${heights.file}`).toBeLessThanOrEqual(1);
+  expect(best, `file moved by ${at}`).toBeLessThan(70);
+});
+
 test("bar-id: its words on screen are the file's", async () => {
-  // On macOS the stage's words (the page's text) and the file's (a canvas's) are as large
-  // and where they are (the offset and the ink's height below), but the file's strokes are
-  // heavier: a third of their ink apart (C0: 37.7 to 45.9). Not the page's font smoothing alone
-  // (antialiased, index.css): with it off they still read 41.5. Windows CI (R4's PR #610,
-  // first run): 44.8, the file moved by 0,-1, and its images show the same heavier strokes.
-  // Not software rendering either: a Mac with --disable-gpu reads 46.7, with the GPU 45.3,
-  // both at 0,-1 and the same on C0. The cause is not known. Not R4's: its annotations are
+  // The stage's words (the page's text) and the file's (a canvas's) are as large and where
+  // they are (the test above), but not drawn alike. On macOS the file's strokes are heavier:
+  // a third of their ink apart (C0: 37.7 to 45.9); in CI's window the model's name has 12 %
+  // more ink in the file, darkest 29 against the page's 26. Not the page's font smoothing
+  // alone (antialiased, index.css): with it off they still read 41.5. Not software
+  // rendering: a Mac with --disable-gpu reads 46.7 and the same heavier strokes, with the
+  // GPU 45.3, the same on C0. On Windows CI (R4's PR #610, first run) the file's are paler
+  // and wider instead: 44.8, the same ink as the page's but darkest 68 against 26. Not the
+  // same look; the cause of either is not known, and neither is R4's: the annotations are
   // for R5.
-  test.fail(process.platform === "darwin" || process.platform === "win32", "on macOS and Windows the file's words are drawn heavier than the page's");
-  const { layout, file, area, screen } = await barIdSaved();
-  // The margin below the photo on screen and in the file: where either has ink, with the
-  // file moved to where the two lie best on each other (123-layer-glow-parity).
-  const saved = await fileRaw(file, area.width, area.height);
-  const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
-  const band = { x: 0, y: photoBottom, w: area.width, h: area.height - photoBottom };
-  const paper = pixelAt(saved, 2, area.height - 3).slice(0, 3);
-  const { best, at } = bestInk(screen, saved, band, paper, 16);
-  for (const [name, raw] of [["words on screen", screen], ["words in the file", saved]]) {
-    const part = cropOf(raw, band);
-    const png = await sharp(part.data, { raw: { width: band.w, height: band.h, channels: 4 } }).png().toBuffer();
-    await test.info().attach(name, { body: png, contentType: "image/png" });
-  }
-  note("the words: mean difference where there is ink, at the best offset", round(best, 2));
-  note("the words: the file moved by", at);
-  note("the words: ink box height, screen and file (px of the screen)", { screen: inkHeight(screen, band, paper), file: inkHeight(saved, band, paper) });
-  expect(best, `file moved by ${at}`).toBeLessThan(9);
+  test.fail(process.platform === "darwin" || process.platform === "win32", "the file's words are drawn unlike the page's: heavier on macOS, paler on Windows");
+  const words = await barIdWords();
+  await noteWords(words);
+  expect(words.best, `file moved by ${words.at}`).toBeLessThan(9);
 });
 
 function cropOf(raw, { x, y, w, h }) {
@@ -704,13 +745,15 @@ test("11b: without a frame, turned, mirrored, straightened and cropped, the stag
   const quarter = await expectStageIsPreview("11b");
   const fitted = await sharpness();
   note("11b: sharpness fitted, the screenshot's over renderPreviewAt's", fitted);
-  // What the numbers are of: GPU or software compositing (win32's in SHARPNESS are of
-  // software), and the picture the stage's canvas holds.
+  // What the numbers are of: GPU or software compositing (which picks SHARPNESS's entry),
+  // and the picture the stage's canvas holds.
   const gpu = await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus());
   note("11b: the GPU's features", { compositing: gpu.gpu_compositing, canvas: gpu["2d_canvas"], raster: gpu.rasterization });
   const { tier, width, height } = await backdoor("getPlanCanvas");
   note("11b: the stage's canvas", { tier, width, height });
-  const wanted = sharpnessOf(process.platform);
+  const key = sharpnessKey(process.platform, gpu.gpu_compositing);
+  const wanted = SHARPNESS[key];
+  note("11b: held to SHARPNESS's entry, less 0.1", { [key]: wanted });
   await wheelZoom((await previewRaw(ctx.window, 1)).width / ((await state()).outputContentRect.width * (await ctx.window.evaluate(() => devicePixelRatio))));
   const hundred = await sharpness();
   note("11b: sharpness at about 100 %, the screenshot's over renderPreviewAt's", hundred);
