@@ -20,7 +20,8 @@ function buttons(patch) {
       title: /title="([^"]*)"/.exec(attrs)?.[1].replace("overlay.", ""),
       disabled: / disabled=/.test(attrs),
       secondary: /data-secondary/.test(attrs),
-      spins: /animate-spin/.test(inner),
+      // The save's spinner turns in steps (index.css .spinner-steps).
+      spins: /spinner-steps/.test(inner),
     }))
     .filter((button) => button.label);
 }
