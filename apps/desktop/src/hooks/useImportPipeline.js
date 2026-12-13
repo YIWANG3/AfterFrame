@@ -267,6 +267,22 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
         ttl: 15000,
       });
     }
+    // The web shell's own two (src/api/browser/files.js): files the picker was
+    // given that it can't take, RAW, video and audio among them (a drop counts
+    // its own, in App), and photos this browser couldn't decode, by name.
+    const webUnsupported = resolve?.result?.web_unsupported || 0;
+    if (webUnsupported > 0) pushToast?.({ title: t("webUnsupportedFiles", { count: webUnsupported }), ttl: 6000 });
+    const undecodable = resolve?.result?.undecodable;
+    if (undecodable?.count > 0) {
+      pushToast?.({
+        title: t("importUndecodable", { count: undecodable.count }),
+        message: t("importUndecodableMsg", {
+          count: undecodable.count,
+          names: describeUnreadableFiles(undecodable, (count) => t("importUnreadableMore", { count })),
+        }),
+        ttl: 15000,
+      });
+    }
     // The first pairs a catalog gets are said once (hooks/rawPairsNotice.js).
     if (resolve?.result?.raw_pairs_made > 0) void maybeNoticeRawPairs({ t, pushToast });
     // One toast per finished import; the bridge (a stable ref) only formats it.

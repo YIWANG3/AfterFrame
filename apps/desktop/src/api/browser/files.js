@@ -5,11 +5,34 @@
 // browser downloads.
 
 import exifr from "exifr";
+import { FORMATS, kindOf } from "../../../shared/formats.mjs";
 import { assets, emitCatalogChanged, hydrateAsset, jobStatus, newAssetId } from "./state";
 import { getInitialLocale } from "./settings";
 
+// What the web shell does with a file it is given, a drop and the picker
+// alike, by the format registry (not by the type the browser reports: Chrome
+// types RAW image/x-*):
+//   "image"        a photo format, decoded here in the browser
+//   "desktop"      RAW, video or audio, which only the desktop app imports
+//   "unsupported"  a type the catalog doesn't import at all
+//   "ignore"       a macOS metadata companion, passed over as the desktop
+//                  import passes it over (file_types.is_macos_metadata)
+export function webImportKind(file) {
+  const name = file?.name || "";
+  if (name.startsWith("._") || (file?.webkitRelativePath || "").split("/").includes("__MACOSX")) return "ignore";
+  const kind = kindOf(name);
+  if (kind === "image") return "image";
+  return kind ? "desktop" : "unsupported";
+}
+
+// The picker's file types: the photo formats' extensions. "image/*" let the
+// macOS dialog offer RAW files.
+export const WEB_IMPORT_ACCEPT = FORMATS.filter((format) => format.kind === "image")
+  .flatMap((format) => format.extensions).join(",");
+
 // Files staged for import, keyed by the pseudo-path handed to the app
-// (pickDirectories/getPathForFile return keys; startImport consumes them).
+// (pickDirectories/getPathForFile return keys; startImport consumes them):
+// { files: the photos to decode, skipped: how many the web shell can't take }.
 const pendingFiles = new Map();
 let nextPathId = 1;
 
@@ -101,11 +124,20 @@ export async function ingestFile(file, source = "generated") {
   return hydrated;
 }
 
-function stageFiles(files) {
-  const images = Array.from(files || []).filter((f) => f.type.startsWith("image/") && !f.name.startsWith("._") && !(f.webkitRelativePath || "").split("/").includes("__MACOSX"));
-  if (!images.length) return null;
+// Stages what the user gave under one pseudo-path: the photos, and a count
+// of the files the web shell can't take, which the import reports when it
+// ends. Null for nothing at all.
+function stageFiles(given) {
+  if (!given?.length) return null;
+  const files = [];
+  let skipped = 0;
+  for (const file of given) {
+    const kind = webImportKind(file);
+    if (kind === "image") files.push(file);
+    else if (kind !== "ignore") skipped += 1;
+  }
   const key = `/web-import/${nextPathId++}`;
-  pendingFiles.set(key, images);
+  pendingFiles.set(key, { files, skipped });
   return key;
 }
 
@@ -113,7 +145,7 @@ function pickFiles() {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "image/*";
+    input.accept = WEB_IMPORT_ACCEPT;
     input.multiple = true;
     input.onchange = () => {
       const key = stageFiles(input.files);
@@ -128,6 +160,22 @@ function pickFiles() {
 // getImportStatus like a desktop sidecar import.
 let importJob = null;
 
+// A finished import's account, in the shape useImportPipeline reads the
+// sidecar's: nothing is ever in the catalog already here. web_unsupported:
+// files the picker was given that the web shell can't take (a drop's are
+// counted by the drop itself); undecodable: the photos this browser couldn't
+// decode, by name.
+const importReport = (job) => [{
+  key: "import",
+  label: "Import",
+  result: {
+    already_in_catalog: 0,
+    newly_added: job.done - job.undecodable.length,
+    web_unsupported: job.skipped,
+    undecodable: { count: job.undecodable.length, paths: [...job.undecodable] },
+  },
+}];
+
 const importJobStatus = () => (importJob
   ? jobStatus({
     jobId: importJob.jobId,
@@ -138,6 +186,7 @@ const importJobStatus = () => (importJob
     startedAt: importJob.startedAt,
     finishedAt: importJob.finishedAt,
     kind: "import",
+    phaseResults: importJob.running ? [] : importReport(importJob),
     result: { current_phase: { result: { processed: importJob.done, total: importJob.total } } },
   })
   : jobStatus());
@@ -195,19 +244,23 @@ export const fileMethods = {
   // pickDirectories opens the browser file picker and returns a staged
   // pseudo-path; startImport ingests whatever was staged under those paths.
   // getPathForFile does the same per dropped File, so drag-drop import works.
+  // It has no path for a file the web shell can't take (RAW, video, audio,
+  // other types): the drop counts those and says so (App.jsx).
   pickDirectories: () => pickFiles(),
   getPathForFile: (file) => {
-    const key = file?.type?.startsWith("image/") ? stageFiles([file]) : null;
-    return key || undefined;
+    const kind = webImportKind(file);
+    return (kind === "image" || kind === "ignore") ? stageFiles([file]) : undefined;
   },
   startImport: async ({ imageDirs = [], rawDirs = [] } = {}) => {
     // A second drop while decoding extends this browser job. Count the
     // files yet to be read too, or two drops can exceed the session limit.
-    const files = [...imageDirs, ...rawDirs].flatMap((d) => {
-      const staged = pendingFiles.get(d) || [];
+    const staged = [...imageDirs, ...rawDirs].map((d) => {
+      const entry = pendingFiles.get(d) || { files: [], skipped: 0 };
       pendingFiles.delete(d);
-      return staged;
+      return entry;
     });
+    const files = staged.flatMap((entry) => entry.files);
+    const skipped = staged.reduce((sum, entry) => sum + entry.skipped, 0);
     const incoming = importJob?.running ? [...importJob.files.slice(importJob.done), ...files] : files;
     const existing = assets.filter(a => a.source === "user");
     if (existing.length + incoming.length > 30 ||
@@ -218,6 +271,7 @@ export const fileMethods = {
     }
     if (importJob?.running) {
       importJob.files.push(...files);
+      importJob.skipped += skipped;
       importJob.total = importJob.files.length;
       importJob.progress = importJob.done / importJob.total;
       return { ...importJobStatus(), queued: true };
@@ -226,11 +280,16 @@ export const fileMethods = {
       jobId: `web-import-${Date.now()}`,
       running: true, status: "running", progress: 0,
       files, done: 0, total: files.length,
+      skipped, undecodable: [],
       startedAt: Date.now(), finishedAt: null,
     };
     void (async () => {
       for (const file of files) {
-        await ingestFile(file, "user");
+        // A file this browser can't decode (HEIC in Chrome, a damaged JPEG)
+        // stays out of the catalog and is named when the import ends.
+        let added = null;
+        try { added = await ingestFile(file, "user"); } catch { /* named below */ }
+        if (!added) importJob.undecodable.push(file.name);
         importJob.done += 1;
         importJob.progress = importJob.total ? importJob.done / importJob.total : 1;
       }

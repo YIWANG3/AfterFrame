@@ -964,8 +964,9 @@ export default function App() {
       if (p) paths.push(p);
       else unsupported += 1;
     }
-    // Web bridge accepts only images; tell the user instead of silently
-    // dropping their videos/RAWs (desktop resolves a path for everything).
+    // The web bridge takes the photo formats only (api/browser/files.js):
+    // say how many files it left, RAW, video and audio among them, instead of
+    // dropping them without a word. The desktop resolves a path for everything.
     if (unsupported > 0 && !api.can("video")) {
       pushToast({ title: t("webUnsupportedFiles", { count: unsupported }), ttl: 6000 });
     }
