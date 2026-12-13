@@ -16,13 +16,12 @@
 // - Move leaves a file AfterFrame made inside the catalog (an edit, a crop,
 //   a collage: <catalog>/derived/) where the app keeps it and copies it
 //   instead, as Remove from Library and the rest of the app count on that.
-// - Across volumes a move is a copy, then the original removed once copied.
+// - A move never removes the source name before the catalog commits the new
+//   path. An interruption may leave both names, but the record has a file.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { isDerivedFile, realOrResolved } = require("./derivedFiles");
-
-const RELINK_CHUNK = 200;
 
 // A folder's real path, symlinks and Windows' short names resolved, also
 // for one that doesn't exist yet (by its nearest existing parent).
@@ -58,13 +57,47 @@ async function copyKeepingTimes(src, dst) {
   await fs.promises.utimes(dst, stat.atime, stat.mtime);
 }
 
-async function moveFile(src, dst) {
+const snapshot = (file) => fs.promises.lstat(file, { bigint: true });
+
+async function unchanged(file, before) {
+  const now = await snapshot(file);
+  return now.isFile() && now.dev === before.dev && now.ino === before.ino
+    && now.size === before.size && now.mtimeNs === before.mtimeNs;
+}
+
+// A second name on the same disk keeps large moves cheap and, unlike rename,
+// cannot overwrite a destination that appeared since targetNames. Across disks
+// (or on a filesystem without hard links), write the copy before committing.
+async function moveFile(file, target, relinkMoved) {
+  const src = file.path;
+  const before = await snapshot(src);
+  if (!before.isFile()) return false;
   try {
-    await fs.promises.rename(src, dst);
+    await fs.promises.link(src, target);
   } catch (err) {
-    if (err?.code !== "EXDEV") throw err;
-    await copyKeepingTimes(src, dst);
+    if (err?.code === "EEXIST") throw err;
+    await copyKeepingTimes(src, target);
+    const copy = await fs.promises.open(target, "r+");
+    try {
+      await copy.sync();
+    } finally {
+      await copy.close();
+    }
+  }
+
+  // A timeout can mean the commit succeeded and only its reply was lost.
+  // In that case both files must stay. The sidecar checks the fingerprint.
+  try {
+    const destination = await snapshot(target);
+    if (!destination.isFile() || destination.size !== before.size || !(await unchanged(src, before))) return false;
+    const outcome = await relinkMoved([{ asset_id: file.asset_id, new_path: target }]);
+    if (outcome?.relinked !== 1 || outcome.failed?.length !== 0) return false;
+    // The source could have been replaced, or the new drive ejected.
+    if (!(await unchanged(target, destination)) || !(await unchanged(src, before))) return false;
     await fs.promises.unlink(src);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -96,7 +129,6 @@ async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, on
   const groups = (entries || []).map((entry) => [entry, entry.raw].filter(Boolean));
   const total = groups.reduce((sum, group) => sum + group.length, 0);
   const taken = new Set();
-  const moves = [];
   let done = 0;
 
   for (const group of groups) {
@@ -115,15 +147,18 @@ async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, on
       const file = going[i];
       const target = path.join(destDir, names[i]);
       try {
+        let complete = true;
         if (mode === "move" && !isDerivedFile(file.path, catalogPath)) {
-          await moveFile(file.path, target);
-          moves.push({ asset_id: file.asset_id, new_path: target });
+          complete = await moveFile(file, target, relinkMoved);
+          if (!complete) result.relinkFailed += 1;
         } else {
           await copyKeepingTimes(file.path, target);
           if (mode === "move") result.copiedInstead += 1;
         }
-        moved += 1;
-        result.files += 1;
+        if (complete) {
+          moved += 1;
+          result.files += 1;
+        }
       } catch (err) {
         result.failed.push({ path: file.path, error: err?.message || String(err) });
       }
@@ -136,10 +171,6 @@ async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, on
     }
   }
 
-  for (let i = 0; i < moves.length; i += RELINK_CHUNK) {
-    const outcome = await relinkMoved(moves.slice(i, i + RELINK_CHUNK));
-    result.relinkFailed += outcome?.failed?.length || 0;
-  }
   return result;
 }
 
