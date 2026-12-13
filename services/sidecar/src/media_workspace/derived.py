@@ -119,18 +119,23 @@ def register_image_file(
     matcher), attaches the asset to the origin's resource set as a derived
     version, and generates both preview sizes.
 
-    A file the catalog has under this path already, written anew (an export
-    that replaced it), keeps its asset_id and gets new previews; it joins the
-    origin's resource set where it can leave its old one whole (see
-    _rejoin_origin), and a collage's sources become the new ones.
+    A file the catalog has under this path already was written anew (every
+    caller registers a file it has just written: here, an export that
+    replaced it). It keeps its asset_id; it joins the origin's resource set
+    where it can leave its old one whole (see _rejoin_origin), and a
+    collage's sources become the new ones. Where the catalog still has its
+    old size and time, its previews, colours and look-alike measures are
+    made again; where it has the new ones, an auto-sync folder's watcher
+    re-read the file first (watched.refresh_paths), and made them.
     """
     image_path = image_path.resolve()
     before = _file_stats(connection, image_path)
     candidate = extract_image_candidate(image_path, fingerprint_mode="head-only")
     asset_id = upsert_image_asset(connection, candidate, commit=True)
+    known = before is not None
     # Size and time: the fingerprint is of another kind (head-only) than an
     # import's, so it differs for a file that did not change.
-    rewritten = before is not None and before != (int(candidate.file_size), str(candidate.modified_time))
+    rewritten = known and before != (int(candidate.file_size), str(candidate.modified_time))
     origin_asset_id = None
 
     match_status = "unmatched"
@@ -204,7 +209,7 @@ def register_image_file(
     else:
         # A RAW origin is linked above; its export heads a set of its own.
         set_origin = None if origin_is_raw else origin_asset_id
-        if rewritten and set_origin and set_origin != asset_id:
+        if known and set_origin and set_origin != asset_id:
             _rejoin_origin(connection, asset_id, set_origin, version_kind)
         attach_asset_to_resource_set(
             connection,
@@ -215,7 +220,9 @@ def register_image_file(
         )
 
     preview_service = PreviewService(catalog)
-    row = connection.execute(
+    if rewritten:
+        _remake_previews(connection, preview_service, image_path)
+    row = None if rewritten else connection.execute(
         """
         SELECT asset_id, asset_type, canonical_path, extension,
                json_extract(metadata_json, '$.width') AS width,
@@ -226,19 +233,18 @@ def register_image_file(
     ).fetchone()
     if row:
         try:
-            # The previews of a file written anew are of the old picture.
-            preview_result = preview_service.generate_for_row(row, kind="preview", force=rewritten)
+            preview_result = preview_service.generate_for_row(row, kind="preview", force=False)
             upsert_preview_entry(connection, asset_id, "preview", preview_result.relative_path, preview_result.width, preview_result.height, preview_result.status)
             if preview_result.relative_path:
                 set_display_shape(connection, asset_id, preview_shape(catalog.root / preview_result.relative_path), commit=False)
-            preview_hd_result = preview_service.generate_for_row(row, kind="preview-hd", force=rewritten)
+            preview_hd_result = preview_service.generate_for_row(row, kind="preview-hd", force=False)
             upsert_preview_entry(connection, asset_id, "preview-hd", preview_hd_result.relative_path, preview_hd_result.width, preview_hd_result.height, preview_hd_result.status)
             connection.commit()
         except Exception as e:
             print(f"Warning: preview generation failed: {e}", file=sys.stderr)
 
     if collage_source_ids:
-        if rewritten:
+        if known:
             # A batch collage's page written over: made of these photos now.
             connection.execute(
                 "DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = 'collage_source'",
@@ -275,6 +281,18 @@ def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:
         (str(image_path),),
     ).fetchone()
     return None if row is None else (int(row["file_size"]), str(row["modified_time"]))
+
+
+def _remake_previews(connection, preview_service: PreviewService, image_path: Path) -> None:
+    """Both previews of a file written anew, which are of the old picture,
+    and the colours and look-alike measures read off the thumbnail, which
+    the passes that fill them in never take again for a photo that has
+    them (as watched.refresh_overwritten does for the editor's Overwrite)."""
+    try:
+        for kind in ("preview", "preview-hd"):
+            preview_service.generate_batch(connection, kind=kind, force=True, paths=[image_path])
+    except Exception as e:
+        print(f"Warning: preview generation failed: {e}", file=sys.stderr)
 
 
 def _rejoin_origin(connection, asset_id: str, origin_asset_id: str, version_kind: str) -> None:

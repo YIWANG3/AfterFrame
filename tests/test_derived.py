@@ -370,6 +370,60 @@ class RewrittenFileTest(unittest.TestCase):
         ]
         self.assertEqual(sources, [others[1], others[2]])
 
+    def _colours(self, asset_id: str) -> list[str]:
+        return [
+            row["hex"]
+            for row in self.connection.execute("SELECT hex FROM asset_colors WHERE asset_id = ? ORDER BY rank", (asset_id,))
+        ]
+
+    def test_a_file_written_over_has_the_colours_of_its_new_picture(self) -> None:
+        from media_workspace.preview_service import PreviewService
+
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        unrelated = register_image_file(self.connection, self.catalog, self.panel)["asset_id"]
+        # The colours pass, as after an import: it fills in only a photo without colours.
+        PreviewService(self.catalog).generate_batch(self.connection, kind="preview", paths=[self.panel])
+        before = self._colours(unrelated)
+        self.assertTrue(before)
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        after = self._colours(unrelated)
+        self.assertTrue(after)
+        self.assertNotEqual(after, before)
+        red, green, blue = (int(after[0][i : i + 2], 16) for i in (1, 3, 5))
+        self.assertGreater(green, 150)
+        self.assertLess(max(red, blue), 60)
+
+    def test_a_file_an_auto_sync_folder_read_again_first_still_joins_the_photo(self) -> None:
+        """The folder's watcher re-reads a changed file once it has been quiet
+        for a while (watched.refresh_paths): it can come before the export
+        registers it, and the catalog has its new size and time by then."""
+        from media_workspace.watched import refresh_paths
+
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        unrelated = register_image_file(self.connection, self.catalog, self.panel)["asset_id"]
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        refresh_paths(self.connection, self.catalog, [self.panel])
+        self.assertGreater(self._preview_colour(unrelated)[1], 170)
+        register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        self.assertEqual(self._set_of(unrelated)["set_id"], self._set_of(self.origin_id)["set_id"])
+        self.assertGreater(self._preview_colour(unrelated)[1], 170)
+
+        page = self.root / "collage_01.jpg"
+        _write_solid(page, (255, 0, 255), 30, 30)
+        first = register_image_file(self.connection, self.catalog, page, collage_source_ids=[self.origin_id])["asset_id"]
+        self._rewrite(page, (0, 200, 0), 40, 40)
+        refresh_paths(self.connection, self.catalog, [page])
+        register_image_file(self.connection, self.catalog, page, collage_source_ids=[unrelated])
+        sources = [
+            row["child_asset_id"]
+            for row in self.connection.execute(
+                "SELECT child_asset_id FROM asset_links WHERE parent_asset_id = ? AND relation_type = 'collage_source'",
+                (first,),
+            )
+        ]
+        self.assertEqual(sources, [unrelated])
+
 
 def _write_solid(path: Path, colour: tuple[int, int, int], width: int, height: int) -> None:
     Image.new("RGB", (width, height), colour).save(path, quality=95)
