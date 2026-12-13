@@ -65,7 +65,9 @@ is on port 5190, so run from a worktree it can test another worktree's code.
 Check first: `lsof -nP -iTCP:5190 -sTCP:LISTEN` prints nothing, or for the PID
 it prints `lsof -a -p <pid> -d cwd` shows this worktree's `apps/desktop`. Or
 run `CI=1 npm run e2e:web`, which never reuses a server and fails if the port
-is taken.
+is taken. It runs on Playwright's own Chromium, which the desktop suite does
+not need: on a new machine run `npx playwright install chromium` in
+`apps/desktop` first, or every web spec fails at launch.
 
 GitHub gives the account five Macs at a time, so three things keep CI off them:
 
@@ -94,7 +96,10 @@ before the panel keeps the stage it was written for), `"open"` opens it, and
 remembered). Two environment variables change a whole local run:
 `AFTERFRAME_E2E_LAYERS_PANEL=open` makes `"open"` the default, and
 `AFTERFRAME_E2E_WINDOW=1024x684` launches every app in a window of that size,
-which is also its minimum, as on CI's runners. In a spec, `atCiWindow(ctx,
+which is also its minimum, as on CI's runners. `AFTERFRAME_E2E_DPR=N` launches
+every app with `--force-device-scale-factor=N` (also with
+`AFTERFRAME_E2E_EXECUTABLE`): CI's view on a Retina Mac is
+`AFTERFRAME_E2E_WINDOW=1024x684 AFTERFRAME_E2E_DPR=1`. In a spec, `atCiWindow(ctx,
 check)` runs `check` in CI's 1024×684 window and puts the window back after
 it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
 on the page and `clear`, the part of the viewport right of the panel; point
@@ -109,7 +114,9 @@ has it.
 A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
 specs that hold a save to what it must be (`159-save-document` and the frame
 specs), for the specs of the right card (`161-instance-overrides`,
-`162-artboard-inspector`), and for the split's (`164-split-artboard`):
+`162-artboard-inspector`), for the split's (`164-split-artboard`), and for the
+one that holds the stage to the file (`173-preview-export-parity`; the number
+173 is shared with `173-missing-remove-checks-first`, so name it in full):
 
 | Backdoor | What it does |
 | --- | --- |
@@ -124,12 +131,17 @@ specs), for the specs of the right card (`161-instance-overrides`,
 | `getLayout()` | The layout of the edit (in R): `size`, `pad`, `bands`, the photo's box and every node's box. |
 | `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
 | `getState().layersLocked` | Whether the layers are locked in the tool now (`editorTools.locksLayers`: Split only, R3). |
-| `getSplitState()` | The split tool's slices as it reads them: `aspectKey`, `count`, `isAutoCount`, `auto` (the region is the default one), `rect` (the region normalized to the artboard, `{ x, y, width, height }`, trimmed to exactly its panels' shape as it is read, so it moves a little when a margin does: to check that a region stayed, compare `getDocument().artboards[0].slices` and `auto`, not `rect`), `rectPx`, `boardRect` (the artboard's box on the stage), `board` (the artboard's whole pixels at the photo's own size, which the panels are cut on), `windows` (each panel on it, `{ left, top, width, height }`, as the panel and the header read them; null where a panel is under a pixel), `picture` (the stage picture's `{ status, generation }`), `custom` (`{ width, height }`), and the output folder. |
+| `getSplitState()` | The split tool's slices as it reads them: `aspectKey`, `count`, `isAutoCount`, `auto` (the region is the default one), `rect` (the region normalized to the artboard, `{ x, y, width, height }`, trimmed to exactly its panels' shape as it is read, so it moves a little when a margin does: to check that a region stayed, compare `getDocument().artboards[0].slices` and `auto`, not `rect`), `rectPx`, `boardRect` (the artboard's box on the stage), `board` (the artboard's whole pixels at the photo's own size, which the panels are cut on), `windows` (each panel on it, `{ left, top, width, height }`, as the panel and the header read them; null where a panel is under a pixel), `picture` (the stage picture's `{ status, generation, from, soft, softMs }`: `from` is what it was drawn from, `preview`, `roi`, `block`, `whole` or `stored`; `soft` is `{ generation }` of the soft picture shown while the sharp one is made, or null; `softMs` how long that one took to draw), `custom` (`{ width, height }`), and the output folder. |
+| `renderPreviewAt(scale, { tier = "auto", raw = false })` | The stage's picture of the photo drawn again, by the same plan and the same draw functions, on a canvas of its own: `{ width, height, png }` (a base64 PNG), no layers. In a frame, the document's view plan at scale 1 stretched to `round(size × scale)`, as the stage draws it; without one, the view plan at `scale`. `tier` `"preview"` or `"roi"` draws that one (it throws where there is none); `raw: true` is the preview's own pixels of the crop's box, unsmoothed, without a frame only. It does not read the stage's canvas (its size follows the screen), and it is not counted as a save (`encodeCanvas`'s fifth argument, `{ count: false }`). Compare the saved file resized to it in memory (`e2e/helpers/parity.js`), past the screen and its colour management. |
+| `getPlanCanvas()` | The stage's picture of the photo (`components/PlanCanvas.jsx`): `{ draws, lastDrawMs, tier, key, settled, width, height, failed }`. `draws` counts every draw of the stage's plan canvases, `key` is the draft's in a frame and the picture's without one, `settled` says the drawn key is the one last asked for, `failed` that a plan threw and the last good one is drawn. |
+| `getState().planTier` | Which picture of the photo the stage shows: `"preview"`, `"roi"` (the sharp raster), or null (Split, or before the photo is drawn). The canvas carries it too: `[data-plan-canvas]` with `data-plan-tier`. |
 | `lastSplitExport()` | The last split export: `{ route: "sharp" \| "canvas", paths, windows, board, smaller }`, where `windows` and `board` are the grid the files were cut on (the main process's on the sharp route); null before one and while one runs. Read the files to check their sizes, not this. |
 
 The split tool's stage is a picture of the artboard drawn after the document
 changes: wait for `[data-split-picture="ready"]` (and a `data-split-picture-gen`
-past the one before) before reading the stage or the thumbnails.
+past the one before) before reading the stage or the thumbnails. A tight crop
+of a large photo first shows a soft picture (`data-split-soft-gen`, counted
+apart); `ready`, the generation and the thumbnails are the sharp one's only.
 `e2e/helpers/slices.js` has what the split specs compare files with (`stitch`,
 `sameRaster`, `meanDiff`, `markCentroids`, `windowOf`) and the striped and wave
 photos they make at test time.

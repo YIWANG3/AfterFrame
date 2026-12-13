@@ -6,8 +6,9 @@
 //
 // A node is placed straight from where the document has it on the target, through the
 // plan's M(S3 → target) (projectAttached, projectPlaced): not through the turned photo, as
-// the save before the plan went. A wash covers the photo's box on the target. R4's preview
-// of text on a canvas of its own maps a node the same way, so this is a file of its own.
+// the save before the plan went. A wash covers the photo's box on the target. The stage
+// still shows text and stickers in the DOM, in v1 display units read of the document
+// (doc/shownBasis.js, R4); R5 draws them from the plan, and maps a node the same way.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { legacyFromAttached, legacyFromNode } from "../doc/legacyLayers";
