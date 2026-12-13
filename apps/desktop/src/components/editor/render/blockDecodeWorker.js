@@ -1,6 +1,7 @@
-// Decodes a block of a photo's file (blockDecode.js) off the main thread: one message in
-// ({ blob, box, size, bake }: the file, the box to crop as createImageBitmap takes it, the
-// px to make of it, whether to draw it again), the bitmap out, transferred.
+// Decodes blocks of a photo's file (blockDecode.js) off the main thread: a message in a
+// block ({ id, blob, box, size, bake }: which block, the file, the box to crop as
+// createImageBitmap takes it, the px to make of it, whether to draw it again), the bitmap
+// out, transferred, with its id. One worker takes every block, and is kept (see there).
 //
 // A bitmap of a file with an EXIF orientation other than 1 is drawn on a canvas here first:
 // Chromium keeps the turn apart from its pixels and a bitmaprenderer canvas (canvasOfBitmap)
@@ -9,7 +10,7 @@
 // thread for a block.
 
 self.onmessage = async (event) => {
-  const { blob, box, size, bake } = event.data;
+  const { id, blob, box, size, bake } = event.data;
   try {
     let bitmap = await createImageBitmap(blob, box.x, box.y, box.w, box.h, {
       imageOrientation: "from-image", resizeWidth: size.w, resizeHeight: size.h, resizeQuality: "high",
@@ -20,8 +21,8 @@ self.onmessage = async (event) => {
       bitmap.close();
       bitmap = canvas.transferToImageBitmap();
     }
-    self.postMessage({ ok: true, bitmap }, [bitmap]);
+    self.postMessage({ id, ok: true, bitmap }, [bitmap]);
   } catch (error) {
-    self.postMessage({ ok: false, error: String(error?.message || error) });
+    self.postMessage({ id, ok: false, error: String(error?.message || error) });
   }
 };

@@ -141,35 +141,70 @@ export function fileOf(source, { fetch: get = fetchBlob } = {}) {
   return file;
 }
 
-// One worker a block, ended when it answers: blocks are seconds apart, and the decode's
-// memory goes with it.
-function decodeInWorker(blob, box, size, { bake = false } = {}) {
+// One worker for every block, made at the first and kept: never ended once it has
+// answered. A turned file's block is drawn on a canvas there (blockDecodeWorker.js), and
+// that gives the worker a context on the GPU (Electron 43: an in-memory canvas too, measured
+// 2026-12-13). Ending a worker that has one waits, on the thread that ends it, until the GPU
+// process has finished the context's work; with the GPU taken by the window's frames that
+// held the main thread for tens of seconds (the saves stalled on the macOS CI machine,
+// 2026-12-13: workers ended as they answered). A block answered after its deadline is
+// closed. A worker that never answered (it did not start) holds no context, and is ended.
+let blockWorker = null;
+let lastBlock = 0;
+// Blocks asked for and not answered yet: id → { worker, resolve, reject, timer }.
+const waiting = new Map();
+
+function workerForBlocks() {
+  if (blockWorker) return blockWorker;
+  const worker = new Worker(new URL("./blockDecodeWorker.js", import.meta.url), { type: "module" });
+  let answered = false;
+  worker.onmessage = (event) => {
+    answered = true;
+    const { id, ok, bitmap, error } = event.data || {};
+    const block = waiting.get(id);
+    if (!block) {
+      bitmap?.close?.();
+      return;
+    }
+    waiting.delete(id);
+    clearTimeout(block.timer);
+    if (ok) block.resolve(bitmap);
+    else block.reject(new Error(error || "the block was not decoded"));
+  };
+  worker.onerror = (event) => {
+    event.preventDefault?.();
+    // An error in a block it took: the worker goes on, and the block's deadline answers it.
+    if (answered) return;
+    if (blockWorker === worker) blockWorker = null;
+    worker.terminate();
+    for (const [id, block] of waiting) {
+      if (block.worker !== worker) continue;
+      waiting.delete(id);
+      clearTimeout(block.timer);
+      block.reject(new Error(event.message || "the block's worker did not start"));
+    }
+  };
+  blockWorker = worker;
+  return worker;
+}
+
+export function decodeInWorker(blob, box, size, { bake = false } = {}) {
   return new Promise((resolve, reject) => {
     let worker;
     try {
-      worker = new Worker(new URL("./blockDecodeWorker.js", import.meta.url), { type: "module" });
+      worker = workerForBlocks();
     } catch (error) {
       reject(error);
       return;
     }
+    lastBlock += 1;
+    const id = lastBlock;
     const timer = setTimeout(() => {
-      worker.terminate();
+      waiting.delete(id);
       reject(new Error(`the block's decode did not answer in ${DECODE_DEADLINE_MS} ms`));
     }, DECODE_DEADLINE_MS);
-    worker.onmessage = (event) => {
-      clearTimeout(timer);
-      worker.terminate();
-      const { ok, bitmap, error } = event.data || {};
-      if (ok) resolve(bitmap);
-      else reject(new Error(error || "the block was not decoded"));
-    };
-    worker.onerror = (event) => {
-      clearTimeout(timer);
-      event.preventDefault?.();
-      worker.terminate();
-      reject(new Error(event.message || "the block's worker did not start"));
-    };
-    worker.postMessage({ blob, box, size, bake });
+    waiting.set(id, { worker, resolve, reject, timer });
+    worker.postMessage({ id, blob, box, size, bake });
   });
 }
 

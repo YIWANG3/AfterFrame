@@ -2,7 +2,7 @@
 // is turned, the box Chromium is asked for in each of the eight EXIF orientations, and the
 // file fetched once a photo.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { blockToS1, decodeBlock, decodeBoxOf, fileOf, orientationOf } from "./blockDecode";
 
@@ -126,5 +126,119 @@ describe("decodeBlock", () => {
     const wrong = bitmap(149, 100);
     await expect(decodeBlock(photo(), BLOCK, { fetch: async () => file(pngHead("IDAT")), decode: async () => wrong })).rejects.toThrow("149");
     expect(wrong.close).toHaveBeenCalled();
+  });
+});
+
+// The worker every block is decoded in: one, kept, never ended once it has answered (a
+// worker that drew on a canvas holds a GPU context, and ending it waits for the GPU).
+describe("decodeInWorker", () => {
+  // The worker is module state: a fresh copy of the module for each test.
+  async function load() {
+    vi.resetModules();
+    return import("./blockDecode");
+  }
+
+  // A Worker that answers only when the test says so (answer / fail).
+  function stubWorker() {
+    const made = [];
+    class FakeWorker {
+      constructor(url, options) {
+        this.url = String(url);
+        this.options = options;
+        this.posted = [];
+        this.terminate = vi.fn();
+        made.push(this);
+      }
+
+      postMessage(message) {
+        this.posted.push(message);
+      }
+
+      answer(message, reply) {
+        this.onmessage?.({ data: { id: message.id, ...reply } });
+      }
+
+      fail(message) {
+        this.onerror?.({ message, preventDefault() {} });
+      }
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    return made;
+  }
+
+  const blob = new Blob([new Uint8Array(4)]);
+  const box = { x: 0, y: 0, w: 300, h: 200 };
+  const size = { w: 150, h: 100 };
+  const bitmap = () => ({ width: 150, height: 100, close: vi.fn() });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("decodes every block in one worker it never ends, each answer to its own block", async () => {
+    const made = stubWorker();
+    const { decodeInWorker } = await load();
+    const first = decodeInWorker(blob, box, size, { bake: true });
+    const second = decodeInWorker(blob, box, size);
+    expect(made).toHaveLength(1);
+    const [worker] = made;
+    expect(worker.url).toMatch(/blockDecodeWorker/);
+    expect(worker.posted.map(({ id, bake }) => ({ id, bake }))).toEqual([{ id: 1, bake: true }, { id: 2, bake: false }]);
+    const a = bitmap();
+    const b = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: b });
+    worker.answer(worker.posted[0], { ok: true, bitmap: a });
+    expect(await first).toBe(a);
+    expect(await second).toBe(b);
+    const third = decodeInWorker(blob, box, size);
+    worker.answer(worker.posted[2], { ok: false, error: "not a JPEG" });
+    await expect(third).rejects.toThrow("not a JPEG");
+    expect(made).toHaveLength(1);
+    expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
+  it("gives up a block at its deadline, closes the bitmap that comes after it, and keeps the worker", async () => {
+    vi.useFakeTimers();
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    const late = decodeInWorker(blob, box, size, { bake: true });
+    const refused = expect(late).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await refused;
+    const [worker] = made;
+    const after = bitmap();
+    worker.answer(worker.posted[0], { ok: true, bitmap: after });
+    expect(after.close).toHaveBeenCalled();
+    expect(worker.terminate).not.toHaveBeenCalled();
+    const next = decodeInWorker(blob, box, size);
+    const fine = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: fine });
+    expect(await next).toBe(fine);
+    expect(made).toHaveLength(1);
+  });
+
+  it("ends a worker that did not start, refuses the blocks it had, and makes another for the next", async () => {
+    const made = stubWorker();
+    const { decodeInWorker } = await load();
+    const one = decodeInWorker(blob, box, size);
+    const two = decodeInWorker(blob, box, size);
+    made[0].fail("could not load the module");
+    await expect(one).rejects.toThrow("could not load the module");
+    await expect(two).rejects.toThrow("could not load the module");
+    expect(made[0].terminate).toHaveBeenCalledTimes(1);
+    const three = decodeInWorker(blob, box, size);
+    expect(made).toHaveLength(2);
+    const fine = bitmap();
+    made[1].answer(made[1].posted[0], { ok: true, bitmap: fine });
+    expect(await three).toBe(fine);
+    // An error after it has answered: the worker goes on.
+    made[1].fail("an error in a block");
+    expect(made[1].terminate).not.toHaveBeenCalled();
+    const four = decodeInWorker(blob, box, size);
+    expect(made).toHaveLength(2);
+    const again = bitmap();
+    made[1].answer(made[1].posted[1], { ok: true, bitmap: again });
+    expect(await four).toBe(again);
   });
 });
