@@ -1,7 +1,8 @@
 // What the web shell takes of the files it is given, a drop and the picker
 // alike, and how it counts the ones it doesn't. The browser bridge stages by
 // it (api/browser/files.js); a drop (App) and the picker's import report count
-// by it, so the two say the same of the same file.
+// by it, so the two say the same of the same file. A drop also tells the
+// folders in it apart (droppedFolders), which the web shell doesn't take.
 
 import { extensionOf, kindOf } from "../../shared/formats.mjs";
 
@@ -24,6 +25,22 @@ export function webImportKind(file) {
   if (kind) return "desktop";
   if (!extensionOf(name) && BROWSER_NATIVE_TYPES.has(file?.type)) return "image";
   return "unsupported";
+}
+
+// The folders a drop brought, as indexes into its dataTransfer.files (the
+// browser hands a folder over as a File with no type, and its name may look
+// like any extension). The web shell takes files, not folders. Read while the
+// drop event runs: its items can't be read after it.
+export function droppedFolders(dataTransfer) {
+  const folders = new Set();
+  // dataTransfer.files lists the items of kind "file", in their order.
+  const items = Array.from(dataTransfer?.items || []).filter((item) => item.kind === "file");
+  items.forEach((item, index) => {
+    try {
+      if (item.webkitGetAsEntry?.()?.isDirectory) folders.add(index);
+    } catch { /* no entry to read: taken as a file */ }
+  });
+  return folders;
 }
 
 // The files the web shell was given and doesn't take, as its messages count

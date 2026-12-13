@@ -5,7 +5,7 @@ import { filterTitle, fileName } from "./utils/format";
 import { parentDir } from "./components/editor/pathParts";
 import { importTargets } from "./utils/importTargets";
 import { skippedUnsupportedToast } from "./utils/skippedFiles";
-import { countWebSkipped } from "./utils/webImport";
+import { countWebSkipped, droppedFolders } from "./utils/webImport";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 
 // Web save targets are blob URLs — show the human filename (carried in the
@@ -961,11 +961,20 @@ export default function App() {
     event.preventDefault();
     const paths = [];
     const left = [];
-    for (const file of event.dataTransfer.files) {
+    // The desktop imports a dropped folder by its path. The web shell takes
+    // files only, and a folder would read as a file of no known type.
+    const folders = api.can("fileSystem") ? new Set() : droppedFolders(event.dataTransfer);
+    let skippedFolders = 0;
+    for (const [index, file] of Array.from(event.dataTransfer.files).entries()) {
+      if (folders.has(index)) {
+        skippedFolders += 1;
+        continue;
+      }
       const p = api.getPathForFile(file) || file.path;
       if (p) paths.push(p);
       else left.push(file);
     }
+    if (skippedFolders > 0) pushToast({ title: t("webFolderSkipped", { count: skippedFolders }), ttl: 6000 });
     // The web bridge takes the photo formats only (utils/webImport.js): say
     // what it left instead of dropping it without a word, RAW, video and audio
     // as the desktop app's, any other type by extension. The desktop resolves

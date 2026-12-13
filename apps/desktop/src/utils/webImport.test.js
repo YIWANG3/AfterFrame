@@ -1,8 +1,8 @@
-// What the web shell takes from a drop or the picker, and how it counts the
-// files it doesn't take.
+// What the web shell takes from a drop or the picker, how it counts the files
+// it doesn't take, and which of a drop's files are folders.
 
 import { describe, expect, it } from "vitest";
-import { countWebSkipped, webImportKind } from "./webImport";
+import { countWebSkipped, droppedFolders, webImportKind } from "./webImport";
 
 const file = (name, type = "", webkitRelativePath = "") => ({ name, type, webkitRelativePath });
 
@@ -60,5 +60,27 @@ describe("countWebSkipped", () => {
 
   it("is nothing for nothing", () => {
     expect(countWebSkipped([])).toEqual({ desktop: 0, unsupported: { count: 0, by_extension: {} } });
+  });
+});
+
+describe("droppedFolders", () => {
+  const item = (kind, entry) => ({ kind, webkitGetAsEntry: () => entry });
+  it("gives the folders' places among the dropped files", () => {
+    expect(droppedFolders({
+      items: [
+        item("string", null),
+        item("file", { isDirectory: false }),
+        item("file", { isDirectory: true }),
+        { kind: "file" },
+        item("file", null),
+        { kind: "file", webkitGetAsEntry: () => { throw new Error("gone"); } },
+        item("file", { isDirectory: true }),
+      ],
+    })).toEqual(new Set([1, 5]));
+  });
+
+  it("is none without items", () => {
+    expect(droppedFolders(undefined)).toEqual(new Set());
+    expect(droppedFolders({ files: [] })).toEqual(new Set());
   });
 });

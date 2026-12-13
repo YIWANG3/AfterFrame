@@ -181,6 +181,8 @@
   "watchedCatchUpTitle_other": "{{count}} new files in synced folders",
   "watchedCatchUpMsg": "Importing them now…",
   "webUnsupportedFiles": "{{count}} file(s) skipped: video, audio and RAW require the desktop app",
+  "webFolderSkipped_one": "Skipped 1 folder: drop the photos inside it instead",
+  "webFolderSkipped_other": "Skipped {{count}} folders: drop the photos inside them instead",
   "smartCollection": {
     "saved": "Smart collection saved",
     "updated": "Smart collection updated",

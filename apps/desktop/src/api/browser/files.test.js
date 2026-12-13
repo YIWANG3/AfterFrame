@@ -20,11 +20,13 @@ const ended = async (jobId) => {
 describe("the import's report", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("names the photos the browser couldn't decode; a dropped RAW file has no path", async () => {
+  it("names the photos the browser couldn't decode; a dropped RAW file or metadata companion has no path", async () => {
     vi.stubGlobal("createImageBitmap", async (blob) => (blob.name === "broken.jpg" ? cantDecode() : decodes()));
     const raw = new File(["raw"], "IMG_0001.dng", { type: "image/x-adobe-dng" });
-    // The drop counts and names the RAW file itself (App.jsx).
+    // The drop counts and names the RAW file itself (App.jsx), and passes
+    // over the companion without a word.
     expect(fileMethods.getPathForFile(raw)).toBeUndefined();
+    expect(fileMethods.getPathForFile(jpeg("._photo.jpg"))).toBeUndefined();
     const job = await drop([jpeg("photo.jpg"), new File(["text"], "broken.jpg", { type: "image/jpeg" })]);
     expect(await ended(job.jobId)).toEqual({
       ...noReport, already_in_catalog: 0, newly_added: 1, undecodable: { count: 1, paths: ["broken.jpg"] },
@@ -72,8 +74,11 @@ describe("the import's report", () => {
     const firstEnded = await fileMethods.getImportStatus(first.jobId);
     expect(firstEnded.running).toBe(false);
     expect(firstEnded.phaseResults[0].result.undecodable).toEqual({ count: 1, paths: ["broken.jpg"] });
-    // Asked again, it is not the second import's.
-    expect((await fileMethods.getImportStatus(first.jobId)).phaseResults).toEqual([]);
+    // Asked again, it is not the second import's (which is running).
+    const again = await fileMethods.getImportStatus(first.jobId);
+    expect(again.jobId).toBe(first.jobId);
+    expect(again.running).toBe(false);
+    expect(again.phaseResults).toEqual([]);
 
     release();
     expect(await ended(second.jobId)).toEqual({

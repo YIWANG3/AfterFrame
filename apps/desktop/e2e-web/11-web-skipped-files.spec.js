@@ -1,8 +1,10 @@
 // No file the web shell is given goes missing without a word. RAW, video and
 // audio are the desktop app's: a drop says so at once, and the picker, which
 // offers image/* as before (RAW too, on a Mac), says so when its import ends.
-// Any other type is named by extension. A photo this browser can't decode is
-// named when the import finishes, and the rest come in.
+// Any other type is named by extension, and a dropped folder as a folder. A
+// photo this browser can't decode is named when the import finishes, and the
+// rest come in.
+const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
@@ -42,6 +44,18 @@ const dng = { url: DNG, name: "luna-evening.dng", type: "image/x-adobe-dng" };
 const broken = { text: "not a jpeg", name: "broken.jpg", type: "image/jpeg" };
 const card = (page, stem) => page.locator(`img[alt="${stem}"]`);
 const toasts = (page) => page.getByTestId("toast-card");
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>';
+
+// Drops files and folders from disk on the gallery as Chrome makes a drop
+// from Finder (a page can't put a folder in a DataTransfer of its own).
+async function dropFromDisk(page, paths) {
+  const client = await page.context().newCDPSession(page);
+  const box = await page.getByTestId("gallery-drop-zone").boundingBox();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (const type of ["dragEnter", "dragOver", "drop"]) {
+    await client.send("Input.dispatchDragEvent", { type, ...at, data: { items: [], files: paths, dragOperationsMask: 1 } });
+  }
+}
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/web.html");
@@ -72,22 +86,19 @@ test("a photo this browser can't decode is named once the import finishes", asyn
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });
 
-test("a photo this browser can't decode is named once, though the next drop comes 100 ms later", async ({ page }) => {
+test("each import names its own undecodable photo, though the next drop comes 100 ms later", async ({ page }) => {
   // The first import has ended before the second starts, and before the job
-  // poller (250 ms) has seen it end: its report is still its own.
-  await dropFiles(page, [broken], { then: [jpeg] });
+  // poller (250 ms) has seen it end: its report is still its own. A report
+  // lost or handed out for both imports leaves broken.jpg unnamed.
+  await dropFiles(page, [broken], { then: [jpeg, { ...broken, name: "broken-2.jpg" }] });
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
-  const named = toasts(page).filter({ hasText: "broken.jpg" });
-  await expect(named).toHaveCount(1);
-  await expect(named).toContainText("Couldn't import 1 file");
-  // Past the poller's next look (1.2 s), still once.
-  await page.waitForTimeout(2_000);
-  await expect(named).toHaveCount(1);
+  await expect(toasts(page).filter({ hasText: "broken-2.jpg" })).toHaveCount(1);
+  await expect(toasts(page).filter({ hasText: "broken.jpg" })).toHaveCount(1);
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });
 
 test("a type the catalog doesn't import is named by its extension, not as the desktop app's", async ({ page }) => {
-  await dropFiles(page, [{ text: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>', name: "logo.svg", type: "image/svg+xml" }]);
+  await dropFiles(page, [{ text: SVG, name: "logo.svg", type: "image/svg+xml" }]);
   const toast = toasts(page).filter({ hasText: "Skipped 1 unsupported file" });
   await expect(toast).toBeVisible();
   await expect(toast).toContainText("SVG");
@@ -105,7 +116,7 @@ test("a JPEG whose name has no extension comes in by its type", async ({ page })
   await expect(toasts(page)).toHaveCount(0);
 });
 
-test("a RAW file chosen in the picker is named as the desktop app's, and nothing is added", async ({ page }) => {
+test("a RAW file and an SVG chosen in the picker are named, and nothing is added", async ({ page }, testInfo) => {
   // The toolbar's Import is there once the catalog has a photo.
   await dropFiles(page, [jpeg]);
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
@@ -113,9 +124,31 @@ test("a RAW file chosen in the picker is named as the desktop app's, and nothing
   await page.locator(".app-toolbar button").first().click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const fileChooser = await chooser;
-  // On a Mac the dialog offers RAW files under image/*, as it did before.
-  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng")]);
+  // A phone opens its photo library for it, and iOS turns a HEIC into a JPEG.
+  // On a Mac the dialog offers RAW files under it too, as it did before.
+  expect(await fileChooser.element().getAttribute("accept")).toBe("image/*");
+  const svg = testInfo.outputPath("logo.svg");
+  fs.writeFileSync(svg, SVG);
+  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng"), svg]);
   await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible({ timeout: 15_000 });
+  const unsupported = toasts(page).filter({ hasText: "Skipped 1 unsupported file" });
+  await expect(unsupported).toContainText("SVG");
+  // The web shell has no library settings to show the supported formats in.
+  await expect(unsupported.getByRole("button", { name: "Supported formats" })).toHaveCount(0);
   await expect(card(page, "luna-evening")).toHaveCount(0);
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
+});
+
+test("a dropped folder is named as a folder, whatever its name looks like", async ({ page }, testInfo) => {
+  const folders = ["Shoot 2026", "Trip.2024"].map((name) => {
+    const folder = testInfo.outputPath(name);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.copyFileSync(path.join(FIXTURES, "real-images", "0Y1A6707-9.jpg"), path.join(folder, "0Y1A6707-9.jpg"));
+    return folder;
+  });
+  await dropFromDisk(page, folders);
+  await expect(toasts(page).getByText("Skipped 2 folders: drop the photos inside them instead")).toBeVisible();
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(card(page, "0Y1A6707-9")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
 });

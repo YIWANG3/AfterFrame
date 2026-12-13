@@ -238,13 +238,11 @@ export const fileMethods = {
   // pickDirectories opens the browser file picker and returns a staged
   // pseudo-path; startImport ingests whatever was staged under those paths.
   // getPathForFile does the same per dropped File, so drag-drop import works.
-  // It has no path for a file the web shell doesn't take (RAW, video, audio,
-  // other types; utils/webImport.js): the drop counts those and says so (App).
+  // It has a path for a photo only (utils/webImport.js): the drop counts the
+  // RAW, video, audio and other files it has none for and says so (App), and
+  // passes over a macOS metadata companion without a word.
   pickDirectories: () => pickFiles(),
-  getPathForFile: (file) => {
-    const kind = webImportKind(file);
-    return (kind === "image" || kind === "ignore") ? stageFiles([file]) : undefined;
-  },
+  getPathForFile: (file) => (webImportKind(file) === "image" ? stageFiles([file]) : undefined),
   startImport: async ({ imageDirs = [], rawDirs = [] } = {}) => {
     // A second drop while decoding extends this browser job. Count the
     // files yet to be read too, or two drops can exceed the session limit.
