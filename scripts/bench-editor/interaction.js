@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, planDraws, medianOf, fmt } = require("./lib");
+const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, counted, planDraws, medianOf, fmt } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const { captureElement } = require(path.join(DESKTOP, "e2e/helpers/screenshot.js"));
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -197,7 +197,9 @@ async function main() {
         await window.evaluate(() => window.__afterframeTest.redo()); await pause(150);
       }
     });
-    await windowSegments({ app, window, record, timed, api, openPhoto, wiggle, pause });
+    await splitLutSegment({ window, timed, openPhoto, userDataDir: ctx.userDataDir });
+    // ONLY=split-lut alone skips what the window view's segments set up.
+    if (!ONLY.length || ONLY.some((k) => k !== "split-lut")) await windowSegments({ app, window, record, timed, api, openPhoto, wiggle, pause });
     if (process.env.EXTRA) await require(path.resolve(process.env.EXTRA))({ window, app, record: (k, fn) => record(k, fn, true), drag, wiggle, pause, state, page, box });
     console.log("metrics", fmt(await metrics(app)));
   } finally {
@@ -437,6 +439,104 @@ async function windowSegments({ app, window, record, timed, api, openPhoto, wigg
       result.laplacianRms = +laplacianRms({ data, width: info.width, height: info.height, channels: info.channels }).toFixed(3);
     }
     return result;
+  });
+}
+
+// A LUT of n³ points: what `f` makes of each (r, g, b in 0..1).
+function cubeText(n, f) {
+  const rows = [];
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) rows.push(f(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(" "));
+  return `LUT_3D_SIZE ${n}\n${rows.join("\n")}\n`;
+}
+
+// Split under a LUT (#615): a 33³ LUT that squares each channel, at full strength, on a
+// crop of the photo's middle 85 % (`preview`: drawn from the preview, which a straightened
+// photo whole could not be cropped to) and of its middle 30 % (`crop0.3`: from the window's
+// raster, made in the LUT tool first). For each, into Split
+// from the LUT tool on the photo just opened (`first`), then, in Split, the crop made 2 %
+// smaller, drawn, and undone (`undo`): from the step to data-split-picture="ready" of a
+// new generation (`ms`), the renderer's main-thread time meanwhile (CDP's TaskDuration,
+// `taskMs`), the LUT's bands graded (the workers' "apply" messages, `bands`; four a grade
+// where the save grades) and their megapixels, the main-thread readbacks (lib.js), and what
+// it was drawn from. SPLIT_LUT_ANGLE=7 straightens the photo too. Runs on any renderer that
+// has the split tool's picture (R3 on): what is not there is reported as null.
+async function splitLutSegment({ window, timed, openPhoto, userDataDir }) {
+  if (process.env.SKIPBASE || !want("split-lut")) return;
+  const angle = Number(process.env.SPLIT_LUT_ANGLE || 0);
+  const pack = path.join(userDataDir, "afterframe", "luts", "Bench Split");
+  fs.mkdirSync(pack, { recursive: true });
+  fs.writeFileSync(path.join(pack, "Bench Square.cube"), cubeText(33, (r, g, b) => [r * r, g * g, b * b]));
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send("Performance.enable");
+  const taskMs = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration").value * 1000;
+  const waitFor = (fn, arg, timeout = 30000) => window.waitForFunction(fn, arg, { timeout, polling: 100 });
+  // The LUT's bands sent to its workers, counted from now on.
+  await window.evaluate(() => {
+    if (window.__lutApplies) return;
+    window.__lutApplies = { n: 0, px: 0 };
+    const real = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message?.type === "apply") {
+        window.__lutApplies.n += 1;
+        window.__lutApplies.px += (message.buffer?.byteLength ?? 0) / 4;
+      }
+      return real.call(this, message, ...rest);
+    };
+  });
+  // `step` ("split" or a test api method) to a new picture ready: its numbers.
+  const measure = async (step) => {
+    const [t0, r0] = [await taskMs(), await readbacks(window)];
+    const got = await window.evaluate(async (what) => {
+      const gen = () => document.querySelector("[data-split-picture-gen]")?.getAttribute("data-split-picture-gen") ?? null;
+      const ready = () => !!document.querySelector("[data-split-picture='ready']");
+      const was = gen();
+      const a0 = { ...window.__lutApplies };
+      const start = performance.now();
+      if (what === "split") window.__afterframeTest.openTool("split");
+      else window.__afterframeTest[what]();
+      await new Promise((resolve, reject) => {
+        const tick = () => {
+          if (gen() !== null && gen() !== was && ready()) return resolve();
+          if (performance.now() - start > 30000) return reject(new Error("the split's picture not ready in 30 s"));
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      return {
+        ms: performance.now() - start,
+        bands: window.__lutApplies.n - a0.n,
+        mpx: (window.__lutApplies.px - a0.px) / 1e6,
+        from: window.__afterframeTest.getSplitState().picture?.from ?? null,
+      };
+    }, step);
+    const [t1, r1] = [await taskMs(), await readbacks(window)];
+    return { ms: Math.round(got.ms), taskMs: Math.round(t1 - t0), bands: got.bands, mpx: +got.mpx.toFixed(2), readbacks: r1.total - r0.total, from: got.from };
+  };
+  await timed("split-lut", async () => {
+    const out = {};
+    for (const [name, share] of [["preview", 0.85], ["crop0.3", 0.3]]) {
+      await openPhoto();
+      await pause(1500);
+      await api(window, "setTool", "lut");
+      await api(window, "refreshLuts");
+      await window.locator("[data-lut-cell][data-lut-name='Bench Square']").first().click();
+      await waitFor(() => window.__afterframeTest.getLutState().gradedReady === true);
+      await window.getByTestId("lut-strength").fill("100");
+      await waitFor(() => window.__afterframeTest.getLutState().lut?.strength === 1);
+      await cropTo(window, share, angle);
+      await api(window, "waitForRender");
+      if (share < 1) await waitFor(() => !!window.__afterframeTest.getRoi?.()?.key, null).catch(() => {});
+      await pause(1500);
+      const first = await measure("split");
+      await pause(800);
+      await cropTo(window, share * 0.98, angle);
+      await waitFor(() => document.querySelector("[data-split-picture='ready']") && window.__afterframeTest.getSplitState().picture?.status === "ready");
+      await pause(1500);
+      const undo = await measure("undo");
+      await pause(800);
+      Object.assign(out, Object.fromEntries(Object.entries({ first, undo }).flatMap(([when, m]) => Object.entries(m).map(([k, v]) => [`${name}-${when}-${k}`, v]))));
+    }
+    return out;
   });
 }
 

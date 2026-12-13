@@ -32,6 +32,8 @@ node scripts/bench-editor/interaction.js p45
 - `split-region-drag`：拆图工具里来回拖拆图框，前后的 `data-split-picture-gen`（拖的时候舞台图不重画，它就不变）。
 - `split-enter`：每次重新打开照片，从 `openTool("split")` 到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；`firstWasSoft` 先到的是软图），软图上台的时间（`softAtMs`）和那一次画的时间（`softMs`，有软图时才有）、清晰图从哪来（`from`：`preview`、`roi`、`block`、`whole`、`stored`）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
 
+- `split-lut`（#615）：拆图带 LUT（每个通道平方的 33³ LUT，强度 100%，写进临时 userData 的库）。两种：裁到中间 85%（`preview`，从预览画；拉直的整张裁不了满幅）和裁到中间 30%（`crop0.3`，在 LUT 工具里先等 ROI 栅格）。每种先重新打开照片、在 LUT 工具里选好 LUT，再从 LUT 工具进拆图（`first`）；然后在拆图里把裁剪缩小 2%、等画好，再撤销（`undo`）。每一下报：到新一代的 `data-split-picture="ready"` 的毫秒数（`ms`）、这段里渲染进程主线程的时间（CDP 的 `TaskDuration` 差，`taskMs`）、交给 LUT worker 调的行带数（`bands`，按保存的调色器一次 4 带）和兆像素（`mpx`）、主线程读回（`readbacks`）、从哪张画的（`from`）。`SPLIT_LUT_ANGLE=7` 再拉直 7°。`ONLY=split-lut` 只跑它，跳过窗口视图那一串的准备。R3 起有拆图舞台图的渲染层都能跑（main、R4 的「之前」），拿不到的数是 null。
+
 `REPS=5` 每段跑五次，最后打一行 `median`（各数的中位）。`WINDOW=2560x1440` 先把窗口调到那么大；macOS 的窗口不比屏幕的工作区高，调不到时改用 CDP 把页面的视口设成那么大（`Emulation.setDeviceMetricsOverride`，像素密度照屏幕的），开头打一行实际的 `innerWidth`、`innerHeight`、`devicePixelRatio`，用了视口的带 `emulated`。每段都报 `draws`（这段里舞台上照片的画画了几次，`getPlanCanvas().draws` 的差）和 `readbacks`（主线程 GPU 读回的次数差，见下）。
 
 ```bash
