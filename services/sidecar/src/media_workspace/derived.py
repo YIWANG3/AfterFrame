@@ -124,9 +124,11 @@ def register_image_file(
     replaced it). It keeps its asset_id; it joins the origin's resource set
     where it can leave its old one whole (see _rejoin_origin), and a
     collage's sources become the new ones. Where the catalog still has its
-    old size and time, its previews, colours and look-alike measures are
-    made again; where it has the new ones, an auto-sync folder's watcher
-    re-read the file first (watched.refresh_paths), and made them.
+    old size and time, its previews and colours are made again, and its
+    look-alike measures dropped for the look-alike pass to take again (see
+    _remake_previews); where it has the new ones, an auto-sync folder's
+    watcher got there first: its auto import re-read the file and forced its
+    previews (job_runner's force_paths), and measured it.
     """
     image_path = image_path.resolve()
     before = _file_stats(connection, image_path)
@@ -221,7 +223,7 @@ def register_image_file(
 
     preview_service = PreviewService(catalog)
     if rewritten:
-        _remake_previews(connection, preview_service, image_path)
+        _remake_previews(connection, preview_service, asset_id, image_path)
     row = None if rewritten else connection.execute(
         """
         SELECT asset_id, asset_type, canonical_path, extension,
@@ -283,14 +285,21 @@ def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:
     return None if row is None else (int(row["file_size"]), str(row["modified_time"]))
 
 
-def _remake_previews(connection, preview_service: PreviewService, image_path: Path) -> None:
+def _remake_previews(connection, preview_service: PreviewService, asset_id: str, image_path: Path) -> None:
     """Both previews of a file written anew, which are of the old picture,
-    and the colours and look-alike measures read off the thumbnail, which
-    the passes that fill them in never take again for a photo that has
-    them (as watched.refresh_overwritten does for the editor's Overwrite)."""
+    and the colours read off the thumbnail, which the colours pass never
+    takes again for a photo that has them (as watched.refresh_overwritten
+    does for the editor's Overwrite). Its look-alike measures are of the old
+    picture too, and are dropped rather than taken here: measuring one photo
+    loads the look-alike index of the whole library (VisualIndex), on the
+    interactive lane quick-register runs on, once for each file of a set
+    written over. Without them it is a photo the look-alike pass has not
+    measured yet (list_assets_missing_visual), as every new export is."""
+    connection.execute("DELETE FROM asset_visual WHERE asset_id = ?", (asset_id,))
+    connection.commit()
     try:
         for kind in ("preview", "preview-hd"):
-            preview_service.generate_batch(connection, kind=kind, force=True, paths=[image_path])
+            preview_service.generate_batch(connection, kind=kind, force=True, paths=[image_path], analyze_visual=False)
     except Exception as e:
         print(f"Warning: preview generation failed: {e}", file=sys.stderr)
 

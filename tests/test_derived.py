@@ -394,10 +394,39 @@ class RewrittenFileTest(unittest.TestCase):
         self.assertGreater(green, 150)
         self.assertLess(max(red, blue), 60)
 
+    def test_a_file_written_over_is_left_for_the_look_alike_pass_to_measure_again(self) -> None:
+        """Its hash and feature print are of the old picture. They are dropped,
+        not measured here: that loads the look-alike index of the whole
+        library, for each file of a set written over, on the lane the app's
+        own requests wait on."""
+        from unittest import mock
+
+        from media_workspace.db.visual import VisualAnalyzer, list_assets_missing_visual
+        from media_workspace.preview_service import PreviewService
+
+        _write_solid(self.panel, (255, 0, 255), 30, 10)
+        unrelated = register_image_file(self.connection, self.catalog, self.panel)["asset_id"]
+        # The look-alike pass, as after an import: it measures a photo without measures.
+        PreviewService(self.catalog).generate_batch(self.connection, kind="preview", paths=[self.panel])
+        measured = "SELECT COUNT(*) AS n FROM asset_visual WHERE asset_id = ?"
+        self.assertEqual(self.connection.execute(measured, (unrelated,)).fetchone()["n"], 1)
+        self._rewrite(self.panel, (0, 200, 0), 40, 40)
+        with mock.patch("media_workspace.preview_service.VisualAnalyzer", wraps=VisualAnalyzer) as analyzer:
+            register_image_file(self.connection, self.catalog, self.panel, origin_path=self.origin)
+        analyzer.assert_not_called()
+        self.assertEqual(self.connection.execute(measured, (unrelated,)).fetchone()["n"], 0)
+        self.assertIn(unrelated, [row["asset_id"] for row in list_assets_missing_visual(self.connection, embedding_model=None)])
+        # Its previews and colours are of the new picture all the same.
+        self.assertGreater(self._preview_colour(unrelated)[1], 170)
+        self.assertTrue(self._colours(unrelated))
+
     def test_a_file_an_auto_sync_folder_read_again_first_still_joins_the_photo(self) -> None:
-        """The folder's watcher re-reads a changed file once it has been quiet
-        for a while (watched.refresh_paths): it can come before the export
-        registers it, and the catalog has its new size and time by then."""
+        """An auto-sync folder's watcher hands a changed file to an auto
+        import once it has been quiet for a while, which re-reads it and
+        forces its previews (job_runner's force_paths). That can come before
+        the export registers it, and the catalog has its new size and time by
+        then. watched.refresh_paths, which does the same to the catalog,
+        stands in for the import here."""
         from media_workspace.watched import refresh_paths
 
         _write_solid(self.panel, (255, 0, 255), 30, 10)
