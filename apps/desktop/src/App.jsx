@@ -2101,7 +2101,8 @@ export default function App() {
                 <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-app/85 backdrop-blur-sm">
                   <div className="rounded-xl border-2 border-dashed border-[rgb(var(--accent-color))] bg-chrome/90 px-8 py-6 text-center shadow-overlay">
                     <div className="text-[15px] font-medium text-text">{t("drop.title")}</div>
-                    <div className="mt-1 text-[12px] text-muted2">{t("drop.subtitle")}</div>
+                    {/* The web shell takes photos, not folders (handleGalleryDrop). */}
+                    <div className="mt-1 text-[12px] text-muted2">{t(api.can("fileSystem") ? "drop.subtitle" : "drop.subtitleWeb")}</div>
                   </div>
                 </div>
               )}

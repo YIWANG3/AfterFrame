@@ -161,6 +161,8 @@ test("dragging files over the gallery shows the drop affordance and leaving hide
   });
   await zone.dispatchEvent("dragover", { dataTransfer: dt });
   await expect(ctx.window.getByText("Drop to import")).toBeVisible();
+  // The desktop imports a dropped folder (the web shell says photos only).
+  await expect(ctx.window.getByText("Files and folders will be added to the catalog")).toBeVisible();
   await zone.dispatchEvent("dragleave", { dataTransfer: dt, relatedTarget: null });
   await expect(ctx.window.getByText("Drop to import")).toHaveCount(0);
   // A synthetic File has no on-disk path, so the drop resolves nothing to

@@ -1,9 +1,9 @@
 // No file the web shell is given goes missing without a word. RAW, video and
 // audio are the desktop app's: a drop says so at once, and the picker, which
 // offers image/* as before (RAW too, on a Mac), says so when its import ends.
-// Any other type is named by extension, and a dropped folder as a folder. A
-// photo this browser can't decode is named when the import finishes, and the
-// rest come in.
+// Any other type is named by extension, and a dropped folder as a folder, so
+// the drop zone promises photos only. A photo this browser can't decode is
+// named when the import finishes, and the rest come in.
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
@@ -184,6 +184,20 @@ test("a folder dropped between a photo and a RAW file is the one passed over", a
   await expect(toasts(page)).toHaveCount(2);
   await expect(card(page, "B0016108")).toHaveCount(0);
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
+});
+
+test("dragged over the gallery, the drop zone promises photos, not folders", async ({ page }, testInfo) => {
+  // The gallery, and its drop zone, are there once the catalog has a photo.
+  await dropFiles(page, [jpeg]);
+  await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
+  const drag = await dragFromDisk(page, [folderWith(testInfo, "Shoot 2026", "B0016108.jpg")]);
+  await expect(page.getByText("Drop to import")).toBeVisible();
+  await expect(page.getByText("Photos will be added to the catalog")).toBeVisible();
+  await expect(page.getByText("Files and folders will be added to the catalog")).toHaveCount(0);
+  await drag.drop();
+  await expect(toasts(page).getByText("Skipped 1 folder: drop the photos inside it instead")).toBeVisible();
+  await expect(page.getByText("Drop to import")).toHaveCount(0);
+  await expect(card(page, "B0016108")).toHaveCount(0);
 });
 
 test("macOS metadata companions are passed over: a RAW file dropped with two is counted alone", async ({ page }) => {

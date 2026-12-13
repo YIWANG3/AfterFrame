@@ -23,7 +23,8 @@
   "ratingFailed": "Could not save rating",
   "drop": {
     "title": "Drop to import",
-    "subtitle": "Files and folders will be added to the catalog"
+    "subtitle": "Files and folders will be added to the catalog",
+    "subtitleWeb": "Photos will be added to the catalog"
   },
   "welcome": {
     "title": "Welcome to AfterFrame",
