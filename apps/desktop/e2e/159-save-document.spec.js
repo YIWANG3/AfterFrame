@@ -950,6 +950,10 @@ for (const background of ["#ffffff", "#000000"]) {
       tpl = (await ctx.window.evaluate(() => window.mediaWorkspace.listFrameTemplates())).find((t) => t.name === name) ?? null;
       return tpl?.id ?? null;
     }).toBeTruthy();
+    // The main process has it before the editor does: the editor has it once the main
+    // process's answer is in and drawn, and the backdoor puts a template on by what the
+    // editor has. Its cell in the panel is that; then it is put on once.
+    await expect(ctx.window.locator(`[data-frame-template="${tpl.id}"]`)).toHaveCount(1);
     await applyTemplate(tpl.id);
     const componentOn = async () => (await backdoor("getDocument")).artboards[0].children.find(({ id }) => id === "frame")?.component ?? "";
     await expect.poll(async () => (await componentOn()).startsWith(`${tpl.id}@`)).toBe(true);
