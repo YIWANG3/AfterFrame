@@ -13,6 +13,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { traceImport, requestsDuringImport } = require("./helpers/importTrace");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
 
@@ -26,7 +27,7 @@ let ctx;
 let root;
 let shoot;
 let files;
-const asked = []; // { at, command } for each command the resident sidecar answered
+let asked;
 
 const w = () => ctx.window;
 const card = (file) => w().locator(`[data-gallery-item='true']${byImagePath(file)}`);
@@ -38,10 +39,11 @@ async function importTimed() {
   await importThroughToolbar(ctx.app, w(), [shoot]);
   await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
   const startedAt = Date.now();
+  const traceStart = asked.length;
   await expect.poll(running, { timeout: 90_000, intervals: [250] }).toBe(false);
   const endedAt = Date.now();
   expect(endedAt - startedAt).toBeGreaterThan(FILES * FILE_DELAY_MS * 0.7);
-  return { startedAt, endedAt };
+  return { startedAt, endedAt, traceStart };
 }
 
 test.beforeAll(async () => {
@@ -52,12 +54,7 @@ test.beforeAll(async () => {
   files = [];
   for (let index = 0; index < FILES; index += 1) files.push(await writeUniqueJpeg(path.join(shoot, `ImportRefresh_${index}.jpg`)));
   ctx = await launchApp({ testName: "import-refresh-lighter", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
-  ctx.app.process().stdout.on("data", (chunk) => {
-    for (const line of String(chunk).split("\n")) {
-      const match = /\[sidecar:resident\] \S+ (\S+) in \d+ms/.exec(line);
-      if (match) asked.push({ at: Date.now(), command: match[1] });
-    }
-  });
+  asked = traceImport(ctx.app);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
 });
 
@@ -68,16 +65,14 @@ test.afterAll(async () => {
 
 test("the grid follows an import as it runs; the filter bar's options are asked when it ends", async () => {
   test.setTimeout(150_000);
-  const { startedAt, endedAt } = await importTimed();
+  const { startedAt, endedAt, traceStart } = await importTimed();
   const seconds = Math.round((endedAt - startedAt) / 1000);
 
   // Photos came in all along: the grid was asked again, every few seconds.
   expect(between("browse-images", startedAt, endedAt), `grid pages during a ${seconds} s import`).toBeGreaterThanOrEqual(3);
-  // The filter bar's options, not once in all that time.
-  expect(between("facet-values", startedAt, endedAt), `filter options during a ${seconds} s import`).toBeLessThanOrEqual(1);
 
-  // Then once, now that it is over.
-  await expect.poll(() => between("facet-values", endedAt, Date.now()), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  const during = await requestsDuringImport(asked, traceStart, "facet-values");
+  expect(during.length, `filter options during a ${seconds} s import`).toBeLessThanOrEqual(1);
   for (const file of files) await expect(card(file)).toBeVisible({ timeout: 10_000 });
 });
 

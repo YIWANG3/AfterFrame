@@ -1,91 +1,36 @@
-// Global Settings tab for AI Repaint providers. Reads/writes the same
-// aiPreferences store as the editor's AiRepaintPanel (which reloads prefs on
-// open) and the MCP repaint_asset tool, so the three stay in sync:
-// providers + credentials, the active provider, and each provider's model.
-
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { ActiveRadio, Group, Callout, IconActionButton, SecondaryButton } from "../../../src/components/settings/SettingsPrimitives";
 import { getProviderType, ProviderModal } from "./providers";
 import { dedupeModels } from "../../../src/utils/aiModels";
-import api from "../../../src/api";
+import {
+  activateProvider, modelsFor, refreshModels, removeProvider, saveProvider, selectModel, useRepaintPreferences,
+} from "./preferences";
 import { Select } from "../../../src/ui";
 
 export default function RepaintSettings() {
   const { t } = useTranslation("settings");
-  const [prefs, setPrefs] = useState(null);
+  const prefs = useRepaintPreferences();
   const [modal, setModal] = useState(null); // { mode: "new"|"edit", instance }
   const [refreshing, setRefreshing] = useState({});
 
-  useEffect(() => {
-    void (async () => {
-      const p = (await api.getAiPreferences()) || {};
-      setPrefs({ providers: [], activeProvider: null, selectedModels: {}, modelsCache: {}, ...p });
-    })();
-  }, []);
-
-  function persist(patch) {
-    setPrefs((current) => {
-      const next = { ...current, ...patch };
-      void api.saveAiPreferences(next);
-      return next;
-    });
-  }
-
-  function modelOptions(inst) {
-    const cached = prefs.modelsCache?.[inst.id];
-    const models = Array.isArray(cached) && cached.length ? cached : getProviderType(inst.type)?.defaultModels || [];
-    return dedupeModels(models).map((m) => ({ value: m.id, label: m.name || m.id }));
-  }
-
-  async function refreshModels(inst) {
+  async function refresh(inst) {
     setRefreshing((r) => ({ ...r, [inst.id]: true }));
     try {
-      const models = await api.listAiModels(inst.id, inst.type);
-      if (Array.isArray(models) && models.length) {
-        const selected = prefs.selectedModels?.[inst.id];
-        persist({
-          modelsCache: { ...prefs.modelsCache, [inst.id]: models },
-          selectedModels: {
-            ...prefs.selectedModels,
-            [inst.id]: models.some((m) => m.id === selected) ? selected : models[0].id,
-          },
-        });
-      }
+      await refreshModels(inst);
     } finally {
       setRefreshing((r) => ({ ...r, [inst.id]: false }));
     }
   }
 
   async function handleSave(inst, tokenValue) {
-    const exists = prefs.providers.some((p) => p.id === inst.id);
-    const providers = exists
-      ? prefs.providers.map((p) => (p.id === inst.id ? { id: inst.id, type: inst.type, name: inst.name } : p))
-      : [...prefs.providers, { id: inst.id, type: inst.type, name: inst.name }];
-    if (tokenValue) {
-      await api.setAiProviderToken(inst.id, tokenValue);
-    }
-    persist({
-      providers,
-      activeProvider: prefs.activeProvider || inst.id,
-    });
+    await saveProvider(inst, tokenValue, modal.mode);
     setModal(null);
   }
 
   async function handleDelete(instanceId) {
-    await api.deleteAiProviderToken(instanceId);
-    const providers = prefs.providers.filter((p) => p.id !== instanceId);
-    const selectedModels = { ...prefs.selectedModels };
-    const modelsCache = { ...prefs.modelsCache };
-    delete selectedModels[instanceId];
-    delete modelsCache[instanceId];
-    persist({
-      providers,
-      selectedModels,
-      modelsCache,
-      activeProvider: prefs.activeProvider === instanceId ? providers[0]?.id || null : prefs.activeProvider,
-    });
+    await removeProvider(instanceId);
     setModal(null);
   }
 
@@ -116,7 +61,7 @@ export default function RepaintSettings() {
               >
                 <ActiveRadio
                   active={active}
-                  onClick={() => persist({ activeProvider: inst.id })}
+                  onClick={() => activateProvider(inst.id)}
                   title={active ? t("repaint:settings.activeProvider") : t("repaint:settings.makeActive")}
                 />
                 <div className="min-w-0 flex-1">
@@ -133,12 +78,12 @@ export default function RepaintSettings() {
                 <Select
                   size="md"
                   value={prefs.selectedModels?.[inst.id] || ""}
-                  onChange={(id) => persist({ selectedModels: { ...prefs.selectedModels, [inst.id]: id } })}
+                  onChange={(id) => selectModel(inst.id, id)}
                   className="w-[180px] shrink-0"
-                  options={modelOptions(inst)}
+                  options={dedupeModels(modelsFor(prefs, inst)).map((m) => ({ value: m.id, label: m.name || m.id }))}
                 />
                 <IconActionButton
-                  onClick={() => refreshModels(inst)}
+                  onClick={() => refresh(inst)}
                   title={t("repaint:settings.refreshModels")}
                   disabled={refreshing[inst.id]}
                 >

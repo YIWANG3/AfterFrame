@@ -17,6 +17,7 @@ export const FACET_SLOTS = [
   { id: "camera", keys: ["camera"] },
   { id: "lens", keys: ["lens"] },
   { id: "tag", keys: ["tag", "tag_match", "tag_group"] },
+  { id: "asset_type", keys: ["asset_type"], capability: "video" },
   { id: "extension", keys: ["extension"] },
   { id: "orientation", keys: ["orientation"] },
   { id: "location_source", keys: ["location_source"] },

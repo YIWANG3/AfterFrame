@@ -58,6 +58,7 @@ export const CORE_IPC_METHODS = [
   ["detectEditors", "app:detect-editors", 0],
   ["addEditor", "app:add-editor", 0],
   ["setEditorVisible", "app:set-editor-visible", 2],
+  ["setDefaultEditor", "app:set-default-editor", 1],
   ["openInEditor", "app:open-in-editor", 2],
   ["getWatchedDirs", "app:get-watched-dirs", 0],
   ["addWatchedDir", "app:add-watched-dir", 1],
@@ -197,7 +198,7 @@ export const CORE_IPC_METHODS = [
   ["setAiProviderToken", "workspace:set-ai-provider-token", 2],
   ["deleteAiProviderToken", "workspace:delete-ai-provider-token", 1],
   ["getAiPreferences", "workspace:get-ai-preferences", 0],
-  ["saveAiPreferences", "workspace:save-ai-preferences", 1],
+  ["updateAiPreferences", "workspace:update-ai-preferences", 1],
   ["getTextImageStatus", "workspace:text-image-status", 0],
   ["startTextImage", "workspace:text-image-start", 1],
   ["pickHandwritingRef", "workspace:pick-handwriting-ref", 0],
@@ -271,6 +272,7 @@ export const CORE_IPC_METHODS = [
   ["setTheme", "workspace:set-theme", 1],
   ["pickSavePath", "workspace:pick-save-path", 1],
   ["pickDirectory", "workspace:pick-directory", 1],
+  ["prepareExportDirectory", "workspace:prepare-export-directory", 2],
 ];
 
 export const IPC_METHODS = [...CORE_IPC_METHODS, ...manifests.flatMap((manifest) => manifest.contributes?.ipc ?? [])];

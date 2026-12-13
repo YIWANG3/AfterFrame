@@ -227,7 +227,7 @@ def _orientation(filters: dict) -> list[Clause]:
 
 
 def _asset_type(filters: dict) -> list[Clause]:
-    values = [v for v in _values(filters.get("asset_type")) if v in ("image", "video", "raw")]
+    values = [v for v in _values(filters.get("asset_type")) if v in ("image", "video", "raw", "audio")]
     return [_in("assets.asset_type", values)] if values else []
 
 

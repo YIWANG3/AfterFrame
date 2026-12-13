@@ -114,7 +114,11 @@ describe("filtersFor", () => {
     expect(filtersFor("city", { city_en: null, city_key: "x" })).toBeNull();
   });
 
-  it("opens nothing for what the filter bar cannot show", () => {
+  it("opens the audio media type inside the selected time range", () => {
+    expect(filtersFor("format", { format: "audio" }, base)).toEqual({ ...base, asset_type: "audio" });
+  });
+
+  it("leaves the other non-interactive statistics alone", () => {
     expect(filtersFor("format", { format: "video" })).toBeNull();
     expect(filtersFor("format", { format: "raw" })).toBeNull();
     expect(filtersFor("shutter", {})).toBeNull();

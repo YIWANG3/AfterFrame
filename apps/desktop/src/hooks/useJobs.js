@@ -14,7 +14,16 @@ import api from "../api";
 
 export default function useJobs(bridgeRef) {
   const [activeJobs, setActiveJobs] = useState([]);
-  const [lastFinishedJob, setLastFinishedJob] = useState(null);
+  // Several jobs can finish in one poll. React can batch their updates, so
+  // keep each result until the effects watching lastFinishedJob have seen
+  // it. Leave the final one in place for the activity center.
+  const [finishedJobs, setFinishedJobs] = useState([]);
+  const lastFinishedJob = finishedJobs[0] ?? null;
+  useEffect(() => {
+    if (finishedJobs.length > 1) {
+      setFinishedJobs((queue) => queue[0] === lastFinishedJob ? queue.slice(1) : queue);
+    }
+  }, [finishedJobs, lastFinishedJob]);
   const jobsTimerRef = useRef(null);
   const lastJobsJsonRef = useRef("");
   const jobsPollingRef = useRef(false);
@@ -76,7 +85,8 @@ export default function useJobs(bridgeRef) {
     // Generic finish event — App-level consumers (annotation toast/cache,
     // activity center) react to this.
     if (known !== knownActiveRef.current) return;
-    setLastFinishedJob({ ...(final || {}), jobType: meta.jobType, jobId: meta.jobId, finishedAtMs: Date.now() });
+    const finished = { ...(final || {}), jobType: meta.jobType, jobId: meta.jobId, finishedAtMs: Date.now() };
+    setFinishedJobs((queue) => [...queue, finished]);
   }
 
   async function pollActiveJobsOnce() {
@@ -175,7 +185,7 @@ export default function useJobs(bridgeRef) {
     knownActiveRef.current = new Map();
     lastJobsJsonRef.current = "";
     setActiveJobs([]);
-    setLastFinishedJob(null);
+    setFinishedJobs([]);
   }
 
   // Recover mid-run jobs after a reload/app start, and clean up on unmount.

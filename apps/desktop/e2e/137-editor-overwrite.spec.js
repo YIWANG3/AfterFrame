@@ -504,7 +504,7 @@ test("a repaint after an overwrite, and the compare with it, are of the photo as
   test.setTimeout(120_000);
   // Copies what it is sent (80-repaint-reference).
   await window().evaluate(async () => {
-    await window.mediaWorkspace.saveAiPreferences({ providers: [{ id: "p_mock", type: "mock", name: "Mock (local)" }], activeProvider: "p_mock" });
+    await window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" } });
     await window.mediaWorkspace.setAiProviderToken("p_mock", "mock-token");
   });
   await editInGrid(assetId);

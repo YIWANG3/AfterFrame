@@ -1,14 +1,14 @@
-// Dedicated localhost HTTP server for <video>. Chromium's media element refuses
+// Dedicated localhost HTTP server for <video> and <audio>. Chromium's media element refuses
 // to load from the custom media:// scheme even with stream:true (it uses a
 // different loader than fetch), but plays HTTP range streams perfectly. Images
-// keep media://; only video uses this. Every path is allowlist-checked exactly
+// keep media://; audio and video use this. Every path is allowlist-checked exactly
 // like media://. Extracted from main.js (review 2026-09-16 §2).
 
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 const { pipeline } = require("node:stream");
-const { videoMime } = require("../../shared/formats.mjs");
+const { mediaMime } = require("../../shared/formats.mjs");
 const originals = require("./originalFiles");
 
 // pipeline, not .pipe: each side's end takes the other down. A read error (the
@@ -32,7 +32,7 @@ function createMediaHttpServer({ allowlist }) {
       // An original, often on a network share: not looked at in step.
       const stat = await originals.statOrNull(filePath);
       if (!stat) { res.writeHead(404).end(); return; }
-      const mime = videoMime(filePath);
+      const mime = mediaMime(filePath);
       const range = req.headers.range;
       if (range) {
         const m = /bytes=(\d+)-(\d*)/.exec(range);

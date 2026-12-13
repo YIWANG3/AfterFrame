@@ -3,7 +3,7 @@
 // original's stack. Pure data, read by both processes (features/manifests.mjs).
 export default {
   // The shape this manifest follows (features/manifestSchema.mjs).
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: "repaint",
   // The flag api.can() checks (shared/capabilities.mjs). Every desktop build
   // has it; the web build has the Gemini provider alone and says so with
@@ -12,13 +12,9 @@ export default {
   platforms: null,
   helper: null,
   web: true,
-  trust: "bundled",
   contributes: {
-    // The rail button, locked (not hidden) where the flag is false. The panel
-    // stays mounted while the editor is open, whichever tool is active, so
-    // its providers and history load once (EditorOverlay honours `mount` by
-    // hand until panel mounting is table-driven).
-    editorTool: { key: "ai", labelKey: "repaint:tool", unavailable: "locked", mount: "always" },
+    // The rail button stays visible when the feature is locked.
+    editorTool: { key: "ai", labelKey: "repaint:tool", unavailable: "locked" },
     // Settings ▸ AI Repaint: the providers and their models (SettingsOverlay
     // places it).
     settingsTab: { id: "repaint", labelKey: "repaint:settingsTab" },

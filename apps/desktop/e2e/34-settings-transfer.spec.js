@@ -31,9 +31,8 @@ test("export with keys, then import into a fresh profile", async () => {
   try {
     await source.window.evaluate(async () => {
       const mw = window.mediaWorkspace;
-      await mw.saveAiPreferences({
-        providers: [{ id: "p_e2e", type: "nanobanana", name: "E2E Gemini" }],
-        activeProvider: "p_e2e",
+      await mw.updateAiPreferences({
+        kind: "add", provider: { id: "p_e2e", type: "nanobanana", name: "E2E Gemini" },
       });
       await mw.setAiProviderToken("p_e2e", "gem-secret-123");
       await mw.saveAnnotationSettings({

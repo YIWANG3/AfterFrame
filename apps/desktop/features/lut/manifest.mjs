@@ -3,7 +3,7 @@
 // (features/manifests.mjs): no code imports here, only names and paths.
 export default {
   // The shape this manifest follows (features/manifestSchema.mjs).
-  manifestVersion: 1,
+  manifestVersion: 2,
   id: "lut",
   // The flag api.can() checks (shared/capabilities.mjs). Declared false where
   // the feature cannot run: off the platforms below, or without its helper.
@@ -13,7 +13,6 @@ export default {
   platforms: ["darwin"],
   helper: null,
   web: false,
-  trust: "bundled",
   contributes: {
     // A button on the editor's tool rail (src/components/editor/editorTools.js
     // places it). Hidden rather than locked where the flag is false.

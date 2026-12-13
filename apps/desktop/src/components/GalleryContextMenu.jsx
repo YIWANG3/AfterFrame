@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album, Settings2, Files } from "lucide-react";
+import { Download, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
 import { Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
@@ -111,7 +111,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const menuRef = useRef(null);
   useDismiss(menuRef, onClose);
@@ -157,7 +157,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       className="fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
       style={{ left: `${pos.x}px`, top: `${pos.y}px`, zIndex: Z.popover }}
     >
-      <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />
+      {item.asset_type !== "audio" && <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />}
       {onManageEditors && (
         <MenuItem icon={ExternalLink} label={assetIds.length > 1 ? t("gallery.menu.openWithMany", { count: assetIds.length }) : t("gallery.menu.openWith")}>
           {editors?.length > 0 && (
@@ -173,6 +173,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
                   >
                     {ed.icon ? <img src={ed.icon} alt="" className="h-4 w-4 shrink-0" /> : <ExternalLink className="h-4 w-4 shrink-0" />}
                     <span className="truncate">{ed.label}</span>
+                    {ed.isDefault && <span aria-hidden="true" className="ml-auto shrink-0 pl-3 text-[10px] text-muted2">{shortcutLabel("photo.openExternal")}</span>}
                   </button>
                 ))}
               </div>
@@ -182,16 +183,16 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           <SubMenuItem icon={Settings2} label={t("gallery.menu.manageEditors")} onClick={() => { onClose(); onManageEditors(); }} />
         </MenuItem>
       )}
-      {assetIds?.length === 2 && (
+      {!hasAudio && assetIds?.length === 2 && (
         <MenuItem icon={Columns2} label={t("gallery.menu.compare")} shortcut={shortcutLabel("photo.compare")} onClick={() => { onCompare?.(assetIds); onClose(); }} />
       )}
-      {assetIds?.length >= 2 && (
+      {!hasAudio && assetIds?.length >= 2 && (
         <MenuItem icon={LayoutGrid} label={t("gallery.menu.collage")} onClick={() => { onCollage?.(assetIds); onClose(); }} />
       )}
       {onShowInAllAssets && (
         <MenuItem icon={LocateFixed} label={t("gallery.menu.showInAllAssets")} onClick={() => { onShowInAllAssets(item.asset_id); onClose(); }} />
       )}
-      {onFindSimilar && (
+      {item.asset_type !== "audio" && onFindSimilar && (
         <MenuItem icon={ScanSearch} label={t("gallery.menu.findSimilar")} onClick={() => { onFindSimilar(item.asset_id); onClose(); }} />
       )}
 
@@ -214,7 +215,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
           )}
         </MenuItem>
       )}
-      <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
+      {!hasAudio && <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
         <button
           type="button"
           className="flex w-full cursor-pointer rounded-md items-center gap-2.5 whitespace-nowrap px-3 py-1.5 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
@@ -229,7 +230,7 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
         >
           {t("gallery.menu.reannotate", { suffix: assetIds?.length > 1 ? ` ${assetIds.length}` : "" })}
         </button>
-      </MenuItem>
+      </MenuItem>}
 
       {(manualFolders.length > 0 || inActiveFolder) && (
         <div role="separator" className="my-1 border-t border-border/40" />
@@ -275,6 +276,9 @@ export default function ContextMenu({ x, y, item, assetIds, collections, activeC
       <MenuItem icon={Eye} label={t("gallery.menu.reveal")} shortcut={shortcutLabel("photo.reveal")} locked={!api.can("fileSystem")} onClick={() => { onReveal?.(); onClose(); }} />
       <MenuItem icon={Copy} label={t("gallery.menu.copy")} shortcut={formatKeys("Mod+KeyC")} locked={!api.can("fileSystem")} onClick={() => { onCopy?.(); onClose(); }} />
       <MenuItem icon={Files} label={t("gallery.menu.fileActions")}>
+        {onExport && (
+          <MenuItem icon={Download} label={t("gallery.menu.export")} shortcut={shortcutLabel("app.export")} onClick={() => { onExport(assetIds); onClose(); }} />
+        )}
         <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
         <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />
         {/* The files to a folder on disk, a paired RAW with its photo; after a move the photos point at their new place. */}

@@ -10,7 +10,7 @@ lived in four hand-kept copies that disagreed (docs/format-support-plan.md
 
 A row is one format family (JPEG, with .jpg/.jpeg/...), with:
 
-- `kind`: how the import indexes it (image / raw / video), which is what
+- `kind`: how the import indexes it (image / raw / video / audio), which is what
   `assets.asset_type` stores;
 - `browser_native`: Chromium decodes the original itself, so the lightbox and
   the editor can load it over media://;
@@ -18,7 +18,7 @@ A row is one format family (JPEG, with .jpg/.jpeg/...), with:
   first (HEIF, PSD, TIFF); the lightbox treats these as showable too;
 - `export_source`: Pillow reads it well enough to be the source of a crop,
   a text overlay or a transcoded export (derived.py);
-- `mime`: the type the video range server answers with.
+- `mime`: the type the media range server answers with.
 
 RAW rows are one per extension, because LibRaw, the Inspector and the format
 facet all speak in those names ("cr3", "arw"); their `family` is the extension.
@@ -145,7 +145,16 @@ _VIDEO_FORMATS: tuple[MediaFormat, ...] = (
     MediaFormat("3gp", "video", "3GP", (".3gp",), mime="video/3gpp"),
 )
 
-REGISTRY: tuple[MediaFormat, ...] = _IMAGE_FORMATS + _RAW_FORMATS + _VIDEO_FORMATS
+_AUDIO_FORMATS: tuple[MediaFormat, ...] = (
+    MediaFormat("mp3", "audio", "MP3", (".mp3",), mime="audio/mpeg"),
+    MediaFormat("wav", "audio", "WAV", (".wav",), mime="audio/wav"),
+    MediaFormat("flac", "audio", "FLAC", (".flac",), mime="audio/flac"),
+    MediaFormat("m4a", "audio", "M4A", (".m4a",), mime="audio/mp4"),
+    MediaFormat("aac", "audio", "AAC", (".aac",), mime="audio/aac"),
+    MediaFormat("ogg", "audio", "Ogg", (".ogg",), mime="audio/ogg"),
+)
+
+REGISTRY: tuple[MediaFormat, ...] = _IMAGE_FORMATS + _RAW_FORMATS + _VIDEO_FORMATS + _AUDIO_FORMATS
 
 @dataclass(frozen=True, slots=True)
 class ExportFormat:
@@ -188,6 +197,7 @@ IMPORTABLE_EXTENSIONS = extensions()
 IMAGE_EXTENSIONS = extensions("image")
 RAW_EXTENSIONS = extensions("raw")
 VIDEO_EXTENSIONS = extensions("video")
+AUDIO_EXTENSIONS = extensions("audio")
 EXPORT_SOURCE_EXTENSIONS = frozenset(ext for fmt in REGISTRY if fmt.export_source for ext in fmt.extensions)
 
 
@@ -346,7 +356,7 @@ def emit_js() -> str:
         "//\n"
         "// The format registry as the Electron main process and the renderer see it:\n"
         "// which files the catalog imports (and the watcher and Dock accept), which\n"
-        "// originals an <img> can show, which the video range server serves, and\n"
+        "// originals an <img> can show, which the media range server serves, and\n"
         "// what an edited photo can be saved as. shared/formats.mjs has the helpers.\n"
         "\n"
         f"export const FORMATS = Object.freeze({js(rows)});\n"

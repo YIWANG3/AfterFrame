@@ -92,14 +92,41 @@ test.describe("check-sources coalescing on a slow network share", () => {
     const landed = files[files.length - 1];
     fs.rmSync(landed);
 
+    // On slow CI, six clicks and Inspector updates can take longer than one
+    // share stat. Hold the requests at the IPC boundary until the last click,
+    // then forward every one to the real handler ahead of list-folders.
+    // This keeps the burst within one response even on a slow runner, while
+    // any stale requests still queue in the real sources lane.
+    const releaseChecks = await ctx.app.evaluateHandle(({ ipcMain }) => {
+      const channel = "workspace:check-sources";
+      // Electron exposes removeHandler but no public getter for the original.
+      const check = ipcMain._invokeHandlers?.get?.(channel);
+      if (typeof check !== "function") throw new Error(`Cannot find the Electron handler for ${channel}`);
+      const { promise, resolve } = Promise.withResolvers();
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (...args) => {
+        await promise;
+        return check(...args);
+      });
+      return () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, check);
+        resolve();
+      };
+    });
+
     // Refresh clears the renderer's sourcePresence cache so every clicked photo
-    // needs a fresh check-sources answer. Click through all 6 photos right away,
-    // before the slow share finishes answering the first check.
+    // needs a fresh check-sources answer.
     const mark = trace.length;
-    expect(await menu("View", "Refresh")).toBe(true);
-    for (const file of files) {
-      await card(file).click();
-      await expect(inspectorPath()).toHaveAttribute("data-path", file, { timeout: 10_000 });
+    try {
+      expect(await menu("View", "Refresh")).toBe(true);
+      for (const file of files) {
+        await card(file).click();
+        await expect(inspectorPath()).toHaveAttribute("data-path", file, { timeout: 10_000 });
+      }
+    } finally {
+      await releaseChecks.evaluate((release) => release());
+      await releaseChecks.dispose();
     }
 
     // Ask for the folder list right after the burst: with at most one

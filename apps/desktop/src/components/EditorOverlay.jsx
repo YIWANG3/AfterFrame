@@ -4,8 +4,6 @@ import { useTranslation } from "react-i18next";
 import { fileName } from "../utils/format";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import useRawEditSource from "../hooks/useRawEditSource";
-// AI Repaint is a feature module (features/repaint); its panel stays mounted
-// (manifest `mount: "always"`, honoured below by hand).
 import { Panel as AiRepaintPanel } from "../../features/repaint/renderer/index.js";
 import BeforeAfterCompare from "./editor/BeforeAfterCompare";
 import TextPanel from "./editor/TextPanel";
@@ -74,6 +72,7 @@ import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
 import { useEditorViewport } from "./editor/state/useEditorViewport";
+import { useExportPresets } from "../exports/presets";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { useCropTool } from "./editor/state/useCropTool";
@@ -176,6 +175,8 @@ export default function EditorOverlay({
   // a repaint) can join it. Saves and split panels are web downloads, not
   // catalog assets, so on the web only the repaint box shows.
   const folderJoin = useAddToFolder({ open, collections, sourceCollectionId, onAddToCollection });
+  const presets = useExportPresets();
+  const preset = api.can("fileSystem") ? presets.preset : null;
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   // How many times the photo's picture on the stage was drawn, and how long the last
   // draw took: each PlanCanvas of the stage's (the test api's getPlanCanvas, which the
@@ -293,9 +294,15 @@ export default function EditorOverlay({
   // photo, the editor is on Crop from the first render.
   const toolOwner = open ? itemKey : null;
   const [toolFor, setToolFor] = useState(toolOwner);
+  // Keep the prompt and job poller through tool switches, but never touch
+  // AI credentials for a photo that only uses the other tools.
+  const [usedRepaint, setUsedRepaint] = useState(false);
   if (toolFor !== toolOwner) {
+    setUsedRepaint(false);
     setToolFor(toolOwner);
     setTool("crop");
+  } else if (tool === "ai" && !usedRepaint) {
+    setUsedRepaint(true);
   }
   const lastToolRef = useLastTool(tool, toolOwner);
   // The layers panel, open or collapsed as it was left, read as the editor opens on a
@@ -933,10 +940,10 @@ export default function EditorOverlay({
     depthField,
   });
   const {
-    saving, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
+    saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
     ready: saveReady, writeSlices,
   } = useEditorSave({
-    item,
+    item, preset,
     saveBasePath,
     sourceVersion,
     original,
@@ -954,7 +961,7 @@ export default function EditorOverlay({
   });
 
   const splitExport = useSplitExport({
-    saveBasePath, original, ready: saveReady, writeSlices, buildSave,
+    preset, saveBasePath, original, ready: saveReady, writeSlices, buildSave,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -1406,9 +1413,18 @@ export default function EditorOverlay({
       else handleUndo();
       return;
     }
-    // Overwrite and Save As (⌘S and ⇧⌘S unless rebound in Settings → Keyboard
-    // Shortcuts).
-    const shortcut = matchShortcut(event, ["editor"])?.id;
+    // Export follows the tool. Save and Save As always act on the full edit.
+    const shortcut = matchShortcut(event, ["editor", "global"])?.id;
+    if (shortcut === "app.export") {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (tool === "split") {
+        if (splitCanExport) void splitExportRef.current?.();
+      } else {
+        void handleSaveAs();
+      }
+      return;
+    }
     if (shortcut === "editor.save" || (shortcut === "editor.saveAs" && offersOverwrite)) {
       event.preventDefault();
       void (shortcut === "editor.save" ? handleSave : handleSaveAs)();
@@ -1658,6 +1674,9 @@ export default function EditorOverlay({
         edited={edited}
         dimsLabel={dimsLabel}
         saving={saving}
+        choosing={choosing}
+        showPresets={api.can("fileSystem")}
+        split={tool === "split"}
         ready={loadState === "ready"}
         offersOverwrite={offersOverwrite}
         canOverwrite={canOverwrite}
@@ -2064,6 +2083,8 @@ export default function EditorOverlay({
                   region={splitTool.region}
                   picture={splitPicture}
                   onResetRegion={splitTool.resetRegion}
+                  preset={preset}
+                  choosing={splitExport.choosing}
                   outputDir={resolveSplitOutputDir(saveBasePath, splitOutputDir, splitSubfolder)}
                   subfolder={splitSubfolder}
                   onSubfolderChange={setSplitSubfolder}
@@ -2113,22 +2134,24 @@ export default function EditorOverlay({
                 </Suspense>
               </div>
             ) : null}
-            {/* Always mounted so data loads when editor opens, hidden when not active;
-                named the panel shown (data-editor-panel) only while active */}
-            <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
-              <AiRepaintPanel
-                sourcePath={sourcePath}
-                inputPath={pixelPath}
-                outputBasePath={saveBasePath}
-                onCompareChange={setCompareState}
-                compareState={compareState}
-                onRepaintComplete={onSaveComplete}
-                folder={folderJoin.folder}
-                addToFolder={folderJoin.addToFolder}
-                onAddToFolderChange={folderJoin.setAddToFolder}
-                targetCollectionId={folderJoin.targetCollectionId}
-              />
-            </div>
+            {usedRepaint && (
+              <Suspense fallback={null}>
+                <div className={tool === "ai" ? "flex max-h-[calc(100vh-10rem)] flex-col" : "hidden"} data-editor-panel={tool === "ai" ? panel : undefined}>
+                  <AiRepaintPanel
+                    sourcePath={sourcePath}
+                    inputPath={pixelPath}
+                    outputBasePath={saveBasePath}
+                    onCompareChange={setCompareState}
+                    compareState={compareState}
+                    onRepaintComplete={onSaveComplete}
+                    folder={folderJoin.folder}
+                    addToFolder={folderJoin.addToFolder}
+                    onAddToFolderChange={folderJoin.setAddToFolder}
+                    targetCollectionId={folderJoin.targetCollectionId}
+                  />
+                </div>
+              </Suspense>
+            )}
           </PanelChrome>
 
           <ToolRail tool={tool} onSelect={selectTool} t={t} />

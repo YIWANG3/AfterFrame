@@ -233,12 +233,27 @@ export function navItems(summary) {
   return items;
 }
 
+// mm:ss (or h:mm:ss) for the media duration.
+export function formatDuration(seconds) {
+  const total = Math.round(Number(seconds) || 0);
+  if (total <= 0) return "0:00";
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
+}
+
 export function galleryInfoLabel(item) {
   const imageMeta = item.image_metadata || {};
   // As the photo shows, like Lightroom: an upright shot reads 4000 × 6000.
   const { width, height } = displaySize(item);
   const dimensions = width && height ? `${width} × ${height}` : null;
   const sizeLabel = formatBytes(imageMeta.file_size || imageMeta.size_bytes);
+  if (item.asset_type === "audio") {
+    const format = fileName(item.image_path).split(".").pop()?.toUpperCase();
+    return [imageMeta.artist, format, sizeLabel].filter(Boolean).join(" · ");
+  }
   return [dimensions, sizeLabel].filter(Boolean).join(" · ");
 }
 

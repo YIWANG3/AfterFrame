@@ -35,6 +35,7 @@ describe("overwriteTarget", () => {
   it("is never a RAW or a video, nor a preview standing in for a missing file", () => {
     expect(overwriteTarget({ asset_type: "raw", image_path: "/p/a.cr3" })).toBe(null);
     expect(overwriteTarget({ asset_type: "raw", image_path: "/p/a.jpg" })).toBe(null);
+    expect(overwriteTarget({ asset_type: "audio", image_path: "/p/cover.jpg" })).toBe(null);
     expect(overwriteTarget({ asset_type: "video", image_path: "/p/a.mov" })).toBe(null);
     expect(overwriteTarget({ asset_type: "image", image_path: null, image_preview_path: "/p/a.jpg" })).toBe(null);
     expect(overwriteTarget(null)).toBe(null);

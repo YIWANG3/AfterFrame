@@ -14,7 +14,7 @@ import api from "../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, AlertCircle, RefreshCw, Plus, Pencil, Trash2, X } from "lucide-react";
-import { Button, cx, Modal, TextArea } from "../../ui";
+import { AdvancedOptions, Button, cx, Modal, TextArea } from "../../ui";
 import { chatgptErrorMessage } from "../../utils/chatgptError";
 import {
   Group, FieldRow, Toggle, TextInput, NumberInput, Select,
@@ -266,59 +266,6 @@ export default function AnnotationSettings() {
         </FieldRow>
 
         <FieldRow
-          label={t("annotation.maxTags")}
-          hint={t("annotation.maxTagsHint")}
-        >
-          <NumberInput size="md" className="w-[72px]" value={settings.maxTags} min={1} max={50} onChange={(v) => persist({ maxTags: v })} />
-        </FieldRow>
-
-        <FieldRow
-          label={t("annotation.maxDescLength")}
-          hint={t("annotation.maxDescLengthHint")}
-        >
-          <NumberInput
-            size="md"
-            className="w-[72px]"
-            value={settings.maxCaptionChars}
-            min={40}
-            max={1000}
-            step={10}
-            onChange={(v) => persist({ maxCaptionChars: v })}
-            suffix={t("annotation.chars")}
-          />
-        </FieldRow>
-
-        <FieldRow
-          label={t("annotation.videoFrameInterval")}
-          hint={t("annotation.videoFrameIntervalHint")}
-        >
-          <NumberInput
-            size="md"
-            className="w-[72px]"
-            value={settings.videoFrameInterval}
-            min={0}
-            max={3600}
-            step={10}
-            onChange={(v) => persist({ videoFrameInterval: v })}
-            suffix={t("annotation.seconds")}
-          />
-        </FieldRow>
-
-        <FieldRow
-          label={t("annotation.maxWorkers")}
-          hint={t("annotation.maxWorkersHint")}
-        >
-          <NumberInput
-            size="md"
-            className="w-[72px]"
-            value={settings.maxWorkers}
-            min={1}
-            max={16}
-            onChange={(v) => persist({ maxWorkers: v })}
-          />
-        </FieldRow>
-
-        <FieldRow
           label={t("annotation.customInstructions")}
           hint={t("annotation.customInstructionsHint")}
           stack
@@ -330,6 +277,64 @@ export default function AnnotationSettings() {
             placeholder={t("annotation.optional")}
           />
         </FieldRow>
+
+        <AdvancedOptions label={t("annotation.advanced")}>
+          <FieldRow
+            label={t("annotation.maxTags")}
+            hint={t("annotation.maxTagsHint")}
+          >
+            <NumberInput ariaLabel={t("annotation.maxTags")} size="md" className="w-[72px]" value={settings.maxTags} min={1} max={50} onChange={(v) => persist({ maxTags: v })} />
+          </FieldRow>
+
+          <FieldRow
+            label={t("annotation.maxDescLength")}
+            hint={t("annotation.maxDescLengthHint")}
+          >
+            <NumberInput
+              ariaLabel={t("annotation.maxDescLength")}
+              size="md"
+              className="w-[72px]"
+              value={settings.maxCaptionChars}
+              min={40}
+              max={1000}
+              step={10}
+              onChange={(v) => persist({ maxCaptionChars: v })}
+              suffix={t("annotation.chars")}
+            />
+          </FieldRow>
+
+          <FieldRow
+            label={t("annotation.videoFrameInterval")}
+            hint={t("annotation.videoFrameIntervalHint")}
+          >
+            <NumberInput
+              ariaLabel={t("annotation.videoFrameInterval")}
+              size="md"
+              className="w-[72px]"
+              value={settings.videoFrameInterval}
+              min={0}
+              max={3600}
+              step={10}
+              onChange={(v) => persist({ videoFrameInterval: v })}
+              suffix={t("annotation.seconds")}
+            />
+          </FieldRow>
+
+          <FieldRow
+            label={t("annotation.maxWorkers")}
+            hint={t("annotation.maxWorkersHint")}
+          >
+            <NumberInput
+              ariaLabel={t("annotation.maxWorkers")}
+              size="md"
+              className="w-[72px]"
+              value={settings.maxWorkers}
+              min={1}
+              max={16}
+              onChange={(v) => persist({ maxWorkers: v })}
+            />
+          </FieldRow>
+        </AdvancedOptions>
       </Group>
 
     </div>

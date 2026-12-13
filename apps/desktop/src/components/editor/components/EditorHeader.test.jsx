@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("../../../shortcuts/store", () => ({
-  useShortcuts: () => {}, shortcutLabel: (id) => ({ "editor.save": "⌘S", "editor.saveAs": "⇧⌘S" })[id],
+  useShortcuts: () => {}, shortcutLabel: (id) => ({ "editor.save": "⌘S", "editor.saveAs": "⇧⌘S", "app.export": "⇧⌘E" })[id],
 }));
 
 import EditorHeader from "./EditorHeader";
@@ -28,9 +28,14 @@ function buttons(patch) {
 describe("the editor's two saves", () => {
   it("are Save As, then Overwrite as the main one, with their keys", () => {
     expect(buttons()).toEqual([
-      { label: "saveAs", title: "saveAs (⇧⌘S)", disabled: false, secondary: true, spins: false },
+      { label: "saveAs", title: "saveAs (⇧⌘S / ⇧⌘E)", disabled: false, secondary: true, spins: false },
       { label: "overwrite", title: "overwrite (⌘S)", disabled: false, secondary: false, spins: false },
     ]);
+  });
+
+  it("shows Export on Save As except when the key exports split panels", () => {
+    expect(buttons()[0].title).toBe("saveAs (⇧⌘S / ⇧⌘E)");
+    expect(buttons({ split: true })[0].title).toBe("saveAs (⇧⌘S)");
   });
 
   it("leave only Save As to a photo with nothing to overwrite it with", () => {
@@ -39,14 +44,14 @@ describe("the editor's two saves", () => {
 
   it("make Save As the main one where the format can't be overwritten, and say why", () => {
     expect(buttons({ canOverwrite: false })).toEqual([
-      { label: "saveAs", title: "saveAs (⇧⌘S)", disabled: false, secondary: false, spins: false },
+      { label: "saveAs", title: "saveAs (⇧⌘S / ⇧⌘E)", disabled: false, secondary: false, spins: false },
       { label: "overwrite", title: "overwriteUnsupported", disabled: true, secondary: true, spins: false },
     ]);
   });
 
   it("make Save As the main one where the edit is saved smaller than the photo, and say why", () => {
     expect(buttons({ canOverwrite: false, overwriteReason: "size" })).toEqual([
-      { label: "saveAs", title: "saveAs (⇧⌘S)", disabled: false, secondary: false, spins: false },
+      { label: "saveAs", title: "saveAs (⇧⌘S / ⇧⌘E)", disabled: false, secondary: false, spins: false },
       { label: "overwrite", title: "overwriteRefused.size", disabled: true, secondary: true, spins: false },
     ]);
   });
@@ -63,7 +68,7 @@ describe("the editor's two saves", () => {
 
   it("are one, the Save it was, on the web", () => {
     expect(buttons({ offersOverwrite: false, canOverwrite: false })).toEqual([
-      { label: "saveButton", title: "save", disabled: false, secondary: false, spins: false },
+      { label: "saveButton", title: "save (⇧⌘E)", disabled: false, secondary: false, spins: false },
     ]);
   });
 });

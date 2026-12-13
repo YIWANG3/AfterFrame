@@ -24,7 +24,7 @@ const SERVER_INFO = { name: "afterframe", version: require("../../package.json")
 const SERVER_INSTRUCTIONS = `AfterFrame is a desktop photo library the user is running right now. You are operating on their real catalog.
 
 Domain model:
-- ASSET: one photo or video (an export/processed file, optionally paired with its RAW source file). Identified by asset_id; asset_type tells photos and videos apart.
+- ASSET: one photo, video or audio file (an export/processed file, optionally paired with its RAW source file). Identified by asset_id; asset_type identifies the media type.
 - RESOURCE SET (version stack): a family of versions of the same photo — original, crops, text overlays, AI repaints. crop_assets/add_text add versions. No tool here writes over an original file; the user can, with Overwrite in the app's editor, and the photo then keeps its asset_id with the new pixels.
 - COLLECTION: an album the user arranges in the app. A manual collection holds the photos added to it (collections nest, any depth); a SMART collection is a saved filter (the same conditions search_assets takes) that fills itself and stays current; create and edit both with manage_collections. Photos cannot be added to a smart collection by hand. The app calls these Collections; older versions called the manual ones folders.
 - FOLDER: a directory on disk the library's photos are in, a read-only mirror of the disk (maintain_library list_folders). The app never renames, moves or deletes a folder; the user can move photos' files from one folder to another with Move Files To… in the app. search_assets folder filters by one. A collection never follows a folder.
@@ -36,6 +36,7 @@ Domain model:
 Working style:
 - "These photos" / "this one" → call get_selection (the user's live selection in the app window).
 - Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline; check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
+- For a single text block, add_text uses the editor with an open window and system fonts without one. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
 - Locating photos by description → search_assets free-text matches filename, camera, AI caption, tags, OCR. If results are ambiguous, view_assets and look. Annotation coverage determines text-search quality — annotate_assets fills it.
 - A client's list of picks (file numbers) → find_by_list, which says per number what it found and which ones match nothing. Questions about the library as a whole (which lens, how many keepers, where, when) → get_library_stats, not paging through search_assets.
 - After finding or producing images for the user, prefer show_in_app over describing them: the app window is the best viewer. Use view_assets when YOU need to see them.
@@ -98,6 +99,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     getCurrentSelection: agentBridge.getCurrentSelection,
     broadcastCatalogChanged: agentBridge.broadcastCatalogChanged,
     askRenderer: agentBridge.askRenderer,
+    getMainWindow: host.getMainWindow,
     // Background-task starters.
     startAiRepaintTask: tasks.startAiRepaintTask,
     activeRepaintProvider: tasks.activeRepaintProvider,

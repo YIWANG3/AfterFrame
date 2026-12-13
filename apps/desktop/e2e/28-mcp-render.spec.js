@@ -327,6 +327,54 @@ test.describe("MCP render bridge tools", () => {
     expect(JSON.stringify(payload)).toContain("4-grid");
   });
 
+  for (const [shape, { width, height }] of Object.entries(SHAPES)) {
+    test(`add_text on a ${shape} photo: the same pixels as edit_asset, sized by height`, async () => {
+      const asset_id = await gridPhoto(shape);
+      const common = { text: "雪山\nAfterFrame", x: 0.4, y: 0.65, opacity: 0.5, color: "#121212" };
+      const out = await callToolOk(ctx.mcpPort, "add_text", {
+        asset_id, ...common, size: 0.04, stroke_width: 3, stroke_color: "#010203",
+      });
+      expect(out).toMatchObject({ source_asset_id: asset_id, width, height, source: "original" });
+      expect(out.path).toMatch(/_text_[0-9a-f]{8}\.png$/);
+      expect(out.thumbnail_url).toContain(out.new_asset_id);
+      const version = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: out.new_asset_id });
+      expect(version.image_path).toBe(out.path);
+      expect(version.version_siblings.map((s) => s.asset_id)).toContain(asset_id);
+
+      const recipe = await callToolOk(ctx.mcpPort, "edit_asset", {
+        asset_id, format: "png",
+        layers: [{ type: "text", ...common, size: (height * 0.04) / width, outline: { width: 3 * 1920 / width, color: "#010203" } }],
+      });
+      const rgb = (file) => require("sharp")(file).removeAlpha().raw().toBuffer();
+      const pixels = await rgb(out.path);
+      expect(pixels.equals(await rgb(gridFile(shape)))).toBe(false);
+      expect(pixels.equals(await rgb(recipe.path))).toBe(true);
+    });
+  }
+
+  test("add_text uses the EXIF-oriented height and anchors even left- and right-aligned lines at the block centre", async () => {
+    const file = path.join(tmp, "turned-text.jpg");
+    await require("sharp")({ create: { width: 1200, height: 800, channels: 3, background: "#ffffff" } })
+      .withMetadata({ orientation: 6 }).jpeg().toFile(file);
+    const asset_id = await catalogued(file);
+    const out = await callToolOk(ctx.mcpPort, "add_text", { asset_id, text: "AFTERFRAME", stroke_width: 0, color: "#000000" });
+    const pixels = await pixelsOf(out.path);
+    expect(pixels).toMatchObject({ width: 800, height: 1200 });
+    const area = { left: 0, top: 0, right: 800, bottom: 1200 };
+    const dark = ([r]) => r < 128;
+    expectCapitalsAt(boxOf(pixels, area, dark), { x: 400, y: 1080 }, 60, "add_text");
+    for (const align of ["left", "right"]) {
+      const aligned = await callToolOk(ctx.mcpPort, "add_text", {
+        asset_id, text: "AFTERFRAME\nA", y: 0.5, color: "#000", stroke_width: 0, align,
+      });
+      const image = await pixelsOf(aligned.path);
+      const first = boxOf(image, { ...area, bottom: 600 }, dark);
+      const last = boxOf(image, { ...area, top: 600 }, dark);
+      expectCapitalsAt(first, { x: 400, y: 600 - 36 }, 60, align);
+      expect(Math.abs(first[align] - last[align])).toBeLessThan(5);
+    }
+  });
+
   test("edit_asset: crop + margins + text layer lands as a derived version", async () => {
     const srcId = photoIds[0];
     const before = await callToolOk(ctx.mcpPort, "search_assets", { limit: 200 });
@@ -649,5 +697,17 @@ test.describe("MCP render bridge tools", () => {
     const res = await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [photoIds[0]], view: "editor" });
     expect(res.opened).toBe("editor");
     expect(res.asset_id).toBe(photoIds[0]);
+  });
+
+  // Last, as the app outlives its last window only on macOS.
+  test("add_text still creates a version when the last window is closed", async () => {
+    test.skip(process.platform !== "darwin", "needs the app to outlive its window");
+    const asset_id = await gridPhoto("landscape");
+    await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].destroy());
+    const out = await callToolOk(ctx.mcpPort, "add_text", { asset_id, text: "无窗口" });
+    expect(out.source_asset_id).toBe(asset_id);
+    expect(await imageMeta(out.path)).toMatchObject(SHAPES.landscape);
+    const version = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: out.new_asset_id });
+    expect(version.version_siblings.map((s) => s.asset_id)).toContain(asset_id);
   });
 });

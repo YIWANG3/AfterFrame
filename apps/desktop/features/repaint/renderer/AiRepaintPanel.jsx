@@ -16,34 +16,15 @@ import {
   X,
 } from "lucide-react";
 
-import { getProviderType, ProviderModal } from "./providers";
+import { ProviderModal } from "./providers";
+import {
+  activateProvider, modelsFor, removeProvider, saveProvider, selectModel, useRepaintPanelProviders,
+} from "./preferences";
 import { Button, Checkbox, Modal, Select, SliderRow, TextArea, TextInput } from "../../../src/ui";
 import cx from "../../../src/ui/cx";
 import { fileName, localFileUrl } from "../../../src/utils/format";
 import { usePref } from "../../../src/hooks/usePref";
 import { bool, numberIn, oneOf, text } from "../../../src/utils/prefs";
-
-/* ── Provider type templates (not instances) ── */
-
-
-/* ── Merge instance data with its type template ── */
-function enrichInstance(inst) {
-  const tmpl = getProviderType(inst.type);
-  if (!tmpl) return { ...inst, label: inst.name, defaultModels: [] };
-  return {
-    ...tmpl,
-    ...inst,
-    label: inst.name,
-  };
-}
-
-/* ── Old key → type mapping for migration ── */
-const LEGACY_KEY_TO_TYPE = {
-  nanobanana: "nanobanana",
-  openai: "openai",
-  openai_compatible: "openai_compatible",
-  jimeng: "jimeng",
-};
 
 // Style references: photos whose colours and mood the repaint should take
 // on. With references and no prompt of the user's own, this is what is sent
@@ -301,8 +282,6 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
   );
 }
 
-/* ── Provider instance modal: create new / edit existing ── */
-
 // `inputPath` is what is sent: the photo's file, or the copy of it as it was
 // while the editor overwrites that file. `sourcePath` goes on naming the photo.
 // `targetCollectionId` is the folder the result should join (the editor was
@@ -314,10 +293,16 @@ export default function AiRepaintPanel({
 }) {
   const { t } = useTranslation("repaint");
   const repaintPollRef = useRef(null);
-  const prefsRef = useRef({});
-  const [providerInstances, setProviderInstances] = useState([]);
-  const [activeProviderId, setActiveProviderId] = useState(null);
-  const [providerConfigs, setProviderConfigs] = useState({});
+  const providers = useRepaintPanelProviders();
+  const prefs = providers?.prefs;
+  const providerInstances = prefs?.providers || [];
+  const activeInstance = providerInstances.find((p) => p.id === prefs.activeProvider) || providerInstances[0];
+  const activeProviderId = activeInstance?.id;
+  const availableModels = activeInstance ? modelsFor(prefs, activeInstance) : [];
+  const activeModelId = prefs?.selectedModels?.[activeProviderId] || availableModels[0]?.id;
+  const providerConfigured = providers?.configured[activeProviderId];
+  const checkingKey = Boolean(activeInstance && providerConfigured === undefined);
+  const isUpscaleModel = activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
   const [styles, setStyles] = useState(null);
   // Remembered; a style that no longer exists falls back once the list loads.
   const [selectedStyleId, setSelectedStyleId] = usePref(STYLE_PREF, null, text(200));
@@ -338,129 +323,13 @@ export default function AiRepaintPanel({
   const [results, setResults] = useState([]);
   const [repaintHistory, setRepaintHistory] = useState([]);
   const [expandedHistoryId, setExpandedHistoryId] = useState(null);
-  const [availableModels, setAvailableModels] = useState({});
-  const [selectedModel, setSelectedModel] = useState({});
-
-  // Derived: active instance enriched with type info
-  const activeInstance = useMemo(
-    () => {
-      const inst = providerInstances.find((p) => p.id === activeProviderId);
-      return inst ? enrichInstance(inst) : null;
-    },
-    [providerInstances, activeProviderId],
-  );
   const selectedStyle = useMemo(
     () => styles?.find((entry) => entry.id === selectedStyleId) || null,
     [styles, selectedStyleId],
   );
-  const providerConfigured = Boolean(activeProviderId && providerConfigs[activeProviderId]?.token);
-  const activeModelId = activeProviderId ? selectedModel[activeProviderId] : null;
-  const isUpscaleModel = activeModelId === "jimeng_i2i_seed3_tilesr_cvtob";
 
-  function persistPrefs(patch) {
-    const next = { ...prefsRef.current, ...patch };
-    prefsRef.current = next;
-    void api.saveAiPreferences(next);
-  }
-
-  function persistInstances(nextInstances) {
-    // Save instance metadata (without tokens) to preferences
-    const stripped = nextInstances.map(({ id, type, name }) => ({ id, type, name }));
-    persistPrefs({ providers: stripped });
-  }
-
-  function updateActiveProvider(providerId) {
-    setActiveProviderId(providerId);
-    persistPrefs({ activeProvider: providerId });
-  }
-
-  function updateSelectedModel(providerId, modelId) {
-    setSelectedModel((current) => ({ ...current, [providerId]: modelId }));
-    persistPrefs({ selectedModels: { ...prefsRef.current.selectedModels, [providerId]: modelId } });
-  }
-
-  async function fetchModels(providerId, providerType) {
-    const models = await api.listAiModels(providerId, providerType);
-    if (Array.isArray(models) && models.length) {
-      setAvailableModels((current) => ({ ...current, [providerId]: models }));
-      persistPrefs({ modelsCache: { ...prefsRef.current.modelsCache, [providerId]: models } });
-      setSelectedModel((current) => {
-        if (current[providerId] && models.some((m) => m.id === current[providerId])) return current;
-        const fallback = models[0].id;
-        persistPrefs({ selectedModels: { ...prefsRef.current.selectedModels, [providerId]: fallback } });
-        return { ...current, [providerId]: fallback };
-      });
-    }
-  }
-
-  /* ── Migration: convert old per-key configs to instances ── */
-  async function migrateOldProviders(prefs) {
-    if (prefs.providers?.length) return prefs.providers; // already migrated
-
-    const oldKeys = Object.keys(LEGACY_KEY_TO_TYPE);
-    const payloads = await Promise.all(
-      oldKeys.map((key) =>
-        api.getAiProviderToken(key).then((r) => ({ key, ...r })).catch(() => ({ key })),
-      ),
-    );
-
-    const migrated = [];
-    for (const payload of payloads) {
-      if (!payload?.token) continue;
-      const typeKey = LEGACY_KEY_TO_TYPE[payload.key];
-      const tmpl = getProviderType(typeKey);
-      const inst = {
-        id: `p_migrated_${payload.key}`,
-        type: typeKey,
-        name: tmpl?.label || payload.key,
-      };
-      migrated.push(inst);
-      // Copy token under new instance id
-      await api.setAiProviderToken(inst.id, payload.token);
-    }
-
-    if (migrated.length) {
-      // Remap activeProvider from old key to new instance id
-      const oldActive = prefs.activeProvider;
-      let newActive = null;
-      if (oldActive) {
-        const mapped = migrated.find((m) => m.id === `p_migrated_${oldActive}`);
-        if (mapped) newActive = mapped.id;
-      }
-      // Remap selectedModels and modelsCache from old keys to new instance ids
-      const remapObj = (obj) => {
-        if (!obj) return {};
-        const result = {};
-        for (const [key, val] of Object.entries(obj)) {
-          const mapped = migrated.find((m) => m.id === `p_migrated_${key}`);
-          if (mapped) result[mapped.id] = val;
-          else result[key] = val; // keep unmapped as-is
-        }
-        return result;
-      };
-      persistPrefs({
-        providers: migrated.map(({ id, type, name }) => ({ id, type, name })),
-        activeProvider: newActive || migrated[0]?.id || null,
-        selectedModels: remapObj(prefs.selectedModels),
-        modelsCache: remapObj(prefs.modelsCache),
-      });
-      return migrated;
-    }
-    return [];
-  }
-
-  // Mount-once load. An effect event rather than an inline function so the
-  // helpers it calls (fetchModels, migrateOldProviders) stay ordinary
-  // component functions without dragging their identities into the deps.
-  const loadStored = useEffectEvent(async () => {
-    // Load prefs and styles in parallel — styles first so migration can't interfere
-    const [prefs, savedStyles] = await Promise.all([
-      api.getAiPreferences().then((p) => p || {}),
-      api.getAiStyles(),
-    ]);
-    prefsRef.current = prefs;
-
-    // Apply styles immediately (before any migration)
+  const loadStyles = useEffectEvent(async () => {
+    const savedStyles = await api.getAiStyles();
     if (Array.isArray(savedStyles) && savedStyles.length) {
       setStyles(savedStyles);
       setSelectedStyleId((current) => (
@@ -471,57 +340,10 @@ export default function AiRepaintPanel({
       setSelectedStyleId(INITIAL_STYLES[0]?.id ?? null);
       persistStyles(INITIAL_STYLES);
     }
-
-    // Migrate or load instances
-    let instances = prefs.providers?.length
-      ? prefs.providers
-      : await migrateOldProviders(prefs);
-
-    setProviderInstances(instances);
-
-    // Reload prefs after migration may have changed them
-    const freshPrefs = (await api.getAiPreferences()) || prefs;
-    prefsRef.current = freshPrefs;
-
-    if (freshPrefs.activeProvider) setActiveProviderId(freshPrefs.activeProvider);
-    else if (instances.length) setActiveProviderId(instances[0].id);
-
-    if (freshPrefs.selectedModels) setSelectedModel((cur) => ({ ...cur, ...freshPrefs.selectedModels }));
-    if (freshPrefs.modelsCache) setAvailableModels((cur) => ({ ...cur, ...freshPrefs.modelsCache }));
-
-    // Initialize default models for instances without cache
-    for (const inst of instances) {
-      const tmpl = getProviderType(inst.type);
-      if (tmpl?.defaultModels?.length) {
-        setAvailableModels((cur) => {
-          if (cur[inst.id]?.length) return cur;
-          return { ...cur, [inst.id]: tmpl.defaultModels };
-        });
-        setSelectedModel((cur) => {
-          if (cur[inst.id]) return cur;
-          return { ...cur, [inst.id]: tmpl.defaultModels[0].id };
-        });
-      }
-    }
-
-    // Load tokens and fetch models for configured instances
-    for (const inst of instances) {
-      const payload = await api.getAiProviderToken(inst.id);
-      if (payload?.token) {
-        setProviderConfigs((current) => ({ ...current, [inst.id]: payload }));
-        fetchModels(inst.id, inst.type);
-      }
-    }
   });
 
   useEffect(() => {
-    void loadStored();
-    return () => {
-      if (repaintPollRef.current) {
-        clearInterval(repaintPollRef.current);
-        repaintPollRef.current = null;
-      }
-    };
+    void loadStyles();
   }, []);
 
   function toggleSection(key) {
@@ -605,67 +427,13 @@ export default function AiRepaintPanel({
     if (editingStyleId === styleId) resetDraft();
   }
 
-  /* ── Provider instance CRUD ── */
-  function handleSaveProvider(inst, tokenValue) {
-    setProviderInstances((current) => {
-      const exists = current.some((p) => p.id === inst.id);
-      const next = exists
-        ? current.map((p) => (p.id === inst.id ? { id: inst.id, type: inst.type, name: inst.name } : p))
-        : [...current, { id: inst.id, type: inst.type, name: inst.name }];
-      persistInstances(next);
-      return next;
-    });
-
-    // Save token
-    if (tokenValue) {
-      void (async () => {
-        const payload = await api.setAiProviderToken(inst.id, tokenValue);
-        setProviderConfigs((current) => ({
-          ...current,
-          [inst.id]: payload?.token ? payload : { token: tokenValue },
-        }));
-        fetchModels(inst.id, inst.type);
-      })();
-    }
-
-    // Initialize default models
-    const tmpl = getProviderType(inst.type);
-    if (tmpl?.defaultModels?.length) {
-      setAvailableModels((cur) => {
-        if (cur[inst.id]?.length) return cur;
-        return { ...cur, [inst.id]: tmpl.defaultModels };
-      });
-      setSelectedModel((cur) => {
-        if (cur[inst.id]) return cur;
-        return { ...cur, [inst.id]: tmpl.defaultModels[0].id };
-      });
-    }
-
-    updateActiveProvider(inst.id);
+  async function handleSaveProvider(inst, tokenValue) {
+    await saveProvider(inst, tokenValue, providerModalState.mode, true);
     setProviderModalState(null);
   }
 
-  function handleDeleteProvider(instanceId) {
-    setProviderInstances((current) => {
-      const next = current.filter((p) => p.id !== instanceId);
-      persistInstances(next);
-      return next;
-    });
-    void api.deleteAiProviderToken(instanceId);
-    setProviderConfigs((current) => {
-      const next = { ...current };
-      delete next[instanceId];
-      return next;
-    });
-    setActiveProviderId((current) => {
-      if (current === instanceId) {
-        const remaining = providerInstances.filter((p) => p.id !== instanceId);
-        const next = remaining[0]?.id || null;
-        persistPrefs({ activeProvider: next });
-        return next;
-      }
-      return current;
-    });
+  async function handleDeleteProvider(instanceId) {
+    await removeProvider(instanceId);
     setProviderModalState(null);
   }
 
@@ -702,10 +470,9 @@ export default function AiRepaintPanel({
     }
     if (!sourcePath) return;
     void (async () => {
-      const inst = providerInstances.find((p) => p.id === activeProviderId);
       const task = await api.startAiRepaint({
         provider: activeProviderId,
-        providerType: inst?.type || "nanobanana",
+        providerType: activeInstance.type,
         sourcePath: inputPath || sourcePath,
         // RAW sources are edited from the preview, but the repaint output should
         // land next to the original file, not in the catalog previews dir.
@@ -714,7 +481,7 @@ export default function AiRepaintPanel({
         aspectRatio: aspectRatio === "auto" ? null : aspectRatio,
         resolution,
         temperature,
-        model: selectedModel[activeProviderId] || null,
+        model: activeModelId || null,
         collectionId: targetCollectionId || null,
         referencePaths: isUpscaleModel ? [] : refPaths,
       });
@@ -768,6 +535,8 @@ export default function AiRepaintPanel({
     };
   }, [generateStatus.running]);
 
+  if (!prefs) return null;
+
   const editingInstance = providerModalState?.mode === "edit"
     ? providerInstances.find((p) => p.id === providerModalState.instanceId) || null
     : null;
@@ -780,7 +549,7 @@ export default function AiRepaintPanel({
             <Select
               size="lg"
               value={activeProviderId || ""}
-              onChange={updateActiveProvider}
+              onChange={activateProvider}
               className="min-w-0 flex-1"
             >
               {providerInstances.length === 0 && (
@@ -788,7 +557,7 @@ export default function AiRepaintPanel({
               )}
               {providerInstances.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}{providerConfigs[p.id]?.token ? "" : " (no key)"}
+                  {providers.configured[p.id] === false ? t("settings:providers.withoutKey", { name: p.name }) : p.name}
                 </option>
               ))}
             </Select>
@@ -816,11 +585,11 @@ export default function AiRepaintPanel({
               <div className="text-[11px] text-muted">{t("model")}</div>
               <Select
                 size="lg"
-                value={selectedModel[activeProviderId] || ""}
-                onChange={(id) => updateSelectedModel(activeProviderId, id)}
+                value={activeModelId || ""}
+                onChange={(id) => selectModel(activeProviderId, id)}
                 className="mt-1 w-full"
               >
-                {(availableModels[activeProviderId] || []).map((m) => (
+                {availableModels.map((m) => (
                   <option key={m.id} value={m.id}>{m.name}</option>
                 ))}
               </Select>
@@ -1105,7 +874,7 @@ export default function AiRepaintPanel({
                   ? "bg-[rgb(var(--accent-color))] text-accentInk hover:brightness-110"
                   : "bg-[rgb(var(--accent-color)/0.18)] text-[rgb(var(--accent-color))]",
             )}
-            disabled={generateStatus.running}
+            disabled={generateStatus.running || checkingKey}
             onClick={queueApply}
           >
             <span className="inline-flex items-center gap-1.5">
@@ -1134,7 +903,7 @@ export default function AiRepaintPanel({
         />
       ) : null}
 
-      {providerModalState ? (
+      {providerModalState && (providerModalState.mode === "new" || editingInstance) ? (
         <ProviderModal
           mode={providerModalState.mode}
           instances={providerInstances}

@@ -35,6 +35,23 @@ const { processAndSave, encodeRegion } = register({
 });
 const processAndSavePanels = (options) => handlers.get("workspace:process-and-save-panels")({}, options);
 
+test("only the optional child of an available export folder can be created", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-export-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const prepare = handlers.get("workspace:prepare-export-directory");
+  assert.equal(await prepare(null, dir, ""), dir);
+  assert.equal(await prepare(null, "relative", ""), null);
+  for (const child of ["..", ".", "../other", "a/b", "a\\b", "C:"]) {
+    assert.equal(await prepare(null, dir, child), null);
+  }
+  assert.equal(await prepare(null, path.join(dir, "gone"), "Exports"), null);
+  assert.equal(fs.existsSync(path.join(dir, "gone")), false);
+  const sub = path.join(dir, "导出");
+  assert.equal(await prepare(null, dir, "导出"), sub);
+  assert.equal(await prepare(null, dir, "导出"), sub);
+  assert.ok(fs.statSync(sub).isDirectory());
+});
+
 // 2x3 grayscale ramp — asymmetric on both axes, so every one of the eight
 // orientations produces a distinct result.
 const RAW_PIXELS = Buffer.from([1, 2, 3, 4, 5, 6]);

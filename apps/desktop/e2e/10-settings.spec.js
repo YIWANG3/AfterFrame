@@ -3,7 +3,7 @@
 
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, galleryCards, lacks } = require("./helpers/app");
 
 let ctx;
 
@@ -81,8 +81,18 @@ test("People tab without the bundled model offers choosing one", async () => {
   // So does the pet model beside it (docs/pet-recognition-design.md): each
   // offers choosing one.
   await expect(ctx.window.getByText("This build doesn't include the pet model. Choose a compatible model below.")).toBeVisible();
-  await expect(ctx.window.getByRole("button", { name: /Download/ })).toHaveCount(0);
-  await expect(ctx.window.getByRole("button", { name: "Choose model…" })).toHaveCount(2);
+  const choose = ctx.window.getByRole("button", { name: "Choose model…" });
+  await expect(choose).toHaveCount(0);
+  // This tab is a locked preview on builds without recognition. The same
+  // two actions are present there, but the disclosures cannot be clicked.
+  await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
+  if (!lacks("people")) {
+    await ctx.window.getByText("Advanced face model settings").click();
+    await expect(choose).toHaveCount(1);
+    await ctx.window.getByText("Advanced pet model settings").click();
+    await expect(choose).toHaveCount(2);
+  }
+  await expect(ctx.window.getByRole("button", { name: /Download/, includeHidden: true })).toHaveCount(0);
   await expect(ctx.window.getByText("Index your library")).toBeVisible();
   // Auto-analyze on import is opt-in, and cannot be switched on without a model.
   const autoIndex = ctx.window.getByText("Analyze people and pets after import", { exact: true })
@@ -99,6 +109,9 @@ test("Library tab renders catalog/cache groups + HD preview toggle", async () =>
   // Catalog contents reflect the seeded fixture: 13 images + 1 video = 14.
   await expect(ctx.window.getByText("14 assets · 13 photos · 1 videos")).toBeVisible();
   await expect(ctx.window.getByText("Cache & storage")).toBeVisible();
+  await expect(ctx.window.getByText(/up to 2 GB of video proxies, 1 GB of rendered photos/)).toBeVisible();
+  await expect(ctx.window.getByText("Video hover frames", { exact: true })).toBeHidden();
+  await ctx.window.getByText("Advanced cache options").click();
   // The caches that grow with use say what they keep (review 2026-11-27);
   // the hover filmstrips have a row of their own.
   await expect(ctx.window.getByText("Video hover frames", { exact: true })).toBeVisible();

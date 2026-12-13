@@ -37,9 +37,8 @@ what a pull request needs before it can be merged.
    because the behaviour is meant to change, update the spec, keep its intent
    where it still applies, and explain the change in the pull request. Don't
    delete assertions just to make CI pass.
-5. **Every UI string goes in both languages**:
-   `apps/desktop/src/i18n/locales/en/` and `zh-CN/`. In Chinese copy, don't
-   use `——`, and an `.afcatalog` is a 文件夹 (folder), not a 文件 (file).
+5. **Localize UI strings.** [Locale tests](apps/desktop/src/i18n/locales.test.js)
+   check English and Chinese keys and Chinese copy across the app.
 6. **Show visible changes.** Add a screenshot or a short recording for UI
    changes, in the dark and light themes if colours or glass are involved.
 
@@ -53,19 +52,17 @@ what a pull request needs before it can be merged.
 
 ## Commit messages
 
-Follow the style in the history: `feat(lightbox): …`, `fix(import): …`,
-`test(folders): …`, `docs: …`. The subject says what the user gets, in plain
-words.
+Describe what the user gets in plain words. CI checks the PR title
+(`fix(import): resume after reconnecting`, `docs: explain setup`).
 
 ## Easy to break
 
-- **Catalog schema.** Follow
-  [Catalog schema changes](docs/developer-setup.md#catalog-schema-changes):
-  one version bump, one migration, one upgrade test.
-- **E2E fixtures** under `apps/desktop/e2e/fixtures/` are committed, and
-  re-seeding one changes every file in it. Extend a private copy from the spec
-  (`prepareCatalog`) instead; see
-  [E2E fixtures](docs/developer-setup.md#e2e-fixtures-what-rebuilds-where).
+- **Catalog upgrades.** [VersionedUpgradeTest](tests/test_schema_migrations.py)
+  checks the [migration chain and upgrade cases](docs/developer-setup.md#catalog-schema-changes).
+- **E2E fixtures.** Extend a private copy with `prepareCatalog`
+  ([fixture guide](docs/developer-setup.md#e2e-fixtures-what-rebuilds-where)).
+  CI asks for the `fixture-update` label when more than five fixture paths
+  change. Review the diff before applying it.
 - **The lightbox's layout** comes from `apps/desktop/src/index.css` selectors
   on the root's direct children (header, zoom row, filmstrip, stage). Changing
   those children's classes or nesting moves things around.
@@ -82,10 +79,6 @@ words.
 - **Dev restarts.** `npm run dev` hot-reloads the renderer only. Changes in
   `apps/desktop/electron/` (main process) or `services/sidecar/` need the dev
   app restarted.
-- **Native helpers** (`apps/desktop/native/*.swift`) are built by
-  `npm run build:native` with Xcode's toolchain. Their binaries, the Core ML
-  models (face and depth) and ExifTool are fetched or built, never committed.
-  Rebuild them after pulling a change to a `.swift` file: a stale helper
-  doesn't fail, the sidecar quietly works around it (an `image-features`
-  from before its "thumb" request leaves every preview to Pillow, at a
-  fraction of the speed).
+- **Native helpers.** On macOS, `npm run check` verifies the local binaries.
+  Rebuild with `npm run build:native --prefix apps/desktop`. Keep binaries,
+  Core ML models and ExifTool out of Git.

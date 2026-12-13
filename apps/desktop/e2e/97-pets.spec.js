@@ -202,6 +202,9 @@ test("Recognize pets is off by default with the built-in pet model ready, and st
     .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
   await openTab();
   await expect(ctx.window.getByText("Pet model", { exact: true })).toBeVisible();
+  await expect(toggle()).toBeVisible();
+  await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeHidden();
+  await ctx.window.getByText("Advanced pet model settings").click();
   await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeVisible();
   await expect(toggle()).toHaveAttribute("aria-checked", "false");
   await toggle().click();

@@ -5,6 +5,7 @@
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, lacks, galleryCards } = require("./helpers/app");
+const { exerciseCaptureSort } = require("./helpers/capture-sort");
 
 test.describe("Sidebar navigation", () => {
   let app, window, userDataDir;
@@ -186,5 +187,10 @@ test.describe("Sidebar navigation", () => {
         await expectLibrary();
       }
     });
+  });
+
+  test("Rated sorts its dated and undated photos by capture time", async () => {
+    await window.getByRole("button", { name: /^Rated/ }).first().click();
+    await exerciseCaptureSort(window);
   });
 });

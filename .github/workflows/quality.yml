@@ -164,11 +164,15 @@ jobs:
         id: native
         uses: actions/cache@v4
         with:
-          path: apps/desktop/native/bin
-          key: native-bin-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/desktop/native/*.swift', 'apps/desktop/native/*.mm', 'apps/desktop/native/*.h', 'apps/desktop/scripts/build-native.sh', 'apps/desktop/mac-builds.cjs', 'apps/desktop/node_modules/node-api-headers/package.json') }}
+          path: |
+            apps/desktop/native/bin
+            apps/desktop/native/.cache/dev-build.json
+          key: native-bin-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/desktop/native/*.swift', 'apps/desktop/native/*.mm', 'apps/desktop/native/*.h', 'apps/desktop/scripts/build-native.sh', 'apps/desktop/scripts/lib/native-build.mjs', 'apps/desktop/mac-builds.cjs', 'apps/desktop/node_modules/node-api-headers/package.json') }}
       - name: Build native tools
         if: steps.native.outputs.cache-hit != 'true'
         run: npm run build:native --prefix apps/desktop
+      - name: Verify built or restored native tools
+        run: npm run check:native --prefix apps/desktop
       # The depth model for 07-depth (scripts/fetch-models.mjs), from the
       # `models` release: it isn't committed. Only depth: the face model is
       # the nightly's. Cached by the file that pins it; after the native

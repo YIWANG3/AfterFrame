@@ -65,6 +65,7 @@ function setup(t, { rendition = PHOTO, tool = {}, cached = {}, isPackaged = true
     platform: "darwin",
     spawnTool: (command, args) => {
       at.runs.push(args);
+      at.onRun?.();
       const child = Object.assign(new EventEmitter(), {
         stdin: {}, stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {},
       });
@@ -322,16 +323,24 @@ test("requests for one map while it is made share one run", async (t) => {
   const at = setup(t);
   const other = path.join(at.dir, "other.jpg");
   write(other, "other photo");
-  at.rendition = ({ path: file }) => (file === other ? { ...PHOTO, renditionKey: "r2" } : PHOTO);
-  let open;
-  at.gate = new Promise((resolve) => { open = resolve; });
-  const asked = [at.compute(), at.compute(), at.compute({ force: true })];
+  // File checks finish in any order. A cache lookup can beat a request
+  // started before it, so wait for the requests and tool starts themselves.
+  const entered = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let requests = 0;
+  at.rendition = ({ path: file }) => {
+    if (++requests === 4) entered.resolve();
+    return file === other ? { ...PHOTO, renditionKey: "r2" } : PHOTO;
+  };
+  at.onRun = () => { if (at.runs.length === 2) started.resolve(); };
+  at.gate = release.promise;
+  const asked = [at.compute(), at.compute(), at.compute({ force: true }), at.compute({ sourcePath: other })];
+  await Promise.all([entered.promise, started.promise]);
   // Another picture is another run, and a look in the cache waits for none.
   assert.equal((await at.compute({ checkOnly: true })).outputPath, null);
-  asked.push(at.compute({ sourcePath: other }));
-  await at.compute({ checkOnly: true });
   assert.equal(at.runs.length, 2);
-  open();
+  release.resolve();
   const answers = await Promise.all(asked);
   assert.deepEqual(answers.slice(1, 3), [answers[0], answers[0]]);
   assert.notEqual(answers[3].outputPath, answers[0].outputPath);

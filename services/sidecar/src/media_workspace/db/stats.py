@@ -37,7 +37,7 @@ CITY_LIMIT = 12
 TIMELINE_MONTHS = 24
 
 _SCOPE = "temp.stats_scope"
-_PHOTO = "kind != 'video'"
+_PHOTO = "kind IN ('image', 'raw')"
 
 # Histogram bins. Aperture: nearest of the usual stops (in log space, so 1.7
 # lands on 1.8 and 3.5 on 4). Shutter and ISO: whole stops.
@@ -234,8 +234,8 @@ def _focal(connection: sqlite3.Connection) -> dict:
 def _file_kind(asset_type: str, family: str) -> str:
     """`family`: the Format facet's (formats.family_sql), so JPEG here is
     every file the JPEG filter opens (.jpg, .jpeg, .jfif …)."""
-    if asset_type == "video":
-        return "video"
+    if asset_type in ("video", "audio"):
+        return asset_type
     if asset_type == "raw":
         return "raw"
     if family in ("jpeg", "heif"):
@@ -397,8 +397,8 @@ def _formats(connection: sqlite3.Connection) -> dict:
     for row in _rows(connection, f"""
         SELECT kind, family, paired, COUNT(*) AS n FROM {_SCOPE} GROUP BY kind, family, paired
     """):
-        kind = "raw_pair" if row["paired"] and row["kind"] != "video" else _file_kind(row["kind"], row["family"] or "")
-        out[kind] += row["n"]
+        kind = "raw_pair" if row["paired"] and row["kind"] in ("image", "raw") else _file_kind(row["kind"], row["family"] or "")
+        out[kind] = out.get(kind, 0) + row["n"]
     return out
 
 
@@ -426,7 +426,7 @@ def catalog_stats(connection: sqlite3.Connection, filters: dict | None = None) -
     """, params)
     try:
         overview = connection.execute(f"""
-            SELECT COUNT(*) AS total, SUM(kind = 'video') AS videos,
+            SELECT COUNT(*) AS total, SUM(kind = 'video') AS videos, SUM(kind = 'audio') AS audio,
                    MIN(substr(captured, 1, 19)) AS first, MAX(substr(captured, 1, 19)) AS last,
                    COUNT(DISTINCT substr(captured, 1, 10)) AS days
             FROM {_SCOPE}
@@ -437,7 +437,8 @@ def catalog_stats(connection: sqlite3.Connection, filters: dict | None = None) -
         return {
             "overview": {
                 "total": overview["total"] or 0,
-                "photos": (overview["total"] or 0) - (overview["videos"] or 0),
+                "photos": (overview["total"] or 0) - (overview["videos"] or 0) - (overview["audio"] or 0),
+                "audio": overview["audio"] or 0,
                 "videos": overview["videos"] or 0,
                 "first": overview["first"],
                 "last": overview["last"],

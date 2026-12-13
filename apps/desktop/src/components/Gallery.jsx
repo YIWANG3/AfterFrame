@@ -47,6 +47,7 @@ export default function Gallery({
   onCopyName,
   // (assetIds, "copy" | "move"): Copy Files To… / Move Files To… (hooks/useCollectionTransfer.js).
   onTransferFiles,
+  onExport,
   // (assetIds): Reveal in Finder.
   onReveal,
   onRefreshFromDisk,
@@ -236,7 +237,9 @@ export default function Gallery({
       ? selectedAssetIds
       : [item.asset_id];
     onContextSelect?.(item.asset_id);
-    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds });
+    const hasAudio = item.asset_type === "audio" || (contextAssetIds.length > 1
+      && items.some((entry) => entry.asset_type === "audio" && selectedIdSet.has(entry.asset_id)));
+    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio });
   }
 
   useEffect(() => {
@@ -600,6 +603,7 @@ export default function Gallery({
           y={contextMenu.y}
           item={contextMenu.item}
           assetIds={contextMenu.assetIds}
+          hasAudio={contextMenu.hasAudio}
           collections={collections}
           activeCollectionId={activeCollectionId}
           removeFromSubtree={removeFromSubtree}
@@ -613,6 +617,7 @@ export default function Gallery({
           onCopyPath={() => onCopyPath?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onCopyName={() => onCopyName?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onTransferFiles={onTransferFiles ? (mode) => void onTransferFiles(contextMenu.assetIds || [contextMenu.item.asset_id], mode) : undefined}
+          onExport={onExport}
           onRefreshFromDisk={refreshFromDisk}
           onReveal={() => onReveal?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onShowInAllAssets={onShowInAllAssets}

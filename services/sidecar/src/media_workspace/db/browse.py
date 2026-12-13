@@ -245,6 +245,8 @@ def _search_clause(search: str | None) -> tuple[str, list[object]]:
         "AND (assets.stem LIKE ? OR registry.image_path LIKE ? "
         "OR assets.meta_camera_model LIKE ? OR assets.meta_lens_model LIKE ? "
         "OR assets.user_description LIKE ? "
+        "OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE ? "
+        "OR json_extract(assets.metadata_json, '$.artist') LIKE ?)) "
         "OR anno.caption LIKE ? OR anno.detected_text LIKE ? "
         "OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE ?) "
         # A tag's other spellings (the vocabulary's other language, a merged-away
@@ -253,7 +255,7 @@ def _search_clause(search: str | None) -> tuple[str, list[object]]:
         "WHERE st.asset_id = assets.asset_id AND al.alias LIKE ?))"
     )
     like_pattern = f"%{search}%"
-    params: list[object] = [like_pattern] * 8
+    params: list[object] = [like_pattern] * 10
     params.append(f"%{search.lower()}%")
     return clause, params
 
@@ -419,7 +421,7 @@ def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
         joins = f"{members_sql} LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
         search_clause, search_params = _search_clause(search)
         facet_clause, facet_params = _facet_clauses(filters)
-        where = f"assets.asset_type IN ('image', 'video', 'raw') {search_clause} {facet_clause}"
+        where = f"assets.asset_type IN ('image', 'video', 'raw', 'audio') {search_clause} {facet_clause}"
         params: list[object] = [*members_params, *search_params, *facet_params]
         order = _collection_order_clause(sort)
     else:
@@ -487,7 +489,7 @@ def find_by_keywords(
             {members_sql}
             JOIN image_lookup_registry AS registry ON registry.image_asset_id = assets.asset_id
             LEFT JOIN assets AS raw_assets ON raw_assets.asset_id = registry.raw_asset_id
-            WHERE assets.asset_type IN ('image', 'video', 'raw')"""
+            WHERE assets.asset_type IN ('image', 'video', 'raw', 'audio')"""
     else:
         where, params = _view_where(status, None, None, base)
         source = f"""
@@ -1052,7 +1054,7 @@ def get_image_asset_detail(connection: sqlite3.Connection, asset_id: str) -> sql
             )
 {_DETAIL_JOINS}
         WHERE assets.asset_id = ?
-          AND assets.asset_type IN ('image', 'video', 'raw')
+          AND assets.asset_type IN ('image', 'video', 'raw', 'audio')
         """,
         (asset_id,),
     ).fetchone()
@@ -1066,7 +1068,7 @@ def get_image_asset_detail_by_path(connection: sqlite3.Connection, image_path: s
         FROM image_lookup_registry AS registry
         JOIN assets
             ON assets.asset_id = registry.image_asset_id
-           AND assets.asset_type IN ('image', 'video', 'raw')
+           AND assets.asset_type IN ('image', 'video', 'raw', 'audio')
 {_DETAIL_JOINS}
         WHERE registry.image_path = ?
         """,
@@ -1096,7 +1098,7 @@ def browse_collection(
     search_clause, search_params = _search_clause(search)
     facet_clause, facet_params = _facet_clauses(filters)
     only_clause, only_params = _only_ids_clause(asset_ids)
-    where = f"assets.asset_type IN ('image', 'video', 'raw') {search_clause} {facet_clause} {only_clause}"
+    where = f"assets.asset_type IN ('image', 'video', 'raw', 'audio') {search_clause} {facet_clause} {only_clause}"
     anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     order = _collection_order_clause(sort)
     params = [*members_params, *search_params, *facet_params, *only_params, limit, offset]

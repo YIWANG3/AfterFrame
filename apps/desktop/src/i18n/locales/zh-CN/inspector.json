@@ -31,6 +31,8 @@
     "rawFile": "RAW 文件",
     "rating": "评分",
     "dimensions": "尺寸",
+    "track": "曲名",
+    "artist": "艺术家",
     "duration": "时长",
     "codec": "编码",
     "size": "大小",

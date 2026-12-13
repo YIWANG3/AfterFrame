@@ -4,7 +4,7 @@ import { browserShowsOriginal } from "../../shared/formats.mjs";
 // It arrives after the thumbnail is up, so it joins as the detail layer, the way
 // an image's original does, rather than replacing the view under the user.
 export function buildLightboxSources(item, { onDemandHd = null } = {}) {
-  if (!item) return { baseSources: [], detailPath: null };
+  if (!item || item.asset_type === "audio") return { baseSources: [], detailPath: null };
 
   const isRaw = item.asset_type === "raw";
   const original = item.exists_on_disk === false

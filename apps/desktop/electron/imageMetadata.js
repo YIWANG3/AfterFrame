@@ -11,6 +11,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const sharp = require("./sharp");
+const { writeNew } = require("./atomicReplace");
 
 const { buildExifPayload } = require("./exif");
 const {
@@ -125,10 +126,14 @@ async function prepareImage(format, outputBuffer, parts, { quality } = {}) {
 async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
   const parts = options?.parts
     ?? await readSourceParts(readSourceMetadata, sourceMetadataPath, { exifPath: options?.exifPath ?? null });
-  await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+  if (!options?.unique) await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
-  if (bytes) await fs.promises.writeFile(targetPath, bytes);
-  else await pipeline.toFile(targetPath);
+  const write = (file) => bytes ? fs.promises.writeFile(file, bytes) : pipeline.toFile(file);
+  if (options?.unique) {
+    const saved = await writeNew(targetPath, write);
+    return { path: saved.path };
+  }
+  await write(targetPath);
   return { path: targetPath };
 }
 

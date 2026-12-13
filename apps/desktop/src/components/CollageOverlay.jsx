@@ -3,6 +3,8 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { useTranslation } from "react-i18next";
 import { Check, Download, Loader2, X, ChevronDown, Images, LayoutGrid, ArrowUpDown, Search, Album } from "lucide-react";
 import { browseCount, fileName, localFileUrl, pathSeparator } from "../utils/format";
+import ExportPresetPicker from "./ExportPresetPicker";
+import { exportDirectory, exportName, exportOptions, inFolder, saveTarget, useExportPresets } from "../exports/presets";
 import CollageCanvas from "./collage/CollageCanvas";
 import { flattenForPicker } from "./folderTree";
 import CollagePanel from "./collage/CollagePanel";
@@ -18,7 +20,9 @@ import { bool, hexColor, intIn, numberIn, oneOf, readPref, recordOf, text, write
 import { EXPORT_WIDTHS, MAX_SPACING_PX } from "./collage/PanelControls";
 import { Button, Checkbox, Z, cx } from "../ui";
 import useDismiss from "../ui/useDismiss";
-import { LayerScope, insideRefs, useLayer } from "../ui/layers";
+import { LayerScope, insideRefs, ownsKeys, useLayer } from "../ui/layers";
+import { matchShortcut, shortcutLabel, useShortcuts } from "../shortcuts/store";
+import { shouldIgnoreKey } from "./editor/keys";
 import { parentDir } from "./editor/pathParts";
 import { saveFilters } from "../../shared/formats.mjs";
 
@@ -561,6 +565,9 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   const [showGaps, setShowGaps] = usePref("collage.showGaps", false, bool);
   const [singleGapCells, setSingleGapCells] = useState(0);
   const [batchGapCells, setBatchGapCells] = useState({}); // page index -> count
+  const presets = useExportPresets();
+  const preset = api.can("fileSystem") ? presets.preset : null;
+  const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
   // Opened from a folder, the exports can join it. On the web, an export is a
   // download, not a catalog asset, so there is nothing to add.
@@ -809,7 +816,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   });
 
   async function handleExport() {
-    if (!canvasRef.current) return;
+    if (!canvasRef.current || exporting) return;
     setExporting(true);
     try {
       await waitForHdPreviews();
@@ -824,27 +831,31 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       const allSameSet = drawn.length > 1 && drawn.every((img) => img.resource_set_id && img.resource_set_id === drawn[0].resource_set_id);
       const baseStem = allSameSet ? (drawn[0].primary_stem || firstStem) : firstStem;
       const defaultName = `${baseStem}_collage.jpg`;
-      const lastDir = await rememberedExportDir();
-
-      const savePath = await api.pickSavePath({
+      const ask = !preset || preset.destination === "ask";
+      const lastDir = ask ? await rememberedExportDir() : null;
+      const firstSrc = drawn[0]?.image_path || null;
+      setChoosing(ask);
+      const savePath = await saveTarget(preset, firstSrc, {
         title: t("saveDialogTitle"),
         defaultPath: lastDir ? `${lastDir}${pathSeparator(lastDir)}${defaultName}` : defaultName,
         filters: saveFilters(["jpeg", "png"]),
-      });
+      }, t);
+      setChoosing(false);
       if (!savePath) return;
       const savedDir = parentDir(savePath);
-      if (savedDir) writePref("collage.exportDir", savedDir);
+      if (ask && savedDir) writePref("collage.exportDir", savedDir);
 
       const buffer = await blob.arrayBuffer();
-      const firstSrc = drawn[0]?.image_path || null;
-      await api.saveImage(savePath, buffer, firstSrc);
-      const registered = await api.quickRegister(savePath, firstSrc, sourceAssetIds);
+      const saved = await api.saveImage(savePath, buffer, firstSrc, exportOptions(preset));
+      const actual = saved?.path ?? savePath;
+      const registered = await api.quickRegister(actual, firstSrc, sourceAssetIds);
       await joinSourceFolder([registered?.asset_id]);
-      onExportComplete?.(savePath);
+      onExportComplete?.(actual);
     } catch (err) {
       console.error("[Collage] export failed:", err);
       pushToast?.({ title: t("exportFail"), message: String(err?.message || err), tone: "error", ttl: 7000 });
     } finally {
+      setChoosing(false);
       setExporting(false);
     }
   }
@@ -962,16 +973,21 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
 
   async function handleBatchExport() {
     if (!groups.length || exporting) return;
-    const dir = await api.pickDirectory({ defaultPath: (await rememberedExportDir()) || undefined });
-    if (!dir) return;
-    writePref("collage.exportDir", dir);
     setExporting(true);
-    setExportProgress({ done: 0, total: groups.length });
     const prefix = (namePrefix || "collage").replace(/[/\\:]/g, "_").trim() || "collage";
     let exportedAny = false;
     let failed = 0;
     const exportedIds = [];
     try {
+      const ask = !preset || preset.destination === "ask";
+      setChoosing(ask);
+      const dir = preset
+        ? await exportDirectory(preset, groups[0]?.[0]?.image_path, t)
+        : await api.pickDirectory({ defaultPath: (await rememberedExportDir()) || undefined });
+      setChoosing(false);
+      if (!dir) return;
+      if (ask) writePref("collage.exportDir", dir);
+      setExportProgress({ done: 0, total: groups.length });
       await waitForHdPreviews();
       for (let i = 0; i < groups.length; i++) {
         const group = groups[i];
@@ -979,12 +995,12 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
           const blob = await batchPageRefs.current[i]?.exportToBlob?.(exportWidth);
           if (!blob) { failed += 1; continue; }
           const name = `${prefix}_${String(i + 1).padStart(2, "0")}.jpg`;
-          const savePath = `${dir}${pathSeparator(dir)}${name}`;
+          const savePath = inFolder(dir, exportName(name, preset));
           const buffer = await blob.arrayBuffer();
           const firstSrc = group[0]?.image_path || null;
           const sourceAssetIds = group.map((g) => g.asset_id).filter(Boolean);
-          await api.saveImage(savePath, buffer, firstSrc);
-          const registered = await api.quickRegister(savePath, firstSrc, sourceAssetIds);
+          const saved = await api.saveImage(savePath, buffer, firstSrc, exportOptions(preset, true));
+          const registered = await api.quickRegister(saved?.path ?? savePath, firstSrc, sourceAssetIds);
           exportedIds.push(registered?.asset_id);
           exportedAny = true;
         } catch (err) {
@@ -999,11 +1015,30 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       }
       await joinSourceFolder(exportedIds);
       if (exportedAny) onExportComplete?.(dir);
+    } catch (err) {
+      pushToast?.({ title: t("exportFail"), message: String(err?.message || err), tone: "error", ttl: 7000 });
     } finally {
+      setChoosing(false);
       setExporting(false);
       setExportProgress(null);
     }
   }
+
+  useShortcuts();
+  const exportCurrent = mode === "batch" ? handleBatchExport : handleExport;
+  const canExport = !exporting && (mode === "batch" ? groups.length > 0 : images.length >= 2);
+  const onExportKey = useEffectEvent((event) => {
+    if (event.defaultPrevented || !ownsKeys(collageLayer) || shouldIgnoreKey(event)) return;
+    if (matchShortcut(event, ["global"])?.id !== "app.export") return;
+    event.preventDefault();
+    if (!event.repeat && canExport) void exportCurrent();
+  });
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event) => onExportKey(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   // Exclude IDs for picker
   const excludeIds = useMemo(() => new Set(images.map((img) => img.asset_id)), [images]);
@@ -1017,8 +1052,8 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
   const content = (
     <div className="fixed inset-0 flex flex-col bg-app text-text" style={{ zIndex: Z.overlay }} data-layer="overlay">
       {/* Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome px-4">
-        <div className="flex items-center gap-3.5">
+      <div className="collage-header flex h-10 shrink-0 items-center justify-between border-b border-border/60 bg-chrome px-4">
+        <div className="col-start-2 flex min-w-0 items-center gap-3.5">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted2">{t("title")}</div>
           <div className="flex rounded-md bg-app p-0.5">
             {[
@@ -1039,12 +1074,12 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
             ))}
           </div>
           {mode === "batch" && (
-            <div className="text-[11px] text-muted">
+            <div className="truncate text-[11px] text-muted">
               {t("batchSummary", { images: images.length, size: groupSize, pages: groups.length })}
             </div>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="col-start-3 flex items-center justify-self-end gap-2">
           {canAddToFolder && (
             <Checkbox
               className="max-w-[260px]"
@@ -1054,15 +1089,17 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
               testId="collage-add-to-folder"
             />
           )}
+          {api.can("fileSystem") && <ExportPresetPicker disabled={exporting} />}
           <Button
             variant="tint"
             pill
             size="sm"
-            onClick={mode === "batch" ? handleBatchExport : handleExport}
-            disabled={exporting || (mode === "batch" ? groups.length === 0 : images.length < 2)}
+            title={shortcutLabel("app.export") || undefined}
+            onClick={exportCurrent}
+            disabled={!canExport}
           >
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-            {exporting
+            {choosing ? t("exports.waiting", { ns: "settings" }) : exporting
               ? (exportProgress ? t("exportingProgress", exportProgress) : t("exporting"))
               : (mode === "batch" ? t("exportBatch", { n: groups.length }) : t("export"))}
           </Button>

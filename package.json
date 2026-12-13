@@ -2,7 +2,7 @@
   "name": "afterframe-repository",
   "private": true,
   "scripts": {
-    "check": "npm run lint && npm test && npm run build",
+    "check": "npm --prefix apps/desktop run check:native && npm run lint && npm test && npm run build",
     "lint": "npm run lint:desktop && npm run lint:python",
     "lint:desktop": "npm --prefix apps/desktop run lint",
     "lint:python": "cd services/sidecar && python3 -m ruff check . ../../tests && python3 -m mypy --config-file pyproject.toml",

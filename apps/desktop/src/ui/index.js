@@ -2,6 +2,7 @@
 // other's files — see docs/review-2026-06.md P3-1 for the migration plan.
 export { default as cx } from "./cx";
 export { Z } from "./zIndex";
+export { default as AdvancedOptions } from "./AdvancedOptions";
 export { default as Button } from "./Button";
 export { default as Modal } from "./Modal";
 export { default as Spinner } from "./Spinner";

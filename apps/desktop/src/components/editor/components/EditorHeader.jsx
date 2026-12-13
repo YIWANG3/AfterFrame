@@ -5,6 +5,7 @@
 // (Phase 4). The three columns are in index.css (4c).
 
 import { Download, Loader2, Save, X } from "lucide-react";
+import ExportPresetPicker from "../../ExportPresetPicker";
 import { Button, Checkbox } from "../../../ui";
 import { shortcutLabel, useShortcuts } from "../../../shortcuts/store";
 
@@ -33,15 +34,15 @@ function SaveButton({ icon: Icon, label, title, secondary = false, saving, disab
 // its own size; `overwriteReason`: why one of such a format can't be ("size"), or null.
 export default function EditorHeader({
   sourceLabel, edited, dimsLabel, saving, ready, offersOverwrite, canOverwrite, overwriteReason = null, hasChanges,
-  onSaveAs, onOverwrite, onClose, t,
+  onSaveAs, onOverwrite, onClose, t, choosing, showPresets, split,
   folder, addToFolder, onAddToFolderChange,
 }) {
   useShortcuts();
-  const withKey = (label, id) => {
-    const key = shortcutLabel(id);
+  const withKey = (label, ...ids) => {
+    const key = ids.filter(Boolean).map(shortcutLabel).filter(Boolean).join(" / ");
     return key ? `${label} (${key})` : label;
   };
-  const busy = !!saving || !ready;
+  const busy = !!saving || choosing || !ready;
   return (
     <div className="relative flex h-11 shrink-0 items-center justify-center border-b border-border/60 bg-chrome px-4">
       <div className="editor-header-title flex min-w-0 items-center gap-2 text-[12px]">
@@ -59,10 +60,12 @@ export default function EditorHeader({
             testId="editor-add-to-folder"
           />
         ) : null}
+        {showPresets && <ExportPresetPicker disabled={busy} />}
         <SaveButton
           icon={Download}
-          label={offersOverwrite ? t("overlay.saveAs") : t("overlay.saveButton")}
-          title={offersOverwrite ? withKey(t("overlay.saveAs"), "editor.saveAs") : t("overlay.save")}
+          label={choosing ? t("exports.waiting", { ns: "settings" }) : offersOverwrite ? t("overlay.saveAs") : t("overlay.saveButton")}
+          title={withKey(offersOverwrite ? t("overlay.saveAs") : t("overlay.save"),
+            offersOverwrite && "editor.saveAs", !split && "app.export")}
           secondary={offersOverwrite && canOverwrite}
           saving={saving === "saveAs"}
           disabled={busy}

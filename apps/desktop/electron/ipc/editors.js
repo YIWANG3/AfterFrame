@@ -171,10 +171,11 @@ async function openOnMac(appPath, files) {
 // A built-in stays hidden across upgrades (e.g. Photoshop 2026 → 2027).
 // An extra app is identified by the path returned by the native picker.
 function editorPreferences(settings) {
-  const { custom, hidden } = settings?.externalEditors || {};
+  const { custom, hidden, defaultEditor } = settings?.externalEditors || {};
   return {
     custom: Array.isArray(custom) ? custom.filter((p) => typeof p === "string" && path.isAbsolute(p)) : [],
     hidden: Array.isArray(hidden) ? hidden : [],
+    defaultEditor: typeof defaultEditor === "string" ? defaultEditor : null,
   };
 }
 
@@ -184,12 +185,21 @@ function register({ ipcMain, dialogs, app, nativeBin, readAppSettings, updateApp
   const key = (p) => windows ? p.toLowerCase() : p;
   let detected = [];
 
-  function configured() {
-    const { custom, hidden } = editorPreferences(readAppSettings());
-    const list = detected.map((ed) => ({ ...ed, hidden: hidden.includes(ed.label) }));
+  // A built-in follows version upgrades. A custom application is the exact
+  // executable the user picked, even when two apps have the same name.
+  const builtinAt = (appPath) => detected.find((ed) => key(ed.appPath) === key(appPath));
+  const editorKey = (appPath) => builtinAt(appPath)?.label ?? key(appPath);
+
+  function configured(settings = readAppSettings()) {
+    const { custom, hidden, defaultEditor } = editorPreferences(settings);
+    const list = detected.map((ed) => ({
+      ...ed,
+      hidden: hidden.includes(ed.label),
+      isDefault: !hidden.includes(ed.label) && ed.label === defaultEditor,
+    }));
     for (const appPath of custom) {
       if (!appPath.toLowerCase().endsWith("." + ext) || list.some((ed) => key(ed.appPath) === key(appPath))) continue;
-      list.push({ appPath, label: path.parse(appPath).name });
+      list.push({ appPath, label: path.parse(appPath).name, isDefault: key(appPath) === defaultEditor });
     }
     return list;
   }
@@ -224,10 +234,11 @@ function register({ ipcMain, dialogs, app, nativeBin, readAppSettings, updateApp
   });
 
   async function setVisible(appPath, visible) {
-    const builtin = detected.find((ed) => key(ed.appPath) === key(appPath));
+    const builtin = builtinAt(appPath);
     await updateAppSettings((settings) => {
-      const { custom, hidden } = editorPreferences(settings);
+      const { custom, hidden, defaultEditor } = editorPreferences(settings);
       const next = {
+        defaultEditor: !visible && defaultEditor === editorKey(appPath) ? null : defaultEditor,
         custom: custom.filter((p) => key(p) !== key(appPath)),
         hidden: hidden.filter((label) => label !== builtin?.label),
       };
@@ -256,6 +267,18 @@ function register({ ipcMain, dialogs, app, nativeBin, readAppSettings, updateApp
     const editor = configured().find((ed) => ed.appPath === appPath);
     if (!editor || typeof visible !== "boolean") return false;
     return setVisible(appPath, visible);
+  });
+
+  ipcMain.handle("app:set-default-editor", async (_event, appPath) => {
+    await updateAppSettings((settings) => {
+      const preferences = editorPreferences(settings);
+      if (appPath !== null && !configured(settings).some((ed) => ed.appPath === appPath && !ed.hidden)) {
+        throw new Error("Unknown or hidden external editor");
+      }
+      preferences.defaultEditor = appPath === null ? null : editorKey(appPath);
+      return { ...settings, externalEditors: preferences };
+    });
+    return withIcons();
   });
 
   ipcMain.handle("app:open-in-editor", async (_event, filePaths, appPath) => {

@@ -134,6 +134,30 @@ describe("shortcut bindings", () => {
     expect(findConflicts("KeyP", "app.shortcuts", {}, "darwin")).toEqual(["flag.pick"]);
   });
 
+  it("exports with Lightroom Classic’s key across surfaces and leaves user bindings alone", () => {
+    for (const platform of ["darwin", "win32"]) {
+      const chord = eventBinding(key("KeyE", { shiftKey: true, [platform === "darwin" ? "metaKey" : "ctrlKey"]: true }), platform);
+      expect(formatBinding(chord, platform)).toBe(platform === "darwin" ? "⇧⌘E" : "Ctrl+Shift+E");
+      expect(matchBinding(chord, ["global"], {}, platform)?.id).toBe("app.export");
+      expect(findConflicts(chord, "editor.save", {}, platform)).toEqual(["app.export"]);
+      for (const id of ["photo.openExternal", "view.map", "lightbox.info", "editor.saveAs", "app.settings"]) {
+        expect(bindingsFor("app.export", { [id]: [chord] }, platform)).toEqual([]);
+      }
+      expect(bindingsFor("app.export", { "flag.pick": ["Mod+KeyE"] }, platform)).toEqual([]);
+      expect(matchBinding(chord, ["global"], { "app.export": [] }, platform)).toBeNull();
+    }
+  });
+
+  it("external editing follows the library selection and yields to older bindings", () => {
+    const expected = { id: "photo.openExternal", advance: false };
+    expect(matchBinding("Mod+KeyE", ["library", "gallery"], {}, "darwin")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["library", "lightbox"], {}, "win32")).toEqual(expected);
+    expect(matchBinding("Mod+KeyE", ["editor"], {}, "darwin")).toBeNull();
+    const overrides = { "view.map": ["Mod+KeyE"] };
+    expect(bindingsFor("photo.openExternal", overrides, "darwin")).toEqual([]);
+    expect(matchBinding("Mod+KeyE", ["gallery", "library"], overrides, "darwin")).toEqual({ id: "view.map", advance: false });
+  });
+
   it("Move to Trash's default keys give way to keys the user gave another action", () => {
     const scopes = ["global", "library", "gallery"];
     expect(matchBinding("Shift+Backspace", scopes, {}, "darwin")).toEqual({ id: "photo.trash", advance: false });

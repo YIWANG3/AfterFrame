@@ -34,7 +34,7 @@ module.exports = (ctx) => {
     {
       name: "search_assets",
       description:
-        "Search photos in the catalog. Free-text `query` matches filename, path, camera, lens, AI caption, OCR text and tags. " +
+        "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
         "(fetchable over local HTTP) — use view_assets to actually look at the images. " +
         "Results are paginated via limit/offset.",
@@ -80,7 +80,7 @@ module.exports = (ctx) => {
           path_contains: { type: "string", description: "Text the file's folder or name must contain" },
           name_contains: { ...ONE_OR_MANY, description: "Text the file NAME must contain (the photo's, or its paired RAW's; not its folders): '1723' finds B0001723.3FR. A list means any of them, which is how a client's list of picks (file numbers) is looked up." },
           tag_match: { type: "string", enum: ["any", "all", "by_group"], description: "With several tags: any of them (default), all of them, or by_group: tags of the same group are alternatives while groups stack ((sunny OR cloudy) AND street)" },
-          asset_type: { type: "string", enum: ["image", "video", "raw"], description: "Only photos, only videos, or only RAW files" },
+          asset_type: { type: "string", enum: ["image", "video", "raw", "audio"], description: "Filter by media type, including standalone audio" },
           extension: { ...ONE_OR_MANY, description: "File format, as a family ('jpeg' = .jpg/.jpeg/.jfif…, 'heif' = .heic/.heif/.hif, 'tiff', 'png', 'mp4', 'cr3', 'arw'; the values get_facet_values lists) or one extension ('jpg', 'hif'). A list means any of them." },
           shutter_min: { type: "number", description: "Shutter speed lower bound in seconds (e.g. 0.001 for 1/1000s)" },
           shutter_max: { type: "number" },
@@ -269,7 +269,7 @@ module.exports = (ctx) => {
     {
       name: "get_library_stats",
       description:
-        "The library's statistics, as the app's Statistics page shows them: overview (photos, videos, capture span, " +
+        "The library's statistics, as the app's Statistics page shows them: overview (photos, videos, audio, capture span, " +
         "picks and rejects, countries and cities, bytes), gear (cameras and lenses with counts), exposure (focal length, " +
         "aperture, shutter and ISO histograms), orientation, formats, culling (ratings and flags), places, rhythm (photos " +
         "per capture day, per hour) and storage. One call answers 'which lens do I use most', 'how many keepers this year', " +

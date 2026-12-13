@@ -61,36 +61,35 @@ test("the manifests' MCP tool groups load by path and export (ctx) => tools[]", 
   assert.deepEqual(tools.map((t) => t.name), ["repaint_asset"]);
 });
 
-// Manifest v1 (features/manifestSchema.mjs): what the loader accepts.
+// What the loader accepts (features/manifestSchema.mjs).
 const schema = require(path.join(FEATURES_DIR, "manifestSchema.mjs"));
 const fs = require("node:fs");
 
 // A valid manifest to break one field at a time.
 function valid(overrides = {}) {
   return {
-    manifestVersion: 1,
+    manifestVersion: 2,
     id: "demo",
     capability: "lut",
     platforms: ["darwin"],
     helper: null,
     web: false,
-    trust: "bundled",
     contributes: { editorTool: { key: "demo", labelKey: "overlay.tools.demo", unavailable: "locked" } },
     electron: "./electron/demo.js",
     ...overrides,
   };
 }
 
-test("manifest v1: the real manifests pass, and each has a directory under features/", () => {
+test("manifest: the real manifests pass, and each has a directory under features/", () => {
   const manifests = loadManifests();
   assert.deepEqual(schema.validateManifests(manifests), manifests);
   for (const { id } of manifests) assert.ok(fs.existsSync(path.join(FEATURES_DIR, id, "manifest.mjs")), `features/${id}/manifest.mjs`);
 });
 
-test("manifest v1: a wrong field is reported by name", () => {
+test("manifest: a wrong field is reported by name", () => {
   const problem = (overrides) => schema.validateManifest(valid(overrides)).join("\n");
   assert.deepEqual(schema.validateManifest(valid()), []);
-  assert.match(problem({ manifestVersion: 2 }), /manifestVersion must be 1/);
+  assert.match(problem({ manifestVersion: 1 }), /manifestVersion must be 2/);
   assert.match(problem({ extra: true }), /unknown field "extra"/);
   assert.match(problem({ id: "Demo Tool" }), /id must match/);
   assert.match(problem({ capability: "nope" }), /capability "nope" is not in shared\/capabilities\.mjs/);
@@ -99,12 +98,10 @@ test("manifest v1: a wrong field is reported by name", () => {
   assert.match(problem({ platforms: ["darwin", "darwin"] }), /twice/);
   assert.match(problem({ helper: "bin/x" }), /helper is null or a native\/bin name/);
   assert.match(problem({ web: "yes" }), /web is a boolean/);
-  assert.match(problem({ trust: "sandboxed" }), /trust "sandboxed" is not accepted/);
   assert.match(problem({ electron: "electron/demo.js" }), /electron is a path like/);
   assert.match(problem({ contributes: {} }), /contributes nothing/);
   assert.match(problem({ contributes: { toolbar: {} } }), /unknown contribution "toolbar"/);
   assert.match(problem({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "gone" } } }), /editorTool.unavailable is one of locked, hidden/);
-  assert.match(problem({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "locked", mount: "never" } } }), /editorTool.mount is one of active, always/);
   assert.match(problem({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "locked", color: "red" } } }), /editorTool.color is not a field/);
   assert.match(problem({ contributes: { editorTool: { key: "x", unavailable: "locked" } } }), /editorTool.labelKey is a non-empty string/);
   assert.match(problem({ contributes: { settingsGroup: { tab: "general" } } }), /settingsGroup.tab is one of library/);
@@ -121,11 +118,22 @@ test("manifest v1: a wrong field is reported by name", () => {
   assert.deepEqual(schema.validateManifest(null), ["a manifest is an object"]);
 });
 
-test("manifest v1: what must be unique across manifests", () => {
+test("manifest: retired fields are rejected even with their former values", () => {
+  for (const trust of ["bundled", "sandboxed"]) {
+    assert.match(schema.validateManifest(valid({ trust })).join("\n"), /unknown field "trust"/);
+  }
+  for (const mount of ["active", "always", "never"]) {
+    const manifest = valid();
+    manifest.contributes.editorTool.mount = mount;
+    assert.match(schema.validateManifest(manifest).join("\n"), /editorTool\.mount is not a field/);
+  }
+});
+
+test("manifest: what must be unique across manifests", () => {
   const a = valid({ id: "a", contributes: { editorTool: { key: "t", labelKey: "k", unavailable: "locked" }, ipc: [["m", "app:m", 0]] } });
   const b = valid({ id: "b", capability: "aiRepaint", contributes: { editorTool: { key: "t", labelKey: "k", unavailable: "locked" }, ipc: [["m", "app:n", 0]] } });
   assert.throws(() => schema.validateManifests([a, b]), (error) => {
-    assert.match(error.message, /not valid v1/);
+    assert.match(error.message, /not valid v2/);
     assert.match(error.message, /b: editorTool.key "t" is also a's/);
     assert.match(error.message, /b: ipc method "m" is also a's/);
     assert.doesNotMatch(error.message, /ipc channel/);
@@ -138,7 +146,7 @@ test("manifest v1: what must be unique across manifests", () => {
   assert.equal(schema.validateManifests(fine), fine);
 });
 
-test("manifest v1: the renderer exports each contribution needs", () => {
+test("manifest: the renderer exports each contribution needs", () => {
   assert.deepEqual(schema.rendererExportsFor(valid()), ["Panel", "icon"]);
   assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { editorTool: { key: "x", labelKey: "k", unavailable: "locked", overlay: true } } })), ["Panel", "icon", "Overlay"]);
   assert.deepEqual(schema.rendererExportsFor(valid({ contributes: { settingsGroup: { tab: "library" }, settingsTab: { id: "x", labelKey: "x:tab" } } })), ["SettingsGroup", "SettingsTab", "settingsTabIcon"]);

@@ -92,6 +92,33 @@ async function writeWhole(file, write, options) {
   return throughTemp(target, write, { mode, ...options });
 }
 
+// Preset exports never replace a file. Publish the completed image under the
+// first free name, even when two exports finish at once. Filesystems without
+// hard links still support an exclusive copy. Never create a missing volume.
+async function writeNew(file, write) {
+  const { dir, name, ext } = path.parse(file);
+  let saved;
+  const result = await throughTemp(file, write, {
+    async rename(temp) {
+      for (let n = 1; ; n++) {
+        const candidate = n === 1 ? file : path.join(dir, `${name} ${n}${ext}`);
+        try {
+          await fs.promises.link(temp, candidate).catch((error) => {
+            if (error.code === "EEXIST") throw error;
+            return fs.promises.copyFile(temp, candidate, fs.constants.COPYFILE_EXCL);
+          });
+          saved = candidate;
+          break;
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+      await fs.promises.unlink(temp).catch(() => {});
+    },
+  });
+  return { result, path: saved };
+}
+
 // Quitting in the middle of a write: the old file is there, what was written
 // of the new one goes.
 function removeUnfinished() {
@@ -100,4 +127,4 @@ function removeUnfinished() {
   }
 }
 
-module.exports = { renameWithRetry, assertReplaceable, replaceFile, writeWhole, removeUnfinished };
+module.exports = { renameWithRetry, assertReplaceable, replaceFile, writeWhole, writeNew, removeUnfinished };

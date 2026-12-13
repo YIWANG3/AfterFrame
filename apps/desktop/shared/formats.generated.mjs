@@ -3,7 +3,7 @@
 //
 // The format registry as the Electron main process and the renderer see it:
 // which files the catalog imports (and the watcher and Dock accept), which
-// originals an <img> can show, which the video range server serves, and
+// originals an <img> can show, which the media range server serves, and
 // what an edited photo can be saved as. shared/formats.mjs has the helpers.
 
 export const FORMATS = Object.freeze([
@@ -61,12 +61,19 @@ export const FORMATS = Object.freeze([
   {"family": "avi", "kind": "video", "label": "AVI", "extensions": [".avi"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "video/x-msvideo"},
   {"family": "avchd", "kind": "video", "label": "AVCHD", "extensions": [".mts", ".m2ts"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "video/mp2t"},
   {"family": "3gp", "kind": "video", "label": "3GP", "extensions": [".3gp"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "video/3gpp"},
+  {"family": "mp3", "kind": "audio", "label": "MP3", "extensions": [".mp3"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/mpeg"},
+  {"family": "wav", "kind": "audio", "label": "WAV", "extensions": [".wav"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/wav"},
+  {"family": "flac", "kind": "audio", "label": "FLAC", "extensions": [".flac"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/flac"},
+  {"family": "m4a", "kind": "audio", "label": "M4A", "extensions": [".m4a"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/mp4"},
+  {"family": "aac", "kind": "audio", "label": "AAC", "extensions": [".aac"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/aac"},
+  {"family": "ogg", "kind": "audio", "label": "Ogg", "extensions": [".ogg"], "browserNative": false, "transcodeForBrowser": false, "exportSource": false, "mime": "audio/ogg"},
 ]);
 
 // Lower-case, with the dot.
 export const IMPORTABLE_EXTENSIONS = new Set([
   ".3fr",
   ".3gp",
+  ".aac",
   ".ari",
   ".arw",
   ".avi",
@@ -84,6 +91,7 @@ export const IMPORTABLE_EXTENSIONS = new Set([
   ".eip",
   ".erf",
   ".fff",
+  ".flac",
   ".gif",
   ".gpr",
   ".heic",
@@ -98,17 +106,20 @@ export const IMPORTABLE_EXTENSIONS = new Set([
   ".k25",
   ".kdc",
   ".m2ts",
+  ".m4a",
   ".m4v",
   ".mdc",
   ".mef",
   ".mkv",
   ".mos",
   ".mov",
+  ".mp3",
   ".mp4",
   ".mrw",
   ".mts",
   ".nef",
   ".nrw",
+  ".ogg",
   ".orf",
   ".pef",
   ".png",
@@ -125,13 +136,14 @@ export const IMPORTABLE_EXTENSIONS = new Set([
   ".srw",
   ".tif",
   ".tiff",
+  ".wav",
   ".webm",
   ".webp",
   ".x3f",
 ]);
 
 // Anything the import would take: the watcher's pre-filter.
-export const MEDIA_RE = /\.(3fr|3gp|ari|arw|avi|avif|bay|bmp|cap|cr2|cr3|crw|dcr|dcs|dng|drf|eip|erf|fff|gif|gpr|heic|heif|hif|iiq|insp|jfif|jpe|jpeg|jpg|k25|kdc|m2ts|m4v|mdc|mef|mkv|mos|mov|mp4|mrw|mts|nef|nrw|orf|pef|png|psd|ptx|pxn|raf|raw|rw2|rwl|rwz|sr2|srf|srw|tif|tiff|webm|webp|x3f)$/i;
+export const MEDIA_RE = /\.(3fr|3gp|aac|ari|arw|avi|avif|bay|bmp|cap|cr2|cr3|crw|dcr|dcs|dng|drf|eip|erf|fff|flac|gif|gpr|heic|heif|hif|iiq|insp|jfif|jpe|jpeg|jpg|k25|kdc|m2ts|m4a|m4v|mdc|mef|mkv|mos|mov|mp3|mp4|mrw|mts|nef|nrw|ogg|orf|pef|png|psd|ptx|pxn|raf|raw|rw2|rwl|rwz|sr2|srf|srw|tif|tiff|wav|webm|webp|x3f)$/i;
 
 // An original an <img> can show over media://, directly or transcoded.
 export const BROWSER_IMAGE_RE = /\.(avif|bmp|gif|heic|heif|hif|insp|jfif|jpe|jpeg|jpg|png|psd|tif|tiff|webp)$/i;

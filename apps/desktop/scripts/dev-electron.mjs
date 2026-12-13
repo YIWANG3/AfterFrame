@@ -9,8 +9,11 @@
 import { spawn } from "node:child_process";
 import electronPath from "electron";
 import { DEV_RESTART_EXIT_CODE as RESTART_CODE } from "../electron/devStaleness.js";
+import { nativeBuildProblem } from "./lib/native-build.mjs";
 
 function run() {
+  const problem = nativeBuildProblem();
+  if (problem) console.warn("[dev] " + problem);
   const child = spawn(electronPath, ["."], { stdio: "inherit", env: process.env });
   child.on("exit", (code, signal) => {
     if (code === RESTART_CODE) {
