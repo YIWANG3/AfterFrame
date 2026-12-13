@@ -2,10 +2,11 @@
 // over any of the same name without a word: an unrelated pano_split/pano_split_01.png,
 // the first batch's collage_01.jpg, and through a link named like a panel, a file
 // outside the folder. Now, where any of the set's names is taken, one dialog asks for
-// the export: Replace (written over in one step, never through a link), Keep Both (the
-// whole set under one free name) or Cancel (nothing written). Where none is, nothing is
-// asked. Both of Split's routes (the main process's cut, and the canvas, with a margin),
-// with and without the <stem>_split folder, and a batch collage twice into one folder.
+// the export: Replace (the files it counted written over in one step, never through a
+// link, nor a locked file), Keep Both (the whole set under one free name) or Cancel
+// (nothing written). Where none is, nothing is asked. Both of Split's routes (the main
+// process's cut, and the canvas, with a margin), with and without the <stem>_split
+// folder, and a batch collage twice into one folder.
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -75,11 +76,13 @@ async function countDialogs(w) {
 }
 const dialogsShown = (w) => w.evaluate(() => window.__asked);
 
-// The dialog, answered: "replace", "keep" or "cancel". Resolves to what it said.
-async function answer(w, choice) {
+// The dialog, answered: "replace", "keep" or "cancel", after `meanwhile` (what happens
+// while it is open). Resolves to what it said.
+async function answer(w, choice, meanwhile = null) {
   const dialog = confirmDialog(w);
   await expect(dialog).toBeVisible({ timeout: 15_000 });
   const said = (await dialog.innerText()).replace(/\s+/g, " ").trim();
+  await meanwhile?.();
   if (choice === "cancel") await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   else await dialog.locator(`[data-choice='${choice}']`).click();
   await expect(dialog).toHaveCount(0);
@@ -92,10 +95,10 @@ async function dismissToasts(w) {
 }
 
 // Split's Export pressed, the dialog answered where `choice` is given, and its end awaited.
-async function exportSplit(w, choice = null) {
+async function exportSplit(w, choice = null, meanwhile = null) {
   await dismissToasts(w);
   await w.getByTestId("split-export").click();
-  const said = choice ? await answer(w, choice) : null;
+  const said = choice ? await answer(w, choice, meanwhile) : null;
   await expect.poll(async () => (await splitState(w)).exporting, { timeout: 60_000 }).toBe(false);
   return { said, last: await backdoor(w, "lastSplitExport") };
 }
@@ -155,10 +158,19 @@ test("Split without a preset asks before writing over files of its panels' names
     expect(list(own)).toEqual(["pano_split_01.png"]);
 
     // Replace, on the same route: the unrelated file is panel 1 now, in the library too.
-    const replaced = await exportSplit(w, "replace");
+    // A file that comes at the last panel's name while the dialog is open was not counted,
+    // and is not written over: that panel takes " 2" beside it.
+    const lastName = panelNames(s.count).at(-1);
+    const latecomer = path.join(own, lastName);
+    let late;
+    const replaced = await exportSplit(w, "replace", async () => { late = await plant(latecomer); });
     expect(replaced.said).toContain("“pano_split” already has a file with one of these names.");
     expect(replaced.last.route).toBe("sharp");
-    expect(replaced.last.paths).toEqual(panelNames(s.count).map((name) => path.join(own, name)));
+    expect(replaced.last.paths).toEqual([
+      ...panelNames(s.count - 1).map((name) => path.join(own, name)),
+      path.join(own, lastName.replace(".png", " 2.png")),
+    ]);
+    expect(await facts(latecomer)).toEqual(late);
     const panel1 = await facts(unrelated);
     expect([panel1.width, panel1.height]).toEqual([s.windows[0].width, s.windows[0].height]);
     expect(isMagenta(panel1)).toBe(false);
@@ -179,7 +191,9 @@ test("Split without a preset asks before writing over files of its panels' names
     await backdoor(w, "setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
     const padded = await openSplit(w);
     expect(padded.count).toBeLessThan(s.count);
-    const oldLast = await facts(path.join(own, panelNames(s.count).at(-1)));
+    const lastPanel = path.join(own, lastName.replace(".png", " 2.png"));
+    const oldLast = await facts(lastPanel);
+    const inodes = panelNames(padded.count).map((name) => fs.statSync(path.join(own, name)).ino);
     const canvas = await exportSplit(w, "replace");
     expect(canvas.said).toContain(`“pano_split” already has ${padded.count} files with these names.`);
     expect(canvas.last.route).toBe("canvas");
@@ -187,10 +201,12 @@ test("Split without a preset asks before writing over files of its panels' names
       expect(file).toBe(path.join(own, panelNames(padded.count)[i]));
       const made = await facts(file);
       expect([made.width, made.height], `panel ${i + 1}`).toEqual([padded.windows[i].width, padded.windows[i].height]);
+      expect(made.ino, `panel ${i + 1} is a new file in its place`).not.toBe(inodes[i]);
     }
-    // The earlier, larger set's last panel is not this export's: it is left as it was.
-    expect(list(own)).toEqual(panelNames(s.count));
-    expect(await facts(path.join(own, panelNames(s.count).at(-1)))).toEqual(oldLast);
+    // Files at names this set does not have are not this export's: left as they were.
+    expect(list(own)).toEqual([...panelNames(s.count), lastName.replace(".png", " 2.png")].sort());
+    expect(await facts(lastPanel)).toEqual(oldLast);
+    expect(await facts(latecomer)).toEqual(late);
 
     // A link named like a panel: Replace is refused and writes nothing, what it points
     // to stays as it is; Keep Both writes the set beside it.
@@ -204,7 +220,7 @@ test("Split without a preset asks before writing over files of its panels' names
       const panelBefore = await facts(unrelated);
       const refused = await exportSplit(w, "replace");
       expect(refused.last).toBe(null);
-      await expect(w.getByTestId("toast-card").filter({ hasText: "Split export failed" }).filter({ hasText: "pano_split_02.png is a link or a folder" }))
+      await expect(w.getByTestId("toast-card").filter({ hasText: "Split export failed" }).filter({ hasText: "pano_split_02.png is a link, a folder or a locked file" }))
         .toBeVisible();
       expect(await facts(victim)).toEqual(victimBefore);
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
@@ -214,6 +230,20 @@ test("Split without a preset asks before writing over files of its panels' names
       expect(beside.last.paths.map((file) => path.dirname(file))).toEqual(Array(padded.count).fill(path.join(dir, "pano_split 3")));
       expect(await facts(victim)).toEqual(victimBefore);
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+
+      // A locked (read-only) file at a panel's name: refused before anything is written,
+      // not half the set written over and the rest failing.
+      fs.rmSync(link);
+      await plant(link);
+      fs.chmodSync(link, 0o444);
+      const lockedBefore = await facts(link);
+      const locked = await exportSplit(w, "replace");
+      expect(locked.last).toBe(null);
+      await expect(w.getByTestId("toast-card").filter({ hasText: "Split export failed" }).filter({ hasText: "pano_split_02.png is a link, a folder or a locked file" }))
+        .toBeVisible();
+      expect(await facts(link)).toEqual(lockedBefore);
+      expect(await facts(unrelated)).toEqual(panelBefore);
+      fs.chmodSync(link, 0o644);
     }
 
     // Without the subfolder: into the photo's own folder, where Keep Both numbers every
@@ -306,17 +336,22 @@ test("a batch collage into the folder of an earlier one asks before writing over
     const second = await shas();
     expect([second["collage_01.jpg"], second["collage_02.jpg"]]).toEqual([first["collage_01.jpg"], first["collage_02.jpg"]]);
 
-    // Replace: the page is written over (here an unrelated picture of its name).
+    // Replace: both pages are written over, each a new file in its place (here the first
+    // an unrelated picture of its name).
     const unrelated = path.join(out, "collage_01.jpg");
     await plant(unrelated, "jpeg");
+    const inodes = pages.map((name) => fs.statSync(path.join(out, name)).ino);
     await dismissToasts(w);
     await exportButton.click();
     await answer(w, "replace");
     await expect.poll(async () => (await decodes(unrelated)) && !isMagenta(await facts(unrelated)), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => pages.map((name) => fs.statSync(path.join(out, name)).ino).every((ino, i) => ino !== inodes[i]), { timeout: 60_000 })
+      .toBe(true);
     await finished(pages);
     const page = await facts(unrelated);
     expect([page.width, page.height]).toEqual([4096, 4096]);
     expect(list(out)).toEqual(["collage_01 2.jpg", "collage_01.jpg", "collage_02 2.jpg", "collage_02.jpg"]);
+    await expect(w.getByTestId("toast-card").filter({ hasText: /pages failed|Export failed/ })).toHaveCount(0);
     expect(await dialogsShown(w)).toBe(3);
   } finally {
     await closeApp(app, userDataDir);
