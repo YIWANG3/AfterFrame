@@ -142,3 +142,69 @@ test("a file that can't be written is reported and the rest go on", { skip: proc
   assert.equal(result.failed.length, 1);
   assert.equal(path.basename(result.failed[0].path), "b.jpg");
 });
+
+// Exercise the cross-device path even on a runner with one disk.
+function separateVolumes(t) {
+  t.mock.method(fs.promises, "link", async () => { throw Object.assign(new Error("different volumes"), { code: "EXDEV" }); });
+  t.mock.method(fs.promises, "rename", async () => { throw Object.assign(new Error("different volumes"), { code: "EXDEV" }); });
+}
+
+test("a cross-volume move commits each file before removing it or advancing progress", async (t) => {
+  const { write, entry, dest, catalogPath, relinks, relinkMoved } = scene(t);
+  const first = write("Shoot/1.jpg");
+  const next = write("Shoot/2.jpg");
+  separateVolumes(t);
+  const atCommit = [];
+  await assert.rejects(transferFiles({
+    entries: [entry("a", "Shoot/1.jpg"), entry("b", "Shoot/2.jpg")], dest, mode: "move", catalogPath,
+    relinkMoved: async (moves) => {
+      atCommit.push([fs.existsSync(first), fs.existsSync(moves[0].new_path)]);
+      return relinkMoved(moves);
+    },
+    onProgress: () => { throw new Error("interrupted"); },
+  }), /interrupted/);
+  assert.deepEqual(atCommit, [[true, true]]);
+  assert.deepEqual(relinks, [{ asset_id: "a", new_path: path.join(dest, "1.jpg") }]);
+  assert.equal(fs.existsSync(first), false);
+  assert.ok(fs.existsSync(next));
+});
+
+test("a refusal, timeout or incomplete reply leaves the source intact and doesn't count as a move", async (t) => {
+  const { write, entry, dest, catalogPath } = scene(t);
+  separateVolumes(t);
+  for (const [id, reply] of Object.entries({
+    mismatch: { relinked: 0, failed: [{ status: "fingerprint_mismatch" }] },
+    timeout: null,
+    empty: { failed: [] },
+  })) {
+    const source = write(`Shoot/${id}.jpg`, "original");
+    const result = await transferFiles({
+      entries: [entry(id, `Shoot/${id}.jpg`)], dest, mode: "move", catalogPath,
+      relinkMoved: async () => { if (!reply) throw new Error("timeout"); return reply; },
+    });
+    assert.equal(fs.readFileSync(source, "utf8"), "original");
+    assert.equal(fs.readFileSync(path.join(dest, path.basename(source)), "utf8"), "original");
+    assert.equal(result.photos, 0);
+    assert.equal(result.files, 0);
+    assert.equal(result.relinkFailed, 1);
+  }
+});
+
+test("a replaced source or a disconnected target before cleanup never costs the original", async (t) => {
+  const { write, entry, dest, catalogPath } = scene(t);
+  separateVolumes(t);
+  for (const id of ["replace", "disconnect"]) {
+    const file = write(`Shoot/${id}.jpg`, "original");
+    const result = await transferFiles({
+      entries: [entry(id, `Shoot/${id}.jpg`)], dest, mode: "move", catalogPath,
+      relinkMoved: async ([move]) => {
+        if (id === "replace") fs.writeFileSync(file, "another original");
+        else fs.unlinkSync(move.new_path);
+        return { relinked: 1, failed: [] };
+      },
+    });
+    assert.equal(fs.readFileSync(file, "utf8"), id === "replace" ? "another original" : "original");
+    assert.equal(result.files, 0);
+    assert.equal(result.relinkFailed, 1);
+  }
+});
