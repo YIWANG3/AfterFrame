@@ -16,3 +16,16 @@ export function describeUnreadableFiles(unreadable, more = (count) => `+${count}
   const rest = (unreadable?.count || 0) - names.length;
   return [...names, ...(rest > 0 ? [more(rest)] : [])].join(" · ");
 }
+
+// The toast for the files an import passed over because the catalog doesn't
+// import their type, named by extension ("Skipped 2 unsupported files", "DOCX
+// ×1 · SVG ×1"). `actions`: a way to the list of what does import, where the
+// app has one (the web shell has no library settings).
+export function skippedUnsupportedToast(t, unsupported, actions) {
+  return {
+    title: t("importSkippedUnsupported", { count: unsupported.count }),
+    message: t("importSkippedUnsupportedMsg", { kinds: describeSkippedExtensions(unsupported.by_extension, t("importSkippedNoExtension")) }),
+    ttl: 9000,
+    ...(actions?.length ? { actions } : {}),
+  };
+}

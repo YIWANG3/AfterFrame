@@ -1,7 +1,8 @@
 // No file the web shell is given goes missing without a word. RAW, video and
-// audio are the desktop app's: a drop says so at once, the picker doesn't offer
-// RAW and says so too when one is chosen anyway. A photo this browser can't
-// decode is named when the import finishes, and the rest come in.
+// audio are the desktop app's: a drop says so at once, and the picker, which
+// offers image/* as before (RAW too, on a Mac), says so when its import ends.
+// Any other type is named by extension. A photo this browser can't decode is
+// named when the import finishes, and the rest come in.
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
@@ -12,23 +13,33 @@ const SKIPPED_ONE = "1 file(s) skipped: video, audio and RAW require the desktop
 
 // Drops files on the gallery as a drag from Finder does, each File typed the
 // way Chrome types it (a DNG is image/x-adobe-dng). A file is { url } fetched
-// from the dev server, or { text } for bytes that are no image at all.
-async function dropFiles(page, files) {
-  await page.evaluate(async (files) => {
-    const dt = new DataTransfer();
-    for (const { url, text, name, type } of files) {
-      const body = url ? await (await fetch(url)).blob() : text;
-      dt.items.add(new File([body], name, { type }));
+// from the dev server, or { text } for bytes that are no image at all. Each
+// further batch is dropped `gap` ms after the one before, every file read
+// first.
+async function dropFiles(page, files, { then = [], gap = 100 } = {}) {
+  await page.evaluate(async ({ batches, gap }) => {
+    const transfers = [];
+    for (const files of batches) {
+      const dt = new DataTransfer();
+      for (const { url, text, name, type } of files) {
+        const body = url ? await (await fetch(url)).blob() : text;
+        dt.items.add(new File([body], name, { type }));
+      }
+      transfers.push(dt);
     }
-    const zone = document.querySelector('[data-testid="gallery-drop-zone"]');
-    for (const type of ["dragenter", "dragover", "drop"]) {
-      zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+    for (const [index, dataTransfer] of transfers.entries()) {
+      if (index) await new Promise((resolve) => setTimeout(resolve, gap));
+      const zone = document.querySelector('[data-testid="gallery-drop-zone"]');
+      for (const type of ["dragenter", "dragover", "drop"]) {
+        zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+      }
     }
-  }, files);
+  }, { batches: [files, ...(then.length ? [then] : [])], gap });
 }
 
 const jpeg = { url: JPEG, name: "0Y1A6707-9.jpg", type: "image/jpeg" };
 const dng = { url: DNG, name: "luna-evening.dng", type: "image/x-adobe-dng" };
+const broken = { text: "not a jpeg", name: "broken.jpg", type: "image/jpeg" };
 const card = (page, stem) => page.locator(`img[alt="${stem}"]`);
 const toasts = (page) => page.getByTestId("toast-card");
 
@@ -52,7 +63,7 @@ test("a JPEG dropped with a RAW file comes in, and the RAW file is counted", asy
 });
 
 test("a photo this browser can't decode is named once the import finishes", async ({ page }) => {
-  await dropFiles(page, [jpeg, { text: "not a jpeg", name: "broken.jpg", type: "image/jpeg" }]);
+  await dropFiles(page, [jpeg, broken]);
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
   const toast = toasts(page).filter({ hasText: "Couldn't import 1 file" });
   await expect(toast).toBeVisible();
@@ -61,7 +72,40 @@ test("a photo this browser can't decode is named once the import finishes", asyn
   await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });
 
-test("the picker offers the photo formats and no RAW, and a RAW file chosen anyway is counted", async ({ page }) => {
+test("a photo this browser can't decode is named once, though the next drop comes 100 ms later", async ({ page }) => {
+  // The first import has ended before the second starts, and before the job
+  // poller (250 ms) has seen it end: its report is still its own.
+  await dropFiles(page, [broken], { then: [jpeg] });
+  await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
+  const named = toasts(page).filter({ hasText: "broken.jpg" });
+  await expect(named).toHaveCount(1);
+  await expect(named).toContainText("Couldn't import 1 file");
+  // Past the poller's next look (1.2 s), still once.
+  await page.waitForTimeout(2_000);
+  await expect(named).toHaveCount(1);
+  await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
+});
+
+test("a type the catalog doesn't import is named by its extension, not as the desktop app's", async ({ page }) => {
+  await dropFiles(page, [{ text: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>', name: "logo.svg", type: "image/svg+xml" }]);
+  const toast = toasts(page).filter({ hasText: "Skipped 1 unsupported file" });
+  await expect(toast).toBeVisible();
+  await expect(toast).toContainText("SVG");
+  // The web shell has no library settings to show the supported formats in.
+  await expect(toast.getByRole("button", { name: "Supported formats" })).toHaveCount(0);
+  await expect(toasts(page).getByText(SKIPPED_ONE)).toHaveCount(0);
+  await expect(card(page, "logo")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
+});
+
+test("a JPEG whose name has no extension comes in by its type", async ({ page }) => {
+  // Some phone pickers hand photos over this way.
+  await dropFiles(page, [{ url: JPEG, name: "IMG_0001", type: "image/jpeg" }]);
+  await expect(card(page, "IMG_0001")).toBeVisible({ timeout: 15_000 });
+  await expect(toasts(page)).toHaveCount(0);
+});
+
+test("a RAW file chosen in the picker is named as the desktop app's, and nothing is added", async ({ page }) => {
   // The toolbar's Import is there once the catalog has a photo.
   await dropFiles(page, [jpeg]);
   await expect(card(page, "0Y1A6707-9")).toBeVisible({ timeout: 15_000 });
@@ -69,14 +113,9 @@ test("the picker offers the photo formats and no RAW, and a RAW file chosen anyw
   await page.locator(".app-toolbar button").first().click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const fileChooser = await chooser;
-  const accept = (await fileChooser.element().getAttribute("accept")).split(",");
-  expect(accept).toEqual(expect.arrayContaining([".jpg", ".jpeg", ".png", ".heic"]));
-  expect(accept.filter((type) => !type.startsWith(".")), "MIME wildcards like image/* admit RAW").toEqual([]);
-  for (const raw of [".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2"]) expect(accept).not.toContain(raw);
-
-  // "All files" in the dialog still lets one through.
-  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng"), path.join(FIXTURES, "real-images", "IMG_0695-Enhanced-NR-3.jpg")]);
-  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
-  await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible();
+  // On a Mac the dialog offers RAW files under image/*, as it did before.
+  await fileChooser.setFiles([path.join(FIXTURES, "raw", "luna-evening.dng")]);
+  await expect(toasts(page).getByText(SKIPPED_ONE)).toBeVisible({ timeout: 15_000 });
   await expect(card(page, "luna-evening")).toHaveCount(0);
+  await expect(page.locator('[data-gallery-item="true"]')).toHaveCount(1);
 });

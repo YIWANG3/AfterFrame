@@ -4,6 +4,8 @@ import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
 import { parentDir } from "./components/editor/pathParts";
 import { importTargets } from "./utils/importTargets";
+import { skippedUnsupportedToast } from "./utils/skippedFiles";
+import { countWebSkipped } from "./utils/webImport";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 
 // Web save targets are blob URLs — show the human filename (carried in the
@@ -958,17 +960,20 @@ export default function App() {
     if (!event.dataTransfer?.files?.length) return;
     event.preventDefault();
     const paths = [];
-    let unsupported = 0;
+    const left = [];
     for (const file of event.dataTransfer.files) {
       const p = api.getPathForFile(file) || file.path;
       if (p) paths.push(p);
-      else unsupported += 1;
+      else left.push(file);
     }
-    // The web bridge takes the photo formats only (api/browser/files.js):
-    // say how many files it left, RAW, video and audio among them, instead of
-    // dropping them without a word. The desktop resolves a path for everything.
-    if (unsupported > 0 && !api.can("video")) {
-      pushToast({ title: t("webUnsupportedFiles", { count: unsupported }), ttl: 6000 });
+    // The web bridge takes the photo formats only (utils/webImport.js): say
+    // what it left instead of dropping it without a word, RAW, video and audio
+    // as the desktop app's, any other type by extension. The desktop resolves
+    // a path for everything.
+    if (left.length && !api.can("video")) {
+      const { desktop, unsupported } = countWebSkipped(left);
+      if (desktop > 0) pushToast({ title: t("webUnsupportedFiles", { count: desktop }), ttl: 6000 });
+      if (unsupported.count > 0) pushToast(skippedUnsupportedToast(t, unsupported));
     }
     if (paths.length) workspace.addImagesFromPaths(paths);
   }
