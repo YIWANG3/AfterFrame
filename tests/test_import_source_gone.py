@@ -268,6 +268,9 @@ class ImportJobTest(Base):
         waits: list[tuple[float, int, bool]] = []
 
         def wait(seconds: float) -> None:
+            # A hold that never lets go fails here instead of hanging the run.
+            if len(waits) >= 20:
+                raise AssertionError(f"the e2e hold never let go: {waits[-1]}")
             current = get_job(self.connection, job["job_id"])["result"]["current_phase"]["result"]
             waits.append((seconds, current["processed"], self.connection.in_transaction))
             spec(len(waits), job["job_id"])
