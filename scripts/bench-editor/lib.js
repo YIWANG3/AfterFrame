@@ -133,4 +133,55 @@ function medianOf(runs) {
 
 const fmt = (o) => JSON.stringify(o);
 
-module.exports = { REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt };
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The pointer pressed at `at` and moved to `at` + (dx, dy) and back, `rounds` times, a step
+// of `steps` every 8 ms, then let go.
+async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
+  await window.mouse.move(at.x, at.y);
+  await window.mouse.down();
+  for (let r = 0; r < rounds; r++) for (const sign of [1, -1]) for (let i = 1; i <= steps; i++) {
+    const k = i / steps;
+    const f = sign > 0 ? k : 1 - k;
+    await window.mouse.move(at.x + dx * f, at.y + dy * f);
+    await pause(8);
+  }
+  await window.mouse.up();
+}
+
+// Main-thread time spent during fn, from CDP's cumulative counters.
+// `events`: how many fn sends, or a function that says it once fn is done.
+async function cost(cdp, window, fn, events) {
+  const read = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  const a = await read();
+  const s = await sample(window, fn);
+  const b = await read();
+  const ms = (k) => Math.round((b[k] - a[k]) * 1000);
+  const task = ms("TaskDuration");
+  const n = typeof events === "function" ? events() : events;
+  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), events: n, perEventMs: n ? +(task / n).toFixed(2) : null, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
+}
+
+// The editor opened on a gallery row, once it can be edited, and closed.
+async function openRow(window, row) {
+  await window.evaluate((item) => window.__afterframeTest.openEditor(item), row);
+  await window.waitForFunction(() => window.__afterframeTest.getEditReady?.() === true, null, { timeout: 30000 });
+  await pause(1500);
+}
+async function closeEd(window) {
+  await window.evaluate(() => window.__afterframeTest.closeEditor());
+  await window.waitForFunction(() => !window.__afterframeTest.getEditorOpen(), null, { timeout: 10000 });
+  await pause(800);
+}
+
+// The renderer's and the GPU process's memory now (workingSetSize, MB).
+async function memory(app) {
+  const m = await metrics(app);
+  return { tabMB: m.filter((x) => x.type === "Tab").map((x) => x.mb), gpuMB: m.filter((x) => x.type === "GPU").map((x) => x.mb) };
+}
+
+
+module.exports = {
+  REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt,
+  pause, wiggle, cost, openRow, closeEd, memory,
+};

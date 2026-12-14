@@ -51,6 +51,25 @@ SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 
 `reentry` 的进工具和强度拖动也报 `readbacks`。
 
+```bash
+node scripts/bench-editor/layers.js
+ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
+```
+
+舞台上的图层（R5 把文字和贴纸画到图层画布上，`docs/edit-document.md`）：文字工具里，`STEM`（缺省 `p45`）放在 `FRAME`（缺省 `blur-card`）上，加深度图（右半边近），图层按 R5 计划第 5 节摆：五个里三个字、两个贴纸，一半的字带阴影、三分之一描边、五分之一发光，贴纸描边 16、一半带阴影，有两个在主体后面（`zPosition` 0.5）。每段 `REPS` 次（缺省 5）加中位，报每事件的主线程毫秒、帧、`draws`、`readbacks`，以及图层画布的 `rasters`、`layerDraws`、`occlusionBuilds`、`bytes`（`getLayerCanvas()` 的计数；R5 的 C4 之前没有图层画布，这几个数是 null）。`ONLY` 按段名挑，写段名的前一截（`text-resize`）就是它的几种（`text-resize fit`、`text-resize 100%`）。
+
+- `type-stage`：照片上一个 160 px 的字（没边框、没深度），在舞台上双击、光标放到末尾，按每秒 30 下打 60 个键（有空格和退格），每个键从 keydown 到它上屏后的第一帧；再按 Esc（不记一步，不计时）。`type-panel`：选中它，在右栏「内容」的文字框里打。
+- `layers-drag-10`、`-30`：10 个、30 个图层，拖其中一个字来回走；`-10-plain`：没边框、没深度。
+- `layers-pan`、`layers-zoom-5x`、`layers-zoom-20x`：10 个图层，横向滚轮平移，竖向滚轮从适配放大到 5 倍、20 倍，另报停下后 500 ms 里的最长任务和到画好的毫秒数；`layers-zoom-50`：50 个图层放大到 5 倍。放大滚到目标或连续 6 下不再变大为止，报实际到的倍数（`zoom`）：上限是照片适配时的 20 倍（`editorView.maxScaleFor`），有边框留白时对画板不到 20 倍（`blur-card` 上 16.33）。
+- `layers-100`：`p24` 上 20 个图层，滚轮放大到 100%（照片一个像素对一个设备像素）。
+- `text-resize`、`text-rotate`：`bar-id` 模板的一个字和照片上一个 200 px 带阴影、发光、描边的字，在适配和 100% 各拖角改大小、拖转（每次后撤回到这一段之前的历史）。100% 时字比舞台大，滚轮又是按裁剪的中间放大、不按指针：每次从适配放大，再用侧向为主的滚轮把要拖的手柄平移到舞台中间（Space 拖会抓到字）；`sticker-rotate`：三张 600 × 600、描边 64 的贴纸，转中间那张。
+- `type-stage-fx`：在那个带效果的字上打字。
+- `tool-switch crop-text`、`crop-frame`：10 个图层时裁剪 ↔ 文字、裁剪 ↔ 边框，到舞台画好。
+- `layers-open`：`loadDocument` 一份 10 个图层的文档，到舞台画好（编辑不落盘，重开照片没有图层，所以用后门交文档）。
+- `layers-mem`：30 个图层拖过一个之后渲染进程和 GPU 进程的内存；放大到 20 倍后的那一行由 `layers-zoom-20x` 打（`ONLY=layers-mem` 也跑它）。
+
+`pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js` 和 `layers.js` 共用。
+
 帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
 
 主线程读回（`lib.js` 的 `readbacks(page)`）照 `e2e/125-frame-thumbs-main-thread.spec.js` 的包装数：不是 `willReadFrequently` 的画布（在 GPU 上的）上的 `getImageData`、`toDataURL`，和把 GPU 上的画布 `drawImage` 到内存画布上。第一次调用时装上，之后各段报前后的差。

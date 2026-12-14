@@ -1,0 +1,640 @@
+// The stage's layers (R5: the layers drawn on a canvas, docs/edit-document.md): typing,
+// dragging, panning and zooming with many layers, resizing and turning, opening, switching
+// tools, and the memory they hold. Each segment REPS times (5), then its median.
+//   ONLY=type-stage,layers-drag-10 node scripts/bench-editor/layers.js   only those
+// Segments (R5's plan, section 5; the gates of its 12.2 in brackets):
+//   type-stage, type-panel (G7, G8); layers-drag-10, -30, -10-plain (G3); layers-pan (G4);
+//   layers-zoom-5x, -20x, layers-zoom-50 (G5); layers-100 (G6); text-resize, text-rotate,
+//   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
+//   layers (G17); layers-open (G9); layers-mem (G13).
+// "Drawn" is read from the stage: until R5 the layers are the DOM's and getLayerCanvas() is
+// null (its numbers are then null too); from R5's C4 on, its draws, rasters and
+// occlusionBuilds.
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {
+  DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+} = require("./lib");
+const { launchApp, closeApp, callTool } = helpers;
+const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
+
+const ALL = [
+  "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-5x",
+  "layers-zoom-20x", "layers-zoom-50", "layers-100", "text-resize", "text-rotate", "sticker-rotate", "type-stage-fx",
+  "tool-switch", "layers-open", "layers-mem",
+];
+const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : ALL;
+const REPS = Number(process.env.REPS || 5);
+const STEM = process.env.STEM || "p45";
+// The frame the layered segments are on (a margin of the photo blurred); -plain has none.
+const FRAME = process.env.FRAME || "blur-card";
+// The bench photos' widths (make-photos.js), for 100 %.
+const WIDTHS = { p24: 6000, p45: 8192, p100: 12288 };
+// A segment by its name, or all of one name with what follows it ("text-resize" is
+// "text-resize fit" and "text-resize 100%").
+const wants = (name) => ONLY.some((o) => name === o || name.startsWith(`${o} `));
+
+const api = (window, name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const state = (window) => api(window, "getState");
+// The layer canvas's counters, null each until there is one (R5's C4).
+const layerCounts = (window) => window.evaluate(() => {
+  const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
+  return { rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null };
+});
+const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] == null || b[k] == null ? null : a[k] - b[k]]));
+
+// One segment REPS times: its cost (main-thread ms per event, frames, long tasks), the
+// stage's draws of the photo, the layer canvas's counters; the median after. `before`
+// runs before each, untimed (what the segment starts from), `after` after each.
+async function segment(label, { cdp, window }, fn, events, { before = null, after = null } = {}) {
+  const runs = [];
+  for (let rep = 0; rep < REPS; rep++) {
+    if (before) await before(rep);
+    const l0 = await layerCounts(window);
+    const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
+    const extra = after ? await after(rep) : null;
+    runs.push({ ...out, draws, readbacks: readbacks.total, ...minus(await layerCounts(window), l0), ...extra });
+    console.log("layers", label, `rep ${rep + 1}/${REPS}`, fmt(runs.at(-1)));
+    await pause(400);
+  }
+  if (runs.length > 1) console.log("layers", label, "median", fmt(medianOf(runs)));
+  return runs;
+}
+
+// ── The layers ───────────────────────────────────────────────────────────────
+
+const TEXT = {
+  type: "text", fontFamily: "Plus Jakarta Sans", fontSize: 140, fontWeight: 700, bold: false, italic: false, underline: false,
+  strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center", fillMode: "solid",
+  fillColor: "#ffffff", fillOpacity: 100, gradientFrom: "#ffffff", gradientFromOpacity: 100, gradientTo: "#d2a05a",
+  gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1, strokeEnabled: false,
+  strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80, bgPadTop: 15, bgPadRight: 25,
+  bgPadBottom: 15, bgPadLeft: 25, shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4,
+  shadowBlur: 8, glow: false, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 24, glowIntensity: 2,
+};
+const SHADOW = { shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: 6, shadowY: 10, shadowBlur: 14 };
+const GLOW = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 24, glowIntensity: 2 };
+const STROKE = { strokeEnabled: true, strokeColor: "#000000", strokeWidth: 6 };
+
+async function stickerPicture() {
+  const png = await sharp({ create: { width: 600, height: 600, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: Buffer.from('<svg width="600" height="600"><circle cx="300" cy="300" r="240" fill="#f0c020"/><rect x="200" y="200" width="200" height="200" fill="#3060d0"/></svg>') }])
+    .png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+// `n` layers spread over the photo (R5's plan, section 5): 3 in 5 texts, 2 in 5 stickers;
+// half the texts with a shadow, a third with an outline, a fifth with a glow; the stickers
+// an outline of 16 px, half with a shadow; with `depth`, two of them behind the subject
+// (zPosition 0.5).
+function layerSet(n, picture, { depth = true } = {}) {
+  const cols = Math.ceil(Math.sqrt(n * 1.5));
+  const rows = Math.ceil(n / cols);
+  let texts = 0;
+  let stickers = 0;
+  let behind = 0;
+  return Array.from({ length: n }, (_, i) => {
+    const x = (0.5 + (i % cols)) / cols;
+    const y = (0.5 + Math.floor(i / cols)) / rows;
+    const z = depth && behind < 2 && i % 3 === 1 ? (behind++, 0.5) : 1;
+    if (i % 5 < 3) {
+      const t = texts++;
+      return {
+        ...TEXT, id: `bench-text-${i}`, text: `Layer ${i}`, x, y, fontSize: Math.round(600 / cols), zPosition: z,
+        ...(t % 2 === 0 ? SHADOW : null), ...(t % 3 === 0 ? STROKE : null), ...(t % 5 === 0 ? GLOW : null),
+      };
+    }
+    const s = stickers++;
+    return {
+      id: `bench-sticker-${i}`, type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600, scale: 0.4 / cols,
+      x, y, rotation: 0, opacity: 100, zPosition: z, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
+      ...(s % 2 === 0 ? SHADOW : { shadow: false }), glow: false,
+    };
+  });
+}
+
+// The right half near (e2e/131's depth field).
+async function nearOnTheRight() {
+  const field = Buffer.alloc(64 * 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) field[y * 64 + x] = x >= 32 ? 255 : 0;
+  return `data:image/png;base64,${(await sharp(field, { raw: { width: 64, height: 64, channels: 1 } }).toColourspace("srgb").png().toBuffer()).toString("base64")}`;
+}
+
+// The photo open in the text tool with `layers` on it, on FRAME unless `plain`, with the
+// depth field unless `plain`; none selected, drawn and its fonts in.
+async function staged(window, row, layers, { plain = false, frame = FRAME, depth } = {}) {
+  await openRow(window, row);
+  if (!plain && frame) {
+    await api(window, "setTool", "frame");
+    await pause(800);
+    await api(window, "applyFramePreset", frame);
+    await pause(1500);
+  }
+  await api(window, "setTool", "text");
+  await pause(600);
+  if (!plain && depth) await api(window, "loadTestDepth", depth);
+  // The frame's own layers (a template's texts) stay: setTestLayers puts all of them.
+  const framed = (await state(window)).layers.filter((l) => l.fromPreset);
+  await api(window, "setTestLayers", [...framed, ...layers]);
+  await api(window, "selectLayers", []);
+  await window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await api(window, "waitForRender");
+  await pause(1200);
+}
+
+// A layer's hit box (the wrapper's first child).
+const hitBox = (window, id) => window.locator(`[data-editor-layer-wrapper='${id}'] > div`).first().boundingBox();
+const middleOf = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+const zoomNow = async (window) => (await state(window)).viewTransform?.scale ?? 1;
+
+// Wheels in (40 a notch, one each 8 ms) until the view is `times` the fit, or it has not grown
+// for 6 notches (its ceiling: 20 times the photo fitted, editorView.maxScaleFor, which in a
+// frame's margin is less than 20 times the artboard); the notches.
+async function wheelIn(window, times) {
+  let events = 0;
+  let last = await zoomNow(window);
+  let still = 0;
+  while (last < times && events < 400 && still < 6) {
+    await window.mouse.wheel(0, -40);
+    events += 1;
+    await pause(8);
+    const now = await zoomNow(window);
+    still = now > last ? 0 : still + 1;
+    last = now;
+  }
+  return events;
+}
+
+// Pans the view until the middle of `where()` (a box) is in the middle half of the stage the
+// panels leave (getState().stageBounds), with the wheel: a wheel no less sideways than up or
+// down pans the view both ways (useViewportWheel's wheelAction), so up and down goes as two
+// that cancel sideways. A drag would grab a layer under the pointer. At most 100 px a wheel.
+async function bringIn(window, where) {
+  const wheel = async (dx, dy) => { await window.mouse.wheel(dx, dy); await pause(16); };
+  for (let i = 0; i < 40; i++) {
+    const b = await where();
+    const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+    const { stageBounds: sb } = await state(window);
+    const cx = vp.x + (sb.left ?? 0) + sb.width / 2;
+    const cy = vp.y + sb.height / 2;
+    const dx = cx - (b.x + b.width / 2);
+    const dy = cy - (b.y + b.height / 2);
+    if (Math.abs(dx) < sb.width / 4 && Math.abs(dy) < sb.height / 4) return;
+    await window.mouse.move(cx, cy);
+    const mx = Math.max(-100, Math.min(100, dx));
+    const my = Math.max(-100, Math.min(100, dy));
+    // The view moves by minus the wheel's deltas.
+    if (Math.abs(my) >= 1) { await wheel(Math.abs(my), -my / 2); await wheel(-Math.abs(my), -my / 2); }
+    if (Math.abs(mx) >= 1) await wheel(-mx, 0);
+    await pause(200);
+  }
+  console.log("layers", "bringIn: not in the stage after 40 steps", JSON.stringify(await where()));
+}
+
+// Undoes what a segment did: back to the history's index before it (a drag that comes back to
+// where it began leaves no step, and an undo then would take the layers' own step away).
+async function undoTo(window, index) {
+  for (let i = 0; i < 10 && (await state(window)).historyIndex > index; i++) {
+    await api(window, "undo");
+    await pause(200);
+  }
+  await pause(200);
+}
+
+// Until the stage is settled: the photo's picture (getPlanCanvas) and, from R5's C4 on, the
+// layer canvas (getLayerCanvas), from now; ms, or null after 10 s.
+async function untilSettled(window) {
+  return window.evaluate(() => new Promise((resolve) => {
+    const t0 = performance.now();
+    const tick = () => {
+      const plan = window.__afterframeTest.getPlanCanvas?.();
+      const layers = window.__afterframeTest.getLayerCanvas?.();
+      if (plan?.settled !== false && (layers == null || layers.settled)) return resolve(Math.round(performance.now() - t0));
+      if (performance.now() - t0 > 10000) return resolve(null);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+}
+
+// The longest task in the `ms` after now (the sampler's long tasks).
+async function longestAfter(window, ms) {
+  const s = await sample(window, () => pause(ms));
+  return s.longestTask;
+}
+
+// ── Typing ───────────────────────────────────────────────────────────────────
+
+// The keys typed: 58 letters, a space and a backspace among them.
+const KEYS = [..."abcdefghijklmnopqrstuvwxyz".repeat(3)].slice(0, 58);
+KEYS.splice(20, 0, "Space");
+KEYS.splice(40, 0, "Backspace");
+
+// From each key's keydown to the first frame after it reached the screen: until R5, the
+// first rAF after the edit box's `input` (`on: "input"`) or after the stage's words for
+// `id` changed in the DOM (`on: "words"`); from R5's C4 on, the first rAF after the layer
+// canvas drew. Installed fresh each time; `result()` reads it.
+async function installKeyClock(window, { on, id }) {
+  await window.evaluate(({ on: what, id: layerId }) => {
+    const clock = { pending: [], lat: [], stop: null };
+    window.__keyClock = clock;
+    const landed = () => {
+      const ts = clock.pending.shift();
+      if (ts == null) return;
+      requestAnimationFrame((t) => clock.lat.push(t - ts));
+    };
+    const onKey = (e) => { if (!e.repeat) clock.pending.push(e.timeStamp); };
+    document.addEventListener("keydown", onKey, true);
+    const layerCanvas = () => window.__afterframeTest.getLayerCanvas?.() ?? null;
+    let stopWatch = () => {};
+    if (layerCanvas()) {
+      let draws = layerCanvas().draws;
+      let running = true;
+      const tick = (t) => {
+        if (!running) return;
+        const now = layerCanvas()?.draws ?? draws;
+        if (now !== draws) {
+          draws = now;
+          // The first rAF after it drew: this one's next.
+          const keys = clock.pending.splice(0);
+          requestAnimationFrame((t2) => { for (const ts of keys) clock.lat.push(t2 - ts); });
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      stopWatch = () => { running = false; };
+    } else if (what === "input") {
+      const onInput = (e) => { if (e.target.isContentEditable) landed(); };
+      document.addEventListener("input", onInput, true);
+      stopWatch = () => document.removeEventListener("input", onInput, true);
+    } else {
+      const words = document.querySelector(`[data-editor-layer-wrapper='${layerId}']`);
+      let last = words?.textContent;
+      const observer = new MutationObserver(() => {
+        if (words.textContent === last) return;
+        last = words.textContent;
+        landed();
+      });
+      observer.observe(words, { subtree: true, childList: true, characterData: true });
+      stopWatch = () => observer.disconnect();
+    }
+    clock.stop = () => { document.removeEventListener("keydown", onKey, true); stopWatch(); };
+  }, { on, id });
+}
+async function keyClockResult(window) {
+  return window.evaluate(() => {
+    const clock = window.__keyClock;
+    clock.stop();
+    const lat = clock.lat.slice().sort((a, b) => a - b);
+    const q = (p) => (lat.length ? +lat[Math.min(lat.length - 1, Math.floor(p * lat.length))].toFixed(1) : null);
+    return { keys: lat.length, keyP50: q(0.5), keyP95: q(0.95), keyMax: lat.length ? +lat.at(-1).toFixed(1) : null, unlanded: clock.pending.length };
+  });
+}
+
+// 60 keys typed at about 30 a second.
+async function typeKeys(window) {
+  for (const key of KEYS) {
+    await window.keyboard.press(key);
+    await pause(30);
+  }
+}
+
+// Typing on the stage into `id`: double-clicked, the caret at the end, 60 keys, timed; then
+// Escape (no step), untimed.
+async function typeStage(ctx, label, id) {
+  const { window } = ctx;
+  return segment(label, ctx, () => typeKeys(window), KEYS.length, {
+    before: async () => {
+      await window.locator(`[data-editor-layer-wrapper='${id}'] > div`).first().dblclick();
+      await window.waitForSelector("[data-editor-layer-wrapper] [contenteditable]", { timeout: 5000 });
+      await window.keyboard.press("End");
+      await pause(300);
+      await installKeyClock(window, { on: "input", id });
+    },
+    after: async () => {
+      const r = await keyClockResult(window);
+      await window.keyboard.press("Escape");
+      await pause(400);
+      return r;
+    },
+  });
+}
+
+// ── Main ─────────────────────────────────────────────────────────────────────
+
+async function main() {
+  const importDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfphotos-"));
+  for (const f of fs.readdirSync(PHOTOS)) fs.copyFileSync(path.join(PHOTOS, f), path.join(importDir, f));
+  const ctx = await launchApp({ testName: "perf-layers" });
+  const { app, window } = ctx;
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send("Performance.enable");
+  const env = { cdp, window };
+  try {
+    await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
+    await installSampler(window);
+    console.log("layers", "page", fmt(await window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }))));
+    const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
+    const row = (stem) => rows.find((r) => r.stem === stem);
+    const picture = await stickerPicture();
+    const depth = await nearOnTheRight();
+    const ten = layerSet(10, picture);
+
+    // Typing on the stage, and in the panel, into a plain text on the photo.
+    if (wants("type-stage") || wants("type-panel")) {
+      await staged(window, row(STEM), [{ ...TEXT, id: "typed", text: "Typing here", x: 0.5, y: 0.5, fontSize: 160 }], { plain: true });
+      if (wants("type-stage")) await typeStage(env, "type-stage", "typed");
+      if (wants("type-panel")) {
+        await api(window, "selectLayers", ["typed"]);
+        await pause(500);
+        const field = window.locator("[data-editor-section='Content'] textarea");
+        await segment("type-panel", env, () => typeKeys(window), KEYS.length, {
+          before: async () => {
+            await field.click();
+            await window.keyboard.press("End");
+            await pause(300);
+            await installKeyClock(window, { on: "words", id: "typed" });
+          },
+          after: async () => {
+            const r = await keyClockResult(window);
+            await window.keyboard.press("Tab");
+            await pause(300);
+            return r;
+          },
+        });
+      }
+      await closeEd(window);
+    }
+
+    // A layer of 10 or 30 dragged about; -plain: no frame, no depth.
+    for (const [label, n, plain] of [["layers-drag-10", 10, false], ["layers-drag-30", 30, false], ["layers-drag-10-plain", 10, true]]) {
+      if (!wants(label)) continue;
+      const layers = n === 10 && !plain ? ten : layerSet(n, picture, { depth: !plain });
+      await staged(window, row(STEM), layers, { plain, depth });
+      const id = layers.find((l) => l.type === "text" && l.zPosition === 1).id;
+      await segment(label, env, async () => wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1), 120);
+      await closeEd(window);
+    }
+
+    // 10 layers: the view panned by a sideways wheel, and zoomed in to 5 and 20 times, each
+    // from the fit; after: the longest task in the 500 ms after, and to settled.
+    if (wants("layers-pan") || wants("layers-zoom-5x") || wants("layers-zoom-20x") || wants("layers-mem")) {
+      await staged(window, row(STEM), ten, { depth });
+      const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+      await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+      const settleAfter = async () => {
+        const longest = await longestAfter(window, 500);
+        return { afterLongestTask: longest, settledMs: await untilSettled(window) };
+      };
+      const fit = async () => {
+        await api(window, "setTool", "crop");
+        await pause(300);
+        await api(window, "setTool", "text");
+        await pause(800);
+      };
+      if (wants("layers-pan")) {
+        await segment("layers-pan", env, async () => {
+          for (let i = 0; i < 120; i++) { await window.mouse.wheel(i < 60 ? 12 : -12, 0); await pause(8); }
+        }, 120, { after: settleAfter });
+      }
+      for (const times of [5, 20]) {
+        const label = `layers-zoom-${times}x`;
+        if (!wants(label) && !(times === 20 && wants("layers-mem"))) continue;
+        let events = 0;
+        await segment(label, env, async () => {
+          events = 0;
+          events = await wheelIn(window, times);
+        }, () => events, {
+          before: fit,
+          after: async () => {
+            const out = { ...(await settleAfter()), wheelEvents: events, zoom: await zoomNow(window) };
+            if (times === 20) {
+              await pause(1000);
+              const m = await memory(app);
+              console.log("layers", "layers-mem zoom-20x", fmt({ ...m, ...(await layerCounts(window)) }));
+            }
+            return out;
+          },
+        });
+      }
+      await closeEd(window);
+    }
+
+    // 50 layers zoomed in to 5 times.
+    if (wants("layers-zoom-50")) {
+      await staged(window, row(STEM), layerSet(50, picture), { depth });
+      const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+      await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+      let events = 0;
+      await segment("layers-zoom-50", env, async () => {
+        events = 0;
+        events = await wheelIn(window, 5);
+      }, () => events, {
+        before: async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); },
+        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), wheelEvents: events }),
+      });
+      await closeEd(window);
+    }
+
+    // 20 layers on p24 (6000 × 3985), wheeled in to 100 %: the photo's px one a device px.
+    if (wants("layers-100")) {
+      await staged(window, row("p24"), layerSet(20, picture), { depth });
+      const s = await state(window);
+      const dpr = await window.evaluate(() => devicePixelRatio);
+      const target = 6000 / (s.outputContentRect.width * dpr);
+      const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+      await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+      let events = 0;
+      await segment("layers-100", env, async () => {
+        events = 0;
+        events = await wheelIn(window, target);
+      }, () => events, {
+        before: async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); },
+        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), target: +target.toFixed(2), zoom: await zoomNow(window) }),
+      });
+      await closeEd(window);
+    }
+
+    // bar-id's model and a 200 px text with a glow, a shadow and an outline on the photo: made
+    // larger by a corner and turned, at the fit and at 100 %; the same typed into (-fx). At
+    // 100 % the text is larger than the stage, and the wheel zooms about the middle of the
+    // crop (editorView.zoomViewBy), not the pointer: each run wheels in from the fit, then
+    // pans the handle it drags (or the words it types into) into the stage (bringIn).
+    if (wants("text-resize") || wants("text-rotate") || wants("type-stage-fx")) {
+      const fx = { ...TEXT, id: "fx", text: "Effects", x: 0.5, y: 0.35, fontSize: 200, ...SHADOW, ...GLOW, ...STROKE };
+      await staged(window, row(STEM), [fx], { frame: "bar-id" });
+      const model = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
+      if (!model) console.log("layers", "text-resize", "bar-id has no words on this photo: its model is left out");
+      const dpr = await window.evaluate(() => devicePixelRatio);
+      const hundred = WIDTHS[STEM] / ((await state(window)).outputContentRect.width * dpr);
+      const toFit = async () => {
+        await api(window, "setTool", "crop");
+        await pause(300);
+        await api(window, "setTool", "text");
+        await pause(800);
+      };
+      // The view at `at`, with `where()` (a box) panned into the stage at 100 %.
+      const view = async (at, where) => {
+        await toFit();
+        if (at === "fit") return;
+        await window.mouse.move(...Object.values(middleOf(await where())));
+        await wheelIn(window, hundred);
+        await pause(800);
+        await bringIn(window, where);
+        await pause(1200);
+      };
+      for (const at of ["fit", "100"]) {
+        for (const id of [model?.id, "fx"].filter(Boolean)) {
+          const name = id === "fx" ? "photo-fx" : "bar-id-model";
+          const handle = (kind) => window.locator(`[data-editor-layer-wrapper='${id}'] [data-selection-handle='${kind}']`).last().boundingBox();
+          // Before each run: the view, the layer selected, and where the history was, which
+          // `back` undoes to after it.
+          let mark = 0;
+          const ready = (kind) => async () => {
+            await view(at, async () => {
+              await api(window, "selectLayers", [id]);
+              await pause(400);
+              return handle(kind);
+            });
+            await api(window, "selectLayers", [id]);
+            await pause(400);
+            mark = (await state(window)).historyIndex;
+          };
+          const back = async () => { await undoTo(window, mark); return null; };
+          if (wants("text-resize")) {
+            await segment(`text-resize ${name} ${at}`, env, async () => {
+              await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
+            }, 120, { before: ready("resize"), after: back });
+          }
+          if (wants("text-rotate")) {
+            await segment(`text-rotate ${name} ${at}`, env, async () => {
+              await wiggle(window, middleOf(await handle("rotate")), 80, 40, 1);
+            }, 120, { before: ready("rotate"), after: back });
+          }
+        }
+        if (wants("type-stage-fx")) {
+          await api(window, "selectLayers", []);
+          await view(at, () => hitBox(window, "fx"));
+          await typeStage(env, `type-stage-fx ${at}`, "fx");
+        }
+      }
+      await closeEd(window);
+    }
+
+    // ST's three stickers (600 × 600, an outline of 64) turned.
+    if (wants("sticker-rotate")) {
+      await staged(window, row(STEM), [0.3, 0.5, 0.7].map((x, i) => ({
+        id: `perf-sticker-${i}`, type: "sticker", stickerPath: picture, naturalWidth: 600, naturalHeight: 600,
+        scale: 0.2, x, y: 0.5, rotation: 0, opacity: 100, outlineWidth: 64, outlineColor: "#ffffff", outlineOpacity: 100,
+      })), { plain: true });
+      let mark = 0;
+      await segment("sticker-rotate", env, async () => {
+        const h = await window.locator("[data-editor-layer-wrapper='perf-sticker-1'] [data-selection-handle='rotate']").boundingBox();
+        await wiggle(window, middleOf(h), 80, 40, 1);
+      }, 120, {
+        before: async () => {
+          await api(window, "selectLayers", ["perf-sticker-1"]);
+          await pause(400);
+          mark = (await state(window)).historyIndex;
+        },
+        after: async () => { await undoTo(window, mark); return null; },
+      });
+      await closeEd(window);
+    }
+
+    // From crop to text and to frame with 10 layers: to the stage settled (getPlanCanvas and,
+    // from R5's C4 on, getLayerCanvas).
+    if (wants("tool-switch")) {
+      await staged(window, row(STEM), ten, { depth });
+      for (const to of ["text", "frame"]) {
+        await segment(`tool-switch crop-${to}`, env, async () => {
+          await window.evaluate(async (tool) => {
+            const t0 = performance.now();
+            window.__afterframeTest.setTool(tool);
+            await new Promise((resolve) => {
+              const tick = () => {
+                const plan = window.__afterframeTest.getPlanCanvas?.();
+                const layers = window.__afterframeTest.getLayerCanvas?.();
+                const there = window.__afterframeTest.getState().tool === tool;
+                if (there && plan?.settled && (layers == null || layers.settled)) return resolve();
+                if (performance.now() - t0 > 10000) return resolve();
+                requestAnimationFrame(tick);
+              };
+              requestAnimationFrame(tick);
+            });
+            window.__switch = Math.round(performance.now() - t0);
+          }, to);
+        }, 1, {
+          before: async () => { await api(window, "setTool", "crop"); await pause(800); },
+          after: async () => ({ switchMs: await window.evaluate(() => window.__switch) }),
+        });
+      }
+      await closeEd(window);
+    }
+
+    // A document of 10 layers (bar-id's and the user's texts and stickers) put on the photo
+    // just opened (loadDocument: an edit is not kept between opens), to the layers seen:
+    // until R5, its fonts loaded, every layer's DOM there and each <img> in the hit boxes
+    // complete and decoded, then the next frame; from R5's C4 on, the layer canvas settled.
+    if (wants("layers-open")) {
+      await staged(window, row(STEM), [], { frame: "bar-id" });
+      const frameLayers = (await state(window)).layers.filter((l) => l.fromPreset);
+      await api(window, "setTestLayers", [...frameLayers, ...layerSet(10 - frameLayers.length, picture, { depth: false })]);
+      await pause(1500);
+      const doc = await api(window, "getDocument");
+      const count = (await state(window)).layers.length;
+      await closeEd(window);
+      const runs = [];
+      for (let rep = 0; rep < REPS; rep++) {
+        await openRow(window, row(STEM));
+        await api(window, "setTool", "text");
+        await pause(800);
+        const r = await sample(window, () => window.evaluate(async ({ d, n }) => {
+          const t0 = performance.now();
+          await window.__afterframeTest.loadDocument(d);
+          await new Promise((resolve) => {
+            const tick = async () => {
+              const layers = window.__afterframeTest.getLayerCanvas?.();
+              let seen;
+              if (layers) seen = layers.settled;
+              else {
+                const wrappers = document.querySelectorAll("[data-editor-layer-wrapper]");
+                const pictures = [...document.querySelectorAll("[data-editor-layer-wrapper] img")];
+                seen = document.fonts.status === "loaded" && wrappers.length >= n && pictures.every((img) => img.complete);
+                if (seen) await Promise.all(pictures.map((img) => img.decode().catch(() => {})));
+              }
+              if (seen) return requestAnimationFrame(() => resolve());
+              if (performance.now() - t0 > 10000) return resolve();
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+          window.__opened = Math.round(performance.now() - t0);
+        }, { d: doc, n: count }));
+        runs.push({ openMs: await window.evaluate(() => window.__opened), longestTask: r.longestTask, p95: r.p95 && +r.p95.toFixed(1) });
+        console.log("layers", "layers-open", `rep ${rep + 1}/${REPS}`, fmt(runs.at(-1)));
+        await closeEd(window);
+      }
+      if (runs.length > 1) console.log("layers", "layers-open", "median", fmt(medianOf(runs)));
+    }
+
+    // The memory with 30 layers, once dragged (the zoomed one is layers-zoom-20x's).
+    if (wants("layers-mem")) {
+      const thirty = layerSet(30, picture);
+      for (let rep = 0; rep < REPS; rep++) {
+        await staged(window, row(STEM), thirty, { depth });
+        const id = thirty.find((l) => l.type === "text" && l.zPosition === 1).id;
+        await wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1);
+        await pause(1500);
+        console.log("layers", "layers-mem drag-30", `rep ${rep + 1}/${REPS}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)) }));
+        await closeEd(window);
+      }
+    }
+  } finally {
+    await closeApp(app, ctx.userDataDir);
+    fs.rmSync(importDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
