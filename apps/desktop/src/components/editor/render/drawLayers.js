@@ -143,6 +143,26 @@ export async function loadLayerFonts(layers, { timeoutMs = 5000 } = {}) {
   clearTimeout(timer);
 }
 
+// How a text is laid out and drawn: as the page does (the stage's text, TextCanvas; R5's
+// plan, 甲1 = B). Without it a canvas lays some faces out otherwise (Playfair Display and
+// Caveat up to 2 % wider) and, on a canvas not in the page, draws with macOS's font
+// smoothing, 11 to 58 % more ink than the page's.
+export const TEXT_RENDERING = "geometricPrecision";
+
+/**
+ * Where a block of `count` lines has its lines' alphabetic baselines, as the page puts
+ * them: each line's box `lineH` tall, the font's box (its ascent `ascent`, descent
+ * `descent`) in the middle of it, the half of the leading left over floored and the
+ * baseline on a whole pixel. Px from the block's top, of the size the font was measured at:
+ * the page does this in device px, with the font at its device size (R5's C0, W1: 0 of
+ * 2016 lines a device px off on the Mac, where the same in css px put half the lines at
+ * dpr 2 one or two off).
+ */
+export function lineBaselines(count, lineH, ascent, descent) {
+  const half = Math.floor((lineH - (ascent + descent)) / 2);
+  return Array.from({ length: count }, (_, i) => Math.round(i * lineH + half + ascent));
+}
+
 function drawTextLayer(ctx, scale, px, py, layer) {
   ctx.save();
   ctx.translate(px, py);
@@ -151,7 +171,8 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   const fontSize = layer.fontSize * scale;
   ctx.font = layerFont(layer, fontSize);
   ctx.textAlign = layer.align;
-  ctx.textBaseline = "middle";
+  ctx.textBaseline = "alphabetic";
+  if ("textRendering" in ctx) ctx.textRendering = TEXT_RENDERING;
   // Optional tracking (em fraction). Chromium canvas supports letterSpacing;
   // measureText accounts for it, so width math below stays correct.
   const letterSpacing = (layer.tracking ?? 0) * fontSize;
@@ -165,9 +186,17 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   const lineWidths = lines.map((ln) => (ln ? ctx.measureText(ln).width : 0));
   const tw = Math.max(...lineWidths);
   const th = lineH * lines.length;
+  // The block is tw wide about the layer's x; a left-aligned line starts at its left
+  // edge, a right-aligned one ends at its right (R5's C1: the two were the other way
+  // round since c2fa1caa, the file's lines a whole block off the stage's).
   let alignOffsetX = 0;
-  if (layer.align === "left") alignOffsetX = tw / 2;
-  else if (layer.align === "right") alignOffsetX = -tw / 2;
+  if (layer.align === "left") alignOffsetX = -tw / 2;
+  else if (layer.align === "right") alignOffsetX = tw / 2;
+  // The font's box, whatever the words: the page lays each line out by it.
+  const metrics = ctx.measureText(lines.find(Boolean) ?? " ");
+  const ascent = metrics.fontBoundingBoxAscent;
+  const descent = metrics.fontBoundingBoxDescent;
+  const baselines = lineBaselines(lines.length, lineH, ascent, descent);
 
   // Background
   if (layer.bgMode === "solid" || layer.bgMode === "gradient") {
@@ -206,19 +235,20 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   // from the stroke ring alone (a hollow shape).
   const strokeLW = (layer.strokeEnabled && layer.strokeWidth > 0) ? layer.strokeWidth * scale * 2 : 0;
   const padX = Math.ceil(strokeLW + 4);
-  // Each line's glyphs can extend ~0.6em above/below the line's vertical
-  // center (ascent 0.85 / descent 0.35 around the middle baseline), which can
-  // overflow the line box when lineHeight < 1.2 — pad by glyph extent, not
-  // line box. For one line at lineHeight 1.2 this matches the old constant.
-  const padY = Math.ceil(strokeLW + 4 + fontSize * 0.6);
+  // Above the block's top and below its foot: the stroke, and the font's box where it
+  // reaches past the lines' boxes (a line height less than the font's box is tall). The
+  // block's top is on a whole pixel of the offscreen, `padTop` down.
+  const padTop = Math.ceil(strokeLW + 4 + Math.max(0, ascent - baselines[0]));
+  const foot = Math.max(th, baselines.at(-1) + descent);
   const offW = Math.ceil(tw + padX * 2);
-  const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
+  const offH = padTop + Math.ceil(foot + strokeLW + 4);
 
   const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
   offCtx.font = ctx.font;
   offCtx.textAlign = layer.align;
-  offCtx.textBaseline = "middle";
+  offCtx.textBaseline = "alphabetic";
+  if ("textRendering" in offCtx) offCtx.textRendering = TEXT_RENDERING;
   offCtx.imageSmoothingQuality = "high";
   if ("letterSpacing" in offCtx) offCtx.letterSpacing = `${letterSpacing}px`;
 
@@ -226,8 +256,10 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   if (layer.align === "left") offX = padX;
   else if (layer.align === "right") offX = offW - padX;
   else offX = offW / 2;
-  const offY = offH / 2;
-  const lineY = (i) => offY + (i - (lines.length - 1) / 2) * lineH;
+  const lineY = (i) => padTop + baselines[i];
+  // The block's middle, where a gradient is centred, as the page's is on its box.
+  const midX = offX - alignOffsetX;
+  const midY = padTop + th / 2;
 
   if (strokeLW > 0) {
     if (layer.strokeMode === "gradient") {
@@ -237,7 +269,7 @@ function drawTextLayer(ctx, scale, px, py, layer) {
       const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
       const gx = dx * halfDiag;
       const gy = dy * halfDiag;
-      const grad = offCtx.createLinearGradient(offX - gx, offY - gy, offX + gx, offY + gy);
+      const grad = offCtx.createLinearGradient(midX - gx, midY - gy, midX + gx, midY + gy);
       grad.addColorStop(0, hexToRgba(layer.strokeGradFrom ?? layer.strokeColor, (layer.strokeGradFromOpacity ?? 100) / 100));
       grad.addColorStop(1, hexToRgba(layer.strokeGradTo ?? "#000", (layer.strokeGradToOpacity ?? 100) / 100));
       offCtx.strokeStyle = grad;
@@ -256,7 +288,7 @@ function drawTextLayer(ctx, scale, px, py, layer) {
     const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
     const gx = dx * halfDiag;
     const gy = dy * halfDiag;
-    const grad = offCtx.createLinearGradient(offX - gx, offY - gy, offX + gx, offY + gy);
+    const grad = offCtx.createLinearGradient(midX - gx, midY - gy, midX + gx, midY + gy);
     grad.addColorStop(0, hexToRgba(layer.gradientFrom, (layer.gradientFromOpacity ?? 100) / 100));
     grad.addColorStop(1, hexToRgba(layer.gradientTo, (layer.gradientToOpacity ?? 100) / 100));
     offCtx.fillStyle = grad;
@@ -267,9 +299,9 @@ function drawTextLayer(ctx, scale, px, py, layer) {
 
   // Underline / strikethrough — canvas has no text-decoration, so draw the
   // rules by hand with the same fillStyle (solid or gradient) as the glyphs.
-  // Offsets mirror the CSS the preview uses: middle baseline sits ~0.25em
-  // below the line's vertical center; underline hangs 0.06em below the
-  // baseline, line-through crosses ~0.3em above it.
+  // Offsets near the CSS the preview uses (text-underline-offset, TextCanvas):
+  // the underline hangs 0.06em below the line's baseline, the line-through
+  // crosses ~0.3em above it.
   if (layer.underline || layer.strikethrough) {
     const thick = Math.max(2, fontSize * 0.04);
     lines.forEach((ln, i) => {
@@ -277,13 +309,22 @@ function drawTextLayer(ctx, scale, px, py, layer) {
       if (!w) return;
       const yi = lineY(i);
       const xs = layer.align === "left" ? offX : layer.align === "right" ? offX - w : offX - w / 2;
-      if (layer.underline) offCtx.fillRect(xs, yi + fontSize * 0.25 + Math.max(2, fontSize * 0.06), w, thick);
-      if (layer.strikethrough) offCtx.fillRect(xs, yi - fontSize * 0.05 - thick / 2, w, thick);
+      if (layer.underline) offCtx.fillRect(xs, yi + Math.max(2, fontSize * 0.06), w, thick);
+      if (layer.strikethrough) offCtx.fillRect(xs, yi - fontSize * 0.3 - thick / 2, w, thick);
     });
   }
 
+  // Where the offscreen goes: the block's middle on the layer's place. Not turned, on a
+  // whole pixel of the target (as the page's text is on the screen's), so that it is not
+  // drawn between two and blurred: round(x + origin) − origin, the target's origin 0.
+  let atX = alignOffsetX - offX;
+  let atY = -th / 2 - padTop;
+  if (!layer.rotation) {
+    atX = Math.round(px + atX) - px;
+    atY = Math.round(py + atY) - py;
+  }
   ctx.globalAlpha = layer.opacity / 100;
-  drawWithShadows(ctx, off, alignOffsetX - offX, -offY, textShadows(layer, scale));
+  drawWithShadows(ctx, off, atX, atY, textShadows(layer, scale));
 
   ctx.restore();
 }

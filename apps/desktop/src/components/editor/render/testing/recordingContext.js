@@ -7,9 +7,9 @@ const METHODS = new Set([
   "clip", "fill", "stroke", "fillRect", "clearRect", "drawImage", "putImageData", "fillText", "strokeText",
 ]);
 // What a context has before anything is set on it, as Chromium's: code asks
-// whether there is one ("letterSpacing" in ctx) and reads a value before it
-// sets its own (drawWithShadows' globalAlpha).
-const DEFAULTS = { globalAlpha: 1, letterSpacing: "0px", font: "10px sans-serif" };
+// whether there is one ("letterSpacing" in ctx, "textRendering" in ctx) and reads
+// a value before it sets its own (drawWithShadows' globalAlpha).
+const DEFAULTS = { globalAlpha: 1, letterSpacing: "0px", font: "10px sans-serif", textRendering: "auto" };
 
 /** A fresh log and what writes to it: a `document` to stub the global with,
  *  and named pictures to draw from. Canvases are named c0, c1, … as they are
@@ -49,10 +49,11 @@ export function recorder() {
         return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
       },
       getContextAttributes: () => ({ willReadFrequently: !!options?.willReadFrequently }),
-      // A text is as wide as its characters: 0.55 em each, at the font's px.
+      // A text is as wide as its characters: 0.55 em each, at the font's px. The
+      // font's box, whatever the text: 0.92 em above the baseline, 0.24 below.
       measureText(text) {
         const px = Number(/([\d.e+-]+)px/.exec(state.font)?.[1] ?? 10);
-        return { width: [...String(text)].length * px * 0.55 };
+        return { width: [...String(text)].length * px * 0.55, fontBoundingBoxAscent: px * 0.92, fontBoundingBoxDescent: px * 0.24 };
       },
     };
     return new Proxy({}, {
