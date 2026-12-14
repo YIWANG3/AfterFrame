@@ -23,6 +23,6 @@ Antigravity 对 `d3ceac65..aa6ca579` 做了静态审查，结论为 **Request Ch
 
 ## 复核范围
 
-- [图库缩放](../../apps/desktop/e2e/182-gallery-zoom.spec.js)、[子合集](../../apps/desktop/e2e/118-collection-browse-levels.spec.js)、[导入刷新](../../apps/desktop/e2e/160-import-refresh-window.spec.js)、[排序与索引](../../tests/test_gallery_zoom.py)、[原图回退](../../apps/desktop/src/components/galleryRepair.test.js)。
+- [图库缩放](../../apps/desktop/e2e/184-gallery-zoom.spec.js)、[子合集](../../apps/desktop/e2e/118-collection-browse-levels.spec.js)、[导入刷新](../../apps/desktop/e2e/160-import-refresh-window.spec.js)、[排序与索引](../../tests/test_gallery_zoom.py)、[原图回退](../../apps/desktop/src/components/galleryRepair.test.js)。
 - 5 万条模拟记录、180 张完整卡片，紧凑索引加可见卡片的 JSON 约 25.8 MiB，普通卡片实时刷新改用窗口外仅 ID 后约 1.9 MiB。首次完整紧凑索引仍约 25.7 MiB。这里只比较序列化数据量，未测真实图库帧率。
 - 本轮保留现有的 Esc、Enter、默认排序和缓存淘汰策略。

@@ -38,4 +38,4 @@ Antigravity 复核了 `aa6ca579..644430ad`，建议修正集合加入时间和�
 
 刷新仍要查询并传输当前范围的顺序。表中没有计入缩略图像素、原图、其他进程的消息或帧率。真实 NAS 速度需另测。
 
-回归覆盖见[查询测试](../../tests/test_gallery_zoom.py)、[加载策略测试](../../apps/desktop/src/hooks/workspaceLogic.test.js)、[导入窗口](../../apps/desktop/e2e/160-import-refresh-window.spec.js)与[图库缩放](../../apps/desktop/e2e/182-gallery-zoom.spec.js)。
+回归覆盖见[查询测试](../../tests/test_gallery_zoom.py)、[加载策略测试](../../apps/desktop/src/hooks/workspaceLogic.test.js)、[导入窗口](../../apps/desktop/e2e/160-import-refresh-window.spec.js)与[图库缩放](../../apps/desktop/e2e/184-gallery-zoom.spec.js)。
