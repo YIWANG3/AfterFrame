@@ -8,29 +8,59 @@
 node scripts/bench-editor/make-photos.js
 ```
 
-用内置样片生成 2400 万、4500 万像素 JPEG（加了噪点，6 MB、11 MB，解码成本接近相机直出）和 1200 万像素 HEIC，放在 `$TMPDIR/afterframe-bench-editor-photos`（`BENCH_EDITOR_PHOTOS` 可改）。
+用内置样片生成 2400 万、4500 万像素 JPEG（加了噪点，6 MB、11 MB，解码成本接近相机直出；带相机和镜头的 EXIF，边框模板的字才有内容）和 1200 万像素 HEIC，放在 `$TMPDIR/afterframe-bench-editor-photos`（`BENCH_EDITOR_PHOTOS` 可改）。`BIG=1` 另外生成 1 亿像素的 `p100.jpg`（12288 × 8192，同样加噪点，在这一个进程里做），量完删掉。
 
 ```bash
 REPS=3 node scripts/bench-editor/open-save.js
+STEMS=p24,p45,p12,p100 REPS=5 node scripts/bench-editor/open-save.js
 ```
 
-每张照片打开 `REPS` 次：多久能显示、多久能编辑，打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。
+每张照片打开 `REPS` 次：多久能显示、多久能编辑（`edit`）、舞台上照片的画第一次画好（`basePainted`，测试后门 `getPlanCanvas().draws` 比打开前多了的那一刻），打开后 3 秒内的帧间隔和长任务，再保存一次（不带编辑，走原生路径）。`STEMS` 是要开的照片，缺省 `p24,p45,p12`。编辑器总在裁剪工具里打开；`TOOL=frame` 一打开就换到边框工具，照片的画在那里第一次画好。`basePainted` 数的是能编辑之后（或同一帧里）的那一下：编辑器挂上时舞台会先画一次，那时这张照片的画还没到。同一次启动里，一张照片只有第一次打开是冷的（要解码），之后再开是热的；要冷的数就多启动几次（`REPS=2`：第一次冷、第二次热）。
 
 ```bash
 node scripts/bench-editor/interaction.js p45
 ```
 
-裁剪工具里拖角、平移、滚轮、角度尺、缩放滑块、转 90°、撤销重做，每一项的帧间隔（p50、p95、最长）和长任务。按 120 Hz 的节奏发鼠标事件。`ONLY=wheel-zoom,angle-ruler` 只跑几项；`EXTRA=scripts/bench-editor/extra-layers-frame.js SKIPBASE=1` 改测文字图层、边框模板和保存。
+裁剪工具里拖角、平移、滚轮、角度尺、缩放滑块、转 90°（四次转加一次水平镜像）、撤销重做（先镜像一次，撤销重做的就是它），每一项的帧间隔（p50、p95、最长）和长任务。按 120 Hz 的节奏发鼠标事件。`ONLY=wheel-zoom,angle-ruler` 只跑几项；`EXTRA=scripts/bench-editor/extra-layers-frame.js SKIPBASE=1` 改测文字图层、边框模板和保存。
+
+接着是窗口视图（文字工具）和换工具、拆图：
+
+- `window-pan`、`window-wheel`：横向滚轮平移、竖向滚轮缩放，没边框一遍，`-framed` 是 `blur-card` 一遍。
+- `window-resize`：带边框（`blur-card`），`BrowserWindow` 分 30 步缩小 300 × 180、停半秒，再分 30 步放回、停半秒，一步一帧；另打一行两个方向各自改的过程中和停下后的 `draws`（放回原来的大小，停下后不用重画）。
+- `window-roi`：裁剪工具里裁到中间 30%，从切到文字工具到 `getState().planTier === "roi"`（清晰档到位）的毫秒数、这段的最长任务和长动画帧（`loaf`）、渲染进程和 GPU 进程每 50 ms 取一次的内存峰值。每次先重新打开照片：做好的清晰档在照片开着时留着，同一个裁剪再来一次就是现成的。`ROI_ANGLE=7` 再拉直 7°（段名 `window-roi-angle7`）。
+- `tool-switch 甲-乙`：裁剪 ↔ 文字、裁剪 ↔ 边框，从换工具到新工具里 `getPlanCanvas().settled` 的第一帧，中间没画好的帧数。
+- `split-region-drag`：拆图工具里来回拖拆图框，前后的 `data-split-picture-gen`（拖的时候舞台图不重画，它就不变）。
+- `split-enter`：每次重新打开照片，从 `openTool("split")` 到 `data-split-picture="ready"`（`readyMs`），和「第一张图」（`firstMs`：`data-split-soft-gen` 或 `data-split-picture-gen` 比进拆图前变了，按差算，不按大于 0；`firstWasSoft` 先到的是软图），软图上台的时间（`softAtMs`）和那一次画的时间（`softMs`，有软图时才有）、清晰图从哪来（`from`：`preview`、`roi`、`block`、`whole`、`stored`）；最长任务、内存峰值。`SPLIT_CROP=0.3` 先裁到中间 30%；`SPLIT_AFTER_TEXT=1` 先在文字工具里等到清晰档再进拆图，另报拆图舞台图截屏的拉普拉斯 RMS（`laplacianRms`）。
+
+- `split-lut`（#615）：拆图带 LUT（每个通道平方的 33³ LUT，强度 100%，写进临时 userData 的库）。四种：裁到中间 85%（`preview`，从预览画；拉直的整张裁不了满幅）、裁到中间 30%（`crop0.3`，在 LUT 工具里先等 ROI 栅格）和裁到中间 25%、从裁剪工具进（`whole`，裁剪工具不做 ROI，所以画整张解码的图，先出软图），以及从预览画的最大的不拉直裁剪：以稍偏的中点裁到 99.37%（`largest`，不受 `SPLIT_LUT_ANGLE` 影响，边落在预览像素的小数处，调色的是它外面一圈整像素）。每种先重新打开照片、在 LUT 工具里选好 LUT，再从那个工具进拆图（`first`）；然后在拆图里把裁剪缩小 2%、等画好，再撤销（`undo`）。每一下报：到新一代的 `data-split-picture="ready"` 的毫秒数（`ms`）、到新一代软图的毫秒数（`softMs`，有软图时）、这段里渲染进程主线程的时间（CDP 的 `TaskDuration` 差，`taskMs`）、交给 LUT worker 调的行带数（`bands`，按保存的调色器一次 4 带）和兆像素（`mpx`）、主线程读回（`readbacks`）、从哪张画的（`from`）、这段里渲染进程和 GPU 进程内存的最高值（`peakTabMB`、`peakGpuMB`，`getAppMetrics` 的工作集，每 25 ms 读一次，读不到更短的峰）。`SPLIT_LUT_ANGLE=7` 再拉直 7°；`SPLIT_LUT_VARIANTS=whole`（逗号分开）只跑这几种。`ONLY=split-lut` 只跑它，跳过窗口视图那一串的准备。R3 起有拆图舞台图的渲染层都能跑（main、R4 的「之前」），拿不到的数是 null。
+
+`REPS=5` 每段跑五次，最后打一行 `median`（各数的中位）。`WINDOW=2560x1440` 先把窗口调到那么大；macOS 的窗口不比屏幕的工作区高，调不到时改用 CDP 把页面的视口设成那么大（`Emulation.setDeviceMetricsOverride`，像素密度照屏幕的），开头打一行实际的 `innerWidth`、`innerHeight`、`devicePixelRatio`，用了视口的带 `emulated`。每段都报 `draws`（这段里舞台上照片的画画了几次，`getPlanCanvas().draws` 的差）和 `readbacks`（主线程 GPU 读回的次数差，见下）。
 
 ```bash
 SECTIONS=cost,save,angle,heic,reentry,close node scripts/bench-editor/deep.js
 ```
 
-- `cost`：每个输入事件花多少主线程时间（CDP 的 Performance 计数），CPU 不限速和限速 4 倍各一遍。
+- `cost`：每个输入事件花多少主线程时间（CDP 的 Performance 计数），CPU 不限速和限速 4 倍各一遍；`STEM`（缺省 `p45`），`REPS` 次加中位。
 - `save`：原生路径和 canvas 路径保存的主线程长任务、渲染进程和 GPU 进程的内存峰值；`FORMAT=webp`（或 `png`）存成那种格式，缺省 `jpg`。
 - `angle`：拉正照片后，原生保存和 canvas 保存的结果是否一致；两张图另存在 `$TMPDIR` 下备查。
 - `heic`：第一次打开 HEIC 时主进程卡多久；HEIC 和 JPEG 的拆图导出。
 - `reentry`：反复进出边框和 LUT 工具；LUT 库默认 400 个（`NLUT=1200` 可改）；LUT 强度滑块和方向键切换。
 - `close`：关掉编辑器后渲染进程的内存（噪声大，只作参考）。
+- `drags`（不在缺省里）：`STEM`（缺省 `p45`）上的指针拖动，每段 `REPS` 次加中位：`pad-drag`（拖留白的数字框，四边连着）、`pad-scrub-blur-card`（`setPad` 每帧改一次，和 `extra-layers-frame.js` 的同名段一样，作已有的基线一起报）、`radius-drag`、`bg-blur-drag`（`blur-card`）、`mockup-exposure-drag`（`camera-screen-plain`）、`lut-strength-drag`（没边框、`-blur-card`、`-palette-card`，先往 userData 写 400 个 LUT；每种拖完停下后报一次内存 `mem-at-rest…-lut`）、`text-drag`（画板上 `bar-id` 模板的字；照片上的字是 `cost` 的 `textDrag`）、`sticker-outline-*`（三张 600 × 600、描边 64 的贴纸：拖、拖角改大小、滚轮每次从适配放大到 5 倍和 20 倍，每事件 ms 按真滚了几下算，放大停下后报内存 `sticker-outline-mem-…`，再缩回适配）。每段报每事件的主线程毫秒（`perEventMs`）、帧、`draws`、`readbacks`；内存是渲染进程和 GPU 进程的 `workingSetSize`。
+- `thumbs`（不在缺省里）：p24，`loadTestDepth` 加一个在近处后面的照片文字（`zPosition` 0.5，深度遮挡每张缩略图都要画），从进边框工具到这一套缩略图做完并显示的毫秒数（`getFrameThumbsMade()` 多一（它数的是套数，不是张数），面板里每个模板都有了 `<img>`，照 125 的数法），平均每张、每张出现的时刻、最长任务和 LoAF。第二次起缩略图是已经做好的：一次启动只跑一次（`REPS=1`），要几次就启动几次。
 
-帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字。CPU 限速只模拟慢的 CPU，GPU 不变。
+`reentry` 的进工具和强度拖动也报 `readbacks`。
+
+帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。
+
+主线程读回（`lib.js` 的 `readbacks(page)`）照 `e2e/125-frame-thumbs-main-thread.spec.js` 的包装数：不是 `willReadFrequently` 的画布（在 GPU 上的）上的 `getImageData`、`toDataURL`，和把 GPU 上的画布 `drawImage` 到内存画布上。第一次调用时装上，之后各段报前后的差。
+
+噪声：同一段连跑两轮（各 `REPS=5`），两轮中位之差就是这一段的噪声；读数浮动比要比的差还大时多跑（`REPS=10`），照实记。
+
+- 帧间隔按屏幕的刷新量化：120 Hz 的屏上 p95 落在 8.4 到 9.2 或 10.0 到 10.4 ms，两轮之间能差 1.7 ms，比 +1 ms 的门槛还大。比帧 p95 时跑 `REPS=10` 两轮，比两轮的平均；每事件的主线程毫秒（`deep.js`）稳得多（1 倍 ±0.14 ms，4 倍 ±0.35 ms）。
+- 内存峰值两轮之间能差 200 多 MB（R4 的「之前」量到 227 MB）：「峰值不超过之前」要多轮的中位，单次的数只作参考。
+- 冷和热：打开照片、裁过的拆图第一次进是冷的，一次启动只量一次（`REPS=1`，多启动几次）；`window-roi` 每次重新打开照片，第一次的冷数另报。
+- 机器每天不一样（别的 App、内存、温度），隔几天的「之前」和「之后」不能直接比。读数超了门槛时，在同一天把「之前」的渲染层和新的交替跑（A B B A）：`git archive <之前的提交> apps/desktop | tar -x -C <目录>`，在那里链好 `node_modules` 再 `npx vite build`，把 `dist/` 拷出来；每段之前把工作树的 `apps/desktop/dist` 换成要量的那一份（量完换回来、`diff -rq` 确认），差在门槛的余量里就算过。#602 起 `launchApp` 先查 `dist/index.html` 比 `src/` 等输入都新（`apps/desktop/scripts/lib/renderer-build.cjs`），不新就不启动：换进去的那一份用 `cp -R` 拷（拷出来的是新的时间），别用 `mv`、`ditto`、`cp -p`，它们留着构建时的时间，比工作树里后改的源旧就会被拒。R4 的 C4、C6、C8 都这么判过（`docs/review/2026-12-01-编辑管线梳理.md` 的「R4 的记录」）。
+- `WINDOW=2560x1440` 在放不下这么大窗口的屏上是 CDP 模拟的视口（开头那行带 `emulated`），不是真窗口；「之前」和「之后」要用同一种。
+- 一次只跑一个：不要和 e2e、别的 bench 并行（帧和内存都会被挤），也不要开 Instruments、xctrace 录制。
+- 仓库根的 `scripts/` 不在 `npm run lint` 里（它的 eslint 只跑 `apps/desktop`）：改了这里的脚本至少 `node --check` 一遍。

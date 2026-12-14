@@ -76,6 +76,61 @@ async function metrics(app) {
   })));
 }
 
+// Main-thread GPU readbacks, counted from the first call on (installed once per page), as
+// e2e/125-frame-thumbs-main-thread.spec.js wraps them: getImageData and toDataURL on a
+// canvas that is not willReadFrequently (one on the GPU), and a canvas on the GPU drawn
+// onto one in memory. readbacks(page) is the count so far: { getImageData, toDataURL,
+// copies, total }; a segment reports the difference.
+async function readbacks(page) {
+  return page.evaluate(() => {
+    if (!window.__readbacks) {
+      const count = { getImageData: 0, toDataURL: 0, copies: 0 };
+      window.__readbacks = count;
+      const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
+      const toDataURL = HTMLCanvasElement.prototype.toDataURL;
+      HTMLCanvasElement.prototype.toDataURL = function (...args) {
+        if (!inMemory(this)) count.toDataURL += 1;
+        return toDataURL.apply(this, args);
+      };
+      const getImageData = CanvasRenderingContext2D.prototype.getImageData;
+      CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+        if (!inMemory(this.canvas)) count.getImageData += 1;
+        return getImageData.apply(this, args);
+      };
+      const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+        if (source instanceof HTMLCanvasElement && inMemory(this.canvas) && !inMemory(source)) count.copies += 1;
+        return drawImage.call(this, source, ...rest);
+      };
+    }
+    const { getImageData, toDataURL, copies } = window.__readbacks;
+    return { getImageData, toDataURL, copies, total: getImageData + toDataURL + copies };
+  });
+}
+
+// How many times the stage's picture of the photo was drawn (the test api's
+// getPlanCanvas().draws: the photo's canvas, or the artboard's in a frame), 0 with none.
+const planDraws = (page) => page.evaluate(() => window.__afterframeTest.getPlanCanvas?.()?.draws ?? 0);
+
+// What fn costs in readbacks and stage draws: { readbacks, draws }, each the difference.
+async function counted(page, fn) {
+  const [r0, d0] = [await readbacks(page), await planDraws(page)];
+  const out = await fn();
+  const [r1, d1] = [await readbacks(page), await planDraws(page)];
+  const readback = Object.fromEntries(Object.keys(r1).map((k) => [k, r1[k] - r0[k]]));
+  return { out, readbacks: readback, draws: d1 - d0 };
+}
+
+// The median of each number over runs (REPS): of every key whose values are numbers.
+function medianOf(runs) {
+  const keys = Object.keys(runs[0] ?? {});
+  const mid = (xs) => {
+    const s = xs.slice().sort((a, b) => a - b);
+    return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  };
+  return Object.fromEntries(keys.filter((k) => runs.every((r) => typeof r[k] === "number")).map((k) => [k, mid(runs.map((r) => r[k]))]));
+}
+
 const fmt = (o) => JSON.stringify(o);
 
-module.exports = { REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, fmt };
+module.exports = { REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt };

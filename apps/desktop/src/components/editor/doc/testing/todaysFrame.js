@@ -5,8 +5,8 @@ import logos from "../../../../../frame-logos/logos.json";
 import {
   layersFromTemplate, logoElementOf, logoRefOf, outputGeometry, templateFromLayers, tokenSourceOf,
 } from "../../frameUserTemplates";
-import { effectiveCanvasPad, layersFromDisplay, resolveCanvasPad } from "../../imageMath";
-import { layerSize, sizeFieldsOf } from "../../layerSizeFields";
+import { effectiveCanvasPad, resolveCanvasPad } from "../../imageMath";
+import { layerSize, scaledSizes, sizeFieldsOf } from "../../layerSizeFields";
 import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
 import { releaseCanvasImage } from "../../render/canvasHelpers";
@@ -70,8 +70,33 @@ export const s1Of = ([w, h], scale = 1000 * BIG) => ({ w: w * scale, h: h * scal
 // instance of it: what the documents are held against.
 
 // A frame's generated layers, laid out on the OUTPUT (the cropped photo plus `pad`, the
-// margin they were laid out in), → STORED layers, in full-photo coords.
-const placeOnPhoto = (layers, preview, crop, pad) => layersFromDisplay(layers, preview, crop, pad);
+// margin they were laid out in), → STORED layers, in full-photo coords: as the editor's
+// display conversion did it then, on the preview's pixels (imageMath's layersFromDisplay,
+// which doc/shownBasis.js took the place of in R4's C2). Kept as it was, the documents are
+// held to what it gave.
+function placeOnPhoto(layers, preview, crop, pad) {
+  const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
+  const fullW = preview.width;
+  const fullH = preview.height;
+  const contentW = crop ? crop.width * fullW : fullW;
+  const contentH = crop ? crop.height * fullH : fullH;
+  const cropX = crop ? crop.x * fullW : 0;
+  const cropY = crop ? crop.y * fullH : 0;
+  const short = Math.min(contentW, contentH);
+  const outW = contentW + (p.left + p.right) * short;
+  const outH = contentH + (p.top + p.bottom) * short;
+  const toPhoto = (fx, fy) => [(cropX + fx * outW - p.left * short) / fullW, (cropY + fy * outH - p.top * short) / fullH];
+  // The output covers the photo, as it is: nothing to do.
+  const same = [0, 1].every((f) => toPhoto(f, f).every((v) => Math.abs(v - f) < 1e-9));
+  if (!layers?.length || same) return layers;
+  const k = outW > 0 ? outW / fullW : 1;
+  return layers.map((layer) => {
+    if (layer.type === "overlay") return { ...layer };
+    const [px, py] = toPhoto(layer.x, layer.y);
+    // (By way of the photo's pixels and back, to the last digit as it was.)
+    return { ...(k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) }), x: (px * fullW) / fullW, y: (py * fullH) / fullH };
+  });
+}
 
 /**
  * A built-in template's canvas as the editor keeps it. `g` is the template's

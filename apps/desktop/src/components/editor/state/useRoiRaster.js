@@ -1,7 +1,7 @@
 // The sharp raster of what the crop keeps (render/roiRaster.js), for the tools that
 // show what is saved, in a frame or without: when there is one to make, and which
 // one is the picture's. EditorOverlay lays it over the preview; in a frame the photo
-// is drawn from it (usePlainPreview). useLutTool grades it.
+// is drawn from it (useStageDraft). useLutTool grades it.
 //
 // Nothing is made while the crop or the view is moving, nor while the pointer holds
 // either (`busy`): one is made once they have been still for a moment, and is not
@@ -27,6 +27,9 @@ const SETTLE_MS = 150;
 //           which also pins what is in use); it ends with the photo, and releases
 //           all of them.
 //   frames  the photo's geometry (shared/editGeometry.mjs), null unless active
+//   kept    the last raster made of this photo, as `roi` is, whether active or not: the
+//           split tool draws from it where it covers the content and is dense enough
+//           (useSplitPicture). Null where there is none, or it has been let go of
 export function useRoiRaster({
   open, active, busy, source, previewSource, viewTransform,
   quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
@@ -89,5 +92,6 @@ export function useRoiRaster({
     };
   }, [open, missing, busy, viewTransform, source]);
 
-  return { roi, frames };
+  const kept = made?.source === source && made.canvas?.width > 0 ? made : null;
+  return { roi, frames, kept };
 }

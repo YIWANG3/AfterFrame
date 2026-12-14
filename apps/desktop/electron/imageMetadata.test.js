@@ -340,3 +340,75 @@ test("anything but a plain sRGB canvas JPEG for a JPEG target is re-encoded as b
     assert.ok(fs.readFileSync(target).equals(await reencodeAsBefore(canvas, parts, format)), `${format}: not the re-encode`);
   }
 });
+
+// Split's and a batch collage's Replace: the files the dialog counted written over, never
+// through a link, and no other; `unique` (no clash, Keep Both) never over a file.
+test("replace writes over the files it counted, not through a link; any other name, and unique, never over one", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
+  const dir = tempDir(t);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const magenta = (file) => sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(file);
+  const target = path.join(dir, "pano_split_01.png");
+  const later = path.join(dir, "pano_split_03.png");
+  await magenta(target);
+  // The folder's real path as export-set-targets gives it (fs.promises.realpath): not
+  // fs.realpathSync's, which keeps an 8.3 name on Windows and a turned case on a Mac.
+  const replace = { replace: [target, path.join(dir, "pano_split_02.png")], replaceIn: await fs.promises.realpath(dir) };
+  assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, replace), { path: target });
+  assert.equal((await sharp(target).metadata()).width, 8);
+  // A file at a name the dialog did not count (it came while the dialog was open) stays.
+  await magenta(later);
+  assert.deepEqual(await writeImageWithSourceMetadata(later, await editedPixels(), null, replace), {
+    path: path.join(dir, "pano_split_03 2.png"), created: true,
+  });
+  assert.equal((await sharp(later).metadata()).width, 3);
+
+  const outside = path.join(dir, "victim.png");
+  fs.copyFileSync(later, outside);
+  const link = path.join(dir, "pano_split_02.png");
+  fs.symlinkSync(outside, link);
+  await assert.rejects(writeImageWithSourceMetadata(link, await editedPixels(), null, replace), { code: "ELINK" });
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+
+  const unique = await writeImageWithSourceMetadata(target, await editedPixels(), null, { unique: true });
+  assert.equal(unique.path, path.join(dir, "pano_split_01 2.png"));
+  assert.deepEqual(fs.readdirSync(dir).sort(), [
+    "pano_split_01 2.png", "pano_split_01.png", "pano_split_02.png", "pano_split_03 2.png", "pano_split_03.png", "victim.png",
+  ]);
+});
+
+// An export without a preset makes its folder, as it always did; a preset's is there
+// (prepare-export-directory), or is a drive that is not, and is not made.
+test("create makes the folder of an exclusive write; without it a missing folder is an error", async (t) => {
+  const dir = tempDir(t);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const deep = path.join(dir, "out", "pano_split", "pano_split_01.png");
+  await assert.rejects(writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true }), /ENOENT|No such file/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(await writeImageWithSourceMetadata(deep, await editedPixels(), null, { unique: true, create: true }), { path: deep, created: true });
+  const other = path.join(dir, "kept", "pano_split_01.png");
+  assert.deepEqual(await writeImageWithSourceMetadata(other, await editedPixels(), null, { replace: [], create: true }), { path: other, created: true });
+});
+
+// The set's folder made a link to another while the dialog was open (#615's escape a
+// step later): Replace's file of that name there is someone else's, and stays.
+test("replace into a set folder that became a link after the look writes over nothing there", { skip: process.platform === "win32" && "links need privileges on Windows" }, async (t) => {
+  const dir = fs.realpathSync(tempDir(t));
+  const { exportSetTargets } = require("./exportSet");
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => null });
+  const magenta = (file) => sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(file);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  await magenta(path.join(home, "pano_split_01.png"));
+  const found = await exportSetTargets({ dir, folder: "pano_split", names: ["pano_split_01.png", "pano_split_02.png"] });
+  assert.deepEqual(found.unreplaceable, []);
+  const elsewhere = path.join(dir, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  await magenta(path.join(elsewhere, "pano_split_01.png"));
+  fs.renameSync(home, path.join(dir, "moved"));
+  fs.symlinkSync(elsewhere, home);
+  const options = { replace: found.existing, replaceIn: found.home, create: true };
+  const saved = await writeImageWithSourceMetadata(found.paths[0], await editedPixels(), null, options);
+  assert.deepEqual(saved, { path: path.join(home, "pano_split_01 2.png"), created: true });
+  assert.equal((await sharp(path.join(elsewhere, "pano_split_01.png")).metadata()).width, 3);
+  assert.equal((await sharp(path.join(dir, "moved", "pano_split_01.png")).metadata()).width, 3);
+});

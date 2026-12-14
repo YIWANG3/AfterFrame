@@ -1,11 +1,12 @@
 import api from "../../../src/api";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search, Sparkles, Trash2, Star, Loader2, RotateCcw } from "lucide-react";
 
 import { SliderRow, TextInput } from "../../../src/ui";
 import { localFileUrl, fileName, stickerLabel } from "../../../src/utils/format";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
+import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
@@ -300,11 +301,12 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
     setPhase("saving");
     setError(null);
     try {
-      const bytes = await bakeOutline(inst.absolutePath, outline);
+      // As large as the file, outline and all (the main process reads it off the file).
+      const { bytes, width, height } = await bakeOutline(inst.absolutePath, outline);
       const entry = await api.stickerSave({
         bytes,
-        width: inst.width,
-        height: inst.height,
+        width,
+        height,
         sourcePath,
         sourceLabel: sourceLabel || fileName(sourcePath) || null,
         name: name.trim() || null,
@@ -512,93 +514,35 @@ function Section({ label, children }) {
 }
 
 
-/* ─── Outline preview (SVG) ──────────────────────────────────── */
+/* ─── Outline preview ───────────────────────────────────────── */
 
+// The cut-out with its outline as the library's file will have it (bakeOutline), made
+// as large as the box: the outline is as thick, against the picture, as it will be.
 function OutlinePreview({ src, width, color }) {
-  // SVG feMorphology dilate on the source alpha → flood fill outline color →
-  // composite under the original. Renders the same effect we'll bake.
-  const filterId = useMemo(() => `outline-${Math.random().toString(36).slice(2)}`, []);
-  return (
-    <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" className="h-full w-full">
-      <defs>
-        <filter id={filterId} x="-20%" y="-20%" width="140%" height="140%">
-          <feMorphology in="SourceAlpha" operator="dilate" radius={width / 4} result="dilated" />
-          <feFlood floodColor={color} result="floodColor" />
-          <feComposite in="floodColor" in2="dilated" operator="in" result="outline" />
-          <feMerge>
-            <feMergeNode in="outline" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-      <image
-        href={src}
-        x="0"
-        y="0"
-        width="100"
-        height="100"
-        preserveAspectRatio="xMidYMid meet"
-        filter={`url(#${filterId})`}
-      />
-    </svg>
-  );
+  const canvasRef = useRef(null);
+  const [loaded, setLoaded] = useState(null);
+  const [side, setSide] = useState(0);
+  const picture = loaded?.src === src ? loaded.image : null;
+
+  useEffect(() => {
+    let live = true;
+    loadImage(src).then((image) => { if (live) setLoaded({ src, image }); }, () => {});
+    return () => { live = false; };
+  }, [src]);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(([entry]) => setSide(entry.contentRect.width));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!picture || !(side > 0) || typeof canvas?.getContext !== "function") return;
+    drawOutlinePreview(canvas, picture, { width, color, side, dpr: window.devicePixelRatio || 1 });
+  }, [picture, side, width, color]);
+
+  return <canvas ref={canvasRef} data-outline-preview="" className="block h-full w-full" />;
 }
-
-/* ─── Bake outline → PNG bytes ───────────────────────────────── */
-
-async function bakeOutline(srcPath, outline) {
-  const img = await loadImage(localFileUrl(srcPath));
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
-
-  // Pad the canvas so the dilated outline doesn't get clipped at the edges.
-  const pad = Math.ceil(outline.width) + 4;
-  const W = w + pad * 2;
-  const H = h + pad * 2;
-
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  ctx.imageSmoothingQuality = "high";
-
-  if (outline.width > 0) {
-    // Stamp a colored copy of the alpha mask at offsets in a circle to
-    // approximate dilate. drawImage with a flat color overlay is achieved
-    // via globalCompositeOperation = "source-in" on a tinted mask canvas.
-    const maskCanvas = document.createElement("canvas");
-    maskCanvas.width = W;
-    maskCanvas.height = H;
-    const maskCtx = maskCanvas.getContext("2d");
-    // Stamp the source image at (offset) positions on a circle so the union
-    // of all alpha = dilated alpha. Use 12 stamps (every 30°) for smoothness.
-    const r = outline.width;
-    const stamps = 24;
-    for (let i = 0; i < stamps; i++) {
-      const ang = (i / stamps) * Math.PI * 2;
-      maskCtx.drawImage(img, pad + Math.cos(ang) * r, pad + Math.sin(ang) * r);
-    }
-    // Tint mask to outline color
-    maskCtx.globalCompositeOperation = "source-in";
-    maskCtx.fillStyle = outline.color;
-    maskCtx.fillRect(0, 0, W, H);
-
-    ctx.drawImage(maskCanvas, 0, 0);
-  }
-
-  ctx.drawImage(img, pad, pad);
-
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  return await blob.arrayBuffer();
-}
-
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(e);
-    img.src = src;
-  });
-}
-

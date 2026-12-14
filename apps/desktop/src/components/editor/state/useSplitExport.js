@@ -8,11 +8,14 @@
 // margins and a template are drawn into them as Save As draws them.
 // canExportSplit keeps every way in (the button, Enter, the e2e backdoor) to the
 // same conditions. `original` is useHeldOriginal's: after an overwrite the photo's
-// pixels are the copy, which has to outlive the export.
+// pixels are the copy, which has to outlive the export. Panels of the same names
+// there already (an earlier export, or any file): the user chooses Replace, Keep Both
+// or Cancel first, once for the set (exports/exportSet.js).
 
 import { useRef, useState } from "react";
 import api from "../../../api";
-import { exportDirectory, exportName, exportOptions, inFolder } from "../../../exports/presets";
+import { exportDirectory, exportName, exportOptions } from "../../../exports/presets";
+import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
@@ -43,11 +46,17 @@ export function resolveSplitOutputDir(saveBasePath, outputDir, subfolder = true)
   return subfolder ? `${base}${pathSeparator(base)}${stem}_split` : base;
 }
 
-export function splitPanelPaths(saveBasePath, outputDir, subfolder, count, preset = null) {
-  const { stem, ext } = splitPath(saveBasePath);
-  const dir = resolveSplitOutputDir(saveBasePath, outputDir, subfolder);
+// The panels as a set (exports/exportSet.js): the folder they go into (default: the
+// original's), their own <stem>_split folder in it when `subfolder` is on, and their
+// names. The main process puts them together into the paths (export-set-targets).
+export function splitPanelSet(saveBasePath, outputDir, subfolder, count, preset = null) {
+  const { dir, stem, ext } = splitPath(saveBasePath);
   const base = stem.replace(/[/\\]/g, "_");
-  return Array.from({ length: count }, (_, i) => inFolder(dir, exportName(`${base}_split_${pad2(i + 1)}.${ext}`, preset)));
+  return {
+    dir: outputDir || dir,
+    folder: subfolder ? `${stem}_split` : "",
+    names: Array.from({ length: count }, (_, i) => exportName(`${base}_split_${pad2(i + 1)}.${ext}`, preset)),
+  };
 }
 
 /**
@@ -90,18 +99,25 @@ export function useSplitExport({
       if (await ready(on, t("split.notReady"))) save = buildSaveRef.current();
       else if (original.isOpen(on)) return null;
       const { count } = resolveSlices(save.doc, save.env.layout);
-      let savePaths;
+      let set;
       if (preset) {
         setChoosing(preset.destination === "ask");
         const dir = await exportDirectory(preset, saveBasePath, t);
         setChoosing(false);
         if (!dir) return null;
-        savePaths = splitPanelPaths(saveBasePath, dir, false, count, preset);
+        set = splitPanelSet(saveBasePath, dir, false, count, preset);
       } else {
-        savePaths = splitPanelPaths(saveBasePath, outputDir, subfolder, count);
+        set = splitPanelSet(saveBasePath, outputDir, subfolder, count);
       }
+      // Panels of these names there already: Replace, Keep Both or Cancel (a preset's
+      // set takes a free name unasked).
+      const claimed = await claimExportSet({ ...set, preset, t });
+      if (!claimed) return null;
+      const savePaths = claimed.paths;
       setProgress({ done: 0, total: count });
-      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, exportOptions(preset, true));
+      const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
+        ...exportOptions(preset, true), ...claimed.output,
+      });
       const files = made.files.map(({ path, width, height, index }) => ({ path, width, height, index }));
       lastExportRef.current = {
         route: made.route, paths: files.map(({ path }) => path), windows: made.windows, board: made.board, smaller: made.smaller,

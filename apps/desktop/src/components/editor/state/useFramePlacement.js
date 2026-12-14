@@ -5,7 +5,7 @@
 // lands comes from logoPlacement, on the artboard as it is laid out (the margins with
 // the ratio's and a camera's body in them, and what is on it); the colour it starts
 // with from how light what is behind it is, the photo as it is seen
-// (usePlainPreview) or the margin.
+// (useLayoutEnv's photoLight, read in a worker) or the margin.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -17,15 +17,15 @@ import { scaledSizes } from "../layerSizeFields";
 import { outputGeometry } from "../frameUserTemplates";
 import { bandEdge, layerBoxes, placeLogo, placeText } from "../logoPlacement";
 import { invalidatePersonalLogos, preparePersonalLogo } from "../render/personalLogos";
-import { releaseCanvasImage } from "../render/canvasHelpers";
 import { bgUsesPhoto } from "../render/frameBackdrop";
-import { marginLightness, photoLightness } from "../render/sampleBase";
+import { marginLightness } from "../render/sampleBase";
 import { photoOf } from "../doc/commands";
 import { addPlaced, frameOf, hasCameraLogo, placedOf } from "../doc/frameCommands";
 import { placedAt } from "../doc/legacyLayers";
 
 // A layer's sizes are of 1920 px across the photo it is stored on.
 const TEXT_SIZE_BASIS = 1920;
+const PALETTE_WAIT_MS = 2000;
 
 const isLogoFileDrag = (event) => [...(event.dataTransfer?.items || [])]
   .some((entry) => entry.kind === "file" && (entry.type === "image/svg+xml" || entry.type === "image/png"));
@@ -58,47 +58,57 @@ export function occupiedOn(geom, { doc, layout, layers, measure }) {
   return [...layerBoxes(layers.filter(({ id }) => attached.has(id)), geom, measure), ...boxes];
 }
 
-// `plain` and `whenGraded` as in useLayoutEnv. What waits for the LUT does so before it
-// reads the edit, which may change meanwhile. `inTurn`: what is placed comes after what
+// `photoLight`: useLayoutEnv's, how light the photo as it is seen is, read once it is graded
+// by its LUT; `palette`: usePlainLayer's, the colours of a palette background. `whenGraded`:
+// useLutTool's. What waits for the LUT does so before it reads the edit, which may change
+// meanwhile. `inTurn`: what is placed comes after what
 // was asked for before (EditorOverlay's frameTurns): a template still on its way would
 // be put on after it. `layoutRef`: useEditDocument's, the artboard as it is laid out;
-// `measure`: useLayoutEnv's, what a text is measured with there. `command`: a step of the
+// `measure`, `pictureSize`: useLayoutEnv's, what a text is measured with there and a
+// sticker's picture's size. `command`: a step of the
 // document's (useEditDocument).
 export function useFramePlacement({
-  transformedPreview, normalizedCrop, freeAngle, plain, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
-  blobs, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
+  transformedPreview, normalizedCrop, photoLight, palette, whenGraded, editorStateRef, editRef, layersRef, layoutRef, measure,
+  blobs, pictureSize, stickerImageCache, frameToolRef, command, setSelectedIds, setTool, pushToast, t, inTurn, locked = false,
 }) {
-  const { layoutPlain, palette } = plain; // by the latest render, as the geometry is
   const geometryRef = useRef(null);
-  geometryRef.current = { transformedPreview, normalizedCrop, freeAngle };
+  geometryRef.current = { transformedPreview, normalizedCrop, palette };
+  // A palette background's colours, once they are read (from when the Frame tool is open):
+  // waited for a moment, not guessed.
+  async function paletteColors(limit = PALETTE_WAIT_MS) {
+    const until = performance.now() + limit;
+    for (;;) {
+      const colors = geometryRef.current.palette?.get() ?? null;
+      if (colors || performance.now() > until) return colors;
+      await new Promise((resolve) => { setTimeout(resolve, 30); });
+    }
+  }
   // The artboard as it is laid out now, in px of the turned photo: the output geometry of
   // the crop and the layout's margins (frameUserTemplates.outputGeometry), its bands, and
   // what is on it. Null without a picture.
   function currentGeometry() {
-    const { transformedPreview: source, normalizedCrop: crop, freeAngle: angle } = geometryRef.current;
+    const { transformedPreview: source, normalizedCrop: crop } = geometryRef.current;
     if (!source) return null;
     const layout = layoutRef.current;
     const fullW = source.width || source.naturalWidth;
     const fullH = source.height || source.naturalHeight;
     const geom = outputGeometry({ fullW, fullH, crop, pad: layout.pad });
     const occupied = occupiedOn(geom, { doc: editRef.current.doc, layout, layers: layersRef.current, measure });
-    // How light the photo is at a spot, as it is seen: cut when it is first
-    // asked, and kept for the other spots until release().
-    let content = null;
-    const photoLight = (spot) => {
-      content ??= layoutPlain(source, crop, angle);
-      return photoLightness(content, geom, spot);
-    };
-    const release = () => {
-      releaseCanvasImage(content);
-      content = null;
-    };
-    // How light the margin is at a spot (see marginLightness).
+    // How light what is behind a spot is, 0..1: the photo as it is seen there, or the margin
+    // (marginLightness). Where that is the photo, or made of it, the photo is read first
+    // (in a worker): never by what was read of the edit before. What could not be read is
+    // taken as light, as a white board is.
     const bg = editorStateRef.current.canvas?.bg;
-    const marginLight = (spot) => marginLightness({ geom, layout: geom, bg, palette, photoLight }, spot);
+    const lightAt = async (spot, onPhoto) => {
+      const ofPhoto = onPhoto || bg?.mode === "blur" ? await photoLight(geom) : null;
+      const photoAt = (where) => ofPhoto?.(where) ?? 1;
+      if (onPhoto) return photoAt(spot);
+      const colors = bg?.mode === "palette" ? await paletteColors() : null;
+      return marginLightness({ geom, layout: geom, bg, palette: () => colors, photoLight: photoAt }, spot);
+    };
     // A bar is in what of a margin is outside a camera's body; with none, things go on the photo.
     const around = bandEdge(layout.bands) ? insideBands(geom, layout.bands) : geom;
-    return { geom, around, bands: layout.bands, size: layout.size, occupied, photoLight, marginLight, release };
+    return { geom, around, bands: layout.bands, size: layout.size, occupied, lightAt };
   }
 
   // What is put in the frame: one of the user's own, made as a layer of the frame (its sizes
@@ -107,7 +117,7 @@ export function useFramePlacement({
   function put(layer, { cx, cy }, g) {
     const { fullW, short } = g.geom;
     const sized = { ...layer, ...scaledSizes(layer, fullW / short) };
-    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs });
+    const node = placedAt(sized, { x: cx / short, y: cy / short }, g.size, { measure, blobs, pictureSize });
     command((doc) => addPlaced(doc, node.type === "text" ? { ...node, autoColor: true } : node));
     setSelectedIds(new Set([node.id]));
   }
@@ -129,9 +139,8 @@ export function useFramePlacement({
     }
     if (!placed) return null;
     const { g, spot } = placed;
-    const light = spot.region === "photo" ? g.photoLight(spot) : g.marginLight(spot);
-    g.release();
-    return { ...placed, dark: light < 0.55 };
+    const light = await g.lightAt(spot, spot.region === "photo");
+    return dropped() ? null : { ...placed, dark: light < 0.55 };
   }
 
   // A picture's layer at a spot, its width the spot's.
@@ -198,7 +207,7 @@ export function useFramePlacement({
   // centre, its right end), dark on a light background and light on a dark
   // one; with no bar, the photo's bottom-left corner. Gives whether there was
   // anything to add (a photo without a lens has no lens line).
-  const addFrameText = ({ text: asGiven, tokenSource = null, secondary = false }) => inTurn(() => {
+  const addFrameText = ({ text: asGiven, tokenSource = null, secondary = false }) => inTurn(async (dropped) => {
     const g = currentGeometry();
     if (!g || !asGiven) return false;
     const family = FRAME_FONTS.grotesk;
@@ -208,8 +217,8 @@ export function useFramePlacement({
     const spot = placeText({ geom: g.around, pad: g.bands, widthAt, scale: secondary ? 0.75 : 1, occupied: g.occupied });
     const onPhoto = spot.region === "photo";
     const under = { cx: spot.cx, cy: spot.cy, width: widthAt(spot.fontPx), height: spot.fontPx * 1.2 };
-    const light = onPhoto ? g.photoLight(under) : g.marginLight(under);
-    g.release();
+    const light = await g.lightAt(under, onPhoto);
+    if (dropped()) return false;
     put(createDefaultLayer({
       text, ...(tokenSource ? { tokenSource } : {}),
       fontFamily: family, fontWeight: 400, fontSize: (spot.fontPx * TEXT_SIZE_BASIS) / g.geom.fullW,

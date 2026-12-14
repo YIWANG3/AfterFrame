@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER } from "../../../../shared/editDocument.mjs";
 import { featherOf, photoOf as photoNodeOf } from "../doc/commands";
 import { placedOf } from "../doc/frameCommands";
-import { getNormalizedCrop, layersToDisplay, styleBasisOf } from "../imageMath";
-import { carryCrop, turnedSize } from "./cropGestures";
+import { shownBasisOf } from "../doc/shownBasis";
+import { carryCrop } from "./cropGestures";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
 import { useCarriedCrop } from "./useCarriedCrop";
@@ -263,10 +263,10 @@ describe.each(["plain", "StrictMode"])("another rendition (%s)", (mode) => {
       show(null);
       show(to);
     }
-    const shown = commits.map(({ edit: { transition, doc }, state: now, layers, previewSource }) => {
-      const preview = turnedSize(now, previewSource);
-      const crop = getNormalizedCrop(now);
-      return [styleBasisOf(transition.sizeBasis(doc), preview, crop, null), layersToDisplay(layers, preview, crop, null)[0].fontSize];
+    // As the editor reads them (EditorOverlay's styleBasis and displayLayers).
+    const shown = commits.map(({ edit: { transition, doc }, layers }) => {
+      const basis = shownBasisOf({ geometry: photoNodeOf(doc).geometry, s1: transition.s1, layout: transition.layoutOf(doc) });
+      return [[transition.sizeBasis(doc), basis.k].join(), basis.toDisplay(layers)[0].fontSize];
     });
     expect(new Set(shown.map(([, size]) => size)).size).toBeGreaterThan(1);
     shown.slice(1).forEach(([basis, size], i) => {

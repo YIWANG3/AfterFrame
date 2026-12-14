@@ -3,6 +3,9 @@ import { getBgPadding, measureTextWidthDOM, getDisplayText } from "./textState";
 import { stickerSrc } from "../../utils/format";
 import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
+import StickerOutlineCanvas from "./components/StickerOutlineCanvas";
+import { naturalSize } from "./doc/bindings";
+import { pictureShapeOf } from "./doc/layout";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
 import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
@@ -57,16 +60,23 @@ function TextBgBox({ layer, inset }) {
   );
 }
 
+// A sticker's shape { w, h }: its picture's, decoded (an <img> or null), and until it is
+// the size it was put there with (pictureShapeOf), as the save and the layout have it.
+function stickerShape(layer, picture) {
+  return pictureShapeOf({ source: picture, natural: { w: layer.naturalWidth, h: layer.naturalHeight } }, { pictureSize: naturalSize });
+}
+const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
+
 // Half-width / half-height of a layer as fractions of the image rect — for
 // element-to-element alignment snapping. Text is measured via the DOM (see
 // measureTextWidthDOM) so the snap edges match what's actually drawn even before
-// the web font loads; stickers use scale.
-function layerHalfFrac(layer, imageRect) {
+// the web font loads; stickers use scale, and their picture's shape (stickerPicture).
+function layerHalfFrac(layer, imageRect, stickerPicture) {
   if (!imageRect?.width) return { hw: 0, hh: 0 };
   if (layer.type === "overlay") return { hw: 0, hh: 0 };
   const s = imageRect.width / 1920; // same display scale TextCanvas renders at
   if (layer.type === "sticker") {
-    const aspect = layer.naturalHeight && layer.naturalWidth ? layer.naturalHeight / layer.naturalWidth : 1;
+    const aspect = heightOver(stickerShape(layer, stickerPicture?.(layer.stickerPath) ?? null));
     const wPx = (layer.scale || 0.4) * imageRect.width;
     return { hw: (wPx / 2) / imageRect.width, hh: (wPx * aspect / 2) / imageRect.height };
   }
@@ -188,6 +198,9 @@ export default function TextCanvas({
   // The layer the pointer is over, here or on the layers panel's row, and what reports it.
   hoverId = null,
   onHover = null,
+  // (path) → a sticker's picture, as the save draws it (an <img>, loading or not), or
+  // null: the outline is drawn of it, and the sticker is its shape.
+  stickerPicture = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
@@ -237,12 +250,12 @@ export default function TextCanvas({
 
     // Alignment targets: the OTHER layers' left/center/right (+ canvas 0/0.5/1),
     // computed once at drag start (they don't move during the drag).
-    const half = layerHalfFrac(layer, imageRect);
+    const half = layerHalfFrac(layer, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
       if (l.id === layerId || l.type === "overlay") continue;
-      const h = layerHalfFrac(l, imageRect);
+      const h = layerHalfFrac(l, imageRect, stickerPicture);
       targetsX.push(l.x - h.hw, l.x, l.x + h.hw);
       targetsY.push(l.y - h.hh, l.y, l.y + h.hh);
     }
@@ -322,7 +335,7 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds]);
+  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own.
@@ -471,6 +484,7 @@ export default function TextCanvas({
                 px={px}
                 py={py}
                 imageWidth={imageRect.width}
+                picture={stickerPicture?.(layer.stickerPath) ?? null}
                 isSelected={isSelected}
                 locked={locked}
                 hovered={hovered}
@@ -739,15 +753,26 @@ function TextLayerEl({
   );
 }
 
-function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
+// The picture once it can be drawn, else null; rendered again when it can.
+function useDecoded(picture) {
+  const [, setDecoded] = useState(0);
+  const ready = !!picture?.complete && picture.naturalWidth > 0;
+  useEffect(() => {
+    if (!picture || ready) return undefined;
+    let live = true;
+    picture.decode?.().then(() => { if (live) setDecoded((n) => n + 1); }, () => {});
+    return () => { live = false; };
+  }, [picture, ready]);
+  return ready ? picture : null;
+}
+
+function StickerLayerEl({ layer, scale, px, py, imageWidth, picture = null, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
   // `scale` (the global preview/export scale) is *not* used to size the
   // sticker — sticker size is `layer.scale * imageWidth`, then scaled to the
   // current preview by virtue of being inside the imageRect-sized wrapper.
+  const decoded = useDecoded(picture);
   const widthPx = (layer.scale || 0.4) * imageWidth;
-  const aspect = layer.naturalHeight && layer.naturalWidth
-    ? layer.naturalHeight / layer.naturalWidth
-    : 1;
-  const heightPx = widthPx * aspect;
+  const heightPx = widthPx * heightOver(stickerShape(layer, decoded));
 
   // Shadow as drop-shadow (works on the alpha PNG)
   const shadow = layer.shadow
@@ -761,11 +786,9 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, locked =
     : undefined;
   const filterCss = [glow, shadow].filter(Boolean).join(" ") || undefined;
 
-  // Runtime outline via SVG feMorphology — dilate alpha → flood color → composite under the source.
-  // outlineWidth is in image-px (matches sticker scale) so it grows with zoom.
+  // The outline, as the save draws it, under the picture: outlineWidth is in the
+  // picture's own px, so it grows with the sticker.
   const outlineWidth = layer.outlineWidth || 0;
-  const hasOutline = outlineWidth > 0;
-  const filterId = `sticker-outline-${layer.id}`;
 
   return (
     <div
@@ -790,42 +813,23 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, isSelected, locked =
         onDragStart(e, "move");
       }}
     >
-      {hasOutline ? (
-        <svg
-          viewBox={`0 0 ${Math.max(1, layer.naturalWidth || widthPx)} ${Math.max(1, layer.naturalHeight || heightPx)}`}
-          preserveAspectRatio="xMidYMid meet"
-          className="block h-full w-full"
-          style={{ overflow: "visible", pointerEvents: "none" }}
-        >
-          <defs>
-            <filter id={filterId} x="-20%" y="-20%" width="140%" height="140%">
-              <feMorphology in="SourceAlpha" operator="dilate" radius={outlineWidth} result="dilated" />
-              <feFlood floodColor={layer.outlineColor || "#ffffff"} floodOpacity={(layer.outlineOpacity ?? 100) / 100} result="floodColor" />
-              <feComposite in="floodColor" in2="dilated" operator="in" result="outline" />
-              <feMerge>
-                <feMergeNode in="outline" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-          <image
-            href={stickerSrc(layer.stickerPath)}
-            x="0" y="0"
-            width={Math.max(1, layer.naturalWidth || widthPx)}
-            height={Math.max(1, layer.naturalHeight || heightPx)}
-            preserveAspectRatio="xMidYMid meet"
-            filter={`url(#${filterId})`}
-          />
-        </svg>
-      ) : (
-        <img
-          src={stickerSrc(layer.stickerPath)}
-          alt=""
-          draggable={false}
-          className="block h-full w-full select-none"
-          style={{ objectFit: "contain", pointerEvents: "none" }}
+      {outlineWidth > 0 && decoded && (
+        <StickerOutlineCanvas
+          picture={decoded}
+          width={widthPx}
+          height={heightPx}
+          outlineWidth={outlineWidth}
+          color={hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100)}
         />
       )}
+      <img
+        src={stickerSrc(layer.stickerPath)}
+        alt=""
+        draggable={false}
+        className="block h-full w-full select-none"
+        // Over the outline, which is positioned: so is it.
+        style={{ position: "relative", objectFit: "contain", pointerEvents: "none" }}
+      />
       {isSelected && !locked && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
     </div>
   );

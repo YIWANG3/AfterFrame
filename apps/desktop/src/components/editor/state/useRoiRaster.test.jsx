@@ -102,10 +102,23 @@ describe("making it", () => {
     expect([result.roi.canvas.width, result.roi.canvas.height]).toEqual([result.roi.size.w, result.roi.size.h]);
   });
 
+  // The split tool draws from it where it covers the content and is dense enough (R4's C5).
+  it("keeps the last one made for whoever asks, in a tool that shows the whole photo too", async () => {
+    await show();
+    await settle();
+    await decode();
+    const made = result.roi;
+    expect(result.kept).toBe(made);
+    await show({ active: false });
+    expect([result.roi, result.kept]).toEqual([null, made]);
+    await show({ open: false });
+    expect(result.kept).toBe(null);
+  });
+
   it("not in a tool that shows the whole photo, not for the whole photo, not from a canvas", async () => {
     await show({ active: false });
     await settle();
-    expect(result).toEqual({ roi: null, frames: null });
+    expect(result).toEqual({ roi: null, frames: null, kept: null });
     await show({ active: true, normalizedCrop: null });
     await settle();
     expect(result.roi).toBe(null);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
-import { contentRect, mixContent, previewContent, previewContentRect, previewCutRect, renderContent } from "./renderContent";
+import { contentRect, mixContent, mixInto, previewContent, previewContentRect, previewCutRect, renderContent } from "./renderContent";
 import { recorder } from "./testing/recordingContext";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -235,6 +235,72 @@ describe("previewContent", () => {
       const shares = r.log.filter(([, key]) => key === "globalAlpha").map(([, , v]) => v);
       expect(shares).toHaveLength(2);
       expect(shares[0] + shares[1]).toBe(1);
+    }
+  });
+});
+
+// One pixel of each picture, premultiplied, on a context that composites as a canvas does:
+// source-over, or "lighter" (added, held to 1).
+function pixelDocument() {
+  const canvasOf = (px = [0, 0, 0, 0]) => {
+    const canvas = { width: 1, height: 1, px };
+    const ctx = {
+      canvas, globalAlpha: 1, globalCompositeOperation: "source-over",
+      setTransform() {},
+      drawImage(picture) {
+        const source = picture.px.map((v) => v * this.globalAlpha);
+        canvas.px = this.globalCompositeOperation === "lighter"
+          ? canvas.px.map((v, i) => Math.min(1, v + source[i]))
+          : canvas.px.map((v, i) => source[i] + v * (1 - source[3]));
+      },
+    };
+    canvas.getContext = () => ctx;
+    return canvas;
+  };
+  return { createElement: () => canvasOf(), canvasOf };
+}
+
+describe("mixInto", () => {
+  it("makes on a context the calls mixContent makes on its own canvas, and sets the matrix it is given first", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const [a, b] = [r.picture("a", 7, 5), r.picture("b", 7, 5)];
+    mixContent(a, b, 0.3);
+    const target = r.document.createElement("canvas").getContext("2d");
+    mixInto(target, a, b, 0.3);
+    mixInto(target, a, b, 0.3, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const calls = (on) => r.log.filter(([of]) => of === on).map(([, ...call]) => call);
+    expect(calls("c1.ctx")).toEqual([...calls("c0.ctx"), ...calls("c0.ctx")]);
+    r.log.length = 0;
+    mixInto(target, a, b, 0.3, [0, 1, 4, -1, 0, 9, 0, 0, 1]);
+    expect(calls("c1.ctx")[0]).toEqual(["setTransform", 0, -1, 1, 0, 4, 9]);
+  });
+
+  it("draws the picture alone without a graded copy or at no strength, and the copy alone at the whole of it", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const ctx = r.document.createElement("canvas").getContext("2d");
+    for (const [graded, strength, drawn] of [[null, 0.5, "a"], ["b", 0, "a"], ["b", 1, "b"]]) {
+      r.log.length = 0;
+      mixInto(ctx, r.picture("a", 2, 2), graded && r.picture("b", 2, 2), strength);
+      expect(r.log).toEqual([["c0.ctx", "drawImage", drawn, 0, 0]]);
+    }
+  });
+
+  // N22: a pixel part transparent stays so by as much under the LUT, on the stage as in the
+  // file: both mixed by adding their shares.
+  it("on pixels part transparent is mixContent's mix: the shares added, its cover no more than theirs", () => {
+    const doc = pixelDocument();
+    vi.stubGlobal("document", doc);
+    const base = doc.canvasOf([0.3, 0.1, 0.05, 0.5]);
+    const graded = doc.canvasOf([0.05, 0.2, 0.4, 0.5]);
+    for (const strength of [0.25, 0.5, 0.8]) {
+      const mixed = mixContent(base, graded, strength);
+      const onto = doc.canvasOf();
+      mixInto(onto.getContext("2d"), base, graded, strength);
+      onto.px.forEach((v, i) => expect(v).toBeCloseTo(mixed.px[i], 12));
+      onto.px.forEach((v, i) => expect(v).toBeCloseTo((1 - strength) * base.px[i] + strength * graded.px[i], 12));
+      expect(onto.px[3]).toBeCloseTo(0.5, 12);
     }
   });
 });

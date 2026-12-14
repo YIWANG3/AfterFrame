@@ -32,6 +32,12 @@ export const isSampledFill = (fill) => fill?.kind === "derived";
  *  is its. */
 export const cameraOf = (layout) => layout.camera ?? null;
 
+/** The shape { w, h } of a picture that is neither a photo nor a logo (a sticker's): of
+ *  the picture as decoded (env.pictureSize), and while there is none, the `natural` it
+ *  was put there with, which is a hint (3.5). The layout's, the stage's and what is
+ *  written back of a size go by it. */
+export const pictureShapeOf = (node, env) => env?.pictureSize?.(node.source) ?? node.natural;
+
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
  *   One that is read-only (3.11) is laid out as far as it is known: a size of
@@ -456,7 +462,7 @@ function contextOf(doc, env) {
   function shapeOf(node) {
     if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
     const logoRef = logoRefOfPicture(node);
-    return soundSize((logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) : env.pictureSize?.(node.source)) ?? node.natural);
+    return soundSize(logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) ?? node.natural : pictureShapeOf(node, env));
   }
   const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
   return {

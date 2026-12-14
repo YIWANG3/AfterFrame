@@ -1,7 +1,7 @@
 // The ROI raster: the part of the photo the crop keeps, drawn from the decoded
 // original. The editor's preview is the whole photo at 2200 px, so a tight crop
 // is left with few of its pixels; this is laid over it, sharp, and in a frame the
-// photo is cut out of it (plainPreview.js).
+// photo is cut out of it (stageDraft.js).
 //
 // It is cut out of the photo as decoded (S1 in shared/editGeometry.mjs): an
 // upright rectangle of its pixels, not turned, mirrored, straightened or graded.
@@ -122,6 +122,14 @@ export function roiServes(roi, plan) {
   return plan.scale / roi.scale <= MIN_GAIN;
 }
 
+// Is it as dense as a picture drawn at `scale` (target px per S1 px) wants, near enough:
+// as many of its pixels as the photo's own would give there, less MIN_GAIN. The split
+// tool's picture of a tight crop on a large stage wants more than the window's 2200 px
+// along the content (R4's C5).
+export function roiDense(roi, scale) {
+  return roi.scale * MIN_GAIN >= Math.min(1, scale);
+}
+
 // The key of a raster's copy graded by a LUT, { id, bytes }. `bytes` is the LUT
 // file's size, as a file replaced in place keeps its id. Both are what the grade
 // the preview shows was made from, not what the library has now: the raster
@@ -132,6 +140,15 @@ export function roiGradeKey(roiKey, lut) {
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
 
+// The photos a part of which has been drawn at their own pixels on the main thread: the
+// browser has them decoded whole since, and a block of one is cut in a few ms (R4's P1).
+// Until then a block of it decodes and uploads all of it first (blockDecode.js).
+const drawnWholeSet = new WeakSet();
+export const drawnWhole = (source) => !!source && drawnWholeSet.has(source);
+export function noteDrawnWhole(source) {
+  if (source && typeof source === "object") drawnWholeSet.add(source);
+}
+
 // `source` is the photo the plan was made for, decoded already.
 export function renderRoi(source, { box, size }) {
   const canvas = document.createElement("canvas");
@@ -141,6 +158,7 @@ export function renderRoi(source, { box, size }) {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(source, box.x, box.y, box.w, box.h, 0, 0, size.w, size.h);
+  noteDrawnWhole(source);
   return canvas;
 }
 
@@ -168,19 +186,11 @@ export function roiContentRect(frames, plan, crop) {
   return { x: (x - rect.x) * kx, y: (y - rect.y) * ky, width: width * kx, height: height * ky };
 }
 
-// The two together, the raster's px → S2n: where on the turned photo a pixel of
-// the raster is shown.
-export function roiDisplayMatrix(frames, plan) {
-  const { size, matrix } = roiPaint(frames, plan);
-  const rect = roiRectInS2n(frames, plan.box);
-  return affine.mul(affine.translate(rect.x, rect.y), affine.scale(rect.w / size.w, rect.h / size.h), matrix);
-}
-
-// Draws the raster on the canvas it is shown on; over it, at `strength`, the copy
-// of it graded by a LUT (the mix the preview shows and the save computes). False,
-// and nothing drawn, when one of them has been released.
-export function paintRoi(canvas, frames, roi, graded = null, strength = 1) {
-  if (!roi.canvas.width || (graded && !graded.width)) return false;
+// Draws the raster on the canvas it is shown on, turned and mirrored as the photo is
+// (a graded copy is drawn so by passing it as the raster). False, and nothing drawn,
+// when it has been released.
+export function paintRoi(canvas, frames, roi) {
+  if (!roi.canvas.width) return false;
   const { size, matrix } = roiPaint(frames, roi);
   if (canvas.width !== size.w || canvas.height !== size.h) {
     canvas.width = size.w;
@@ -192,11 +202,6 @@ export function paintRoi(canvas, frames, roi, graded = null, strength = 1) {
   context.clearRect(0, 0, size.w, size.h);
   context.setTransform(...affine.toCanvas(matrix));
   context.drawImage(roi.canvas, 0, 0);
-  if (graded) {
-    context.globalAlpha = strength;
-    context.drawImage(graded, 0, 0);
-    context.globalAlpha = 1;
-  }
   return true;
 }
 

@@ -78,10 +78,12 @@ function drawReflection(ctx, s) {
  * @param {object} o.spec         canvas.mockup with its camera settled
  * @param {object} o.contentRect  where the photo goes, ctx px: { x, y, width, height }
  * @param {CanvasImageSource} o.photo
+ * @param {object|null} [o.photoRect]  the part of `photo` that is the photo, its px; all of
+ *   it where not given
  * @param {HTMLImageElement|null} o.image  the camera's picture; null while it
  *   loads (the display and the photo are drawn, the camera is not)
  */
-export function drawMockup(ctx, { asset, spec, contentRect, photo, image }) {
+export function drawMockup(ctx, { asset, spec, contentRect, photo, photoRect = null, image }) {
   const L = mockupLayout(asset, spec, contentRect);
   const s = L.screen;
   // Black and photo reach a hair under the camera's edge, so nothing behind
@@ -94,9 +96,9 @@ export function drawMockup(ctx, { asset, spec, contentRect, photo, image }) {
   ctx.fillRect(s.x - bleed, s.y - bleed, s.width + 2 * bleed, s.height + 2 * bleed);
   roundRectPath(ctx, s.x - bleed, s.y - bleed, s.width + 2 * bleed, s.height + 2 * bleed, s.radius ? s.radius + bleed : 0);
   ctx.clip();
-  const pw = photo.width || photo.naturalWidth, ph = photo.height || photo.naturalHeight;
+  const r = photoRect ?? { x: 0, y: 0, width: photo.width || photo.naturalWidth, height: photo.height || photo.naturalHeight };
   const p = L.photo;
-  ctx.drawImage(photo, 0, 0, pw, ph, p.x, p.y, p.width, p.height);
+  ctx.drawImage(photo, r.x, r.y, r.width, r.height, p.x, p.y, p.width, p.height);
   if (spec.reflection) drawReflection(ctx, s);
   ctx.restore();
 

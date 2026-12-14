@@ -5,7 +5,6 @@
 import { clamp, steady } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
-import { scaledSizes } from "./layerSizeFields";
 
 export const PANEL_WIDTH = 320;
 export const PANEL_GAP = 24;
@@ -271,116 +270,6 @@ export function cropExtentForAngle(cropRect, freeAngle = 0) {
     width,
     height,
   };
-}
-
-// A text/sticker layer's shown x/y is a fraction of the CURRENT output basis:
-// the cropped content plus its margins, if any. When the crop or the pad changes,
-// that basis moves — so a layer pinned at "photo center" would visually jump.
-// These two converters go through a stable full-photo-fraction space so we can
-// re-express a layer's position in the new basis while keeping it fixed relative
-// to the photo.
-function contentGeom(transformedPreview, crop, pad) {
-  const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
-  const fullW = transformedPreview.width;
-  const fullH = transformedPreview.height;
-  const contentW = crop ? crop.width * fullW : fullW;
-  const contentH = crop ? crop.height * fullH : fullH;
-  const cropX = crop ? crop.x * fullW : 0;
-  const cropY = crop ? crop.y * fullH : 0;
-  const short = Math.min(contentW, contentH);
-  const outW = contentW + (p.left + p.right) * short;
-  const outH = contentH + (p.top + p.bottom) * short;
-  return { fullW, fullH, cropX, cropY, ox: p.left * short, oy: p.top * short, outW, outH };
-}
-
-// Layer output-fraction → full-photo fraction.
-function layerFractionToPhoto(fx, fy, transformedPreview, crop, pad) {
-  const g = contentGeom(transformedPreview, crop, pad);
-  return { px: (g.cropX + fx * g.outW - g.ox) / g.fullW, py: (g.cropY + fy * g.outH - g.oy) / g.fullH };
-}
-
-// Full-photo fraction → layer output-fraction.
-function photoToLayerFraction(px, py, transformedPreview, crop, pad) {
-  const g = contentGeom(transformedPreview, crop, pad);
-  return { fx: (px * g.fullW - g.cropX + g.ox) / g.outW, fy: (py * g.fullH - g.cropY + g.oy) / g.outH };
-}
-
-// The pixel width a layer's size fields are relative to. Font size, stroke,
-// shadow and glow (rendered at width/1920, layerSizeFields) and sticker scale
-// (a width fraction) are all expressed against the CURRENT output basis: the
-// cropped content plus its margins, if any. So when the basis changes, sizes
-// must be rescaled by oldBasisW/newBasisW to stay visually fixed.
-function basisWidth(transformedPreview, crop, pad) {
-  return contentGeom(transformedPreview, crop, pad).outW;
-}
-
-// Every size field is basis-width relative (mirrors saveImage's `k` rescale).
-function rescaleLayerSize(layer, k) {
-  return k === 1 ? layer : { ...layer, ...scaledSizes(layer, k) };
-}
-
-// Two bases that cover the same part of the photo.
-function sameBasis(transformedPreview, from, to) {
-  return [0, 1].every((f) => {
-    const a = layerFractionToPhoto(f, f, transformedPreview, from.crop, from.pad || {});
-    const b = layerFractionToPhoto(f, f, transformedPreview, to.crop, to.pad || {});
-    return Math.abs(a.px - b.px) < 1e-9 && Math.abs(a.py - b.py) < 1e-9;
-  });
-}
-
-// Re-express each layer from one output basis into another, keeping it visually
-// fixed relative to the (cropped) photo. `from`/`to` are { crop, pad } — position
-// goes through full-photo-fraction space and size fields are rescaled by the
-// basis-width ratio. Handles pad changes AND crop changes (both move the basis).
-// Returns the same array when the basis is unchanged.
-function convertLayersBasis(layers, transformedPreview, from, to) {
-  if (!transformedPreview || !layers?.length) return layers;
-  if (sameBasis(transformedPreview, from, to)) return layers;
-  const fromW = basisWidth(transformedPreview, from.crop, from.pad || {});
-  const toW = basisWidth(transformedPreview, to.crop, to.pad || {});
-  const k = fromW > 0 ? fromW / toW : 1;
-  return layers.map((l) => {
-    // Overlays always resolve against the current photo content rect. They do
-    // not own a positional basis and therefore need no crop/pad conversion.
-    if (l.type === "overlay") return { ...l };
-    const p = layerFractionToPhoto(l.x, l.y, transformedPreview, from.crop, from.pad || {});
-    const n = photoToLayerFraction(p.px, p.py, transformedPreview, to.crop, to.pad || {});
-    return { ...rescaleLayerSize(l, k), x: n.fx, y: n.fy };
-  });
-}
-
-// Layers are STORED in a basis-independent coordinate system: positions as
-// full-photo fractions, sizes as full-photo-relative values (i.e. the basis of
-// the whole photo without margins). Nothing in storage moves when the pad or crop changes, so
-// undo/redo just restore data and rendering derives the on-screen coordinates
-// fresh — no imperative remap, no drift. These two converters are that
-// derivation boundary; STORAGE ⇄ the current output/display basis.
-const STORAGE_BASIS = { crop: null, pad: null };
-
-// How many times its stored size a layer's size is in the display basis (the
-// panels' numbers): 2 in a crop half as wide as the photo.
-export function displayScale(transformedPreview, crop, pad) {
-  if (!transformedPreview) return 1;
-  return basisWidth(transformedPreview, STORAGE_BASIS.crop, STORAGE_BASIS.pad) / basisWidth(transformedPreview, crop, pad);
-}
-
-// All that the sizes the panels show depend on, to tell one that was changed from the
-// same one in other numbers: what the stored ones go by (transition.sizeBasis), and the
-// scale. The preview says nothing of the first: rounded to whole pixels, it can be a
-// square where the photo is none.
-export function styleBasisOf(sizeBasis, transformedPreview, crop, pad) {
-  return transformedPreview ? [sizeBasis, displayScale(transformedPreview, crop, pad)].join() : "";
-}
-
-// STORAGE (full-photo) → the live display basis (the output: the crop, plus the
-// margins). For TextCanvas / TextPanel.
-export function layersToDisplay(layers, transformedPreview, crop, pad) {
-  return convertLayersBasis(layers, transformedPreview, STORAGE_BASIS, { crop, pad });
-}
-
-// The display basis → STORAGE. Edits go through layerEdits.js.
-export function layersFromDisplay(layers, transformedPreview, crop, pad) {
-  return convertLayersBasis(layers, transformedPreview, { crop, pad }, STORAGE_BASIS);
 }
 
 // The photo rect on the stage, zoomed and panned (cropGestures.screenCrop). Canvas

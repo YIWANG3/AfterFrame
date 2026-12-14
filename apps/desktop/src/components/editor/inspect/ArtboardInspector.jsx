@@ -32,7 +32,7 @@ export default function ArtboardInspector({
   hasSceneDepth = false,
   onDepthPosition,
   onDepthCommit,
-  // What the sizes on this panel are shown against (imageMath.styleBasisOf).
+  // What the sizes on this panel are shown against (EditorOverlay's styleBasis).
   styleBasis = "",
   onReset,
   onUndo,

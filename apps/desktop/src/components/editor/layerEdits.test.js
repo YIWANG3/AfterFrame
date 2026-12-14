@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
-import { layersFromDisplay, layersToDisplay } from "./imageMath";
+import { shownView } from "./doc/testing/shownView";
 import { addLayers, moveLayers, patchLayers, removeLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
 // 2000×1000, cropped to 1200×600, and margins around it: 1440 px wide, so a size is
 // 2000 / 1440 times as large in the numbers the panels show.
-const PREVIEW = { width: 2000, height: 1000 };
+const PHOTO = { w: 2000, h: 1000 };
 const CROP = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
 const PAD = { top: 0.1, right: 0.2, bottom: 0.1, left: 0.2 };
 const K = 2000 / 1440;
@@ -22,10 +22,11 @@ const WASH = createOverlayLayer({ id: "o", opacity: 40 });
 const STORED = [TEXT, STICKER, WASH];
 const idsOf = (layers) => layers.map(({ id }) => id);
 
-const viewOf = (crop = CROP, pad = PAD) => ({
-  toDisplay: vi.fn((layers) => layersToDisplay(layers, PREVIEW, crop, pad)),
-  fromDisplay: vi.fn((layers) => layersFromDisplay(layers, PREVIEW, crop, pad)),
-});
+const viewOf = (crop = CROP, pad = PAD) => {
+  const basis = shownView({ s1: PHOTO, crop, pad });
+  return { ...basis, toDisplay: vi.fn(basis.toDisplay), fromDisplay: vi.fn(basis.fromDisplay) };
+};
+const stored = (layers) => shownView({ s1: PHOTO, crop: CROP, pad: PAD }).fromDisplay(layers);
 const view = viewOf();
 const shown = view.toDisplay(STORED);
 const [shownText, shownSticker] = shown;
@@ -113,7 +114,7 @@ describe("new layers", () => {
     const next = addLayers(STORED, [added], view);
     expect(idsOf(next)).toEqual(["t", "s", "o", "n"]);
     STORED.forEach((layer, i) => expect(next[i]).toBe(layer));
-    expect(next[3]).toEqual(layersFromDisplay([added], PREVIEW, CROP, PAD)[0]);
+    expect(next[3]).toEqual(stored([added])[0]);
     expect(next[3].x).toBeCloseTo(TEXT.x, 9);
   });
 
@@ -121,7 +122,7 @@ describe("new layers", () => {
     const added = { ...shownText, id: "n" };
     const at = { x: 0.1 + 0.2, y: 0.7 };
     const [, , , layer] = addLayers(STORED, [added], view, at);
-    expect(layer).toEqual({ ...layersFromDisplay([added], PREVIEW, CROP, PAD)[0], ...at });
+    expect(layer).toEqual({ ...stored([added])[0], ...at });
     expect(addLayers(STORED, [added], viewOf(null, null), at)[3]).toEqual({ ...added, ...at });
     expect(added).toEqual({ ...shownText, id: "n" });
   });

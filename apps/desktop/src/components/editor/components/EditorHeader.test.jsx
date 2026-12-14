@@ -20,7 +20,8 @@ function buttons(patch) {
       title: /title="([^"]*)"/.exec(attrs)?.[1].replace("overlay.", ""),
       disabled: / disabled=/.test(attrs),
       secondary: /data-secondary/.test(attrs),
-      spins: /animate-spin/.test(inner),
+      // The save's spinner turns in steps (index.css .spinner-steps).
+      spins: /spinner-steps/.test(inner),
     }))
     .filter((button) => button.label);
 }
@@ -64,6 +65,20 @@ describe("the editor's two saves", () => {
       expect(both.map((button) => button.spins)).toEqual([at === 0, at === 1]);
       expect(both[at].label).toBe("saving");
     }
+  });
+
+  // index.css shades the spinner's spokes by their order (.spinner-steps > :nth-child(n)):
+  // lucide's Loader draws them clockwise from the top. Were it to draw them in another
+  // order, the bright spoke and the fading ones behind it would be scattered.
+  it("draws the save's spinner's eight spokes clockwise from the top", () => {
+    const html = renderToStaticMarkup(
+      <EditorHeader sourceLabel="a.jpg" {...editable} saving="saveAs" onSaveAs={() => {}} onOverwrite={() => {}} onClose={() => {}} t={(key) => key} />,
+    );
+    const spinner = /<svg[^>]*spinner-steps[^>]*>(.*?)<\/svg>/.exec(html)?.[1] ?? "";
+    expect([...spinner.matchAll(/<path d="([^"]*)"/g)].map(([, d]) => d)).toEqual([
+      "M12 2v4", "m16.2 7.8 2.9-2.9", "M18 12h4", "m16.2 16.2 2.9 2.9",
+      "M12 18v4", "m4.9 19.1 2.9-2.9", "M2 12h4", "m4.9 4.9 2.9 2.9",
+    ]);
   });
 
   it("are one, the Save it was, on the web", () => {

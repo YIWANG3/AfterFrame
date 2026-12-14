@@ -1,157 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
-  aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, displayScale, fitViewTransformToStage,
+  aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
   getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
-  layersFromDisplay, layersInset, layersInsetFor, LAYERS_MIN_STAGE, layersToDisplay, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX, styleBasisOf,
+  layersInset, layersInsetFor, LAYERS_MIN_STAGE, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
-import { LAYER_SIZE_FIELDS } from "./layerSizeFields";
 import { contentRect } from "./render/renderContent";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
-
-// 2000×1000, cropped to 1200×600: the composed output with these margins is
-// 1200 + 0.4 × 600 = 1440 px wide, so a stored size is 2000 / 1440 as big there.
-const preview = { width: 2000, height: 1000 };
-const crop = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
-const pad = { top: 0.1, right: 0.2, bottom: 0.1, left: 0.2 };
-const K = 2000 / 1440;
-
-const text = {
-  id: "t", type: "text", text: "Tokyo", x: 0.5, y: 0.5, tracking: 0.05, opacity: 90,
-  fontSize: 100, strokeWidth: 2, shadowX: 3, shadowY: 4, shadowBlur: 8, glow: true, glowBlur: 24, glowIntensity: 2,
-};
-const sticker = {
-  id: "s", type: "sticker", x: 0.4, y: 0.6, scale: 0.2, outlineWidth: 6, opacity: 100,
-  shadowX: 1, shadowY: 8, shadowBlur: 20, glow: true, glowBlur: 30,
-};
-const overlay = { id: "o", type: "overlay", mode: "solid", opacity: 40 };
-
-describe("a layer's sizes against the output it is laid out on", () => {
-  it("a margin and a crop rescale every size together, the glow and a sticker's shadow too", () => {
-    const [t, s, o] = layersToDisplay([text, sticker, overlay], preview, crop, pad);
-    for (const field of LAYER_SIZE_FIELDS.text) expect(t[field], field).toBeCloseTo(text[field] * K, 9);
-    for (const field of LAYER_SIZE_FIELDS.sticker) expect(s[field], field).toBeCloseTo(sticker[field] * K, 9);
-    expect(s.scale).toBeCloseTo(sticker.scale * K, 9);
-    // Nothing else is a size: not a share of the font size, not the outline
-    // (in pixels of the sticker's picture).
-    expect(t).toMatchObject({ tracking: 0.05, opacity: 90, glowIntensity: 2, text: "Tokyo" });
-    expect(s).toMatchObject({ outlineWidth: 6, opacity: 100 });
-    expect(s).not.toHaveProperty("fontSize");
-    expect(o).toEqual(overlay);
-  });
-
-  it("what the panels edit comes back to storage as it was", () => {
-    const back = layersFromDisplay(layersToDisplay([text, sticker, overlay], preview, crop, pad), preview, crop, pad);
-    [text, sticker].forEach((layer, i) => {
-      for (const [key, value] of Object.entries(layer)) {
-        if (typeof value === "number") expect(back[i][key], key).toBeCloseTo(value, 9);
-        else expect(back[i][key], key).toBe(value);
-      }
-    });
-    expect(back[2]).toEqual(overlay);
-  });
-
-  it("without margins or a crop the output is the photo: layers stay as they are", () => {
-    for (const c of [null, { x: 0, y: 0, width: 1, height: 1 }]) {
-      const [t, s] = layersToDisplay([text, sticker], preview, c, null);
-      expect(t).toEqual(text);
-      expect(s).toEqual(sticker);
-    }
-  });
-
-  it("without margins the output is the crop: sizes are against its width, places within it, there and back", () => {
-    const [t, s, o] = layersToDisplay([text, sticker, overlay], preview, crop, null);
-    for (const field of LAYER_SIZE_FIELDS.text) expect(t[field], field).toBeCloseTo(text[field] / 0.6, 9);
-    for (const field of LAYER_SIZE_FIELDS.sticker) expect(s[field], field).toBeCloseTo(sticker[field] / 0.6, 9);
-    expect(s.scale).toBeCloseTo(sticker.scale / 0.6, 9);
-    // (0.5, 0.5) and (0.4, 0.6) of the photo, in a crop from (0.2, 0.2).
-    expect([t.x, t.y]).toEqual([expect.closeTo(0.5, 9), expect.closeTo(0.5, 9)]);
-    expect([s.x, s.y]).toEqual([expect.closeTo(1 / 3, 9), expect.closeTo(2 / 3, 9)]);
-    expect(o).toEqual(overlay);
-    const back = layersFromDisplay([t, s, o], preview, crop, null);
-    [text, sticker].forEach((layer, i) => {
-      for (const [key, value] of Object.entries(layer)) {
-        if (typeof value === "number") expect(back[i][key], key).toBeCloseTo(value, 9);
-        else expect(back[i][key], key).toBe(value);
-      }
-    });
-  });
-
-  it("a layer off the crop is off the output", () => {
-    const [left, below] = layersToDisplay([{ ...text, x: 0.1 }, { ...text, y: 0.9 }], preview, crop, null);
-    expect(left.x).toBeLessThan(0);
-    expect(below.y).toBeGreaterThan(1);
-  });
-
-  it("without margins a layer has its place and its size against the crop", () => {
-    const [t] = layersToDisplay([text], preview, { x: 0.2, y: 0, width: 0.5, height: 1 }, null);
-    expect(t.x).toBeCloseTo(0.6, 9);
-    expect(t.fontSize).toBeCloseTo(200, 9);
-  });
-
-  it("displayScale is what every size is multiplied by", () => {
-    for (const [c, p] of [[null, null], [crop, null], [null, pad], [crop, pad]]) {
-      const [t] = layersToDisplay([text], preview, c, p);
-      expect(displayScale(preview, c, p)).toBeCloseTo(t.fontSize / text.fontSize, 9);
-    }
-    expect(displayScale(preview, crop, pad)).toBeCloseTo(K, 9);
-    expect(displayScale(preview, { x: 0, y: 0, width: 0.5, height: 1 }, null)).toBe(2);
-    expect(displayScale(null, crop, pad)).toBe(1);
-  });
-
-  it("styleBasisOf is another wherever a layer of one size can be shown at another", () => {
-    const half = { x: 0, y: 0, width: 0.5, height: 1 };
-    const basis = styleBasisOf("2,1", preview, half, pad);
-    expect(styleBasisOf("2,1", { ...preview }, { ...half, x: 0.3 }, { ...pad })).toBe(basis); // panned
-    // Cropped, and with a margin at the side.
-    const others = [[preview, crop, pad], [preview, half, null], [preview, null, null]].map((of) => styleBasisOf("2,1", ...of));
-    expect(new Set([basis, ...others]).size).toBe(1 + others.length);
-    // The whole of a photo that is turned has the same scale, and its layers other numbers.
-    const turned = { width: 1000, height: 2000 };
-    expect(displayScale(turned, null, null)).toBe(displayScale(preview, null, null));
-    expect(styleBasisOf("2,0.5", turned, null, null)).not.toBe(styleBasisOf("2,1", preview, null, null));
-    expect(styleBasisOf("2,1", null, crop, pad)).toBe("");
-  });
-
-  it("a layer without a glow radius gets the one it is drawn with", () => {
-    const { glowBlur: _t, ...bareText } = text;
-    const { glowBlur: _s, shadowBlur: _b, scale: _c, ...bareSticker } = sticker;
-    const [t, s] = layersToDisplay([bareText, bareSticker], preview, crop, pad);
-    expect(t.glowBlur).toBeCloseTo(24 * K, 9);
-    expect(s.glowBlur).toBeCloseTo(24 * K, 9);
-    expect(s.shadowBlur).toBe(0);
-    expect(s.scale).toBeCloseTo(0.4 * K, 9);
-  });
-});
-
-describe("layers in the basis they are stored in", () => {
-  it("come back as the array they are, no conversion", () => {
-    const layers = [text, sticker, overlay];
-    // The last box is the whole photo as the crop tool has it after a resize.
-    for (const c of [null, { x: 0, y: 0, width: 1, height: 1 }, { x: 2e-16, y: -1e-13, width: 1 - 1e-12, height: 1 }]) {
-      for (const p of [null, {}, { top: 0, right: 0, bottom: 0, left: 0 }]) {
-        expect(layersToDisplay(layers, preview, c, p)).toBe(layers);
-        expect(layersFromDisplay(layers, preview, c, p)).toBe(layers);
-      }
-    }
-  });
-
-  it("a crop is a basis of its own, however small", () => {
-    const [t] = layersToDisplay([text], preview, { x: 0, y: 0, width: 1 - 1e-6, height: 1 }, null);
-    expect(t).not.toBe(text);
-    expect(t.fontSize).toBeGreaterThan(text.fontSize);
-  });
-
-  it("a margin too small to see is a basis of its own", () => {
-    const layers = [text];
-    const [t] = layersToDisplay(layers, preview, null, { left: 1e-6 });
-    expect(t).not.toBe(text);
-    expect(t.x).not.toBe(text.x);
-  });
-});
 
 // A straightened photo turns under an upright box, and what has to fit inside
 // the photo is the box as the photo sees it, turned: a narrow box can be longer

@@ -189,6 +189,17 @@ const E2E_WINDOW = (() => {
   return [Number(match[1]), Number(match[2])];
 })();
 
+// AFTERFRAME_E2E_DPR=1: the screen's pixel density every launch draws at, CI's runners'
+// (1) on a Retina Mac (2), with AFTERFRAME_E2E_WINDOW=1024x684 for what CI sees. The
+// specs that compare pixels go by the density.
+const E2E_DPR = (() => {
+  const value = process.env.AFTERFRAME_E2E_DPR;
+  if (!value) return null;
+  if (!(Number(value) > 0)) throw new Error(`AFTERFRAME_E2E_DPR is a density above 0, like 1, not ${value}`);
+  return Number(value);
+})();
+const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
+
 async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
@@ -281,8 +292,8 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // Exercise the actual .app / ASAR when requested, including packaged
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
-      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [] }
-      : { args: [REPO_DESKTOP_DIR] }),
+      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...DENSITY_ARGS] }
+      : { args: [...DENSITY_ARGS, REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });

@@ -120,8 +120,197 @@ test.describe("Glow and shadow, on screen and in the file", () => {
           }
         }
       }
+      if (layer.type === "text") {
+        // Recorded for R5, not held to anything: where the text lies best, and how high its
+        // ink is on screen and in the file.
+        const { annotations } = test.info();
+        annotations.push({ type: "best offset of the file", description: JSON.stringify(at) });
+        annotations.push({ type: "ink box height, screen and file (px)", description: JSON.stringify({ screen: inkHeight(screen, layer), file: inkHeight(file, layer) }) });
+      }
       // 0.5 to 5; before the file was drawn as the screen, 13 to 33 (2026-12-02).
       expect(best, `file moved by ${at}`).toBeLessThan(layer.type === "text" ? 9 : 6);
+    });
+  }
+
+  // How many rows of a layer's part of a picture have ink on them, the first to the last.
+  const inkHeight = (img, layer) => {
+    const { width, height } = img.info;
+    const x0 = Math.round((layer.x - 1 / 6) * width) + REACH, x1 = Math.round((layer.x + 1 / 6) * width) - REACH;
+    const y0 = (layer.y < 0.5 ? 0 : Math.round(height / 2)) + REACH, y1 = (layer.y < 0.5 ? Math.round(height / 2) : height) - REACH;
+    let top = null, bottom = null;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 3;
+        if ([0, 1, 2].some((c) => Math.abs(img.data[i + c] - 128) > 4)) {
+          top ??= y;
+          bottom = y;
+          break;
+        }
+      }
+    }
+    return top === null ? 0 : bottom - top + 1;
+  };
+});
+
+// A sticker's outline in the saved file is the one the editor shows: as wide, and of the
+// sticker's own picture, whatever size its layer says the picture is (F19). Both draw it
+// one way (render/stickerOutline: the picture stamped round a circle, sized by the
+// picture as it is decoded), the editor on a canvas under the sticker's <img>.
+const OUTLINE_FIX = path.join(__dirname, "fixtures", "layer-outline-1600.jpg");
+const OUTLINED = [
+  // A 64 × 64 picture with an outline of 24: wider than the editor's filter reaches.
+  { id: "outline-24", picture: [64, 64], natural: [64, 64], x: 1 / 6, outlineWidth: 24 },
+  // A 256 × 64 picture its layer says is 232 × 40, with an outline of 40.
+  { id: "outline-40-natural-off", picture: [256, 64], natural: [232, 40], x: 3 / 6, outlineWidth: 40 },
+];
+
+test.describe("Sticker outlines, on screen and in the file", () => {
+  let app, window, userDataDir, screen, file, dir;
+  const shots = path.join(SHOTS, "outline");
+
+  test.beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-layer-outline-"));
+    await sharp({ create: { width: W, height: H, channels: 3, background: "#808080" } }).jpeg({ quality: 95 }).toFile(OUTLINE_FIX);
+    fs.mkdirSync(shots, { recursive: true });
+    ({ app, window, userDataDir } = await launchApp({ testName: "layer-outline-parity" }));
+    await window.evaluate((p) => window.__afterframeTest.openEditor(p), OUTLINE_FIX);
+    await waitForEditor(window, { preview: true });
+    await window.evaluate(() => window.__afterframeTest.setTool("text"));
+    const layers = [];
+    for (const l of OUTLINED) {
+      const [w, h] = l.picture;
+      const picture = "data:image/png;base64," + (await sharp({ create: { width: w, height: h, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64");
+      layers.push({
+        ...plain, id: l.id, type: "sticker", stickerPath: picture, naturalWidth: l.natural[0], naturalHeight: l.natural[1],
+        scale: 0.08, x: l.x, y: 0.27, outlineWidth: l.outlineWidth, outlineColor: "#ffffff", outlineOpacity: 100,
+      });
+    }
+    await window.evaluate((given) => {
+      window.__afterframeTest.setTestLayers(given);
+      window.__afterframeTest.selectLayers([]);
+    }, layers);
+    for (const l of OUTLINED) await expect(window.locator(`[data-editor-layer-wrapper="${l.id}"]`)).toBeAttached();
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+
+    const out = path.join(dir, "outlined.png");
+    await window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+    const toasts = window.getByTestId("toast-card");
+    for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
+      await toasts.first().getByRole("button", { name: "Dismiss" }).click();
+    }
+    const view = window.locator("[data-editor-viewport]");
+    const rect = await window.evaluate(() => window.__afterframeTest.getState().outputRect);
+    const box = await view.boundingBox();
+    const shot = sharp(await captureElement(app, window, view)).removeAlpha();
+    const k = (await shot.metadata()).width / box.width;
+    const at = { left: Math.round(rect.x * k), top: Math.round(rect.y * k), width: Math.round(rect.width * k), height: Math.round(rect.height * k) };
+    const raw = (img) => img.raw().toBuffer({ resolveWithObject: true });
+    screen = await raw(shot.clone().extract(at));
+    file = await inScreenPixels(out, rect, at, k);
+    const png = (p) => sharp(p.data, { raw: { width: p.info.width, height: p.info.height, channels: 3 } }).png();
+    await png(screen).toFile(path.join(shots, "screen.png"));
+    await png(file).toFile(path.join(shots, "file.png"));
+    // Each is drawn, on screen and in the file: what the tests below fail on is how.
+    for (const l of OUTLINED) expect(apart(l).drawn, l.id).toBeGreaterThan(400);
+  });
+  test.afterAll(async () => {
+    await closeApp(app, userDataDir);
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(OUTLINE_FIX, { force: true });
+  });
+
+  // The saved file in the screen's own pixels: each pixel of the screen's crop takes
+  // the file's colour where that pixel's centre falls on it (bilinear). Not sharp's
+  // resize, as the glow's: enlarging moves the picture half a pixel right and down,
+  // and the photo's edge can lie on half a device pixel (top 99.25 at a scale of 2),
+  // which the crop rounds. A pixel off on every edge is more than a thin sticker's
+  // whole difference: 7.2 against 2.9 for outline-40-natural-off (2026-12-11).
+  // Where the screen has fewer pixels than the file (a density of 1, CI's), one sample
+  // a pixel skips most of the file and its outline's edges alias (7.67 at 1024 × 684):
+  // each pixel there is the mean of the file over all of it covers (3.66).
+  const inScreenPixels = async (out, rect, at, k) => {
+    const { data, info } = await sharp(out).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const [w, h] = [info.width, info.height];
+    const sx = (rect.width * k) / w, sy = (rect.height * k) / h;
+    const clamp = (v, most) => Math.max(0, Math.min(most, v));
+    const pixels = Buffer.alloc(at.width * at.height * 3);
+    if (sx < 1 || sy < 1) {
+      // The file's pixels a screen pixel from `a` to a + 1 covers, and what share of it each.
+      const span = (a, origin, s, n) => {
+        const u0 = (a - origin) / s, u1 = (a + 1 - origin) / s;
+        const out = [];
+        for (let u = Math.floor(u0); u < Math.ceil(u1); u++) {
+          const c = Math.min(u + 1, u1) - Math.max(u, u0);
+          if (c > 0) out.push([clamp(u, n - 1), c / (u1 - u0)]);
+        }
+        return out;
+      };
+      const cols = Array.from({ length: at.width }, (_, i) => span(at.left + i, rect.x * k, sx, w));
+      for (let j = 0; j < at.height; j++) {
+        const rows = span(at.top + j, rect.y * k, sy, h);
+        for (let i = 0; i < at.width; i++) {
+          for (let c = 0; c < 3; c++) {
+            let sum = 0;
+            for (const [y, wy] of rows) for (const [x, wx] of cols[i]) sum += data[(y * w + x) * 3 + c] * wy * wx;
+            pixels[(j * at.width + i) * 3 + c] = Math.round(sum);
+          }
+        }
+      }
+      return { data: pixels, info: { width: at.width, height: at.height, channels: 3 } };
+    }
+    for (let j = 0; j < at.height; j++) {
+      const v = clamp((at.top + j + 0.5 - rect.y * k) / sy - 0.5, h - 1);
+      const y0 = Math.floor(v), y1 = Math.min(h - 1, y0 + 1), ay = v - y0;
+      for (let i = 0; i < at.width; i++) {
+        const u = clamp((at.left + i + 0.5 - rect.x * k) / sx - 0.5, w - 1);
+        const x0 = Math.floor(u), x1 = Math.min(w - 1, x0 + 1), ax = u - x0;
+        for (let c = 0; c < 3; c++) {
+          const of = (x, y) => data[(y * w + x) * 3 + c];
+          const top = of(x0, y0) * (1 - ax) + of(x1, y0) * ax, bottom = of(x0, y1) * (1 - ax) + of(x1, y1) * ax;
+          pixels[(j * at.width + i) * 3 + c] = Math.round(top * (1 - ay) + bottom * ay);
+        }
+      }
+    }
+    return { data: pixels, info: { width: at.width, height: at.height, channels: 3 } };
+  };
+
+  // As the glow's: the mean difference per pixel either of them draws on, over the
+  // sticker's part of the photo: { mean, drawn }.
+  const MARGIN = 16;
+  const apart = (layer) => {
+    const { width, height } = screen.info;
+    const x0 = Math.round((layer.x - 1 / 6) * width) + MARGIN, x1 = Math.round((layer.x + 1 / 6) * width) - MARGIN;
+    const y0 = MARGIN, y1 = Math.round(height / 2) - MARGIN;
+    let sum = 0, drawn = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 3;
+        let diff = 0, ink = 0;
+        for (let c = 0; c < 3; c++) {
+          diff = Math.max(diff, Math.abs(screen.data[i + c] - file.data[i + c]));
+          ink = Math.max(ink, Math.abs(screen.data[i + c] - 128), Math.abs(file.data[i + c] - 128));
+        }
+        if (ink <= 4) continue;
+        drawn++;
+        sum += diff;
+      }
+    }
+    return { mean: sum / drawn, drawn };
+  };
+
+  // At 1024 × 684 with the layers panel open, outline-40-natural-off reads 10.4 to 10.6
+  // (R4's C1 to C4, at a density of 2; the default window, and CI's at 1, pass). As R4's
+  // C2 found it, Chromium puts the sticker's <img> and the outline's canvas under it on
+  // device pixels each on its own, and on that stage they land a pixel apart, which on a
+  // thin sticker is most of what is drawn. R5 draws the layers from the plan, on one
+  // canvas, which ends it. Only there.
+  const narrowWithPanel = process.env.AFTERFRAME_E2E_WINDOW === "1024x684" && process.env.AFTERFRAME_E2E_LAYERS_PANEL === "open";
+  for (const layer of OUTLINED) {
+    test(layer.id, async () => {
+      test.fail(narrowWithPanel && layer.id === "outline-40-natural-off", "1024 × 684 with the layers panel: the sticker and its outline on device pixels apart, until R5");
+      const { mean } = apart(layer);
+      test.info().annotations.push({ type: "mean difference", description: String(mean) });
+      expect(mean).toBeLessThan(6);
     });
   }
 });

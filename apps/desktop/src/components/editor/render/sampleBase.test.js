@@ -541,6 +541,46 @@ describe("the photo read before it is asked for", () => {
   });
 });
 
+// How light the photo is where something is put on it (useFramePlacement, R4's C6): of the
+// photo read then, in the worker, whatever the board reads; never of what was read before.
+describe("how light the photo is under what is put on it", () => {
+  const GEOM = { left: 0, top: 0, contentW: 1500, contentH: 1000, fullW: 1500, fullH: 1000, outW: 1500, outH: 1000 };
+  const SPOT = { cx: 750, cy: 500, width: 100, height: 40 };
+
+  it("reads the photo where the board reads nothing (a logo on a white board), in the worker", async () => {
+    const s = store();
+    s.update({ ...overlay(), reads: { picture: false, photo: false } });
+    await s.later(1000);
+    expect(s.copied).toEqual([]);
+    s.light = 0.8;
+    const light = await s.base.photoLight({ photoKey: "p1", cut: s.cut }, GEOM);
+    expect(light(SPOT)).toBeCloseTo(0.8, 2);
+    expect([s.copied, gpuReads]).toEqual([[[1500, 1000]], 0]);
+    // Asked again of the same photo, it is not read again.
+    await s.base.photoLight({ photoKey: "p1", cut: s.cut }, GEOM);
+    expect(s.copied).toHaveLength(1);
+  });
+
+  it("is of the photo as it is when asked: another photo key reads it again", async () => {
+    const s = store();
+    s.light = 0.2;
+    expect((await s.base.photoLight({ photoKey: "p1", cut: s.cut }, GEOM))(SPOT)).toBeCloseTo(0.2, 2);
+    s.light = 0.9; // under a LUT now
+    expect((await s.base.photoLight({ photoKey: "p2", cut: s.cut }, GEOM))(SPOT)).toBeCloseTo(0.9, 2);
+  });
+
+  it("is nothing where another photo is open by the time it is read", async () => {
+    const s = store();
+    let go;
+    s.hold = new Promise((resolve) => { go = resolve; });
+    const reading = s.base.photoLight({ photoKey: "p1", cut: s.cut }, GEOM);
+    await s.later(0);
+    s.base.clear();
+    go();
+    expect(await reading).toBe(null);
+  });
+});
+
 // A template with text over the photo's pixels, about to be put on: its text is coloured
 // for them from the first layout on.
 describe("the artboard read before it is asked for", () => {

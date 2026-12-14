@@ -13,6 +13,7 @@ import { affine, d4Invert, d4MapNorm } from "../../../../shared/editGeometry.mjs
 import { scaledSizes } from "../layerSizeFields";
 import { isOverlayLayer, isStickerLayer } from "../layerStack";
 import { nodeSize, pinsAt } from "./boxes";
+import { pictureShapeOf } from "./layout";
 import { pictureFromLegacy, pictureToLegacy } from "./pictures";
 
 export const DEPTH_MASK_ID = "depth";
@@ -45,7 +46,7 @@ function positionOf({ u, v }, frames) {
 }
 
 // The photo's width as it is turned, in widths of the photo. Sizes are only
-// multiplied where it is not 1, as everywhere (imageMath.rescaleLayerSize): a
+// multiplied where it is not 1, as everywhere (doc/shownBasis.js too): a
 // size a layer leaves out is the renderers' default, in whichever unit it is in.
 const turnedWidth = ({ s1, s2 }) => s2.w / s1.w;
 
@@ -128,6 +129,7 @@ export function centreOnBoard(layer, frames, { left, top }) {
  * @param {object} ctx
  *   measure: a text's width, as resolveArtboard's env has it
  *   blobs, index: as in attachedFromLegacy
+ *   pictureSize: as in placedAt
  */
 export function placedFromLegacy(layer, frames, board, ctx = {}) {
   const sized = { ...layer, ...scaledSizes(layer, turnedWidthInR(frames)) };
@@ -137,11 +139,16 @@ export function placedFromLegacy(layer, frames, board, ctx = {}) {
 /**
  * The same of a v1 text or sticker made for the artboard: its sizes in R/1920 already, and a
  * sticker's `scale` in R. A node with its centre at `centre` (R) of the artboard { w, h }.
+ * `pictureSize`: resolveArtboard's env's; with it a sticker is its picture's shape as
+ * decoded, as the layout has it (pictureShapeOf), and without it the shape of its `natural`
+ * (a logo's always: the layout's is the logo's).
  */
-export function placedAt(layer, centre, { w, h }, { measure, blobs, index } = {}) {
+export function placedAt(layer, centre, { w, h }, { measure, blobs, index, pictureSize } = {}) {
   const { scale: width, ...fields } = nodeFields(layer, index);
   const node = isStickerLayer(layer) ? { ...pictureFields(fields, blobs), type: "image" } : { ...textFields(fields), type: "text" };
-  const aspect = node.natural?.w && node.natural.h ? node.natural.w / node.natural.h : 1;
+  // A logo's is the logo's, which `natural` is.
+  const shape = node.type === "image" && pictureSize && !layer.logoRef ? pictureShapeOf(node, { pictureSize }) : node.natural;
+  const aspect = shape?.w && shape.h ? shape.w / shape.h : 1;
   const size = nodeSize({ ...node, width }, { measure, aspect });
   const place = pinsAt(centre, size, layer.rotation, { x: 0, y: 0, w, h });
   return node.type === "image" ? createImageLayer({ ...node, place, height: size.h }) : createTextLayer({ ...node, place });

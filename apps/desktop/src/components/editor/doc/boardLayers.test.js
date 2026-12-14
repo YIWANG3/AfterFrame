@@ -4,6 +4,7 @@ import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { apart, elementFields, isLayer, isOffBoard, layersOnBoard, offBoardIds, placedFields } from "./boardLayers";
 import { boardOf, photoOf, setBoardChildren, setNodeFields } from "./commands";
 import { componentOf, patchOverride, placedOf } from "./frameCommands";
+import { createStickerLayer } from "../textState";
 import { resolveArtboard } from "./layout";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, envOf, measure, stubbedDocument } from "./testing/todaysFrame";
@@ -302,10 +303,10 @@ describe("what is changed of a template's element", () => {
 
 describe("what is changed of what the user put there", () => {
   const withAll = () => framed("bar-full").add(ownText(), ownSticker(), ownLogo());
-  const changed = (edit, id, patch) => {
+  const changed = (edit, id, patch, more = null) => {
     const node = placedOf(edit.doc).find((other) => other.id === id);
     const was = edit.layer(id);
-    return placedFields(node, was, { ...was, ...(typeof patch === "function" ? patch(was) : patch) }, contextOf(edit));
+    return placedFields(node, was, { ...was, ...(typeof patch === "function" ? patch(was) : patch) }, { ...contextOf(edit), ...more });
   };
   const nodeOf = (edit, id) => placedOf(edit.doc).find((node) => node.id === id);
 
@@ -369,6 +370,49 @@ describe("what is changed of what the user put there", () => {
     const fields = changed(withAll(), "cat", ({ scale }) => ({ scale: scale * 2 }));
     expect(fields.height).toBeCloseTo((0.1 * WIDTH) / 3, 12);
     expect([Object.keys(fields).includes("width"), fields.width]).toEqual([true, undefined]);
+  });
+
+  // A library sticker's entry says 900 × 300 and its file, outline and all, is 924 × 324:
+  // the stage and the layout show it in the file's shape, and a size given is the size
+  // that is read back.
+  describe("a sticker whose picture is of another shape than it says", () => {
+    const decoded = { w: 924, h: 324 };
+    const shown = () => framed("bar-full", { env: { pictureSize: () => decoded } }).add(ownSticker());
+
+    it("put down and resized, is as big as it is given", () => {
+      const edit = shown();
+      expect(edit.layer("cat").scale).toBeCloseTo(0.05, 12);
+      edit.change("cat", { scale: 0.08 });
+      expect(edit.layer("cat").scale).toBeCloseTo(0.08, 12);
+      edit.change("cat", { x: 0.3 });
+      expect(edit.layer("cat").scale).toBeCloseTo(0.08, 12);
+    });
+
+    it("has the height of the picture's shape", () => {
+      const edit = shown();
+      const fields = changed(edit, "cat", { scale: 0.08 }, { pictureSize: () => decoded });
+      expect(fields.height).toBeCloseTo((0.08 * WIDTH * 324) / 924, 12);
+    });
+
+    it("without the picture's size, has the height of the shape it says, as it had", () => {
+      expect(changed(shown(), "cat", { scale: 0.08 }).height).toBeCloseTo((0.08 * WIDTH) / 3, 12);
+    });
+
+    // Handwriting's picture is the file it was generated as (rawPath, 1024 × 1024 here),
+    // not the cropped ink it is drawn of (600 × 180): resized, it reads back the width it
+    // was given, as the layout lays it out in that file's shape (R4's C1; before it, it
+    // shrank to 180 / 600 of that).
+    it("handwriting resized reads back the width it was given, in the shape of the file it was generated as", () => {
+      const raw = { w: 1024, h: 1024 };
+      const ink = createStickerLayer({ stickerPath: "data:ink", naturalWidth: 600, naturalHeight: 180 }, {
+        id: "hw", x: 0.3, y: 1.06, scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } },
+      });
+      const edit = framed("bar-full", { env: { pictureSize: (source) => (source?.path === "/gen/raw.png" ? raw : null) } }).add(ink);
+      expect(edit.layer("hw").scale).toBeCloseTo(0.05, 12);
+      edit.change("hw", { scale: 0.08 });
+      expect(edit.layer("hw").scale).toBeCloseTo(0.08, 12);
+      expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo(0.08 * WIDTH, 12);
+    });
   });
 
   it("with a width, it is as big as it is given", () => {

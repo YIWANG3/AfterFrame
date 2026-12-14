@@ -9,6 +9,7 @@ import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
 import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
+import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
 import { loadStickers } from "./stickerPictures";
 
 /**
@@ -78,9 +79,8 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   const widthPx = (layer.scale ?? 0.4) * canvasWidth;
   const aspect = img.naturalHeight / img.naturalWidth;
   const heightPx = widthPx * aspect;
-  const outlineW = (layer.outlineWidth || 0);
   // outlineWidth is "px at sticker natural resolution"; scale to display.
-  const outlinePx = outlineW > 0 ? outlineW * (widthPx / img.naturalWidth) : 0;
+  const outlinePx = outlinePxAt(layer.outlineWidth || 0, widthPx, img.naturalWidth);
 
   ctx.save();
   ctx.translate(px, py);
@@ -89,34 +89,16 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
 
   // Composite outline + sticker onto an offscreen canvas first, so the glow
   // and the shadow are those of the COMBINED silhouette (not separate halos).
-  const pad = Math.ceil(outlinePx) + 4;
+  const pad = outlinePad(outlinePx);
   const offW = Math.ceil(widthPx + pad * 2);
   const offH = Math.ceil(heightPx + pad * 2);
   const off = scratchCanvas(ctx, offW, offH);
   const offCtx = off.getContext("2d");
-
-  if (outlinePx > 0) {
-    // Stamp source img at offsets along a circle to dilate alpha, then tint
-    // to outline color via source-in compositing.
-    const maskCanvas = scratchCanvas(ctx, offW, offH);
-    const mCtx = maskCanvas.getContext("2d");
-    const stamps = 24;
-    for (let i = 0; i < stamps; i++) {
-      const ang = (i / stamps) * Math.PI * 2;
-      mCtx.drawImage(
-        img,
-        pad + Math.cos(ang) * outlinePx,
-        pad + Math.sin(ang) * outlinePx,
-        widthPx,
-        heightPx,
-      );
-    }
-    mCtx.globalCompositeOperation = "source-in";
-    mCtx.fillStyle = hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100);
-    mCtx.fillRect(0, 0, offW, offH);
-    offCtx.drawImage(maskCanvas, 0, 0);
-  }
-  offCtx.drawImage(img, pad, pad, widthPx, heightPx);
+  drawOutlined(offCtx, img, { x: pad, y: pad, width: widthPx, height: heightPx }, {
+    px: outlinePx,
+    color: hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100),
+    scratch: (width, height) => scratchCanvas(ctx, width, height),
+  });
 
   drawWithShadows(ctx, off, -widthPx / 2 - pad, -heightPx / 2 - pad, stickerShadows(layer, scale));
   ctx.restore();

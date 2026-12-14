@@ -2,10 +2,10 @@
 // detection and that cutouts decode; nothing had ever saved one. This spec
 // runs the whole loop: detect → outline + name → Save sticker (PNG, 512 px
 // thumbnail and library.json under userData/stickers) → star from the
-// panel → place it as a layer through the text tool's picker → the
-// Stickers view lists it, its inspector toggles the star, and the context
-// menu's Delete removes the files. Gated on macOS 14+ (Vision's subject
-// lifting) like 04.
+// panel → place it as a layer through the text tool's picker, as large as
+// its file → the Stickers view lists it, its inspector toggles the star,
+// and the context menu's Delete removes the files. Gated on macOS 14+
+// (Vision's subject lifting) like 04.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -94,6 +94,18 @@ test("the text tool's picker places a library sticker as a layer", async () => {
   expect(layer.stickerPathKind).toBe("path");
   expect(layer.naturalWidth).toBeGreaterThan(0);
   await expect(ctx.window.getByText("Pick a sticker")).toHaveCount(0);
+});
+
+// A layer of it is drawn at the size of the file, outline and all: the entry says that
+// one, and not the cut-out's before its outline was baked in (F19).
+test("the entry, and the layer placed of it, are as large as the file", async () => {
+  const [entry] = manifest();
+  const file = await require("sharp")(path.join(libraryDir(), entry.filename)).metadata();
+  expect([entry.width, entry.height]).toEqual([file.width, file.height]);
+  // The outline of 12 is in the file: 12 and 4 px of room on each side of the cut-out.
+  expect(file.width).toBeGreaterThan(32);
+  const [layer] = (await state()).layers;
+  expect([layer.naturalWidth, layer.naturalHeight]).toEqual([file.width, file.height]);
 });
 
 test("the Stickers view lists it, its inspector toggles the star, and Delete removes the files", async () => {

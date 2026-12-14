@@ -1,0 +1,190 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { planRoi } from "./roiRaster";
+import { createDraftStore, planDraft } from "./stageDraft";
+import { recorder } from "./testing/recordingContext";
+import { todaysDraft, todaysPlan } from "./testing/todaysDraft";
+
+const S1 = { w: 6000, h: 4000 };
+const PREVIEW = { w: 2200, h: 1467 };
+const CROP = { x: 0.55, y: 0.1, width: 0.4, height: 0.6 };
+
+class Photo {
+  constructor({ w, h }) {
+    this.naturalWidth = w;
+    this.naturalHeight = h;
+  }
+}
+
+let r;
+let sizes;
+function fresh() {
+  r = recorder();
+  sizes = {};
+  vi.stubGlobal("document", r.document);
+}
+beforeEach(() => {
+  fresh();
+  vi.stubGlobal("HTMLImageElement", Photo);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const picture = (name, w, h) => {
+  sizes[name] = { w, h };
+  return r.picture(name, w, h);
+};
+
+// What is on a canvas, as far as its pixels go: the draws on it since it was last sized,
+// each with the state set before it and what it drew, as that was then. A canvas that is
+// a 1:1 copy of another (one draw at 0, 0 of one its size, nothing set) is that other.
+function pixels() {
+  const canvases = new Map();
+  const canvasOf = (name) => {
+    if (!canvases.has(name)) canvases.set(name, { w: 300, h: 150, state: [], ops: [] });
+    return canvases.get(name);
+  };
+  const valueOf = (name) => {
+    const c = canvases.get(name);
+    if (!c) return { picture: name, ...sizes[name] };
+    const [first] = c.ops;
+    const copy = c.ops.length === 1 && first.draws && !first.state.length && first.args.join() === "0,0"
+      && first.of.w === c.w && first.of.h === c.h;
+    return copy ? first.of : { w: c.w, h: c.h, ops: c.ops };
+  };
+  for (const [on, method, ...args] of r.log) {
+    if (/^c\d+$/.test(on)) {
+      if (method === "width" || method === "height") Object.assign(canvasOf(on), { [method[0]]: args[0], state: [], ops: [] });
+      continue;
+    }
+    const name = on.replace(/\.ctx$/, "");
+    if (!/^c\d+$/.test(name) || method === "getImageData") continue;
+    const c = canvasOf(name);
+    if (method === "drawImage") {
+      const [source, ...at] = args;
+      c.ops.push({ draws: true, of: valueOf(source), args: at, state: [...c.state] });
+    } else if (["fillRect", "clearRect", "putImageData", "fill", "stroke", "fillText"].includes(method)) {
+      c.ops.push({ method, args, state: [...c.state] });
+    } else {
+      c.state.push([method, ...args]);
+    }
+  }
+  return valueOf;
+}
+
+// The pictures of the photo the editor would have: the preview and its turned copy, the
+// sharp raster of the crop, and each under a LUT where `lut`.
+function picturesOf({ geometry = {}, lut = false, raster = false }) {
+  const edit = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: CROP, ...geometry };
+  const frames = makeFrames(geometryFromLegacy(edit), { s1: S1 });
+  const turned = edit.quarterTurns % 2 ? [PREVIEW.h, PREVIEW.w] : [PREVIEW.w, PREVIEW.h];
+  const pictures = {
+    preview: picture("preview", PREVIEW.w, PREVIEW.h),
+    transformedPreview: picture("turned", ...turned),
+    gradedPreview: lut ? picture("graded preview", PREVIEW.w, PREVIEW.h) : null,
+    gradedTransformed: lut ? picture("graded turned", ...turned) : null,
+    gradedId: lut ? "lut" : null,
+    lutShown: lut,
+    frames,
+    s1: S1,
+  };
+  if (raster) {
+    const plan = planRoi({ source: new Photo(S1), frames, previewScale: PREVIEW.w / S1.w });
+    pictures.roi = { ...plan, key: "roi", canvas: picture("roi", plan.size.w, plan.size.h) };
+    pictures.gradedRoi = lut ? { id: "lut", canvas: picture("graded roi", plan.size.w, plan.size.h) } : null;
+  }
+  return { pictures, edit };
+}
+
+const GEOMETRIES = {
+  upright: {},
+  straightened: { freeAngle: 7.3 },
+  "turned, straightened": { quarterTurns: 1, freeAngle: -3.1 },
+  mirrored: { flipX: true },
+  "turned twice, mirrored": { quarterTurns: 2, flipY: true, freeAngle: 2 },
+};
+
+describe("the stage's draft in a frame", () => {
+  // R4's C6: today's plain.get() (frozen in testing/todaysDraft.js), the same pixels.
+  for (const [label, geometry] of Object.entries(GEOMETRIES)) {
+    for (const raster of [false, true]) {
+      for (const strength of [null, 0.4, 1]) {
+        const at = `${label}, ${raster ? "the sharp raster" : "the preview"}, ${strength === null ? "no LUT" : `LUT at ${strength}`}`;
+        it(`is today's, pixel for pixel: ${at}`, () => {
+          const lut = strength !== null;
+          const asked = { geometry, lut, raster };
+          fresh();
+          const { pictures, edit } = picturesOf(asked);
+          const today = todaysPlan({
+            base: pictures.transformedPreview, graded: pictures.gradedTransformed, gradedId: pictures.gradedId,
+            gradedBytes: 1000, strength: strength ?? 1, lutShown: lut, crop: edit.normalizedCrop, freeAngle: edit.freeAngle,
+            roi: pictures.roi ?? null, gradedRoi: pictures.gradedRoi ?? null, frames: pictures.frames,
+          });
+          const made = todaysDraft(today);
+          const before = pixels()(r.nameOf(made));
+
+          fresh();
+          const again = picturesOf(asked);
+          const plan = planDraft({ pictures: again.pictures, edit: again.edit, strength: strength ?? 1, gradedBytes: 1000 });
+          expect([plan.tier, plan.lutId], at).toEqual([today.tier, today.lutId]);
+          expect(plan.tier, at).toBe(raster ? "roi" : "preview");
+          const store = createDraftStore();
+          const drawn = store.content(plan);
+          const after = pixels()(r.nameOf(drawn));
+          expect(after, at).toEqual(before);
+          expect(after.picture ?? after.ops?.length, at).toBeTruthy(); // something was drawn
+        });
+      }
+    }
+  }
+
+  it("of the preview tier where that is asked, where the stage draws the raster", () => {
+    const { pictures, edit } = picturesOf({ raster: true, lut: true });
+    expect(planDraft({ pictures, edit, strength: 0.5 }).tier).toBe("roi");
+    expect(planDraft({ pictures, edit, strength: 0.5, tier: "preview" }).tier).toBe("preview");
+    const without = picturesOf({ lut: true });
+    expect(planDraft({ ...without, strength: 0.5, tier: "roi" })).toBe(null);
+  });
+
+  it("keeps the cuts: a strength is one mix, the same draft nothing new", () => {
+    const { pictures, edit } = picturesOf({ lut: true });
+    const store = createDraftStore();
+    const at = (strength) => store.content(planDraft({ pictures, edit, strength, gradedBytes: 1 }));
+    const first = at(0.4);
+    const cuts = r.log.filter(([, method]) => method === "rotate" || method === "translate").length;
+    expect(at(0.4)).toBe(first);
+    at(0.6);
+    expect(r.log.filter(([, method]) => method === "rotate" || method === "translate").length).toBe(cuts);
+    expect(at(1)).not.toBe(first);
+  });
+
+  it("is of the preview where the raster has been let go of since", () => {
+    const { pictures, edit } = picturesOf({ raster: true });
+    const plan = planDraft({ pictures, edit });
+    pictures.roi.canvas.width = 0;
+    const drawn = createDraftStore().content(plan);
+    expect(pixels()(r.nameOf(drawn))).toMatchObject({ ops: [expect.objectContaining({ of: expect.objectContaining({ picture: "turned" }) })] });
+  });
+
+  it("has a key that changes with whatever changes the pixels, and only with that", () => {
+    const { pictures, edit } = picturesOf({ lut: true });
+    const keyOf = (patch = {}, editPatch = {}, picturesPatch = {}) => planDraft({
+      pictures: { ...pictures, ...picturesPatch }, edit: { ...edit, ...editPatch }, strength: 0.5, gradedBytes: 1000, ...patch,
+    }).key;
+    const key = keyOf();
+    const changed = {
+      "another picture": keyOf({}, {}, { transformedPreview: picture("turned", PREVIEW.w, PREVIEW.h) }),
+      "another crop": keyOf({}, { normalizedCrop: { ...CROP, x: 0.5 } }),
+      "another angle": keyOf({}, { freeAngle: 2.5 }),
+      "another LUT": keyOf({}, {}, { gradedId: "other" }),
+      "the LUT's file replaced": keyOf({ gradedBytes: 1001 }),
+      "another strength": keyOf({ strength: 0.51 }),
+      "no LUT": keyOf({}, {}, { lutShown: false }),
+    };
+    for (const [label, next] of Object.entries(changed)) expect(next, label).not.toBe(key);
+    expect(new Set(Object.values(changed)).size).toBe(Object.keys(changed).length);
+    expect(keyOf()).toBe(key);
+    for (const d of [1e-9, -1e-9, 1e-7]) {
+      expect(keyOf({}, { normalizedCrop: { x: CROP.x + d, y: CROP.y - d, width: CROP.width - d, height: CROP.height + d } })).toBe(key);
+    }
+  });
+});

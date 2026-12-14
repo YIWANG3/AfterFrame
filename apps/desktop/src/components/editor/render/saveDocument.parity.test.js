@@ -79,7 +79,8 @@ const { contentRect } = await import("./renderContent");
 const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
 const { boardOf, patchBoard } = await import("../doc/commands");
 const { isNativeScale } = await import("../doc/layout");
-const { geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
+const { depthPlacement } = await import("./depthProjection");
 const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
 
 const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
@@ -266,11 +267,26 @@ function encodedSize({ log }) {
 
 // ── What saveDocument is meant to do otherwise ───────────────────────────────
 
+// Whether call `at` of a log is made where it takes away what the depth hides of a layer
+// (depthProjection.applyDepthOcclusion): its context's compositing set to "destination-out"
+// since it was last saved or restored.
+function masking(log, at) {
+  const [on] = log[at];
+  for (let i = at - 1; i >= 0; i -= 1) {
+    const [name, key, value] = log[i];
+    if (name !== on) continue;
+    if (key === "save" || key === "restore") return false;
+    if (key === "globalCompositeOperation") return value === "destination-out";
+  }
+  return false;
+}
+
 /**
  * Each way the document's save differs from the frozen one, [] for none: a `delta` each,
  * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
  * of the same canvases with the same words, a number of a call ("number") or a canvas's
- * size ("size") is a delta of its own, `d` the document's less the frozen one's; the main
+ * size ("size") is a delta of its own, `d` the document's less the frozen one's, `masking`
+ * whether the call draws the depth's mask (masking, above); the main
  * process given the plan's whole pixels besides ("lattice"), or the quality it is to encode
  * at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no row
  * explains. What the user moved off the artboard is referenceOf's ("off-board").
@@ -321,7 +337,7 @@ function deltasOf(planned, frozen) {
         if (typeof call[k] === "number" && typeof was[k] === "number") {
           if (!differences(call[k], was[k], { eps: 1e-6 }).length) continue;
           const size = (call[1] === "width" || call[1] === "height") && k === 2;
-          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], text });
+          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], masking: masking(planned.log, i), text });
         } else if (differences(call[k], was[k], { eps: 1e-6 }).length) other(text);
       }
     }
@@ -379,6 +395,8 @@ function featuresOf(entry, transition, before) {
     camera: plan.ops.some(({ op }) => op === "camera"),
     blurred: boardOf(entry.doc).fill?.mode === "blur",
     margins: Object.values(layout.pad).some((side) => side > 0),
+    // A depth field, with which what is behind the subject is masked.
+    depth: !!entry.depth,
     ratio: ratioOf(boardOf(entry.doc).size.aspect),
     // How much the output grew or shrank, on the side it did most.
     grown: plan.size && before ? Math.max(Math.abs(plan.size.w - before.width), Math.abs(plan.size.h - before.height)) : 0,
@@ -498,7 +516,20 @@ const KNOWN = [
     explains: (delta) => delta.kind === "off-board",
     why: "What the user moved wholly off the artboard is not drawn, nor keeps the save from the main process: the save is the frozen one of the document without it.",
   },
+  {
+    // Its witness is a crop of fractions of a px, with nothing else: K3 (margins), K1
+    // (straightened) and K4 (a camera) would take what is theirs of the others.
+    id: "K-depth-lattice", commit: "R4-C7", witness: "layers/depth-behind-fractional",
+    applies: ({ depth }) => depth,
+    explains: (delta) => delta.kind === "number" && delta.masking && within(delta, DEPTH_OFF_MOST),
+    why: "What the depth hides is taken away where the plan draws the photo's pixels (image.source.matrix), on their lattice, not by the crop's corner (depthMatrixForOutput), which put it up to a px and a quarter off them (depthProjection.test.js): the mask's transform moves by as much, and is stretched as the lattice stretches the photo.",
+  },
 ];
+// How far a number of the depth mask's transform moved over the corpus, rounded up to a
+// tenth: 0.743, its translation on layers/depth-behind-fractional-margins (R4's C7). At the
+// corners of the photo's box the depth was up to 1.159 px off (depthProjection.test.js),
+// straightened, where the turn of a part of a px over the photo's size adds to it.
+const DEPTH_OFF_MOST = 0.8;
 
 /** The deltas of an entry no row of `known` explains, as words; the rows that explained
  *  one on their witness go into `seen`. */
@@ -674,6 +705,30 @@ describe("the frozen save and the document's, over the corpus", () => {
     const small = await holdEditor(named("sources/read", "source/downsampled-text"));
     expect(small.unknown).toEqual([]);
     expect(small.planned.saved).toMatchObject({ route: "canvas", width: 462, height: 352 });
+  });
+
+  // K-depth-lattice explains how far the depth's mask moved from the frozen save, up to
+  // DEPTH_OFF_MOST either way; where the document's save puts it is held here, to the digit:
+  // the plan's own matrix for it (masks.depth.matrix) after the field placed on the photo
+  // (depthPlacement), on every call that draws the mask. 48 × 32: photoOf's field.
+  it("draw the depth's mask where the plan has it, to the digit", async () => {
+    let checked = 0;
+    for (const entry of corpusGroups()["layers/depth"]()) {
+      const transition = transitionOf(entry);
+      const planned = await recorded(entry, documentSave(entry, transition));
+      const { sid } = photoNodeOf(entry.doc).source;
+      const image = imageOf(planDocument(entry.doc, transition.layoutOf(entry.doc), { kind: "export" }, { sources: { [sid]: entry.s1 } }));
+      const masks = planned.log.filter(([, key], i) => key === "setTransform" && masking(planned.log, i));
+      if (!image.masks?.depth) {
+        expect(masks, entry.name).toEqual([]);
+        continue;
+      }
+      const want = affine.toCanvas(affine.mul(image.masks.depth.matrix, depthPlacement({ fw: 48, fh: 32 }, image.s1)));
+      expect(masks.length, entry.name).toBeGreaterThan(0);
+      for (const [, , ...m] of masks) m.forEach((v, j) => expect(Math.abs(v - want[j]), `${entry.name} ${j}`).toBeLessThan(1e-9));
+      checked += 1;
+    }
+    expect(checked).toBe(5);
   });
 
   it("let through what a known row explains, on its witness, and nothing else", () => {

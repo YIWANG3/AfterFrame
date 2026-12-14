@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionHandles from "./components/SelectionHandles";
+import StickerOutlineCanvas from "./components/StickerOutlineCanvas";
 import TextCanvas, { editBoxPlace } from "./TextCanvas";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
@@ -216,5 +217,64 @@ describe("a layer locked, hovered, or toggled into the selection", () => {
     expect([layerEl(canvas, "s").props.hovered, layerEl(canvas, "t").props.hovered]).toEqual([false, false]);
     const drawn = hookHost(layerEl(canvas, "s").type, { ...layerEl(canvas, "s").props, hovered: true }).tree;
     expect(drawn.props.style.outline).toBe("1px solid rgba(210, 160, 90, 0.5)");
+  });
+});
+
+// A sticker's outline as the save draws it (render/stickerOutline): a canvas under its
+// picture, which is the <img> it was; and the sticker is its picture's shape.
+describe("a sticker's outline and shape", () => {
+  // Its picture decoded: not the size its layer says (a library entry's, its outline not
+  // counted), and loading.
+  const decoded = { complete: true, naturalWidth: 924, naturalHeight: 324, decode: async () => {} };
+  const loading = { complete: false, naturalWidth: 0, naturalHeight: 0, decode: () => new Promise(() => {}) };
+  const outlined = { ...sticker, id: "o", stickerPath: "/cat.png", naturalWidth: 900, naturalHeight: 300, outlineWidth: 8, outlineColor: "#ff0000", outlineOpacity: 50 };
+  const canvasOf = (layers, picture) => hookHost(TextCanvas, {
+    tool: "text", layers, selectedIds: new Set(), imageRect, onSelectionChange() {}, onPatch: vi.fn(), onLayersCommit: vi.fn(),
+    stickerPicture: (path) => (path === "/cat.png" ? picture : null),
+  });
+  const drawn = (layer, picture) => {
+    const el = elementsOf(canvasOf([layer], picture).tree).find((e) => e.props.layer?.id === layer.id);
+    return elementsOf(hookHost(el.type, el.props).tree);
+  };
+
+  it("is a canvas under the sticker's picture, of the picture decoded, and no filter", () => {
+    const els = drawn(outlined, decoded);
+    const outline = els.findIndex((e) => e.type === StickerOutlineCanvas);
+    const img = els.findIndex((e) => e.type === "img");
+    expect(els[outline].props).toEqual({ picture: decoded, width: 768, height: (768 * 324) / 924, outlineWidth: 8, color: "rgba(255,0,0,0.5)" });
+    expect(outline).toBeLessThan(img);
+    expect(els[img].props).toMatchObject({ src: "media:///cat.png", style: { position: "relative", objectFit: "contain" } });
+    expect(els.filter((e) => ["svg", "filter", "feMorphology", "image"].includes(e.type))).toEqual([]);
+  });
+
+  it("is none without a width, and none until the picture is decoded: the <img> is all there is", () => {
+    for (const [layer, picture] of [[{ ...outlined, outlineWidth: 0 }, decoded], [outlined, loading], [outlined, null]]) {
+      const els = drawn(layer, picture);
+      expect(els.map((e) => e.type).filter((type) => type !== "div")).toEqual(["img"]);
+    }
+  });
+
+  it("the sticker is its picture's shape, and until that is decoded the shape its layer says", () => {
+    const box = (picture) => drawn(outlined, picture)[0].props.style;
+    expect(box(decoded)).toMatchObject({ width: "768px", height: `${(768 * 324) / 924}px` });
+    expect(box(loading)).toMatchObject({ width: "768px", height: `${768 / 3}px` });
+  });
+
+  it("another is snapped to by the edges of its picture's shape", () => {
+    // Dragged down from a text at the photo's middle line, by a px less than to where the
+    // sticker's bottom edge would be by the shape its layer says.
+    const below = { ...outlined, y: 0.3, scale: 0.2 };
+    const half = (h) => (0.2 * 1920 * h) / 2 / 1080;
+    const moving = { ...text, id: "t", y: 0.6 };
+    const patches = [];
+    const canvas = canvasOf([moving, below], decoded);
+    canvas.render({ onPatch: (patch) => patches.push(patch), selectedIds: new Set(["t"]) });
+    const { props } = elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t");
+    const to = 0.3 + half(324 / 924) + 0.001;
+    props.onDragStart({ clientX: 500, clientY: 0.6 * 1080, stopPropagation() {}, preventDefault() {} }, "move");
+    listeners.pointermove({ clientX: 500, clientY: to * 1080, stopPropagation() {}, preventDefault() {} });
+    listeners.pointerup({ clientX: 500, clientY: to * 1080 });
+    expect(patches.at(-1).t.y).toBeCloseTo(0.3 + half(324 / 924), 9);
+    expect(half(1 / 3)).not.toBeCloseTo(half(324 / 924), 3);
   });
 });

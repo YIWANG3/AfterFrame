@@ -820,7 +820,9 @@ test("a tight crop on a camera's display shows the photo's own detail, not the p
   await expect.poll(async () => (await artboardState())?.tier, { timeout: 15_000 }).toBe("roi");
   await settled();
   expect(await ctx.window.evaluate(() => window.__afterframeTest.getRoi())).toMatchObject({ shown: true, gradedId: null });
-  await expect(ctx.window.locator("canvas[data-roi]")).toHaveCount(0); // it is on the artboard
+  // It is on the artboard: the stage's one picture of the photo, drawn from the raster.
+  await expect(ctx.window.locator("[data-editor-viewport] canvas[data-plan-canvas]")).toHaveCount(1);
+  expect((await state()).planTier).toBe("roi");
 
   // How much the stripes show on the left part of the display: the variance of the
   // greys.

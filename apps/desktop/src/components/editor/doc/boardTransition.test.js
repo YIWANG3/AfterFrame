@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { docEquals, valueEquals } from "../../../../shared/editDocument.mjs";
-import { affine, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { affine, makeFrames, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { outputGeometry } from "../frameUserTemplates";
-import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { drawOrder, planDocument } from "../render/renderPlan";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { boardOf, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { applyTemplate, frameOf, placedOf, removeFrame, setMockup } from "./frameCommands";
 import { resolveArtboard } from "./layout";
+import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID } from "./photoDoc";
 import { CANON, UNKNOWN_CAMERA, builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, stubbedDocument, swapLogo } from "./testing/todaysFrame";
@@ -1003,5 +1005,121 @@ describe("a camera's logo of one's own", () => {
       under.write([...under.layers.filter(({ id }) => id.startsWith("frame/")), b, a]);
       expect(idsOf(placedOf(under.doc))).toEqual(["cam", "b", "a"]);
     });
+  });
+});
+
+// An old library entry says its cut-out's size, 40 × 120, and its file, the outline baked
+// around it, is 112 × 192: the stage shows it, selects it and snaps it in the file's shape
+// (layout.pictureShapeOf), and where it goes, and whether a save leaves it out, go by the
+// same shape (13.3 item 8: by the corners of what is drawn).
+describe("a sticker attached to the photo whose picture is of another shape than it says", () => {
+  const S1 = { w: 6000, h: 4000 };
+  const PICTURE = { w: 112, h: 192 };
+  const onLibrary = (source) => (source?.kind === "library" ? PICTURE : null);
+  const opened = (y = 0.7) => {
+    const edit = framed("bar-full", { s1: S1, env: { pictureSize: onLibrary } });
+    edit.margins({ bottom: 0.6 });
+    edit.attach(createStickerLayer(
+      { stickerPath: `/library/${"0123456789".repeat(4)}.png`, naturalWidth: 40, naturalHeight: 120 },
+      { id: "old", x: 0.5, y, scale: 0.05 },
+    ));
+    return edit;
+  };
+  const frames = (edit) => makeFrames(photoOf(edit.doc).geometry, { s1: S1 });
+  const attachedLayer = (edit) => (node) => legacyFromAttached(node, frames(edit), { blobs: edit.blobs });
+  const layerOf = (edit) => attachedLayer(edit)(photoOf(edit.doc).children.find(({ id }) => id === "old"));
+  // How high its picture is drawn, in the photo's heights (y is of them), at `scale` wide.
+  const drawnHigh = (scale) => scale * (PICTURE.h / PICTURE.w) * (S1.w / S1.h);
+
+  it("goes to the artboard once its picture is wholly in the margin, though the shape it says is not", () => {
+    const edit = opened();
+    const layer = layerOf(edit);
+    // Its picture's top a hair under the photo's bottom; the shape it says, three times as
+    // high as wide, is still a third on the photo.
+    const y = 1 + drawnHigh(layer.scale) / 2 + 0.005;
+    expect(y - (layer.scale * 3 * (S1.w / S1.h)) / 2).toBeLessThan(1);
+    const moves = edit.board.parentsOf(edit.doc, [{ ...layer, y }], edit.head, attachedLayer(edit));
+    expect(moves.get("old")).toBe("board");
+  });
+
+  it("is left out of the save once its picture is wholly off the artboard, though the shape it says is not", () => {
+    const { size, photo: { box } } = opened().board.layoutOf(opened().doc);
+    // The artboard's bottom edge, in the photo's heights from its top.
+    const bottom = (size.h - box.y) / box.h;
+    const y = bottom + drawnHigh(0.05) / 2 + 0.005;
+    expect(y - (0.05 * 3 * (S1.w / S1.h)) / 2).toBeLessThan(bottom);
+    const edit = opened(y);
+    expect(layerOf(edit).y).toBeCloseTo(y, 12);
+    expect(edit.board.offBoardOf(edit.doc)).toEqual(["old"]);
+    const sid = photoOf(edit.doc).source.sid;
+    const env = { sources: { [sid]: S1 }, measure: (text) => text.length, blobs: edit.blobs };
+    const plan = (more) => planDocument(edit.doc, edit.board.layoutOf(edit.doc), { kind: "export" }, { ...env, ...more });
+    expect(drawOrder(plan({ pictureSize: onLibrary }))).not.toContain("old");
+    // Without the picture's size, in the shape it says: a third of it is still on the artboard.
+    expect(drawOrder(plan({}))).toContain("old");
+  });
+});
+
+// A handwriting sticker is drawn of its stickerPath, the ink cropped out of what was
+// generated (600 × 600 here, one character), on the stage and in the save. Its source is
+// the file it was generated as (rawPath), a band of 3:1 (1536 × 512) that pictureSize has
+// the shape of: where it goes and whether a save leaves it out go by the ink all the same.
+describe("a handwriting sticker attached to the photo, by the ink it is drawn of", () => {
+  const S1 = { w: 6000, h: 4000 };
+  const RAW = { w: 1536, h: 512 };
+  const INK = { w: 600, h: 600 };
+  const onRaw = (source) => (source?.kind === "file" && source.path === "/gen/raw.png" ? RAW : null);
+  const handwriting = (y) => createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", naturalWidth: INK.w, naturalHeight: INK.h }, {
+    id: "hw", x: 0.5, y, scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "爱", fill: { mode: "solid", color: "#000000" } },
+  });
+  // In a frame with a margin under the photo, or on the photo alone.
+  const opened = (y, { isFramed = true } = {}) => {
+    const options = { s1: S1, env: { pictureSize: onRaw } };
+    const edit = isFramed ? framed("bar-full", options).margins({ bottom: 0.6 }) : openBoard(options);
+    if (y !== undefined) edit.attach(handwriting(y));
+    return edit;
+  };
+  const frames = (edit) => makeFrames(photoOf(edit.doc).geometry, { s1: S1 });
+  const attachedLayer = (edit) => (node) => legacyFromAttached(node, frames(edit), { blobs: edit.blobs });
+  const layerOf = (edit) => attachedLayer(edit)(photoOf(edit.doc).children.find(({ id }) => id === "hw"));
+  // How high a picture of `shape` is drawn, in the photo's heights (y is of them), at `scale` wide.
+  const high = (scale, shape) => scale * (shape.h / shape.w) * (S1.w / S1.h);
+  const savedIds = (edit) => {
+    const sid = photoOf(edit.doc).source.sid;
+    const env = { sources: { [sid]: S1 }, measure: (text) => text.length, blobs: edit.blobs, pictureSize: onRaw };
+    return drawOrder(planDocument(edit.doc, edit.board.layoutOf(edit.doc), { kind: "export" }, env));
+  };
+
+  it("is saved while the top of its ink is on the artboard, though the file it was generated as is wholly off it", () => {
+    const bare = opened();
+    const { size, photo: { box } } = bare.board.layoutOf(bare.doc);
+    // The artboard's bottom edge, in the photo's heights from its top.
+    const bottom = (size.h - box.y) / box.h;
+    const y = bottom + high(0.05, RAW) / 2 + 0.005;
+    expect(y - high(0.05, INK) / 2).toBeLessThan(bottom);
+    expect(y - high(0.05, RAW) / 2).toBeGreaterThan(bottom);
+    const edit = opened(y);
+    expect(layerOf(edit).y).toBeCloseTo(y, 12);
+    expect(savedIds(edit)).toContain("hw");
+    expect(edit.board.offBoardOf(edit.doc)).toEqual([]);
+  });
+
+  it("is saved so on a photo without a frame too", () => {
+    const y = 1 + high(0.05, RAW) / 2 + 0.005;
+    expect(y - high(0.05, INK) / 2).toBeLessThan(1);
+    const edit = opened(y, { isFramed: false });
+    expect(savedIds(edit)).toContain("hw");
+    expect(edit.board.offBoardOf(edit.doc)).toEqual([]);
+  });
+
+  it("stays the photo's while its ink is over it, though the file it was generated as is wholly in the margin", () => {
+    const edit = opened(0.7);
+    const layer = layerOf(edit);
+    const on = 1 + high(layer.scale, RAW) / 2 + 0.005;
+    expect(on - high(layer.scale, INK) / 2).toBeLessThan(1);
+    expect(edit.board.parentsOf(edit.doc, [{ ...layer, y: on }], edit.head, attachedLayer(edit)).has("hw")).toBe(false);
+    // Its ink wholly in the margin, it is the artboard's.
+    const off = 1 + high(layer.scale, INK) / 2 + 0.005;
+    expect(edit.board.parentsOf(edit.doc, [{ ...layer, y: off }], edit.head, attachedLayer(edit)).get("hw")).toBe("board");
   });
 });

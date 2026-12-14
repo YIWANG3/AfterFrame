@@ -12,9 +12,9 @@ import { componentFromBuiltin, componentFromUserTemplate } from "../doc/componen
 import { createEditHistory } from "../doc/editHistory";
 import { frameOf, placedOf } from "../doc/frameCommands";
 import { layoutKey } from "../doc/layout";
+import { shownView } from "../doc/testing/shownView";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "../doc/testing/todaysFrame";
 import { FRAME_TEMPLATES } from "../frameTemplates";
-import { layersFromDisplay, layersToDisplay } from "../imageMath";
 import { patchLayers, removeLayers } from "../layerEdits";
 import { MOCKUPS } from "../mockups";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -753,11 +753,10 @@ for (const strict of [false, true]) {
 
     // A drag hands over where it has come to, whatever became of the edit on its way.
     it("in the middle of a drag leaves what was done meanwhile as it is", () => {
-      const PREVIEW = { width: 3024, height: 2012 };
-      const box = ({ cx, cy, w, h }) => ({ x: cx - w / 2, y: cy - h / 2, width: w, height: h });
+      const shown = () => shownView({ s1: { w: 3024, h: 2012 }, crop: editor.editorState.crop });
       const view = {
-        toDisplay: (layers) => layersToDisplay(layers, PREVIEW, box(editor.editorState.crop), null),
-        fromDisplay: (layers) => layersFromDisplay(layers, PREVIEW, box(editor.editorState.crop), null),
+        toDisplay: (layers) => shown().toDisplay(layers),
+        fromDisplay: (layers) => shown().fromDisplay(layers),
       };
       const patched = (patches) => (now, head) => patchLayers(now, patches, view, head);
       for (let seed = 1; seed <= 12; seed += 1) {

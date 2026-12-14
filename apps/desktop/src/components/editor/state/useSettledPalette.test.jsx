@@ -1,17 +1,29 @@
-// When the swatch's colours are read, with the plain preview they are of.
+// When the swatch's colours are shown, with the plain layer they are of (usePlainLayer):
+// read in a worker as two samples, and a strength mixes them.
 
-import { act, StrictMode, useLayoutEffect } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { recorder } from "../render/testing/recordingContext";
-import { usePlainPreview } from "./usePlainPreview";
+import { usePlainLayer } from "./usePlainLayer";
 import { useSettledPalette } from "./useSettledPalette";
 
-const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
-const GRADED = { gradedId: "lut", gradedBytes: 1000, lutShown: true, strength: 0.5 };
+const copies = vi.hoisted(() => ({ made: 0 }));
+vi.mock("../render/inMemoryCopy", () => ({
+  inMemoryCopy: async (source) => {
+    copies.made += 1;
+    const copy = document.createElement("canvas");
+    copy.width = source.width;
+    copy.height = source.height;
+    copy.getContext("2d", { willReadFrequently: true });
+    return copy;
+  },
+}));
 
-// Just enough of a document for a component that draws nothing, with canvases that
-// log what they are told.
+const S1 = { w: 6000, h: 4000 };
+const CROP = { x: 0.1, y: 0.1, width: 0.5, height: 0.6 };
+
 let r;
 function stubDocument() {
   r = recorder();
@@ -23,24 +35,18 @@ function stubDocument() {
   return { ...on, nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: document };
 }
 const reads = () => r.log.filter(([, method]) => method === "getImageData").length;
-const cutsOf = (name) => r.log.filter(([, method, of]) => method === "drawImage" && of === name).length;
 
 let root;
 let colors; // what the hook returned last
 let props;
 let strict;
-// As the frame's canvas draws.
-function Artboard({ plain, usesColors }) {
-  useLayoutEffect(() => {
-    plain.get();
-    if (usesColors) plain.palette();
-  }, [plain.key]); // eslint-disable-line react-hooks/exhaustive-deps
+function Host({ wanted, crop, freeAngle = 0, strength = 1, pictures }) {
+  const plain = usePlainLayer({
+    open: true, pictures, edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle, normalizedCrop: crop },
+    strength, gradedBytes: 1, gradeCurrent: true, paletteWanted: wanted,
+  });
+  colors = useSettledPalette(wanted, plain.palette);
   return null;
-}
-function Host({ wanted, usesColors, ...rest }) {
-  const plain = usePlainPreview({ open: true, gradeCurrent: true, freeAngle: 0, ...rest });
-  colors = useSettledPalette(wanted, plain);
-  return <Artboard plain={plain} usesColors={usesColors} />;
 }
 const show = (patch = {}) => {
   props = { ...props, ...patch };
@@ -48,12 +54,23 @@ const show = (patch = {}) => {
   return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
 };
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const picturesOf = (lut) => ({
+  preview: r.picture("preview", 2200, 1467),
+  transformedPreview: r.picture("turned", 2200, 1467),
+  gradedPreview: lut ? r.picture("graded preview", 2200, 1467) : null,
+  gradedTransformed: lut ? r.picture("graded turned", 2200, 1467) : null,
+  gradedId: lut ? "lut" : null,
+  lutShown: lut,
+  frames: makeFrames(geometryFromLegacy({ normalizedCrop: CROP }), { s1: S1 }),
+  s1: S1,
+});
 
 beforeEach(() => {
   vi.useFakeTimers();
   strict = false;
+  copies.made = 0;
   root = createRoot(stubDocument());
-  props = { wanted: true, usesColors: false, base: r.picture("base", 2200, 1467), crop: CROP };
+  props = { wanted: true, crop: CROP, pictures: picturesOf(false) };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -62,10 +79,10 @@ afterEach(async () => {
 });
 
 describe("the swatch's colours", () => {
-  it("are there at once where there were none, and not while they aren't wanted", async () => {
+  it("are there once they are read where there were none, and not while they aren't wanted", async () => {
     await show({ wanted: false });
     await wait(1000);
-    expect([colors, reads()]).toEqual([null, 0]);
+    expect([colors, reads(), copies.made]).toEqual([null, 0, 0]);
     await show({ wanted: true });
     await wait(0);
     expect(colors).toEqual({ top: expect.stringMatching(/^#/), bottom: expect.stringMatching(/^#/) });
@@ -80,38 +97,44 @@ describe("the swatch's colours", () => {
     expect(colors).not.toBe(null);
   });
 
-  it("stay through a zoom of a straightened photo, and are read once, when it is still", async () => {
-    for (const graded of [{}, { graded: r.picture("graded", 2200, 1467), ...GRADED }]) {
-      await show({ freeAngle: 5, ...graded });
-      await wait(1000);
-      const [before, had] = [reads(), colors];
-      for (let n = 1; n <= 10; n++) {
-        await show({ crop: { ...CROP, width: 0.5 - n * 0.002 } });
-        await wait(30);
-      }
-      expect([reads(), colors]).toEqual([before, had]);
-      await wait(150);
-      expect(reads() - before).toBe(graded.graded ? 2 : 1); // of a cut each
-      expect(colors).not.toBe(had);
-      await show({ crop: CROP });
-      await wait(1000);
+  it("stay through a zoom of a straightened photo, and follow it once it is still", async () => {
+    await show({ freeAngle: 5 });
+    await wait(1000);
+    const had = colors;
+    for (let n = 1; n <= 10; n++) {
+      await show({ crop: { ...CROP, width: 0.5 - n * 0.002 } });
+      await wait(30);
+      expect(colors).toBe(had);
     }
+    // The samples of a cut that goes on changing are read once it has been still for 150 ms
+    // (usePlainLayer, since the R4 review), and the swatch follows them 150 ms after that.
+    await wait(150);
+    await wait(150);
+    expect(colors).not.toBe(had);
   });
 
-  it("of a new picture are read from the cut that is on screen: there is one of it, read once", async () => {
-    await show({ usesColors: true });
+  it("under a LUT are two samples, each read once: a step of the strength reads nothing back", async () => {
+    await show({ pictures: picturesOf(true), strength: 0.2 });
     await wait(1000);
-    expect([cutsOf("base"), reads()]).toEqual([1, 1]);
-    await show({ base: r.picture("turned", 1467, 2200) });
+    const [made, read, at2] = [copies.made, reads(), colors];
+    expect(made).toBe(2); // the plain layer at strength 0 and at 1
+    for (let n = 3; n <= 9; n++) {
+      await show({ strength: n / 10 });
+      await wait(30);
+    }
+    await wait(150);
+    expect([copies.made, reads()]).toEqual([made, read]);
+    expect(colors).not.toBe(at2);
+    await show({ strength: 0.2 });
     await wait(1000);
-    expect([cutsOf("turned"), reads()]).toEqual([1, 2]);
+    expect(colors).toEqual(at2);
   });
 
   it("go with the picture", async () => {
     await show();
     await wait(1000);
     expect(colors).not.toBe(null);
-    await show({ base: null });
+    await show({ wanted: false });
     expect(colors).toBe(null);
   });
 });

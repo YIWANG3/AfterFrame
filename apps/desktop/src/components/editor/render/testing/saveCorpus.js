@@ -230,6 +230,9 @@ export function edgeGroups() {
   };
 }
 
+// A crop whose edges are not on the photo's px (1200 × 800: x 164.4, w 735.6 …).
+const FRACTIONAL = { x: 0.137, y: 0.0713, width: 0.613, height: 0.5571 };
+
 /** What is on the photo and on the artboard, hidden things, the depth and a LUT. */
 export function layerGroups() {
   const s1 = { w: 1200, h: 800 };
@@ -296,6 +299,15 @@ export function layerGroups() {
       return [
         entry("layers/depth-behind", fromLegacy({ s1, state: { normalizedCrop: crop }, layers: [text({ zPosition: 0.4 }), TEXTS.plain()], depth }), { s1, depth: true }),
         entry("layers/depth-behind-margins", fromLegacy({ s1, state: { normalizedCrop: crop, canvas: margins }, layers: [text({ zPosition: 0.6 })], depth }), { s1, depth: true }),
+        // Where the depth's place on the file is off the photo's by a part of a px today
+        // (render/depthProjection.test.js, R4's C7): a crop of fractions of a px, with
+        // nothing else; straightened; in margins.
+        entry("layers/depth-behind-fractional", fromLegacy({ s1, state: { normalizedCrop: FRACTIONAL }, layers: [text({ zPosition: 0.5 })], depth }), { s1, depth: true }),
+        entry("layers/depth-behind-straight", withGeometry(
+          fromLegacy({ s1, layers: [text({ zPosition: 0.5 })], depth }),
+          fitted(s1, { freeAngle: 7, normalizedCrop: FRACTIONAL }),
+        ), { s1, depth: true }),
+        entry("layers/depth-behind-fractional-margins", fromLegacy({ s1, state: { normalizedCrop: FRACTIONAL, canvas: margins }, layers: [text({ zPosition: 0.5 })], depth }), { s1, depth: true }),
       ];
     },
     lut: () => {

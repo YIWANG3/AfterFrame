@@ -3,7 +3,6 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createTextLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
-import { layersFromDisplay, layersToDisplay } from "../imageMath";
 import { patchLayers } from "../layerEdits";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
@@ -13,6 +12,7 @@ import { componentFromBuiltin } from "./components";
 import { addPlaced, applyTemplate, frameOf, patchOverride, placedOf, setHidden } from "./frameCommands";
 import { nodeLayerOf, writeHiddenNode } from "./hiddenLayers";
 import { docFromLegacy } from "./legacy";
+import { shownView } from "./testing/shownView";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition } from "./transition";
 
@@ -22,12 +22,7 @@ afterAll(() => vi.unstubAllGlobals());
 const S1 = { w: 6000, h: 4000 };
 const ENV = Object.freeze({ ...envOf(EXIF["Canon R5"]), version: 1 });
 // The left half of the photo on screen: what is shown is twice as large as it is stored.
-const PREVIEW = { width: 1200, height: 800 };
-const CROP = { x: 0, y: 0, width: 0.5, height: 1 };
-const VIEW = {
-  toDisplay: (stored) => layersToDisplay(stored, PREVIEW, CROP, null),
-  fromDisplay: (shown) => layersFromDisplay(shown, PREVIEW, CROP, null),
-};
+const VIEW = shownView({ s1: S1, crop: { x: 0, y: 0, width: 0.5, height: 1 } });
 const place = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
 
 // A text attached to the photo, one of the user's on the artboard, and bar-full: each hidden.

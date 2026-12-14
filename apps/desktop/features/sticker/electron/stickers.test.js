@@ -73,6 +73,20 @@ test("save → list → star → delete round trip under <userData>/stickers/, w
   assert.deepEqual((await call("workspace:sticker-list")).map((s) => s.name), ["Cat again"]);
 });
 
+// The renderer says the size the cut-out was before its outline was baked in: the
+// entry has the file's, which is what a layer of it is drawn at.
+test("an entry is as large as its file, outline and all", async () => {
+  const { call } = registered();
+  const outlined = await call("workspace:sticker-save", { bytes: await png(632, 332), width: 600, height: 300 });
+  assert.deepEqual([outlined.width, outlined.height], [632, 332]);
+  assert.deepEqual((await call("workspace:sticker-list")).map((s) => [s.width, s.height]), [[632, 332]]);
+  const unsaid = await call("workspace:sticker-save", { bytes: await png(41, 17) });
+  assert.deepEqual([unsaid.width, unsaid.height], [41, 17]);
+  // What is not a PNG has the size it was said to have.
+  const other = await call("workspace:sticker-save", { bytes: Buffer.from("not a picture"), width: 12, height: 34 });
+  assert.deepEqual([other.width, other.height], [12, 34]);
+});
+
 test("list backfills a missing thumbnail from the full PNG", async () => {
   const { call } = registered();
   const entry = await call("workspace:sticker-save", { bytes: await png(50, 50) });
