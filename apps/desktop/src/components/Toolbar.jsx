@@ -8,6 +8,7 @@ import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
 import {
+  CalendarDays,
   ChevronDown,
   Plus,
   RotateCw,
@@ -219,6 +220,7 @@ export default function Toolbar({
   displayMode,
   setDisplayMode,
   thumbSize,
+  regularSize,
   setThumbSize,
   mapExpanded,
   onToggleMap,
@@ -238,6 +240,7 @@ export default function Toolbar({
 }) {
   const { t, i18n } = useTranslation("nav");
   const tagGroups = useTagGroups();
+  const dragStartSize = useRef(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [tagHits, setTagHits] = useState([]);
   useEffect(() => {
@@ -350,15 +353,24 @@ export default function Toolbar({
         ) : null}
       </div>}
 
+      {!compact && api.has("yearThumbnails") && (
+        <IconButton data-testid="zoom-fit" className="toolbar-fit" title={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")}
+          aria-label={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")} aria-pressed={thumbSize < 120}
+          onClick={() => setThumbSize(thumbSize < 120 ? regularSize : 0)}>
+          <CalendarDays size={16} />
+        </IconButton>
+      )}
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
         <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">−</span>
         <input
           type="range"
-          min="120"
+          min={api.has("yearThumbnails") ? 0 : 120}
           max="300"
           step="4"
           value={thumbSize}
-          onChange={(e) => setThumbSize(Number(e.target.value))}
+          onPointerDown={() => { dragStartSize.current = regularSize; }}
+          onLostPointerCapture={() => { dragStartSize.current = null; }}
+          onChange={(e) => setThumbSize(Number(e.target.value), dragStartSize.current)}
           className="w-16"
           aria-label={t("toolbar.thumbnailSize")}
         />

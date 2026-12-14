@@ -23,6 +23,22 @@ from .tags import list_tag_groups
 # through search_facet_values with group=).
 TAGS_PER_GROUP = 12
 
+# All positions, including ones outside the loaded page. File operations
+# need paths, layout needs dimensions. Defer EXIF, tags and version joins
+# until the card is on screen. Only the collection query has a ci join.
+_INDEX_COLUMNS = f"""
+                assets.asset_id, assets.asset_type, assets.stem, registry.image_path,
+                assets.app_rating, assets.app_flag, assets.exists_on_disk, assets.display_shape,
+                assets.meta_capture_time, assets.created_at AS imported_at,
+                json_extract(assets.metadata_json, '$.width') AS width,
+                json_extract(assets.metadata_json, '$.height') AS height,
+                (SELECT pair.canonical_path FROM assets AS pair WHERE pair.asset_id = {MERGED_RAW_ID_SQL}) AS pair_raw_path,
+                (SELECT p.relative_path FROM preview_entries p WHERE p.asset_id = assets.asset_id
+                   AND p.kind = 'preview' AND p.status = 'ready') AS preview_relative_path,
+                (SELECT p.updated_at FROM preview_entries p WHERE p.asset_id = assets.asset_id
+                   AND p.kind = 'preview' AND p.status = 'ready') AS preview_updated_at"""
+
+
 # What a row says about the photo itself — EXIF, rating, flag, shape, tags,
 # descriptions. The browse rows and the detail rows read it the same way.
 _ASSET_COLUMNS = """\
@@ -69,6 +85,7 @@ _BROWSE_SELECT_COLUMNS = f"""\
             pair_raw.asset_id AS pair_raw_asset_id,
             pair_raw.canonical_path AS pair_raw_path,
             preview_entries.relative_path AS preview_relative_path,
+            preview_entries.updated_at AS preview_updated_at,
             preview_hd_entries.relative_path AS preview_hd_relative_path,
 {_RESOURCE_SET_COLUMNS},
             anno.provider AS anno_provider,
@@ -172,10 +189,14 @@ def _browse_sort_clause(sort: str | None) -> str:
         return "assets.created_at DESC, assets.stem"
     if sort == "imported-asc":
         return "assets.created_at ASC, assets.stem"
-    if sort == "captured-desc":
-        return "json_extract(assets.metadata_json, '$.capture_time') DESC, assets.stem"
-    if sort == "captured-asc":
-        return "json_extract(assets.metadata_json, '$.capture_time') ASC, assets.stem"
+    if sort in ("captured-desc", "captured-asc"):
+        # Camera EXIF is wall time, but video timestamps ending in Z are UTC.
+        # Order both in the clock used for the gallery's day/month headings.
+        direction = "DESC" if sort == "captured-desc" else "ASC"
+        return f"""CASE WHEN substr(assets.meta_capture_time, -1) = 'Z'
+                       THEN strftime('%Y-%m-%dT%H:%M:%S', assets.meta_capture_time, 'localtime')
+                            || substr(assets.meta_capture_time, 20)
+                       ELSE assets.meta_capture_time END {direction}, assets.stem"""
     if sort == "rating-desc":
         return "CASE WHEN assets.app_rating IS NULL OR assets.app_rating = 0 THEN 1 ELSE 0 END, assets.app_rating DESC, assets.stem"
     # default: name-asc
@@ -285,6 +306,7 @@ def list_image_assets(
     similar_to: str | None = None,
     asset_ids: list[str] | None = None,
     ids_only: bool = False,
+    gallery_index: bool = False,
 ) -> list[sqlite3.Row]:
     """`similar_to`: the view "photos like this one" — that photo first, then
     the look-alike index's nearest (db/visual.py), in that order rather than
@@ -308,11 +330,11 @@ def list_image_assets(
         params.extend(ranked)
     params.extend([limit, offset])
     anno_join = _VIEW_JOINS if _uses_anno(where) else ""
-    if ids_only:
+    if ids_only or gallery_index:
+        columns = _INDEX_COLUMNS if gallery_index else "assets.asset_id"
         return connection.execute(
             f"""
-            SELECT
-                assets.asset_id
+            SELECT {columns}
             FROM image_lookup_registry AS registry
             JOIN assets
                 ON assets.asset_id = registry.image_asset_id
@@ -1087,6 +1109,7 @@ def browse_collection(
     include_descendants: bool = False,
     asset_ids: list[str] | None = None,
     ids_only: bool = False,
+    gallery_index: bool = False,
 ) -> list[sqlite3.Row]:
     """A folder's photos, narrowed by the same search text and facet filters
     the library view takes, in the toolbar's sort order. No sort (or
@@ -1102,11 +1125,11 @@ def browse_collection(
     anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     order = _collection_order_clause(sort)
     params = [*members_params, *search_params, *facet_params, *only_params, limit, offset]
-    if ids_only:
+    if ids_only or gallery_index:
+        columns = _INDEX_COLUMNS + ", ci.added_at" if gallery_index else "assets.asset_id"
         return connection.execute(
             f"""
-            SELECT
-                assets.asset_id
+            SELECT {columns}
             FROM assets
             {members_sql}
             JOIN image_lookup_registry AS registry

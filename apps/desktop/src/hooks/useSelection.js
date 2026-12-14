@@ -195,7 +195,22 @@ export default function useSelection({
       return groups;
     }
 
-    if (displayMode === "grid" || displayMode === "tiles") {
+    if (displayMode === "contact" && (direction === "up" || direction === "down")) {
+      // The next row can begin a new month, and the row before it can be short.
+      const step = direction === "down" ? 1 : -1;
+      let i = current.index;
+      while (layoutItems[i]?.top === current.top) i += step;
+      if (!layoutItems[i]) return;
+      const top = layoutItems[i].top;
+      let best = i;
+      while (layoutItems[i]?.top === top) {
+        if (Math.abs(layoutItems[i].left - current.left) < Math.abs(layoutItems[best].left - current.left)) best = i;
+        i += step;
+      }
+      selectByIndex(best);
+      return;
+    }
+    if (displayMode === "grid" || displayMode === "tiles" || displayMode === "contact") {
       if (direction === "left" || direction === "right") {
         moveSelection(isForward ? 1 : -1);
       } else {

@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { LoaderCircle, Images } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { addRepair, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 import GalleryCard from "./GalleryCard";
+import ContactSheet from "./ContactSheet";
+import { contactLayout, groupRuns } from "./contactLayout";
+import { startGalleryDrag, endGalleryDrag } from "./galleryDrag";
+import { useGalleryZoom } from "./useGalleryZoom";
 import ContextMenu from "./GalleryContextMenu";
 import { CAPTION_HEIGHT, buildGalleryGridLayout, buildJustifiedGalleryLayout, buildTileLayout, buildWaterfallLayout } from "./galleryLayout";
 
@@ -31,6 +35,9 @@ export default function Gallery({
   header = null,
   displayMode,
   thumbSize,
+  sort,
+  catalog,
+  onZoom,
   collections,
   activeCollectionId,
   // Removing takes the photos out of the collections under it too (it shows theirs).
@@ -227,7 +234,8 @@ export default function Gallery({
   const contentScrollTop = Math.max(0, scrollTop - headerHeight);
   const selectionBaseRef = useRef([]);
   const selectedIdSet = useMemo(() => new Set(selectedAssetIds || []), [selectedAssetIds]);
-  const isTileMode = displayMode === "tiles";
+  const dense = thumbSize < 120;
+  const isTileMode = !dense && displayMode === "tiles";
 
   function openContextMenu(event, item) {
     event.preventDefault();
@@ -258,13 +266,13 @@ export default function Gallery({
 
   useEffect(() => {
     const element = containerRef.current;
-    if (!element || !hasMore || loading || loadingMore) return;
+    if (dense || !element || !hasMore || loading || loadingMore) return;
     const preloadThreshold = Math.max(element.clientHeight * 5, 4000);
     const remaining = element.scrollHeight - (element.scrollTop + element.clientHeight);
     if (remaining <= preloadThreshold) {
       void onLoadMore?.();
     }
-  }, [items.length, hasMore, loading, loadingMore, onLoadMore, scrollTop]);
+  }, [dense, items.length, hasMore, loading, loadingMore, onLoadMore, scrollTop]);
 
   useEffect(
     () => () => {
@@ -280,44 +288,52 @@ export default function Gallery({
       setScrollTop(element.scrollTop);
       setViewportHeight(element.clientHeight);
     });
-    if (!hasMore || loading || loadingMore) return;
+    if (dense || !hasMore || loading || loadingMore) return;
     const preloadThreshold = Math.max(element.clientHeight * 5, 4000);
     if (element.scrollTop + element.clientHeight >= element.scrollHeight - preloadThreshold) {
       void onLoadMore?.();
     }
   }
 
-  const gridLayout = useMemo(() => buildGalleryGridLayout(items, containerWidth, thumbSize), [containerWidth, items, thumbSize]);
-  const tileLayout = useMemo(() => buildTileLayout(items, containerWidth, thumbSize), [containerWidth, items, thumbSize]);
-  const justifiedLayoutData = useMemo(() => buildJustifiedGalleryLayout(items, containerWidth, thumbSize), [containerWidth, items, thumbSize]);
-  const waterfallLayout = useMemo(() => buildWaterfallLayout(items, containerWidth, thumbSize), [containerWidth, items, thumbSize]);
-
-  const layoutItems = useMemo(() => {
-    const source = displayMode === "justified"
-      ? justifiedLayoutData?.positions
-      : displayMode === "tiles"
-        ? tileLayout?.positions
-      : displayMode === "waterfall"
-        ? waterfallLayout?.positions
-        : gridLayout?.positions;
-    return (source || []).map((entry, index) => ({
-      assetId: entry.item.asset_id,
-      imagePath: entry.item.image_path,
-      index,
-      left: entry.left,
-      top: entry.top,
-      width: entry.width,
-      height: (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT),
-    }));
-  }, [displayMode, gridLayout, justifiedLayoutData, tileLayout, waterfallLayout]);
+  // One layout at a time. Every size uses these same positions for
+  // navigation, marquee, scroll anchoring and drawing.
+  const runs = useMemo(() => dense ? groupRuns(items, sort) : null, [dense, items, sort]);
+  const layout = useMemo(() => {
+    if (!containerWidth) return null;
+    if (dense) return contactLayout(items, containerWidth, viewportHeight - 16, thumbSize, sort, runs);
+    const build = { grid: buildGalleryGridLayout, tiles: buildTileLayout,
+      justified: buildJustifiedGalleryLayout, waterfall: buildWaterfallLayout }[displayMode];
+    return build(items, containerWidth, thumbSize);
+  }, [dense, displayMode, containerWidth, viewportHeight, items, thumbSize, sort, runs]);
+  const layoutItems = useMemo(() => (layout?.positions || []).map((entry, index) => ({
+    assetId: entry.item.asset_id, imagePath: entry.item.image_path, index, left: entry.left,
+    top: entry.top, width: entry.width, height: (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT),
+  })), [layout]);
 
   useEffect(() => {
-    onLayoutItemsChange?.(layoutItems);
-  }, [layoutItems, onLayoutItemsChange]);
+    onLayoutItemsChange?.(layoutItems, layout?.fit);
+  }, [layoutItems, layout?.fit, onLayoutItemsChange]);
+
+  const totalHeight = Math.ceil(layout?.totalHeight ?? layout?.containerHeight ?? 0);
+  const visibleItems = useMemo(() => {
+    const pad = dense ? 0 : OVERSCAN_PX;
+    return (layout?.positions || []).filter((entry) =>
+      entry.top + (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT) >= contentScrollTop - pad
+      && entry.top <= contentScrollTop + viewportHeight + pad);
+  }, [layout, contentScrollTop, viewportHeight, dense]);
+
+  const tiles = useRef(null);
+  const hitBoxes = useRef(null);
+  function hit({ x, y }) {
+    return (hitBoxes.current || visibleItems).find((e) =>
+      x >= e.left && x < e.left + e.width && y >= e.top && y < e.top + (e.height ?? e.imgHeight))?.item;
+  }
+  const transition = useGalleryZoom({ containerRef, contentRef, layout, thumbSize, displayMode, onZoom,
+    scrollTop, setScrollTop, headerHeight, viewportHeight, selectedAssetId, hit, getContentPoint });
 
   const prevSelectedRef = useRef(null);
   const handledRevealRef = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const explicitReveal = revealAssetRequest?.assetId === selectedAssetId
       && handledRevealRef.current !== revealAssetRequest;
     if (prevSelectedRef.current === selectedAssetId && !explicitReveal) {
@@ -354,61 +370,32 @@ export default function Gallery({
     const nextScrollTop = Math.max(0, headerHeight + targetTop - Math.max(24, (containerRef.current.clientHeight - target.height) / 2));
     // A jump into a different grid has nothing to animate from, and a smooth
     // scroll across thousands of rows would load every thumbnail on the way.
-    containerRef.current.scrollTo({ top: nextScrollTop, behavior: center ? "auto" : "smooth" });
-  }, [selectedAssetId, layoutItems, revealAssetRequest, headerHeight]);
+    containerRef.current.scrollTo({ top: nextScrollTop, behavior: center || dense ? "auto" : "smooth" });
+  }, [selectedAssetId, layoutItems, revealAssetRequest, headerHeight, dense]);
 
-  const gridMetrics = useMemo(() => {
-    if (displayMode !== "grid" || !gridLayout) return null;
-    const visTop = contentScrollTop - OVERSCAN_PX;
-    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
-    const visibleItems = gridLayout.positions.filter(
-      (entry) => entry.top + entry.imgHeight + CAPTION_HEIGHT >= visTop && entry.top <= visBottom,
-    );
-    return { totalHeight: gridLayout.totalHeight, visibleItems };
-  }, [displayMode, gridLayout, contentScrollTop, viewportHeight]);
-
-  const tileMetrics = useMemo(() => {
-    if (displayMode !== "tiles" || !tileLayout) return null;
-    const visTop = contentScrollTop - OVERSCAN_PX;
-    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
-    const visibleItems = tileLayout.positions.filter(
-      (entry) => entry.top + entry.imgHeight >= visTop && entry.top <= visBottom,
-    );
-    return { totalHeight: tileLayout.totalHeight, visibleItems };
-  }, [displayMode, tileLayout, contentScrollTop, viewportHeight]);
-
-  const justifiedMetrics = useMemo(() => {
-    if (displayMode !== "justified" || !justifiedLayoutData) return null;
-    const visTop = contentScrollTop - OVERSCAN_PX;
-    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
-    const visibleBoxes = justifiedLayoutData.positions.filter(
-      (box) => box.top + box.height + CAPTION_HEIGHT >= visTop && box.top <= visBottom,
-    );
-    return { containerHeight: justifiedLayoutData.containerHeight, visibleBoxes };
-  }, [displayMode, justifiedLayoutData, contentScrollTop, viewportHeight]);
-
-  const waterfallMetrics = useMemo(() => {
-    if (displayMode !== "waterfall" || !waterfallLayout) return null;
-    const visTop = contentScrollTop - OVERSCAN_PX;
-    const visBottom = contentScrollTop + viewportHeight + OVERSCAN_PX;
-    const visibleItems = waterfallLayout.positions.filter(
-      (p) => p.top + p.imgHeight + CAPTION_HEIGHT >= visTop && p.top <= visBottom,
-    );
-    return { totalHeight: waterfallLayout.totalHeight, visibleItems };
-  }, [displayMode, waterfallLayout, contentScrollTop, viewportHeight]);
-
-  const metrics = displayMode === "justified" ? justifiedMetrics
-    : displayMode === "tiles" ? tileMetrics
-      : displayMode === "waterfall" ? waterfallMetrics
-        : gridMetrics;
-
-  const totalHeight = metrics
-    ? displayMode === "justified" ? Math.ceil(metrics.containerHeight) : metrics.totalHeight
-    : 0;
-
-  const visibleItems = metrics
-    ? displayMode === "justified" ? metrics.visibleBoxes : metrics.visibleItems
-      : [];
+  const pressed = useRef(null);
+  const contactEvents = dense ? {
+    draggable: true,
+    onClick(event) {
+      const item = hit(getContentPoint(event.clientX, event.clientY));
+      if (item && pressed.current === item.asset_id) onSelect(item.asset_id, event);
+    },
+    onDoubleClick(event) {
+      const item = hit(getContentPoint(event.clientX, event.clientY));
+      if (item && pressed.current === item.asset_id) onOpen(item.asset_id);
+    },
+    onContextMenu(event) {
+      const item = hit(getContentPoint(event.clientX, event.clientY));
+      if (item) openContextMenu(event, item);
+    },
+    onDragStart(event) {
+      const source = visibleItems.find((e) => e.item.asset_id === pressed.current);
+      pressed.current = null;
+      if (source) startGalleryDrag(event, source.item, onPrepareDragSelection);
+      else event.preventDefault();
+    },
+    onDragEnd: endGalleryDrag,
+  } : {};
 
   const fit = displayMode === "justified" ? "contain" : "cover";
 
@@ -419,7 +406,7 @@ export default function Gallery({
   // when a browse lands too; cards with a fresh answer aren't (useWorkspace).
   const checkSourcesRef = useRef(onCheckSources);
   checkSourcesRef.current = onCheckSources;
-  const shownIdsKey = visibleItems.map((entry) => entry.item.asset_id).join("\n");
+  const shownIdsKey = dense ? "" : visibleItems.map((entry) => entry.item.asset_id).join("\n");
   useEffect(() => {
     if (!shownIdsKey) return undefined;
     const timer = setTimeout(() => { void checkSourcesRef.current?.(shownIdsKey.split("\n")); }, SOURCE_CHECK_DELAY_MS);
@@ -429,7 +416,7 @@ export default function Gallery({
   shownChangeRef.current = onShownChange;
   useEffect(() => {
     shownChangeRef.current?.(shownIdsKey ? shownIdsKey.split("\n") : []);
-  }, [shownIdsKey]);
+  }, [shownIdsKey, loading]);
 
   // Marquee and layout boxes are positioned inside the content div, which sits
   // inside the scroller's padding — measure from it, not the scroller, or the
@@ -539,6 +526,10 @@ export default function Gallery({
           return;
         }
         const point = getContentPoint(event.clientX, event.clientY);
+        if (dense) {
+          pressed.current = hit(point)?.asset_id;
+          if (pressed.current || event.target.closest("[data-group-labels]")) return;
+        }
         const additive = event.metaKey || event.ctrlKey;
         selectionBaseRef.current = additive ? selectedAssetIds || [] : [];
         setMarquee({
@@ -552,12 +543,18 @@ export default function Gallery({
         });
       }}
       data-testid="gallery-scroll"
+      data-size={thumbSize} data-count={items.length} data-selected-count={selectedAssetIds.length}
+      data-primary={selectedAssetId}
       className={`h-full select-none overflow-x-hidden overflow-y-auto bg-app ${isTileMode ? "px-0 py-0" : "px-2 py-2"}`}
       style={{ scrollbarGutter: "stable" }}
     >
       {header && <div ref={headerRef} onPointerDown={(event) => event.stopPropagation()}>{header}</div>}
-      <div ref={contentRef} className="relative" style={{ height: `${totalHeight}px` }}>
-        {visibleItems.map((entry) => {
+      <div ref={contentRef} className="relative" style={{ height: totalHeight }} {...contactEvents}>
+        {dense && layout ? (
+          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 16} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight - 16))}
+            scroll={contentScrollTop} selected={selectedIdSet} primary={selectedAssetId} catalog={catalog}
+            tiles={tiles} transition={transition} hitBoxes={hitBoxes} bust={previewBust} />
+        ) : visibleItems.map((entry) => {
           const item = entry.item;
           const imgHeight = entry.height ?? entry.imgHeight;
           return (

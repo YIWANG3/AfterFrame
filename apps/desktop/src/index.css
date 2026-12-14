@@ -358,6 +358,9 @@ select {
   container-type: inline-size;
   container-name: toolbar;
 }
+@container toolbar (width > 780px) {
+  .app-toolbar .toolbar-fit { display: none; }
+}
 @container toolbar (max-width: 780px) {
   .toolbar-thumbsize { display: none; }
 }

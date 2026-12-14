@@ -190,6 +190,7 @@ def _annotation_from_row(row) -> dict | None:
 # and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
 # B10).
 def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--gallery-index", action="store_true", help="Return lightweight gallery rows in browse order")
     parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
                         help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
     parser.add_argument("--ids", default=None, help="JSON array of asset ids: only these photos of the view")
@@ -313,6 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Discover page: located assets grouped into places (nearest gazetteer
     # locality) and memories (one visit to a place). Read-only.
     subparsers.add_parser("discover-collections", parents=[common])
+
+    sheet = subparsers.add_parser("year-thumbnails", parents=[common])
+    sheet.add_argument("--ids", required=True)
+    sheet.add_argument("--size", type=int, required=True)
+    sheet.add_argument("--cached-only", action="store_true")
 
     # Statistics page: cameras, lenses, exposure, culling, places, rhythm and
     # storage of the gallery's set, narrowed by the gallery's facet filters
@@ -1846,12 +1852,26 @@ def _cmd_locate_image_asset(args, connection, catalog, parser):
     return 0
 
 
+def _index_row(row, catalog) -> dict:
+    data = dict(row)
+    relative = data.pop("preview_relative_path")
+    data["preview_path"] = str(catalog.root / relative) if relative else None
+    data["image_metadata"] = {"width": data.pop("width"), "height": data.pop("height"),
+                              "capture_time": data.pop("meta_capture_time")}
+    data["exists_on_disk"] = bool(data["exists_on_disk"])
+    data["indexed"] = True
+    return data
+
+
 def _browse_payload(browse, catalog, args) -> list[dict]:
     """A browse answer. `browse(**kwargs)` runs the view's query
     (list_image_assets or browse_collection). With --full-window, every
     photo's place comes from a query of ids alone, and only the photos inside
     the window are read whole; the others are their asset id alone."""
     asset_ids = json.loads(args.ids) if args.ids else None
+    if args.gallery_index:
+        rows = browse(limit=-1, offset=0, gallery_index=True)
+        return [_index_row(row, catalog) for row in rows]
     if not args.full_window:
         rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
         payload = [_browse_row_payload(row, catalog) for row in rows]
@@ -1926,6 +1946,7 @@ def _browse_row_payload(row, catalog) -> dict:
         "pair_raw_asset_id": row["pair_raw_asset_id"],
         "pair_raw_path": row["pair_raw_path"],
         "preview_path": preview_path,
+        "preview_updated_at": row["preview_updated_at"],
         "preview_hd_path": preview_hd_path,
         "resource_set_id": row["resource_set_id"],
         "resource_role": row["resource_role"],
@@ -1938,6 +1959,14 @@ def _browse_row_payload(row, catalog) -> dict:
         "has_face": bool(row["has_face"]),
         "annotation": _annotation_from_row(row),
     }
+
+
+def _cmd_year_thumbnails(args, connection, catalog, parser):
+    from .year_tiles import cached_sheets, thumbnail_sheet
+
+    render = cached_sheets if args.cached_only else thumbnail_sheet
+    print(json.dumps(render(connection, catalog, json.loads(args.ids), args.size)))
+    return 0
 
 
 def _cmd_browse_images(args, connection, catalog, parser):
@@ -1958,7 +1987,7 @@ def _cmd_browse_images(args, connection, catalog, parser):
             filters=facet_filters, base=base, similar_to=args.similar_to, **page,
         )
 
-    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
+    print(json.dumps(_browse_payload(browse, catalog, args), ensure_ascii=False, separators=(",", ":")))
     return 0
 
 
@@ -2455,7 +2484,7 @@ def _cmd_browse_collection(args, connection, catalog, parser):
             include_descendants=bool(args.include_descendants), **page,
         )
 
-    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
+    print(json.dumps(_browse_payload(browse, catalog, args), ensure_ascii=False, separators=(",", ":")))
     return 0
 
 # Command registry — adding a CLI verb is one function + one entry here.
@@ -2527,6 +2556,7 @@ COMMAND_HANDLERS = {
     "search-facet": _cmd_search_facet,
     "camera-makes": _cmd_camera_makes,
     "browse-images": _cmd_browse_images,
+    "year-thumbnails": _cmd_year_thumbnails,
     "locate-image-asset": _cmd_locate_image_asset,
     "find-by-keywords": _cmd_find_by_keywords,
     "browse-map-points": _cmd_browse_map_points,

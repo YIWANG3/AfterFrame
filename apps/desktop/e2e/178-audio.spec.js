@@ -134,6 +134,21 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await page.keyboard.press("4");
     await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
 
+    // The smallest zoom still includes the selected audio in a mixed gallery.
+    const trackId = await track.getAttribute("data-asset-id");
+    const slider = page.getByLabel("Thumbnail size");
+    await slider.fill("0");
+    await slider.blur();
+    await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "4");
+    await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", trackId);
+    await expect(page.locator("[data-inspector-variant]").locator(envelope)).toBeVisible();
+    await page.keyboard.press("3");
+    await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "3");
+    await page.keyboard.press("4");
+    await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+    await page.keyboard.press("Escape");
+    await expect(track).toHaveAttribute("data-selected", "true");
+
     await page.getByRole("button", { name: "Filters" }).click();
     await page.getByRole("button", { name: "Add filter", exact: true }).click();
     await page.locator('[data-facet-slot="asset_type"]').click();

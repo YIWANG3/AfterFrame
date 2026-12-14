@@ -12,7 +12,7 @@ export function staleSourceRepairs(items) {
   const stale = new Map(); // asset_id -> its first stale card
   const healthy = new Set();
   for (const item of items || []) {
-    if (!item?.asset_id) continue;
+    if (!item?.asset_id || item.indexed) continue;
     const metadata = item.image_metadata || {};
     const missingImageMetadata = item.asset_type === "image" && (
       Number(metadata.width || 0) <= 0
@@ -87,7 +87,7 @@ export function thumbnailNeeds(items) {
   const awaiting = new Set();
   const settled = new Set();
   for (const item of items || []) {
-    if (!item?.asset_id) continue;
+    if (!item?.asset_id || item.indexed) continue;
     if (awaitingThumbnail(item)) awaiting.add(item.asset_id);
     else settled.add(item.asset_id);
   }
