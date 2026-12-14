@@ -18,6 +18,8 @@ import { imageOf } from "./renderPlan";
  * @param {object} o
  *   plan: the view plan
  *   draft: the photo as it is seen, cut, of whatever density (the stage's plain.get())
+ *   draftRect: the part of the draft that is the photo, { x, y, width, height } in its px;
+ *     all of it where not given (canvas2d.cutPicture's)
  *   palette: a palette background's colours, given (丙 9): not read off the draft
  *   camera: { asset, spec, image } with its rotation settled, or null
  *   backing: { W, H } the canvas's px, the plan's size where it is not given
@@ -26,7 +28,7 @@ import { imageOf } from "./renderPlan";
  *     the depth map and the layers are there, not on the file's whole px, until R5)
  * @returns {{ x, y, width, height }} where the photo went, in the backing's px
  */
-export function drawFramed(ctx, { plan, draft, palette, camera = null, backing = null, content = null }) {
+export function drawFramed(ctx, { plan, draft, draftRect = null, palette, camera = null, backing = null, content = null }) {
   const W = backing?.W ?? plan.size.w;
   const H = backing?.H ?? plan.size.h;
   const { place, style } = imageOf(plan);
@@ -34,7 +36,7 @@ export function drawFramed(ctx, { plan, draft, palette, camera = null, backing =
   const ky = H / plan.size.h;
   const contentRect = content ?? { x: place.x * kx, y: place.y * ky, width: place.w * kx, height: place.h * ky };
   composeArtboard(ctx, {
-    W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft,
+    W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft, ...(draftRect && { photoRect: draftRect }),
     bg: plan.fill.bg, photoStyle: style, mockup: camera, palette,
   });
   return contentRect;

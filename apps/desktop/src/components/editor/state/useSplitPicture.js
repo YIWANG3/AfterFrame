@@ -16,11 +16,13 @@
 // that is not linear makes another tone of a picture graded before it is straightened (a
 // resample) than after, as the save does it. The cut is read back in a worker
 // (inMemoryCopy) and graded by the LUT's workers: nothing is read back on the main thread.
-// What is cut and graded is kept by what it is of (a view store, per photo): the picture,
-// the edit and the cut, the LUT, its strength and its file's version (lutVersion). A
-// background of the photo's colours is then of the graded cut (composeArtboard samples it),
-// as the file's is, not of the window view's palette. Not the LUT tool's grade of the
-// preview, which is of the whole photo before the cut.
+// A straight cut at fractions of the picture's pixels is graded of the whole ones around
+// it, and the cut drawn of them (its `rect`). What is cut and graded is kept by what it is
+// of (a view store, per photo): the picture, the edit and the cut, the LUT, its strength
+// and its file's version (lutVersion). A background of the photo's colours is then of the
+// graded cut (composeArtboard samples it), as the file's is, not of the window view's
+// palette. Not the LUT tool's grade of the preview, which is of the whole photo before the
+// cut.
 //
 // Drawn again for another document but for the slices (an undo too), another layout,
 // depth field, LUT, version of its file or picture, and another size of box (after a pause);
@@ -123,6 +125,8 @@ const paintedFrame = () => new Promise((resolve) => {
 // A raster of a block of the photo ({ box, size }) as a picture of it.
 const rasterPicture = (block, canvas) => ({ base: canvas, graded: null, toS1: blockToS1(block) });
 const alive = (canvas) => !!canvas?.width;
+// A picture cut and graded (canvas2d.cutPicture's { content, rect }), as the store keeps it.
+const gradedOf = ({ content, rect = null }) => ({ content, rect });
 
 /**
  * @param {object} options
@@ -273,28 +277,33 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
         const canvas = k && held ? held.store.get(k) : null;
         return alive(canvas) ? canvas : null;
       };
+      // What is kept cut and graded: { content, rect }, paint()'s picture as it is.
+      const storedCut = (k) => {
+        const cut = k && held ? held.store.get(k) : null;
+        return alive(cut?.content) ? cut : null;
+      };
       // The picture cut, straightened and graded, kept: by the time it is back the step may
       // be done. Of the plan's edit and cut, at any size of the box.
       const gradedCut = async (pictureKey, picture) => {
-        const kept = stored(gradedKey(pictureKey));
+        const kept = storedCut(gradedKey(pictureKey));
         if (kept) return kept;
         if (!held) throw new Error("the photo is not open");
         const since = held.store.generation;
-        const { content } = await cutGraded(plan, picture, { grade: gradeStep });
-        const canvas = held.store.put(gradedKey(pictureKey), content, since);
-        if (!alive(canvas)) throw new Error("the photo was closed");
-        return canvas;
+        const made = await cutGraded(plan, picture, { grade: gradeStep });
+        const cut = held.store.put(gradedKey(pictureKey), gradedOf(made), since);
+        if (!alive(cut?.content)) throw new Error("the photo was closed");
+        return cut;
       };
       const previewKey = key.preview ? `preview|${sourceId(key.preview)}` : null;
 
       if (!made.sharp) {
         if (!previewPicture) throw new Error("there is no preview to draw from");
-        const [assets, content] = await Promise.all([
+        const [assets, graded] = await Promise.all([
           prepareAssets(plan, res, { layers: true }),
           gradeStep ? gradedCut(previewKey, previewPicture) : null,
         ]);
         if (cancelled) return;
-        const canvas = drawWith(content ? { content } : previewPicture, assets);
+        const canvas = drawWith(graded ?? previewPicture, assets);
         held?.store.evict();
         finish(canvas, "preview");
         return;
@@ -318,8 +327,8 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       // it is not decoded again.
       let hand = null;
       if (gradeStep) {
-        const kept = (roiNow && stored(gradedKey(roiKey))) || (block && stored(gradedKey(blockKey))) || stored(gradedKey(contentKey));
-        if (kept) hand = { picture: { content: kept }, from: "stored" };
+        const kept = (roiNow && storedCut(gradedKey(roiKey))) || (block && storedCut(gradedKey(blockKey))) || storedCut(gradedKey(contentKey));
+        if (kept) hand = { picture: kept, from: "stored" };
       }
       if (!hand) {
         const blockRaster = block && stored(blockKey);
@@ -327,12 +336,12 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       }
       if (!hand && roiNow) hand = { picture: rasterPicture(roiNow, roiNow.canvas), from: "roi", gradeKey: roiKey };
       if (hand) {
-        const [assets, content] = await Promise.all([
+        const [assets, graded] = await Promise.all([
           prepareAssets(plan, res, { layers: true }),
           hand.gradeKey && gradeStep ? gradedCut(hand.gradeKey, hand.picture) : null,
         ]);
         if (cancelled) return;
-        const canvas = drawWith(content ? { content } : hand.picture, assets);
+        const canvas = drawWith(graded ?? hand.picture, assets);
         store.evict();
         finish(canvas, hand.from);
         return;
@@ -362,9 +371,8 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
       if (cancelled) return;
       let softPicture = previewPicture;
       if (softCut) {
-        const content = await softCut;
+        softPicture = await softCut;
         if (cancelled) return;
-        softPicture = content ? { content } : null;
       }
       if (softPicture) {
         const t0 = performance.now();
@@ -393,7 +401,7 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
           console.warn("[split] the block was not decoded from the file; the photo is drawn whole:", error?.message || error);
         }
         if (picture && gradeStep) {
-          picture = { content: await gradedCut(blockKey, picture) };
+          picture = await gradedCut(blockKey, picture);
           if (cancelled) return;
         }
       }
@@ -404,14 +412,14 @@ export function useSplitPicture({ open, active, doc, layout, box, dpr = 1, previ
         if (cancelled) return;
         if (gradeStep) {
           const since = store.generation;
-          const { content } = await cut(plan, key.source, { grade: gradingInMemory(gradeStep, copy) });
-          const canvas = store.put(gradedKey(contentKey), content, since);
+          const made = await cut(plan, key.source, { grade: gradingInMemory(gradeStep, copy) });
+          const kept = store.put(gradedKey(contentKey), gradedOf(made), since);
           if (cancelled) {
             store.evict();
             return;
           }
-          if (!alive(canvas)) throw new Error("the photo was closed");
-          picture = { content: canvas };
+          if (!alive(kept?.content)) throw new Error("the photo was closed");
+          picture = kept;
         } else {
           picture = { base: key.source, graded: null, toS1: null, size: s1 };
         }

@@ -165,6 +165,25 @@ describe("composeArtboard", () => {
       .toEqual(["rgba(17,34,51,1)", "rgba(221,170,68,1)"]);
   });
 
+  // The split tool's picture under a LUT: the whole pixels around a cut at fractions of
+  // them, graded, of which the cut is a part (canvas2d.cutPicture). Every draw of the photo,
+  // its colours and its blur too, is of that part.
+  for (const { name, bg, mockup, photoStyle } of EVERY) {
+    it(`draws only the part of the photo it is given: ${name}`, () => {
+      const r = record([603, 401]);
+      const { ctx } = artboard(r);
+      const asset = mockup && mockupById(mockup.id);
+      const photoRect = { x: 0.4, y: 0.7, width: 601.5, height: 399.25 };
+      composeArtboard(ctx, {
+        W: 900, H: 700, contentRect: { x: 61.7, y: 80.25, width: 601, height: 399 }, short: 399, photo: r.photo, photoRect, bg, photoStyle,
+        mockup: asset && { asset, spec: mockup, image: camera.image },
+      });
+      const ofPhoto = r.log.filter(([, method, source]) => method === "drawImage" && source === "photo");
+      expect(ofPhoto.length).toBeGreaterThan(0);
+      for (const [, , , ...args] of ofPhoto) expect(args.slice(0, 4)).toEqual([0.4, 0.7, 601.5, 399.25]);
+    });
+  }
+
   for (const [name, mockup] of ON_A_CAMERA) {
     it(`draws the display and the photo without the camera's picture, as the save did: ${name}`, () => {
       const contentRect = { x: 61.7, y: 80.25, width: 601, height: 399 };

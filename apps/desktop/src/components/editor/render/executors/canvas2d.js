@@ -202,17 +202,20 @@ const onWholePixels = (box) => [box.x, box.y, box.w, box.h].every((v) => Math.ab
  * { base, toS1 }, base's px → the photo's (S1) px, null for the photo itself; the preview,
  * or a raster of a block of the photo (roiRaster, blockDecode). The cut, the plan's (S2 px at
  * S1), is taken to the base turned as the photo is (d4Matrix): the same part of the photo,
- * at the base's density, turned by the angle about its middle. For paint()'s `{ content }`,
- * drawn into the place, of whatever plan of the same edit and cut, as large as it is there.
+ * at the base's density, turned by the angle about its middle. For paint()'s
+ * `{ content, rect }`, drawn into the place, of whatever plan of the same edit and cut, as large as it is there.
  * Not straightened, a cut of a smaller picture is mostly at fractions of its pixels, and a
  * straight cut copies whole ones (cutRotatedCrop): the whole pixels around it are cut and
- * graded, and the box itself is taken of them after the grade (a resample, as the stage's
- * is after it), so that it is where the plan's cut is, not up to half a pixel off.
+ * graded, and they are the content; the cut is the part of them `rect` says, which paint()
+ * draws into its place, so that it is where the plan's cut is, not up to half a pixel off.
+ * Nothing more is resampled for it than the stage's draw (on the GPU); graded, the content
+ * is in memory, and a palette background samples its part there (composeArtboard).
  * @param {object} plan  a view plan of the photo
  * @param {object} picture  { base, toS1 }
  * @param {object} [o]  grade: the LUT's step, async (canvas) => graded canvas, or null (it is
  *   given a copy in memory: gradingInMemory); copy: inMemoryCopy's, for the tests
- * @returns {Promise<{ content, place }>} the content, the caller's to release
+ * @returns {Promise<{ content, rect, place }>} the content, the caller's to release; rect:
+ *   the cut in the content's px, { x, y, width, height }, null where it is all of it
  */
 export async function cutPicture(plan, picture, { grade = null, copy = inMemoryCopy } = {}) {
   const image = imageOf(plan);
@@ -232,17 +235,10 @@ export async function cutPicture(plan, picture, { grade = null, copy = inMemoryC
     cut: around ?? { x: box.x, y: box.y, width: box.w, height: box.h },
     gradeContent: grade ? gradingInMemory(grade, copy) : null,
   });
-  if (!around) return { content: canvas, place: image.place };
-  // Graded, it is in memory, and so is what is taken of it: a palette background samples the
-  // content (composeArtboard), which on the GPU would be read back on the main thread. Drawn
-  // there at high quality, as it would be on the GPU (bilinear puts the discs of 164's case
-  // half as far again from the file's): about 5 ms for a cut of the preview, 20 at 3 MP.
-  const content = canvasOf({ w: Math.max(1, Math.round(box.w)), h: Math.max(1, Math.round(box.h)) }, grade ? IN_MEMORY : undefined);
-  const ctx = content.getContext("2d", grade ? IN_MEMORY : undefined);
-  smooth(ctx);
-  ctx.drawImage(canvas, box.x - around.x, box.y - around.y, box.w, box.h, 0, 0, content.width, content.height);
-  releaseCanvasImage(canvas);
-  return { content, place: image.place };
+  // Taken of the graded pixels on the main thread instead, the cut cost 29 ms at 4.9 MP at
+  // high quality (bicubic at a scale of 1, measured 2026-12-13), 65 at a hair above 1.
+  const rect = around ? { x: box.x - around.x, y: box.y - around.y, width: box.w, height: box.h } : null;
+  return { content: canvas, rect, place: image.place };
 }
 
 // The strength of the plan's LUT, 1 without one (its graded picture is then none).
@@ -266,8 +262,8 @@ const usable = (picture) => (picture?.content
  *     toS1, turned, lower }; where it has been let go of, the one under it (`lower`), and
  *     `fallback` says so. A plain layer is cut of its `turned` picture, which is the
  *     preview's, of the size of the plan's tier: of any other it throws. A view's may be
- *     the photo cut and graded already, { content, place } (cutContent): drawn into its
- *     place as an export's is, its LUT in it
+ *     the photo cut and graded already, { content, rect, place } (cutContent, cutPicture):
+ *     drawn into its place as an export's is, its LUT in it
  *   strength: the LUT's, 0..1; the plan's LUT's where not given. A layer of the geometry or
  *     before the LUT is not graded, whatever is given
  *   palette: a palette background's colours, given (R4's 丙 9)
@@ -337,15 +333,17 @@ function paintFramed(ctx, plan, image, picture, { strength, palette, camera, cam
   releaseCanvasImage(draft);
 }
 
-// A view drawn from the photo cut and graded already (cutContent), as an export is: into its
-// place, in a frame onto the artboard around it. The content is its caller's.
-function paintCut(ctx, plan, image, { content, place = image.place }, { palette, camera, cameraImage }) {
+// A view drawn from the photo cut and graded already (cutContent, cutPicture), as an export
+// is: into its place, in a frame onto the artboard around it. Of the content, the part that
+// is the cut (`rect`, all of it where it is not given). The content is its caller's.
+function paintCut(ctx, plan, image, { content, rect = null, place = image.place }, { palette, camera, cameraImage }) {
   smooth(ctx);
   if (plan.fill.drawn) {
-    drawFramed(ctx, { plan, draft: content, palette, camera: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage ?? null } : null });
+    drawFramed(ctx, { plan, draft: content, draftRect: rect, palette, camera: camera ? { asset: camera.asset, spec: camera.spec, image: cameraImage ?? null } : null });
     return;
   }
-  ctx.drawImage(content, 0, 0, content.width, content.height, place.x, place.y, place.w, place.h);
+  const r = rect ?? { x: 0, y: 0, width: content.width, height: content.height };
+  ctx.drawImage(content, r.x, r.y, r.width, r.height, place.x, place.y, place.w, place.h);
 }
 
 // A layer as it is seen: cut of the turned picture as the preview cuts it (previewContent),

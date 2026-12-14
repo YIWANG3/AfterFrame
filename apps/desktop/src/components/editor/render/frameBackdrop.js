@@ -180,7 +180,7 @@ export function paletteFromPixels(data, size) {
   return { top: hslToHex(...t), bottom: hslToHex(...u) };
 }
 
-const paletteCache = new WeakMap();
+const paletteCache = new WeakMap(); // source → part (photoPalette's) → palette
 // What a photo whose pixels can't be read gets.
 const NO_PALETTE = { top: "#888888", bottom: "#444444" };
 const PALETTE_SAMPLE = 28;
@@ -201,14 +201,15 @@ export function averageBlocks(data, size, block) {
   return out.map((sum) => sum / (block * block));
 }
 
-const wholeOf = (source) => ({
+// The part of `source` that is the photo: `rect` ({ x, y, width, height }, its px), or all of it.
+const partOf = (source, rect = null) => rect ?? ({
   x: 0, y: 0, width: source.naturalWidth || source.width, height: source.naturalHeight || source.height,
 });
 
-/** The pixels `source` is judged by: PALETTE_SAMPLE square of RGBA averages; null
- *  when they can't be read. */
-function paletteSample(source) {
-  const r = wholeOf(source);
+/** The pixels `source` (its part `rect`, all of it where not given) is judged by:
+ *  PALETTE_SAMPLE square of RGBA averages; null when they can't be read. */
+function paletteSample(source, rect = null) {
+  const r = partOf(source, rect);
   const c = document.createElement("canvas");
   const edge = PALETTE_SAMPLE * PALETTE_BLOCK;
   c.width = edge;
@@ -226,11 +227,15 @@ function paletteSample(source) {
 const paletteFromSample = (sample) => (sample ? paletteFromPixels(sample, PALETTE_SAMPLE) : NO_PALETTE);
 
 /** The two colours the photo-colour gradient runs between, for `source` (an image
- *  or canvas, cut to the content). Cached per source. */
-export function photoPalette(source) {
+ *  or canvas, cut to the content, or of which `rect` is the content). Cached per source
+ *  and part. */
+export function photoPalette(source, rect = null) {
   if (!source) return NO_PALETTE;
-  if (!paletteCache.has(source)) paletteCache.set(source, paletteFromSample(paletteSample(source)));
-  return paletteCache.get(source);
+  let ofSource = paletteCache.get(source);
+  if (!ofSource) paletteCache.set(source, (ofSource = new Map()));
+  const part = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
+  if (!ofSource.has(part)) ofSource.set(part, paletteFromSample(paletteSample(source, rect)));
+  return ofSource.get(part);
 }
 
 const cutSamples = new WeakMap();
@@ -269,11 +274,11 @@ export function bgBlurPx(bg, short) {
   return ((bg?.blur ?? DEFAULT_BG_BLUR) / 100) * BLUR_FRACTION_AT_100 * short;
 }
 
-/** Cover W×H with `source` blurred by blurPx. Blurs a small copy and scales
- *  it up, so a big export costs about what the preview does; the copy carries
- *  a margin so the blur never pulls in a transparent edge. No canvas it makes is
- *  past `limit` (canvasLimit.js). */
-export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, saturate = 1, limit = CANVAS_LIMIT } = {}) {
+/** Cover W×H with `source` (its part `rect`, all of it where not given) blurred by
+ *  blurPx. Blurs a small copy and scales it up, so a big export costs about what the
+ *  preview does; the copy carries a margin so the blur never pulls in a transparent edge.
+ *  No canvas it makes is past `limit` (canvasLimit.js). */
+export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, saturate = 1, limit = CANVAS_LIMIT, rect = null } = {}) {
   if (!source) return;
   const radius = Math.max(0, blurPx);
   let k = radius > 10 ? 10 / radius : 1;
@@ -293,7 +298,7 @@ export function drawBlurredCover(ctx, source, W, H, blurPx, { brightness = 1, sa
   const big = scratchCanvas(ctx, sw + 2 * m, sh + 2 * m);
   const bx = big.getContext("2d");
   bx.imageSmoothingQuality = "high";
-  const r = wholeOf(source);
+  const r = partOf(source, rect);
   const s = Math.max(big.width / r.width, big.height / r.height);
   bx.drawImage(source, r.x, r.y, r.width, r.height,
     (big.width - r.width * s) / 2, (big.height - r.height * s) / 2, r.width * s, r.height * s);
@@ -374,16 +379,18 @@ export function clipToPhoto(ctx, rect, photoStyle, short) {
  * @param {number} g.H
  * @param {CanvasImageSource} [g.source]   the photo (for photo-based modes),
  *   cut to the content
+ * @param {object|null} [g.sourceRect]     the part of `source` that is the content, its
+ *   px; all of it where not given
  * @param {number} g.short                 the content's short edge, ctx px
  * @param {object} [g.palette]             the photo's colours ({ top, bottom }),
  *   when the caller has them; sampled from `source` otherwise
  * @param {object} [g.limit]               how large a canvas draws (canvasLimit.js),
  *   Chromium's by default: the blurred photo is worked on none larger
  */
-export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette, limit }) {
+export function drawCanvasBackground(ctx, bg, { W, H, source, sourceRect = null, short, palette, limit }) {
   const mode = bg?.mode;
   if (mode === "palette" && (palette || source)) {
-    const p = palette || photoPalette(source);
+    const p = palette || photoPalette(source, sourceRect);
     ctx.fillStyle = angledLinearGradient(ctx, paletteGradient(p, bg.angle ?? 180), W, H);
     ctx.fillRect(0, 0, W, H);
     return;
@@ -391,7 +398,7 @@ export function drawCanvasBackground(ctx, bg, { W, H, source, short, palette, li
   if (mode === "blur" && source) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, W, H);
-    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94, limit });
+    drawBlurredCover(ctx, source, W, H, bgBlurPx(bg, short), { brightness: 0.94, limit, rect: sourceRect });
     return;
   }
   ctx.fillStyle = bg?.mode === "gradient" && bg.gradient

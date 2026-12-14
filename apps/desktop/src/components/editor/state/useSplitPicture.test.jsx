@@ -172,16 +172,18 @@ describe("when it is drawn", () => {
   const withEnv = (patch) => show({ env: { ...props.env, ...patch } });
   // The layout as the editor has it: the same object for a document of another slices.
   const live = () => ({ doc: h.live.doc, layout: h.layoutOf(h.live.doc) });
-  // canvas2d.cutPicture's in the tests: the picture's crop, as large as the plan's cut of it
-  // times its own density, graded by the step given. What it was asked, in `cuts`.
+  // canvas2d.cutPicture's in the tests: the whole pixels around the picture's crop, a pixel
+  // more than the plan's cut of it times its own density, graded by the step given, and the
+  // cut a part of them (`rect`). What it was asked, in `cuts`.
   let cuts;
   const cutPicture = async (plan, picture, { grade }) => {
     const { cut } = imageOf(plan).source;
     const k = picture.toS1 ? 1 / picture.toS1[0] : 1;
-    const plain = canvasOf(Math.round(cut.width * k), Math.round(cut.height * k), { cutOf: picture.base });
+    const plain = canvasOf(Math.round(cut.width * k) + 1, Math.round(cut.height * k) + 1, { cutOf: picture.base });
     const content = grade ? await grade(plain) : plain;
-    cuts.push({ plan, picture, grade, content });
-    return { content, place: imageOf(plan).place };
+    const rect = { x: 0.25, y: 0.5, width: cut.width * k, height: cut.height * k };
+    cuts.push({ plan, picture, grade, content, rect });
+    return { content, rect, place: imageOf(plan).place };
   };
   // The save's step, as the LUT tool's grader gives it: a canvas of its own, as large.
   const stepOf = () => vi.fn(async (canvas) => canvasOf(canvas.width, canvas.height, { gradedOf: canvas }));
@@ -354,7 +356,7 @@ describe("when it is drawn", () => {
     await show(live());
     expect(draws).toHaveLength(1);
     expect(draws[0].palette).toBeUndefined();
-    expect(draws[0].picture).toEqual({ content: cuts[0].content });
+    expect(draws[0].picture).toEqual({ content: cuts[0].content, rect: cuts[0].rect });
     expect(hook.status).toBe("ready");
     // Its colours read meanwhile draw nothing again.
     await withEnv({ palette: { key: "p|", ready: true, get: () => ({ top: "#102030", bottom: "#405060" }) } });
@@ -378,7 +380,7 @@ describe("when it is drawn", () => {
     expect(cuts).toHaveLength(1);
     expect(cuts[0].picture).toMatchObject({ base: PREVIEW });
     expect(cuts[0].grade).toBe(step);
-    expect(draws[0].picture).toEqual({ content: cuts[0].content });
+    expect(draws[0].picture).toEqual({ content: cuts[0].content, rect: cuts[0].rect });
     expect(draws[0].picture.content.gradedOf.cutOf).toBe(PREVIEW);
     expect(hook).toMatchObject({ status: "ready", from: "preview", generation: 1 });
     vi.useFakeTimers();
@@ -524,7 +526,7 @@ describe("when it is drawn", () => {
       expect(grade).toHaveBeenCalledWith(expect.objectContaining({ id: "a", strength: 0.5 }));
       expect(cuts).toHaveLength(1);
       expect(cuts[0].picture).toMatchObject({ base: props.env.roi.canvas, toS1: blockToS1(props.env.roi) });
-      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      expect(draws[0].picture).toEqual({ content: cuts[0].content, rect: cuts[0].rect });
       // What the step graded is the crop, cut first: not the raster.
       expect(step.mock.calls[0][0].cutOf).toBe(props.env.roi.canvas);
       expect(hook).toMatchObject({ status: "ready", from: "roi", soft: null });
@@ -548,12 +550,12 @@ describe("when it is drawn", () => {
       await show(tight(UNDER_A_LUT));
       expect(draws).toHaveLength(1);
       expect(cuts.map(({ picture }) => picture.base)).toEqual([PREVIEW]);
-      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      expect(draws[0].picture).toEqual({ content: cuts[0].content, rect: cuts[0].rect });
       expect(hook).toMatchObject({ status: "drawing", soft: { generation: 1 } });
       const block = { width: 1800, height: 1200, block: true };
       await act(async () => decoded.resolve(canvasOf(block.width, block.height, { block: true })));
       expect(cuts.map(({ picture }) => !!picture.base.block)).toEqual([false, true]);
-      expect(draws[1].picture).toEqual({ content: cuts[1].content });
+      expect(draws[1].picture).toEqual({ content: cuts[1].content, rect: cuts[1].rect });
       expect(step).toHaveBeenCalledTimes(2);
       expect(hook).toMatchObject({ status: "ready", from: "block", soft: null });
     });
@@ -577,7 +579,7 @@ describe("when it is drawn", () => {
       expect(blockOf(h.live.doc)).toBe(before);
       expect(decodeBlock).toHaveBeenCalledTimes(1);
       expect(cuts.filter(({ picture }) => picture.base === raster)).toHaveLength(2);
-      expect(draws.at(-1).picture).toEqual({ content: cuts.at(-1).content });
+      expect(draws.at(-1).picture).toEqual({ content: cuts.at(-1).content, rect: cuts.at(-1).rect });
       expect(hook).toMatchObject({ status: "ready", from: "stored", soft: null });
     });
 
@@ -599,9 +601,9 @@ describe("when it is drawn", () => {
       // The copy is let go of once graded.
       expect((await copy.mock.results[0].value).width).toBe(0);
       // The soft one first, of the preview cut and graded.
-      expect(draws[0].picture).toEqual({ content: cuts[0].content });
+      expect(draws[0].picture).toEqual({ content: cuts[0].content, rect: cuts[0].rect });
       expect(cuts[0].picture.base).toBe(PREVIEW);
-      expect(draws[1].picture).toEqual({ content });
+      expect(draws[1].picture).toEqual({ content, rect: null });
       expect(hook).toMatchObject({ status: "ready", from: "whole" });
     });
 

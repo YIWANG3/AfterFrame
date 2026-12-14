@@ -13,10 +13,10 @@ import { drawMockup, mockupHidesPhoto } from "./mockupRender";
 
 /**
  * The artboard's background, W × H ctx px: a colour, a gradient, the photo's colours or
- * the photo blurred (`photo` and `short`, as composeArtboard has them).
+ * the photo blurred (`photo`, `photoRect` and `short`, as composeArtboard has them).
  */
-export function drawFill(ctx, { W, H, short, photo, bg, palette, limit }) {
-  drawCanvasBackground(ctx, bg, { W, H, source: photo, short, palette, limit });
+export function drawFill(ctx, { W, H, short, photo, photoRect = null, bg, palette, limit }) {
+  drawCanvasBackground(ctx, bg, { W, H, source: photo, sourceRect: photoRect, short, palette, limit });
 }
 
 /**
@@ -25,19 +25,20 @@ export function drawFill(ctx, { W, H, short, photo, bg, palette, limit }) {
  * @returns {boolean} whether the camera shows the photo itself, and nothing more is drawn
  *   of it (drawImageNode)
  */
-export function drawCamera(ctx, { contentRect, photo, mockup }) {
-  drawMockup(ctx, { asset: mockup.asset, spec: mockup.spec, contentRect, photo, image: mockup.image });
+export function drawCamera(ctx, { contentRect, photo, photoRect = null, mockup }) {
+  drawMockup(ctx, { asset: mockup.asset, spec: mockup.spec, contentRect, photo, photoRect, image: mockup.image });
   return mockupHidesPhoto(mockup.spec);
 }
 
 /** The photo at `contentRect`: its shadow, its rounded corners, the photo. */
-export function drawImageNode(ctx, { contentRect, short, photo, photoStyle }) {
+export function drawImageNode(ctx, { contentRect, short, photo, photoRect = null, photoStyle }) {
   drawPhotoShadow(ctx, contentRect, photoStyle, short);
   ctx.save();
   clipToPhoto(ctx, contentRect, photoStyle, short);
+  const r = photoRect ?? { x: 0, y: 0, width: photo.naturalWidth || photo.width, height: photo.naturalHeight || photo.height };
   ctx.drawImage(
     photo,
-    0, 0, photo.naturalWidth || photo.width, photo.naturalHeight || photo.height,
+    r.x, r.y, r.width, r.height,
     contentRect.x, contentRect.y, contentRect.width, contentRect.height,
   );
   ctx.restore();
@@ -52,6 +53,9 @@ export function drawImageNode(ctx, { contentRect, short, photo, photoStyle }) {
  * @param {number} o.short        the photo's short edge there: what the blur,
  *   the corners and the shadow are fractions of
  * @param {CanvasImageSource} o.photo  the content, already cut and graded
+ * @param {object|null} [o.photoRect]  the part of `photo` that is the photo, its px
+ *   ({ x, y, width, height }): all of it where not given. The split tool's under a LUT is
+ *   graded of the whole pixels around a cut at fractions of them (canvas2d.cutPicture)
  * @param {object} [o.bg]         canvas.bg
  * @param {object|null} [o.photoStyle]  canvas.photo
  * @param {object|null} [o.mockup]  { asset, spec, image }, as drawMockup takes them
@@ -59,9 +63,9 @@ export function drawImageNode(ctx, { contentRect, short, photo, photoStyle }) {
  * @param {object} [o.limit]      how large a canvas draws (canvasLimit.js), as drawCanvasBackground
  *   takes it
  */
-export function composeArtboard(ctx, { W, H, contentRect, short, photo, bg, photoStyle, mockup = null, palette, limit }) {
-  drawFill(ctx, { W, H, short, photo, bg, palette, limit });
+export function composeArtboard(ctx, { W, H, contentRect, short, photo, photoRect = null, bg, photoStyle, mockup = null, palette, limit }) {
+  drawFill(ctx, { W, H, short, photo, photoRect, bg, palette, limit });
   // On a camera's "screen" the photo plays back on its display instead.
-  if (mockup && drawCamera(ctx, { contentRect, photo, mockup })) return;
-  drawImageNode(ctx, { contentRect, short, photo, photoStyle });
+  if (mockup && drawCamera(ctx, { contentRect, photo, photoRect, mockup })) return;
+  drawImageNode(ctx, { contentRect, short, photo, photoRect, photoStyle });
 }

@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { affine, geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../../shared/editGeometry.mjs";
 import { SoftCanvas } from "../../../../testing/softCanvas";
-import { patchFeather, photoOf } from "../../doc/commands";
+import { boardOf, patchBoard, patchFeather, photoOf } from "../../doc/commands";
 import { resolveArtboard } from "../../doc/layout";
 import { openBoard, ownText } from "../../doc/testing/boardEdit";
 import { EXIF, envOf } from "../../doc/testing/todaysFrame";
@@ -62,6 +62,8 @@ const ALL = Object.values(corpusGroups()).flatMap((make) => make());
 const byName = (name) => ALL.find((each) => each.name === name);
 const layoutOf = (doc, of) => createTransition({ s1: of.s1, blobs: of.blobs, env: () => corpusEnv(of.exif) }).layoutOf(doc);
 const planOf = (of, target, sources = { [photoOf(of.doc).source.sid]: of.s1 }) => planDocument(of.doc, layoutOf(of.doc, of), target, { sources });
+// The same with margins: drawn in a frame.
+const framedOf = (of) => ({ ...of, doc: patchBoard(of.doc, { size: { ...boardOf(of.doc).size, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } } }) });
 // The calls made on a context, by its canvas's name.
 const callsOn = (on) => r.log.filter(([of]) => of === `${on}.ctx`).map(([, ...call]) => call);
 
@@ -378,9 +380,10 @@ describe("cutPicture", () => {
 
   // Not straightened, of a picture half the photo's size: the cut is at fractions of its
   // pixels. The whole pixels around it are cut as they are (nothing resampled before the
-  // grade) and graded, then the cut itself is taken of the graded ones, which go: where the
-  // plan's cut is, not up to half a pixel off.
-  it("grades the whole pixels around a straight cut of a smaller picture, then takes the cut of them", async () => {
+  // grade) and graded, and are the content; the cut is the part of them `rect` says, drawn
+  // into its place by paint(): where the plan's cut is, not up to half a pixel off, and
+  // nothing resampled on the main thread for it.
+  it("grades the whole pixels around a straight cut of a smaller picture, the cut a part of them", async () => {
     const of = byName("geometry/o1/q1-a0-fraction/text");
     const plan = planOf(of, { kind: "view", scale: 0.3 });
     const { cut, edit } = imageOf(plan).source;
@@ -394,19 +397,29 @@ describe("cutPicture", () => {
     const draws = r.log.filter(([, method]) => method === "drawImage");
     const cutDraw = draws.find(([, , , ...args]) => args.length === 8 && args[2] === around.w && args[3] === around.h);
     expect(cutDraw.slice(3)).toEqual([around.x, around.y, around.w, around.h, 0, 0, around.w, around.h]);
-    // The cut of the graded pixels, onto the content: the last draw.
-    const [, , from, ...rect] = half.last;
-    expect(from).toBe(r.nameOf(half.graded[0].out));
-    [box.x - around.x, box.y - around.y, box.w, box.h, 0, 0, Math.round(box.w), Math.round(box.h)]
-      .forEach((v, i) => expect(rect[i]).toBeCloseTo(v, 9));
-    expect([half.made.content.width, half.made.content.height]).toEqual([Math.round(box.w), Math.round(box.h)]);
-    expect(half.graded[0].out.width).toBe(0);
-    // In memory, as the graded one is: a palette background sampling it reads nothing back.
-    const name = r.nameOf(half.made.content);
-    expect(r.log.find(([on, method]) => on === name && method === "getContext")?.[3]).toBe(JSON.stringify({ willReadFrequently: true }));
+    // The graded pixels are the content, kept; the cut is a part of them, nothing drawn of
+    // them here.
+    expect(half.made.content).toBe(half.graded[0].out);
+    expect(half.made.content.width).toBe(around.w);
+    expect(r.log.filter(([, method, what]) => method === "drawImage" && what === r.nameOf(half.made.content))).toEqual([]);
+    const { rect } = half.made;
+    [[rect.x, box.x - around.x], [rect.y, box.y - around.y], [rect.width, box.w], [rect.height, box.h]]
+      .forEach(([v, want]) => expect(v).toBeCloseTo(want, 9));
+    // Drawn into its place, framed or not: the part, at the place's px.
+    for (const framed of [false, true]) {
+      const view = framed ? planOf(framedOf(of), { kind: "view", scale: 0.3 }) : plan;
+      if (framed) expect(view.fill.drawn).toBe(true);
+      const canvas = document.createElement("canvas");
+      paint(view, await prepare(view, {}), canvas.getContext("2d"), { picture: half.made, layers: false });
+      const draw = r.log.filter(([on, method, what]) => on === `${r.nameOf(canvas)}.ctx` && method === "drawImage" && what === r.nameOf(half.made.content)).at(-1);
+      const { place } = imageOf(view);
+      [rect.x, rect.y, rect.width, rect.height, place.x, place.y, place.w, place.h]
+        .forEach((v, i) => expect(draw[3 + i], `${framed ? "framed" : "alone"}, argument ${i}`).toBeCloseTo(v, 6));
+    }
     // Of the photo itself the cut is of whole pixels: cut, graded and given as it is.
     const whole = await cutOf(of, plan, () => null, 1);
     expect(whole.made.content).toBe(whole.graded[0].out);
+    expect(whole.made.rect).toBeNull();
     expect(whole.made.content.width).toBe(Math.round(cut.width));
   });
 
