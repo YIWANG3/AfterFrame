@@ -22,6 +22,7 @@ const { readRaw, pixelAt } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 const {
   writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
+  EDGE_BAND,
 } = require("./helpers/parity");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
@@ -96,6 +97,8 @@ test.beforeAll(async () => {
     o6: ["o6.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 6 })],
     o8: ["o8.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 8 })],
     edited: ["edited.png", (file) => writeBlocks(file, { width: 1600, height: 1000, format: "png" })],
+    // 11d's: black and white stripes in its middle, hard edges a soft stage loses.
+    edges: ["edges.png", (file) => writeBlocks(file, { width: 1600, height: 1000, format: "png", edge: true })],
     margins: ["margins.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
     gradient: ["gradient.png", (file) => writeGradient(file)],
     translucent: ["translucent.png", (file) => writeTranslucent(file)],
@@ -415,6 +418,76 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
   expect(worst).toBeLessThanOrEqual(24);
 });
 
+// ── 9b: the layers, drawn as the file draws them (R5's C0) ───────────────────
+
+// A text layer of the editor's (createDefaultLayer's fields), dark on the greys.
+const textLayer = (id, rest) => ({
+  id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 110, fontWeight: 800, bold: false, italic: false,
+  underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#202020", fillOpacity: 100, gradientFrom: "#202020", gradientFromOpacity: 100,
+  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1,
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80,
+  bgPadTop: 15, bgPadRight: 25, bgPadBottom: 15, bgPadLeft: 25,
+  shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4, shadowBlur: 8,
+  glow: false, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 16, glowIntensity: 2, ...rest,
+});
+const glowOf = (blur, passes) => ({ glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: blur, glowIntensity: passes });
+const shadowOf = (x, y, blur) => ({ shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: x, shadowY: y, shadowBlur: blur });
+
+test("9b: renderPreviewAt's layers are the file's: glows, shadows, outlines, a gradient, and behind the subject", async () => {
+  await open(photos.greys);
+  await backdoor("loadTestDepth", await nearOnTheRight());
+  const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+  const sticker = (id, rest) => ({
+    id, type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.5, y: 0.5,
+    rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, glow: false, shadow: false, ...rest,
+  });
+  await backdoor("setTestLayers", [
+    textLayer("glowing", { text: "Glow", x: 0.22, y: 0.2, strokeEnabled: true, strokeColor: "#f0f0f0", strokeWidth: 6, ...glowOf(24, 2), ...shadowOf(0, 30, 8) }),
+    textLayer("gradient", { text: "Fade", x: 0.22, y: 0.5, rotation: -12, fillMode: "gradient", strokeEnabled: true, strokeWidth: 4, ...shadowOf(20, 24, 10) }),
+    sticker("outlined", { x: 0.22, y: 0.8, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10) }),
+    // Over the far half and the near one, behind what is near (the right half).
+    textLayer("behind-text", { text: "Behind", x: 0.62, y: 0.3, fontSize: 160, zPosition: 0.5, ...shadowOf(0, 20, 6) }),
+    sticker("behind-sticker", { x: 0.55, y: 0.72, scale: 0.3, zPosition: 0.5, outlineWidth: 8, outlineColor: "#f0f0f0", outlineOpacity: 100 }),
+  ]);
+  await backdoor("selectLayers", []);
+  await expect(ctx.window.locator('[data-editor-layer-wrapper="behind-sticker"]')).toBeAttached();
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await settled();
+  const file = await save("layers-9b");
+  for (const scale of [1, 0.5]) {
+    const shown = await previewRaw(ctx.window, scale, { layers: true });
+    const inFile = await fileRaw(file, shown.width, shown.height);
+    const diff = meanDiff(shown, inFile);
+    // What the layers are of it: the photo alone against the same file.
+    const bare = meanDiff(await previewRaw(ctx.window, scale), inFile);
+    note(`9b at ${scale}: mean difference, renderPreviewAt with its layers against the file`, round(diff));
+    note(`9b at ${scale}: and without them`, round(bare));
+    expect(bare, `the layers are what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(2);
+  }
+  // Behind the subject indeed: the sticker behind it is drawn over the far half (left of
+  // the middle) and not over the near one, in renderPreviewAt as in the file.
+  const withLayers = await previewRaw(ctx.window, 1, { layers: true });
+  const bare = await previewRaw(ctx.window, 1);
+  const apartOver = (x0, x1) => {
+    const y = Math.round(0.72 * withLayers.height);
+    let sum = 0;
+    let n = 0;
+    for (let x = Math.round(x0 * withLayers.width); x < Math.round(x1 * withLayers.width); x++) {
+      const i = (y * withLayers.width + x) * 4;
+      for (let c = 0; c < 3; c++) sum += Math.abs(withLayers.data[i + c] - bare.data[i + c]);
+      n += 3;
+    }
+    return sum / n;
+  };
+  const far = apartOver(0.42, 0.48);
+  const near = apartOver(0.6, 0.68);
+  note("9b: the sticker behind the subject, over the far half and over the near one (mean difference from the bare photo)", { far: round(far), near: round(near) });
+  expect(far, "drawn over what is far").toBeGreaterThan(20);
+  expect(near, "hidden by what is near").toBeLessThan(2);
+});
+
 // ── 10: a template's text ────────────────────────────────────────────────────
 
 // bar-id on the camera's photo, saved: what the two tests below compare, made once.
@@ -701,8 +774,10 @@ async function wheelZoom(factor) {
 
 // How sharp the stage is against renderPreviewAt, over the middle of the stage: the
 // screenshot's Laplacian RMS over that of renderPreviewAt drawn at the screen's size, the
-// same part of the content.
-async function sharpness() {
+// same part of the content. `soft`: also renderPreviewAt drawn at half that density and
+// stretched to it, over the same (`soft`, its RMS over the sharp one's): what a stage
+// drawn soft reads, that the measure tells from a sharp one (11d).
+async function sharpness({ soft = false } = {}) {
   const s = await state();
   const c = s.outputContentRect;
   const { left, width, height } = s.stageBounds;
@@ -734,7 +809,10 @@ async function sharpness() {
   part.h = Math.min(part.h, drawn.height - part.y);
   const ofDrawn = cropOf(drawn, part);
   const ofScreen = cropOf(screen, { x: 0, y: 0, w: part.w, h: part.h });
-  return { ratio: laplacianRms(ofScreen) / laplacianRms(ofDrawn), shown: round((c.width * k) / boardW, 3), size: [part.w, part.h] };
+  const got = { ratio: laplacianRms(ofScreen) / laplacianRms(ofDrawn), shown: round((c.width * k) / boardW, 3), size: [part.w, part.h] };
+  if (!soft) return got;
+  const half = await resizedRaw(await previewRaw(ctx.window, scale / 2), drawn.width, drawn.height);
+  return { ...got, soft: laplacianRms(cropOf(half, part)) / laplacianRms(ofDrawn) };
 }
 
 test("11b: without a frame, turned, mirrored, straightened and cropped, the stage is renderPreviewAt, as sharp", async () => {
@@ -778,6 +856,32 @@ test("11c: the sharp raster, without a frame and in one, the stage is renderPrev
   await inCiWindowToo("11c, 4:5 margins", framed, async () => {
     await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
   });
+});
+
+// 11d (R5's C0): the stage at about 100 % against renderPreviewAt, as sharp, on a photo
+// with hard edges (writeBlocks' `edge`), which 11b's smooth gradient at 100 % is not
+// (SHARPNESS's note). Held to EDGE_SHARPNESS by platform, as 11b to SHARPNESS: not softer
+// than renderPreviewAt by a tenth. darwin: R5's C0, 2026-12-14, this Mac at dpr 2 on the GPU.
+// software: not measured yet (the first CI run with it gives it); until then, darwin's.
+const EDGE_SHARPNESS = { darwin: 0.9 };
+
+test("11d: at about 100 %, a photo's hard edges are as sharp on the stage as renderPreviewAt draws them", async () => {
+  test.setTimeout(120_000);
+  await open(photos.edges);
+  await setGeometry({ orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+  await settled();
+  await wheelZoom((await previewRaw(ctx.window, 1)).width / ((await state()).outputContentRect.width * (await ctx.window.evaluate(() => devicePixelRatio))));
+  const hundred = await sharpness({ soft: true });
+  note("11d: sharpness at about 100 %, the screenshot's over renderPreviewAt's; soft: renderPreviewAt at half its density, stretched, over itself", hundred);
+  const gpu = await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus());
+  const key = gpu.gpu_compositing === "disabled_software" ? "software" : process.platform;
+  const wanted = EDGE_SHARPNESS[key] ?? EDGE_SHARPNESS.darwin;
+  note("11d: held to", { [key]: wanted, measured: key in EDGE_SHARPNESS, compositing: gpu.gpu_compositing });
+  // The stripes are where it is measured: its middle is the photo's (EDGE_BAND).
+  expect(EDGE_BAND.x0 < 0.5 && EDGE_BAND.x1 > 0.5 && EDGE_BAND.y0 < 0.5 && EDGE_BAND.y1 > 0.5).toBe(true);
+  // The measure tells a picture drawn soft from a sharp one.
+  expect(hundred.soft, "renderPreviewAt at half its density, stretched").toBeLessThan(wanted);
+  expect(hundred.ratio, "the stage at about 100 %").toBeGreaterThanOrEqual(wanted);
 });
 
 // ── 12: back from another tool ───────────────────────────────────────────────

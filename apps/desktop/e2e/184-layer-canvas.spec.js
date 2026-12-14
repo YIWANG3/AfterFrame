@@ -1,0 +1,479 @@
+// The stage's layers as R5 draws them (docs/edit-document.md, R5: the layers on a canvas,
+// F19's end). What holds of the stage's text and stickers whichever draws them, the DOM
+// (today) or a canvas of the layers (R5's C4): each text's hit box is round its ink, text
+// zoomed in stays sharp, the stage's glow, shadow and outline are the file's, what is
+// dragged wholly off the artboard is seen on the stage and is in no file, a hidden layer
+// has no pixels, and a handwriting on the artboard is hit where its ink is.
+// R5's plan numbered this spec 180 (180 to 183 were taken on main since).
+//
+// Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
+// pixels; each number measured goes into the test's annotations and to stdout.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const sharp = require("sharp");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
+const { captureElement } = require("./helpers/screenshot");
+const { registerPhoto } = require("./helpers/slices");
+const { laplacianRms } = require("./helpers/parity");
+
+// libvips keeps a file it has read open: on Windows the app then cannot write that name.
+sharp.cache(false);
+
+let ctx;
+let tmp;
+const photos = {};
+const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const state = () => backdoor("getState");
+const note = (type, value) => {
+  const description = typeof value === "string" ? value : JSON.stringify(value);
+  test.info().annotations.push({ type, description });
+  console.log(`[184] ${type}: ${description}`);
+};
+const round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
+
+// The photos' grounds: a light grey the dark words stand on, and a mid grey a white glow
+// and a black shadow both show on.
+const PAPER = 200;
+const MID = 128;
+const MAGENTA = "#ff00ff";
+
+async function writePlain(file, { width, height, grey }) {
+  await sharp({ create: { width, height, channels: 3, background: { r: grey, g: grey, b: grey } } }).png().toFile(file);
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-layer-canvas-"));
+  ctx = await launchApp({ testName: "layer-canvas" });
+  const made = {
+    paper: ["paper.png", { width: 1600, height: 1000, grey: PAPER }],
+    mid: ["mid.png", { width: 1600, height: 1000, grey: MID }],
+    // A portrait photo: room beside it on the screen for what is dragged off it.
+    tall: ["tall.png", { width: 1000, height: 1600, grey: PAPER }],
+  };
+  for (const [key, [name, how]] of Object.entries(made)) {
+    photos[key] = path.join(tmp, name);
+    await writePlain(photos[key], how);
+    await registerPhoto(ctx.window, photos[key]);
+  }
+  // The handwriting modal's provider (24-handwriting): the mock one, set through the app's
+  // own settings, which renders the words locally in the sidecar.
+  await ctx.window.evaluate(() => window.mediaWorkspace.updateAiPreferences({
+    kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" },
+  }));
+});
+
+test.afterAll(async () => {
+  await closeApp(ctx?.app, ctx?.userDataDir);
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test.afterEach(async () => {
+  if (await backdoor("getEditorOpen")) await expectSoundDocument(ctx.window);
+});
+
+// ── Steps ────────────────────────────────────────────────────────────────────
+
+async function open(file, tool = "text") {
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await openEditorOn(ctx.window, file);
+  await openTool(ctx.window, tool);
+  await backdoor("waitForRender");
+}
+
+// A text layer with every field the editor gives one (textState.createDefaultLayer's).
+const text = (id, rest) => ({
+  id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 90, fontWeight: 400, bold: false, italic: false,
+  underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#202020", fillOpacity: 100, gradientFrom: "#202020", gradientFromOpacity: 100,
+  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1,
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80,
+  bgPadTop: 15, bgPadRight: 25, bgPadBottom: 15, bgPadLeft: 25,
+  shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4, shadowBlur: 8,
+  glow: false, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 16, glowIntensity: 2, ...rest,
+});
+const glowOf = (blur, passes) => ({ glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: blur, glowIntensity: passes });
+const shadowOf = (x, y, blur) => ({ shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: x, shadowY: y, shadowBlur: blur });
+
+// The layers on, none selected, their fonts loaded and drawn; the pointer off the stage.
+async function putLayers(layers) {
+  await backdoor("setTestLayers", layers);
+  await backdoor("selectLayers", []);
+  for (const { id } of layers) await expect(ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`)).toBeAttached();
+  await settle();
+}
+async function settle() {
+  await ctx.window.mouse.move(2, 2);
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await backdoor("waitForRender");
+  await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
+}
+
+// A layer's hit box (its wrapper's first child, TextCanvas), as the page has it: of a turned
+// one, the box round it as it is turned.
+const hitBox = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+
+// The editor's viewport as a screenshot: RGBA, `k` its px per css px, `box` where it is.
+async function viewShot() {
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const box = await view.boundingBox();
+  const { data, info } = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { raw: { data, width: info.width, height: info.height }, k: info.width / box.width, box };
+}
+
+// A page rect (css px) as the screenshot's px, grown by `grow` css px each way, inside it.
+function onShot({ raw, k, box }, rect, grow = 0) {
+  const x0 = Math.max(0, Math.floor((rect.x - box.x - grow) * k));
+  const y0 = Math.max(0, Math.floor((rect.y - box.y - grow) * k));
+  const x1 = Math.min(raw.width, Math.ceil((rect.x - box.x + rect.width + grow) * k));
+  const y1 = Math.min(raw.height, Math.ceil((rect.y - box.y + rect.height + grow) * k));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+// The box round the pixels of `area` that `is` says are ink, in css px of the page, and
+// how many there are: { x, y, width, height, count }, null with none.
+function inkBox(shot, area, is) {
+  const { raw, k, box } = shot;
+  let [left, top, right, bottom, count] = [Infinity, Infinity, -Infinity, -Infinity, 0];
+  for (let y = area.y; y < area.y + area.h; y++) {
+    for (let x = area.x; x < area.x + area.w; x++) {
+      const i = (y * raw.width + x) * 4;
+      if (!is(raw.data[i], raw.data[i + 1], raw.data[i + 2])) continue;
+      count += 1;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + 1);
+      bottom = Math.max(bottom, y + 1);
+    }
+  }
+  if (!count) return null;
+  return { x: box.x + left / k, y: box.y + top / k, width: (right - left) / k, height: (bottom - top) / k, count };
+}
+const darkerThan = (ground, by) => (r, g, b) => Math.max(ground - r, ground - g, ground - b) > by;
+const isMagenta = (r, g, b) => r > 150 && b > 150 && g < 110;
+const sides = (r) => ({ left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height });
+
+function cropOf(raw, { x, y, w, h }) {
+  const data = Buffer.alloc(w * h * 4);
+  for (let row = 0; row < h; row++) raw.data.copy(data, row * w * 4, ((y + row) * raw.width + x) * 4, ((y + row) * raw.width + x + w) * 4);
+  return { data, width: w, height: h };
+}
+
+// The view zoomed by the wheel about `at` (page px) until it is `factor` of the fit
+// (viewTransform.scale), as 173's wheelZoom zooms: ×e^(0.003 px) a wheel event.
+async function zoomAt(at, factor) {
+  for (let i = 0; i < 80; i++) {
+    const now = (await state()).viewTransform?.scale ?? 1;
+    if (Math.abs(Math.log(now / factor)) < 0.02) break;
+    const deltaY = Math.max(-80, Math.min(80, -Math.log(factor / now) / 0.003));
+    await ctx.window.evaluate(({ p, d }) => {
+      document.elementFromPoint(p.x, p.y).dispatchEvent(new WheelEvent("wheel", {
+        deltaY: d, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, composed: true,
+      }));
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { p: at, d: deltaY });
+  }
+  await settle();
+  // The stage's picture of the photo, as large as it is shown.
+  await expect.poll(async () => (await backdoor("getPlanCanvas")).settled, { timeout: 10_000 }).toBe(true);
+}
+
+// ── 1: each text's hit box is round its ink ───────────────────────────────────
+
+// Measured (R5's C0, 2026-12-14, this Mac's default window at dpr 2, CI's window and the
+// one with the layers panel): the annotations. The ink inside the box with HANG css px to
+// spare, and as much of the box as INK says: the box is not a size of its own. A script's
+// strokes reach past the advance it is set in: Caveat's last stroke by up to SCRIPT_HANG
+// of its size (its em, the box's height over the line height; 0.138 em measured at C0),
+// past what the file draws even (DL keeps strokeLW + 4 px round the words; R5's 乙5).
+const HANG = 2;
+const SCRIPT_HANG = { Caveat: 0.16 };
+const INK = { least: 0.35, most: 1.0 };
+const FONTS = [
+  ["inter", { text: "Hm Inter", fontWeight: 800 }, 0.27, 0.2],
+  ["playfair", { text: "Playfair", fontFamily: "Playfair Display" }, 0.73, 0.2],
+  ["caveat", { text: "Caveat hand", fontFamily: "Caveat", fontSize: 110 }, 0.27, 0.5],
+  ["noto", { text: "中文字体", fontFamily: "Noto Sans SC" }, 0.73, 0.5],
+  ["lines", { text: "Two\nlines", fontFamily: "Space Mono", fontSize: 70 }, 0.27, 0.8],
+  ["turned", { text: "Turned", fontFamily: "Plus Jakarta Sans", rotation: 30 }, 0.73, 0.8],
+];
+
+test("1: each text's hit box is round its ink, in several fonts, on two lines and turned", async () => {
+  await open(photos.paper);
+  const layers = FONTS.map(([id, rest, x, y]) => text(id, { ...rest, x, y }));
+  await putLayers(layers);
+  const shot = await viewShot();
+  const problems = [];
+  for (const layer of layers) {
+    const { id, fontFamily, lineHeight, rotation } = layer;
+    const hit = await hitBox(id);
+    const ink = inkBox(shot, onShot(shot, hit, 24), darkerThan(PAPER, 40));
+    if (!ink) {
+      problems.push(`${id}: no ink`);
+      continue;
+    }
+    // A turned one's box is the box round it turned: its size is the words' and its corners'.
+    const lines = layer.text.split("\n").length;
+    const em = rotation ? null : hit.height / (lines * lineHeight);
+    const hang = HANG + (em && SCRIPT_HANG[fontFamily] ? SCRIPT_HANG[fontFamily] * em : 0);
+    const [h, i] = [sides(hit), sides(ink)];
+    const past = { left: h.left - i.left, top: h.top - i.top, right: i.right - h.right, bottom: i.bottom - h.bottom };
+    const share = { across: ink.width / hit.width, down: ink.height / hit.height };
+    note(`1 ${id}: the ink past the hit box (css px), its share of the box, the em`, {
+      past: Object.fromEntries(Object.entries(past).map(([k, v]) => [k, round(v)])),
+      share: { across: round(share.across, 3), down: round(share.down, 3) }, em: em && round(em), hang: round(hang),
+    });
+    for (const [side, by] of Object.entries(past)) if (by > hang) problems.push(`${id}: ink ${round(by)} css px past the box's ${side}`);
+    for (const [way, of] of Object.entries(share)) {
+      const most = INK.most + (2 * hang) / (way === "across" ? hit.width : hit.height);
+      if (of < INK.least || of > most) problems.push(`${id}: the ink ${round(of, 3)} of the box ${way}`);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
+// ── 2: zoomed in, the text is sharp ─────────────────────────────────────────
+
+// Sharpness at 400 % of the fit: the Laplacian RMS of the screenshot's part of the text
+// over that of the same part at the fit stretched to the size it has now, as a picture of
+// it at the fit's density would be seen. A stage that draws the text again at the screen's
+// density reads well above 1, one that stretches what it drew at the fit about 1. Measured
+// (R5's C0, the DOM's text, three windows): the annotations; held above SHARP.
+const SHARP = 1.6;
+
+test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", async () => {
+  await open(photos.paper);
+  await putLayers([text("sharp", { text: "Sharp edges", fontWeight: 700, fontSize: 70, x: 0.5, y: 0.5 })]);
+  const fit = await viewShot();
+  const fitBox = await hitBox("sharp");
+  await zoomAt({ x: fitBox.x + fitBox.width / 2, y: fitBox.y + fitBox.height / 2 }, 4);
+  const zoomed = await viewShot();
+  const box = await hitBox("sharp");
+  const s = await state();
+  const { left, width, height } = s.stageBounds;
+  // The part of the text on the stage now, as fractions of its box.
+  const seen = {
+    x0: Math.max(box.x, zoomed.box.x + left + 8), y0: Math.max(box.y, zoomed.box.y + 8),
+    x1: Math.min(box.x + box.width, zoomed.box.x + left + width - 8), y1: Math.min(box.y + box.height, zoomed.box.y + height - 8),
+  };
+  expect(seen.x1 - seen.x0, "some of the text is on the stage").toBeGreaterThan(40);
+  const u = { x0: (seen.x0 - box.x) / box.width, x1: (seen.x1 - box.x) / box.width, y0: (seen.y0 - box.y) / box.height, y1: (seen.y1 - box.y) / box.height };
+  const now = onShot(zoomed, { x: seen.x0, y: seen.y0, width: seen.x1 - seen.x0, height: seen.y1 - seen.y0 });
+  const then = onShot(fit, { x: fitBox.x + u.x0 * fitBox.width, y: fitBox.y + u.y0 * fitBox.height, width: (u.x1 - u.x0) * fitBox.width, height: (u.y1 - u.y0) * fitBox.height });
+  const ofNow = cropOf(zoomed.raw, now);
+  const thenPart = cropOf(fit.raw, then);
+  const { data, info } = await sharp(thenPart.data, { raw: { width: then.w, height: then.h, channels: 4 } })
+    .resize(now.w, now.h, { fit: "fill", kernel: "cubic" }).raw().toBuffer({ resolveWithObject: true });
+  const stretched = { data, width: info.width, height: info.height };
+  const ratio = laplacianRms(ofNow) / laplacianRms(stretched);
+  note("2: zoom, the box's width now over at the fit, and the sharpness against the fit stretched", { zoom: round(s.viewTransform?.scale ?? 1, 3), widths: round(box.width / fitBox.width, 3), ratio: round(ratio, 3), size: [now.w, now.h] });
+  expect(box.width / fitBox.width, "zoomed in about 4 times").toBeGreaterThan(3.5);
+  expect(ratio).toBeGreaterThanOrEqual(SHARP);
+});
+
+// ── 3: the stage's glow, shadow and outline are the file's ──────────────────
+
+// The stage's screenshot against the saved file made as large, over each layer's third of
+// the output, where either has ink: the mean difference, the file moved by up to REACH px
+// where they lie best on each other (a text sits a few px higher in today's file: 123).
+// Today the DOM draws the stage and a canvas the file: LIMIT is what C0 measured (the
+// annotations), a ceiling R5's C4 brings down to what one drawing on both reads.
+const REACH = 16;
+const LIMIT = { text: 60, sticker: 30 };
+
+test("3: text and a sticker with a glow, a shadow and an outline: the stage against the file", async () => {
+  test.setTimeout(120_000);
+  await open(photos.mid);
+  const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+  const layers = [
+    text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6, fillColor: "#f0f0f0", ...glowOf(20, 2), ...shadowOf(0, 24, 8) }),
+    text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16, 2), ...shadowOf(20, 24, 10) }),
+    {
+      id: "fx-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 5 / 6, y: 0.5,
+      rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10),
+    },
+  ];
+  await putLayers(layers);
+  const file = path.join(tmp, "fx.png");
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  await settle();
+  const shot = await viewShot();
+  const rect = (await state()).outputRect;
+  const at = { x: Math.round(rect.x * shot.k), y: Math.round(rect.y * shot.k), w: Math.round(rect.width * shot.k), h: Math.round(rect.height * shot.k) };
+  const screen = cropOf(shot.raw, at);
+  const { data, info } = await sharp(file).ensureAlpha().resize(at.w, at.h, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+  const saved = { data, width: info.width, height: info.height };
+  for (const layer of layers) {
+    const apart = (dx, dy) => {
+      const x0 = Math.round((layer.x - 1 / 6) * at.w) + REACH, x1 = Math.round((layer.x + 1 / 6) * at.w) - REACH;
+      let sum = 0, drawn = 0;
+      for (let y = REACH; y < at.h - REACH; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * at.w + x) * 4, j = ((y + dy) * at.w + x + dx) * 4;
+          let diff = 0, ink = 0;
+          for (let c = 0; c < 3; c++) {
+            diff = Math.max(diff, Math.abs(screen.data[i + c] - saved.data[j + c]));
+            ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(saved.data[j + c] - MID));
+          }
+          if (ink <= 4) continue;
+          drawn += 1;
+          sum += diff;
+        }
+      }
+      return drawn ? sum / drawn : Infinity;
+    };
+    let best = apart(0, 0);
+    let off = [0, 0];
+    if (layer.type === "text") {
+      for (let dy = -REACH; dy <= REACH; dy++) for (let dx = -REACH; dx <= REACH; dx++) {
+        const d = apart(dx, dy);
+        if (d < best) [best, off] = [d, [dx, dy]];
+      }
+    }
+    note(`3 ${layer.id}: mean difference where there is ink, at the best offset (the file moved by)`, { best: round(best), at: off, unmoved: round(apart(0, 0)) });
+    expect(best, layer.id).toBeLessThanOrEqual(LIMIT[layer.type]);
+  }
+});
+
+// ── 4: dragged wholly off the artboard ───────────────────────────────────────
+
+// A layer grabbed at its middle and put down with its middle at `to`.
+async function dragTo(id, to) {
+  const from = await hitBox(id);
+  await ctx.window.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(to.x, to.y, { steps: 12 });
+  await ctx.window.mouse.up();
+  await backdoor("waitForRender");
+}
+// Clear of where the canvas snaps what is dragged (within 6 px), as 141 and 159 have it.
+const CLEAR_OF_SNAP_PX = 16;
+
+async function savedMagenta(name) {
+  const file = path.join(tmp, `${name}.png`);
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) if (isMagenta(data[i], data[i + 1], data[i + 2])) count += 1;
+  return { count, size: [info.width, info.height] };
+}
+
+// Off the artboard, wholly: seen on the stage where its hit box is, in no file (R5's 甲2:
+// what is dragged off stays seen). A text on the photo with no margin stays the photo's
+// (attached; 159); one of the user's own on an artboard with margins is the artboard's.
+for (const how of ["attached to the photo", "on the artboard"]) {
+  test(`4: a text ${how}, dragged wholly off the artboard, is seen on the stage and is in no file`, async () => {
+    await open(photos.tall);
+    const onBoard = how === "on the artboard";
+    if (onBoard) {
+      await backdoor("setPad", { top: 0.04, right: 0.04, bottom: 0.04, left: 0.04 });
+      await expect.poll(async () => (await state()).canvasPad?.right).toBe(0.04);
+    }
+    await putLayers([text("away", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, ...(onBoard ? { fromPreset: true } : null) })]);
+    const s = await state();
+    expect(s.artboardLayers.some(({ id }) => id === "away"), "on the artboard").toBe(onBoard);
+    const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+    const board = { x: view.x + s.outputRect.x, y: view.y + s.outputRect.y, w: s.outputRect.width, h: s.outputRect.height };
+    const { width } = await hitBox("away");
+    await dragTo("away", { x: board.x + board.w + CLEAR_OF_SNAP_PX + width / 2, y: board.y + board.h * 0.4 });
+    await settle();
+    const box = await hitBox("away");
+    expect(box.x, `${JSON.stringify(box)} right of the artboard's right at ${board.x + board.w}`).toBeGreaterThan(board.x + board.w);
+    const after = await state();
+    expect(after.attachedLayers.includes("away"), "the photo's still").toBe(!onBoard);
+    const shot = await viewShot();
+    const ink = inkBox(shot, onShot(shot, box, 4), isMagenta);
+    note(`4 ${how}: on the stage, its ink and its hit box`, { ink, box });
+    expect(ink?.count ?? 0, "seen on the stage").toBeGreaterThan(200);
+    const inside = sides(box);
+    expect(ink.x, "where its hit box is").toBeGreaterThanOrEqual(inside.left - HANG);
+    expect(ink.x + ink.width, "where its hit box is").toBeLessThanOrEqual(inside.right + HANG);
+    const saved = await savedMagenta(`off-${onBoard ? "board" : "photo"}`);
+    note(`4 ${how}: magenta pixels in the file`, saved);
+    expect(saved.count, "in no file").toBe(0);
+  });
+}
+
+// ── 5: a hidden layer ────────────────────────────────────────────────────────
+
+test("5: a hidden layer has no pixels on the stage", async () => {
+  await open(photos.paper);
+  await putLayers([text("hidden", { text: "Hidden", fontSize: 140, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5 })]);
+  const view = { x: 0, y: 0, w: 0, h: 0 };
+  const all = async () => {
+    const shot = await viewShot();
+    return inkBox(shot, { ...view, w: shot.raw.width, h: shot.raw.height }, isMagenta)?.count ?? 0;
+  };
+  const shown = await all();
+  expect(shown, "seen before it is hidden").toBeGreaterThan(500);
+  await backdoor("setLayerFields", ["hidden"], { visible: false });
+  await settle();
+  const hidden = await all();
+  note("5: magenta pixels on the stage, shown and hidden", { shown, hidden });
+  expect(hidden).toBe(0);
+});
+
+// ── 6: a handwriting on the artboard ─────────────────────────────────────────
+
+// Through the modal, as a sticker of its own (24-handwriting's addHandwriting).
+async function addHandwriting(words) {
+  const before = (await state()).layers.map(({ id }) => id);
+  await ctx.window.getByTitle("AI handwriting").click();
+  await ctx.window.getByTestId("handwriting-text-input").fill(words);
+  await ctx.window.getByTestId("handwriting-generate").click();
+  await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
+  await ctx.window.getByTestId("handwriting-add").click();
+  await expect.poll(async () => (await state()).layers.length).toBe(before.length + 1);
+  return (await state()).layers.find(({ id }) => !before.includes(id)).id;
+}
+
+// Its hit box is the box round its ink, as the picture it is drawn from is its ink (R4:
+// handwriting by its ink, TextCanvas.stickerShape): the matte crops the generation to its
+// ink with a margin of 1.5 % of the generation's long side (render/handwritingMatte.js),
+// the same all round. So the ink's box is the hit box less one margin, each side within
+// EDGE css px of the others (measured, C0: the annotations), the margin a small part of
+// the box.
+const EDGE = 2;
+const MARGIN_OF_BOX = 0.15;
+
+test("6: a handwriting on the artboard is hit where its ink is", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper, "frame");
+  await backdoor("setPad", { bottom: 0.3 });
+  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.3);
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect.poll(async () => (await state()).canvasBg?.color ?? null).toBe("#000000");
+  await openTool(ctx.window, "text");
+  const id = await addHandwriting("墨迹的框");
+  await backdoor("waitForRender");
+  // Into the middle of the black margin below the photo.
+  const s = await state();
+  const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  const photoBottom = view.y + s.outputContentRect.y + s.outputContentRect.height;
+  const boardBottom = view.y + s.outputRect.y + s.outputRect.height;
+  await dragTo(id, { x: view.x + s.outputRect.x + s.outputRect.width / 2, y: (photoBottom + boardBottom) / 2 });
+  await backdoor("selectLayers", []);
+  await settle();
+  expect((await state()).artboardLayers.some((layer) => layer.id === id && layer.kind === "own"), "on the artboard").toBe(true);
+  const hit = await hitBox(id);
+  const shot = await viewShot();
+  // White ink on the black margin, the box grown into the margin only.
+  const ink = inkBox(shot, onShot(shot, hit, 12), (r, g, b) => Math.min(r, g, b) > 60);
+  expect(ink, "its ink on the stage").not.toBe(null);
+  const [h, i] = [sides(hit), sides(ink)];
+  const inside = { left: i.left - h.left, top: i.top - h.top, right: h.right - i.right, bottom: h.bottom - i.bottom };
+  const margin = (inside.left + inside.top + inside.right + inside.bottom) / 4;
+  note("6: the ink's box inside the hit box by (css px), and the hit box", { ...Object.fromEntries(Object.entries(inside).map(([k, v]) => [k, round(v)])), hit });
+  for (const [side, by] of Object.entries(inside)) expect(Math.abs(by - margin), `the ink's ${side} a margin in from the box's`).toBeLessThanOrEqual(EDGE);
+  expect(margin, "a margin, not a box of another shape").toBeGreaterThanOrEqual(-EDGE);
+  expect(margin).toBeLessThanOrEqual(MARGIN_OF_BOX * Math.max(hit.width, hit.height));
+});
