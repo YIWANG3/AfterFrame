@@ -1762,22 +1762,26 @@ test("under a LUT, a background of the photo's colours or of it blurred is in Sp
 
 // Where Split's picture is under a LUT, from the preview (canvas2d.cutPicture): the preview
 // cut, turned and straightened at its own pixels, then graded, then drawn into its place; the
-// discs where the file's are, within a px of the stage's, and the picture as the file is
-// within 3 levels on average. Turned a quarter and mirrored and straightened by 7°; and
-// straight, the crop's edges at fractions of the preview's px (the whole px around them cut
-// and graded, the crop taken of them after). At 50 and 100 %. Mean grey of stripes, flat
-// colours or rows cannot tell where a picture is.
+// discs where the file's are, within half a px of the stage's (pixel centres to pixel
+// centres, each axis by its own ratio), and the picture as the file is within 3 levels on
+// average. Turned a quarter and mirrored and straightened by 7°; and straight, the crop's
+// edges at fractions of the preview's px (the whole px around them cut and graded, the crop
+// drawn of them into its place). At 50 and 100 %. Straight, the mean difference is also held
+// to that of the same crop without the LUT's grade (its strength 0), in the same window,
+// within half a level: of a crop resampled before the grade it was a level more in either
+// window. Mean grey of stripes, flat colours or rows cannot tell where a picture is.
 test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
-  test.setTimeout(300_000);
+  test.setTimeout(360_000);
   await libraryLut("Square", SQUARE);
   const photo = await discsOnWaves(2400, 1600);
   const cases = [
-    ["turned, mirrored and 7°", { orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }],
-    ["straight", { angle: 0, crop: { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 } }],
+    ["turned, mirrored and 7°", { orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, [50, 100]],
+    ["straight", { angle: 0, crop: { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 } }, [0, 50, 100]],
   ];
-  for (const [how, geometry] of cases) {
-    for (const percent of [50, 100]) {
+  for (const [how, geometry, percents] of cases) {
+    let plain = null;
+    for (const percent of percents) {
       const what = `${how}, ${percent} %`;
       await openOn(photo);
       await chooseLut("Square", percent);
@@ -1789,17 +1793,19 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
       await saveAs(saved);
       await clearToasts();
       const file = await readRaw(saved);
-      const k = file.width / stage.width;
+      const [kx, ky] = [file.width / stage.width, file.height / stage.height];
       const apart = DISCS.map(({ rgb }) => {
         const [a, b] = [markCentroid(file, rgb), markCentroid(stage, rgb)];
         expect(a?.count, `${what}: the disc ${rgb} in the file`).toBeGreaterThan(1000);
         expect(b?.count, `${what}: the disc ${rgb} on the stage`).toBeGreaterThan(200);
-        return Math.hypot(a.x / k - b.x, a.y / k - b.y);
+        return Math.hypot((a.x + 0.5) / kx - 0.5 - b.x, (a.y + 0.5) / ky - 0.5 - b.y);
       });
       const diff = meanDiff(await resizedRaw(stage, file.width, file.height), file);
       test.info().annotations.push({ type: `${what}: stage px, the discs apart; mean difference`, description: `${stage.width}×${stage.height}, ${apart.map((d) => d.toFixed(2)).join(" ")}; ${diff.toFixed(2)}` });
-      apart.forEach((d, i) => expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px`).toBeLessThanOrEqual(1));
+      apart.forEach((d, i) => expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px`).toBeLessThanOrEqual(0.5));
       expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
+      if (percent === 0) plain = diff;
+      else if (plain != null) expect(diff - plain, `${what}: mean difference past the crop's without the grade (${plain.toFixed(2)})`).toBeLessThanOrEqual(0.5);
     }
   }
 });
@@ -1859,12 +1865,13 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
 // 125's watch under a LUT, Split entered: its picture cut and straightened on the GPU, read
 // back in a worker (inMemoryCopy) and graded by the LUT's workers. From the preview with a
 // background of the photo's colours, straightened and straight (a crop at fractions of the
-// preview's pixels: what is taken of the graded cut after the grade is in memory too, and
-// the background samples it); from the window's raster, which the LUT tool grades
-// before (on the main thread, for the stage), not in Split; from the photo decoded whole,
-// and from a block decoded from the file (macOS only, as that test above), each with a soft
-// picture of the preview first, cut and graded the same way. A tenth of a photo of 3000 px is
-// drawn whole in any window: it is entered from the crop tool, which makes no raster of it.
+// preview's pixels: the whole pixels around it graded, in memory, the crop drawn of them
+// onto the stage, and the background samples that part of them); from the window's raster,
+// which the LUT tool grades before (on the main thread, for the stage), not in Split; from
+// the photo decoded whole, and from a block decoded from the file (macOS only, as that test
+// above), each with a soft picture of the preview first, cut and graded the same way. A
+// tenth of a photo of 3000 px is drawn whole in any window: it is entered from the crop
+// tool, which makes no raster of it.
 test("in Split under a LUT nothing is read back on the main thread as its picture is drawn", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(240_000);
@@ -1893,13 +1900,15 @@ test("in Split under a LUT nothing is read back on the main thread as its pictur
         await expect.poll(async () => (await backdoor("getRoi")).gradedId, { timeout: 20_000 }).toBe(id);
       }
       await backdoor("waitForRender");
+      // A quiet moment before the watch, on purpose: what the tool before Split was still
+      // doing (its own picture, its colours read in a worker) is not Split's.
       await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
       await watchReads();
       let log;
       let s;
       try {
+        // Its picture ready, and left as it is for a second after (intoSplit).
         s = await intoSplit();
-        await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
       } finally {
         log = await readsSeen();
       }
