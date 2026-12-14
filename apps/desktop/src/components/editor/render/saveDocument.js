@@ -111,7 +111,13 @@ export async function saveDocument(doc, env, target) {
     mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
-  const output = target.unique ? { unique: true } : {};
+  // How a new file meets one of its name (the main process's writeMode): `unique` never
+  // writes over it, `replace` writes over the files the user chose to in the folder
+  // `replaceIn` (exports/exportSet.js), `create` makes its folder first.
+  const output = {
+    ...(target.unique ? { unique: true } : null), ...(target.replace ? { replace: target.replace, replaceIn: target.replaceIn } : null),
+    ...(target.create ? { create: true } : null),
+  };
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
 
   const log = nextSaveTrace;
@@ -263,7 +269,7 @@ async function saveSlices(on) {
       });
       // A main process from before R3 (a dev window whose main process was not restarted)
       // takes `region` for the old split's and answers with a list: what it wrote is not the
-      // slices, and the canvas writes them over it.
+      // slices, and the canvas writes them again.
       if (!(cut?.size && Array.isArray(cut.panels) && cut.panels.length === count)) {
         cut = null;
         throw new Error("the main process's answer is not the slices' (a main process older than the editor?)");

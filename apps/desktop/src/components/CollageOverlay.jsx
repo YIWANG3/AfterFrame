@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Check, Download, Loader2, X, ChevronDown, Images, LayoutGrid, ArrowUpDown, Search, Album } from "lucide-react";
 import { browseCount, fileName, localFileUrl, pathSeparator } from "../utils/format";
 import ExportPresetPicker from "./ExportPresetPicker";
-import { exportDirectory, exportName, exportOptions, inFolder, saveTarget, useExportPresets } from "../exports/presets";
+import { exportDirectory, exportName, exportOptions, saveTarget, useExportPresets } from "../exports/presets";
+import { claimExportSet } from "../exports/exportSet";
 import CollageCanvas from "./collage/CollageCanvas";
 import { flattenForPicker } from "./folderTree";
 import CollagePanel from "./collage/CollagePanel";
@@ -987,6 +988,12 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       setChoosing(false);
       if (!dir) return;
       if (ask) writePref("collage.exportDir", dir);
+      // Pages of these names there already (an earlier batch into the remembered folder):
+      // Replace, Keep Both or Cancel, once for the batch (a preset's takes a free name).
+      const names = groups.map((_, i) => exportName(`${prefix}_${String(i + 1).padStart(2, "0")}.jpg`, preset));
+      const set = await claimExportSet({ dir, names, preset, t });
+      if (!set) return;
+      const options = { ...exportOptions(preset, true), ...set.output };
       setExportProgress({ done: 0, total: groups.length });
       await waitForHdPreviews();
       for (let i = 0; i < groups.length; i++) {
@@ -994,12 +1001,11 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
         try {
           const blob = await batchPageRefs.current[i]?.exportToBlob?.(exportWidth);
           if (!blob) { failed += 1; continue; }
-          const name = `${prefix}_${String(i + 1).padStart(2, "0")}.jpg`;
-          const savePath = inFolder(dir, exportName(name, preset));
+          const savePath = set.paths[i];
           const buffer = await blob.arrayBuffer();
           const firstSrc = group[0]?.image_path || null;
           const sourceAssetIds = group.map((g) => g.asset_id).filter(Boolean);
-          const saved = await api.saveImage(savePath, buffer, firstSrc, exportOptions(preset, true));
+          const saved = await api.saveImage(savePath, buffer, firstSrc, options);
           const registered = await api.quickRegister(saved?.path ?? savePath, firstSrc, sourceAssetIds);
           exportedIds.push(registered?.asset_id);
           exportedAny = true;

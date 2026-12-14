@@ -5,7 +5,9 @@ import { pathSeparator } from "../utils/format";
 import { saveFilters } from "../../shared/formats.mjs";
 
 // A machine-local choice, shared live by Settings and the tools underneath.
-// No selection means each tool keeps its existing path and format behaviour.
+// No selection means each tool keeps its existing path and format behaviour; where
+// the files of a split or a batch collage are there already, it asks first
+// (exportSet.js). A preset never writes over a file.
 const KEY = "export.presets";
 const listeners = new Set();
 function subscribe(callback) {

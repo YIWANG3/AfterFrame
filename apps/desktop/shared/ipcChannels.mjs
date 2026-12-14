@@ -96,6 +96,7 @@ export const CORE_IPC_METHODS = [
   ["saveImage", "workspace:save-image", 4],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],
+  ["exportSetTargets", "workspace:export-set-targets", 1],
   ["isSameFile", "workspace:is-same-file", 2],
   ["fileVersion", "workspace:file-version", 1],
   ["holdOriginal", "workspace:hold-original", 2],
