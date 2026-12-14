@@ -12,9 +12,9 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { launchApp, closeApp, openEditorOn, closeEditor, mcpCall, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 test.describe.configure({ mode: "serial" });
 
@@ -87,7 +87,7 @@ test.beforeAll(async () => {
   ({ app, window, userDataDir, mcpPort } = await launchApp({
     testName: "brand-logos",
     prepareCatalog(catalogDir) {
-      execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"), `
+      sqlite(path.join(catalogDir, "catalog.sqlite3"), `
         UPDATE assets SET metadata_json = json_set(COALESCE(metadata_json, '{}'),
           '$.camera_make', 'Acme Optics', '$.camera_model', 'Acme One')
           WHERE stem = '${UNKNOWN}';
@@ -95,7 +95,7 @@ test.beforeAll(async () => {
           WHERE stem = '${AIR_WIDE}';
         UPDATE assets SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.camera_make', 'DJI', '$.camera_model', 'FC9184')
           WHERE stem = '${AIR_TELE}';
-      `]);
+      `);
     },
   }));
   await expect(galleryCards(window).first()).toBeVisible({ timeout: 15_000 });

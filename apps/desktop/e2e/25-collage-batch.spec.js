@@ -7,15 +7,15 @@ const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { launchApp, closeApp, callTool, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 // Real catalogs have HD previews off by default; the collage generates them
 // lazily and patches them into the open canvases. The fixture ships with HD
 // pre-baked, so strip it to exercise that thumbnail→HD swap path.
 function stripHdPreviews(catalogDir) {
-  execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"), "DELETE FROM preview_entries WHERE kind = 'preview-hd'"]);
+  sqlite(path.join(catalogDir, "catalog.sqlite3"), "DELETE FROM preview_entries WHERE kind = 'preview-hd'");
   fs.rmSync(path.join(catalogDir, "previews-hd"), { recursive: true, force: true });
 }
 

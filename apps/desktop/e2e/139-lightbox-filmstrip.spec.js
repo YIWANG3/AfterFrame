@@ -7,9 +7,9 @@
 // token (so what the grid had loaded was fetched again), and then faded in.
 const path = require("node:path");
 const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { pinLightboxControls } = require("./helpers/lightbox");
 
@@ -21,15 +21,15 @@ const MIDDLE = "image_strip_31";
 // for one photo is not also every other's.
 function separatePreviews(catalogDir) {
   const db = path.join(catalogDir, "catalog.sqlite3");
-  const rows = execFileSync("sqlite3", ["-separator", "\t", db,
-    "SELECT cache_key, asset_id, relative_path FROM preview_entries WHERE kind = 'preview' AND asset_id LIKE 'image_strip_%'"])
-    .toString().trim().split(/\r?\n/).map((line) => line.split("\t"));
+  const rows = sqlite(db,
+    "SELECT cache_key, asset_id, relative_path FROM preview_entries WHERE kind = 'preview' AND asset_id LIKE 'image_strip_%'", { separator: "\t" })
+    .split(/\r?\n/).map((line) => line.split("\t"));
   const sql = rows.map(([key, id, relative]) => {
     const own = path.posix.join(path.posix.dirname(relative), `${id}.jpg`);
     fs.copyFileSync(path.join(catalogDir, relative), path.join(catalogDir, own));
     return `UPDATE preview_entries SET relative_path = '${own}' WHERE cache_key = '${key}';`;
   });
-  execFileSync("sqlite3", [db], { input: sql.join("\n") });
+  sqlite(db, sql.join("\n"));
 }
 
 let ctx;

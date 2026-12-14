@@ -11,9 +11,9 @@
 // upgraded it, so the spec needs no model.
 
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, lacks, galleryCards, showFacet } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 test.skip(lacks("people"), "people and pet recognition are macOS-only for now (electron/capabilities.js)");
 
@@ -73,7 +73,7 @@ test.beforeAll(async () => {
   // The app has upgraded the catalog to the schema with pets by now. It still
   // holds the database open and may be writing at startup; without a busy
   // timeout the seed fails outright with "database is locked".
-  execFileSync("sqlite3", ["-cmd", ".timeout 10000", path.join(catalogDir, "catalog.sqlite3"), SEED]);
+  sqlite(path.join(catalogDir, "catalog.sqlite3"), SEED);
 });
 
 test.afterAll(async () => {

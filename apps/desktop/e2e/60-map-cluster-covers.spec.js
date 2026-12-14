@@ -1,7 +1,7 @@
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 // Cluster markers show three cover photos. Every marker refresh (each moveend,
 // each tile a drag loads) used to blank those covers and fetch them again, so
@@ -25,7 +25,7 @@ function addLocations(catalogDir) {
     INSERT INTO asset_location_rtree (location_id, min_longitude, max_longitude, min_latitude, max_latitude)
       VALUES (last_insert_rowid(), ${lon}, ${lon}, ${lat}, ${lat});
   `).join("");
-  execFileSync("sqlite3", [db, sql]);
+  sqlite(db, sql);
 }
 
 test.describe("Map cluster covers", () => {
