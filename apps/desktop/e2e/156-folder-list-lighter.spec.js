@@ -21,6 +21,7 @@ const path = require("node:path");
 const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { traceImport, requestsDuringImport } = require("./helpers/importTrace");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { detachDiskImage } = require("./helpers/disk-image");
 
 const FILE_DELAY_MS = 2_000;
 const FILES = 12;
@@ -83,7 +84,7 @@ test.describe("folders on a share that doesn't answer in time", () => {
 
   test.afterAll(async () => {
     if (ctx) await closeApp(ctx.app, ctx.userDataDir);
-    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+    if (image && volume) await detachDiskImage(image, volume);
     if (root) fs.rmSync(root, { recursive: true, force: true });
   });
 

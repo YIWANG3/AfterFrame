@@ -19,6 +19,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { writeUniqueJpeg } = require("./helpers/images");
+const { detachDiskImage } = require("./helpers/disk-image");
 
 const STAT_DELAY_MS = 1_500;
 
@@ -80,7 +81,7 @@ test.describe("photos on a slow network share", () => {
 
   test.afterAll(async () => {
     if (ctx) await closeApp(ctx.app, ctx.userDataDir);
-    if (volume && fs.existsSync(volume)) execFileSync("hdiutil", ["detach", volume, "-force"], { stdio: "ignore" });
+    if (image && volume) await detachDiskImage(image, volume);
     if (root) fs.rmSync(root, { recursive: true, force: true });
   });
 
