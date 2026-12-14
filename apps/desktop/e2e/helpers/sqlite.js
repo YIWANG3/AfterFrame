@@ -1,8 +1,8 @@
 const { execFileSync } = require("node:child_process");
 
-// While the app runs, its sidecar opens the catalog, writes and closes it on
-// every request, and the last connection to close checkpoints the WAL under an
-// exclusive lock. A sqlite3 that meets a lock fails at once with "database is
+// While the app runs, its sidecar opens and closes the catalog on every request
+// (writing on many), and the last connection to close checkpoints the WAL under
+// an exclusive lock. A sqlite3 that meets a lock fails at once with "database is
 // locked" unless it has a busy timeout: 75-paging-drift's mid-test cloneAssets
 // did on CI (2026-12-14), as 05, 38 and 97 had, one call at a time, before.
 // So every sqlite3 an e2e spec or helper runs goes through here and waits.
