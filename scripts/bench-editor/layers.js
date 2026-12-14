@@ -223,7 +223,8 @@ async function bringIn(window, where) {
 async function watchSizes(window, id) {
   await window.evaluate((layerId) => {
     const wrapper = document.querySelector(`[data-editor-layer-wrapper='${layerId}']`);
-    const sizeNow = () => wrapper?.querySelector("[style*='font-size']")?.style.fontSize || null;
+    // Every inline font size in it (the first may be one that does not change), as one key.
+    const sizeNow = () => [...(wrapper?.querySelectorAll("[style*='font-size']") ?? [])].map((el) => el.style.fontSize).join(" ") || null;
     const first = sizeNow();
     const seen = new Set(first ? [first] : []);
     const observer = new MutationObserver(() => { const size = sizeNow(); if (size) seen.add(size); });
@@ -616,10 +617,14 @@ async function main() {
           if (wants("text-resize")) {
             await segment(`text-resize ${name} ${at}`, env, async () => {
               await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
-            }, 120, {
-              before: async () => { await ready("resize")(); await watchSizes(window, id); },
-              after: async () => { const sizes = await sizesSeen(window); await back(); return sizes; },
-            });
+            }, 120, { before: ready("resize"), after: back });
+            // The font sizes it went through, on one more drag, untimed: the observer costs
+            // main-thread time of its own, so it is kept out of the timed ones (G15).
+            await ready("resize")();
+            await watchSizes(window, id);
+            await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
+            console.log("layers", `text-resize ${name} ${at} sizes`, JSON.stringify(await sizesSeen(window)));
+            await back();
           }
           if (wants("text-rotate")) {
             await segment(`text-rotate ${name} ${at}`, env, async () => {
