@@ -350,7 +350,9 @@ test("replace writes over the files it counted, not through a link; any other na
   const target = path.join(dir, "pano_split_01.png");
   const later = path.join(dir, "pano_split_03.png");
   await magenta(target);
-  const replace = { replace: [target, path.join(dir, "pano_split_02.png")], replaceIn: fs.realpathSync(dir) };
+  // The folder's real path as export-set-targets gives it (fs.promises.realpath): not
+  // fs.realpathSync's, which keeps an 8.3 name on Windows and a turned case on a Mac.
+  const replace = { replace: [target, path.join(dir, "pano_split_02.png")], replaceIn: await fs.promises.realpath(dir) };
   assert.deepEqual(await writeImageWithSourceMetadata(target, await editedPixels(), null, replace), { path: target });
   assert.equal((await sharp(target).metadata()).width, 8);
   // A file at a name the dialog did not count (it came while the dialog was open) stays.

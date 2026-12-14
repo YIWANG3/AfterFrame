@@ -1070,12 +1070,24 @@ test("the slices and the Save As of a 16-bit photo, with a profile or none, are 
   }
 });
 
+// The folder by another spelling than its name on disk, where the volume answers to one
+// (a Mac's and Windows' do, Linux's doesn't): the case of its letters turned. On Windows
+// the temporary folder is one already, an 8.3 short name on CI (C:\Users\RUNNER~1\…).
+// Node's fs.realpathSync keeps such a spelling; fs.promises.realpath (realpath.native),
+// which export-set-targets gives Replace's folder by and the write checks it by, spells
+// it as it is on disk.
+function otherSpelling(dir) {
+  const name = path.basename(dir);
+  const turned = path.join(path.dirname(dir), [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join(""));
+  return turned !== dir && fs.existsSync(turned) ? turned : dir;
+}
+
 // A cut that fails half way (#615's M1): the canvas writes the set then (saveDocument's
 // saveSlices), and the panels this cut made where there was no file are gone again, so
 // that it writes them at their names, not " 2" beside each. One written over (Replace)
 // stays written over: the canvas writes over it again.
 test("slices that fail half way leave none of the files they made, and those they wrote over as they are", async (t) => {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-fail-"));
+  const dir = otherSpelling(await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-fail-")));
   t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
   const sourcePath = path.join(dir, "noise.png");
   await noise(61, 43).png().toFile(sourcePath);
@@ -1102,9 +1114,13 @@ test("slices that fail half way leave none of the files they made, and those the
   assert.deepEqual(fs.readdirSync(home), []);
 
   // Replace of panel 1, the only one there: it stays the new panel; panel 2 was made.
+  // What to write over and in which folder, as the dialog has them (claimExportSet):
+  // from export-set-targets, not fs.realpathSync's spelling of the folder (see above).
   writes = 0;
   await sharp({ create: { width: 3, height: 2, channels: 3, background: "#ff00ff" } }).png().toFile(savePaths[0]);
-  await assert.rejects(cut({ ...slices, replace: [savePaths[0]], replaceIn: fs.realpathSync(home), create: true }), /disk full/);
+  const found = await channels.get("workspace:export-set-targets")({}, { dir, folder: "noise_split", names: savePaths.map((file) => path.basename(file)) });
+  assert.deepEqual([found.paths, found.existing, found.unreplaceable], [savePaths, [savePaths[0]], []]);
+  await assert.rejects(cut({ ...slices, replace: found.existing, replaceIn: found.home, create: true }), /disk full/);
   assert.deepEqual(fs.readdirSync(home), ["noise_split_01.png"]);
   assert.notEqual((await sharp(savePaths[0]).metadata()).width, 3);
 
