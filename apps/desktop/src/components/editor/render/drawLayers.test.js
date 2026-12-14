@@ -210,6 +210,10 @@ describe("a text", () => {
       expect(set(log, ctx, "textRendering")).toBe(TEXT_RENDERING);
       expect(set(log, ctx, "textBaseline")).toBe("alphabetic");
     }
+    // In force on the offscreen when each line is drawn there: it is what draws the glyphs.
+    const drawing = log.flatMap(([c, m], i) => (c === "c1.ctx" && (m === "fillText" || m === "strokeText") ? [i] : []));
+    expect(drawing).toHaveLength(2);
+    for (const at of drawing) expect(set(log.slice(0, at), "c1.ctx", "textRendering")).toBe(TEXT_RENDERING);
     const ys = on(log, "c1.ctx", "fillText").map(([, , , , y]) => y);
     const L = 1.37 * EM;
     const half = Math.floor((L - (0.92 + 0.24) * EM) / 2);
@@ -232,6 +236,36 @@ describe("a text", () => {
     const pen = on(turned.log, "c1.ctx", "fillText")[0][3];
     expect(tx).toBeCloseTo(-pen, 9);
     expect(ty).toBeCloseTo(-1.2 * EM - (on(turned.log, "c1.ctx", "fillText")[0][4] - lineBaselines(2, 1.2 * EM, 0.92 * EM, 0.24 * EM)[0]), 9);
+  });
+
+  // "Tie", centred: a picture 157 px wide (148.5 and 4 each side, rounded up), its corner
+  // half a px off a place on a whole pixel. 357, and the last bit short of it, are the same
+  // place: the save before put a text on one and the document's on the other.
+  it("puts a picture on a half pixel on the same whole pixel, whatever the last bits of its place", () => {
+    const corners = [0.1859375, 0.18593749999999998].map((x) => {
+      const { log } = drawn({ text: "Tie" }, { x });
+      expect(on(log, "c1", "width")[0][2]).toBe(157);
+      return placed(log);
+    });
+    expect(corners.map(({ px }) => px)).toEqual([357, 356.99999999999994]);
+    expect(Number.isInteger(corners[0].x)).toBe(true);
+    expect(Math.abs(corners[1].x - corners[0].x)).toBeLessThan(1e-9);
+  });
+
+  // A browser without the font's box (Firefox before 116): an em's, not lines at NaN.
+  it("draws its lines where the browser gives no font's box", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const target = document.createElement("canvas").getContext("2d");
+    const bare = new Proxy(target, {
+      get: (ctx, key) => (key === "measureText" ? (text) => ({ width: ctx.measureText(text).width }) : ctx[key]),
+    });
+    drawLayersOnCanvas(bare, 1920, 1080, [createDefaultLayer({ text: "Two lines\nand more", fontSize: 90, x: 0.3141, y: 0.2718 })], new Map());
+    const ys = on(r.log, "c1.ctx", "fillText").map(([, , , , y]) => y);
+    expect(ys).toHaveLength(2);
+    expect(ys[1] - ys[0]).toBe(lineBaselines(2, 1.2 * EM, 0.8 * EM, 0.2 * EM)[1] - lineBaselines(2, 1.2 * EM, 0.8 * EM, 0.2 * EM)[0]);
+    expect(on(r.log, "c1", "height")[0][2]).toBeGreaterThan(2 * 1.2 * EM);
+    expect(on(r.log, "c0.ctx", "drawImage")[0].slice(3).every(Number.isFinite)).toBe(true);
   });
 
   it("has room for the font's box above and below a line height under it", () => {

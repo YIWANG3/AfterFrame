@@ -163,6 +163,12 @@ export function lineBaselines(count, lineH, ascent, descent) {
   return Array.from({ length: count }, (_, i) => Math.round(i * lineH + half + ascent));
 }
 
+// The whole pixel nearest a place, the place settled to a millionth of a px first. A
+// centred line whose picture is an odd number of px wide, on a whole pixel, is on a half
+// one: a place come to a last bit short of it (356.99999999999994 for 357) must round to
+// the same pixel as the place itself, not the one next to it.
+const wholePixel = (v) => Math.round(Math.round(v * 1e6) / 1e6);
+
 function drawTextLayer(ctx, scale, px, py, layer) {
   ctx.save();
   ctx.translate(px, py);
@@ -192,10 +198,12 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   let alignOffsetX = 0;
   if (layer.align === "left") alignOffsetX = -tw / 2;
   else if (layer.align === "right") alignOffsetX = tw / 2;
-  // The font's box, whatever the words: the page lays each line out by it.
+  // The font's box, whatever the words: the page lays each line out by it. A browser that
+  // does not give it (Firefox before 116) gets an em's, 0.8 up and 0.2 down: its lines a
+  // little off the page's rather than none drawn.
   const metrics = ctx.measureText(lines.find(Boolean) ?? " ");
-  const ascent = metrics.fontBoundingBoxAscent;
-  const descent = metrics.fontBoundingBoxDescent;
+  const ascent = metrics.fontBoundingBoxAscent ?? fontSize * 0.8;
+  const descent = metrics.fontBoundingBoxDescent ?? fontSize * 0.2;
   const baselines = lineBaselines(lines.length, lineH, ascent, descent);
 
   // Background
@@ -316,12 +324,13 @@ function drawTextLayer(ctx, scale, px, py, layer) {
 
   // Where the offscreen goes: the block's middle on the layer's place. Not turned, on a
   // whole pixel of the target (as the page's text is on the screen's), so that it is not
-  // drawn between two and blurred: round(x + origin) − origin, the target's origin 0.
+  // drawn between two and blurred: round(x + origin) − origin, the target's origin 0
+  // (wholePixel: the same pixel whatever the last bits of the place).
   let atX = alignOffsetX - offX;
   let atY = -th / 2 - padTop;
   if (!layer.rotation) {
-    atX = Math.round(px + atX) - px;
-    atY = Math.round(py + atY) - py;
+    atX = wholePixel(px + atX) - px;
+    atY = wholePixel(py + atY) - py;
   }
   ctx.globalAlpha = layer.opacity / 100;
   drawWithShadows(ctx, off, atX, atY, textShadows(layer, scale));
