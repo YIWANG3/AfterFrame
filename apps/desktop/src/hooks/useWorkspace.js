@@ -519,12 +519,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         }
       }
       const isCurrent = () => browserRequestIdRef.current === requestId;
+      // Trace one logical person search, including any follow-up reads for
+      // missing rows, without logging the selected people or other filters.
+      if (activeFilters?.person_group) console.log("[browse] person filter request", requestId);
       const result = await readGalleryRows(browse, {
         limit: pageLimit, pageSize: PAGE_SIZE, expanded, dense, isCurrent,
         previous: refresh && !expanding ? {
           items: itemsRef.current, shownIds: shownIdsRef.current, changes: pendingChangesRef.current,
         } : null,
       });
+      if (activeFilters?.person_group) {
+        console.log("[browse] person filter result", requestId, isCurrent() && result ? result.served : "superseded");
+      }
       if (!isCurrent() || !result) return;
       const { served, complete } = result;
       let payload = result.rows;
