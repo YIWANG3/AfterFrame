@@ -4,7 +4,7 @@
 //   ONLY=type-stage,layers-drag-10 node scripts/bench-editor/layers.js   only those
 // Segments (R5's plan, section 5; the gates of its 12.2 in brackets):
 //   type-stage, type-panel (G7, G8); layers-drag-10, -30, -10-plain (G3); layers-pan (G4);
-//   layers-zoom-5x, -20x, layers-zoom-50 (G5); layers-100 (G6); text-resize, text-rotate,
+//   layers-zoom-5x, -20x, layers-zoom-50, window-wheel, -framed (G5); layers-100 (G6); text-resize, text-rotate,
 //   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
 //   layers (G17); layers-open (G9); layers-mem (G13).
 // "Drawn" is read from the stage: until R5 the layers are the DOM's and getLayerCanvas() is
@@ -21,8 +21,8 @@ const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const ALL = [
   "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-5x",
-  "layers-zoom-20x", "layers-zoom-50", "layers-100", "text-resize", "text-rotate", "sticker-rotate", "type-stage-fx",
-  "tool-switch", "layers-open", "layers-mem",
+  "layers-zoom-20x", "layers-zoom-50", "window-wheel", "window-wheel-framed", "layers-100", "text-resize", "text-rotate",
+  "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem",
 ];
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : ALL;
 const REPS = Number(process.env.REPS || 5);
@@ -151,6 +151,7 @@ const zoomNow = async (window) => (await state(window)).viewTransform?.scale ?? 
 // Wheels in (40 a notch, one each 8 ms) until the view is `times` the fit, or it has not grown
 // for 6 notches (its ceiling: 20 times the photo fitted, editorView.maxScaleFor, which in a
 // frame's margin is less than 20 times the artboard); the notches.
+// Not timed: it reads the view after each notch (getState, whose cost grows with the layers).
 async function wheelIn(window, times) {
   let events = 0;
   let last = await zoomNow(window);
@@ -164,6 +165,28 @@ async function wheelIn(window, times) {
     last = now;
   }
   return events;
+}
+
+// The notches that take the view from the fit to `times` (or as far as it goes: wheelIn's,
+// less those past the ceiling that did nothing), found once, untimed, by `wheelIn` from the
+// fit, which `fit()` then goes back to. A timed run wheels as many with nothing read in
+// between (wheelBy) and reads the zoom it reached after.
+async function notchesTo(window, times, fit) {
+  await fit();
+  const from = await zoomNow(window);
+  const events = await wheelIn(window, times);
+  const reached = await zoomNow(window);
+  // Back off the notches past the ceiling (6 that did not grow the view, if it stopped there).
+  const notches = reached >= times ? events : Math.max(1, events - 6);
+  console.log("layers", "notches", fmt({ times, from: +from.toFixed(3), reached: +reached.toFixed(3), events, notches }));
+  await fit();
+  return notches;
+}
+async function wheelBy(window, notches) {
+  for (let i = 0; i < notches; i++) {
+    await window.mouse.wheel(0, -40);
+    await pause(8);
+  }
 }
 
 // Pans the view until the middle of `where()` (a box) is in the middle half of the stage the
@@ -190,6 +213,30 @@ async function bringIn(window, where) {
     await pause(200);
   }
   console.log("layers", "bringIn: not in the stage after 40 steps", JSON.stringify(await where()));
+}
+
+// The font sizes a text is shown at during a run, for G15 (from R5's C4 on, a text made
+// larger is drawn once at each size it has not been drawn at: `rasters` = `newFontSizes`,
+// the sizes other than the one it began at): the inline font-size of the text in its hit
+// box (TextCanvas sets it from the layer's fontSize, a whole number each pointer event; the
+// view does not change during the run), each time it changes.
+async function watchSizes(window, id) {
+  await window.evaluate((layerId) => {
+    const wrapper = document.querySelector(`[data-editor-layer-wrapper='${layerId}']`);
+    const sizeNow = () => wrapper?.querySelector("[style*='font-size']")?.style.fontSize || null;
+    const first = sizeNow();
+    const seen = new Set(first ? [first] : []);
+    const observer = new MutationObserver(() => { const size = sizeNow(); if (size) seen.add(size); });
+    if (wrapper) observer.observe(wrapper, { subtree: true, attributes: true, attributeFilter: ["style"] });
+    window.__sizes = { first, seen, stop: () => observer.disconnect() };
+  }, id);
+}
+async function sizesSeen(window) {
+  return window.evaluate(() => {
+    const { first, seen, stop } = window.__sizes;
+    stop();
+    return { fontSizes: seen.size, newFontSizes: [...seen].filter((size) => size !== first).length };
+  });
 }
 
 // Undoes what a segment did: back to the history's index before it (a drag that comes back to
@@ -234,10 +281,17 @@ KEYS.splice(40, 0, "Backspace");
 // From each key's keydown to the first frame after it reached the screen: until R5, the
 // first rAF after the edit box's `input` (`on: "input"`) or after the stage's words for
 // `id` changed in the DOM (`on: "words"`); from R5's C4 on, the first rAF after the layer
-// canvas drew. Installed fresh each time; `result()` reads it.
+// canvas drew (its `draws` went up). The two are one measure: a draw in the key's own task
+// (R5's plan 4.3: the draft is drawn in the input's task, or a panel edit's commit) is seen
+// by an `input` listener on the window, which bubbles there after the app's own handlers
+// and their microtasks, and is timed as C0's are, at the next rAF; a draw in that next rAF
+// (asked for in the input's task, before this listener's) at that rAF too; a draw later
+// than that at the first rAF of a loop that sees `draws` changed, that rAF's own time.
+// `frames` are the rAF intervals while it runs (firstFrame: keyClockResult). Installed fresh
+// each time; `keyClockResult()` reads it.
 async function installKeyClock(window, { on, id }) {
   await window.evaluate(({ on: what, id: layerId }) => {
-    const clock = { pending: [], lat: [], stop: null };
+    const clock = { pending: [], lat: [], frames: [], stop: null };
     window.__keyClock = clock;
     const landed = () => {
       const ts = clock.pending.shift();
@@ -246,24 +300,44 @@ async function installKeyClock(window, { on, id }) {
     };
     const onKey = (e) => { if (!e.repeat) clock.pending.push(e.timeStamp); };
     document.addEventListener("keydown", onKey, true);
+    let framing = true;
+    let lastFrame = null;
+    const frame = (t) => {
+      if (!framing) return;
+      if (lastFrame != null) clock.frames.push(t - lastFrame);
+      lastFrame = t;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
     const layerCanvas = () => window.__afterframeTest.getLayerCanvas?.() ?? null;
     let stopWatch = () => {};
     if (layerCanvas()) {
       let draws = layerCanvas().draws;
+      // Whether the layer canvas drew since this was last asked.
+      const drew = () => {
+        const now = layerCanvas()?.draws ?? draws;
+        if (now === draws) return false;
+        draws = now;
+        return true;
+      };
+      const landAt = (t) => { for (const ts of clock.pending.splice(0)) clock.lat.push(t - ts); };
+      const onInput = () => {
+        if (drew()) {
+          const keys = clock.pending.splice(0);
+          requestAnimationFrame((t) => { for (const ts of keys) clock.lat.push(t - ts); });
+        } else {
+          requestAnimationFrame((t) => { if (drew()) landAt(t); });
+        }
+      };
+      window.addEventListener("input", onInput);
       let running = true;
       const tick = (t) => {
         if (!running) return;
-        const now = layerCanvas()?.draws ?? draws;
-        if (now !== draws) {
-          draws = now;
-          // The first rAF after it drew: this one's next.
-          const keys = clock.pending.splice(0);
-          requestAnimationFrame((t2) => { for (const ts of keys) clock.lat.push(t2 - ts); });
-        }
+        if (drew()) landAt(t);
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-      stopWatch = () => { running = false; };
+      stopWatch = () => { running = false; window.removeEventListener("input", onInput); };
     } else if (what === "input") {
       const onInput = (e) => { if (e.target.isContentEditable) landed(); };
       document.addEventListener("input", onInput, true);
@@ -279,24 +353,50 @@ async function installKeyClock(window, { on, id }) {
       observer.observe(words, { subtree: true, childList: true, characterData: true });
       stopWatch = () => observer.disconnect();
     }
-    clock.stop = () => { document.removeEventListener("keydown", onKey, true); stopWatch(); };
+    clock.stop = () => { framing = false; document.removeEventListener("keydown", onKey, true); stopWatch(); };
   }, { on, id });
 }
+// The key clock's numbers: the latencies' p50, p95 and most (ms), and `firstFrame`, the share
+// of keys shown in the first frame after their keydown (a latency of at most one frame
+// interval, `frameMs`, the rAFs' median interval while typing, + 0.5 ms). Where in a frame a
+// key lands moves p50 by up to a frame between sessions; firstFrame says "the same frame".
 async function keyClockResult(window) {
   return window.evaluate(() => {
     const clock = window.__keyClock;
     clock.stop();
     const lat = clock.lat.slice().sort((a, b) => a - b);
     const q = (p) => (lat.length ? +lat[Math.min(lat.length - 1, Math.floor(p * lat.length))].toFixed(1) : null);
-    return { keys: lat.length, keyP50: q(0.5), keyP95: q(0.95), keyMax: lat.length ? +lat.at(-1).toFixed(1) : null, unlanded: clock.pending.length };
+    const frames = clock.frames.slice().sort((a, b) => a - b);
+    const frameMs = frames.length ? frames[Math.floor(frames.length / 2)] : null;
+    const first = frameMs == null ? null : lat.filter((x) => x <= frameMs + 0.5).length;
+    return {
+      keys: lat.length, keyP50: q(0.5), keyP95: q(0.95), keyMax: lat.length ? +lat.at(-1).toFixed(1) : null,
+      firstFrame: first == null || !lat.length ? null : +(first / lat.length).toFixed(3), frameMs: frameMs && +frameMs.toFixed(2),
+      unlanded: clock.pending.length,
+    };
   });
 }
 
-// 60 keys typed at about 30 a second.
+// The pauses between keys: 30 ms and a jitter of 0 to 17 ms (a frame at 60 Hz, two at 120),
+// the same each run (a fixed seed), so that where in a frame the keys land is spread over
+// the frame and not the same few places: at a fixed 30 ms, p50 is mostly where that is, and
+// moves between sessions by more than the gates' 1 ms.
+const KEY_GAPS = (() => {
+  let seed = 20261214; // mulberry32
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return KEYS.map(() => 30 + Math.floor(next() * 17));
+})();
+
+// 60 keys typed about 26 a second (KEY_GAPS).
 async function typeKeys(window) {
-  for (const key of KEYS) {
+  for (const [i, key] of KEYS.entries()) {
     await window.keyboard.press(key);
-    await pause(30);
+    await pause(KEY_GAPS[i]);
   }
 }
 
@@ -401,14 +501,11 @@ async function main() {
       for (const times of [5, 20]) {
         const label = `layers-zoom-${times}x`;
         if (!wants(label) && !(times === 20 && wants("layers-mem"))) continue;
-        let events = 0;
-        await segment(label, env, async () => {
-          events = 0;
-          events = await wheelIn(window, times);
-        }, () => events, {
-          before: fit,
+        let notches = null;
+        await segment(label, env, () => wheelBy(window, notches), () => notches, {
+          before: async () => { if (notches == null) notches = await notchesTo(window, times, fit); else await fit(); },
           after: async () => {
-            const out = { ...(await settleAfter()), wheelEvents: events, zoom: await zoomNow(window) };
+            const out = { ...(await settleAfter()), wheelEvents: notches, zoom: await zoomNow(window) };
             if (times === 20) {
               await pause(1000);
               const m = await memory(app);
@@ -426,13 +523,29 @@ async function main() {
       await staged(window, row(STEM), layerSet(50, picture), { depth });
       const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
-      let events = 0;
-      await segment("layers-zoom-50", env, async () => {
-        events = 0;
-        events = await wheelIn(window, 5);
-      }, () => events, {
-        before: async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); },
-        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), wheelEvents: events }),
+      const fit = async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); };
+      let notches = null;
+      await segment("layers-zoom-50", env, () => wheelBy(window, notches), () => notches, {
+        before: async () => { if (notches == null) notches = await notchesTo(window, 5, fit); else await fit(); },
+        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), wheelEvents: notches, zoom: await zoomNow(window) }),
+      });
+      await closeEd(window);
+    }
+
+    // The window view wheeled in and out with no layers, as interaction.js's window-wheel and
+    // -framed (in FRAME) wheel it (20 notches of 30 in, 20 out, 8 ms apart, at the output's
+    // middle), here with the cost per event, the longest task after and the ms to settled that
+    // G5 asks of them too.
+    for (const [label, plain] of [["window-wheel", true], ["window-wheel-framed", false]]) {
+      if (!wants(label)) continue;
+      await staged(window, row(STEM), [], { plain });
+      const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+      const { outputRect: o } = await state(window);
+      await window.mouse.move(vp.x + o.x + o.width / 2, vp.y + o.y + o.height / 2);
+      await segment(label, env, async () => {
+        for (const dy of [-30, 30]) for (let i = 0; i < 20; i++) { await window.mouse.wheel(0, dy); await pause(8); }
+      }, 40, {
+        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), zoom: await zoomNow(window) }),
       });
       await closeEd(window);
     }
@@ -445,13 +558,11 @@ async function main() {
       const target = 6000 / (s.outputContentRect.width * dpr);
       const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
-      let events = 0;
-      await segment("layers-100", env, async () => {
-        events = 0;
-        events = await wheelIn(window, target);
-      }, () => events, {
-        before: async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); },
-        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), target: +target.toFixed(2), zoom: await zoomNow(window) }),
+      const fit = async () => { await api(window, "setTool", "crop"); await pause(300); await api(window, "setTool", "text"); await pause(800); };
+      let notches = null;
+      await segment("layers-100", env, () => wheelBy(window, notches), () => notches, {
+        before: async () => { if (notches == null) notches = await notchesTo(window, target, fit); else await fit(); },
+        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), target: +target.toFixed(2), wheelEvents: notches, zoom: await zoomNow(window) }),
       });
       await closeEd(window);
     }
@@ -505,7 +616,10 @@ async function main() {
           if (wants("text-resize")) {
             await segment(`text-resize ${name} ${at}`, env, async () => {
               await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
-            }, 120, { before: ready("resize"), after: back });
+            }, 120, {
+              before: async () => { await ready("resize")(); await watchSizes(window, id); },
+              after: async () => { const sizes = await sizesSeen(window); await back(); return sizes; },
+            });
           }
           if (wants("text-rotate")) {
             await segment(`text-rotate ${name} ${at}`, env, async () => {
