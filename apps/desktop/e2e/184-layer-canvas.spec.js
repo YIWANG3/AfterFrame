@@ -191,7 +191,7 @@ async function zoomAt(at, factor) {
 // past what the file draws even (DL keeps strokeLW + 4 px round the words; R5's 乙5).
 const HANG = 2;
 const SCRIPT_HANG = { Caveat: 0.16 };
-const INK = { least: 0.35, most: 1.0 };
+const INK = { least: 0.5, most: 1.0 };
 const FONTS = [
   ["inter", { text: "Hm Inter", fontWeight: 800 }, 0.27, 0.2],
   ["playfair", { text: "Playfair", fontFamily: "Playfair Display" }, 0.73, 0.2],
@@ -210,15 +210,17 @@ test("1: each text's hit box is round its ink, in several fonts, on two lines an
   for (const layer of layers) {
     const { id, fontFamily, lineHeight, rotation } = layer;
     const hit = await hitBox(id);
-    const ink = inkBox(shot, onShot(shot, hit, 24), darkerThan(PAPER, 40));
-    if (!ink) {
-      problems.push(`${id}: no ink`);
-      continue;
-    }
     // A turned one's box is the box round it turned: its size is the words' and its corners'.
     const lines = layer.text.split("\n").length;
     const em = rotation ? null : hit.height / (lines * lineHeight);
     const hang = HANG + (em && SCRIPT_HANG[fontFamily] ? SCRIPT_HANG[fontFamily] * em : 0);
+    // Looked for a little past what it may reach (clear of the texts beside it in a small
+    // window): ink past that reads as past by all of it.
+    const ink = inkBox(shot, onShot(shot, hit, hang + 4), darkerThan(PAPER, 40));
+    if (!ink) {
+      problems.push(`${id}: no ink`);
+      continue;
+    }
     const [h, i] = [sides(hit), sides(ink)];
     const past = { left: h.left - i.left, top: h.top - i.top, right: i.right - h.right, bottom: i.bottom - h.bottom };
     const share = { across: ink.width / hit.width, down: ink.height / hit.height };
@@ -241,8 +243,9 @@ test("1: each text's hit box is round its ink, in several fonts, on two lines an
 // over that of the same part at the fit stretched to the size it has now, as a picture of
 // it at the fit's density would be seen. A stage that draws the text again at the screen's
 // density reads well above 1, one that stretches what it drew at the fit about 1. Measured
-// (R5's C0, the DOM's text, three windows): the annotations; held above SHARP.
-const SHARP = 1.6;
+// (R5's C0, the DOM's text): 6.34 in the default window, 6.00 in CI's, 5.73 with the layers
+// panel open; held above SHARP.
+const SHARP = 3;
 
 test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", async () => {
   await open(photos.paper);
@@ -279,10 +282,12 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // The stage's screenshot against the saved file made as large, over each layer's third of
 // the output, where either has ink: the mean difference, the file moved by up to REACH px
 // where they lie best on each other (a text sits a few px higher in today's file: 123).
-// Today the DOM draws the stage and a canvas the file: LIMIT is what C0 measured (the
-// annotations), a ceiling R5's C4 brings down to what one drawing on both reads.
+// Today the DOM draws the stage and a canvas the file: LIMIT is what C0 measured, with a
+// quarter to spare, a ceiling R5's C4 brings down to what one drawing on both reads.
+// Measured (R5's C0, 2026-12-14; outlined text, gradient text, sticker): 15.7, 3.0, 2.2 in
+// the default window; 19.4, 6.1, 5.0 in CI's; 16.0, 3.8, 2.2 with the layers panel open.
 const REACH = 16;
-const LIMIT = { text: 60, sticker: 30 };
+const LIMIT = { text: 24, sticker: 7 };
 
 test("3: text and a sticker with a glow, a shadow and an outline: the stage against the file", async () => {
   test.setTimeout(120_000);
@@ -379,21 +384,36 @@ for (const how of ["attached to the photo", "on the artboard"]) {
       await expect.poll(async () => (await state()).canvasPad?.right).toBe(0.04);
     }
     await putLayers([text("away", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, ...(onBoard ? { fromPreset: true } : null) })]);
-    const s = await state();
-    expect(s.artboardLayers.some(({ id }) => id === "away"), "on the artboard").toBe(onBoard);
+    expect((await state()).artboardLayers.some(({ id }) => id === "away"), "on the artboard").toBe(onBoard);
+    // Beside the artboard on the side with more of the stage, clear of where the canvas snaps
+    // and wholly on the stage: in a small window a portrait photo leaves little room, and the
+    // view is zoomed out for it.
     const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
-    const board = { x: view.x + s.outputRect.x, y: view.y + s.outputRect.y, w: s.outputRect.width, h: s.outputRect.height };
-    const { width } = await hitBox("away");
-    await dragTo("away", { x: board.x + board.w + CLEAR_OF_SNAP_PX + width / 2, y: board.y + board.h * 0.4 });
+    let s, board, room, side, width;
+    for (let zoom = 1; ; zoom *= 0.7) {
+      if (zoom < 1) await zoomAt({ x: board.x + board.w / 2, y: board.y + board.h / 2 }, zoom);
+      s = await state();
+      board = { x: view.x + s.outputRect.x, y: view.y + s.outputRect.y, w: s.outputRect.width, h: s.outputRect.height };
+      const stage = { left: view.x + s.stageBounds.left, right: view.x + s.stageBounds.left + s.stageBounds.width };
+      room = { right: stage.right - (board.x + board.w), left: board.x - stage.left };
+      side = room.right >= room.left ? "right" : "left";
+      ({ width } = await hitBox("away"));
+      if (room[side] > width + 2 * CLEAR_OF_SNAP_PX || zoom < 0.3) break;
+    }
+    expect(room[side], `room ${side} of the artboard for the text`).toBeGreaterThan(width + 2 * CLEAR_OF_SNAP_PX);
+    const to = side === "right" ? board.x + board.w + CLEAR_OF_SNAP_PX + width / 2 : board.x - CLEAR_OF_SNAP_PX - width / 2;
+    await dragTo("away", { x: to, y: board.y + board.h * 0.4 });
     await settle();
     const box = await hitBox("away");
-    expect(box.x, `${JSON.stringify(box)} right of the artboard's right at ${board.x + board.w}`).toBeGreaterThan(board.x + board.w);
+    if (side === "right") expect(box.x, `${JSON.stringify(box)} right of the artboard's right at ${board.x + board.w}`).toBeGreaterThan(board.x + board.w);
+    else expect(box.x + box.width, `${JSON.stringify(box)} left of the artboard's left at ${board.x}`).toBeLessThan(board.x);
     const after = await state();
     expect(after.attachedLayers.includes("away"), "the photo's still").toBe(!onBoard);
     const shot = await viewShot();
     const ink = inkBox(shot, onShot(shot, box, 4), isMagenta);
     note(`4 ${how}: on the stage, its ink and its hit box`, { ink, box });
-    expect(ink?.count ?? 0, "seen on the stage").toBeGreaterThan(200);
+    // Its ink fills about 28 % of its hit box (C0, each window): a fifth at least.
+    expect(ink?.count ?? 0, "seen on the stage").toBeGreaterThan(0.2 * box.width * box.height * shot.k ** 2);
     const inside = sides(box);
     expect(ink.x, "where its hit box is").toBeGreaterThanOrEqual(inside.left - HANG);
     expect(ink.x + ink.width, "where its hit box is").toBeLessThanOrEqual(inside.right + HANG);
