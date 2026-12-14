@@ -69,10 +69,10 @@ async function sizeWindow(app, window, [w, h]) {
 
 // The photo's crop set to the middle `share` of it, and straightened by `angle` degrees,
 // as one step (the test api's document).
-async function cropTo(window, share, angle = 0) {
+async function cropTo(window, share, angle = 0, { cx = 0.5, cy = 0.5 } = {}) {
   const doc = await api(window, "getDocument");
   const { geometry } = doc.artboards[0].children.find(({ id }) => id === "photo");
-  geometry.crop = { cx: 0.5, cy: 0.5, w: share, h: share };
+  geometry.crop = { cx, cy, w: share, h: share };
   geometry.angle = angle;
   await api(window, "loadDocument", doc);
 }
@@ -454,7 +454,9 @@ function cubeText(n, f) {
 // photo whole could not be cropped to), of its middle 30 % (`crop0.3`: from the window's
 // raster, made in the LUT tool first) and of its middle 25 % entered from the crop tool,
 // which makes no raster of the crop (`whole`: the photo decoded whole, a soft picture of
-// the preview first). For each, into Split
+// the preview first); and the largest straight crop from the preview, 99.37 % about a middle
+// a little off (`largest`, never straightened: its edges at fractions of the preview's
+// pixels, the whole ones around them graded). For each, into Split
 // from that tool on the photo just opened (`first`), then, in Split, the crop made 2 %
 // smaller, drawn, and undone (`undo`): from the step to data-split-picture="ready" of a
 // new generation (`ms`), to a new soft picture where one comes (`softMs`), the renderer's
@@ -542,8 +544,12 @@ async function splitLutSegment({ app, window, timed, openPhoto, userDataDir }) {
   await timed("split-lut", async () => {
     const out = {};
     const only = (process.env.SPLIT_LUT_VARIANTS || "").split(",").filter(Boolean);
-    const variants = [["preview", 0.85, "lut"], ["crop0.3", 0.3, "lut"], ["whole", 0.25, "crop"]].filter(([name]) => !only.length || only.includes(name));
-    for (const [name, share, tool] of variants) {
+    const variants = [
+      ["preview", 0.85, "lut"], ["crop0.3", 0.3, "lut"], ["whole", 0.25, "crop"],
+      ["largest", 0.9937, "lut", { at: { cx: 0.5003, cy: 0.4998 }, straight: true }],
+    ].filter(([name]) => !only.length || only.includes(name));
+    for (const [name, share, tool, { at, straight = false } = {}] of variants) {
+      const turn = straight ? 0 : angle;
       await openPhoto();
       await pause(1500);
       await api(window, "setTool", "lut");
@@ -553,13 +559,13 @@ async function splitLutSegment({ app, window, timed, openPhoto, userDataDir }) {
       await window.getByTestId("lut-strength").fill("100");
       await waitFor(() => window.__afterframeTest.getLutState().lut?.strength === 1);
       if (tool !== "lut") await api(window, "setTool", tool);
-      await cropTo(window, share, angle);
+      await cropTo(window, share, turn, at);
       await api(window, "waitForRender");
       if (tool === "lut" && share < 1) await waitFor(() => !!window.__afterframeTest.getRoi?.()?.key, null).catch(() => {});
       await pause(1500);
       const first = await measure("split");
       await pause(800);
-      await cropTo(window, share * 0.98, angle);
+      await cropTo(window, share * 0.98, turn, at);
       await waitFor(() => document.querySelector("[data-split-picture='ready']") && window.__afterframeTest.getSplitState().picture?.status === "ready");
       await pause(1500);
       const undo = await measure("undo");
