@@ -233,8 +233,12 @@ export async function cutPicture(plan, picture, { grade = null, copy = inMemoryC
     gradeContent: grade ? gradingInMemory(grade, copy) : null,
   });
   if (!around) return { content: canvas, place: image.place };
-  const content = canvasOf({ w: Math.max(1, Math.round(box.w)), h: Math.max(1, Math.round(box.h)) });
-  const ctx = content.getContext("2d");
+  // Graded, it is in memory, and so is what is taken of it: a palette background samples the
+  // content (composeArtboard), which on the GPU would be read back on the main thread. Drawn
+  // there at high quality, as it would be on the GPU (bilinear puts the discs of 164's case
+  // half as far again from the file's): about 5 ms for a cut of the preview, 20 at 3 MP.
+  const content = canvasOf({ w: Math.max(1, Math.round(box.w)), h: Math.max(1, Math.round(box.h)) }, grade ? IN_MEMORY : undefined);
+  const ctx = content.getContext("2d", grade ? IN_MEMORY : undefined);
   smooth(ctx);
   ctx.drawImage(canvas, box.x - around.x, box.y - around.y, box.w, box.h, 0, 0, content.width, content.height);
   releaseCanvasImage(canvas);

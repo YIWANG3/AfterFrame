@@ -401,6 +401,9 @@ describe("cutPicture", () => {
       .forEach((v, i) => expect(rect[i]).toBeCloseTo(v, 9));
     expect([half.made.content.width, half.made.content.height]).toEqual([Math.round(box.w), Math.round(box.h)]);
     expect(half.graded[0].out.width).toBe(0);
+    // In memory, as the graded one is: a palette background sampling it reads nothing back.
+    const name = r.nameOf(half.made.content);
+    expect(r.log.find(([on, method]) => on === name && method === "getContext")?.[3]).toBe(JSON.stringify({ willReadFrequently: true }));
     // Of the photo itself the cut is of whole pixels: cut, graded and given as it is.
     const whole = await cutOf(of, plan, () => null, 1);
     expect(whole.made.content).toBe(whole.graded[0].out);

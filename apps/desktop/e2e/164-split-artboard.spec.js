@@ -1858,7 +1858,9 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
 
 // 125's watch under a LUT, Split entered: its picture cut and straightened on the GPU, read
 // back in a worker (inMemoryCopy) and graded by the LUT's workers. From the preview with a
-// background of the photo's colours; from the window's raster, which the LUT tool grades
+// background of the photo's colours, straightened and straight (a crop at fractions of the
+// preview's pixels: what is taken of the graded cut after the grade is in memory too, and
+// the background samples it); from the window's raster, which the LUT tool grades
 // before (on the main thread, for the stage), not in Split; from the photo decoded whole,
 // and from a block decoded from the file (macOS only, as that test above), each with a soft
 // picture of the preview first, cut and graded the same way. A tenth of a photo of 3000 px is
@@ -1869,18 +1871,19 @@ test("in Split under a LUT nothing is read back on the main thread as its pictur
   const { id } = await libraryLut("Square", SQUARE);
   const cases = [
     { photo: await stripes(2200, 1467), crop: 0.75, from: ["preview"], bg: "palette" },
+    { photo: await discsOnWaves(2400, 1600), geometry: { angle: 0, crop: { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 } }, from: ["preview"], bg: "palette" },
     { photo: await stripes(6000, 4000), crop: 0.1, from: ["roi"], bg: null },
     { photo: await stripes(3000, 2000), crop: 0.1, from: ["whole"], bg: null },
     ...(process.platform === "darwin" ? [{ photo: await stripes(4800, 3200), crop: 0.1, from: ["block"], bg: null, block: true }] : []),
   ];
-  for (const { photo, crop, from, bg, block = false } of cases) {
+  for (const { photo, crop, geometry = null, from, bg, block = false } of cases) {
     await openOn(photo);
     if (block) expect(await backdoor("setSplitBlockDecode", true)).toBe(true);
     try {
       await chooseLut("Square");
       // Not in the LUT tool's window view: no raster of the crop made there, but where it is asked for.
       await openTool(ctx.window, bg || from.includes("roi") ? "lut" : "crop");
-      await setGeometry({ angle: 7, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
+      await setGeometry(geometry ?? { angle: 7, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
       if (bg) {
         await openTool(ctx.window, "frame");
         await backdoor("setPad", { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 });
@@ -1900,7 +1903,7 @@ test("in Split under a LUT nothing is read back on the main thread as its pictur
       } finally {
         log = await readsSeen();
       }
-      test.info().annotations.push({ type: `${path.basename(photo)}: from`, description: s.picture.from });
+      test.info().annotations.push({ type: `${path.basename(photo)}${geometry ? " straight" : ""}: from`, description: s.picture.from });
       expect(from, path.basename(photo)).toContain(s.picture.from);
       expect(log.reads, path.basename(photo)).toEqual([]);
       expect(log.copies, path.basename(photo)).toEqual([]);
