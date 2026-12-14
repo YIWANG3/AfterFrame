@@ -538,6 +538,10 @@ function inkOf(raw, area, is) {
 // file had a left-aligned block a whole block to the right of the stage's and a right-
 // aligned one to the left (alignOffsetX's sign, since c2fa1caa), and every line 0.06 to
 // 0.13 em higher. Each block's ink in its half of the output, in css px of the stage.
+// Across, this bites by about 142 css px. Up and down it bites in the default window only:
+// the lines drawn 0.068 em higher, about where C0 drew them, read 2.6 css px up there but
+// under 1.2 in CI's (DPR 1), inside the limit, where C1 itself reads up to 1.67. 28's
+// capitals hold the baseline.
 test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px", async () => {
   await open(photos.paper);
   await putLayers([

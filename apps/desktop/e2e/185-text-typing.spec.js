@@ -162,6 +162,9 @@ const hitBox = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] >
 // which is not the width the line is laid out at (R5's C1, c1-notes). Before C1 the drawing
 // laid Playfair Display and Caveat out up to 2 % narrower or wider than the page (its
 // textRendering "auto"; C0's W1); from C1 it is "geometricPrecision", as the page's.
+// What is read is the width measured on the canvas the file is drawn on (the target's
+// measureText). The glyphs are drawn on an offscreen, whose own textRendering this case
+// does not see: drawLayers.test.js holds it (in force when each line is drawn there).
 const WIDTHS = [
   ["Playfair Display", "Hamburgefonstiv"], ["Playfair Display", "The quick brown fox"],
   ["Caveat", "Hamburgefonstiv"], ["Caveat", "The quick brown fox"],

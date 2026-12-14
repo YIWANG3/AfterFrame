@@ -592,8 +592,10 @@ test("bar-id: its words on screen are the file's", async () => {
   // and wider instead: 44.8, the same ink as the page's but darkest 68 against 26. Not the
   // same look; the cause of either is not known, and neither is R4's: the annotations are
   // for R5. R5's C1 draws the file's words as the page does (geometricPrecision, the page's
-  // baselines): on this Mac 9.23 to 25.3 in the default window (four runs), 32.45 in CI's,
-  // still over 9; the stage is drawn by a canvas from C4.
+  // baselines): on this Mac 9.23 to 25.3 in the default window (ten runs, two sessions),
+  // 32.45 in CI's, still over 9; the stage is drawn by a canvas from C4. 9.23 is 0.23 over:
+  // a Mac that reads under 9 turns this red as "passed unexpectedly", which is the case
+  // starting to pass, not a regression.
   test.fail(process.platform === "darwin" || process.platform === "win32", "the file's words are drawn unlike the page's: heavier on macOS, paler on Windows");
   const words = await barIdWords();
   await noteWords(words);
