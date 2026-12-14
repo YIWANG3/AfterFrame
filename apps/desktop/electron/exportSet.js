@@ -18,6 +18,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const util = require("node:util");
 
 // How far a free name is looked for: "pano_split 2" … "pano_split 9999".
 const MOST = 9999;
@@ -45,6 +46,20 @@ async function entryAt(file) {
 async function replaceable(file, entry) {
   if (!entry.isFile()) return false;
   return fs.promises.access(file, fs.constants.W_OK).then(() => true, () => false);
+}
+
+// A folder's real path, as Replace counts its files in it (export-set-targets' `home`) and
+// as the write checks it (replaces()): both the same way, so that they compare. Node's
+// native realpath first, which spells a Windows folder as it is on disk (its long name,
+// not an 8.3 one); where Windows can't give it (some RAM disks and virtual drives fail
+// with EISDIR, which Vite works around the same way), Node's own, which follows links
+// and junctions too. Rejects where neither can: the folder is gone, or unreadable.
+async function realFolder(dir) {
+  try {
+    return await fs.promises.realpath(dir);
+  } catch {
+    return util.promisify(fs.realpath)(dir);
+  }
 }
 
 // The set's names under the nth free name: " n" before each extension, as a preset's
@@ -76,9 +91,9 @@ function check(request) {
  * those are taken (anything at the name: a file, a link, a folder); what Replace
  * refuses: a taken name that is no file to write over (a link, which a write would
  * follow out of the folder; a folder; a read-only or locked file), and the set's own
- * folder where that is a link (its files are elsewhere); and, where some are taken,
- * the real path of the folder they are in, which Replace's writes check theirs against
- * (`replaceIn`, replaces()).
+ * folder where that is a link (its files are elsewhere) or its real path can't be had;
+ * and, where some are taken and it can, the real path of the folder they are in, which
+ * Replace's writes check theirs against (`replaceIn`, replaces()).
  */
 async function exportSetTargets(request) {
   const { dir, folder, names } = check(request);
@@ -95,7 +110,14 @@ async function exportSetTargets(request) {
   }
   if (!existing.length) return { paths, existing, unreplaceable };
   if (folder && (await entryAt(home))?.isSymbolicLink()) unreplaceable.unshift(home);
-  return { paths, existing, unreplaceable, home: await fs.promises.realpath(home) };
+  // A folder whose real path can't be had can't be checked at the write: Replace is
+  // refused for it, and the dialog still offers Keep Both and Cancel.
+  const real = await realFolder(home).catch(() => null);
+  if (real === null) {
+    if (unreplaceable[0] !== home) unreplaceable.unshift(home);
+    return { paths, existing, unreplaceable };
+  }
+  return { paths, existing, unreplaceable, home: real };
 }
 
 async function keepBoth({ dir, folder, names }) {
@@ -122,7 +144,7 @@ async function replaces(options, file) {
   if (!Array.isArray(options?.replace) || typeof options.replaceIn !== "string") return false;
   const target = path.resolve(file);
   if (!options.replace.some((chosen) => typeof chosen === "string" && path.resolve(chosen) === target)) return false;
-  return (await fs.promises.realpath(path.dirname(target)).catch(() => null)) === options.replaceIn;
+  return (await realFolder(path.dirname(target)).catch(() => null)) === options.replaceIn;
 }
 
 module.exports = { exportSetTargets, numberedNames, replaces };

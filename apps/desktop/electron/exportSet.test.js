@@ -153,3 +153,39 @@ test("the set's own folder made a link while the dialog is open: its file of a c
   fs.symlinkSync(elsewhere, home);
   assert.equal(await replaces({ replace: found.existing, replaceIn: found.home }, path.join(home, NAMES[0])), false);
 });
+
+// Node's native realpath fails on some Windows volumes (RAM disks, some virtual drives:
+// "EISDIR: illegal operation on a directory, realpath"), as it does here when stubbed.
+const eisdir = () => Object.assign(new Error("EISDIR: illegal operation on a directory, realpath"), { code: "EISDIR" });
+
+test("the native realpath failing on the set's folder: Node's own counts it and checks it, so Replace still applies", async (t) => {
+  const dir = folder(t);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, NAMES[0]), "someone's");
+  t.mock.method(fs.promises, "realpath", async () => { throw eisdir(); });
+  const found = await ask(dir);
+  assert.deepEqual([found.existing, found.unreplaceable, found.home], [[path.join(home, NAMES[0])], [], home]);
+  const counted = { replace: found.existing, replaceIn: found.home };
+  assert.equal(await replaces(counted, path.join(home, NAMES[0])), true);
+  assert.equal(await replaces(counted, path.join(home, NAMES[1])), false);
+});
+
+test("no realpath at all for the set's folder: Replace refused for it before anything is written, Keep Both offered", async (t) => {
+  const dir = folder(t);
+  const home = path.join(dir, "pano_split");
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, NAMES[0]), "someone's");
+  fs.writeFileSync(path.join(dir, NAMES[1]), "someone's");
+  t.mock.method(fs.promises, "realpath", async () => { throw eisdir(); });
+  t.mock.method(fs, "realpath", (_file, ...rest) => rest.at(-1)(eisdir()));
+  const found = await ask(dir);
+  assert.deepEqual([found.existing, found.unreplaceable, "home" in found], [[path.join(home, NAMES[0])], [home], false]);
+  assert.equal(path.dirname((await ask(dir, { keepBoth: true })).paths[0]), path.join(dir, "pano_split 2"));
+  // Without a folder of their own: the folder they go into is the one refused.
+  const flat = await exportSetTargets({ dir, names: NAMES });
+  assert.deepEqual([flat.existing, flat.unreplaceable, "home" in flat], [[path.join(dir, NAMES[1])], [dir], false]);
+  // And a write told to replace in it doesn't.
+  assert.equal(await replaces({ replace: [path.join(home, NAMES[0])], replaceIn: home }, path.join(home, NAMES[0])), false);
+  assert.equal(fs.readFileSync(path.join(home, NAMES[0]), "utf8"), "someone's");
+});
