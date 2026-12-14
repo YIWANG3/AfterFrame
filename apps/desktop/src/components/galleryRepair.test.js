@@ -9,6 +9,13 @@ const raw = (assetId, path, sourceChanged) => ({
   source_changed: sourceChanged,
 });
 
+it("does not open an original while a compact row is waiting for its card metadata", () => {
+  const row = { asset_id: "nas", asset_type: "image", indexed: true, image_path: "/Volumes/nas/a.jpg" };
+  expect(awaitingThumbnail(row)).toBe(true);
+  expect(cardImagePath(row)).toBeNull();
+  expect(cardImagePath({ ...row, preview_path: "/cache/a.jpg" })).toBe("/cache/a.jpg");
+});
+
 describe("stale-source repairs", () => {
   it("repairs a changed source and returns the budget of a healthy one", () => {
     const changed = raw("raw_a", "/p/a.3fr", true);

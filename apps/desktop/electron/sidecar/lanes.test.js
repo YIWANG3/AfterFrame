@@ -11,6 +11,7 @@ test("what browsing waits on is interactive; the cards' check of their originals
   for (const command of ["scan-new-media", "verify-assets", "changed-media", "refresh-assets", "annotate-asset", "annotation-test-connection"]) {
     assert.equal(laneOf([command, "--x"]), "background", command);
   }
+  assert.equal(laneOf(["year-thumbnails"]), "thumbnails");
   assert.equal(laneOf([]), "interactive");
 });
 

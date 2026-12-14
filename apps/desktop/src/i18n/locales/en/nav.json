@@ -1,4 +1,14 @@
 {
+  "zoom": {
+    "back": "Back to gallery",
+    "undated": "Undated",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars",
+    "digits": "0–9",
+    "symbols": "#",
+    "hint": "Click to select without zooming. Shift-click to select a range. Double-click or press Space to open the lightbox. Enter locates the photo. Esc goes back.",
+    "fit": "Fit a year"
+  },
   "window": {
     "menu": "Menu"
   },

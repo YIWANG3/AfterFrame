@@ -62,6 +62,8 @@ const BACKGROUND_COMMANDS = new Set([
 ]);
 
 const LANES = {
+  // Visible contact sheets cannot wait behind a scan or hold up selection.
+  thumbnails: { timeoutMs: 30_000, idleExitMs: 60_000 },
   interactive: { timeoutMs: 30_000 },
   // A check answers within source_presence's budget whatever the drives do.
   // Normal priority: its answers are on the cards. The process (about 40 MB)
@@ -73,6 +75,7 @@ const LANES = {
 
 function laneOf(command) {
   const verb = String(command?.[0]);
+  if (verb === "year-thumbnails") return "thumbnails";
   if (BACKGROUND_COMMANDS.has(verb)) return "background";
   if (SOURCES_COMMANDS.has(verb)) return "sources";
   return "interactive";

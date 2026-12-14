@@ -326,8 +326,7 @@ export function appendPage(items, page) {
   return added.length ? [...items, ...added] : items;
 }
 
-// The grid's refresh while an import runs (useWorkspace.js, loadBrowser with
-// live) asks for every photo's place down to `depth`, where the grid is
+// The grid's refresh asks for every photo's place down to `depth`, where it is
 // scrolled, but whole rows only from `start`, for `count` rows: the cards on
 // screen (`shownIds`, found in `items`) and `margin` rows either side, which
 // covers photos coming in above them between two refreshes. Building and
@@ -353,8 +352,52 @@ export function liveRefreshWindow(items, shownIds, depth, { margin, fallback }) 
   return { start, count: end - start };
 }
 
-// The photos of a live refresh's answer that came by id alone (id_only) and
-// that the grid hasn't got (`known`: asset_id → row): it asks for them whole.
+export function unchangedGalleryRows(items, changes) {
+  const known = new Map();
+  for (const item of items) {
+    if (!changes.has(item.asset_id)) known.set(item.asset_id, item);
+  }
+  return known;
+}
+
+// The first zoom reads the index. A refresh keeps its order complete at
+// either size, but only cards on screen need full rows. With a known set
+// of changes, ask for IDs everywhere else, then fill new and changed rows.
+// A bulk operation without IDs must refresh offscreen metadata too.
+export async function readGalleryRows(browse, { limit, pageSize, expanded, dense, previous, isCurrent }) {
+  const reuse = previous?.changes != null;
+  let fullWindow = null;
+  if (previous && (expanded || reuse)) {
+    if (!dense) {
+      fullWindow = liveRefreshWindow(previous.items, previous.shownIds, limit, { margin: 90, fallback: pageSize })
+        ?? (expanded ? { start: 0, count: limit } : null);
+    } else if (reuse) {
+      fullWindow = { start: 0, count: 0 };
+    }
+  }
+  const page = await browse({ limit: expanded ? -1 : limit, galleryIndex: expanded && !reuse, fullWindow });
+  if (!isCurrent()) return null;
+  const complete = page.filter((row) => !row.indexed && !row.id_only);
+  const served = page.length; // Advance even when a photo disappears between reads.
+  if (!reuse || !fullWindow) return { rows: page, served, complete };
+
+  const known = unchangedGalleryRows(previous.items, previous.changes);
+  const unseen = unseenIds(page, known);
+  const filled = new Map();
+  // Bound batches because the one-shot fallback sends IDs on a command line.
+  for (let at = 0; at < unseen.length; at += pageSize) {
+    const ids = unseen.slice(at, at + pageSize);
+    const rows = await browse({ ids, limit: ids.length, offset: 0, galleryIndex: expanded });
+    if (!isCurrent()) return null;
+    for (const row of rows) {
+      filled.set(row.asset_id, row);
+      if (!row.indexed) complete.push(row);
+    }
+  }
+  return { rows: mergeLiveRows(page, known, filled), served, complete };
+}
+
+// The photos the sidecar sent by ID and the grid can't reuse.
 export function unseenIds(page, known) {
   return page.filter((row) => row?.id_only && !known.has(row.asset_id)).map((row) => row.asset_id);
 }

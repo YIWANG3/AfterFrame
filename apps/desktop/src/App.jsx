@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
@@ -126,7 +126,31 @@ export default function App() {
   // which App owns (openDiscoverTarget, defined further down).
   const showMissingRef = useRef(null);
   const editorOpenRef = useRef(false);
-  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
+  const [regularSize, setRegularSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
+  const [smallSize, setSmallSize] = useState(null);
+  const thumbSize = smallSize ?? regularSize;
+  const dense = smallSize != null;
+  const fitSize = useRef(0);
+  function setThumbSize(value, restoreSize) {
+    if (value < 120 && api.has("yearThumbnails")) {
+      if (restoreSize != null) setRegularSize(restoreSize);
+      setSmallSize(Math.max(0, value));
+    } else {
+      setSmallSize(null);
+      setRegularSize(Math.min(300, Math.max(120, value)));
+    }
+  }
+  function stepThumbSize(direction) {
+    const steps = [0, 8, 12, 16, 24, 40, 64, 96, 120];
+    if (thumbSize > 120 || (thumbSize === 120 && direction > 0)) {
+      setThumbSize(Math.max(120, thumbSize + direction * 20));
+    } else {
+      const pitch = Math.max(thumbSize, fitSize.current);
+      setThumbSize(direction > 0 ? steps.find((v) => v > pitch)
+        : steps.findLast((v) => v < pitch && v > fitSize.current) ?? 0);
+    }
+  }
+  const workspace = useWorkspace({ dense, pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
   // Fresh-closure handle for the test backdoor, whose effect must NOT depend on
   // `workspace` (a new object each render) — re-running would clobber the
   // methods EditorOverlay merges into window.__afterframeTest.
@@ -156,7 +180,6 @@ export default function App() {
   // How the gallery shows photos is remembered (utils/prefs.js); what it
   // shows (the view, the filters) starts fresh.
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
-  const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const audioPlayer = useRef(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   // A phone or a tablet held upright (the web build): one pane at a time.
@@ -191,6 +214,10 @@ export default function App() {
   // The lightbox's details pane: left as it was, in or out.
   const [lightboxInfo, setLightboxInfo] = usePref("lightbox.info", false, bool);
   const [layoutItems, setLayoutItems] = useState([]);
+  const updateLayout = useCallback((items, fit) => {
+    fitSize.current = fit ?? 0;
+    setLayoutItems(items);
+  }, []);
   const [compareState, setCompareState] = useState(null);
   const [collageItems, setCollageItems] = useState(null);
   // The folder the collage was opened from (null in any other view): its
@@ -464,12 +491,19 @@ export default function App() {
     itemById,
     currentItems,
     layoutItems,
-    displayMode,
+    displayMode: dense ? "contact" : displayMode,
     primaryId: workspace.selectedAssetId,
     setPrimaryId: workspace.setSelectedAssetId,
     setRelatedPrimaryId: workspace.revealAsset,
   });
   const selectedAssetIds = selectedIds;
+  // The normal filmstrip and card grid share the same rows, even beyond
+  // the first page. Only the visible window needs the extra metadata.
+  const showFilmstrip = useEffectEvent(() => {
+    if (!lightboxOpen || selectedIndex < 0 || featureView) return;
+    void workspace.noteShown(orderedIds.slice(Math.max(0, selectedIndex - 16), selectedIndex + 17));
+  });
+  useEffect(() => { showFilmstrip(); }, [lightboxOpen, selectedIndex, workspace.browserLoading]);
 
   // Gallery menu "Show in All Assets": just this photo stays selected, so the
   // next action doesn't pick up the rest of what was selected in the search.
@@ -545,7 +579,7 @@ export default function App() {
   const selectAllAssets = () => {
     if (editorItem || viewMode !== "assets") return false;
     if (!orderedIds.length) return false;
-    setSelectedIds(orderedIds);
+    handleSelectionGroup(orderedIds, itemById.has(workspace.selectedAssetId) ? workspace.selectedAssetId : orderedIds[0]);
     return true;
   };
 
@@ -850,7 +884,7 @@ export default function App() {
   // src/agent/renderBridge.js; only open_view needs UI state, injected here
   // through a ref so the subscription survives re-renders without re-binding.
   const agentViewRef = useRef(null);
-  agentViewRef.current = ({ view, assetIds }) => {
+  agentViewRef.current = async ({ view, assetIds }) => {
     const ids = (assetIds || []).map(String);
     const items = ids.map((id) => itemById.get(id)).filter(Boolean);
     if (["editor", "collage"].includes(view) && items.some((item) => item.asset_type === "audio")) {
@@ -860,13 +894,14 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        openEditor(items[0]);
+        await openEditor(items[0]);
         return { opened: "editor", asset_id: items[0].asset_id };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");
-        openCollage(items);
-        return { opened: "collage", count: items.length };
+        const count = await handleCollage(ids);
+        if (!count) throw new Error("collage assets no longer available");
+        return { opened: "collage", count };
       }
       case "people":
         setViewMode("people");
@@ -1348,9 +1383,9 @@ export default function App() {
   }
 
 
-  function openEditor(target) {
+  async function openEditor(target) {
     if (phoneLayout.phone) return;
-    const nextItem =
+    let nextItem =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
         // asset_id. itemById is keyed by asset_id, so fall back to a path match.
@@ -1360,6 +1395,11 @@ export default function App() {
         : target?.asset_id
           ? { ...itemById.get(target.asset_id), ...target }
           : itemById.get(workspace.selectedAssetId);
+    if (nextItem?.indexed) {
+      const [full] = await workspace.completeRows([nextItem]);
+      if (full && nextItem.preview_hd_path) full.preview_hd_path = nextItem.preview_hd_path;
+      nextItem = full;
+    }
     if (!nextItem) return;
     // The image editor (crop/text/stickers/repaint) doesn't apply to video.
     if (nextItem.asset_type === "video" || nextItem.asset_type === "audio") return;
@@ -1378,10 +1418,9 @@ export default function App() {
     setEditorItem(nextItem);
   }
 
-  function handleCompare(assetIds) {
+  async function handleCompare(assetIds) {
     if (assetIds?.length !== 2) return;
-    const a = itemById.get(assetIds[0]);
-    const b = itemById.get(assetIds[1]);
+    const [a, b] = await workspace.completeRows(assetIds.map((id) => itemById.get(id)).filter(Boolean));
     if (!a?.image_path || !b?.image_path || a.asset_type === "audio" || b.asset_type === "audio") return;
     setCompareState({ items: [a, b] });
   }
@@ -1424,18 +1463,22 @@ export default function App() {
     }
   }
 
-  function openPhotoExport(ids) {
+  async function openPhotoExport(ids) {
     // Video and audio have no picture for the export presets to render.
     const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video" && item.asset_type !== "audio");
-    if (photos.length) setExportItems(photos);
+    if (photos.length) {
+      const full = await workspace.completeRows(photos);
+      if (full.length) setExportItems(full);
+    }
     else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
   }
 
-  function handleCollage(assetIds) {
+  async function handleCollage(assetIds) {
     if (!assetIds?.length || assetIds.length < 2) return;
-    const items = assetIds.map((id) => itemById.get(id)).filter(Boolean);
+    const items = await workspace.completeRows(assetIds.map((id) => itemById.get(id)).filter(Boolean));
     if (items.length < 2) return;
     openCollage(items);
+    return items.length;
   }
 
   useEffect(() => {
@@ -1556,8 +1599,7 @@ export default function App() {
         return true;
       case "view.thumbLarger":
       case "view.thumbSmaller": {
-        const step = id === "view.thumbLarger" ? 20 : -20;
-        setThumbSize((size) => Math.max(120, Math.min(300, size + step)));
+        stepThumbSize(id === "view.thumbLarger" ? 1 : -1);
         return true;
       }
       default:
@@ -1616,7 +1658,7 @@ export default function App() {
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
       if (event.repeat && (hit.id === "photo.openExternal" ||
-        (hit.id === "lightbox.toggle" && itemById.get(workspace.selectedAssetId)?.asset_type === "audio"))) {
+        hit.id === "lightbox.toggle")) {
         event.preventDefault();
         return;
       }
@@ -1635,6 +1677,21 @@ export default function App() {
       return;
     }
 
+    if (dense && !lightboxOpen && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "Escape" || event.key === "Enter") {
+        event.preventDefault();
+        if (event.key === "Enter" && workspace.selectedAssetId) workspace.centerAsset(workspace.selectedAssetId);
+        setSmallSize(null);
+        return;
+      }
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        const index = event.key === "Home" ? 0 : orderedIds.length - 1;
+        if (orderedIds[index]) workspace.centerAsset(orderedIds[index]);
+        selectByIndex(index);
+        return;
+      }
+    }
     // The fixed keys: the arrows move. (Escape is the lightbox layer's: it
     // leaves proof, then the lightbox.)
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1915,7 +1972,8 @@ export default function App() {
                 onAnnotateMissing={() => runAnnotation(null, { scope: "all", onlyMissing: true })}
                 onAnnotateAll={() => runAnnotation(null, { scope: "all", onlyMissing: false })}
                 displayMode={displayMode}
-                setDisplayMode={setDisplayMode}
+                setDisplayMode={(mode) => { setSmallSize(null); setDisplayMode(mode); }}
+                regularSize={regularSize}
                 thumbSize={thumbSize}
                 setThumbSize={setThumbSize}
                 mapExpanded={mapExpanded}
@@ -2044,7 +2102,7 @@ export default function App() {
                   onContextSelect={handleContextSelect}
                   onClearSelection={clearSelection}
                   onPrepareDragSelection={prepareDragSelection}
-                  onLayoutItemsChange={setLayoutItems}
+                  onLayoutItemsChange={updateLayout}
                   loading={workspace.browserLoading}
                   browserReady={workspace.browserReady}
                   loadingMore={workspace.browserLoadingMore}
@@ -2052,6 +2110,9 @@ export default function App() {
                   onLoadMore={workspace.loadMoreBrowser}
                   displayMode={displayMode}
                   thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
+                  sort={workspace.gallerySort}
+                  catalog={workspace.info?.catalogPath}
+                  onZoom={stepThumbSize}
                   touch={touch}
                   collections={workspace.collections}
                   activeCollectionId={workspace.activeCollectionId}

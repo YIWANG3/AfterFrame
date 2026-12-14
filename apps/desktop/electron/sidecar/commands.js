@@ -29,8 +29,9 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
 // the answer), then for the photos it has not seen (`ids`, only those).
 // `ids` goes on a command line in the one-shot fallback, where Windows allows
 // 32K characters: its caller sends a few hundred at a time.
-function liveRefreshArgv({ fullWindow, ids } = {}) {
+function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
   const argv = [];
+  if (galleryIndex) argv.push("--gallery-index");
   if (fullWindow) {
     const start = Math.max(0, Math.floor(Number(fullWindow.start) || 0));
     const count = Math.max(0, Math.floor(Number(fullWindow.count) || 0));
@@ -59,7 +60,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     },
     // `fullWindow` { start, count } and `ids`: the grid's refresh while an
     // import runs (liveRefreshArgv below).
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids } = {}) {
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
@@ -71,7 +72,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
-      argv.push(...liveRefreshArgv({ fullWindow, ids }));
+      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
       return callJson(argv).then((rows) => rows || []);
     },
     // Whether the originals of these photos are there now:
@@ -94,6 +95,12 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       else argv.push("--status", String(status));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
       if (base && !collectionId) argv.push("--base", JSON.stringify(base));
+      return callJson(argv);
+    },
+
+    yearThumbnails({ ids, size, cachedOnly }) {
+      const argv = ["year-thumbnails", "--ids", JSON.stringify(ids), "--size", String(size)];
+      if (cachedOnly) argv.push("--cached-only");
       return callJson(argv);
     },
 
@@ -153,7 +160,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // A folder takes the same search text and facet filters the library does.
     // `includeDescendants` reads the folders under it too, each photo once.
-    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids } = {}) {
+    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids, galleryIndex } = {}) {
       const argv = [
         "browse-collection",
         "--collection-id", String(collectionId),
@@ -164,7 +171,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (search) argv.push("--search", String(search));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
-      argv.push(...liveRefreshArgv({ fullWindow, ids }));
+      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
       return callJson(argv).then((rows) => rows || []);
     },
 

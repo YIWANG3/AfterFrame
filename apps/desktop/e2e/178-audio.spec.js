@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards, callTool, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, galleryCards, callTool, importAndWait } = require("./helpers/app");
 
 const { clickLightboxControl, revealLightboxControl } = require("./helpers/lightbox");
 
@@ -133,6 +133,19 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     await expect(page.getByRole("dialog", { name: /^Export \d+ photo/ })).toHaveCount(0);
     await page.keyboard.press("4");
     await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+
+    // The smallest zoom still includes the selected audio in a mixed gallery.
+    const trackId = await track.getAttribute("data-asset-id");
+    await showContactSheet(page, 0);
+    await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "4");
+    await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", trackId);
+    await expect(page.locator("[data-inspector-variant]").locator(envelope)).toBeVisible();
+    await page.keyboard.press("3");
+    await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "3");
+    await page.keyboard.press("4");
+    await expect(page.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+    await page.keyboard.press("Escape");
+    await expect(track).toHaveAttribute("data-selected", "true");
 
     await page.getByRole("button", { name: "Filters" }).click();
     await page.getByRole("button", { name: "Add filter", exact: true }).click();

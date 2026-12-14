@@ -1,4 +1,4 @@
-"""The folder (collection) view carries the same row fields as All Assets.
+"""The folder view carries every All Assets field plus the date it joined.
 
 browse-collection used to build its row payload separately from browse-images
 and never set has_face, so the face badge in Gallery.jsx only showed in All
@@ -86,11 +86,16 @@ class BrowseCollectionHasFaceTest(unittest.TestCase):
         self.assertIs(in_collection["image_face"]["has_face"], True)
         self.assertIs(in_collection["image_noface"]["has_face"], False)
 
-    def test_browse_collection_rows_have_the_same_fields_as_browse_images(self) -> None:
+    def test_browse_collection_adds_only_the_membership_date_to_browse_images(self) -> None:
         all_assets = {row["asset_id"]: row for row in self.run_cli("browse-images", "--status", "all")}
         in_collection = {row["asset_id"]: row for row in self.run_cli("browse-collection", "--collection-id", self.collection_id)}
-        self.assertEqual(set(all_assets["image_face"]), set(in_collection["image_face"]))
-        self.assertEqual(all_assets["image_face"], in_collection["image_face"])
+        dates = dict(self.connection.execute(
+            "SELECT asset_id, added_at FROM collection_items WHERE collection_id=?", (self.collection_id,)
+        ))
+        self.assertEqual(set(in_collection), set(dates))
+        for asset_id, added_at in dates.items():
+            self.assertNotIn("added_at", all_assets[asset_id])
+            self.assertEqual({**all_assets[asset_id], "added_at": added_at}, in_collection[asset_id])
 
 
 if __name__ == "__main__":

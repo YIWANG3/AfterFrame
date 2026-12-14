@@ -18,6 +18,7 @@ import {
   scopeSelectsByTag,
   isNarrowedScope,
   liveRefreshWindow,
+  readGalleryRows,
   mergeLiveRows,
   unseenIds,
   rulesDirty,
@@ -74,6 +75,57 @@ describe("the grid's refresh while an import runs", () => {
   const grid = Array.from({ length: 1000 }, (_, index) => item(`p${index}`));
   const options = { margin: 90, fallback: 180 };
   const idOnly = (asset_id) => ({ asset_id, id_only: true });
+
+  const read = { limit: 1000, pageSize: 180, expanded: true, dense: true, isCurrent: () => true };
+  it("reads one whole index, then only new or changed rows from the next ordered IDs", async () => {
+    const calls = [];
+    const previous = { items: grid, shownIds: [], changes: new Set(["p4"]) };
+    const browse = async (options) => {
+      calls.push(options);
+      if (options.fullWindow) return ["new", "p4", "p3"].map(idOnly);
+      return (options.ids ?? ids(grid)).map((id) => item(id, { indexed: true }));
+    };
+    const initial = await readGalleryRows(browse, read);
+    expect(initial.served).toBe(1000);
+    expect(initial.complete).toEqual([]);
+    const refresh = await readGalleryRows(browse, { ...read, previous });
+    expect(calls).toEqual([
+      { limit: -1, galleryIndex: true, fullWindow: null },
+      { limit: -1, galleryIndex: false, fullWindow: { start: 0, count: 0 } },
+      { limit: 2, offset: 0, galleryIndex: true, ids: ["new", "p4"] },
+    ]);
+    expect(ids(refresh.rows)).toEqual(["new", "p4", "p3"]);
+    expect(refresh.rows[1]).not.toBe(grid[4]);
+    expect(refresh.rows[2]).toBe(grid[3]);
+    expect(refresh.complete).toEqual([]);
+  });
+
+  it("never reseeds the tag cache with reused rows or trusts them across a bulk change", async () => {
+    const previous = { items: grid, shownIds: ["p0"], changes: new Set() };
+    const card = item("p0", { tags: ["fresh"] });
+    const updated = item("p900", { indexed: true, preview_path: "new.jpg" });
+    const browse = async ({ galleryIndex }) => [card, galleryIndex ? updated : idOnly("p900")];
+    const options = { ...read, dense: false, previous };
+    const first = await readGalleryRows(browse, options);
+    expect(first.complete).toEqual([card]);
+    expect(first.rows[1]).toBe(grid[900]);
+    previous.changes = null;
+    const second = await readGalleryRows(browse, options);
+    expect(second.complete).toEqual([card]);
+    expect(second.rows[1]).toBe(updated);
+  });
+
+  it("stops filling IDs as soon as another browse supersedes the view", async () => {
+    const previous = { items: grid, shownIds: [], changes: new Set() };
+    let calls = 0;
+    const browse = async ({ ids }) => {
+      calls++;
+      return ids ? ids.map((id) => item(id)) : ["new", "later"].map(idOnly);
+    };
+    const result = await readGalleryRows(browse, { ...read, pageSize: 1, previous, isCurrent: () => calls < 2 });
+    expect(result).toBeNull();
+    expect(calls).toBe(2);
+  });
 
   it("asks for whole rows around the cards on screen only", () => {
     const shown = ids(grid.slice(600, 660));

@@ -8,6 +8,7 @@ import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
 import {
+  CalendarDays,
   ChevronDown,
   Plus,
   RotateCw,
@@ -144,23 +145,27 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
   useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
 
   const current = SORT_OPTIONS.includes(sort) ? sort : null;
+  const label = current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback");
 
   return (
     <div ref={ref} className={cx("relative ml-1", compact && "compact-sort")}>
       {compact ? (
         <IconButton
           aria-label={t("toolbar.sortFallback")}
-          title={current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}
+          title={label}
           onClick={() => setOpen((c) => !c)}
         >
           <ArrowUpDown className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       ) : <button
         type="button"
-        className="flex h-8 w-[100px] cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
+        title={label}
+        aria-label={label}
+        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
         onClick={() => setOpen((c) => !c)}
       >
-        <span>{current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}</span>
+        <ArrowUpDown className="hidden h-3.5 w-3.5 stroke-[1.8]" aria-hidden="true" />
+        <span>{label}</span>
       </button>}
       {open && (
         <div className="absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
@@ -219,6 +224,7 @@ export default function Toolbar({
   displayMode,
   setDisplayMode,
   thumbSize,
+  regularSize,
   setThumbSize,
   mapExpanded,
   onToggleMap,
@@ -238,6 +244,7 @@ export default function Toolbar({
 }) {
   const { t, i18n } = useTranslation("nav");
   const tagGroups = useTagGroups();
+  const dragStartSize = useRef(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [tagHits, setTagHits] = useState([]);
   useEffect(() => {
@@ -350,15 +357,24 @@ export default function Toolbar({
         ) : null}
       </div>}
 
+      {!compact && api.has("yearThumbnails") && (
+        <IconButton data-testid="zoom-fit" className="toolbar-fit" title={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")}
+          aria-label={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")} aria-pressed={thumbSize < 120}
+          onClick={() => setThumbSize(thumbSize < 120 ? regularSize : 0)}>
+          <CalendarDays size={16} />
+        </IconButton>
+      )}
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
         <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">−</span>
         <input
           type="range"
-          min="120"
+          min={api.has("yearThumbnails") ? 0 : 120}
           max="300"
           step="4"
           value={thumbSize}
-          onChange={(e) => setThumbSize(Number(e.target.value))}
+          onPointerDown={() => { dragStartSize.current = regularSize; }}
+          onLostPointerCapture={() => { dragStartSize.current = null; }}
+          onChange={(e) => setThumbSize(Number(e.target.value), dragStartSize.current)}
           className="w-16"
           aria-label={t("toolbar.thumbnailSize")}
         />

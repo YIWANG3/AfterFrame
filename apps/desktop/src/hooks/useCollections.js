@@ -6,7 +6,7 @@
 //   scopeRef                      the view on screen (rules are saved from it)
 //   updateScope(patch), goTo(next), openSmartCollection(collection)
 //   bumpCatalogRevision()         membership changes move the map's points
-//   refreshBrowse()               re-browse the folder on screen
+//   refreshBrowse(ids)               re-browse the folder on screen
 //   dropLoadedItems(ids)          rows taken out of the folder on screen
 
 import { useEffect, useRef, useState } from "react";
@@ -261,7 +261,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     bridge.bumpCatalogRevision();
     await loadCollections();
     if (showsFolder(collectionId)) {
-      await bridge.refreshBrowse();
+      await bridge.refreshBrowse(assetIds);
     }
   }
 
@@ -285,7 +285,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
     if (bridge.scopeRef.current.collectionId === collectionId) bridge.dropLoadedItems(targetIds);
     // Shown through an ancestor: the photo may still be there by way of
     // another folder, so ask again instead of dropping it.
-    else if (showsFolder(collectionId)) await bridge.refreshBrowse();
+    else if (showsFolder(collectionId)) await bridge.refreshBrowse(targetIds);
   }
 
   // Photos out of the folder on screen and into another, as one change (the
@@ -310,7 +310,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
       // The photos may still show here by way of the target (it is inside the
       // folder on screen) or another folder under it: ask again rather than drop.
       if (bridge.scopeRef.current.collectionId === fromId && !showsFolder(toId)) bridge.dropLoadedItems(targetIds);
-      else if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse();
+      else if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse(targetIds);
     };
     await settle();
     bridge.pushToast?.({
@@ -322,7 +322,7 @@ export default function useCollections(bridgeRef, catalogKey = null) {
           await api.collectionUndoMove(toId, undo);
           bridge.bumpCatalogRevision();
           await loadCollections();
-          if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse();
+          if (showsFolder(fromId) || showsFolder(toId)) await bridge.refreshBrowse(targetIds);
         },
       }],
     });

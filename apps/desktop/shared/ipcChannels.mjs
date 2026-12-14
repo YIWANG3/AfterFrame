@@ -41,6 +41,7 @@ export const CORE_IPC_METHODS = [
   ["locateImageAsset", "workspace:locate-image-asset", 1],
   ["findByKeywords", "workspace:find-by-keywords", 1],
   ["browseMapPoints", "workspace:browse-map-points", 1],
+  ["yearThumbnails", "workspace:year-thumbnails", 1],
   ["resolveAiLocations", "workspace:resolve-ai-locations", 0],
   ["discoverCollections", "workspace:discover-collections", 0],
   ["catalogStats", "workspace:catalog-stats", 1],

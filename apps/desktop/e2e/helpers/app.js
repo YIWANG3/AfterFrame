@@ -325,11 +325,15 @@ async function sizeWindow(app, window, size, minimum = size) {
 }
 
 // `check` in the window CI's runners give the app, and the window put back after it.
-async function atCiWindow({ app, window }, check) {
+function atCiWindow(ctx, check) {
+  return atWindowSize(ctx, CI_WINDOW, check);
+}
+
+async function atWindowSize({ app, window }, size, check) {
   const win = await app.browserWindow(window);
   const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
   try {
-    await sizeWindow(app, window, CI_WINDOW);
+    await sizeWindow(app, window, size);
     return await check();
   } finally {
     await sizeWindow(app, window, was.size, was.minimum);
@@ -615,8 +619,20 @@ async function showFacet(window, id) {
   await expect(bar.locator(`[data-facet-chip="${id}"]`)).toBeVisible();
 }
 
+// Below the slider breakpoint the toolbar offers Fit a year instead.
+async function showContactSheet(window, size = 64) {
+  const slider = window.getByLabel("Thumbnail size");
+  if (await slider.isVisible()) {
+    await slider.fill(String(size));
+    await slider.blur();
+  } else {
+    await window.getByTestId("zoom-fit").click();
+  }
+  await expect(window.getByTestId("contact-sheet")).toBeVisible();
+}
+
 module.exports = {
-  showFacet,
+  showFacet, showContactSheet, atWindowSize,
   launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };
