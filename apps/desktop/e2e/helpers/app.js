@@ -12,7 +12,7 @@ const { _electron: electron, expect } = require("@playwright/test");
 const { devPython } = require("../../electron/sidecar/transport");
 const { desktopCapabilities } = require("../../electron/capabilities");
 const { splitsImport } = require("../../electron/importDialog");
-const { sqlite } = require("./sqlite");
+const { sqlite, RUN_TIMEOUT_MS } = require("./sqlite");
 
 // On Windows %TEMP% can be an 8.3 short path (C:\Users\ADMINI~1\…, as on
 // GitHub's runners). The sidecar stores paths in their long form, so a path a
@@ -410,7 +410,9 @@ const SET_MTIMES_PY = [
 ].join("\n");
 function restoreSeededMtimes(db) {
   const rows = sqlite(db, "SELECT canonical_path, modified_time FROM assets", { separator: "\t" });
-  execFileSync(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows });
+  // Every row goes in on stdin, tens of KB once a spec has cloned hundreds of
+  // photos: enough for execFileSync to hang now and then (see RUN_TIMEOUT_MS).
+  execFileSync(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows, timeout: RUN_TIMEOUT_MS });
 }
 
 // Main-process stdout/stderr and renderer console lines go to
