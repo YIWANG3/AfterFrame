@@ -1237,8 +1237,10 @@ export default function EditorOverlay({
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
-    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count.
+    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count; with
+    // `layers`, the stickers' pictures and the depth field a save draws them with.
     stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
+    stickerImageCache, depthField,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
