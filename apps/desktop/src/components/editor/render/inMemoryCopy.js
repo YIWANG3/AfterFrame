@@ -8,50 +8,45 @@
 // goes on. The macOS CI machine's is: one 260 px read held the main thread for
 // 51 s, under an animation that was to end once the read was done (PR #439).
 // So the read is done in a worker, from a snapshot that stays on the GPU, and
-// only the pixels come back.
+// only the pixels come back. The workers are kept and reused, up to READERS at
+// a time, never ended once they have answered (workerPool.js says why).
 //
-// Where a worker, OffscreenCanvas or createImageBitmap is missing, or the
-// worker fails, the copy is drawn here, with the wait. There is no deadline: a
-// late copy is late, and drawing it here instead would wait for the same thing.
+// Where a worker, OffscreenCanvas or createImageBitmap is missing, the worker
+// cannot start, or it fails a read, the copy is drawn here, with the wait.
+// There is no deadline: a late copy is late, and drawing it here instead would
+// wait for the same thing.
 
 import { IN_MEMORY } from "./canvasHelpers";
+import { workerPool } from "./workerPool";
 
-// A worker that could not even start: every later copy is drawn here.
-let workerUnavailable = false;
+// The most reads in workers at once: the Frame tool's start reads a few canvases
+// together (its thumbnails' photo, the layer row's, what is under the frame).
+export const READERS = 4;
+
+const readers = workerPool(
+  () => new Worker(new URL("./readPixelsWorker.js", import.meta.url), { type: "module" }),
+  { cap: READERS },
+);
+
+// How many copies a worker read (the e2e: a read went to a worker).
+let workerReads = 0;
+
+export function readsInWorker() {
+  return workerReads;
+}
 
 function canUseWorker() {
-  return !workerUnavailable
+  return readers.available()
     && typeof Worker !== "undefined"
     && typeof OffscreenCanvas !== "undefined"
     && typeof createImageBitmap === "function";
 }
 
 // The snapshot's pixels (RGBA), as an ArrayBuffer.
-function readInWorker(bitmap) {
-  return new Promise((resolve, reject) => {
-    let worker;
-    try {
-      worker = new Worker(new URL("./readPixelsWorker.js", import.meta.url), { type: "module" });
-    } catch (error) {
-      workerUnavailable = true;
-      bitmap.close?.();
-      reject(error);
-      return;
-    }
-    worker.onmessage = (event) => {
-      worker.terminate();
-      const { ok, buffer, error } = event.data || {};
-      if (ok) resolve(buffer);
-      else reject(new Error(error || "the pixels could not be read"));
-    };
-    worker.onerror = (event) => {
-      event.preventDefault?.();
-      worker.terminate();
-      workerUnavailable = true;
-      reject(new Error(event.message || "the pixel worker failed to start"));
-    };
-    worker.postMessage({ bitmap }, [bitmap]);
-  });
+async function readInWorker(bitmap) {
+  const { buffer } = await readers.run({ bitmap }, [bitmap]);
+  workerReads += 1;
+  return buffer;
 }
 
 export async function inMemoryCopy(source) {

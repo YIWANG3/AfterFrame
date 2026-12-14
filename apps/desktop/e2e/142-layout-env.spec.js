@@ -405,11 +405,11 @@ test("a camera logo that comes late is laid out when it comes, and that is no ed
   }
 });
 
-// Logs what is read off a canvas on the GPU on the main thread, as spec 125 does, and
-// the pixel workers started.
+// Logs what is read off a canvas on the GPU on the main thread, as spec 125 does. What a
+// worker read is counted by the page (getWorkerReads).
 async function logReads() {
   await ctx.window.evaluate(() => {
-    const log = { reads: [], copies: [], workers: [] };
+    const log = { reads: [], copies: [] };
     window.__readLog = log;
     const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
     const sizeOf = (c) => [c.width, c.height];
@@ -430,13 +430,6 @@ async function logReads() {
         log.copies.push({ source: sizeOf(source), onto: sizeOf(this.canvas) });
       }
       return drawImage.call(this, source, ...rest);
-    };
-    const RealWorker = window.Worker;
-    window.Worker = class extends RealWorker {
-      constructor(url, options) {
-        super(url, options);
-        log.workers.push(String(url));
-      }
     };
   });
 }
@@ -478,6 +471,7 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
   test(`${id}: what is under its words is read in a worker, once for a change, once the edit is still`, async () => {
     await on("dark", { afresh: true });
     await logReads();
+    const readsBefore = await call("getWorkerReads");
     await setTool("crop");
     let since = await logged();
     expect((await layoutOf(id)).settled).toBe(true);
@@ -518,8 +512,10 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
         }, { reads: true });
         await once("its strength", () => ctx.window.getByTestId("lut-strength").fill("50"), { reads: true });
       }
-      const workers = await ctx.window.evaluate(() => window.__readLog.workers.filter((url) => /readPixelsWorker/.test(url)).length);
-      expect(workers).toBeGreaterThanOrEqual(1 + total);
+      // Each read went to a worker: the pixel workers are kept and reused (inMemoryCopy), so
+      // the reads they answered are counted, not the workers made.
+      const reads = (await call("getWorkerReads")) - readsBefore;
+      expect(reads, "copies a worker read").toBeGreaterThanOrEqual(1 + total);
     } finally {
       await call("layOutTheEdit");
     }
