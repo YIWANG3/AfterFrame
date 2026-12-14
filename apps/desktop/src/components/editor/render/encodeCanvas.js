@@ -74,15 +74,22 @@ function canUseWorker() {
     && typeof createImageBitmap === "function";
 }
 
+// The canvas's color space ("srgb", "display-p3"), where it has a 2D context: the
+// worker draws the snapshot on a canvas of the same space, so it is not converted
+// (encodeWorker.js). The editor's canvases are sRGB.
+function colorSpaceOf(canvas) {
+  return canvas.getContext?.("2d")?.getContextAttributes?.()?.colorSpace;
+}
+
 // Resolves to the file's bytes; rejects where the worker could not start, could
 // not encode it, or failed (the error's `kind`, workerPool.js). One that is slow
 // is warned of once, and waited for.
-async function encodeInWorker(bitmap, mimeType, quality) {
+async function encodeInWorker(bitmap, mimeType, quality, colorSpace) {
   const slow = setTimeout(() => {
     console.warn(`[encodeCanvas] the encode worker has not answered in ${ENCODE_DEADLINE_MS} ms; still waiting for it`);
   }, ENCODE_DEADLINE_MS);
   try {
-    const { buffer } = await encoders.run({ bitmap, type: mimeType, quality }, [bitmap]);
+    const { buffer } = await encoders.run({ bitmap, type: mimeType, quality, colorSpace }, [bitmap]);
     return buffer;
   } finally {
     clearTimeout(slow);
@@ -132,7 +139,7 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
   for (let tries = 1; tries <= WORKER_TRIES && canUseWorker(); tries += 1) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);
-      const buffer = await encodeInWorker(bitmap, mimeType, quality);
+      const buffer = await encodeInWorker(bitmap, mimeType, quality, colorSpaceOf(canvas));
       encodes += 1;
       lastPath = "worker";
       lastFormat = formatOf(mimeType);

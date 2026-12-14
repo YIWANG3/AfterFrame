@@ -97,6 +97,18 @@ describe("encodeCanvas", () => {
     expect(lastEncode().format).toBe("png");
   });
 
+  it("tells the worker the canvas's color space, so that the snapshot is not converted", async () => {
+    const { encodeCanvas } = await load();
+    const workers = stubWorker();
+    const canvas = fakeCanvas();
+    canvas.getContext = (kind) => (kind === "2d" ? { getContextAttributes: () => ({ colorSpace: "display-p3" }) } : null);
+    await encodeCanvas(canvas, "image/jpeg");
+    expect(workers[0].posted[0].message.colorSpace).toBe("display-p3");
+    // One that says none leaves the worker's canvas at its default, sRGB.
+    await encodeCanvas(fakeCanvas(), "image/jpeg");
+    expect(workers[0].posted[1].message.colorSpace).toBeUndefined();
+  });
+
   it("encodes on the main thread when the worker fails one encode, and gives the next to the same worker", async () => {
     const { encodeCanvas, lastEncode } = await load();
     let fail = true;
