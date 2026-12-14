@@ -3,7 +3,8 @@
 // (today) or a canvas of the layers (R5's C4): each text's hit box is round its ink, text
 // zoomed in stays sharp, the stage's glow, shadow and outline are the file's, what is
 // dragged wholly off the artboard is seen on the stage and is in no file, a hidden layer
-// has no pixels, and a handwriting on the artboard is hit where its ink is.
+// has no pixels, and a handwriting on the artboard is hit where its ink is. From R5's C1,
+// left- and right-aligned lines are in the file where the stage has them.
 // R5's plan numbered this spec 180 (180 to 183 were taken on main since).
 //
 // Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
@@ -518,4 +519,57 @@ test("6: a handwriting on the artboard is hit where its ink is", async () => {
   for (const [side, by] of Object.entries(inside)) expect(Math.abs(by - margin), `the ink's ${side} a margin in from the box's`).toBeLessThanOrEqual(EDGE);
   expect(margin, "a margin, not a box of another shape").toBeGreaterThanOrEqual(-EDGE);
   expect(margin).toBeLessThanOrEqual(MARGIN_OF_BOX * Math.max(hit.width, hit.height));
+});
+
+// ── 7: left- and right-aligned lines, the stage's against the file's ────────────
+
+// The box round what `is` says in `raw` (RGBA) within `area` (its px): px, or null.
+function inkOf(raw, area, is) {
+  let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let y = area.y; y < area.y + area.h; y++) for (let x = area.x; x < area.x + area.w; x++) {
+    const i = (y * raw.width + x) * 4;
+    if (!is(raw.data[i], raw.data[i + 1], raw.data[i + 2])) continue;
+    l = Math.min(l, x); t = Math.min(t, y); r = Math.max(r, x + 1); b = Math.max(b, y + 1);
+  }
+  return l === Infinity ? null : { left: l, top: t, right: r, bottom: b };
+}
+
+// R5's C1: the file's left- and right-aligned lines where the stage's are. Before it the
+// file had a left-aligned block a whole block to the right of the stage's and a right-
+// aligned one to the left (alignOffsetX's sign, since c2fa1caa), and every line 0.06 to
+// 0.13 em higher. Each block's ink in its half of the output, in css px of the stage.
+test("7: two lines aligned left and two aligned right: the stage's ink box against the file's within 2 css px", async () => {
+  await open(photos.paper);
+  await putLayers([
+    text("left", { text: "Left\nside words", align: "left", fontWeight: 700, fillColor: MAGENTA, x: 0.3, y: 0.35 }),
+    text("right", { text: "Right\nside words", align: "right", fontWeight: 700, fillColor: MAGENTA, x: 0.7, y: 0.7 }),
+  ]);
+  const view = ctx.window.locator("[data-editor-viewport]");
+  const box = await view.boundingBox();
+  const shot = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const raw = { data: shot.data, width: shot.info.width, height: shot.info.height };
+  const k = raw.width / box.width;
+  const o = (await state()).outputRect;
+  const file = path.join(tmp, "aligned.png");
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  const saved = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const fileRaw = { data: saved.data, width: saved.info.width, height: saved.info.height };
+  const f = o.width / fileRaw.width; // css px a file px
+  const problems = [];
+  for (const [id, half] of [["left", [0, 0.5]], ["right", [0.5, 1]]]) {
+    // Each in its half of the output, across.
+    const stage = inkOf(raw, { x: Math.round((o.x + half[0] * o.width) * k), y: Math.round(o.y * k), w: Math.round(0.5 * o.width * k), h: Math.round(o.height * k) }, isMagenta);
+    const inFile = inkOf(fileRaw, { x: Math.round(half[0] * fileRaw.width), y: 0, w: Math.round(0.5 * fileRaw.width), h: fileRaw.height }, isMagenta);
+    expect(stage, `${id}: ink on the stage`).not.toBe(null);
+    expect(inFile, `${id}: ink in the file`).not.toBe(null);
+    const css = {
+      stage: Object.fromEntries(Object.entries(stage).map(([s, v]) => [s, v / k - (s === "left" || s === "right" ? o.x : o.y)])),
+      file: Object.fromEntries(Object.entries(inFile).map(([s, v]) => [s, v * f])),
+    };
+    const apart = Object.fromEntries(Object.keys(css.stage).map((s) => [s, round(css.file[s] - css.stage[s])]));
+    note(`7 ${id}: the file's ink box from the stage's (css px)`, apart);
+    for (const [s, d] of Object.entries(apart)) if (Math.abs(d) > 2) problems.push(`${id}: ${s} ${d} css px apart`);
+  }
+  expect(problems).toEqual([]);
 });
