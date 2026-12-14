@@ -1769,23 +1769,38 @@ test("under a LUT, a background of the photo's colours or of it blurred is in Sp
 // drawn of them into its place). At 50 and 100 %. Straight, the mean difference is also held
 // to that of the same crop without the LUT's grade (its strength 0), in the same window,
 // within half a level: of a crop resampled before the grade it was a level more in either
-// window. Mean grey of stripes, flat colours or rows cannot tell where a picture is.
+// window. Straight on black margins too: framed, the cut is drawn into the artboard's photo
+// box (drawFramed's draftRect, composeArtboard's photoRect). There the discs at 50 and 100 %
+// are held to the same crop's at strength 0, each within 0.1 stage px of its (or half a px,
+// where it is nearer), and those within 1 px: framed, in the default window, they are about
+// 0.74 stage px from the file's without a LUT too, older than #615. Mean grey of stripes,
+// flat colours or rows cannot tell where a picture is.
 test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(360_000);
   await libraryLut("Square", SQUARE);
   const photo = await discsOnWaves(2400, 1600);
+  const ODD = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
   const cases = [
     ["turned, mirrored and 7°", { orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, [50, 100]],
-    ["straight", { angle: 0, crop: { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 } }, [0, 50, 100]],
+    ["straight", { angle: 0, crop: ODD }, [0, 50, 100]],
+    ["straight, on black margins", { angle: 0, crop: ODD }, [0, 50, 100], true],
   ];
-  for (const [how, geometry, percents] of cases) {
+  for (const [how, geometry, percents, framed = false] of cases) {
     let plain = null;
+    let plainApart = null;
     for (const percent of percents) {
       const what = `${how}, ${percent} %`;
       await openOn(photo);
       await chooseLut("Square", percent);
       await setGeometry(geometry);
+      if (framed) {
+        await openTool(ctx.window, "frame");
+        await backdoor("setPad", { top: 0.12, right: 0.12, bottom: 0.12, left: 0.12 });
+        await ctx.window.locator('[data-bg-color="#000000"]').click();
+        await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
+        await backdoor("waitForRender");
+      }
       const s = await intoSplit();
       expect(s.picture.from, what).toBe("preview");
       const stage = await stageRaw();
@@ -1802,10 +1817,17 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
       });
       const diff = meanDiff(await resizedRaw(stage, file.width, file.height), file);
       test.info().annotations.push({ type: `${what}: stage px, the discs apart; mean difference`, description: `${stage.width}×${stage.height}, ${apart.map((d) => d.toFixed(2)).join(" ")}; ${diff.toFixed(2)}` });
-      apart.forEach((d, i) => expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px`).toBeLessThanOrEqual(0.5));
+      apart.forEach((d, i) => {
+        // Framed: at strength 0 within 1 px (the offset older than #615), graded within 0.1 of that.
+        let limit = 0.5;
+        if (framed) limit = plainApart ? Math.max(0.5, plainApart[i] + 0.1) : 1;
+        expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px${plainApart ? ` (at strength 0 ${plainApart[i].toFixed(2)})` : ""}`).toBeLessThanOrEqual(limit);
+      });
       expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
-      if (percent === 0) plain = diff;
-      else if (plain != null) expect(diff - plain, `${what}: mean difference past the crop's without the grade (${plain.toFixed(2)})`).toBeLessThanOrEqual(0.5);
+      if (percent === 0) {
+        plain = diff;
+        plainApart = apart;
+      } else if (plain != null) expect(diff - plain, `${what}: mean difference past the crop's without the grade (${plain.toFixed(2)})`).toBeLessThanOrEqual(0.5);
     }
   }
 });
