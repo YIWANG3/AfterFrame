@@ -352,6 +352,14 @@ export function liveRefreshWindow(items, shownIds, depth, { margin, fallback }) 
   return { start, count: end - start };
 }
 
+export function unchangedGalleryRows(items, changes) {
+  const known = new Map();
+  for (const item of items) {
+    if (!changes.has(item.asset_id)) known.set(item.asset_id, item);
+  }
+  return known;
+}
+
 // The first zoom reads the index. A refresh keeps its order complete at
 // either size, but only cards on screen need full rows. With a known set
 // of changes, ask for IDs everywhere else, then fill new and changed rows.
@@ -373,8 +381,7 @@ export async function readGalleryRows(browse, { limit, pageSize, expanded, dense
   const served = page.length; // Advance even when a photo disappears between reads.
   if (!reuse || !fullWindow) return { rows: page, served, complete };
 
-  const known = new Map(previous.items.map((item) => [item.asset_id, item]));
-  for (const id of previous.changes) known.delete(id);
+  const known = unchangedGalleryRows(previous.items, previous.changes);
   const unseen = unseenIds(page, known);
   const filled = new Map();
   // Bound batches because the one-shot fallback sends IDs on a command line.

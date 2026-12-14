@@ -15,7 +15,7 @@ import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
   rulesFromScope, scopeFromRules, scopeKeyOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
-  readGalleryRows,
+  readGalleryRows, unchangedGalleryRows,
 } from "./workspaceLogic";
 
 const PAGE_SIZE = 180;
@@ -315,7 +315,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const browseCurrentScope = useEffectEvent(() => {
     if (scopeKey === loadedScopeRef.current) {
       if (dense && indexedKey !== scopeKey && browserHasMore) {
-        void loadBrowser({ scope: scopeRef.current, preserveView: true });
+        // Zoom itself changes no photos. Keep any earlier invalidations.
+        void loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds: [] });
       }
       return;
     }
@@ -511,7 +512,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const expanded = !append && (dense || (refresh && indexedKey === key));
       // Imports add IDs. Targeted writes also invalidate the supplied IDs.
       // When the writer cannot name the rows it changed, reload metadata.
-      if (refresh && !expanding) {
+      if (refresh) {
         if (changedIds == null) pendingChangesRef.current = null;
         else if (pendingChangesRef.current) {
           for (const id of changedIds) pendingChangesRef.current.add(id);
@@ -527,12 +528,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (!isCurrent() || !result) return;
       const { served, complete } = result;
       let payload = result.rows;
-      if (expanding) {
-        // First zoom: keep the cards we already loaded, including artwork.
-        const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
+      if (expanding && pendingChangesRef.current) {
+        // A write can arrive before or during the first index read. Only
+        // unchanged cards can safely replace the fresh rows.
+        const known = unchangedGalleryRows(itemsRef.current, pendingChangesRef.current);
         payload = payload.map((row) => known.get(row.asset_id) ?? row);
       }
-      pendingChangesRef.current = new Set();
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
@@ -543,7 +544,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (append) {
         setItems((current) => appendPage(current, payload));
       } else {
+        // An appended page cannot satisfy pending changes on earlier pages.
         setItems(appendPage([], payload));
+        pendingChangesRef.current = new Set();
         const activeSelectedId = selectedAssetIdRef.current;
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
         // selection through setSelectedAssetId above.
