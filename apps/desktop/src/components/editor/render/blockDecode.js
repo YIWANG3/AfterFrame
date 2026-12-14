@@ -156,8 +156,8 @@ export function fileOf(source, { fetch: get = fetchBlob } = {}) {
 // photo decoded whole. Then one block is posted to it, and tells; while it waits the others
 // are refused too. Answered, the worker goes on; let pass its deadline, the next deadline's
 // length is refused again. A worker stuck for good then costs one wait for a deadline in
-// each deadline's length, not one for every block, and one that was only slow is asked
-// again.
+// every two deadlines' length (the probe waits one, then one is refused), not one for
+// every block, and one that was only slow is asked again.
 let blockWorker = null;
 let lastBlock = 0;
 // When the worker last let a block pass its deadline, having sent nothing since the block
