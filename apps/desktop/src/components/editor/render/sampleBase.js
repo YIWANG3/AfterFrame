@@ -146,7 +146,7 @@ export function createSampleBase({ onChange = () => {} } = {}) {
   /**
    * @param {object|null} next  null where nothing is asked of pixels, or there is no photo
    *   board: doc/sampledBoard.js's
-   *   photoKey: what the content's pixels are of (usePlainPreview's layoutKey)
+   *   photoKey: what the content's pixels are of (usePlainLayer's key)
    *   cut() → canvas: the content as it is seen, which is released here
    */
   function update(next) {
@@ -235,6 +235,18 @@ export function createSampleBase({ onChange = () => {} } = {}) {
      * out, whose first layout is then coloured for it.
      */
     readPhoto,
+    /**
+     * How light the photo as it is seen (`photoKey`, `cut` as update's) is at spots of
+     * `geom` (an output geometry of it, frameUserTemplates.outputGeometry): read first where
+     * it is not yet, whatever the board reads (a logo on a white board reads nothing), and
+     * then of what was read, in memory. Gives (spot) → 0..1 (photoLightness), or null where
+     * it could not be read or another photo is open by then: never of another picture.
+     */
+    async photoLight({ photoKey, cut }, geom) {
+      await readPhoto({ photoKey, cut });
+      const seen = read.photo?.key === photoKey ? read.photo.canvas : null;
+      return seen ? (spot) => photoLightness(seen, geom, spot) : null;
+    },
     /**
      * The artboard `board` (update's) as it is under a template's text, read at once where
      * it is not yet: for a frame about to be put on, whose text over the photo's pixels is

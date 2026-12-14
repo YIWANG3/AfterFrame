@@ -3,14 +3,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hookHost } from "../../../testing/hookHost";
-import { getNormalizedCrop, layersFromDisplay, layersToDisplay } from "../imageMath";
+import { shownView } from "../doc/testing/shownView";
 import { applyPreset, createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
 import { useLayerSelection } from "./useLayerSelection";
 import { useTextTool } from "./useTextTool";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
 
-const PREVIEW = { width: 1200, height: 800 };
+const PHOTO = { w: 1200, h: 800 };
 const LEFT_HALF = { x: 0, y: 0, width: 0.5, height: 1 };
 const RIGHT_HALF = { x: 0.5, y: 0, width: 0.5, height: 1 };
 const WHOLE = { cx: 0.5, cy: 0.5, w: 1, h: 1 };
@@ -21,17 +21,11 @@ let basis;
 const layersRef = { current: [] };
 // The output the editor shows from now on.
 function show(crop, pad = null) {
-  const { x, y, width, height } = crop ?? { x: 0, y: 0, width: 1, height: 1 };
-  basis.current = {
-    toDisplay: (stored) => layersToDisplay(stored, PREVIEW, crop, pad),
-    fromDisplay: (shown) => layersFromDisplay(shown, PREVIEW, crop, pad),
-    contentCentre: { x: x + width / 2, y: y + height / 2 },
-  };
+  basis.current = shownView({ s1: PHOTO, crop, pad });
 }
 // Likewise, of the editor's own crop, as it gives it.
 function showCrop(crop, { pad = null, freeAngle = 0 } = {}) {
-  show(getNormalizedCrop({ crop, freeAngle }), pad);
-  basis.current.contentCentre = { x: crop.cx, y: crop.cy };
+  basis.current = shownView({ s1: PHOTO, crop, pad, freeAngle });
 }
 let options; // what the last write said besides the layers (writeLayers' onBoard)
 const commit = (change, given) => {

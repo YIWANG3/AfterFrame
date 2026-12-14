@@ -77,6 +77,10 @@ vi.mock("../render/sampleBase", () => ({
       isBehind: () => sampling.behind,
       settle: async () => { sampling.settles += 1; sampling.behind = false; },
       readPhoto: async ({ photoKey, cut }) => { sampling.photos.push([photoKey, cut()]); },
+      photoLight: async ({ photoKey, cut }, geom) => {
+        sampling.photos.push([photoKey, cut()]);
+        return (spot) => ({ photoKey, geom, spot });
+      },
       readPicture: async ({ board, photoKey, cut }) => { sampling.pictures.push([board, photoKey, cut()]); },
       sampleBase: () => null,
       marginLight: () => null,
@@ -145,9 +149,8 @@ beforeEach(() => {
   props = {
     open: true, item: { asset_id: "a" }, itemKey: "a", active: false, doc: docOf(),
     sourceImage: { naturalWidth: 6000, naturalHeight: 4000 },
-    plain: { ready: true, layoutKey: "as it is", layoutPlain: vi.fn(() => ({ width: 3, height: 2 })) },
+    plain: { ready: true, key: "as it is", draw: vi.fn(() => ({ width: 3, height: 2 })) },
     whenGraded: async () => {},
-    transformedPreview: { width: 2200, height: 1467 }, normalizedCrop: null, freeAngle: 0,
   };
 });
 afterEach(async () => {
@@ -391,11 +394,11 @@ describe("the pixels under its text", () => {
     await show({ doc: docOf([TEXT], { sampled: SAMPLED }), plain: { ...props.plain, ready: false } });
     await later();
     expect(sampling.updates.filter(Boolean)).toEqual([]);
-    await show({ plain: { ...props.plain, ready: true, layoutKey: "under the LUT" } });
+    await show({ plain: { ...props.plain, ready: true, key: "under the LUT" } });
     const [{ board, photoKey, cut }] = sampling.updates.filter(Boolean);
     expect([board, photoKey]).toEqual([SAMPLED, "under the LUT"]);
     cut();
-    expect(props.plain.layoutPlain).toHaveBeenCalledWith(props.transformedPreview, null, 0);
+    expect(props.plain.draw).toHaveBeenCalled();
   });
 
   it("are forgotten for another photo, and asked of nothing when nothing is laid out", async () => {
@@ -468,9 +471,9 @@ describe("the photo read before a background made from it", () => {
   const grading = () => {
     let go;
     const graded = new Promise((resolve) => { go = resolve; });
-    grade = async (layoutKey) => {
+    grade = async (key) => {
       go();
-      await show({ plain: { ...props.plain, ready: true, layoutKey } });
+      await show({ plain: { ...props.plain, ready: true, key } });
     };
     return { whenGraded: () => graded, plain: { ...props.plain, ready: false } };
   };
@@ -486,7 +489,7 @@ describe("the photo read before a background made from it", () => {
     for (let i = 0; i < 4; i++) await later(1);
     expect(sampling.photos.map(([key]) => key)).toEqual(["under the LUT"]);
     expect(prepared).toMatchObject({ pictures: new Map() });
-    expect(props.plain.layoutPlain).toHaveBeenCalledWith(props.transformedPreview, null, 0);
+    expect(props.plain.draw).toHaveBeenCalled();
   });
 
   it("by prepare not for a frame on a background of its own", async () => {
@@ -532,6 +535,45 @@ describe("the photo read before a background made from it", () => {
     await grade("under the LUT");
     for (let i = 0; i < 4; i++) await later(1);
     expect([read, sampling.photos.map(([key]) => key)]).toEqual([true, ["under the LUT"]]);
+  });
+
+  // R4's C6: how light the photo is where something is put on it (useFramePlacement), of a
+  // read made then, whatever the board reads: a logo on a white board reads nothing else.
+  it("for what is put on it: once it is under its LUT, read whatever the frame reads", async () => {
+    await show({ doc: docOf([TEXT], { sampled: { reads: { picture: false, photo: false } } }), ...grading() });
+    await later();
+    let light;
+    env.photoLight("geom").then((given) => { light = given; });
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([light, sampling.photos]).toEqual([undefined, []]);
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(sampling.photos.map(([key]) => key)).toEqual(["under the LUT", "under the LUT"]); // asked twice, read once
+    expect(light("spot")).toEqual({ photoKey: "under the LUT", geom: "geom", spot: "spot" });
+  });
+
+  it("for what is put on it, also where nothing is laid out: a logo on the photo alone", async () => {
+    await show({ doc: docOf(), ...grading() });
+    await later();
+    let light;
+    env.photoLight("geom").then((given) => { light = given; });
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect(light("spot")).toEqual({ photoKey: "under the LUT", geom: "geom", spot: "spot" });
+  });
+
+  it("for what is put on it, nothing while the editor is closed or it is not wanted", async () => {
+    await show({ open: false });
+    expect(await env.photoLight("geom")).toBe(null);
+    await show({ open: true, doc: docOf([TEXT]), ...grading() });
+    await later();
+    let wanted = true;
+    let light;
+    env.photoLight("geom", { isWanted: () => wanted }).then((given) => { light = given; });
+    wanted = false;
+    await grade("under the LUT");
+    for (let i = 0; i < 4; i++) await later(1);
+    expect([light, sampling.photos]).toEqual([null, []]);
   });
 
   it("for a background, not once it is not wanted", async () => {

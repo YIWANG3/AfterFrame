@@ -14,7 +14,8 @@ const sharp = require("sharp");
 const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, importAndWait, waitForMcp, waitForEditor, lacks,
 } = require("./helpers/app");
-const { readRaw, difference } = require("./helpers/pixels");
+const { readRaw, difference, markCentroid, meanOf, pixelAt } = require("./helpers/pixels");
+const { resizedRaw } = require("./helpers/parity");
 const { writeSyntheticDng } = require("./helpers/images");
 const { stitch, sameRaster, meanDiff, windowOf, spanOf, writeStriped, writeWaves, registerPhoto } = require("./helpers/slices");
 
@@ -1208,28 +1209,269 @@ test("the export waits for a logo on its way, and the panels have it", async () 
   await expect.poll(async () => (await split()).aspectKey).toBe("3:4");
 });
 
-// Nothing in Split is read back from the GPU on the main thread (125's watch) while the
-// region is dragged, the count and the ratio changed: a frame of the photo's colours, a
-// text and a depth field on the artboard. The test's own reads come after the watch.
-test("in Split nothing is read back on the main thread as the region, the count and the ratio change", async () => {
-  test.setTimeout(90_000);
-  await openSplit(photos.pano);
-  await openTool(ctx.window, "frame");
-  await applyTemplate("bar-id");
-  await ctx.window.locator('[data-bg-mode="palette"]').click();
-  await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
-  await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
-  const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
-    .composite([{ input: await sharp({ create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }).png().toBuffer(), left: 32, top: 0 }])
-    .png().toBuffer();
-  await backdoor("loadTestDepth", `data:image/png;base64,${depth.toString("base64")}`);
+// ── A tight crop's sharp picture (R4's C5) ──────────────────────────────────────
+
+// A photo 4800 × 3200 as it is shown, of soft colour fields with three small discs about
+// (0.3, 0.3) of it (TURNED_MARKS), in colours the fields never come near; and the crop about
+// them, 0.08 × 0.12 of the photo: 384 px of it a side, too few of the preview's for the
+// stage in any window, so Split draws it from the photo (R3's threshold).
+const TURNED = { width: 4800, height: 3200 };
+const TURNED_MARKS = [
+  { at: [1320, 840], rgb: [255, 0, 255] }, { at: [1560, 880], rgb: [0, 255, 255] }, { at: [1380, 1080], rgb: [255, 255, 0] },
+];
+const TURNED_CROP = { cx: 0.3, cy: 0.3, w: 0.08, h: 0.12 };
+function turnedUpright() {
+  const { width, height } = TURNED;
+  const buf = Buffer.alloc(width * height * 3);
+  const wave = (v, period) => Math.sin((2 * Math.PI * v) / period);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      buf[i] = Math.round(128 + 60 * wave(x, width / 1.5));
+      buf[i + 1] = Math.round(128 + 60 * wave(y, height / 1.25));
+      buf[i + 2] = Math.round(128 + 50 * wave(x + y, (width + height) / 2));
+    }
+  }
+  const radius = 24;
+  for (const { at: [cx, cy], rgb } of TURNED_MARKS) {
+    for (let y = cy - radius - 1; y <= cy + radius + 1; y++) {
+      for (let x = cx - radius - 1; x <= cx + radius + 1; x++) {
+        const cover = Math.min(1, Math.max(0, radius + 0.5 - Math.hypot(x + 0.5 - cx, y + 0.5 - cy)));
+        const i = (y * width + x) * 3;
+        for (let c = 0; c < 3; c++) buf[i + c] = Math.round(rgb[c] * cover + buf[i + c] * (1 - cover));
+      }
+    }
+  }
+  return buf;
+}
+// The upright picture stored as an EXIF orientation says (sharp flips before it turns), so
+// that every one of them is shown as the same picture.
+const STORED = {
+  1: (image) => image, 2: (image) => image.flop(), 3: (image) => image.rotate(180), 4: (image) => image.flip(),
+  5: (image) => image.rotate(-90).flop(), 6: (image) => image.rotate(-90), 7: (image) => image.rotate(90).flop(), 8: (image) => image.rotate(90),
+};
+async function writeTurned(file, upright, orientation) {
+  const raw = { width: TURNED.width, height: TURNED.height, channels: 3 };
+  const stored = await STORED[orientation](sharp(upright, { raw })).raw().toBuffer({ resolveWithObject: true });
+  await sharp(stored.data, { raw: stored.info }).withMetadata({ orientation }).jpeg({ quality: 95 }).toFile(file);
+}
+
+// The photo cropped to `crop` (the document's geometry, loaded as an undo would), with
+// `more` of the geometry (an angle), and Split on it again.
+async function cropInSplit(crop, more = {}) {
+  const doc = await backdoor("getDocument");
+  Object.assign(doc.artboards[0].children.find(({ id }) => id === "photo").geometry, { crop, ...more });
+  await backdoor("loadDocument", doc);
+  await openTool(ctx.window, "crop");
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
-  await pictureDrawn();
-  const strip = ctx.window.getByTestId("split-preview-strip").locator("canvas");
-  await expect(strip).toHaveCount((await split()).count);
-  await backdoor("waitForRender");
+}
 
+// The split tool's picture on the stage, read in the test (never by the app).
+async function stageRaw() {
+  const png = await ctx.window.locator("[data-split-picture]").evaluate((canvas) => canvas.toDataURL("image/png").split(",")[1]);
+  return readRaw(Buffer.from(png, "base64"));
+}
+
+// Split draws a tight crop from the photo (R3's threshold), turned as its EXIF orientation
+// says: in each of the eight the stage's picture is the photo as Save As writes it, each disc
+// where the file has it, and as near the file as a picture resampled twice is. `from`: what
+// it is drawn from. Each orientation is a photo of its own, none of it drawn whole yet.
+async function tightCropInEachOrientation(label, from) {
+  const upright = turnedUpright();
+  for (let orientation = 1; orientation <= 8; orientation += 1) {
+    const what = `${label}, orientation ${orientation}`;
+    const photo = path.join(tmp, `${label}-${orientation}.jpg`);
+    await writeTurned(photo, upright, orientation);
+    await registerPhoto(ctx.window, photo);
+    await openSplit(photo);
+    await pictureDrawn();
+    const { generation } = (await split()).picture;
+    await cropInSplit(TURNED_CROP);
+    await pictureDrawn(generation);
+    expect((await split()).picture.from, what).toBe(from);
+    const stage = await stageRaw();
+    const saved = path.join(tmp, `${label}-${orientation}.png`);
+    await saveAs(saved);
+    await clearToasts();
+    const file = await readRaw(saved);
+    expect([file.width, file.height], what).toEqual([384, 384]);
+    const shrunk = await resizedRaw(stage, file.width, file.height);
+    for (const { rgb } of TURNED_MARKS) {
+      const [a, b] = [markCentroid(file, rgb), markCentroid(shrunk, rgb)];
+      expect(a?.count, `${what}: the disc ${rgb} in the file`).toBeGreaterThan(400);
+      expect(b?.count, `${what}: the disc ${rgb} on the stage`).toBeGreaterThan(400);
+      expect(Math.hypot(a.x - b.x, a.y - b.y), `${what}: the disc ${rgb}`).toBeLessThanOrEqual(1);
+    }
+    const diff = meanDiff(shrunk, file);
+    test.info().annotations.push({ type: `${what}: mean difference`, description: String(diff) });
+    expect(diff, what).toBeLessThanOrEqual(3);
+  }
+}
+
+// As the app is: drawn from the photo decoded whole, as no platform decodes the block from
+// the file yet (EditorOverlay's BLOCK_DECODE_PLATFORMS).
+test("a tight crop of a JPEG in each EXIF orientation: Split's sharp picture is the photo as Save As writes it", async () => {
+  test.setTimeout(300_000);
+  await tightCropInEachOrientation("turned", "whole");
+});
+
+// The block decoded from the file off the main thread (render/blockDecode.js), turned on for
+// this test: Chromium crops a file turned a quarter by the box reflected through its middle,
+// and stretches a bitmap of a quarter-turned file on a bitmaprenderer (both worked round
+// there), which only a real file shows. Where it would be turned on first: macOS, in
+// Electron.
+test("decoded from the file off the main thread, a tight crop in each EXIF orientation is the photo as Save As writes it", async () => {
+  test.skip(process.platform !== "darwin", "the block is decoded off the main thread on macOS only, if anywhere");
+  test.setTimeout(300_000);
+  await openSplit(photos.wide);
+  expect(await backdoor("setSplitBlockDecode", true)).toBe(true);
+  try {
+    await tightCropInEachOrientation("decoded", "block");
+  } finally {
+    if (!(await backdoor("getEditorOpen"))) await openEditorOn(ctx.window, photos.wide);
+    expect(await backdoor("setSplitBlockDecode", false)).toBe(false);
+  }
+});
+
+// Under a LUT the sharp picture is graded as the save grades it (its grader), at the
+// LUT's strength: cut of the photo at its own pixels and graded, or graded and kept. Red
+// and blue swapped, at 50 %, as Save As writes it: plain, straightened, and in black
+// margins. The magenta disc is the one the swap leaves as it is (cyan and yellow both go a
+// light green at 50 %); in margins the photo is on whole pixels of the stage's picture and
+// of the file, up to half a pixel apart each (saveDocument.parity's K3), so its disc is
+// held to a pixel and a half there.
+test("a tight crop under a LUT at 50 %: Split's sharp picture is graded as Save As writes it, plain, straightened and in margins", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(240_000);
+  const photo = path.join(tmp, "lut-sharp.jpg");
+  await writeTurned(photo, turnedUpright(), 1);
+  await registerPhoto(ctx.window, photo);
+  await openSplit(photo);
+  await pictureDrawn();
+  const pack = path.join(ctx.userDataDir, "Split Sharp Pack");
+  fs.mkdirSync(pack);
+  const rows = [];
+  for (const b of [0, 0.5, 1]) for (const g of [0, 0.5, 1]) for (const r of [0, 0.5, 1]) rows.push([b, g, r].map((v) => v.toFixed(6)).join(" "));
+  fs.writeFileSync(path.join(pack, "Sharp Swap.cube"), `LUT_3D_SIZE 3\n${rows.join("\n")}\n`);
+  const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  await openTool(ctx.window, "lut");
+  await backdoor("refreshLuts");
+  const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Sharp Swap']");
+  await expect(cell).toHaveCount(1, { timeout: 10_000 });
+  await cell.click();
+  await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+  await ctx.window.getByTestId("lut-strength").fill("50");
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(0.5);
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+
+  const MAGENTA_DISC = TURNED_MARKS[0].rgb;
+  const asSaved = async (what, discWithin) => {
+    const { from } = (await split()).picture;
+    expect(from, `${what}: drawn sharp`).not.toBe("preview");
+    const stage = await stageRaw();
+    const saved = path.join(tmp, `lut-sharp-${what}.png`);
+    await saveAs(saved);
+    await clearToasts();
+    const file = await readRaw(saved);
+    const shrunk = await resizedRaw(stage, file.width, file.height);
+    const [a, b] = [markCentroid(file, MAGENTA_DISC), markCentroid(shrunk, MAGENTA_DISC)];
+    expect(a?.count, `${what}: the disc in the file`).toBeGreaterThan(400);
+    expect(b?.count, `${what}: the disc on the stage`).toBeGreaterThan(400);
+    const off = Math.hypot(a.x - b.x, a.y - b.y);
+    const diff = meanDiff(shrunk, file);
+    test.info().annotations.push({ type: `${what}: from, disc, mean difference`, description: `${from}, ${off.toFixed(2)}, ${diff.toFixed(2)}` });
+    expect(off, `${what}: the disc`).toBeLessThanOrEqual(discWithin);
+    expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
+  };
+
+  let { generation } = (await split()).picture;
+  await cropInSplit(TURNED_CROP);
+  await pictureDrawn(generation);
+  await asSaved("plain", 1);
+  ({ generation } = (await split()).picture);
+  // 7° by its angle: a little more of the photo, so that the turn leaves none of it empty.
+  await cropInSplit({ cx: 0.3, cy: 0.3, w: 0.1, h: 0.14 }, { angle: 7 });
+  await pictureDrawn(generation);
+  await asSaved("straightened", 1);
+  ({ generation } = (await split()).picture);
+  await openTool(ctx.window, "frame");
+  await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
+  await openTool(ctx.window, "split");
+  await pictureDrawn(generation);
+  await asSaved("in margins", 1.5);
+});
+
+// Until the sharp picture of a tight crop is there, a soft one of the preview stands in,
+// with what is on the artboard (定10): in the placeholder, counted apart, the picture still
+// "drawing" and its count as it was; it goes as the sharp one comes, a frame or more after.
+// The crop is changed in Split (as an undo does), to another shape (the picture of one of
+// the same shape stays until the next is drawn, as in R3), far from the window's raster.
+test("a tight crop: a soft picture of the preview, with the text on it, stands in until the sharp one is drawn", async () => {
+  test.setTimeout(120_000);
+  const photo = path.join(tmp, "soft.jpg");
+  await writeTurned(photo, turnedUpright(), 1);
+  await registerPhoto(ctx.window, photo);
+  await openSplit(photo);
+  await pictureDrawn();
+  // In the middle of the photo, where the crop below is.
+  await addLayers(text("soft", { fillColor: "#ff00ff", x: 0.5, y: 0.5, fontSize: 40 }));
+  let { generation } = (await split()).picture;
+  await cropInSplit(TURNED_CROP);
+  await pictureDrawn(generation);
+  const before = (await split()).picture.generation;
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].children.find(({ id }) => id === "photo").geometry.crop = { cx: 0.5, cy: 0.5, w: 0.1, h: 0.12 };
+  const seen = await ctx.window.evaluate((next) => new Promise((resolve, reject) => {
+    const t0 = performance.now();
+    const out = { soft: null, readyAt: null };
+    window.__afterframeTest.loadDocument(next).catch(reject);
+    const tick = () => {
+      const t = performance.now() - t0;
+      const canvas = document.querySelector("[data-split-placeholder] [data-split-soft-gen]");
+      if (canvas && !out.soft) {
+        const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+        let magenta = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] > 200) magenta += 1;
+        const { picture } = window.__afterframeTest.getSplitState();
+        out.soft = { at: t, magenta, generation: Number(canvas.getAttribute("data-split-soft-gen")), picture };
+      }
+      const { picture } = window.__afterframeTest.getSplitState();
+      if (picture?.status === "ready" && picture.generation > out.before) {
+        out.readyAt = t;
+        out.ready = picture;
+        resolve(out);
+        return;
+      }
+      if (t > 20_000) {
+        reject(new Error(`no sharp picture in 20 s: ${JSON.stringify(out)}`));
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    out.before = window.__afterframeTest.getSplitState().picture.generation;
+    requestAnimationFrame(tick);
+  }), doc);
+  expect(seen.soft, `a soft picture before the sharp one: ${JSON.stringify(seen)}`).toBeTruthy();
+  test.info().annotations.push({ type: "soft, then sharp (ms)", description: `${Math.round(seen.soft.at)}, ${Math.round(seen.readyAt)}` });
+  expect(seen.soft.magenta, "the text on the soft picture").toBeGreaterThan(50);
+  expect(seen.soft.picture).toMatchObject({ status: "drawing", generation: before, soft: { generation: seen.soft.generation } });
+  expect(seen.soft.at).toBeLessThan(seen.readyAt);
+  expect(seen.ready).toMatchObject({ generation: before + 1, soft: null, from: "whole" });
+  await pictureDrawn(before);
+  await expect(ctx.window.locator("[data-split-soft-gen]")).toHaveCount(0);
+  await expect(ctx.window.locator("[data-split-placeholder]")).toHaveCount(0);
+  expect(await onPicture(MAGENTA), "the text on the sharp picture").toBeGreaterThan(50);
+});
+
+// 125's watch of what is read back from the GPU on the main thread: toDataURL and
+// getImageData on a canvas that is not in memory, and one on the GPU drawn on one in memory.
+// Until readsSeen(), which takes it off and says what it saw: { reads, copies }.
+async function watchReads() {
   await ctx.window.evaluate(() => {
     const log = { reads: [], copies: [] };
     const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
@@ -1256,6 +1498,39 @@ test("in Split nothing is read back on the main thread as the region, the count 
     };
     window.__splitReads = { log, real };
   });
+}
+const readsSeen = () => ctx.window.evaluate(() => {
+  const { log: seen, real } = window.__splitReads;
+  HTMLCanvasElement.prototype.toDataURL = real.toDataURL;
+  CanvasRenderingContext2D.prototype.getImageData = real.getImageData;
+  CanvasRenderingContext2D.prototype.drawImage = real.drawImage;
+  delete window.__splitReads;
+  return seen;
+});
+
+// Nothing in Split is read back from the GPU on the main thread (125's watch) while the
+// region is dragged, the count and the ratio changed: a frame of the photo's colours, a
+// text and a depth field on the artboard. The test's own reads come after the watch.
+test("in Split nothing is read back on the main thread as the region, the count and the ratio change", async () => {
+  test.setTimeout(90_000);
+  await openSplit(photos.pano);
+  await openTool(ctx.window, "frame");
+  await applyTemplate("bar-id");
+  await ctx.window.locator('[data-bg-mode="palette"]').click();
+  await expect(ctx.window.locator('[data-bg-mode="palette"]')).toHaveAttribute("aria-pressed", "true");
+  await addLayers(text("words", { fillColor: "#ff00ff", x: 0.5, y: 0.5 }));
+  const depth = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#000000" } })
+    .composite([{ input: await sharp({ create: { width: 32, height: 64, channels: 3, background: "#ffffff" } }).png().toBuffer(), left: 32, top: 0 }])
+    .png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${depth.toString("base64")}`);
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  await pictureDrawn();
+  const strip = ctx.window.getByTestId("split-preview-strip").locator("canvas");
+  await expect(strip).toHaveCount((await split()).count);
+  await backdoor("waitForRender");
+
+  await watchReads();
   let log;
   try {
     const s = await split();
@@ -1272,14 +1547,7 @@ test("in Split nothing is read back on the main thread as the region, the count 
     await backdoor("waitForRender");
     await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
   } finally {
-    log = await ctx.window.evaluate(() => {
-      const { log: seen, real } = window.__splitReads;
-      HTMLCanvasElement.prototype.toDataURL = real.toDataURL;
-      CanvasRenderingContext2D.prototype.getImageData = real.getImageData;
-      CanvasRenderingContext2D.prototype.drawImage = real.drawImage;
-      delete window.__splitReads;
-      return seen;
-    });
+    log = await readsSeen();
   }
   expect(log.reads).toEqual([]);
   expect(log.copies).toEqual([]);
@@ -1287,4 +1555,394 @@ test("in Split nothing is read back on the main thread as the region, the count 
   expect((await onCanvases("[data-testid='split-preview-strip'] canvas", MAGENTA)).some((n) => n > 5)).toBe(true);
   await button("3:4").click();
   await expect.poll(async () => (await split()).aspectKey).toBe("3:4");
+});
+
+// ── Under a LUT: the photo cut and straightened, then graded (#615) ─────────────────────
+
+// A LUT of n³ points: what `f` makes of each (r, g, b in 0..1).
+function cubeText(n, f) {
+  const rows = [];
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    rows.push(f(r / (n - 1), g / (n - 1), b / (n - 1)).map((v) => v.toFixed(6)).join(" "));
+  }
+  return `LUT_3D_SIZE ${n}\n${rows.join("\n")}\n`;
+}
+
+// Each channel squared: what it makes of a pixel's neighbours averaged is not their average
+// made of it. 1-px stripes of black and white straightened (a resample) and then graded, as a
+// file is, are 87.6 grey on average; graded first, then straightened, 127.5.
+const SQUARE = cubeText(5, (r, g, b) => [r * r, g * g, b * b]);
+
+// A LUT of the library, `text` in a folder of its own, imported once: its entry
+// ({ id, name, path, bytes }). Titled by its name: the library takes a file of the same bytes
+// as one it has (another test's) as a duplicate, not as a LUT of its own.
+async function libraryLut(name, text) {
+  const listed = async () => (await ctx.window.evaluate(() => window.mediaWorkspace.listLuts())).luts.find((lut) => lut.name === name);
+  const there = await listed();
+  if (there) return there;
+  const pack = path.join(ctx.userDataDir, `${name} Pack`);
+  fs.mkdirSync(pack);
+  fs.writeFileSync(path.join(pack, `${name}.cube`), `TITLE "${name}"\n${text}`);
+  const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  return listed();
+}
+
+// The LUT tool, and `name` chosen in it at `percent` strength (full where not given): its cell.
+async function chooseLut(name, percent = 100) {
+  await openTool(ctx.window, "lut");
+  await backdoor("refreshLuts");
+  const cell = ctx.window.locator(`[data-lut-cell][data-lut-group-key*='|'][data-lut-name='${name}']`);
+  await expect(cell).toHaveCount(1, { timeout: 10_000 });
+  await cell.click();
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.name).toBe(name);
+  await expect.poll(async () => (await backdoor("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+  await ctx.window.getByTestId("lut-strength").fill(String(percent));
+  await expect.poll(async () => (await backdoor("getLutState")).lut?.strength).toBe(percent / 100);
+  return cell;
+}
+
+// A photo of 1-px stripes, black and white (the odd columns white), made and put in the
+// catalog once.
+async function stripes(width, height) {
+  const key = `stripes-${width}x${height}`;
+  if (photos[key]) return photos[key];
+  const buf = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) for (let x = 1; x < width; x += 2) buf.fill(255, (y * width + x) * 3, (y * width + x) * 3 + 3);
+  photos[key] = path.join(tmp, `${key}.png`);
+  await sharp(buf, { raw: { width, height, channels: 3 } }).png().toFile(photos[key]);
+  await registerPhoto(ctx.window, photos[key]);
+  return photos[key];
+}
+
+// Discs of colours a squaring LUT leaves as they are, on the waves (writeWaves' colours),
+// each 30 px across: where Split's picture is, against the file.
+const DISCS = [{ at: [1100, 750], rgb: [255, 0, 255] }, { at: [1320, 860], rgb: [0, 255, 255] }];
+async function discsOnWaves(width, height) {
+  const key = `discs-${width}x${height}`;
+  if (photos[key]) return photos[key];
+  photos[key] = path.join(tmp, `${key}.png`);
+  await writeWaves(photos[key], { width, height });
+  const { data, info } = await sharp(photos[key]).raw().toBuffer({ resolveWithObject: true });
+  for (const { at: [cx, cy], rgb } of DISCS) {
+    for (let y = cy - 30; y <= cy + 30; y++) {
+      for (let x = cx - 30; x <= cx + 30; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= 900) data.set(rgb, (y * info.width + x) * info.channels);
+    }
+  }
+  await sharp(data, { raw: info }).png().toFile(photos[key]);
+  await registerPhoto(ctx.window, photos[key]);
+  return photos[key];
+}
+
+// The editor just opened on `photo`, the panel ratio as it is at first.
+async function openOn(photo) {
+  if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
+  await ctx.window.evaluate(() => localStorage.removeItem("afterframe.pref.split.aspect"));
+  await openEditorOn(ctx.window, photo);
+}
+
+// The photo's geometry patched, as one step (as an undo would load it).
+async function setGeometry(patch) {
+  const doc = await backdoor("getDocument");
+  Object.assign(doc.artboards[0].children.find(({ id }) => id === "photo").geometry, patch);
+  await backdoor("loadDocument", doc);
+  await backdoor("waitForRender");
+}
+
+// Into Split, to its picture drawn anew and then left as it is for a second (a sharper one
+// may follow the first).
+async function intoSplit() {
+  const since = (await split()).picture?.generation ?? 0;
+  await openTool(ctx.window, "split");
+  await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
+  await pictureDrawn(since);
+  let last = null;
+  await expect.poll(async () => {
+    const { picture } = await split();
+    if (picture?.status !== "ready") return false;
+    if (last?.generation === picture.generation) return Date.now() - last.at >= 1000;
+    last = { generation: picture.generation, at: Date.now() };
+    return false;
+  }, { timeout: 30_000, intervals: [250] }).toBe(true);
+  return split();
+}
+
+// The mean grey ((r + g + b) / 3) of the first panel's window on Split's picture, 2 px in
+// from each side, read in the test; and of a file, 2 px in.
+const firstWindowMean = ({ windows: [w], board }) => ctx.window.locator("[data-split-picture]").evaluate((canvas, [win, b]) => {
+  const sx = canvas.width / b.w;
+  const sy = canvas.height / b.h;
+  const [x0, y0] = [Math.ceil(win.left * sx) + 2, Math.ceil(win.top * sy) + 2];
+  const [x1, y1] = [Math.floor((win.left + win.width) * sx) - 2, Math.floor((win.top + win.height) * sy) - 2];
+  const { data } = canvas.getContext("2d").getImageData(x0, y0, x1 - x0, y1 - y0);
+  let sum = 0;
+  for (let i = 0; i < data.length; i += 4) sum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+  return sum / (data.length / 4);
+}, [w, board]);
+async function fileMean(file) {
+  const raw = await readRaw(file);
+  const [r, g, b] = meanOf(raw, { x: 2, y: 2, w: raw.width - 4, h: raw.height - 4 });
+  return (r + g + b) / 3;
+}
+
+// Under a LUT that is not linear the order tells: Split's picture is of the photo cut and
+// straightened at its picture's own pixels, then graded by the save's grader, then made the
+// stage's size, as each panel is cut, straightened and graded (#615's R2). A photo of 1200 px
+// is drawn from the preview, which is of its own pixels, where the stage is small (the whole
+// photo, cut as a file is, where it is larger); one of 2200 from the preview in any window;
+// a crop of a tenth of one of 6000 from the window's raster, at the photo's own pixels too.
+// Graded first, Split's is 40 levels above the file's.
+test("under a LUT that is not linear, Split's picture of a straightened photo is graded after the cut, as the panels are", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(300_000);
+  await libraryLut("Square", SQUARE);
+  const cases = [
+    { photo: await stripes(1200, 800), crop: 0.75, from: ["preview", "whole"] },
+    { photo: await stripes(2200, 1467), crop: 0.75, from: ["preview"] },
+    { photo: await stripes(6000, 4000), crop: 0.1, from: ["roi"] },
+  ];
+  for (const { photo, crop, from } of cases) {
+    await openOn(photo);
+    await chooseLut("Square");
+    for (const angle of [1, 7]) {
+      const what = `${path.basename(photo)} at ${angle}°`;
+      // In the LUT tool, a window view: the window's raster of a tight crop is made there.
+      await openTool(ctx.window, "lut");
+      await setGeometry({ angle, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
+      if (from.includes("roi")) await expect.poll(async () => (await backdoor("getRoi")).key, { timeout: 20_000 }).not.toBeNull();
+      const s = await intoSplit();
+      expect(from, what).toContain(s.picture.from);
+      const onStage = await firstWindowMean(s);
+      const { last } = await exportTo(`order-${path.basename(photo, ".png")}-${angle}`);
+      const inFile = await fileMean(last.paths[0]);
+      test.info().annotations.push({ type: `${what}: from, Split, the first panel`, description: `${s.picture.from}, ${onStage.toFixed(2)}, ${inFile.toFixed(2)}` });
+      expect(Math.abs(onStage - inFile), what).toBeLessThan(5);
+      await clearToasts();
+    }
+  }
+});
+
+// The background of the photo's colours and the blurred one are of the photo as Split draws
+// it under a LUT, cut, straightened and graded, as the file's are (the critique of #615's
+// design, F1): within 2 levels in the margins. Of a picture graded first they were 39 above.
+test("under a LUT, a background of the photo's colours or of it blurred is in Split as in the panels", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(180_000);
+  await libraryLut("Square", SQUARE);
+  const photo = await stripes(1200, 800);
+  for (const mode of ["palette", "blur"]) {
+    await openOn(photo);
+    await chooseLut("Square");
+    await setGeometry({ angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.75, h: 0.75 } });
+    await openTool(ctx.window, "frame");
+    await backdoor("setPad", { top: 0.2, right: 0.2, bottom: 0.2, left: 0.2 });
+    await ctx.window.locator(`[data-bg-mode="${mode}"]`).click();
+    await expect(ctx.window.locator(`[data-bg-mode="${mode}"]`)).toHaveAttribute("aria-pressed", "true");
+    await backdoor("waitForRender");
+    const s = await intoSplit();
+    const [w] = s.windows;
+    // In the top margin and in the bottom one (120 px of the board's 840 each), in the middle
+    // of the first panel: a block of 6 × 6 px of the picture, and of the file there.
+    const at = [0.08, 0.92].map((fy) => ({ x: w.left + w.width / 2, y: fy * s.board.h }));
+    const onStage = await ctx.window.locator("[data-split-picture]").evaluate((canvas, [points, b]) => points.map(({ x, y }) => {
+      const { data } = canvas.getContext("2d").getImageData(Math.round((x * canvas.width) / b.w) - 3, Math.round((y * canvas.height) / b.h) - 3, 6, 6);
+      const sum = [0, 0, 0];
+      for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += data[i + c];
+      return sum.map((v) => v / 36);
+    }), [at, s.board]);
+    const { last } = await exportTo(`margins-${mode}`);
+    const file = await readRaw(last.paths[0]);
+    const k = file.width / w.width;
+    const inFile = at.map(({ x, y }) => meanOf(file, { x: Math.round((x - w.left) * k) - 3, y: Math.round((y - w.top) * k) - 3, w: 6, h: 6 }).slice(0, 3));
+    test.info().annotations.push({ type: `${mode}: from, Split, the file (top, bottom)`, description: `${s.picture.from}, ${JSON.stringify(onStage.map((c) => c.map(Math.round)))}, ${JSON.stringify(inFile.map((c) => c.map(Math.round)))}` });
+    onStage.forEach((colour, i) => colour.forEach((v, c) => expect(Math.abs(v - inFile[i][c]), `${mode}: ${i ? "bottom" : "top"} margin, channel ${c}`).toBeLessThanOrEqual(2)));
+    await clearToasts();
+  }
+});
+
+// Where Split's picture is under a LUT, from the preview (canvas2d.cutPicture): the preview
+// cut, turned and straightened at its own pixels, then graded, then drawn into its place; the
+// discs where the file's are, within half a px of the stage's (pixel centres to pixel
+// centres, each axis by its own ratio), and the picture as the file is within 3 levels on
+// average. Turned a quarter and mirrored and straightened by 7°; and straight, the crop's
+// edges at fractions of the preview's px (the whole px around them cut and graded, the crop
+// drawn of them into its place). At 50 and 100 %. Straight, the mean difference is also held
+// to that of the same crop without the LUT's grade (its strength 0), in the same window,
+// within half a level: of a crop resampled before the grade it was a level more in either
+// window. Straight on black margins too: framed, the cut is drawn into the artboard's photo
+// box (drawFramed's draftRect, composeArtboard's photoRect). There the discs at 50 and 100 %
+// are held to the same crop's at strength 0, each within 0.1 stage px of its (or half a px,
+// where it is nearer), and those within 1 px: framed, in the default window, they are about
+// 0.74 stage px from the file's without a LUT too, older than #615. Mean grey of stripes,
+// flat colours or rows cannot tell where a picture is.
+test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(360_000);
+  await libraryLut("Square", SQUARE);
+  const photo = await discsOnWaves(2400, 1600);
+  const ODD = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
+  const cases = [
+    ["turned, mirrored and 7°", { orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 } }, [50, 100]],
+    ["straight", { angle: 0, crop: ODD }, [0, 50, 100]],
+    ["straight, on black margins", { angle: 0, crop: ODD }, [0, 50, 100], true],
+  ];
+  for (const [how, geometry, percents, framed = false] of cases) {
+    let plain = null;
+    let plainApart = null;
+    for (const percent of percents) {
+      const what = `${how}, ${percent} %`;
+      await openOn(photo);
+      await chooseLut("Square", percent);
+      await setGeometry(geometry);
+      if (framed) {
+        await openTool(ctx.window, "frame");
+        await backdoor("setPad", { top: 0.12, right: 0.12, bottom: 0.12, left: 0.12 });
+        await ctx.window.locator('[data-bg-color="#000000"]').click();
+        await expect.poll(async () => (await backdoor("getDocument")).artboards[0].fill?.color ?? null).toBe("#000000");
+        await backdoor("waitForRender");
+      }
+      const s = await intoSplit();
+      expect(s.picture.from, what).toBe("preview");
+      const stage = await stageRaw();
+      const saved = path.join(tmp, `placed-${how.replace(/\W+/g, "-")}-${percent}.png`);
+      await saveAs(saved);
+      await clearToasts();
+      const file = await readRaw(saved);
+      const [kx, ky] = [file.width / stage.width, file.height / stage.height];
+      const apart = DISCS.map(({ rgb }) => {
+        const [a, b] = [markCentroid(file, rgb), markCentroid(stage, rgb)];
+        expect(a?.count, `${what}: the disc ${rgb} in the file`).toBeGreaterThan(1000);
+        expect(b?.count, `${what}: the disc ${rgb} on the stage`).toBeGreaterThan(200);
+        return Math.hypot((a.x + 0.5) / kx - 0.5 - b.x, (a.y + 0.5) / ky - 0.5 - b.y);
+      });
+      const diff = meanDiff(await resizedRaw(stage, file.width, file.height), file);
+      test.info().annotations.push({ type: `${what}: stage px, the discs apart; mean difference`, description: `${stage.width}×${stage.height}, ${apart.map((d) => d.toFixed(2)).join(" ")}; ${diff.toFixed(2)}` });
+      apart.forEach((d, i) => {
+        // Framed: at strength 0 within 1 px (the offset older than #615), graded within 0.1 of that.
+        let limit = 0.5;
+        if (framed) limit = plainApart ? Math.max(0.5, plainApart[i] + 0.1) : 1;
+        expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px${plainApart ? ` (at strength 0 ${plainApart[i].toFixed(2)})` : ""}`).toBeLessThanOrEqual(limit);
+      });
+      expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
+      if (percent === 0) {
+        plain = diff;
+        plainApart = apart;
+      } else if (plain != null) expect(diff - plain, `${what}: mean difference past the crop's without the grade (${plain.toFixed(2)})`).toBeLessThanOrEqual(0.5);
+    }
+  }
+});
+
+// A LUT replaced in place while the editor is open (#615's R1): Split's picture is graded by
+// the save's grader, as the panels are, so each of its rows is of the table the same rows of
+// the panels are of. Which table, the old one or the new, is not asked: a grade is not tied
+// to a LUT's revision yet (docs/edit-document.md, §11 R4), and each of the LUT's workers keeps
+// the first table it read, so the rows are of the old or the new by the band of them each
+// worker grades. A photo of one red; a 3³ LUT that swaps red and blue chosen (the preview and
+// its thumbnail graded by it), then its file a 5³ one that swaps red and green, the library
+// read again, and Split. Graded by the LUT tool's grade of the preview, Split was all blue.
+test("a LUT replaced in place while the editor is open: each row of Split's picture is graded as the same rows of the panel", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(120_000);
+  const photo = path.join(tmp, "red.png");
+  await sharp({ create: { width: 1200, height: 500, channels: 3, background: { r: 0xde, g: 0x20, b: 0x0d } } }).png().toFile(photo);
+  await registerPhoto(ctx.window, photo);
+  const lut = await libraryLut("Replaced", cubeText(3, (r, g, b) => [b, g, r]));
+  await openOn(photo);
+  const cell = await chooseLut("Replaced");
+  await expect.poll(() => cell.locator("img").evaluate((img) => img.naturalWidth > 0).catch(() => false), { timeout: 15_000 }).toBe(true);
+  fs.writeFileSync(lut.path, cubeText(5, (r, g, b) => [g, r, b]));
+  await backdoor("refreshLuts");
+  const s = await intoSplit();
+  const [w] = s.windows;
+  // Down the middle of the first panel's window: each row of the picture, where it is on
+  // the panel (px of the board from its top).
+  const rows = await ctx.window.locator("[data-split-picture]").evaluate((canvas, [win, b]) => {
+    const [sx, sy] = [canvas.width / b.w, canvas.height / b.h];
+    const x = Math.floor((win.left + win.width / 2) * sx);
+    const [y0, y1] = [Math.ceil(win.top * sy), Math.floor((win.top + win.height) * sy)];
+    const { data } = canvas.getContext("2d").getImageData(x, y0, 1, y1 - y0);
+    return Array.from({ length: y1 - y0 }, (_, i) => ({ at: (y0 + i + 0.5) / sy - win.top, rgb: [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]] }));
+  }, [w, s.board]);
+  const { last } = await exportTo("replaced");
+  const panel = await readRaw(last.paths[0]);
+  const k = panel.height / w.height;
+  // #0d20de under the old table, #20de0d under the new; a row across two bands is neither.
+  const tableOf = ([r, g, b]) => (b > 180 && r < 80 && g < 80 ? "old" : g > 180 && r < 80 && b < 80 ? "new" : null);
+  const runs = (names) => names.reduce((out, name) => {
+    if (out.at(-1)?.[0] === name) out.at(-1)[1] += 1;
+    else out.push([name, 1]);
+    return out;
+  }, []).map(([name, n]) => `${name ?? "?"}×${n}`).join(" ");
+  const onStage = rows.map(({ rgb }) => tableOf(rgb));
+  const inPanel = rows.map(({ at }) => tableOf(pixelAt(panel, Math.floor(panel.width / 2), Math.min(panel.height - 1, Math.floor(at * k)))));
+  test.info().annotations.push({ type: "Split's rows; the panel's at them", description: `${runs(onStage)}; ${runs(inPanel)}` });
+  const across = onStage.filter((name) => name === null).length;
+  const apart = onStage.filter((name, i) => name !== null && name !== inPanel[i]).length;
+  // Four bands, one a worker: a row across each edge between two, at most.
+  expect(across, "rows across two bands").toBeLessThanOrEqual(3);
+  expect(apart, `rows of another table than the panel's: ${runs(onStage)} against ${runs(inPanel)}`).toBeLessThanOrEqual(3);
+  await clearToasts();
+});
+
+// 125's watch under a LUT, Split entered: its picture cut and straightened on the GPU, read
+// back in a worker (inMemoryCopy) and graded by the LUT's workers. From the preview with a
+// background of the photo's colours, straightened and straight (a crop at fractions of the
+// preview's pixels: the whole pixels around it graded, in memory, the crop drawn of them
+// onto the stage, and the background samples that part of them); from the window's raster,
+// which the LUT tool grades before (on the main thread, for the stage), not in Split; from
+// the photo decoded whole, and from a block decoded from the file (macOS only, as that test
+// above), each with a soft picture of the preview first, cut and graded the same way. A
+// tenth of a photo of 3000 px is drawn whole in any window: it is entered from the crop
+// tool, which makes no raster of it.
+test("in Split under a LUT nothing is read back on the main thread as its picture is drawn", async () => {
+  test.skip(lacks("lut"), "this build has no LUTs");
+  test.setTimeout(240_000);
+  const { id } = await libraryLut("Square", SQUARE);
+  const cases = [
+    { photo: await stripes(2200, 1467), crop: 0.75, from: ["preview"], bg: "palette" },
+    { photo: await discsOnWaves(2400, 1600), geometry: { angle: 0, crop: { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 } }, from: ["preview"], bg: "palette" },
+    { photo: await stripes(6000, 4000), crop: 0.1, from: ["roi"], bg: null },
+    { photo: await stripes(3000, 2000), crop: 0.1, from: ["whole"], bg: null },
+    ...(process.platform === "darwin" ? [{ photo: await stripes(4800, 3200), crop: 0.1, from: ["block"], bg: null, block: true }] : []),
+  ];
+  for (const { photo, crop, geometry = null, from, bg, block = false } of cases) {
+    await openOn(photo);
+    if (block) expect(await backdoor("setSplitBlockDecode", true)).toBe(true);
+    try {
+      await chooseLut("Square");
+      // Not in the LUT tool's window view: no raster of the crop made there, but where it is asked for.
+      await openTool(ctx.window, bg || from.includes("roi") ? "lut" : "crop");
+      await setGeometry(geometry ?? { angle: 7, crop: { cx: 0.5, cy: 0.5, w: crop, h: crop } });
+      if (bg) {
+        await openTool(ctx.window, "frame");
+        await backdoor("setPad", { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 });
+        await ctx.window.locator(`[data-bg-mode="${bg}"]`).click();
+        await expect(ctx.window.locator(`[data-bg-mode="${bg}"]`)).toHaveAttribute("aria-pressed", "true");
+      } else if (from.includes("roi")) {
+        await expect.poll(async () => (await backdoor("getRoi")).gradedId, { timeout: 20_000 }).toBe(id);
+      }
+      await backdoor("waitForRender");
+      // A quiet moment before the watch, on purpose: what the tool before Split was still
+      // doing (its own picture, its colours read in a worker) is not Split's.
+      await ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
+      await watchReads();
+      let log;
+      let s;
+      try {
+        // Its picture ready, and left as it is for a second after (intoSplit).
+        s = await intoSplit();
+      } finally {
+        log = await readsSeen();
+      }
+      test.info().annotations.push({ type: `${path.basename(photo)}${geometry ? " straight" : ""}: from`, description: s.picture.from });
+      expect(from, path.basename(photo)).toContain(s.picture.from);
+      expect(log.reads, path.basename(photo)).toEqual([]);
+      expect(log.copies, path.basename(photo)).toEqual([]);
+    } finally {
+      if (block) {
+        if (!(await backdoor("getEditorOpen"))) await openEditorOn(ctx.window, photo);
+        expect(await backdoor("setSplitBlockDecode", false)).toBe(false);
+      }
+    }
+  }
 });

@@ -13,8 +13,9 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
 import { useArtboardFit } from "../state/useArtboardFit";
 import { useEditorViewport } from "../state/useEditorViewport";
-import { usePlainPreview } from "../state/usePlainPreview";
-import ArtboardCanvas from "./ArtboardCanvas";
+import { framedViewOf } from "../state/usePlanView";
+import { useStageDraft } from "../state/useStageDraft";
+import PlanCanvas from "./PlanCanvas";
 
 // Just enough of a document for react-dom to build a canvas in, and canvases that log
 // what they are told.
@@ -41,6 +42,17 @@ function stubDocument() {
 }
 
 const PAD = { top: 0.055, right: 0.055, bottom: 0.15, left: 0.055 };
+// The view plan of the artboard the output view shows: its shape and where the photo is on
+// it, at 2400 px across, as the layout has them (not by the window: the same at any size).
+function planOf({ rect, contentRect }) {
+  const k = 2400 / rect.width;
+  const near = (v) => Math.round(v * 1e3) / 1e3;
+  return {
+    size: { w: 2400, h: near(rect.height * k) },
+    fill: { drawn: true, bg: { color: "#fff" } },
+    ops: [{ op: "image", style: null, place: { x: near((contentRect.x - rect.x) * k), y: near((contentRect.y - rect.y) * k), w: near(contentRect.width * k), h: near(contentRect.height * k) } }],
+  };
+}
 let resized; // the stage's ResizeObserver
 function Editor({ size, base, state }) {
   const { viewportRef, viewportSize, placement, normalizedCrop: crop, outputView } = useEditorViewport({
@@ -52,15 +64,17 @@ function Editor({ size, base, state }) {
     kind: "artboard", hasPicture: true, viewportSize, turned: false, editorState: state, editorStateRef: { current: state },
     fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
   });
-  const plain = usePlainPreview({ open: true, base, gradeCurrent: true, crop, freeAngle: 0 });
+  const plain = useStageDraft({
+    open: true, gradeCurrent: true,
+    pictures: { preview: base, transformedPreview: base, s1: { w: 6000, h: 4000 } },
+    edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop },
+  });
   const shown = outputView && transformOutputView(outputView, view);
+  const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: getContentDims(base, crop) });
   return (
     <div ref={viewportRef}>
       {shown && (
-        <ArtboardCanvas
-          rect={shown.rect} contentRect={shown.contentRect} contentDims={getContentDims(base, crop)} bg={{ color: "#fff" }}
-          photoStyle={null} mockup={null} plain={plain} ref={null}
-        />
+        <PlanCanvas mode="artboard" rect={shown.rect} contentRect={shown.contentRect} view={planView} ref={null} />
       )}
     </div>
   );

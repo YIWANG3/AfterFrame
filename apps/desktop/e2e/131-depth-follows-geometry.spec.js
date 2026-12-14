@@ -480,6 +480,31 @@ test("undo and redo take the mask along", async () => {
   expect(again.data.equals(turned.data)).toBe(true);
 });
 
+// R4's 乙 15: a template's thumbnail is of the photo as it is seen, and what is behind the
+// subject there is behind it on the thumbnail too: hidden where the field is near.
+test("a template's thumbnail hides the layer where the photo is near, mirrored as the photo is", async () => {
+  await fresh();
+  await inCrop(flipH);
+  await setTool("frame");
+  const thumb = window.locator('[data-frame-template="overlay-exif"] img');
+  await expect(thumb).toHaveCount(1, { timeout: 30_000 });
+  // Fractions of the thumbnail, which overlay-exif fills with the photo, above its scrim and
+  // clear of where near and far meet. Mirrored, the near right half is on the left, and the
+  // near block of the top-left corner at the top right.
+  const POINTS = [[0.3, 0.45], [0.7, 0.45], [0.9, 0.15], [0.6, 0.15]];
+  const seen = () => thumb.evaluate((img, points) => {
+    if (!img.complete || !img.naturalWidth) return null;
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    return points.map(([u, v]) => [...ctx.getImageData(Math.floor(u * c.width), Math.floor(v * c.height), 1, 1).data].slice(0, 3));
+  }, POINTS);
+  const named = (px) => px && px.map((rgb) => (isRed(rgb) ? "layer" : rgb.every((v) => Math.abs(v - 128) < 24) ? "photo" : rgb.join(",")));
+  await expect.poll(async () => named(await seen()), { timeout: 30_000 }).toEqual(["photo", "layer", "photo", "layer"]);
+});
+
 test("a resized window and a zoomed crop: the screen and the file still agree", async () => {
   await fresh();
   await inCrop(async () => {
@@ -579,6 +604,43 @@ test.describe("with the depth section (macOS)", () => {
     await expect.poll(async () => {
       const shown = await captureComposed(app, window);
       return wrongAt(points, (fx, fy) => shown(fx, fy)[0] < 128);
+    }, { timeout: 15_000 }).toEqual([]);
+    await toDepth();
+    await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toHaveCount(0);
+  });
+
+  test("with margins the depth map stays on the photo: the margins keep their colour", async () => {
+    await fresh({ layers: [] });
+    await hook("openTool", "frame");
+    await hook("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+    await window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
+    await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+    await window.locator('[data-bg-color="#ffffff"]').click();
+    await expect.poll(async () => (await state()).canvasBg).toMatchObject({ mode: "solid", color: "#ffffff" });
+    await toDepth();
+    await window.getByText(/Show depth map/i).click();
+    await expect(window.locator("[data-depth-map]")).toBeVisible();
+    await drawn();
+    const s = await state();
+    expect(isFramed(s)).toBe(true);
+    const { outputRect: o, outputContentRect: c } = s;
+    // 4:5 makes the margins above and below the photo tall: half way across each.
+    expect(c.y - o.y).toBeGreaterThan(0.1 * o.height);
+    const above = (c.y - o.y) / 2 / o.height;
+    const below = (c.y + c.height + (o.y + o.height - c.y - c.height) / 2 - o.y) / o.height;
+    const margins = [above, below].flatMap((fy) => [0.15, 0.4, 0.6, 0.85].map((fx) => [fx, fy]));
+    // On the photo, well inside it: near parts light, far ones dark, over grey at 70%.
+    const onPhoto = gridOf(showsIn(o, s)).filter(({ fx, fy }) => {
+      const [cx, cy] = [(o.x + fx * o.width - c.x) / c.width, (o.y + fy * o.height - c.y) / c.height];
+      return cx > 0.03 && cx < 0.97 && cy > 0.03 && cy < 0.97;
+    });
+    expect(onPhoto.length).toBeGreaterThan(20);
+    await expect.poll(async () => {
+      const shown = await captureComposed(app, window);
+      const offColour = margins.filter(([fx, fy]) => shown(fx, fy).some((v) => v < 255 - 8))
+        .map(([fx, fy]) => `the margin at ${fx.toFixed(2)},${fy.toFixed(2)}: ${shown(fx, fy)}`);
+      return [...offColour, ...wrongAt(onPhoto, (fx, fy) => shown(fx, fy)[0] < 128)];
     }, { timeout: 15_000 }).toEqual([]);
     await toDepth();
     await window.getByText(/Show depth map/i).click();

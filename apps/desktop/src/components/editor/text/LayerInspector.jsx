@@ -44,7 +44,7 @@ const FOCUSABLE = ":is(textarea, input, select, button):not(:disabled)";
 
 /**
  * @param {object} props
- *   layer: the layer shown, in the numbers the panel shows (layersToDisplay), or null: none
+ *   layer: the layer shown, in the numbers the panel shows (doc/shownBasis.js), or null: none
  *   onPatchCoalesced(patches, signature): what is changed of it, a step with what follows of
  *     the same signature
  *   hasSceneDepth: whether a text or a sticker can be set in the photo's depth (one on the

@@ -81,7 +81,9 @@ async function registered(bridge, savePath, originPath, register) {
  *   mockupImage: (id) => Promise of a camera's picture; api: the bridge (src/api)
  *   capabilities: this build's flags, by default the bridge's
  *   measure: a text's width, as the layout's env has it: what is attached to the photo
- *     and wholly off the artboard is left out by it (planDocument)
+ *     and wholly off the artboard is left out by it (planDocument); pictureSize: the
+ *     layout's env's too, by which a sticker attached to the photo is the shape it is
+ *     drawn in there, as on the stage: its picture's, but handwriting's is its ink
  * @param {object} target
  *   savePath; format: "jpeg" | "png" | "webp", by default the one the path calls for;
  *   quality: 1..100, by default the document's
@@ -109,6 +111,7 @@ export async function saveDocument(doc, env, target) {
   const {
     layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null,
     mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
+    pictureSize,
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
   // How a new file meets one of its name (the main process's writeMode): `unique` never
@@ -140,7 +143,7 @@ export async function saveDocument(doc, env, target) {
   // The slices at the photo's own size, whatever the export's (D5).
   const planOf = (shrink) => planDocument(doc, layout, { kind: "export", native: !!slices }, {
     sources: known ? { [sid]: { w: known.width, h: known.height, downsampled: !!picture.downsampled } } : {},
-    shrink, measure, blobs,
+    shrink, measure, blobs, pictureSize,
   });
   const plan = planOf(1);
   // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2).

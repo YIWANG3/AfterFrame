@@ -15,6 +15,7 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, closeEditor, openEditorOn, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureComposed } = require("./helpers/screenshot");
+const { previewRaw } = require("./helpers/parity");
 const { stageBox } = require("./helpers/stage");
 
 // Four flat columns, left to right.
@@ -816,18 +817,12 @@ test("a tight crop shows the photo's own detail, not the preview's", async () =>
   const saved = await save("detail.png");
   expect([saved.width, saved.height]).toEqual([300, 200]);
   const inFile = contrast(saved.at);
-  // The same part of the preview, as it was blown up before.
-  const preview = await ctx.window.evaluate((zoom) => {
-    const canvas = document.querySelector("[data-editor-viewport] canvas:not([data-roi])");
-    const [w, h] = [canvas.width / zoom, canvas.height / zoom].map(Math.round);
-    const copy = document.createElement("canvas");
-    copy.width = w;
-    copy.height = h;
-    const context = copy.getContext("2d");
-    context.drawImage(canvas, Math.round((canvas.width - w) / 2), Math.round((canvas.height - h) / 2), w, h, 0, 0, w, h);
-    return { w, h, data: [...context.getImageData(0, 0, w, h).data] };
-  }, 20);
-  const inPreview = contrast((fx, fy) => [preview.data[(Math.floor(fy * preview.h) * preview.w + Math.floor(fx * preview.w)) * 4]]);
+  // The same part of the preview, as it was blown up before: its own pixels of what the
+  // crop keeps (about 110 × 73), read nearest-neighbour. Not the file's 300 × 200 drawn
+  // from it, which would smooth it.
+  const preview = await previewRaw(ctx.window, null, { tier: "preview", raw: true });
+  expect(preview.width).toBeLessThan(150);
+  const inPreview = contrast((fx, fy) => [preview.data[(Math.floor(fy * preview.height) * preview.width + Math.floor(fx * preview.width)) * 4]]);
   const label = `shown ${shown}, in the file ${inFile}, in the preview ${inPreview}`;
   expect(inPreview, label).toBeLessThan(0.15 * inFile);
   expect(shown, label).toBeGreaterThan(0.3 * inFile);
@@ -836,7 +831,8 @@ test("a tight crop shows the photo's own detail, not the preview's", async () =>
   // In the crop tool, where the whole photo is shown, there is none.
   await pickTool("crop");
   expect((await roi()).shown).toBe(false);
-  await expect(ctx.window.locator("[data-roi]")).toHaveCount(0);
+  expect((await state()).planTier).toBe("preview");
+  await expect(ctx.window.locator('[data-plan-tier="roi"]')).toHaveCount(0);
 });
 
 // With the view held by the pointer, which moved it a little.
@@ -968,7 +964,7 @@ const edit = ({ crop, cropRect, imageZoom, imageOffsetX, imageOffsetY, historyIn
 // Where the photo's own canvas is on screen: the box around it, straightened.
 async function photoBox() {
   await rendered();
-  return viewport().locator("canvas").first().evaluate((el) => {
+  return viewport().locator("[data-plan-canvas]").evaluate((el) => {
     const { x, y, width, height } = el.getBoundingClientRect();
     return { x, y, width, height };
   });
@@ -1443,11 +1439,17 @@ test("without margins the photo's corners and shadow are not shown, as they are 
   expect(isGrey(onScreen(across, bottom - 3), GREY), `the photo: ${onScreen(across, bottom - 3)}`).toBe(true);
   expect(onScreen(left + 1, bottom - 1)[0], "beside the photo's corner").toBeLessThan(GREY - 12);
   expect(onScreen(across, bottom + 3)[0], "the shadow").toBeLessThan(onScreen(out.x + 3, out.y + 3)[0] - 12);
-  // Where there is no frame: the window the photo's canvas turns in.
+  // Where there is no frame: what the stage's picture of the photo is shown in, up to
+  // the viewport. Any of it with corners or a shadow would give the photo them.
   const photoWindow = () => ctx.window.evaluate(() => {
-    const photo = document.querySelector("[data-editor-viewport] canvas:not([data-frame-background])");
-    const { borderTopLeftRadius, boxShadow } = getComputedStyle(photo.parentElement.parentElement);
-    return { corners: borderTopLeftRadius !== "0px", shadow: boxShadow !== "none" };
+    const seen = { corners: false, shadow: false };
+    const viewport = document.querySelector("[data-editor-viewport]");
+    for (let el = viewport.querySelector("[data-plan-canvas]"); el && el !== viewport; el = el.parentElement) {
+      const { borderTopLeftRadius, boxShadow } = getComputedStyle(el);
+      seen.corners ||= borderTopLeftRadius !== "0px";
+      seen.shadow ||= boxShadow !== "none";
+    }
+    return seen;
   });
 
   await ctx.window.evaluate(() => window.__afterframeTest.setPad({}));

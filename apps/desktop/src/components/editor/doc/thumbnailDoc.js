@@ -3,7 +3,7 @@
 // it, as large as it is on the photo. What tells one set of thumbnails from another is in
 // the document but for the template on it (thumbnailKey).
 
-import { geometryFromLegacy, makeFrames, stableHash } from "../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames, stableHash } from "../../../../shared/editGeometry.mjs";
 import { boardOf, photoOf } from "./commands";
 import { frameOf, ownCanvas } from "./frameCommands";
 import { scaledNodeSizes } from "./nodeSizes";
@@ -40,6 +40,25 @@ export function thumbnailBase(doc, small) {
       ? { ...board, children: board.children.map((node) => (node === photo ? seen : node)) }
       : each)),
   };
+}
+
+/**
+ * Where the photo's depth field is on `small` (R4's 乙 15): the field is of the photo's
+ * own pixels, which thumbnailBase's document no longer has, so a thumbnail's plan is told
+ * (planDocument's env.depth). The photo is taken as one high, of the edit's geometry; the
+ * small picture is what is seen of it (S3), stretched to its size. The preview cuts that on
+ * its own whole pixels (previewContentRect), under a px and a half of them from S3: a
+ * fraction of one of the small picture's.
+ * @param {object} doc  the edit's
+ * @param {{ width, height }} small
+ * @returns {{ s1, toS1 }} the photo's size, and M(its px → small's)
+ */
+export function thumbnailDepth(doc, small) {
+  const photo = photoOf(doc);
+  const s1 = { w: doc.sources[photo.source.sid].s1Aspect, h: 1 };
+  const frames = makeFrames(photo.geometry, { s1 });
+  const { s3 } = frames;
+  return { s1, toS1: affine.mul(affine.scale(small.width / s3.w, small.height / s3.h), frames.M("S1", "S3")) };
 }
 
 /**

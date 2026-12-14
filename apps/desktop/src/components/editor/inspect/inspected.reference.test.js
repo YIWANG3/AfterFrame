@@ -1,24 +1,25 @@
-// What the panels show of a layer, their numbers, as today's display conversion gives them
-// (EditorOverlay's displayLayers: layersToDisplay over the history's v1 layers), for a few
-// edits: a text and a glowing sticker attached to a photo that is cropped, turned and in
-// margins, and a text of the user's on its artboard; a template's elements (bar-id) and a
-// text on a photo that is straightened and cropped.
+// What the panels show of a layer, their numbers, as the display conversion gives them
+// (EditorOverlay's displayLayers: doc/shownBasis.js over the history's v1 layers), for a
+// few edits: a text and a glowing sticker attached to a photo that is cropped, turned and
+// in margins, and a text of the user's on its artboard; a template's elements (bar-id) and
+// a text on a photo that is straightened and cropped.
 //
-// inspected.reference.json is what that gave on 66589397 (U2's C0), kept as numbers.
-// Where the panels come to read a layer of the document instead (U2's C7, review F13),
-// they are held to it field by field, and so is R4 when the display conversion goes
-// (docs/edit-document.md, section 11). It is not written again to make a test pass.
+// inspected.reference.json is what the conversion gave on 66589397 (U2's C0: imageMath's,
+// on a preview of the photo's own pixels), kept as numbers. Where the panels come to read a
+// layer of the document instead (U2's C7, review F13), they are held to it field by field,
+// and so is the conversion read of the document instead of the preview (R4's C2,
+// docs/edit-document.md, section 11). It is not written again to make a test pass.
 //
 // inspectedOf (inspected.js) is what the inspector reads: of each layer the reference's
 // numbers, and of one the user hid the same, as it would be shown.
 
 import { describe, expect, it } from "vitest";
-import { d4Dims, d4FromLegacy } from "../../../../shared/editGeometry.mjs";
+import { photoOf } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { setShown } from "../doc/layerCommands";
+import { shownBasisOf } from "../doc/shownBasis";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { getNormalizedCrop, layersToDisplay } from "../imageMath";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { inspectedOf } from "./inspected";
@@ -73,11 +74,8 @@ const CORPUS = {
 // v1 layers in the basis the panels show (the cropped photo with its margins), as
 // EditorOverlay derives them, by id.
 function shownIn(history, doc, layers) {
-  const state = history.state;
-  const { w, h } = d4Dims(d4FromLegacy(state), S1.w, S1.h);
-  const { pad } = history.layoutOf(doc);
-  const shown = layersToDisplay(layers, { width: w, height: h }, getNormalizedCrop(state), pad);
-  return Object.fromEntries(shown.map((layer) => [layer.id, JSON.parse(JSON.stringify(layer))]));
+  const { toDisplay } = shownBasisOf({ geometry: photoOf(doc).geometry, s1: history.live.transition.s1, layout: history.layoutOf(doc) });
+  return Object.fromEntries(toDisplay(layers).map((layer) => [layer.id, JSON.parse(JSON.stringify(layer))]));
 }
 
 /** Today's numbers of every layer of an edit, by id. */

@@ -5,6 +5,7 @@
 // renderContent makes it at the photo's own resolution, for a file. previewContent
 // makes it from pictures that are turned, and graded, already: the preview's.
 
+import { affine } from "../../../../shared/editGeometry.mjs";
 import { steady } from "../../../utils/math";
 import { IN_MEMORY, buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
 
@@ -99,19 +100,44 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
   return { canvas, rect, fullW, fullH };
 }
 
+const isIdentity = (m) => m.every((v, i) => v === IDENTITY[i]);
+const IDENTITY = affine.identity();
+
+/**
+ * A picture of the photo and over it its copy graded by a LUT (as large), mixed at the
+ * LUT's `strength` on `ctx`, which is not cleared: added, each by its share. What is part
+ * transparent stays so by as much (one drawn over the other would cover more), as in the
+ * save's mix. The one mix there is (R4's 丙 10): mixContent's, the stage's, drawView's.
+ * Without a graded copy, or at no strength, the picture; at the whole of it, the copy.
+ * @param {CanvasRenderingContext2D} ctx  drawn on as it is; its alpha and compositing
+ *   are left as the mix leaves them, for the caller to set back
+ * @param {number[]} [matrix]  the pictures' px → ctx's, set where it is not the identity;
+ *   else ctx's transform is left as it is
+ */
+export function mixInto(ctx, base, graded, strength = 1, matrix = null) {
+  if (matrix && !isIdentity(matrix)) ctx.setTransform(...affine.toCanvas(matrix));
+  if (!graded || !(strength > 0)) {
+    ctx.drawImage(base, 0, 0);
+    return;
+  }
+  if (strength >= 1) {
+    ctx.drawImage(graded, 0, 0);
+    return;
+  }
+  ctx.globalAlpha = 1 - strength;
+  ctx.drawImage(base, 0, 0);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = strength;
+  ctx.drawImage(graded, 0, 0);
+}
+
 /** Two cuts of one size, the photo's and the photo's graded by a LUT, mixed at the
- *  LUT's `strength`: added, each by its share. What is part transparent stays so by
- *  as much (one drawn over the other would cover more), as in the save's mix. */
+ *  LUT's `strength` (mixInto) on a canvas of their size. */
 export function mixContent(baseCut, gradedCut, strength) {
   const canvas = document.createElement("canvas");
   canvas.width = baseCut.width;
   canvas.height = baseCut.height;
-  const ctx = canvas.getContext("2d");
-  ctx.globalAlpha = 1 - strength;
-  ctx.drawImage(baseCut, 0, 0);
-  ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = strength;
-  ctx.drawImage(gradedCut, 0, 0);
+  mixInto(canvas.getContext("2d"), baseCut, gradedCut, strength);
   return canvas;
 }
 

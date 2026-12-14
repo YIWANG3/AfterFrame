@@ -231,6 +231,9 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
     const buffer = options?.bytes;
     if (!buffer) throw new Error("Missing sticker bytes");
     const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    // As large as the file is, outline and all: what the renderer says only where that
+    // is not a PNG.
+    const size = pngSize(bytes) ?? { width: Number(options?.width) || null, height: Number(options?.height) || null };
     const sha = crypto.createHash("sha1").update(bytes).digest("hex");
     const filename = `${sha}.png`;
     const fullPath = path.join(stickerLibraryDir, filename);
@@ -253,8 +256,8 @@ function register({ app, ipcMain, nativeBin, platform = process.platform, media:
       thumbFilename,
       thumbPath,
       name: options?.name || null,
-      width: Number(options?.width) || null,
-      height: Number(options?.height) || null,
+      width: size.width,
+      height: size.height,
       sourcePath: options?.sourcePath || null,
       sourceLabel: options?.sourceLabel || null,
       instanceIndex: Number.isFinite(options?.instanceIndex) ? options.instanceIndex : 0,

@@ -1,0 +1,689 @@
+// When the stage's picture of the photo is drawn, and of what: the real component on
+// react-dom. In a frame with composeArtboard written down instead of drawn
+// (render/composeArtboard.test.js has what it draws); without one with what is drawn on
+// the canvas written down.
+
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { framedViewOf, photoKeyOf } from "../state/usePlanView";
+import PlanCanvas, { PlanDepthMap } from "./PlanCanvas";
+
+const composed = vi.hoisted(() => []);
+vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
+// The depth map's draws: [the field, where it is placed, the matrix, the canvas's size].
+const depthDraws = vi.hoisted(() => []);
+vi.mock("../render/depthProjection", () => ({
+  depthPlacement: (field, s1) => ({ field: field.name, s1 }),
+  drawDepthField: (ctx, field, placement, m) => depthDraws.push([field.name, placement, m, [ctx.canvas.width, ctx.canvas.height]]),
+}));
+
+// Two cameras, with wide displays, whose pictures load when the test says so.
+const cameras = vi.hoisted(() => ({ assets: {}, loaded: {}, waiting: {} }));
+vi.mock("../mockups", async (importOriginal) => ({
+  ...(await importOriginal()),
+  mockupById: (id) => cameras.assets[id] || null,
+  mockupImageIfLoaded: (id) => cameras.loaded[id] || null,
+  loadMockupImage: (id) => new Promise((resolve) => { (cameras.waiting[id] ||= []).push(resolve); }),
+}));
+const load = (id) => act(async () => {
+  cameras.loaded[id] ||= { picture: id };
+  (cameras.waiting[id] || []).splice(0).forEach((resolve) => resolve(cameras.loaded[id]));
+});
+
+// Just enough of a document for react-dom to build a canvas in; `canvas` is it, and
+// `sizes` the ones it was given.
+let canvas;
+let sizes;
+// The screen's pixel density, as matchMedia says when it changes; `queries` are the ones
+// listened to.
+let queries;
+const density = (dpr) => act(async () => {
+  window.devicePixelRatio = dpr;
+  for (const { media, changed } of [...queries]) if (media !== `(resolution: ${dpr}dppx)`) changed();
+});
+class FakeNode {
+  constructor(tag, document) {
+    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {}, dataset: {} });
+    this.namespaceURI = "http://www.w3.org/1999/xhtml";
+  }
+
+  addEventListener() {}
+  removeEventListener() {}
+  appendChild() {}
+  insertBefore() {}
+  removeChild() {}
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+}
+function fakeCanvas(document) {
+  const node = new FakeNode("CANVAS", document);
+  const size = { width: 300, height: 150 };
+  for (const side of ["width", "height"]) {
+    Object.defineProperty(node, side, {
+      get: () => size[side],
+      set(v) {
+        size[side] = v;
+        sizes.push([side, v]);
+      },
+    });
+  }
+  // What is drawn on it: the pictures, with the alpha and the compositing of each.
+  node.drawn = [];
+  const ctx = {
+    canvas: node, globalAlpha: 1, globalCompositeOperation: "source-over",
+    setTransform() {}, clearRect() { node.drawn = []; },
+    drawImage(picture) { node.drawn.push([picture.of, ctx.globalAlpha, ctx.globalCompositeOperation]); },
+  };
+  node.getContext = () => ctx;
+  canvas = node;
+  return node;
+}
+function stubDocument() {
+  const document = { nodeType: 9, addEventListener: () => {}, removeEventListener: () => {} };
+  document.createElement = (tag) => (tag === "canvas" ? fakeCanvas(document) : new FakeNode(tag.toUpperCase(), document));
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", {
+    document, devicePixelRatio: 2, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {},
+    matchMedia: (media) => ({
+      addEventListener: (_, changed) => queries.push({ media, changed }),
+      removeEventListener: (_, changed) => { queries = queries.filter((query) => query.changed !== changed); },
+    }),
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return new FakeNode("DIV", document);
+}
+
+// The artboard as the view shows it, 600×500 at a zoom of 1, its photo laid out as
+// 2000×1200.
+const view = (scale = 1, x = 0, y = 0) => ({
+  rect: { x, y, width: 600 * scale, height: 500 * scale },
+  contentRect: { x: x + 50 * scale, y: y + 50 * scale, width: 500 * scale, height: 300 * scale },
+});
+const PALETTE = { top: "#112233", bottom: "#445566" };
+let paletteAsked;
+const plainOf = (key, photo = { width: 1000, height: 600, of: key }) => ({
+  key, tier: "preview", lutId: null, get: () => photo, palette: () => { paletteAsked += 1; return PALETTE; },
+});
+
+// The view plan of an artboard of the shape `rect` shows, the photo where `contentRect`
+// has it on it (not their size on screen: a plan is the same for any zoom), with the
+// background, the photo's style and the camera given; at 2400 px across. `drawn` false:
+// nothing around the photo (the split tool's stand-in of a photo without a frame).
+const near = (v) => Math.round(v * 1e6) / 1e6;
+function planOf({ rect, contentRect, bg, photoStyle, mockup, drawn = true }) {
+  const k = 2400 / rect.width;
+  const asset = mockup ? cameras.assets[mockup.id] : null;
+  return {
+    size: { w: 2400, h: near(rect.height * k) },
+    fill: { drawn, bg },
+    ops: [
+      ...(asset ? [{ op: "camera", spec: mockup, asset }] : []),
+      {
+        op: "image", style: photoStyle,
+        place: { x: near((contentRect.x - rect.x) * k), y: near((contentRect.y - rect.y) * k), w: near(contentRect.width * k), h: near(contentRect.height * k) },
+      },
+    ],
+  };
+}
+
+let root;
+let container;
+let strict;
+let handle;
+let props;
+// The props of before the plan (a background, a style, a camera and the draft given
+// one by one), as usePlanView makes them into a view.
+const show = (patch = {}) => {
+  props = { ...props, ...patch };
+  const { contentDims, bg, photoStyle, mockup, plain, drawn, paletteRead = true, ...rest } = props;
+  const view = framedViewOf(planOf({ ...props }), { draft: plain, contentDims });
+  const palette = { key: `palette:${plain.key}:${paletteRead}`, ready: paletteRead, get: paletteRead ? plain.palette : () => null };
+  const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} {...rest} />;
+  return act(async () => root.render(strict ? <StrictMode>{artboard}</StrictMode> : artboard));
+};
+const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const last = () => composed.at(-1);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  composed.length = 0;
+  sizes = [];
+  queries = [];
+  strict = false;
+  paletteAsked = 0;
+  handle = { current: null };
+  const shape = { size: [1000, 700], screen: { x: 0.2, y: 0.2, w: 0.6, h: 0.6 } };
+  Object.assign(cameras, { assets: { a: { id: "a", ...shape }, b: { id: "b", ...shape } }, loaded: {}, waiting: {} });
+  container = stubDocument();
+  root = createRoot(container);
+  props = { ...view(), contentDims: { width: 2000, height: 1200 }, bg: { color: "#fff" }, photoStyle: null, mockup: null, plain: plainOf("photo") };
+  depthDraws.length = 0;
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("what is drawn", () => {
+  it("is the save's own composition, at the screen's pixels", async () => {
+    const photoStyle = { radius: 10, shadow: 20 };
+    await show({ photoStyle });
+    expect(composed).toHaveLength(1);
+    expect(last()).toEqual({
+      W: 1200, H: 1000, contentRect: { x: 100, y: 100, width: 1000, height: 600 }, short: 600,
+      photo: expect.objectContaining({ of: "photo" }), bg: { color: "#fff" }, photoStyle, mockup: null, palette: undefined,
+    });
+    expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+  });
+
+  it("asks for the photo's colours only for a background made of them", async () => {
+    for (const bg of [{ color: "#000" }, { mode: "gradient" }, { mode: "blur" }]) await show({ bg });
+    expect(paletteAsked).toBe(0);
+    await show({ bg: { mode: "palette" } });
+    expect(last().palette).toBe(PALETTE);
+    expect(paletteAsked).toBe(1);
+  });
+
+  // They are read in a worker (usePlainLayer): what is drawn changes in one step, once they
+  // are there, and the page does not say there is a palette background before.
+  it("waits for the photo's colours, keeping what it drew, and draws them once they are read", async () => {
+    await show({ bg: { color: "#000" } });
+    expect(composed).toHaveLength(1);
+    await show({ bg: { mode: "palette" }, paletteRead: false });
+    expect(composed).toHaveLength(1);
+    expect(paletteAsked).toBe(0);
+    expect(canvas.attributes).not.toHaveProperty("data-frame-background");
+    expect(handle.current.drawn().settled).toBe(false);
+    await show({ paletteRead: true });
+    expect(composed).toHaveLength(2);
+    expect(last().palette).toBe(PALETTE);
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "palette" });
+    expect(handle.current.drawn().settled).toBe(true);
+  });
+
+  it("says on the page what it shows", async () => {
+    await show({ bg: null });
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "solid" });
+    expect(canvas.attributes).not.toHaveProperty("data-frame-mockup");
+    expect(canvas.attributes).not.toHaveProperty("data-mockup-ready");
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+    await show({ bg: { mode: "blur" }, mockup: { id: "a" }, plain: { ...plainOf("photo"), tier: "roi" } });
+    expect(canvas.attributes).toMatchObject({ "data-frame-background": "blur", "data-frame-mockup": "a", "data-mockup-ready": "false" });
+  });
+
+  it("says nothing of a frame where there is nothing around the photo (the split tool's stand-in)", async () => {
+    await show({ drawn: false, mockup: { id: "a" } });
+    expect(composed).toHaveLength(1);
+    for (const name of ["data-frame-background", "data-frame-mockup", "data-mockup-ready", "data-plan-canvas", "data-plan-tier"]) {
+      expect(canvas.attributes).not.toHaveProperty(name);
+    }
+  });
+
+  it("as the stage's picture of the photo says so, and which tier it is drawn from, and tells of each draw", async () => {
+    await show({ bg: null });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-canvas");
+    expect(canvas.attributes).not.toHaveProperty("data-plan-tier");
+    const draws = [];
+    await show({ stage: true, onDraw: (ms) => draws.push(ms), plain: { ...plainOf("roi-photo"), tier: "roi" } });
+    expect(canvas.attributes).toMatchObject({ "data-plan-canvas": "true", "data-plan-tier": "roi" });
+    expect(draws).toHaveLength(1);
+    expect(draws[0]).toBeGreaterThanOrEqual(0);
+    await show({ plain: { ...plainOf(null, null), tier: null } });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-tier");
+    expect(draws).toHaveLength(1); // nothing to draw
+  });
+
+  // The plan's place is on the file's whole px; the photo goes where the layout has it on
+  // screen, as its hit zone, the depth map and the layers do (until R5).
+  it("puts the photo where the layout has it on screen, not where the plan rounds it to", async () => {
+    const plan = planOf({ ...props });
+    const rounded = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + 44, h: op.place.h - 30 } } : op)) };
+    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(rounded, { draft: plain })} {...rest} />));
+    expect(last().contentRect).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
+    expect(handle.current.drawn().content).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
+  });
+
+  // R4's 丙 18: a framed plan that threw with none before it to keep is the whole photo's
+  // (usePlanView), nothing around it: the photo is drawn where the layout has it.
+  it("draws the photo where the layout has it on a plan of the photo alone", async () => {
+    const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
+    const alone = planOf({ rect: props.contentRect, contentRect: props.contentRect, drawn: false, bg: null });
+    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(alone, { draft: plain })} stage {...rest} />));
+    expect(composed).toHaveLength(1);
+    expect(last()).toMatchObject({ W: 1200, H: 1000, contentRect: { x: 100, y: 100, width: 1000, height: 600 }, photo: expect.objectContaining({ of: "photo" }) });
+    expect(canvas.attributes).toMatchObject({ "data-plan-canvas": "true" });
+    expect(canvas.attributes).not.toHaveProperty("data-frame-background");
+  });
+
+  it("is nothing while there is no photo, and is there with it", async () => {
+    await show({ plain: plainOf(null, null) });
+    expect(composed).toEqual([]);
+    expect(handle.current.drawn()).toBe(null);
+    await show({ plain: plainOf("photo") });
+    expect(composed).toHaveLength(1);
+  });
+});
+
+describe("when it is drawn again", () => {
+  beforeEach(() => show());
+
+  it("at once with the photo, the background, the photo's style, the camera or the layout, once each", async () => {
+    const changes = [
+      { plain: plainOf("graded") }, { bg: { color: "#eee" } }, { photoStyle: { radius: 5 } }, { mockup: { id: "a" } },
+      { mockup: { id: "a", fit: "fill" } }, { contentRect: { ...view().contentRect, y: 80 } },
+    ];
+    for (const [k, patch] of changes.entries()) {
+      await show(patch);
+      expect(composed).toHaveLength(k + 2);
+    }
+    await wait(1000);
+    expect(composed).toHaveLength(changes.length + 1);
+    expect(sizes).toEqual([["width", 1200], ["height", 1000]]); // the canvas is not made anew for it
+  });
+
+  it("not by a render that changes nothing, nor by a pan, which moves it", async () => {
+    await show({ bg: { ...props.bg }, plain: { ...props.plain } });
+    await show(view(1, -340.5, 77.25));
+    await wait(1000);
+    expect(composed).toHaveLength(1);
+    // To the screen's pixels, two of them for one.
+    expect(canvas.style).toMatchObject({ left: "-340.5px", top: "77.5px", width: "600px", height: "500px" });
+  });
+
+  it("lies on as many of the screen's pixels as it has, from a whole one, however it is zoomed and moved", async () => {
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      await density(dpr);
+      for (const scale of [0.3371, 0.777, 1.0049, 1.61]) {
+        await show(view(scale, 13.37, -8.1));
+        await wait(150);
+        const at = Object.fromEntries(["left", "top", "width", "height"].map((side) => [side, parseFloat(canvas.style[side]) * dpr]));
+        expect([at.width, at.height], `${scale} at ${dpr}`).toEqual([expect.closeTo(canvas.width, 9), expect.closeTo(canvas.height, 9)]);
+        for (const side of ["left", "top"]) expect(at[side]).toBeCloseTo(Math.round(at[side]), 9);
+        expect(Math.abs(at.left - 13.37 * dpr) <= 0.5 && Math.abs(at.top + 8.1 * dpr) <= 0.5).toBe(true);
+      }
+    }
+  });
+
+  it("on another display it is drawn by its pixels, once it has been there for 150 ms, though nothing else changes", async () => {
+    for (const [dpr, width] of [[1, 600], [1.5, 900], [2, 1200]]) {
+      const before = composed.length;
+      await density(dpr);
+      expect(composed).toHaveLength(before);
+      expect(handle.current.drawn().settled).toBe(false);
+      await wait(150);
+      expect(composed).toHaveLength(before + 1);
+      expect(canvas.width).toBe(width);
+      expect(queries.map(({ media }) => media)).toEqual([`(resolution: ${dpr}dppx)`]);
+    }
+    await act(async () => root.unmount());
+    expect(queries).toEqual([]);
+    root = createRoot(container);
+  });
+
+  it("back on a display it was on, too, where another render knew of the one between first", async () => {
+    window.devicePixelRatio = 1;
+    await show(view(1, 3));
+    await wait(150);
+    expect(canvas.width).toBe(600);
+    await density(2);
+    await wait(150);
+    expect(canvas.width).toBe(1200);
+  });
+
+  it("a zoom stretches it, and it is drawn once, at the new size, when that has been still for 150 ms", async () => {
+    for (const scale of [1.1, 1.2, 1.3]) {
+      await wait(100);
+      await show(view(scale));
+      expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+      expect(canvas.style.width).toBe(`${600 * scale}px`);
+      expect(handle.current.drawn().settled).toBe(false);
+    }
+    await wait(149);
+    expect(composed).toHaveLength(1);
+    await wait(1);
+    expect(composed).toHaveLength(2);
+    expect([canvas.width, canvas.height]).toEqual([1560, 1300]);
+    expect(last()).toMatchObject({ W: 1560, H: 1300, contentRect: { x: 130, y: 130, width: 1300, height: 780 }, short: 780 });
+    expect(handle.current.drawn().settled).toBe(true);
+    await wait(1000);
+    expect(composed).toHaveLength(2);
+  });
+
+  it("not at all when it comes back to the size it has", async () => {
+    await show(view(1.2));
+    await wait(100);
+    await show(view());
+    await wait(1000);
+    expect(composed).toHaveLength(1);
+  });
+
+  it("with what is in it while a zoom is on: at the size it has by then, and not twice", async () => {
+    await show(view(1.2));
+    await wait(100);
+    await show({ plain: plainOf("graded") });
+    expect(composed).toHaveLength(2);
+    expect(last()).toMatchObject({ W: 1440, H: 1200, photo: { of: "graded" } });
+    await wait(1000);
+    expect(composed).toHaveLength(2);
+  });
+
+  it("past the limit, a zoom draws nothing more", async () => {
+    await show(view(8));
+    await wait(150);
+    const { width, height } = canvas;
+    expect(Math.max(width, height)).toBeLessThanOrEqual(4096);
+    const before = composed.length;
+    await show(view(12));
+    await wait(1000);
+    expect(composed).toHaveLength(before);
+    expect([canvas.width, canvas.height]).toEqual([width, height]);
+  });
+
+  it("not after it is gone", async () => {
+    await show(view(1.2));
+    await act(async () => root.unmount());
+    await wait(1000);
+    expect(composed).toHaveLength(1);
+    root = createRoot(container);
+  });
+
+  it("takes the photo of now when the wait is over, not of when it began", async () => {
+    await show(view(1.2));
+    await wait(100);
+    await show({ plain: { ...plainOf("photo"), get: () => ({ width: 1000, height: 600, of: "again" }) } });
+    await wait(50);
+    expect(last().photo.of).toBe("again");
+  });
+});
+
+describe("the camera's picture", () => {
+  it("is not waited for, and goes in as soon as it has loaded", async () => {
+    await show({ mockup: { id: "a", fit: "contain" } });
+    expect(last().mockup).toEqual({ asset: cameras.assets.a, spec: { id: "a", fit: "contain", rotation: 0 }, image: null });
+    expect(canvas.attributes["data-mockup-ready"]).toBe("false");
+    await load("a");
+    expect(composed).toHaveLength(2);
+    expect(last().mockup.image).toEqual({ picture: "a" });
+    expect(canvas.attributes["data-mockup-ready"]).toBe("true");
+  });
+
+  it("is in the first drawing when it has loaded before", async () => {
+    await load("a");
+    await show({ mockup: { id: "a" } });
+    await load("a"); // the promise resolves all the same
+    expect(composed).toHaveLength(1);
+    expect(last().mockup.image).toEqual({ picture: "a" });
+  });
+
+  it("is never another camera's, in no drawing on the way from one to the other", async () => {
+    await show({ mockup: { id: "a" } });
+    await load("a");
+    await show({ mockup: { id: "b" } });
+    await load("b");
+    await show({ mockup: { id: "a" } });
+    expect(composed.filter(({ mockup }) => mockup.image && mockup.image.picture !== mockup.spec.id)).toEqual([]);
+    expect(last().mockup.image).toEqual({ picture: "a" });
+  });
+
+  it("of a camera taken off while it loaded draws nothing again; a camera there is no longer is none", async () => {
+    await show({ mockup: { id: "a" } });
+    await show({ mockup: null });
+    const before = composed.length;
+    await load("a");
+    expect(composed).toHaveLength(before);
+    expect(last().mockup).toBe(null);
+    await show({ mockup: { id: "gone" } });
+    expect(last().mockup).toBe(null);
+    expect(canvas.attributes).not.toHaveProperty("data-frame-mockup");
+  });
+
+  it("is turned as the margins were laid out for it, not by a size on screen a hair off that one", async () => {
+    // Upright by 1.02 and as good as 1.02: turned from the one, not from the other.
+    const onScreen = { contentRect: { x: 50, y: 50, width: 548.24, height: 558.85 } };
+    for (const [contentDims, rotation] of [[{ width: 687, height: 701 }, -90], [{ width: 701, height: 715 }, 0]]) {
+      await show({ ...onScreen, contentDims, mockup: { id: "a", rotation: "auto" } });
+      expect(last().mockup.spec.rotation).toBe(rotation);
+      await show({ mockup: { id: "a", rotation: 90 } });
+      expect(last().mockup.spec.rotation).toBe(90);
+    }
+  });
+
+  it("comes in StrictMode too, where the effects run, are cleaned up and run again", async () => {
+    strict = true;
+    await show({ mockup: { id: "a" } });
+    await load("a");
+    expect(last().mockup.image).toEqual({ picture: "a" });
+    expect(canvas.attributes["data-mockup-ready"]).toBe("true");
+    const before = composed.length;
+    await show(view(1.3));
+    await wait(150);
+    expect(composed).toHaveLength(before + 1);
+    expect([canvas.width, canvas.height]).toEqual([1560, 1300]);
+  });
+});
+
+// The split tool's soft picture takes the stand-in's place while the photo is drawn whole
+// (R4's C5): its backing goes then, not when it is collected; in StrictMode's second mount it
+// stays, drawn once.
+it.each([["plain", false], ["StrictMode", true]])("lets go of its backing once it is unmounted (%s)", async (_, isStrict) => {
+  strict = isStrict;
+  await show();
+  await wait(0);
+  expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+  expect(composed).toHaveLength(1);
+  const was = canvas;
+  await act(async () => root.render(null));
+  await wait(0);
+  expect([was.width, was.height]).toEqual([0, 0]);
+});
+
+it("tells the tests what is on it", async () => {
+  await show();
+  expect(handle.current.canvas).toBe(canvas);
+  expect(handle.current.mode).toBe("artboard");
+  expect(handle.current.drawn()).toEqual({
+    mode: "artboard", key: "photo", tier: "preview", lutId: null, width: 1200, height: 1000,
+    content: { x: 100, y: 100, width: 1000, height: 600 }, settled: true,
+  });
+  await show({ plain: { ...plainOf("sharp"), tier: "roi", lutId: "lut" } });
+  expect(handle.current.drawn()).toMatchObject({ key: "sharp", tier: "roi", lutId: "lut", settled: true });
+  await show({ plain: plainOf("next", null) }); // with none to draw it has the last
+  expect(handle.current.drawn()).toMatchObject({ key: "sharp", lutId: "lut", settled: false });
+});
+
+// ── Without a frame ──────────────────────────────────────────────────────────
+
+// A picture of the photo turned (pickPicture's `turned`): `of` names it on the canvas.
+const picture = (of, w, h) => ({ of, width: w, height: h });
+const PREVIEW = picture("preview", 2200, 1467);
+const GRADED = picture("graded", 2200, 1467);
+const RASTER = picture("raster", 1200, 350);
+const RASTER_GRADED = picture("raster-graded", 1200, 350);
+const turnedOf = (base, graded = null) => ({ base, graded, matrix: affine.identity(), size: { w: base.width, h: base.height } });
+const PREVIEW_PICTURE = { turned: turnedOf(PREVIEW), tier: "preview", key: "preview|1", box: { x: 0, y: 0, w: 1, h: 1 } };
+const ROI_BOX = { x: 0.25, y: 0.5, w: 0.5, h: 0.25 };
+// usePlanView's view of the photo without a frame: `photo` the picture to draw, with the
+// LUT's id and strength, and the one under it.
+function photoView({ turned = PREVIEW_PICTURE.turned, tier = "preview", key = "preview|1", box = PREVIEW_PICTURE.box, lutId = null, strength = 1, lower = null, turn = "q0" } = {}) {
+  const photo = { turned, tier, key, box, lutId, strength, lower };
+  return { mode: "photo", plan: null, draft: null, photo, camera: null, keys: { content: photoKeyOf(photo, turn) }, ready: true, failed: false };
+}
+const ROI_VIEW = (more = {}) => photoView({ turned: turnedOf(RASTER), tier: "roi", key: "roi|box", box: ROI_BOX, lower: PREVIEW_PICTURE, ...more });
+// The whole photo turned, on screen: 1100×733.5 at (10, 20).
+const PHOTO_RECT = { x: 10, y: 20, width: 1100, height: 733.5 };
+
+describe("without a frame", () => {
+  let draws;
+  let photoProps;
+  const showPhoto = (patch = {}) => {
+    photoProps = { ...photoProps, ...patch };
+    const photo = <PlanCanvas ref={handle} mode="photo" {...photoProps} />;
+    return act(async () => root.render(strict ? <StrictMode>{photo}</StrictMode> : photo));
+  };
+  const boxOnScreen = () => ["left", "top", "width", "height"].map((side) => parseFloat(canvas.style[side]));
+  beforeEach(() => {
+    draws = 0;
+    photoProps = { rect: PHOTO_RECT, view: photoView(), stage: true, onDraw: () => { draws += 1; } };
+  });
+
+  it("is the turned picture 1:1, where it is on the photo", async () => {
+    await showPhoto();
+    expect([canvas.width, canvas.height]).toEqual([2200, 1467]);
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(draws).toBe(1);
+    expect(handle.current.mode).toBe("photo");
+    expect(handle.current.drawn()).toEqual({
+      mode: "photo", key: "preview|1", tier: "preview", lutId: null, width: 2200, height: 1467,
+      box: { x: 0, y: 0, w: 1, h: 1 }, settled: true, fallback: false,
+    });
+  });
+
+  it("mixes in the LUT's graded copy by its strength", async () => {
+    await showPhoto({ view: photoView({ turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.25 }) });
+    expect(canvas.drawn).toEqual([["preview", 0.75, "source-over"], ["graded", 0.25, "lighter"]]);
+    await showPhoto({ view: photoView({ turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.6 }) });
+    expect(draws).toBe(2);
+    expect(canvas.drawn).toEqual([["preview", 0.4, "source-over"], ["graded", 0.6, "lighter"]]);
+  });
+
+  it("the sharp raster in its own part of the photo, the picture and its box changed in one render", async () => {
+    await showPhoto();
+    await showPhoto({ view: ROI_VIEW() });
+    expect([canvas.width, canvas.height]).toEqual([1200, 350]);
+    expect(canvas.drawn).toEqual([["raster", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10 + 0.25 * 1100, 20 + 0.5 * 733.5, 0.5 * 1100, 0.25 * 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ tier: "roi", key: "roi|box", box: ROI_BOX, settled: true });
+    expect(canvas.dataset.planTier).toBe("roi");
+    await showPhoto({ view: photoView() });
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(canvas.dataset.planTier).toBe("preview");
+    expect(draws).toBe(3);
+  });
+
+  it("is not drawn again for a pan or a zoom, which move its box, nor for a render that changes nothing", async () => {
+    await showPhoto({ view: ROI_VIEW() });
+    await showPhoto({ rect: { x: -400.25, y: 3, width: 2200, height: 1467 } });
+    expect(boxOnScreen()).toEqual([-400.25 + 550, 3 + 733.5, 1100, 366.75]);
+    await showPhoto({ view: ROI_VIEW() });
+    await wait(1000);
+    expect(draws).toBe(1);
+  });
+
+  it("is drawn again for another picture, turn or mirror, LUT or strength", async () => {
+    await showPhoto();
+    const views = [
+      photoView({ key: "preview|2" }), photoView({ key: "preview|2", turn: "q1" }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, GRADED), lutId: "lut" }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, GRADED), lutId: "lut", strength: 0.5 }),
+      photoView({ key: "preview|2", turn: "q1", turned: turnedOf(PREVIEW, picture("graded", 2200, 1467)), lutId: "lut", strength: 0.5 }),
+    ];
+    for (const [k, view] of views.entries()) {
+      await showPhoto({ view });
+      expect(draws).toBe(k + 2);
+    }
+  });
+
+  it("falls back on the preview under the raster where the raster has been let go of", async () => {
+    await showPhoto({ view: ROI_VIEW({ turned: turnedOf(picture("raster", 0, 0)) }) });
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ tier: "preview", key: "preview|1", fallback: true, settled: true });
+    // Graded as the raster was to be.
+    await showPhoto({
+      view: ROI_VIEW({
+        turned: turnedOf(picture("raster", 0, 0), RASTER_GRADED), lutId: "lut", strength: 0.5,
+        lower: { ...PREVIEW_PICTURE, turned: turnedOf(PREVIEW, GRADED) },
+      }),
+    });
+    expect(canvas.drawn).toEqual([["preview", 0.5, "source-over"], ["graded", 0.5, "lighter"]]);
+  });
+
+  it("is nothing before there is a picture, and keeps the last where none is given", async () => {
+    await showPhoto({ view: { ...photoView(), photo: null, keys: { content: null } } });
+    expect(draws).toBe(0);
+    expect(handle.current.drawn()).toBe(null);
+    await showPhoto({ view: photoView() });
+    await showPhoto({ view: { ...photoView(), photo: null, keys: { content: null } } });
+    expect(draws).toBe(1);
+    expect(handle.current.drawn()).toMatchObject({ tier: "preview", settled: false });
+  });
+
+  it("lets the pointer through, unless it is what the photo is taken hold of by", async () => {
+    await showPhoto();
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+    const hit = { onPointerDown: () => {}, onDoubleClick: () => {}, cursor: "grab" };
+    await showPhoto({ hit });
+    expect(canvas.className || canvas.attributes.class).not.toContain("pointer-events-none");
+    expect(canvas.style.cursor).toBe("grab");
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]); // React's style leaves the box alone
+    await showPhoto({ hit: null });
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+  });
+
+  it("says nothing of a frame, and is the stage's picture only as it", async () => {
+    await showPhoto({ view: ROI_VIEW() });
+    for (const name of ["data-frame-background", "data-frame-mockup", "data-mockup-ready"]) expect(canvas.attributes).not.toHaveProperty(name);
+    expect(canvas.attributes["data-plan-canvas"]).toBe("true");
+    expect(canvas.dataset.planTier).toBe("roi");
+    await showPhoto({ stage: false });
+    expect(canvas.attributes).not.toHaveProperty("data-plan-canvas");
+    expect(canvas.dataset).not.toHaveProperty("planTier");
+  });
+
+  it.each([["plain", false], ["StrictMode", true]])("a canvas mounted anew is drawn before it is seen, though it shows what the last one did (%s)", async (_, isStrict) => {
+    strict = isStrict;
+    // Back from another tool (Split → Crop): the same view, another canvas.
+    await showPhoto();
+    const first = canvas;
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await showPhoto();
+    expect(canvas).not.toBe(first);
+    expect(draws).toBe(2);
+    expect([canvas.width, canvas.height]).toEqual([2200, 1467]);
+    expect(canvas.drawn).toEqual([["preview", 1, "source-over"]]);
+    expect(boxOnScreen()).toEqual([10, 20, 1100, 733.5]);
+    expect(handle.current.drawn()).toMatchObject({ settled: true });
+  });
+});
+
+it.each([["plain", false], ["StrictMode", true]])("in a frame, a canvas mounted anew is drawn before it is seen (%s)", async (_, isStrict) => {
+  strict = isStrict;
+  await show();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await show();
+  expect(composed).toHaveLength(2);
+  expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+  expect(handle.current.drawn()).toMatchObject({ settled: true });
+});
+
+describe("the depth map", () => {
+  const FIELD = { name: "depth" };
+  const NEXT = { name: "depth again" };
+  const showDepth = (props) => act(async () => root.render(<PlanDepthMap {...props} />));
+
+  it("is drawn by the field's pixels, turned and mirrored as the photo is, and again only for another field, turn or mirror", async () => {
+    const preview = { w: 2200, h: 1467 };
+    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1 }, style: { left: "0px" } });
+    expect(depthDraws).toHaveLength(1);
+    const [name, placement, m, size] = depthDraws[0];
+    expect([name, placement, size]).toEqual(["depth", { field: "depth", s1: preview }, [1467, 2200]]);
+    // The photo's top left corner goes to the top right, turned a quarter clockwise.
+    expect(affine.apply(m, [0, 0]).map((v) => Math.round(v))).toEqual([1467, 0]);
+    await showDepth({ field: FIELD, preview: { ...preview }, turn: { quarterTurns: 1 }, style: { left: "-30px", width: "4000px" } });
+    expect(depthDraws).toHaveLength(1);
+    await showDepth({ field: FIELD, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
+    await showDepth({ field: NEXT, preview, turn: { quarterTurns: 1, flipX: true }, style: {} });
+    expect(depthDraws.map(([field, , , drawnSize]) => [field, drawnSize])).toEqual([
+      ["depth", [1467, 2200]], ["depth", [1467, 2200]], ["depth again", [1467, 2200]],
+    ]);
+    expect(canvas.attributes["data-depth-map"]).toBe("true");
+    expect(canvas.className || canvas.attributes.class).toContain("pointer-events-none");
+  });
+});

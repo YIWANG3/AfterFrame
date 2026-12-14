@@ -328,6 +328,55 @@ describe("encodeCanvas", () => {
     });
   }
 
+  // The test api's renderPreviewAt: an encode that is no save, which the specs that count
+  // saves (getLastEncode) must not see.
+  it("does not count an encode it is told not to, in the worker or on the main thread", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    const workers = stubWorker();
+    const canvas = fakeCanvas();
+    await encodeCanvas(canvas, "image/jpeg");
+    expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+    await expect(encodeCanvas(canvas, "image/png", undefined, null, { count: false })).resolves.toBe("worker-bytes");
+    // The kept worker took both (#620: one that answered is used again).
+    expect(workers).toHaveLength(1);
+    expect(workers[0].posted).toHaveLength(2);
+    vi.stubGlobal("Worker", undefined);
+    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { count: false })).resolves.toBe("main-bytes");
+    expect(canvas.toBlob).toHaveBeenCalledTimes(1);
+    expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+    await encodeCanvas(canvas, "image/webp", undefined, null, {});
+    expect(lastEncode()).toEqual({ count: 2, path: "main", format: "webp" });
+  });
+
+  // #620's retry: a worker that had answered fails, the encode goes to a worker once more,
+  // and a second failure in a row to the main thread. Neither way counts what is no save.
+  it("does not count an encode it is told not to, through a worker's retry or the main thread after two failures", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    let n = 0;
+    const replies = { 2: FAIL, 4: GARBLE, 5: GARBLE };
+    const workers = stubWorker({ reply: () => { n += 1; return replies[n] ?? { ok: true, buffer: `bytes-${n}` }; } });
+    const canvas = fakeCanvas();
+    await expect(encodeCanvas(canvas, "image/jpeg")).resolves.toBe("bytes-1");
+    // The worker that had answered fails; a new one takes the encode, uncounted.
+    await expect(encodeCanvas(canvas, "image/png", undefined, null, { count: false })).resolves.toBe("bytes-3");
+    expect(workers).toHaveLength(2);
+    // Twice in a row its answer cannot be read: the main thread's, uncounted.
+    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { count: false })).resolves.toBe("main-bytes");
+    expect(canvas.toBlob).toHaveBeenCalledTimes(1);
+    expect(n).toBe(5);
+    expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
+  });
+
+  it("takes the block as its fourth argument still, with the fifth given", async () => {
+    const { encodeCanvas, lastEncode } = await load();
+    const workers = stubWorker();
+    const canvas = fakeCanvas();
+    await encodeCanvas(canvas, "image/png", undefined, { left: 1, top: 0, width: 2, height: 3 }, { count: false });
+    expect(createImageBitmap).toHaveBeenCalledWith(canvas, 1, 0, 2, 3);
+    expect(workers[0].posted[0].message.quality).toBeUndefined();
+    expect(lastEncode()).toEqual({ count: 0, path: null, format: null });
+  });
+
   for (const missing of ["Worker", "OffscreenCanvas", "createImageBitmap"]) {
     it(`encodes on the main thread where there is no ${missing}`, async () => {
       const { encodeCanvas, lastEncode } = await load();

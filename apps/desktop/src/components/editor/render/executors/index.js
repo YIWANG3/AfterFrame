@@ -2,13 +2,15 @@
 // can draw, by what they need (DocPlan.need): the version of the photo's process and the
 // kinds of its adjustments and masks. Today there is one, on a 2D canvas.
 //
-// Executor: { id, supports(need, { capabilities }) → null | reason, run(plan, res, sink) }
-// (canvas2d.js has what `run` is given and gives back). A reason is what
+// Executor: { id, supports(need, { capabilities }) → null | reason, prepare(plan, res, { layers })
+// → Promise of assets, paint(plan, assets, ctx, { layers, picture, palette }) → { fallback },
+// run(plan, res, sink) } (canvas2d.js has what each is given and gives back: run is prepare,
+// a canvas of its own and paint). A reason is what
 // normalizeDoc says of the same document (shared/editDocument.mjs, adjustmentProblem): a
 // document no executor of this build can draw is the one that opens read-only (3.11).
 
 import { adjustmentProblem, MASK_KINDS, PROCESS_VERSION } from "../../../../../shared/editDocument.mjs";
-import { run as runOnCanvas } from "./canvas2d";
+import { paint as paintOnCanvas, prepare as prepareForCanvas, run as runOnCanvas } from "./canvas2d";
 
 // A version this app has not made: a later one, or one that is no number.
 const isNewer = (version, known) => version != null && !(typeof version === "number" && version <= known);
@@ -35,6 +37,8 @@ export const canvas2d = {
   supports(need, { capabilities = null } = {}) {
     return problemOf(need, capabilities);
   },
+  prepare: prepareForCanvas,
+  paint: paintOnCanvas,
   run: runOnCanvas,
 };
 

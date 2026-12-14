@@ -50,12 +50,13 @@ vi.mock("../render/executors", () => ({
 const tasks = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../../../utils/nextTask", () => ({ nextTask: async () => { tasks.count += 1; } }));
 
-import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
+import { patchFeather } from "../doc/commands";
 import { componentId } from "../doc/components";
 import { componentOfTemplate, framedDocument } from "../doc/frameDocument";
 import { openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, savedTemplate } from "../doc/testing/todaysFrame";
-import { thumbnailBase } from "../doc/thumbnailDoc";
+import { thumbnailBase, thumbnailDepth } from "../doc/thumbnailDoc";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { drawOrder, imageOf, planDocument } from "../render/renderPlan";
 import { THUMB_MAX_EDGE, drawThumbnails } from "./frameThumbnails";
@@ -140,6 +141,28 @@ describe("a template's thumbnail", () => {
   it("is none of one that cannot be drawn, and the others are", async () => {
     const made = await draw({ templates: [template("bar-id"), template("camera-screen"), MINE] });
     expect([...made.thumbs.keys()]).toEqual(["bar-id", MINE.id]);
+  });
+
+  // R4's 乙 15: the depth field is of the photo's own pixels, which the small picture is a
+  // turned, straightened and cut copy of; it is put where they are on it.
+  it("hides what is behind the subject where the photo's depth says, put on the small picture", async () => {
+    const depth = { canvas: { width: 64, height: 48 }, fw: 64, fh: 48 };
+    const doc = openBoard().geometry(GEOMETRY).run((given) => patchFeather(given, 0.3))
+      .attach(ownText({ id: "behind", text: "Behind", x: 0.3, y: 0.7, zPosition: 0.5 })).doc;
+    await draw({ doc, depth });
+    expect(runs).toHaveLength(TEMPLATES.length);
+    const { s1, toS1 } = thumbnailDepth(doc, SMALL);
+    for (const { plan, res } of runs) {
+      const image = imageOf(plan);
+      expect(image.masks.depth).toMatchObject({ s1, matrix: affine.mul(image.source.matrix, toS1) });
+      expect(res.depth).toBe(depth);
+    }
+    // Without the field, or with nothing behind, there is nothing to hide.
+    for (const given of [{ doc, depth: null }, { doc: editedDoc(), depth }]) {
+      runs.length = 0;
+      await draw(given);
+      expect(runs.map(({ plan }) => imageOf(plan).masks ?? null)).toEqual(TEMPLATES.map(() => null));
+    }
   });
 
   it("is given up as soon as it is not wanted", async () => {

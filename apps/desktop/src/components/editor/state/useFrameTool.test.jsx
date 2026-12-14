@@ -44,7 +44,7 @@ vi.mock("./frameThumbnails", () => ({
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
-import { mapAttached } from "../doc/commands";
+import { mapAttached, patchFeather } from "../doc/commands";
 import { setMockup } from "../doc/frameCommands";
 import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
@@ -75,7 +75,7 @@ function stubDocument() {
 let root;
 let tool; // what the hook returned last
 let props;
-let plains; // every layoutPlain() canvas, with what it was asked for
+let plains; // every draw() of the plain layer: { canvas }
 function Host(hookProps) {
   const resources = useFrameResources({ active: hookProps.active, item: hookProps.item });
   tool = useFrameTool({ ...hookProps, resources });
@@ -97,12 +97,12 @@ beforeEach(() => {
   plains = [];
   root = createRoot(stubDocument());
   props = {
-    active: true, item, transformedPreview: r.picture("base", 2200, 1467), normalizedCrop: CROP, freeAngle: 7, doc: openBoard().doc,
+    active: true, item, transformedPreview: r.picture("base", 2200, 1467), doc: openBoard().doc,
     plain: {
-      ready: true, layoutKey: "as it is",
-      layoutPlain: (...asked) => {
+      ready: true, key: "as it is",
+      draw: () => {
         const canvas = r.picture(`plain ${plains.length}`, SIZE.width, SIZE.height);
-        plains.push({ canvas, asked });
+        plains.push({ canvas });
         return canvas;
       },
     },
@@ -121,7 +121,7 @@ describe("the thumbnails", () => {
     expect(tool.thumbs.size).toBe(FRAME_TEMPLATES.length);
     expect([drawn.sets.length, tool.thumbsMade()]).toEqual([1, 1]);
     expect(drawn.sets[0]).toMatchObject({ doc: props.doc, templates: FRAME_TEMPLATES, photoKey: "as it is" });
-    expect(plains.map(({ asked }) => asked)).toEqual([[props.transformedPreview, CROP, 7]]);
+    expect(plains).toHaveLength(1);
     const small = drawn.thumbs[0];
     expect([small.width, small.height]).toEqual([260, 208]);
     expect(new Set(drawn.thumbs).size).toBe(1);
@@ -135,7 +135,7 @@ describe("the thumbnails", () => {
     await show({ plain: { ready: false } });
     await later(1000);
     expect([plains.length, tool.thumbs.size]).toEqual([0, 0]);
-    await show({ plain: { ready: true, layoutKey: "under the LUT" } });
+    await show({ plain: { ready: true, key: "under the LUT" } });
     await later(300);
     expect([plains.length, tool.thumbs.size]).toEqual([1, FRAME_TEMPLATES.length]);
   });
@@ -144,13 +144,13 @@ describe("the thumbnails", () => {
     await show();
     await later(300);
     const before = tool.thumbs;
-    await show({ plain: { layoutKey: "another crop" } });
+    await show({ plain: { key: "another crop" } });
     await later(150);
     await show({ plain: { ready: false } });
     await later(1000);
     expect(plains.length).toBe(1);
     expect(tool.thumbs).toBe(before);
-    await show({ plain: { ready: true, layoutKey: "another LUT" } });
+    await show({ plain: { ready: true, key: "another LUT" } });
     await later(300);
     expect(plains.length).toBe(2);
     expect(tool.thumbs).not.toBe(before);
@@ -164,8 +164,8 @@ describe("the thumbnails", () => {
     await show({ active: true });
     await later(1000);
     expect(plains.length).toBe(1);
-    for (const layoutKey of ["a step", "another", "the last"]) {
-      await show({ plain: { layoutKey } });
+    for (const key of ["a step", "another", "the last"]) {
+      await show({ plain: { key } });
       await later(100);
     }
     expect(plains.length).toBe(1);
@@ -191,6 +191,25 @@ describe("the thumbnails", () => {
     await later(100);
     expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
     expect(drawn.sets[1].doc).toBe(edit.doc);
+  });
+
+  // R4's 乙 15: a layer behind the subject is hidden on a thumbnail where the photo's depth
+  // is near, once its field is there; another field draws a photo with none the same.
+  it("are made again for the photo's depth once it is there, where something is behind the subject, and not for nothing", async () => {
+    const edit = openBoard();
+    await show({ doc: edit.doc });
+    await later(300);
+    const field = { canvas: { width: 64, height: 48 }, fw: 64, fh: 48 };
+    await show({ depth: field });
+    await later(300);
+    expect([drawn.sets.length, drawn.sets[0].depth]).toEqual([1, null]);
+    await show({ doc: edit.run((d) => patchFeather(d, 0.3)).attach(ownText({ id: "behind", zPosition: 0.5 })).doc, depth: null });
+    await later(300);
+    expect([drawn.sets.length, drawn.sets[1].depth]).toEqual([2, null]);
+    await show({ depth: field });
+    await later(300);
+    expect([drawn.sets.length, drawn.sets[2].depth]).toEqual([3, field]);
+    expect(plains.length).toBe(3);
   });
 
   it("are made again for the author, which is read again on each visit to the tool", async () => {
