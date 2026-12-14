@@ -24,7 +24,7 @@ from PIL import Image
 
 from media_workspace import reverse_lookup
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, create_job, get_job, init_db, set_catalog_path
+from media_workspace.db import connect, create_job, get_job, init_db, request_job_cancel, set_catalog_path
 from media_workspace.db.import_followups import new_asset_count
 from media_workspace.job_runner import JobCancelled, run_import_job
 from media_workspace.reverse_lookup import ImportSourceUnavailable, iter_image_files, resolve_image_batch
@@ -259,6 +259,80 @@ class ImportJobTest(Base):
         with mock.patch.object(reverse_lookup, "_index_file", side_effect=JobCancelled):
             self.assertEqual(self.run_job(self.shoot, other.parent)["status"], "cancelled")
         self.assertEqual(self.indexed(), [])
+
+    def run_held(self, *folders: Path, env: dict[str, str], spec) -> tuple[dict, list[tuple[float, int, bool]]]:
+        """An import with AFTERFRAME_E2E_IMPORT_HOLD_FILE as `env` has it.
+        Each wait of the hold is a turn of `spec`, what spec 149 does
+        meanwhile, which sees what the import has written so far."""
+        job = create_job(self.connection, "import", payload={})
+        waits: list[tuple[float, int, bool]] = []
+
+        def wait(seconds: float) -> None:
+            current = get_job(self.connection, job["job_id"])["result"]["current_phase"]["result"]
+            waits.append((seconds, current["processed"], self.connection.in_transaction))
+            spec(len(waits), job["job_id"])
+
+        with mock.patch.dict(os.environ, env), mock.patch("media_workspace.job_runner.time.sleep", side_effect=wait):
+            try:
+                run_import_job(
+                    self.connection, self.catalog.root, job["job_id"], [], list(folders),
+                    mode="processed_only", generate_hd=False,
+                )
+            except ImportSourceUnavailable:
+                pass
+        return get_job(self.connection, job["job_id"]), waits
+
+    def test_the_e2e_hold_waits_after_a_file_while_the_spec_ejects_the_drive(self):
+        # Spec 149 ejects the drive while the import waits after the folder's
+        # first file, however long hdiutil takes, then removes the file.
+        hold = self.base / "hold"
+        hold.touch()
+        other = jpeg(self.base / "Local" / "local.jpg", (1, 2, 3))
+        ejected: list[bool] = []
+        real = reverse_lookup._index_file
+
+        def read(connection, path, *args, **kwargs):
+            if ejected and path.is_relative_to(self.shoot):
+                raise OSError(errno.ENOTCONN, "Socket is not connected", str(path))
+            return real(connection, path, *args, **kwargs)
+
+        def spec(turn: int, _job_id: str) -> None:
+            if turn == 2:
+                ejected.append(True)
+                hold.unlink()
+
+        with mock.patch.object(reverse_lookup, "_index_file", read):
+            job, waits = self.run_held(self.shoot, other.parent, env={"AFTERFRAME_E2E_IMPORT_HOLD_FILE": str(hold)}, spec=spec)
+        # Still at the first file, its count written and nothing uncommitted.
+        self.assertEqual(waits, [(0.05, 1, False), (0.05, 1, False)])
+        self.assertEqual(job["status"], "succeeded")
+        self.assertTrue(job["result"]["partial"])
+        self.assertEqual(job["result"]["failed_sources"], [str(self.shoot)])
+        self.assertEqual(self.indexed(), ["IMG_1.jpg", "local.jpg"])
+
+    def test_a_cancel_still_ends_an_import_the_e2e_hold_keeps_waiting(self):
+        hold = self.base / "hold"
+        hold.touch()
+        job, waits = self.run_held(
+            self.shoot, env={"AFTERFRAME_E2E_IMPORT_HOLD_FILE": str(hold)},
+            spec=lambda _turn, job_id: request_job_cancel(self.connection, job_id),
+        )
+        self.assertEqual(len(waits), 1)
+        self.assertEqual(job["status"], "cancelled")
+        self.assertTrue(hold.exists())
+
+    def test_without_the_variable_or_its_file_the_e2e_hold_never_waits(self):
+        # The app doesn't set it: a file of that name changes nothing.
+        hold = self.base / "hold"
+        hold.touch()
+        with mock.patch.dict(os.environ):
+            os.environ.pop("AFTERFRAME_E2E_IMPORT_HOLD_FILE", None)
+            job, waits = self.run_held(self.shoot, env={}, spec=lambda *_: None)
+        self.assertEqual((job["status"], waits), ("succeeded", []))
+        hold.unlink()
+        job, waits = self.run_held(self.shoot, env={"AFTERFRAME_E2E_IMPORT_HOLD_FILE": str(hold)}, spec=lambda *_: None)
+        self.assertEqual((job["status"], waits), ("succeeded", []))
+        self.assertEqual(self.indexed(), ["IMG_0.jpg", "IMG_1.jpg", "IMG_2.jpg"])
 
     def test_the_users_import_of_a_folder_that_isnt_there_fails_and_names_it(self):
         job = self.run_job(self.away)

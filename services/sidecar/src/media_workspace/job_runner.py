@@ -121,6 +121,29 @@ def _e2e_pace(connection, delay: float) -> None:
         time.sleep(delay)
 
 
+# For the end-to-end specs only, like AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS:
+# while the file AFTERFRAME_E2E_IMPORT_HOLD_FILE names is there (unset in the
+# app), an import stops after each file it indexes, its count written, and
+# goes on once the spec removes it. A spec that ejects a drive part way
+# through a folder does it while the import waits, however long the eject
+# takes: with only the delay, a slow runner's eject came after the last file.
+def _e2e_hold_file() -> Path | None:
+    value = os.environ.get("AFTERFRAME_E2E_IMPORT_HOLD_FILE", "")
+    return Path(value) if value else None
+
+
+def _e2e_held(connection, hold: Path | None) -> bool:
+    # Only between files, with nothing uncommitted, as _e2e_pace.
+    return hold is not None and not connection.in_transaction and hold.exists()
+
+
+def _e2e_hold(connection, job_id: str, hold: Path | None) -> None:
+    # A cancel still ends the import while it waits.
+    while hold is not None and hold.exists():
+        _check_cancel(connection, job_id)
+        time.sleep(0.05)
+
+
 def _check_pause(connection, job_id: str) -> None:
     if is_pause_requested(connection, job_id):
         raise JobPaused(job_id)
@@ -993,12 +1016,16 @@ def run_import_job(
 
             resolve_gate = _ProgressGate()
             file_delay = _e2e_file_delay()
+            hold_file = _e2e_hold_file()
 
             def resolve_progress(update: dict[str, int | str]) -> None:
-                if int(update.get("processed", 0) or 0):
+                processed = int(update.get("processed", 0) or 0)
+                if processed:
                     _e2e_pace(connection, file_delay)
                 _check_cancel(connection, job_id)
-                if not resolve_gate.due(update):
+                # The spec waits for this count before it ejects the drive.
+                held = processed > 0 and _e2e_held(connection, hold_file)
+                if not (held or resolve_gate.due(update)):
                     return
                 phase_fraction = _fraction(int(update.get("processed", 0)), int(update.get("total", 0)))
                 update_job(
@@ -1017,6 +1044,8 @@ def run_import_job(
                     progress=(phase_cursor + phase_fraction) / len(phases),
                     commit=True,
                 )
+                if held:
+                    _e2e_hold(connection, job_id, hold_file)
 
             # Each batch shows up whole: indexed, then its thumbnails (and
             # colours), before the next is indexed. The gallery refreshes
