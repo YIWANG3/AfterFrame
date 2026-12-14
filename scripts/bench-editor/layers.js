@@ -614,22 +614,39 @@ async function main() {
             mark = (await state(window)).historyIndex;
           };
           const back = async () => { await undoTo(window, mark); return null; };
+          // The middle of a handle of `kind` that is under the pointer there (the last one that
+          // is, the corner below right first): at the fit, bar-id's model's lower corner is under
+          // the stage's own controls, and a drag there grabs nothing (C0's first numbers for it
+          // were of such drags).
+          const grabAt = async (kind) => {
+            const handles = window.locator(`[data-editor-layer-wrapper='${id}'] [data-selection-handle='${kind}']`);
+            for (let i = (await handles.count()) - 1; i >= 0; i--) {
+              const box = await handles.nth(i).boundingBox();
+              if (!box) continue;
+              const mid = middleOf(box);
+              const hit = await window.evaluate(({ x, y, layerId, k }) => !!document.elementFromPoint(x, y)?.closest(`[data-editor-layer-wrapper='${layerId}'] [data-selection-handle='${k}']`), { ...mid, layerId: id, k: kind });
+              if (hit) return mid;
+            }
+            throw new Error(`text-${kind} ${name} ${at}: no ${kind} handle of ${id} can be grabbed`);
+          };
+          let grab = null;
           if (wants("text-resize")) {
             await segment(`text-resize ${name} ${at}`, env, async () => {
-              await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
-            }, 120, { before: ready("resize"), after: back });
+              await wiggle(window, grab, 60, 40, 1);
+            }, 120, { before: async () => { await ready("resize")(); grab = await grabAt("resize"); }, after: back });
             // The font sizes it went through, on one more drag, untimed: the observer costs
             // main-thread time of its own, so it is kept out of the timed ones (G15).
             await ready("resize")();
+            grab = await grabAt("resize");
             await watchSizes(window, id);
-            await wiggle(window, middleOf(await handle("resize")), 60, 40, 1);
+            await wiggle(window, grab, 60, 40, 1);
             console.log("layers", `text-resize ${name} ${at} sizes`, JSON.stringify(await sizesSeen(window)));
             await back();
           }
           if (wants("text-rotate")) {
             await segment(`text-rotate ${name} ${at}`, env, async () => {
-              await wiggle(window, middleOf(await handle("rotate")), 80, 40, 1);
-            }, 120, { before: ready("rotate"), after: back });
+              await wiggle(window, grab, 80, 40, 1);
+            }, 120, { before: async () => { await ready("rotate")(); grab = await grabAt("rotate"); }, after: back });
           }
         }
         if (wants("type-stage-fx")) {
