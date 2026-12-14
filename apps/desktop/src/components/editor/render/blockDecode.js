@@ -149,18 +149,25 @@ export function fileOf(source, { fetch: get = fetchBlob } = {}) {
 // held the main thread for tens of seconds (the saves stalled on the macOS CI machine,
 // 2026-12-13: workers ended as they answered). A block answered after its deadline is
 // closed. A worker that never answered (it did not start) holds no context, and is ended.
-// One that has let a block pass its deadline is not ended either. For a deadline's length
-// after that, until it answers (anything, a message it could not read too), it is taken to
-// be stuck, and a block asked for meanwhile is refused at once, not after a deadline of its
-// own: the caller draws the photo decoded whole. The first one asked for after that is
-// posted to it, and tells: answered, the worker goes on; let pass its deadline too, the
-// next deadline's length is refused again. A worker stuck for good then costs one wait for
-// a deadline in each deadline's length, not one for every block, and one that was only
-// slow is asked again.
+// One that has let a block pass its deadline is not ended either. If it has sent nothing
+// since that block was posted (no answer of another block, no message it could not read),
+// it is taken to be stuck: until it answers (anything), for a deadline's length a block
+// asked for is refused at once, not after a deadline of its own, and the caller draws the
+// photo decoded whole. Then one block is posted to it, and tells; while it waits the others
+// are refused too. Answered, the worker goes on; let pass its deadline, the next deadline's
+// length is refused again. A worker stuck for good then costs one wait for a deadline in
+// each deadline's length, not one for every block, and one that was only slow is asked
+// again.
 let blockWorker = null;
 let lastBlock = 0;
-// When the worker last let a block pass its deadline (performance.now()), or null.
+// When the worker last let a block pass its deadline, having sent nothing since the block
+// was posted (performance.now()), or null: answered since.
 let overdueAt = null;
+// A block posted to it a deadline's length after that, not answered nor past its own
+// deadline yet: the one that tells.
+let probing = false;
+// When the worker last sent anything (performance.now()).
+let heardAt = -Infinity;
 // Blocks asked for and not answered yet: id → { worker, resolve, reject, timer }.
 const waiting = new Map();
 
@@ -168,15 +175,19 @@ function workerForBlocks() {
   if (blockWorker) return blockWorker;
   const worker = new Worker(new URL("./blockDecodeWorker.js", import.meta.url), { type: "module" });
   overdueAt = null;
+  probing = false;
   let answered = false;
-  // An answer of the block's it could not read: an answer still, the block's deadline is its.
-  worker.onmessageerror = () => {
+  const heard = () => {
     answered = true;
-    if (blockWorker === worker) overdueAt = null;
+    if (blockWorker !== worker) return;
+    overdueAt = null;
+    probing = false;
+    heardAt = performance.now();
   };
+  // An answer of the block's it could not read: an answer still, the block's deadline is its.
+  worker.onmessageerror = heard;
   worker.onmessage = (event) => {
-    answered = true;
-    if (blockWorker === worker) overdueAt = null;
+    heard();
     const { id, ok, bitmap, error } = event.data || {};
     const block = waiting.get(id);
     if (!block) {
@@ -207,7 +218,7 @@ function workerForBlocks() {
 
 export function decodeInWorker(blob, box, size, { bake = false } = {}) {
   return new Promise((resolve, reject) => {
-    if (blockWorker && overdueAt != null && performance.now() - overdueAt < DECODE_DEADLINE_MS) {
+    if (blockWorker && overdueAt != null && (probing || performance.now() - overdueAt < DECODE_DEADLINE_MS)) {
       reject(new Error("the block worker is not answering"));
       return;
     }
@@ -220,9 +231,16 @@ export function decodeInWorker(blob, box, size, { bake = false } = {}) {
     }
     lastBlock += 1;
     const id = lastBlock;
+    const probe = overdueAt != null;
+    if (probe) probing = true;
+    const postedAt = performance.now();
     const timer = setTimeout(() => {
       waiting.delete(id);
-      if (blockWorker === worker) overdueAt = performance.now();
+      if (blockWorker === worker) {
+        if (probe) probing = false;
+        // Strictly after: an answer at the instant this block was posted is not one since.
+        if (!(heardAt > postedAt)) overdueAt = performance.now();
+      }
       reject(new Error(`the block's decode did not answer in ${DECODE_DEADLINE_MS} ms`));
     }, DECODE_DEADLINE_MS);
     waiting.set(id, { worker, resolve, reject, timer });

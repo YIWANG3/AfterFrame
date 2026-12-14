@@ -297,6 +297,85 @@ describe("decodeInWorker", () => {
     expect(made).toHaveLength(1);
   });
 
+  it("does not take a worker that sent a message it could not read after a block was posted to be stuck at the block's deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    // A second after the block was posted: the block still waits its deadline (which block's
+    // answer it was is not known), and the next block, asked for past it, is posted.
+    const lost = decodeInWorker(blob, box, size);
+    const refused = expect(lost).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [worker] = made;
+    worker.unreadable();
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await refused;
+    const next = decodeInWorker(blob, box, size);
+    expect(worker.posted).toHaveLength(2);
+    const fine = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: fine });
+    expect(await next).toBe(fine);
+  });
+
+  it("does not take a worker that answered another block after a block was posted to be stuck at the block's deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    const unanswered = decodeInWorker(blob, box, size);
+    const late = expect(unanswered).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const answered = decodeInWorker(blob, box, size);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const [worker] = made;
+    const fine = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: fine });
+    expect(await answered).toBe(fine);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await late;
+    const next = decodeInWorker(blob, box, size);
+    expect(worker.posted).toHaveLength(3);
+    const again = bitmap();
+    worker.answer(worker.posted[2], { ok: true, bitmap: again });
+    expect(await next).toBe(again);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("past the refusal posts one block to tell, refuses the others while it waits, and refuses again if it too passes its deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    const stuck = decodeInWorker(blob, box, size);
+    const refused = expect(stuck).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await refused;
+    const [worker] = made;
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    // The one that tells is posted; the next, a second later, is refused, not posted.
+    const probe = decodeInWorker(blob, box, size);
+    const missed = expect(probe).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(decodeInWorker(blob, box, size)).rejects.toThrow("not answering");
+    expect(worker.posted).toHaveLength(2);
+    // It passes its deadline: a deadline's length refused again, then one more posted.
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await missed;
+    await expect(decodeInWorker(blob, box, size)).rejects.toThrow("not answering");
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    const again = decodeInWorker(blob, box, size);
+    await expect(decodeInWorker(blob, box, size)).rejects.toThrow("not answering");
+    expect(worker.posted).toHaveLength(3);
+    // Answered: the worker goes on, the next blocks are posted.
+    const fine = bitmap();
+    worker.answer(worker.posted[2], { ok: true, bitmap: fine });
+    expect(await again).toBe(fine);
+    decodeInWorker(blob, box, size).catch(() => {});
+    decodeInWorker(blob, box, size).catch(() => {});
+    expect(worker.posted).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    expect(made).toHaveLength(1);
+    expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
   it("ends a worker that did not start, refuses the blocks it had, and makes another for the next", async () => {
     const made = stubWorker();
     const { decodeInWorker } = await load();
