@@ -65,13 +65,18 @@ test.beforeAll(async () => {
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel, async (event, options) => {
         const read = { channel, sort: options.sort, limit: options.limit, index: !!options.galleryIndex,
-          ids: options.ids, cachedOnly: options.cachedOnly };
+          ids: options.ids, fullWindow: options.fullWindow, cachedOnly: options.cachedOnly };
         globalThis.zoomReads.push(read);
+        if (options.cachedOnly && globalThis.zoomSwatch) {
+          const sheet = { jpeg: globalThis.zoomSwatch, missing: [] };
+          return Array.from({ length: Math.ceil(options.ids.length / 128) }, () => sheet);
+        }
         if (globalThis.zoomDelay !== channel || !options.ids || options.cachedOnly) return invoke(event, options);
         globalThis.zoomPending++;
         try {
           const result = await invoke(event, options);
-          await new Promise((done) => setTimeout(done, 350));
+          if (globalThis.holdZoom) await globalThis.holdZoom;
+          else await new Promise((done) => setTimeout(done, 350));
           return result;
         } finally {
           globalThis.zoomPending--;
@@ -97,6 +102,21 @@ async function expectRedTile() {
 const delayReads = (channel) => app.evaluate((_, name) => { globalThis.zoomDelay = name; }, channel);
 const pendingReads = () => app.evaluate(() => globalThis.zoomPending);
 test("slow thumbnail batches survive the end of the transition and changes of selection", async () => {
+  // A blue 16px cache hit makes it possible to distinguish the red card
+  // from a blurry intermediate image. Hold the full sheet past the flight.
+  const first = galleryCards(window).first().locator("img").first();
+  await expect.poll(() => first.evaluate((el) => el.naturalWidth)).toBeGreaterThan(96);
+  const swatch = await sharp({ create: { width: 256, height: 128, channels: 3, background: "#0000ff" } })
+    .jpeg().toBuffer();
+  await app.evaluate((_, jpeg) => {
+    globalThis.zoomSwatch = jpeg;
+    globalThis.holdZoom = new Promise((resolve) => { globalThis.resumeZoom = resolve; });
+  }, swatch.toString("base64"));
+  const resume = () => app.evaluate(() => {
+    globalThis.resumeZoom();
+    globalThis.holdZoom = null;
+    globalThis.zoomSwatch = null;
+  });
   await delayReads("workspace:year-thumbnails");
   await requests();
   try {
@@ -107,6 +127,9 @@ test("slow thumbnail batches survive the end of the transition and changes of se
       await press("ArrowRight");
       await window.waitForTimeout(65);
     }
+    await expect(sheet().locator("..").locator("canvas[aria-hidden]")).toHaveCount(0);
+    await expectRedTile();
+    await resume();
     await expect.poll(pendingReads).toBe(0);
     await expectRedTile();
     const batches = (await requests()).filter((r) => r.channel.endsWith("thumbnails") && !r.cachedOnly);
@@ -114,6 +137,7 @@ test("slow thumbnail batches survive the end of the transition and changes of se
     expect(ids.length).toBeGreaterThan(0);
     expect(ids.length).toBe(new Set(ids).size);
   } finally {
+    await resume();
     await delayReads(null);
     await resize(180);
   }
@@ -377,7 +401,9 @@ test("a refresh after zoom keeps a visible card's face badge in place", async ()
   await expect(window.getByTestId("inspector-rating")).toHaveAttribute("data-value", "2");
   await expect(badge).toBeVisible();
   expect(await original.evaluate((el) => el.isConnected)).toBe(true);
-  expect((await requests()).some((r) => r.index)).toBe(true);
+  const refresh = (await requests()).filter((r) => r.channel === "workspace:browse");
+  expect(refresh.some((r) => r.fullWindow?.count > 0 && r.limit === -1)).toBe(true);
+  expect(refresh.filter((r) => r.index && !r.ids)).toEqual([]);
 });
 
 test("a tag-only search finds the exact photos tagged at small scale", async () => {
@@ -403,6 +429,37 @@ test("a tag-only search finds the exact photos tagged at small scale", async () 
   await search.fill("");
   await search.blur();
   await expect(gallery()).toHaveAttribute("data-count", "414");
+});
+
+test("overlapping edits refresh both offscreen ratings without reading the whole index", async () => {
+  await firstRow(64);
+  await sortBy("Rating");
+  const labels = gallery().getByTestId("rating-label");
+  await expect(labels.first()).toHaveText("5 stars");
+  const first = "burst-000-0", second = "burst-000-1";
+  await requests();
+  await delayReads("workspace:browse");
+  try {
+    await callToolOk(mcpPort, "update_assets", { asset_ids: [first], rating: 4 });
+    await expect.poll(pendingReads).toBeGreaterThan(0);
+    await callToolOk(mcpPort, "update_assets", { asset_ids: [second], rating: 5 });
+    await expect.poll(() => app.evaluate(() => globalThis.zoomReads.some((r) =>
+      r.index && r.ids?.includes("burst-000-1")))).toBe(true);
+    await expect.poll(pendingReads).toBe(0);
+    const reads = (await requests()).filter((r) => r.channel === "workspace:browse");
+    expect(reads.filter((r) => r.index && !r.ids)).toEqual([]);
+    expect(new Set(reads.filter((r) => r.index).flatMap((r) => r.ids))).toEqual(new Set([first, second]));
+    // A stale unrated row among the stars splits the labels in two.
+    await expect.poll(async () => {
+      const headings = await labels.allTextContents();
+      return headings.length === new Set(headings).size && headings.at(-1) === "Unrated";
+    }).toBe(true);
+    await press("Home");
+    await expect(window.getByTestId("inspector-rating")).toHaveAttribute("data-value", "5");
+  } finally {
+    await delayReads(null);
+    await callToolOk(mcpPort, "update_assets", { asset_ids: [first, second], rating: 0 });
+  }
 });
 
 test("left labels follow the existing sort and the gallery's search", async () => {

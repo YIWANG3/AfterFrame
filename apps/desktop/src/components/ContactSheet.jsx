@@ -66,13 +66,14 @@ async function decode(result) {
   return { image, missing: new Set(result.missing), bytes: image.width * image.height * 4 };
 }
 
+function matchesPreview(slot, item, bust) {
+  return slot && item && slot.path === item.preview_path && slot.stamp === item.preview_updated_at
+    && slot.bust === bust[item.asset_id];
+}
+
 function slotFor(cache, item, bust) {
-  const id = item.asset_id;
-  const slot = cache.slots.get(id);
-  if (slot && slot.path === item.preview_path && slot.stamp === item.preview_updated_at && slot.bust === bust[id]) {
-    return slot;
-  }
-  return null;
+  const slot = cache.slots.get(item.asset_id);
+  return matchesPreview(slot, item, bust) ? slot : null;
 }
 
 export default function ContactSheet({ layout, entries, width, height, scroll, offset, inset, selected, primary,
@@ -102,9 +103,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
     // Keep the outgoing card's pixels until its small preview arrives,
     // even if decoding takes longer than the motion.
     for (const [id, preview] of previews.current) {
-      if (!visible.has(id) || preview.path !== visible.get(id).item.preview_path || preview.bust !== bust[id]) {
-        previews.current.delete(id);
-      }
+      if (!matchesPreview(preview, visible.get(id)?.item, bust)) previews.current.delete(id);
     }
 
     function draw(e, ctx) {
@@ -113,11 +112,18 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
       const id = item.asset_id;
       const h = e.imgHeight;
       const slot = slotFor(cache, item, bust);
-      const source = transition?.boxes.get(id)?.image;
-      if (slot) previews.current.delete(id);
-      else if (source?.naturalWidth) previews.current.set(id, { image: source, path: item.preview_path, bust: bust[id] });
+      const origin = transition?.boxes.get(id);
+      const source = origin && origin.stamp === item.preview_updated_at && origin.path === item.preview_path
+        ? origin.image : null;
+      // A small disk-cache hit can arrive before the requested size.
+      // Keep the sharper outgoing card until its replacement is ready.
+      const ready = slot && (slot.missing || slot.size >= size);
+      if (ready) previews.current.delete(id);
+      else if (source?.naturalWidth && !previews.current.has(id)) {
+        previews.current.set(id, { image: source, path: item.preview_path, stamp: item.preview_updated_at, bust: bust[id] });
+      }
       const preview = source || previews.current.get(id)?.image;
-      if (preview?.naturalWidth && (e.moving || !slot)) {
+      if (preview?.naturalWidth && (e.moving || !ready)) {
         const w = preview.naturalWidth;
         const height = preview.naturalHeight;
         const scale = Math.min(w / edge, height / h);
@@ -197,7 +203,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, o
       hitBoxes.current = null;
       cache.paint = null;
     };
-  }, [bust, catalog, entries, height, hitBoxes, offset, pitch, primary, scroll, selected, tiles, transition, visible, width]);
+  }, [bust, catalog, entries, height, hitBoxes, offset, pitch, primary, scroll, selected, size, tiles, transition, visible, width]);
 
   // Selection and animation change where to paint, not what to fetch.
   // Stop scheduling offscreen batches, but keep an outstanding response

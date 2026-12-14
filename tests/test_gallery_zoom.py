@@ -120,6 +120,49 @@ class GalleryZoomTest(unittest.TestCase):
                 if sort.startswith("added"):
                     self.assertEqual(next(r["added_at"] for r in rows if r["asset_id"] == "A")[:7], "2023-05")
 
+    def test_collection_dates_survive_card_and_window_reads(self) -> None:
+        parent = create_collection(self.db, "Trip")["collection_id"]
+        child = create_collection(self.db, "Night", parent_id=parent)["collection_id"]
+        add_collection_items(self.db, parent, ["B", "A", "D", "E"])
+        add_collection_items(self.db, child, ["A", "C", "F"])
+        for folder, stamp in [(parent, "2022-11-03"), (child, "2023-05-04")]:
+            self.db.execute("UPDATE collection_items SET added_at=? WHERE collection_id=?", (stamp, folder))
+
+        def browse(**page):
+            return browse_collection(self.db, parent, sort=order, include_descendants=True, **page)
+
+        for order in ("added-asc", "added-desc"):
+            with self.subTest(order=order):
+                args = SimpleNamespace(ids=None, gallery_index=True, full_window=None, limit=-1, offset=0)
+                index = _browse_payload(browse, self.catalog, args)
+                expected = {r["asset_id"]: r["added_at"] for r in index}
+                self.assertEqual(expected["A"], "2023-05-04")
+                args.gallery_index = False
+                cards = _browse_payload(browse, self.catalog, args)
+                self.assertEqual({r["asset_id"]: r.get("added_at") for r in cards}, expected)
+                args.full_window = (1, 3)
+                refreshed = _browse_payload(browse, self.catalog, args)
+                self.assertEqual(refreshed[1:4], cards[1:4])
+                self.assertTrue(refreshed[0]["id_only"])
+
+    def test_compact_fill_obeys_ids_and_scope(self) -> None:
+        folder = create_collection(self.db, "Trip")["collection_id"]
+        add_collection_items(self.db, folder, ["A", "B", "C"])
+
+        def library(**page):
+            return list_image_assets(self.db, "all", sort="name-asc", **page)
+
+        def scoped(**page):
+            return browse_collection(self.db, folder, sort="name-asc", **page)
+
+        args = SimpleNamespace(ids='["B","F"]', gallery_index=True, full_window=None, limit=2, offset=0)
+        for browse, expected in [(library, ["B", "F"]), (scoped, ["B"])]:
+            rows = _browse_payload(browse, self.catalog, args)
+            self.assertEqual([row["asset_id"] for row in rows], expected)
+            self.assertTrue(all(row["indexed"] for row in rows))
+        args.ids = "[]"
+        self.assertEqual(_browse_payload(library, self.catalog, args), [])
+
     def test_sheet_applies_preview_orientation_before_cropping(self) -> None:
         image = Image.new("RGB", (128, 64), "red")
         image.paste("blue", (64, 0, 128, 64))

@@ -258,7 +258,9 @@ export default function Gallery({
     const element = containerRef.current;
     const update = () => {
       const style = getComputedStyle(element);
-      setInsets({ top: parseFloat(style.paddingTop), bottom: parseFloat(style.paddingBottom) });
+      const top = parseFloat(style.paddingTop);
+      const bottom = parseFloat(style.paddingBottom);
+      setInsets((last) => last.top === top && last.bottom === bottom ? last : { top, bottom });
       setContainerWidth(element.clientWidth);
       setViewportHeight(element.clientHeight);
       setScrollTop(element.scrollTop);

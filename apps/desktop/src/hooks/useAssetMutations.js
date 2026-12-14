@@ -7,7 +7,7 @@
 //   itemsRef, detailRef             the loaded records, for the snapshot
 //   setItems, setDetail             the optimistic patch and its rollback
 //   scopeRef, revealRef             whether the view selects by the field
-//   refreshBrowse()                 re-browse the view, keeping the scroll
+//   refreshBrowse(ids)                 re-browse the view, keeping the scroll
 //   loadCollections(), hasSmartCollections()  live smart-collection counts
 //   loadFacetValues()               the tag filter's options
 //   refreshSummarySoon()            the sidebar counts (Rated)
@@ -55,7 +55,7 @@ export default function useAssetMutations(bridgeRef) {
       return false;
     }
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (refreshWhen(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse();
+    if (refreshWhen(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
     return true;
   }
@@ -136,7 +136,7 @@ export default function useAssetMutations(bridgeRef) {
     invalidateTags(targetIds);
     bridge.loadFacetValues();
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByTag(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse();
+    if (scopeSelectsByTag(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
   }
 

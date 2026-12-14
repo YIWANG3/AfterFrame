@@ -6,7 +6,7 @@
 //   rawDirs, imageDirs, setRoots   the registered roots
 //   pokeJobs(seed)                 useJobs
 //   refreshAll(opts), setSummary(summary)
-//   refreshDuringImport()          the grid again, lighter (useWorkspace, loadBrowser live)
+//   refreshDuringImport()          the grid again, lighter (useWorkspace, loadBrowser)
 // `lastFinishedJob` is a hook argument because an effect keys off it.
 
 import { describeUnreadableFiles, skippedUnsupportedToast } from "../utils/skippedFiles";
@@ -76,7 +76,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     bridge.pokeJobs(task.jobId ? { jobId: task.jobId, jobType: "import" } : undefined);
     // Stay on the same cards at startup, just as during the import and on
     // completion. A first-page reload here drops a selection deep in the grid.
-    if (!task.queued) await bridgeRef.current.refreshAll({ preserveView: true, live: true, recheckSources: true });
+    if (!task.queued) await bridgeRef.current.refreshAll({ preserveView: true, changedIds: [], recheckSources: true });
   }
 
   // Importing needs a catalog. In packaged first-run there is none open, so
@@ -177,8 +177,8 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
   // spends long stretches bringing in nothing (files it already has, its
   // later phases), and the grid answer grows with how far the grid is
   // scrolled (docs/review/2026-12-05-前后台资源争用梳理.md, B6). So the grid
-  // asks for whole rows only around the cards on screen and for the photos it
-  // hasn't got, every photo's place by id alone (B10).
+  // asks for whole rows around the cards on screen, the order by ID and
+  // only new rows separately (compact when the gallery has its index).
   const liveImportRefreshRef = useRef(false);
   const liveImportCountRef = useRef(null);
   const refreshDuringImport = useEffectEvent(async () => {

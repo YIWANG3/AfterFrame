@@ -13,6 +13,7 @@
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
@@ -79,7 +80,14 @@ test.beforeAll(async () => {
   for (let index = 0; index < FILES; index += 1) files.push(await writeUniqueJpeg(path.join(shoot, `LiveWindow_${String(index).padStart(2, "0")}.jpg`)));
   ctx = await launchApp({
     testName: "import-refresh-window",
-    prepareCatalog: (dir) => cloneAssets(dir, Array.from({ length: BULK }, (_, index) => `bulk-${String(index + 1).padStart(4, "0")}`)),
+    prepareCatalog(dir) {
+      cloneAssets(dir, Array.from({ length: BULK }, (_, index) => `bulk-${String(index + 1).padStart(4, "0")}`));
+      execFileSync("sqlite3", [path.join(dir, "catalog.sqlite3"), `
+        INSERT INTO collections (collection_id, name, kind) VALUES ('trip160', 'Trip 160', 'manual');
+        INSERT INTO collection_items (collection_id, asset_id, added_at)
+          SELECT 'trip160', asset_id, '2022-11-03 14:00:00' FROM assets WHERE stem LIKE 'bulk-%' LIMIT 400;
+      `]);
+    },
     env: {
       AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS: String(ROW_DELAY_MS),
       AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS),
@@ -190,11 +198,13 @@ test("after zooming back to cards, live refresh keeps the full order and request
 
   await ctx.app.evaluate(({ ipcMain }) => {
     globalThis.importWindows = [];
+    globalThis.fills = [];
     const channel = "workspace:browse";
     const send = ipcMain._invokeHandlers.get(channel);
     ipcMain.removeHandler(channel);
     ipcMain.handle(channel, (event, options) => {
       if (options.fullWindow && !options.galleryIndex) globalThis.importWindows.push(options.fullWindow);
+      if (options.ids && options.galleryIndex) globalThis.fills.push(options.ids);
       return send(event, options);
     });
   });
@@ -206,6 +216,7 @@ test("after zooming back to cards, live refresh keeps the full order and request
   await expect.poll(count, { timeout: 30_000 }).toBeGreaterThan(before);
   // Both startup and the periodic refresh should ask for just a window.
   await expect.poll(() => ctx.app.evaluate(() => globalThis.importWindows.length), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => ctx.app.evaluate(() => globalThis.fills.flat().length)).toBeGreaterThan(0);
   const windows = await ctx.app.evaluate(() => globalThis.importWindows);
   for (const window of windows) {
     expect(window.start).toBeGreaterThan(BULK / 2);
@@ -217,4 +228,55 @@ test("after zooming back to cards, live refresh keeps the full order and request
   await expect(scroller()).toHaveAttribute("data-primary", last);
   await expect(cardOf(last)).toBeInViewport();
   await expect.poll(async () => (await distanceFromEnd()).fromEnd).toBeLessThan(1);
+});
+
+test("a folder keeps its Added dates across live refreshes at both sizes", async () => {
+  test.setTimeout(60_000);
+  await w().getByTestId("sidebar-folder-scroll").locator('[data-collection-id="trip160"]').click();
+  const slider = w().getByLabel("Thumbnail size");
+  const labels = scroller().getByTestId("year-label");
+  const sheet = w().getByTestId("contact-sheet");
+  await w().getByRole("button", { name: /^Imported/ }).click();
+  await w().getByRole("button", { name: "Added ↓", exact: true }).click();
+  await expect(w().getByRole("button", { name: "Added ↓", exact: true })).toBeVisible();
+  const zoomOut = async () => {
+    await slider.fill("64");
+    await slider.blur();
+    await expect(sheet).toBeVisible();
+    await expect(scroller()).toHaveAttribute("data-count", "400");
+    await expect(labels).toHaveText(["2022"]);
+  };
+  await zoomOut();
+  await w().keyboard.press("End");
+  await w().keyboard.press("Enter");
+  await expect(sheet).toHaveCount(0);
+  const last = await scroller().getAttribute("data-primary");
+  await expect(cardOf(last)).toBeInViewport();
+  await ctx.app.evaluate(({ ipcMain }) => {
+    globalThis.folderReads = [];
+    const channel = "workspace:browse-collection";
+    const send = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (event, id, options) => {
+      const result = await send(event, id, options);
+      if (id === "trip160") globalThis.folderReads.push({
+        compact: !!options.galleryIndex, whole: result.filter((r) => !r.id_only).length,
+        count: result.length, window: options.fullWindow,
+      });
+      return result;
+    });
+  });
+  const extra = path.join(root, "WhileBrowsing");
+  fs.mkdirSync(extra);
+  for (let i = 0; i < 5; i++) await writeUniqueJpeg(path.join(extra, "New_" + i + ".jpg"));
+  await importThroughToolbar(ctx.app, w(), [extra]);
+  const reads = () => ctx.app.evaluate(() => globalThis.folderReads);
+  await expect.poll(async () => (await reads()).some((r) => r.window?.count > 0)).toBe(true);
+  await zoomOut();
+  await expect.poll(async () => (await reads()).some((r) => r.whole === 0 && r.count === 400),
+    { timeout: 9000 }).toBe(true);
+  expect((await reads()).some((r) => r.compact && r.count === 400)).toBe(false);
+  await expect(scroller()).toHaveAttribute("data-primary", last);
+  await expect(labels).toHaveText(["2022"]);
+  await expect.poll(running, { timeout: 35_000 }).toBe(false);
 });

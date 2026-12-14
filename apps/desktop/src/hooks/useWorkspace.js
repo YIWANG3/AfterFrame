@@ -15,16 +15,10 @@ import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
   rulesFromScope, scopeFromRules, scopeKeyOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
-  liveRefreshWindow, mergeLiveRows, unseenIds,
+  readGalleryRows,
 } from "./workspaceLogic";
 
 const PAGE_SIZE = 180;
-// The grid's refresh while an import runs (loadBrowser, live): whole rows for
-// the cards on screen and this many either side; the photos it hasn't seen
-// yet asked for whole this many at a time (they go on a command line in the
-// sidecar's one-shot fallback).
-const LIVE_WINDOW_MARGIN = 90;
-const LIVE_FILL_CHUNK = 200;
 // How long the sidebar counts wait after a rating for the next one.
 const SUMMARY_REFRESH_DELAY_MS = 250;
 
@@ -225,7 +219,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   importBridgeRef.current = {
     t, pushToast, info, summary, rawDirs, imageDirs, setRoots, pokeJobs,
     refreshAll: (opts) => refreshAll(opts),
-    refreshDuringImport: () => loadBrowser({ scope: scopeRef.current, preserveView: true, live: true }),
+    refreshDuringImport: () => loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds: [] }),
     setSummary,
   };
   collectionsBridgeRef.current = {
@@ -233,12 +227,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     goTo: (next) => goTo(next),
     openSmartCollection: (collection) => openSmartCollection(collection),
     bumpCatalogRevision,
-    refreshBrowse: () => refreshBrowse(),
+    refreshBrowse: (ids) => refreshBrowse(ids),
     dropLoadedItems,
   };
   mutationsBridgeRef.current = {
     t, pushToast, itemsRef, detailRef, setItems, setDetail, scopeRef, revealRef,
-    refreshBrowse: () => refreshBrowse(),
+    refreshBrowse: (ids) => refreshBrowse(ids),
     loadCollections, hasSmartCollections,
     loadFacetValues: () => loadFacetValues(),
     refreshSummarySoon,
@@ -320,7 +314,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // must not discard selections or fetch the intervening pages.
   const browseCurrentScope = useEffectEvent(() => {
     if (scopeKey === loadedScopeRef.current) {
-      if (dense && indexedKey !== scopeKey && (browserHasMore || scope.sort?.startsWith("added"))) {
+      if (dense && indexedKey !== scopeKey && browserHasMore) {
         void loadBrowser({ scope: scopeRef.current, preserveView: true });
       }
       return;
@@ -413,7 +407,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const shownIdsRef = useRef([]);
   // File commands, visible cards and the filmstrip can all ask for the same
   // full rows by ID. Never substitute rows from a different folder or view.
-  async function completeRows(rows) {
+  async function completeRows(rows, { allowMissing = false } = {}) {
     const ids = rows.filter((item) => item.indexed).map((item) => item.asset_id);
     if (!ids.length) return rows;
     const request = browserRequestIdRef.current;
@@ -428,6 +422,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         if (browserRequestIdRef.current !== request) return [];
         for (const item of found) full.set(item.asset_id, item);
       }
+      // Background reads can race a deletion. Still show the surviving
+      // cards, but never silently shorten a user's export or edit.
+      if (allowMissing) return [...full.values()];
       if (ids.some((id) => !full.has(id))) throw new Error(t("relatedAsset.missing"));
       return rows.map((item) => full.get(item.asset_id) ?? item);
     } catch (error) {
@@ -456,7 +453,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const pending = itemsRef.current.filter((item) => item.indexed && visible.has(item.asset_id));
       if (!pending.length) return;
       load.running = request;
-      const rows = await completeRows(pending);
+      const rows = await completeRows(pending, { allowMissing: true });
       if (load.running === request) load.running = null;
       if (request !== browserRequestIdRef.current) return;
       if (rows.length) {
@@ -465,21 +462,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         seedTags(rows);
         setItems((current) => sourcePresenceRef.current.overlay(current.map((item) => {
           const row = filled.get(item.asset_id);
-          return row && item.indexed ? { ...row, added_at: item.added_at, app_rating: item.app_rating, app_flag: item.app_flag } : item;
+          return row && item.indexed ? { ...row, app_rating: item.app_rating, app_flag: item.app_flag } : item;
         })));
       }
       if (shownIdsRef.current !== ids) noteShown(shownIdsRef.current);
     }, 80);
   }
 
-  // `scope` is always explicit: the caller says what to browse, this function
-  // never fills it in from a closure. append continues the current page set;
-  // preserveView re-fetches everything already paged through so a background
-  // refresh keeps the scroll position and selection. live (with preserveView,
-  // the refresh while an import runs): still every photo's place down to there,
-  // but whole rows only around the cards on screen and for the photos the grid
-  // hasn't got; the others stay as the grid has them (liveRefreshWindow).
-  async function loadBrowser({ scope: target, append = false, preserveView = false, live = false }) {
+  // A later refresh may supersede one still awaiting its IDs. Until an
+  // answer lands, keep every changed ID. null invalidates the whole scope.
+  const pendingChangesRef = useRef(new Set());
+
+  async function loadBrowser({ scope: target, append = false, preserveView = false, changedIds = null }) {
     if (append && (browserLoadingMore || browserLoading || !browserHasMore)) return;
     const requestId = browserRequestIdRef.current + 1;
     browserRequestIdRef.current = requestId;
@@ -503,81 +497,47 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset) : PAGE_SIZE;
       const search = target.query.trim() || undefined;
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
-      if (activeFilters?.person_group) {
-        console.log("[browse] person filter request", JSON.stringify({ status: target.status, collectionId: target.collectionId, filters: activeFilters }));
-      }
-      // `extra`: the live refresh's window, or the photos it asks for whole.
-      const browse = (extra = {}) => (target.collectionId
-        // Same search and filters as the library view: the filter bar is on
-        // screen in a folder too, so it has to mean something there.
+      const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters };
+      const browse = (read) => target.collectionId
         ? api.browseCollection(target.collectionId, {
-          limit: pageLimit,
-          offset: nextOffset,
-          search,
-          filters: activeFilters,
-          sort: target.sort || undefined,
-          includeDescendants: target.includeDescendants !== false,
-          ...extra,
+          ...options, includeDescendants: target.includeDescendants !== false, ...read,
         })
         : api.browseImages({
-          status: target.status,
-          limit: pageLimit,
-          offset: nextOffset,
-          search,
-          sort: target.sort || undefined,
-          filters: activeFilters,
-          // The smart collection being viewed: the set the filters refine.
-          base: target.base || undefined,
-          similarTo: target.similarTo || undefined,
-          ...extra,
-        }));
-      // An expanded gallery still needs every ID. During imports reuse the
-      // ordinary ID-only refresh outside the viewport, instead of repeatedly
-      // transferring the entire compact index as new pictures arrive.
-      const expanded = !append && (dense || (preserveView && indexedKey === scopeKeyOf(target)));
-      const galleryIndex = expanded && (dense || !live);
-      const fullWindow = !dense && (live || expanded) && preserveView && !append
-        ? liveRefreshWindow(itemsRef.current, shownIdsRef.current, pageLimit, { margin: LIVE_WINDOW_MARGIN, fallback: PAGE_SIZE })
-          ?? (expanded ? { start: 0, count: pageLimit } : null)
-        : null;
-      let payload = await browse({ galleryIndex, fullWindow, limit: expanded ? -1 : pageLimit });
-      if (activeFilters?.person_group) {
-        console.log("[browse] person filter result", payload?.length, "items; request", requestId,
-          browserRequestIdRef.current === requestId ? "(current)" : "(SUPERSEDED — discarded)");
-      }
-      if (browserRequestIdRef.current !== requestId) return;
-      // How far down the sidecar answered: the next page starts there, even
-      // when a photo is left out below.
-      const served = payload.length;
-      if (fullWindow && !galleryIndex) {
-        const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
-        const unseen = unseenIds(payload, known);
-        const filled = new Map();
-        for (let at = 0; at < unseen.length; at += LIVE_FILL_CHUNK) {
-          const ids = unseen.slice(at, at + LIVE_FILL_CHUNK);
-          const rows = await Promise.resolve(browse({ ids, limit: ids.length, offset: 0 })).catch(() => []);
-          if (browserRequestIdRef.current !== requestId) return;
-          for (const row of rows || []) filled.set(row.asset_id, row);
-        }
-        payload = mergeLiveRows(payload, known, filled);
-      }
-      if (galleryIndex && loadedScopeRef.current === scopeKeyOf(target) && indexedKey !== loadedScopeRef.current) {
-        // Expanding a page should keep everything we already have, e.g. audio
-        // artwork or the current card's tags. A refresh still replaces rows.
-        const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
-        payload = payload.map((row) => {
-          const item = known.get(row.asset_id);
-          return item ? { ...item, added_at: row.added_at } : row;
+          ...options, status: target.status, base: target.base || undefined, similarTo: target.similarTo || undefined, ...read,
         });
+      const key = scopeKeyOf(target);
+      const refresh = preserveView && key === loadedScopeRef.current && !append;
+      const expanding = refresh && dense && indexedKey !== key && browserHasMore;
+      const expanded = !append && (dense || (refresh && indexedKey === key));
+      // Imports add IDs. Targeted writes also invalidate the supplied IDs.
+      // When the writer cannot name the rows it changed, reload metadata.
+      if (refresh && !expanding) {
+        if (changedIds == null) pendingChangesRef.current = null;
+        else if (pendingChangesRef.current) {
+          for (const id of changedIds) pendingChangesRef.current.add(id);
+        }
       }
+      const isCurrent = () => browserRequestIdRef.current === requestId;
+      const result = await readGalleryRows(browse, {
+        limit: pageLimit, pageSize: PAGE_SIZE, expanded, dense, isCurrent,
+        previous: refresh && !expanding ? {
+          items: itemsRef.current, shownIds: shownIdsRef.current, changes: pendingChangesRef.current,
+        } : null,
+      });
+      if (!isCurrent() || !result) return;
+      const { served, complete } = result;
+      let payload = result.rows;
+      if (expanding) {
+        // First zoom: keep the cards we already loaded, including artwork.
+        const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
+        payload = payload.map((row) => known.get(row.asset_id) ?? row);
+      }
+      pendingChangesRef.current = new Set();
       payload = sourcePresenceRef.current.overlay(payload);
-      loadedScopeRef.current = scopeKeyOf(target);
+      loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
-      if (!expanded || fullWindow) {
-        const complete = expanded ? payload.filter((row) => !row.indexed) : payload;
-        seedAnnotations(complete);
-        seedTags(complete);
-      }
+      seedAnnotations(complete);
+      seedTags(complete);
       setBrowserOffset(nextOffset + served);
       setBrowserHasMore(!expanded && served === (append ? PAGE_SIZE : pageLimit));
       if (append) {
@@ -623,7 +583,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // Re-browse what the grid shows, keeping scroll and selection. Background
   // callers (jobs, catalog-changed, addToCollection) use this.
-  const refreshBrowse = () => loadBrowser({ scope: scopeRef.current, preserveView: true });
+  const refreshBrowse = (changedIds) => loadBrowser({ scope: scopeRef.current, preserveView: true, changedIds });
 
   // A view of missing originals: its photos are the ones the catalog flags
   // missing, and only a sweep of the whole library brings the flags up to
@@ -737,7 +697,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (revealRef.current) return;
     invalidateAnnotations();
     invalidateTags();
-    void refreshBrowse();
+    void refreshBrowse(payload?.ids);
     // Smart collection counts are live queries over the assets.
     void loadCollections();
     // Asset writes move the sidebar counts too (delete_assets, crops adding
@@ -1085,7 +1045,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // one before it, so there is no "force": a refresh always refetches.
   // `recheckSources`: with preserveView, ask about the originals in view
   // again all the same (the end of Verify Files, which keeps the place).
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, live = false } = {}) {
+  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, changedIds = null } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -1103,7 +1063,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (browse && (!preserveView || recheckSources)) sourcePresenceRef.current.forget();
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
-    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, live }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, changedIds }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),

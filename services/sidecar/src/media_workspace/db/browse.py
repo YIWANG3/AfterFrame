@@ -1152,9 +1152,9 @@ def browse_collection(
     return connection.execute(
         f"""
         WITH page AS (
-            SELECT _registry_rowid, ROW_NUMBER() OVER () AS _page_order
+            SELECT _registry_rowid, added_at, ROW_NUMBER() OVER () AS _page_order
             FROM (
-                SELECT registry.rowid AS _registry_rowid
+                SELECT registry.rowid AS _registry_rowid, ci.added_at
                 FROM assets
                 {members_sql}
                 JOIN image_lookup_registry AS registry
@@ -1166,7 +1166,7 @@ def browse_collection(
             )
         )
         SELECT
-{_BROWSE_SELECT_COLUMNS}
+{_BROWSE_SELECT_COLUMNS}, page.added_at
         FROM page
         JOIN image_lookup_registry AS registry
             ON registry.rowid = page._registry_rowid

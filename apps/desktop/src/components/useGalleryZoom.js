@@ -42,7 +42,8 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
         const height = entry.height ?? entry.imgHeight;
         if (top + height < 0 || top > viewportHeight) continue;
         const id = entry.item.asset_id;
-        boxes.set(id, { left: entry.left, top, width: entry.width, height, image: old.images?.get(id) });
+        boxes.set(id, { left: entry.left, top, width: entry.width, height, image: old.cards?.get(id)?.querySelector("img"),
+          stamp: entry.item.preview_updated_at, path: entry.item.preview_path });
         const distance = id === pointer.current ? -2 : id === selectedAssetId ? -1
           : Math.abs(top + height / 2 - viewportHeight / 2);
         if (distance < closest) { anchor = id; closest = distance; }
@@ -64,17 +65,16 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
       node.scrollTop = node.scrollHeight;
       setScrollTop(node.scrollTop);
     }
-    // Hold only the mounted previews. The first zoom can start with these
-    // pixels while the smaller sheets are still being read.
-    const images = layout.pitch ? null : new Map();
-    if (images && contentRef.current) {
+    // PreviewImage mounts its img lazily, after this layout effect. Keep
+    // the mounted cards and look up their images when zoom actually starts.
+    const cards = layout.pitch ? null : new Map();
+    if (cards && contentRef.current) {
       for (const card of contentRef.current.querySelectorAll("[data-gallery-item]")) {
-        const image = card.querySelector("img");
-        if (image) images.set(card.dataset.assetId, image);
+        cards.set(card.dataset.assetId, card);
       }
     }
     const atEnd = node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop < 1;
-    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, images, atEnd, scroll: node.scrollTop - headerHeight };
+    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, cards, atEnd, scroll: node.scrollTop - headerHeight };
   }, [layout, thumbSize, displayMode, viewportHeight, selectedAssetId, headerHeight, scrollTop, containerRef, contentRef, setScrollTop]);
 
   useLayoutEffect(() => {

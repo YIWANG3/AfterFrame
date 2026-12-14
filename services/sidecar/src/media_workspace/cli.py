@@ -1865,47 +1865,33 @@ def _index_row(row, catalog) -> dict:
 
 
 def _browse_payload(browse, catalog, args) -> list[dict]:
-    """A browse answer. `browse(**kwargs)` runs the view's query
-    (list_image_assets or browse_collection). With --full-window, every
-    photo's place comes from a query of ids alone, and only the photos inside
-    the window are read whole; the others are their asset id alone."""
+    """Return a page in browse order, optionally with a window of whole cards.
+
+    Outside that window return IDs for reuse, or compact rows for a new
+    index. Apply the same ID filter and pagination to both kinds of row.
+    """
     asset_ids = json.loads(args.ids) if args.ids else None
-    if args.gallery_index:
-        # resolve_catalog already resolved the root. Avoid a stat per preview.
-        payload = [_index_row(row, catalog) for row in browse(limit=-1, offset=0, gallery_index=True)]
-        if args.full_window:
-            # Keep visible cards whole in the same response. Match by ID
-            # even if an import changes the order between the two reads.
-            start, count = args.full_window
-            window = payload[start:start + count]
-            if window:
-                ids = [item["asset_id"] for item in window]
-                whole = {row["asset_id"]: row for row in browse(limit=len(ids), asset_ids=ids)}
-                for index, item in enumerate(window, start):
-                    if item["asset_id"] in whole:
-                        card = _browse_row_payload(whole[item["asset_id"]], catalog)
-                        if "added_at" in item:
-                            card["added_at"] = item["added_at"]
-                        payload[index] = card
-        return payload
-    if not args.full_window:
-        rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
-        payload = [_browse_row_payload(row, catalog) for row in rows]
-    else:
+    rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids,
+                  gallery_index=args.gallery_index, ids_only=bool(args.full_window) and not args.gallery_index)
+    if args.full_window:
         start, count = args.full_window
-        ids = [row["asset_id"] for row in browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids, ids_only=True)]
-        window = ids[max(0, start):max(0, start + count)]
-        whole = {row["asset_id"]: row for row in browse(limit=len(window), offset=0, asset_ids=window)} if window else {}
-        # One read between the two (an import committing): the id alone,
-        # which the grid fills in as it does for a photo it hasn't seen.
+        ids = [row["asset_id"] for row in rows[max(0, start):max(0, start + count)]]
+        # An import can commit between reads. Match the window by ID, never
+        # by position. A vanished row can be retried on the next refresh.
+        whole = {row["asset_id"]: row for row in browse(limit=len(ids), asset_ids=ids)} if ids else {}
         payload = [
-            _browse_row_payload(whole[asset_id], catalog) if start <= index < start + count and asset_id in whole
-            else {"asset_id": asset_id, "id_only": True}
-            for index, asset_id in enumerate(ids)
+            _browse_row_payload(whole[row["asset_id"]], catalog) if row["asset_id"] in whole
+            else _index_row(row, catalog) if args.gallery_index
+            else {"asset_id": row["asset_id"], "id_only": True}
+            for row in rows
         ]
+    elif args.gallery_index:
+        payload = [_index_row(row, catalog) for row in rows]
+    else:
+        payload = [_browse_row_payload(row, catalog) for row in rows]
     delay = _e2e_row_delay()
     if delay:
-        time.sleep(delay * sum(1 for row in payload if not row.get("id_only")))
+        time.sleep(delay * sum(1 for row in payload if not row.get("id_only") and not row.get("indexed")))
     return payload
 
 
@@ -1953,6 +1939,7 @@ def _browse_row_payload(row, catalog) -> dict:
         # whole file, or a hang when the drive is gone.
         "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
+        **({"added_at": row["added_at"]} if "added_at" in row.keys() else {}),
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
         "score": row["score"],
