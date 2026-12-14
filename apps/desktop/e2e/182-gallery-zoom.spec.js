@@ -46,23 +46,78 @@ test.beforeAll(async () => {
     testName: "gallery-zoom",
     prepareCatalog(dir) {
       execFileSync(devPython(process.platform), [path.resolve("e2e/fixtures/seed-show-in-all-assets.py"), dir]);
+      // The seed predates the migration that marks existing faces as people.
+      execFileSync("sqlite3", [path.join(dir, "catalog.sqlite3"), `
+        INSERT INTO face_models (model_id, model_version, kind, manifest_hash) VALUES ('zoom', '1', 'arcface', 'h');
+        INSERT INTO asset_faces (face_id, asset_id, model_id, model_version, bbox_json, landmarks_json,
+          quality, detection_confidence, embedding_blob)
+        VALUES ('zoom-face', 'burst-099-3', 'zoom', '1', '[0,0,1,1]', '[]', 'standard', 0.9, x'00');
+      `]);
     },
   }));
   await app.evaluate(({ BrowserWindow, ipcMain }) => {
     BrowserWindow.getAllWindows()[0].setSize(1440, 900);
     globalThis.zoomReads = [];
+    globalThis.zoomDelay = null;
+    globalThis.zoomPending = 0;
     for (const channel of ["workspace:browse", "workspace:year-thumbnails", "workspace:locate-image-asset"]) {
       const invoke = ipcMain._invokeHandlers.get(channel);
       ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, (event, options) => {
-        globalThis.zoomReads.push({ channel, sort: options.sort, limit: options.limit, index: !!options.galleryIndex });
-        return invoke(event, options);
+      ipcMain.handle(channel, async (event, options) => {
+        const read = { channel, sort: options.sort, limit: options.limit, index: !!options.galleryIndex,
+          ids: options.ids, cachedOnly: options.cachedOnly };
+        globalThis.zoomReads.push(read);
+        if (globalThis.zoomDelay !== channel || !options.ids || options.cachedOnly) return invoke(event, options);
+        globalThis.zoomPending++;
+        try {
+          const result = await invoke(event, options);
+          await new Promise((done) => setTimeout(done, 350));
+          return result;
+        } finally {
+          globalThis.zoomPending--;
+        }
       });
     }
   });
   await expect(galleryCards(window).first()).toBeVisible();
 });
 test.afterAll(async () => closeApp(app, userDataDir));
+
+async function expectRedTile() {
+  // The transition can draw a media:// card. Read the actual composited
+  // screen pixel, even when the browser disallows a readback of that canvas.
+  await expect.poll(async () => {
+    const { x, y } = await sheet().boundingBox();
+    const pixels = await window.screenshot({ scale: "css", clip: { x: x + 88, y: y + 32, width: 1, height: 1 } });
+    const [r, g, b] = await sharp(pixels).raw().toBuffer();
+    return r > g + 40 && r > b + 40;
+  }).toBe(true);
+}
+
+const delayReads = (channel) => app.evaluate((_, name) => { globalThis.zoomDelay = name; }, channel);
+const pendingReads = () => app.evaluate(() => globalThis.zoomPending);
+test("slow thumbnail batches survive the end of the transition and changes of selection", async () => {
+  await delayReads("workspace:year-thumbnails");
+  await requests();
+  try {
+    await resize(96);
+    await expect.poll(pendingReads).toBeGreaterThan(0);
+    await press("Home");
+    for (let step = 0; step < 4; step++) {
+      await press("ArrowRight");
+      await window.waitForTimeout(65);
+    }
+    await expect.poll(pendingReads).toBe(0);
+    await expectRedTile();
+    const batches = (await requests()).filter((r) => r.channel.endsWith("thumbnails") && !r.cachedOnly);
+    const ids = batches.flatMap((r) => r.ids);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.length).toBe(new Set(ids).size);
+  } finally {
+    await delayReads(null);
+    await resize(180);
+  }
+});
 
 test("clear, select all and return keep every ID without reading the entire library again", async () => {
   await galleryCards(window).first().click();
@@ -207,14 +262,7 @@ test("a second Home and Enter reveal the selected photo after scrolling away", a
 test("stars, flags and the ordinary inspector keep the same canvas and cached pixels", async () => {
   await firstRow(64);
   const node = await sheet().elementHandle();
-  // The transition can draw a media:// card. Read the actual composited
-  // screen pixel, even when the browser disallows a readback of that canvas.
-  await expect.poll(async () => {
-    const { x, y } = await sheet().boundingBox();
-    const pixels = await window.screenshot({ scale: "css", clip: { x: x + 88, y: y + 32, width: 1, height: 1 } });
-    const [r, g, b] = await sharp(pixels).raw().toBuffer();
-    return r > g + 40 && r > b + 40;
-  }).toBe(true);
+  await expectRedTile();
   await requests();
   await press("4");
   await expect(window.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
@@ -276,6 +324,62 @@ test("off-page photos remain editable and exportable after a zoom", async () => 
   expect((await selected()).assets.map((a) => a.asset_id)).toEqual(ids);
 });
 
+test("scrolling between months covers both edges of the gallery", async () => {
+  await firstRow(64);
+  await gallery().evaluate((el) => { el.scrollTop = 511; });
+  await expect.poll(() => sheet().evaluate((el) => parseFloat(el.style.top))).toBeGreaterThan(400);
+  const viewport = await gallery().boundingBox();
+  const canvas = await sheet().boundingBox();
+  expect(canvas.y).toBe(viewport.y);
+  expect(canvas.y + canvas.height).toBe(viewport.y + viewport.height);
+});
+
+test("overlapping scroll windows do not read the same pending cards twice", async () => {
+  await firstRow(64);
+  await sortBy("Captured ↑");
+  await expect(gallery().getByTestId("year-label").first()).toHaveText("Undated");
+  await press("End");
+  await expect(gallery()).toHaveAttribute("data-primary", "burst-099-0");
+  await requests();
+  await delayReads("workspace:browse");
+  try {
+    await press("Enter");
+    await expect(sheet()).toHaveCount(0);
+    await expect.poll(pendingReads).toBeGreaterThan(0);
+    await gallery().evaluate(async (el) => {
+      for (let step = 0; step < 5; step++) {
+        el.scrollTop -= 220;
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    await expect.poll(pendingReads).toBe(0);
+    await window.waitForTimeout(150);
+    await expect.poll(pendingReads).toBe(0);
+    const reads = (await requests()).filter((r) => r.channel === "workspace:browse" && r.ids);
+    const ids = reads.flatMap((r) => r.ids);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.length).toBe(new Set(ids).size);
+  } finally {
+    await delayReads(null);
+  }
+});
+
+test("a refresh after zoom keeps a visible card's face badge in place", async () => {
+  await firstRow(64);
+  await press("Enter");
+  const card = gallery().locator('[data-asset-id="burst-099-3"]');
+  const badge = card.getByTitle("Contains a detected face");
+  await expect(badge).toBeVisible();
+  const original = await badge.elementHandle();
+  await requests();
+  await callToolOk(mcpPort, "update_assets", { asset_ids: ["burst-099-3"], rating: 2 });
+  await expect(window.getByTestId("inspector-rating")).toHaveAttribute("data-value", "2");
+  await expect(badge).toBeVisible();
+  expect(await original.evaluate((el) => el.isConnected)).toBe(true);
+  expect((await requests()).some((r) => r.index)).toBe(true);
+});
+
 test("a tag-only search finds the exact photos tagged at small scale", async () => {
   await firstRow(64);
   await sheet().click({ position: { x: 67, y: 9 } });
@@ -288,8 +392,10 @@ test("a tag-only search finds the exact photos tagged at small scale", async () 
   await window.getByTestId("tag-batch-apply").click();
   await expect(window.getByTestId("tag-batch-dialog")).toHaveCount(0);
   const search = window.locator("[data-toolbar-search]");
-  await search.fill("tinytrip182");
-  await expect(gallery()).toHaveAttribute("data-count", "2");
+  for (const text of ["tinytrip182", "tinytrip182 ", " tinytrip182", "tinytrip182"]) {
+    await search.fill(text);
+    await expect(gallery()).toHaveAttribute("data-count", "2");
+  }
   await expect(sheet()).toBeVisible();
   await search.blur();
   await press("ControlOrMeta+a");

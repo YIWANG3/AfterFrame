@@ -165,3 +165,56 @@ test("a grid scrolled far down follows an import with whole rows only around the
     return files.filter((file) => !shown.has(file)).map((file) => path.basename(file));
   }, { timeout: 20_000, intervals: [1_000] }).toEqual([]);
 });
+
+test("after zooming back to cards, live refresh keeps the full order and requests only a window", async () => {
+  test.setTimeout(90_000);
+  // Start with a single page even when the preceding test read every page.
+  const count = () => scroller().evaluate((el) => Number(el.dataset.count));
+  const sort = () => w().getByRole("button", { name: /^Imported/ }).first();
+  for (const name of ["Imported ↑", "Imported ↓"]) {
+    await sort().click();
+    await w().getByRole("button", { name, exact: true }).click();
+    await expect.poll(count).toBe(180);
+  }
+  const slider = w().getByLabel("Thumbnail size");
+  await slider.fill("64");
+  await slider.blur();
+  await expect(w().getByTestId("contact-sheet")).toBeVisible();
+  await expect.poll(count).toBeGreaterThanOrEqual(BULK);
+  const before = await count();
+  await w().keyboard.press("End");
+  await w().keyboard.press("Enter");
+  await expect(w().getByTestId("contact-sheet")).toHaveCount(0);
+  const last = await scroller().getAttribute("data-primary");
+  await expect(cardOf(last)).toBeInViewport();
+
+  await ctx.app.evaluate(({ ipcMain }) => {
+    globalThis.importWindows = [];
+    const channel = "workspace:browse";
+    const send = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (event, options) => {
+      if (options.fullWindow && !options.galleryIndex) globalThis.importWindows.push(options.fullWindow);
+      return send(event, options);
+    });
+  });
+  const extra = path.join(root, "More");
+  fs.mkdirSync(extra);
+  for (let i = 0; i < 5; i++) await writeUniqueJpeg(path.join(extra, "Extra_" + i + ".jpg"));
+  await importThroughToolbar(ctx.app, w(), [extra]);
+  await expect.poll(running, { timeout: 15_000 }).toBe(true);
+  await expect.poll(count, { timeout: 30_000 }).toBeGreaterThan(before);
+  // Both startup and the periodic refresh should ask for just a window.
+  await expect.poll(() => ctx.app.evaluate(() => globalThis.importWindows.length), { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+  const windows = await ctx.app.evaluate(() => globalThis.importWindows);
+  for (const window of windows) {
+    expect(window.start).toBeGreaterThan(BULK / 2);
+    expect(window.count).toBeLessThan(BULK / 2);
+  }
+  await expect(scroller()).toHaveAttribute("data-primary", last);
+  await expect.poll(running, { timeout: 45_000 }).toBe(false);
+  await expect.poll(count).toBe(before + 5);
+  await expect(scroller()).toHaveAttribute("data-primary", last);
+  await expect(cardOf(last)).toBeInViewport();
+  await expect.poll(async () => (await distanceFromEnd()).fromEnd).toBeLessThan(1);
+});

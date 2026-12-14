@@ -884,7 +884,7 @@ export default function App() {
   // src/agent/renderBridge.js; only open_view needs UI state, injected here
   // through a ref so the subscription survives re-renders without re-binding.
   const agentViewRef = useRef(null);
-  agentViewRef.current = ({ view, assetIds }) => {
+  agentViewRef.current = async ({ view, assetIds }) => {
     const ids = (assetIds || []).map(String);
     const items = ids.map((id) => itemById.get(id)).filter(Boolean);
     if (["editor", "collage"].includes(view) && items.some((item) => item.asset_type === "audio")) {
@@ -894,13 +894,14 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        openEditor(items[0]);
+        await openEditor(items[0]);
         return { opened: "editor", asset_id: items[0].asset_id };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");
-        openCollage(items);
-        return { opened: "collage", count: items.length };
+        const count = await handleCollage(ids);
+        if (!count) throw new Error("collage assets no longer available");
+        return { opened: "collage", count };
       }
       case "people":
         setViewMode("people");
@@ -1477,6 +1478,7 @@ export default function App() {
     const items = await workspace.completeRows(assetIds.map((id) => itemById.get(id)).filter(Boolean));
     if (items.length < 2) return;
     openCollage(items);
+    return items.length;
   }
 
   useEffect(() => {

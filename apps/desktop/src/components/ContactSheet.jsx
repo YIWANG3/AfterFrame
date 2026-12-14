@@ -1,11 +1,11 @@
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { LABEL_HEIGHT, LABEL_WIDTH } from "./contactLayout";
 
 // Sticky labels share the grid's native scroll. The next section pushes
 // the previous label away at the same boundary as its photos.
-const GroupLabels = memo(function GroupLabels({ groups, kind }) {
+const GroupLabels = memo(function GroupLabels({ groups, kind, inset }) {
   const { t, i18n } = useTranslation("nav");
   const names = useMemo(() => Array.from({ length: 12 }, (_, m) =>
     new Date(2000, m, 1).toLocaleDateString(i18n.language, { month: "short" })), [i18n.language]);
@@ -23,7 +23,7 @@ const GroupLabels = memo(function GroupLabels({ groups, kind }) {
       style={{ width: LABEL_WIDTH - 8 }}>
       {groups.map((group) => (
         <div key={group.start} className="absolute inset-x-0" style={{ top: group.top, height: group.height }}>
-          <div data-testid={kind === "date" ? "year-label" : `${kind}-label`} className="sticky top-0 z-10 bg-app font-semibold text-text">
+          <div data-testid={kind === "date" ? "year-label" : `${kind}-label`} className="sticky z-10 bg-app font-semibold text-text" style={{ top: inset }}>
             {heading(group)}
           </div>
           {group.year && group.bands.map((band, i) => {
@@ -31,7 +31,7 @@ const GroupLabels = memo(function GroupLabels({ groups, kind }) {
             return (
               <div key={band.start} className="absolute inset-x-0"
                 style={{ top: band.top - group.top + offset, height: band.height - offset }}>
-                <div data-testid="month-label" className="sticky" style={{ top: LABEL_HEIGHT }}>{names[band.month - 1]}</div>
+                <div data-testid="month-label" className="sticky" style={{ top: inset + LABEL_HEIGHT }}>{names[band.month - 1]}</div>
               </div>
             );
           })}
@@ -66,12 +66,24 @@ async function decode(result) {
   return { image, missing: new Set(result.missing), bytes: image.width * image.height * 4 };
 }
 
-export default function ContactSheet({ layout, entries, width, height, scroll, selected, primary,
+function slotFor(cache, item, bust) {
+  const id = item.asset_id;
+  const slot = cache.slots.get(id);
+  if (slot && slot.path === item.preview_path && slot.stamp === item.preview_updated_at && slot.bust === bust[id]) {
+    return slot;
+  }
+  return null;
+}
+
+export default function ContactSheet({ layout, entries, width, height, scroll, offset, inset, selected, primary,
   catalog, tiles, transition, hitBoxes, bust }) {
   const { t } = useTranslation("nav");
   const canvas = useRef(null);
   const overlay = useRef(null);
   const { pitch, groups, kind } = layout;
+  const size = pitch <= 6 ? 8 : pitch <= 12 ? 16 : pitch <= 24 ? 32 : pitch <= 64 ? 64 : 128;
+  const visible = useMemo(() => new Map(entries.map((e) => [e.item.asset_id, e])), [entries]);
+  const previews = useRef(new Map());
   useLayoutEffect(() => {
     if (width <= 0 || height <= 0) return;
     const node = canvas.current;
@@ -82,35 +94,29 @@ export default function ContactSheet({ layout, entries, width, height, scroll, s
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     const accent = getComputedStyle(node).color;
     const placeholder = getComputedStyle(node).backgroundColor;
-    const size = pitch <= 6 ? 8 : pitch <= 12 ? 16 : pitch <= 24 ? 32 : pitch <= 64 ? 64 : 128;
     if (tiles.current?.catalog !== catalog) {
       tiles.current = { catalog, slots: new Map(), sheets: new Set(), bytes: 0 };
+      previews.current.clear();
     }
     const cache = tiles.current;
-    const slots = cache.slots;
-    const visible = new Set(entries.map((e) => e.item.asset_id));
-    const pending = [];
-    const quick = [];
-    for (const e of entries) {
-      const { asset_id: id, asset_type, preview_path } = e.item;
-      if (asset_type === "audio") continue;
-      let slot = slots.get(id);
-      if (slot && (slot.path !== preview_path || slot.stamp !== e.item.preview_updated_at || slot.bust !== bust[id])) {
-        slots.delete(id);
-        slot = null;
+    // Keep the outgoing card's pixels until its small preview arrives,
+    // even if decoding takes longer than the motion.
+    for (const [id, preview] of previews.current) {
+      if (!visible.has(id) || preview.path !== visible.get(id).item.preview_path || preview.bust !== bust[id]) {
+        previews.current.delete(id);
       }
-      if (!slot) quick.push(e);
-      if (!slot || (!slot.missing && slot.size < size)) pending.push(e);
     }
-    prune(cache, visible);
 
     function draw(e, ctx) {
       const { item, left: x, width: edge } = e;
       const y = e.top - scroll;
       const id = item.asset_id;
       const h = e.imgHeight;
-      const preview = transition?.boxes.get(id)?.image;
-      const slot = slots.get(id);
+      const slot = slotFor(cache, item, bust);
+      const source = transition?.boxes.get(id)?.image;
+      if (slot) previews.current.delete(id);
+      else if (source?.naturalWidth) previews.current.set(id, { image: source, path: item.preview_path, bust: bust[id] });
+      const preview = source || previews.current.get(id)?.image;
       if (preview?.naturalWidth && (e.moving || !slot)) {
         const w = preview.naturalWidth;
         const height = preview.naturalHeight;
@@ -150,7 +156,7 @@ export default function ContactSheet({ layout, entries, width, height, scroll, s
       const boxes = [];
       for (const { entry, from } of moving) {
         const box = { ...entry, left: entry.left + (from.left - entry.left) * amount,
-          top: entry.top + (from.top + scroll - entry.top) * amount,
+          top: entry.top + (from.top + offset - entry.top) * amount,
           width: entry.width + (from.width - entry.width) * amount,
           imgHeight: entry.imgHeight + (from.height - entry.imgHeight) * amount, moving: amount > 0 };
         boxes.push(box);
@@ -181,6 +187,25 @@ export default function ContactSheet({ layout, entries, width, height, scroll, s
       if (moving.length) animate();
     });
 
+    cache.paint = (id) => {
+      const entry = visible.get(id);
+      if (entry && (!frame || !transition.boxes.has(id))) draw(entry, ctx);
+    };
+    return () => {
+      stale = true;
+      cancelAnimationFrame(frame);
+      hitBoxes.current = null;
+      cache.paint = null;
+    };
+  }, [bust, catalog, entries, height, hitBoxes, offset, pitch, primary, scroll, selected, tiles, transition, visible, width]);
+
+  // Selection and animation change where to paint, not what to fetch.
+  // Stop scheduling offscreen batches, but keep an outstanding response
+  // for this catalog. The current painter owns all screen coordinates.
+  useEffect(() => {
+    const cache = tiles.current;
+    if (!cache || cache.catalog !== catalog) return;
+    let stale = false;
     // Prioritise disk-cache hits across the viewport, then fill the gaps
     // from local previews. Only a single request is outstanding per gallery.
     async function load(queue, cachedOnly) {
@@ -188,15 +213,16 @@ export default function ContactSheet({ layout, entries, width, height, scroll, s
       const edge = cachedOnly ? Math.min(size, 16) : size;
       for (let i = 0; i < queue.length && !stale; i += batch) {
         const part = queue.slice(i, i + batch).filter(({ item }) => {
-          const slot = slots.get(item.asset_id);
+          if (item.asset_type === "audio") return false;
+          const slot = slotFor(cache, item, bust);
           return !slot || (!cachedOnly && !slot.missing && slot.size < size);
         });
         if (!part.length) continue;
         const ids = part.map((e) => e.item.asset_id);
         const data = await api.yearThumbnails({ ids, size: edge, cachedOnly });
-        if (!data || stale) continue;
+        if (!data || tiles.current !== cache) continue;
         const sheets = await Promise.all((cachedOnly ? data : [data]).map(decode));
-        if (stale) return;
+        if (tiles.current !== cache) return;
         sheets.forEach((sheet, n) => {
           if (!sheet) return;
           sheet.ids = ids.slice(n * BATCH, (n + 1) * BATCH);
@@ -206,23 +232,29 @@ export default function ContactSheet({ layout, entries, width, height, scroll, s
             const missing = sheet.missing.has(index);
             if (missing && cachedOnly) return;
             const e = part[n * BATCH + index];
-            slots.set(id, { sheet, index, missing, size: edge, path: e.item.preview_path, stamp: e.item.preview_updated_at, bust: bust[id] });
-            if (!frame || !transition.boxes.has(id)) draw(e, ctx);
+            cache.slots.set(id, { sheet, index, missing, size: edge, path: e.item.preview_path, stamp: e.item.preview_updated_at, bust: bust[id] });
+            cache.paint?.(id);
           });
         });
-        prune(cache, visible);
+        if (!stale) prune(cache, visible);
       }
     }
     cache.loading = Promise.resolve(cache.loading).then(async () => {
-      await load(quick, true);
+      if (stale) return;
+      prune(cache, visible);
+      const pending = entries.filter(({ item }) => {
+        const slot = slotFor(cache, item, bust);
+        return item.asset_type !== "audio" && (!slot || (!slot.missing && slot.size < size));
+      });
+      await load(pending, true);
       await load(pending, false);
     }).catch((error) => console.warn("Gallery thumbnails", error));
-    return () => { stale = true; cancelAnimationFrame(frame); hitBoxes.current = null; };
-  }, [bust, catalog, entries, height, hitBoxes, pitch, primary, scroll, selected, tiles, transition, width]);
+    return () => { stale = true; };
+  }, [bust, catalog, entries, size, tiles, visible]);
 
   return (
     <>
-      <GroupLabels groups={groups} kind={kind} />
+      <GroupLabels groups={groups} kind={kind} inset={inset} />
       <canvas data-testid="contact-sheet" aria-label={t("zoom.hint")} data-pitch={pitch} ref={canvas}
         className="absolute left-0 bg-chrome text-accent" style={{ top: scroll, width, height }} />
       {transition && <canvas aria-hidden="true" ref={overlay} className="pointer-events-none absolute left-0"

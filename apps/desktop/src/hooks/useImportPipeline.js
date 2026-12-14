@@ -74,7 +74,9 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     }
     if (!task || !sameCatalog(bridge.info?.catalogPath)) return;
     bridge.pokeJobs(task.jobId ? { jobId: task.jobId, jobType: "import" } : undefined);
-    if (!task.queued) await bridge.refreshAll();
+    // Stay on the same cards at startup, just as during the import and on
+    // completion. A first-page reload here drops a selection deep in the grid.
+    if (!task.queued) await bridgeRef.current.refreshAll({ preserveView: true, live: true, recheckSources: true });
   }
 
   // Importing needs a catalog. In packaged first-run there is none open, so

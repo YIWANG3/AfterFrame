@@ -297,7 +297,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // take all server matches, including matches in tags or descriptions.
   const [indexedScope, setIndexedScope] = useState(null);
   const indexedKey = useMemo(() => indexedScope && scopeKeyOf(indexedScope), [indexedScope]);
-  const filteredItems = useMemo(() => typedQuery === indexedScope?.query
+  const filteredItems = useMemo(() => typedQuery.trim() === indexedScope?.query.trim()
     ? items : filterItemsByQuery(items, typedQuery), [items, typedQuery, indexedScope]);
 
   // Typed search → scope.query after 250ms. Programmatic scope changes set
@@ -436,21 +436,40 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     }
   }
 
-  async function noteShown(ids) {
+  // A scroll may change the visible IDs every frame. Keep only its latest
+  // window while one request is running, then read any still-missing cards.
+  const cardLoad = useRef({ timer: null, running: null });
+  useEffect(() => {
+    const load = cardLoad.current;
+    return () => clearTimeout(load.timer);
+  }, []);
+
+  function noteShown(ids) {
     shownIdsRef.current = ids;
-    if (indexedKey !== scopeKey || !ids.length) return;
-    const visible = new Set(ids);
-    const pending = itemsRef.current.filter((item) => item.indexed && visible.has(item.asset_id));
-    if (!pending.length) return;
-    const rows = await completeRows(pending);
-    if (!rows.length) return;
-    const filled = new Map(rows.map((item) => [item.asset_id, item]));
-    seedAnnotations(rows);
-    seedTags(rows);
-    setItems((current) => sourcePresenceRef.current.overlay(current.map((item) => {
-      const row = filled.get(item.asset_id);
-      return row && item.indexed ? { ...row, added_at: item.added_at, app_rating: item.app_rating, app_flag: item.app_flag } : item;
-    })));
+    const load = cardLoad.current;
+    clearTimeout(load.timer);
+    const request = browserRequestIdRef.current;
+    if (!ids.length || browserLoading || indexedKey !== scopeKey || load.running === request) return;
+    load.timer = setTimeout(async () => {
+      if (request !== browserRequestIdRef.current) return;
+      const visible = new Set(ids);
+      const pending = itemsRef.current.filter((item) => item.indexed && visible.has(item.asset_id));
+      if (!pending.length) return;
+      load.running = request;
+      const rows = await completeRows(pending);
+      if (load.running === request) load.running = null;
+      if (request !== browserRequestIdRef.current) return;
+      if (rows.length) {
+        const filled = new Map(rows.map((item) => [item.asset_id, item]));
+        seedAnnotations(rows);
+        seedTags(rows);
+        setItems((current) => sourcePresenceRef.current.overlay(current.map((item) => {
+          const row = filled.get(item.asset_id);
+          return row && item.indexed ? { ...row, added_at: item.added_at, app_rating: item.app_rating, app_flag: item.app_flag } : item;
+        })));
+      }
+      if (shownIdsRef.current !== ids) noteShown(shownIdsRef.current);
+    }, 80);
   }
 
   // `scope` is always explicit: the caller says what to browse, this function
@@ -512,11 +531,16 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
           similarTo: target.similarTo || undefined,
           ...extra,
         }));
-      const galleryIndex = !append && (dense || (preserveView && indexedKey === scopeKeyOf(target)));
-      const fullWindow = !galleryIndex && live && preserveView && !append
+      // An expanded gallery still needs every ID. During imports reuse the
+      // ordinary ID-only refresh outside the viewport, instead of repeatedly
+      // transferring the entire compact index as new pictures arrive.
+      const expanded = !append && (dense || (preserveView && indexedKey === scopeKeyOf(target)));
+      const galleryIndex = expanded && (dense || !live);
+      const fullWindow = !dense && (live || expanded) && preserveView && !append
         ? liveRefreshWindow(itemsRef.current, shownIdsRef.current, pageLimit, { margin: LIVE_WINDOW_MARGIN, fallback: PAGE_SIZE })
+          ?? (expanded ? { start: 0, count: pageLimit } : null)
         : null;
-      let payload = await browse(galleryIndex ? { galleryIndex } : fullWindow ? { fullWindow } : {});
+      let payload = await browse({ galleryIndex, fullWindow, limit: expanded ? -1 : pageLimit });
       if (activeFilters?.person_group) {
         console.log("[browse] person filter result", payload?.length, "items; request", requestId,
           browserRequestIdRef.current === requestId ? "(current)" : "(SUPERSEDED — discarded)");
@@ -525,7 +549,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // How far down the sidecar answered: the next page starts there, even
       // when a photo is left out below.
       const served = payload.length;
-      if (fullWindow) {
+      if (fullWindow && !galleryIndex) {
         const known = new Map(itemsRef.current.map((item) => [item.asset_id, item]));
         const unseen = unseenIds(payload, known);
         const filled = new Map();
@@ -548,13 +572,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       }
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = scopeKeyOf(target);
-      setIndexedScope(galleryIndex ? target : null);
-      if (!galleryIndex) {
-        seedAnnotations(payload);
-        seedTags(payload);
+      setIndexedScope(expanded ? target : null);
+      if (!expanded || fullWindow) {
+        const complete = expanded ? payload.filter((row) => !row.indexed) : payload;
+        seedAnnotations(complete);
+        seedTags(complete);
       }
       setBrowserOffset(nextOffset + served);
-      setBrowserHasMore(!galleryIndex && served === (append ? PAGE_SIZE : pageLimit));
+      setBrowserHasMore(!expanded && served === (append ? PAGE_SIZE : pageLimit));
       if (append) {
         setItems((current) => appendPage(current, payload));
       } else {
@@ -1060,7 +1085,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // one before it, so there is no "force": a refresh always refetches.
   // `recheckSources`: with preserveView, ask about the originals in view
   // again all the same (the end of Verify Files, which keeps the place).
-  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false } = {}) {
+  async function refreshAll({ preserveView = false, browse = true, scope: explicitScope = null, recheckSources = false, live = false } = {}) {
     // A reveal in flight (show_in_app, a related photo) is loading the place
     // it shows. Browsing now would supersede it and leave its selection
     // undone, while the agent was told the photo is shown (an import's
@@ -1078,7 +1103,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     if (browse && (!preserveView || recheckSources)) sourcePresenceRef.current.forget();
     // Issue the browse first: it is the answer the user is waiting for, and
     // the sidecar is serial.
-    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal }) : Promise.resolve();
+    const browsing = browse ? loadBrowser({ scope: target, preserveView: preserveView || afterReveal, live }) : Promise.resolve();
     const [nextInfo, nextSummary, nextRoots] = await Promise.all([
       api.getInfo(),
       api.getSummary(),

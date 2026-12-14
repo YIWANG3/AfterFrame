@@ -29,7 +29,7 @@ TAGS_PER_GROUP = 12
 _INDEX_COLUMNS = f"""
                 assets.asset_id, assets.asset_type, assets.stem, registry.image_path,
                 assets.app_rating, assets.app_flag, assets.exists_on_disk, assets.display_shape,
-                assets.meta_capture_time, assets.created_at AS imported_at,
+                assets.meta_capture_time, assets.created_at AS imported_at, assets.modified_time,
                 json_extract(assets.metadata_json, '$.width') AS width,
                 json_extract(assets.metadata_json, '$.height') AS height,
                 (SELECT pair.canonical_path FROM assets AS pair WHERE pair.asset_id = {MERGED_RAW_ID_SQL}) AS pair_raw_path,
@@ -193,10 +193,17 @@ def _browse_sort_clause(sort: str | None) -> str:
         # Camera EXIF is wall time, but video timestamps ending in Z are UTC.
         # Order both in the clock used for the gallery's day/month headings.
         direction = "DESC" if sort == "captured-desc" else "ASC"
-        return f"""CASE WHEN substr(assets.meta_capture_time, -1) = 'Z'
-                       THEN strftime('%Y-%m-%dT%H:%M:%S', assets.meta_capture_time, 'localtime')
-                            || substr(assets.meta_capture_time, 20)
-                       ELSE assets.meta_capture_time END {direction}, assets.stem"""
+        # '+0 days' normalises e.g. Feb 29 in a non-leap year even on
+        # older SQLite. Sort impossible dates with the other undated rows.
+        # Convert only whole seconds to avoid rounding subsecond values up.
+        stamp = "assets.meta_capture_time"
+        day = f"substr({stamp}, 1, 10)"
+        return f"""CASE WHEN date({day}, '+0 days') = {day} THEN
+                       CASE WHEN substr({stamp}, -1) = 'Z'
+                            THEN strftime('%Y-%m-%dT%H:%M:%S', substr({stamp}, 1, 19), 'localtime')
+                                 || rtrim(substr({stamp}, 20), 'Z')
+                            ELSE {stamp} END
+                   END {direction}, assets.stem"""
     if sort == "rating-desc":
         return "CASE WHEN assets.app_rating IS NULL OR assets.app_rating = 0 THEN 1 ELSE 0 END, assets.app_rating DESC, assets.stem"
     # default: name-asc

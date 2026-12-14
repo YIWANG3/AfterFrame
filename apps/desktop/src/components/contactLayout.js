@@ -20,7 +20,7 @@ export function groupRuns(items, sort) {
     const last = runs.at(-1);
     const item = items[i];
     if (kind !== "date") {
-      const label = kind === "name" ? initial([...item.stem][0]) : item.app_rating || 0;
+      const label = kind === "name" ? initial([...(item.stem || "")][0] || "") : item.app_rating || 0;
       if (last && last.label === label) last.count++;
       else runs.push({ label, start: i, count: 1 });
       continue;

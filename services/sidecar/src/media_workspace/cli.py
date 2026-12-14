@@ -1856,6 +1856,7 @@ def _index_row(row, catalog) -> dict:
     data = dict(row)
     relative = data.pop("preview_relative_path")
     data["preview_path"] = str(catalog.root / relative) if relative else None
+    data["source_local"] = is_local_path(data["image_path"])
     data["image_metadata"] = {"width": data.pop("width"), "height": data.pop("height"),
                               "capture_time": data.pop("meta_capture_time")}
     data["exists_on_disk"] = bool(data["exists_on_disk"])
@@ -1870,8 +1871,23 @@ def _browse_payload(browse, catalog, args) -> list[dict]:
     the window are read whole; the others are their asset id alone."""
     asset_ids = json.loads(args.ids) if args.ids else None
     if args.gallery_index:
-        rows = browse(limit=-1, offset=0, gallery_index=True)
-        return [_index_row(row, catalog) for row in rows]
+        # resolve_catalog already resolved the root. Avoid a stat per preview.
+        payload = [_index_row(row, catalog) for row in browse(limit=-1, offset=0, gallery_index=True)]
+        if args.full_window:
+            # Keep visible cards whole in the same response. Match by ID
+            # even if an import changes the order between the two reads.
+            start, count = args.full_window
+            window = payload[start:start + count]
+            if window:
+                ids = [item["asset_id"] for item in window]
+                whole = {row["asset_id"]: row for row in browse(limit=len(ids), asset_ids=ids)}
+                for index, item in enumerate(window, start):
+                    if item["asset_id"] in whole:
+                        card = _browse_row_payload(whole[item["asset_id"]], catalog)
+                        if "added_at" in item:
+                            card["added_at"] = item["added_at"]
+                        payload[index] = card
+        return payload
     if not args.full_window:
         rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
         payload = [_browse_row_payload(row, catalog) for row in rows]

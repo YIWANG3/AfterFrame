@@ -231,7 +231,10 @@ export default function Gallery({
     observer.observe(element);
     return () => observer.disconnect();
   }, [!!header, items.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  const contentScrollTop = Math.max(0, scrollTop - headerHeight);
+  // The floating toolbar and filter bar change the actual top padding.
+  // Paint through the scroll-edge fade, but keep labels below the controls.
+  const [insets, setInsets] = useState({ top: 0, bottom: 0 });
+  const contentScrollTop = Math.max(0, scrollTop - headerHeight - insets.top);
   const selectionBaseRef = useRef([]);
   const selectedIdSet = useMemo(() => new Set(selectedAssetIds || []), [selectedAssetIds]);
   const dense = thumbSize < 120;
@@ -254,6 +257,8 @@ export default function Gallery({
     if (!containerRef.current) return undefined;
     const element = containerRef.current;
     const update = () => {
+      const style = getComputedStyle(element);
+      setInsets({ top: parseFloat(style.paddingTop), bottom: parseFloat(style.paddingBottom) });
       setContainerWidth(element.clientWidth);
       setViewportHeight(element.clientHeight);
       setScrollTop(element.scrollTop);
@@ -300,11 +305,11 @@ export default function Gallery({
   const runs = useMemo(() => dense ? groupRuns(items, sort) : null, [dense, items, sort]);
   const layout = useMemo(() => {
     if (!containerWidth) return null;
-    if (dense) return contactLayout(items, containerWidth, viewportHeight - 16, thumbSize, sort, runs);
+    if (dense) return contactLayout(items, containerWidth, viewportHeight - insets.top - insets.bottom, thumbSize, sort, runs);
     const build = { grid: buildGalleryGridLayout, tiles: buildTileLayout,
       justified: buildJustifiedGalleryLayout, waterfall: buildWaterfallLayout }[displayMode];
     return build(items, containerWidth, thumbSize);
-  }, [dense, displayMode, containerWidth, viewportHeight, items, thumbSize, sort, runs]);
+  }, [dense, displayMode, containerWidth, viewportHeight, insets.top, insets.bottom, items, thumbSize, sort, runs]);
   const layoutItems = useMemo(() => (layout?.positions || []).map((entry, index) => ({
     assetId: entry.item.asset_id, imagePath: entry.item.image_path, index, left: entry.left,
     top: entry.top, width: entry.width, height: (entry.height ?? entry.imgHeight) + (entry.captionHeight ?? CAPTION_HEIGHT),
@@ -362,7 +367,7 @@ export default function Gallery({
     handledRevealRef.current = revealAssetRequest;
 
     const viewportTop = containerRef.current.scrollTop - headerHeight;
-    const viewportBottom = viewportTop + containerRef.current.clientHeight;
+    const viewportBottom = viewportTop + containerRef.current.clientHeight - insets.top;
     const targetTop = target.top;
     const targetBottom = target.top + target.height;
     if (!center && targetTop >= viewportTop && targetBottom <= viewportBottom) return;
@@ -371,7 +376,7 @@ export default function Gallery({
     // A jump into a different grid has nothing to animate from, and a smooth
     // scroll across thousands of rows would load every thumbnail on the way.
     containerRef.current.scrollTo({ top: nextScrollTop, behavior: center || dense ? "auto" : "smooth" });
-  }, [selectedAssetId, layoutItems, revealAssetRequest, headerHeight, dense]);
+  }, [selectedAssetId, layoutItems, revealAssetRequest, headerHeight, insets.top, dense]);
 
   const pressed = useRef(null);
   const contactEvents = dense ? {
@@ -551,7 +556,8 @@ export default function Gallery({
       {header && <div ref={headerRef} onPointerDown={(event) => event.stopPropagation()}>{header}</div>}
       <div ref={contentRef} className="relative" style={{ height: totalHeight }} {...contactEvents}>
         {dense && layout ? (
-          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 16} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight - 16))}
+          <ContactSheet layout={layout} entries={visibleItems} width={containerWidth - 16} height={Math.max(0, Math.min(totalHeight - contentScrollTop, viewportHeight))}
+            offset={scrollTop - headerHeight} inset={insets.top}
             scroll={contentScrollTop} selected={selectedIdSet} primary={selectedAssetId} catalog={catalog}
             tiles={tiles} transition={transition} hitBoxes={hitBoxes} bust={previewBust} />
         ) : visibleItems.map((entry) => {

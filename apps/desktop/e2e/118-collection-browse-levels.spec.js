@@ -75,6 +75,49 @@ test("the title is the way back up, and ⌘↑ goes up one level", async () => {
   await expect(title()).toHaveText("Trips");
 });
 
+test("zooming below subcollections counts the strip height only once", async () => {
+  await row("Trips").click();
+  await expect(cards()).toHaveCount(3);
+  const slider = w().getByLabel("Thumbnail size");
+  await expect(strip()).toBeVisible();
+  await w().emulateMedia({ reducedMotion: "no-preference" });
+  try {
+    await slider.fill("96");
+    await slider.blur();
+    await w().keyboard.press("Home");
+    const sheet = w().getByTestId("contact-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator("..").locator("canvas[aria-hidden]")).toHaveCount(0);
+    // Observe the selection ring in the transient layer. The first tile
+    // stays in row one through the entire zoom, below the same header.
+    await w().evaluate(() => {
+      const proto = CanvasRenderingContext2D.prototype;
+      window.ringOffsets = [];
+      window.originalStroke = proto.strokeRect;
+      proto.strokeRect = function (x, y, width, height) {
+        if (this.canvas.matches("canvas[aria-hidden]") && this.canvas.parentElement?.querySelector("[data-testid=contact-sheet]")) {
+          window.ringOffsets.push(y - this.lineWidth / 2);
+        }
+        return window.originalStroke.call(this, x, y, width, height);
+      };
+    });
+    await slider.fill("88");
+    await slider.blur();
+    await expect.poll(() => w().evaluate(() => window.ringOffsets.length)).toBeGreaterThan(0);
+    const offsets = await w().evaluate(() => window.ringOffsets);
+    expect(Math.abs(offsets[0])).toBeLessThan(1);
+  } finally {
+    await w().evaluate(() => {
+      if (window.originalStroke) CanvasRenderingContext2D.prototype.strokeRect = window.originalStroke;
+      delete window.originalStroke;
+      delete window.ringOffsets;
+    });
+    await w().emulateMedia({ reducedMotion: null });
+    await w().keyboard.press("Escape");
+  }
+  await expect(cards()).toHaveCount(3);
+});
+
 test("a photo dropped on a collection in the strip joins it", async () => {
   const transfer = await w().evaluateHandle((id) => {
     const data = new DataTransfer();

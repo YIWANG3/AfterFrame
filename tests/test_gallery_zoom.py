@@ -11,11 +11,13 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
 
 from media_workspace.catalog import ensure_catalog
+from media_workspace.cli import _browse_payload
 from media_workspace.db import add_collection_items, connect, create_collection, init_db
 from media_workspace.db.browse import browse_collection, list_image_assets
 from media_workspace.year_tiles import CACHE_NAME, cached_sheets, thumbnail_sheet
@@ -60,6 +62,39 @@ class GalleryZoomTest(unittest.TestCase):
             for compact in (True, False):
                 rows = list_image_assets(self.db, "all", sort="captured-desc", gallery_index=compact)
                 self.assertEqual([row["asset_id"] for row in rows[:3]], ["A", "C", "B"])
+
+    def test_bad_calendar_dates_and_fractional_video_seconds(self) -> None:
+        for asset, stamp in [("A", "2025-03-12T02:00:00Z"), ("B", "2025-03-12T02:00:00.500Z"),
+                             ("C", "2025-01-01"), ("D", "2025-02-29"), ("E", None), ("F", "2024-02-29")]:
+            self.db.execute("UPDATE assets SET metadata_json=? WHERE asset_id=?",
+                            (json.dumps({"capture_time": stamp}), asset))
+        for compact in (True, False):
+            for order, expected in [("desc", "BACFDE"), ("asc", "DEFCAB")]:
+                with self.subTest(compact=compact, order=order):
+                    rows = list_image_assets(self.db, "all", sort=f"captured-{order}", gallery_index=compact)
+                    self.assertEqual("".join(r["asset_id"] for r in rows), expected)
+
+    def test_index_retains_drive_and_audio_identity_and_full_refresh_window(self) -> None:
+        self.db.execute("UPDATE image_lookup_registry SET image_path='/Volumes/nas/B.jpg' WHERE image_asset_id='B'")
+        self.db.execute("UPDATE assets SET exists_on_disk=1")
+        self._preview("A", "red")
+
+        def browse(**page):
+            return list_image_assets(self.db, "all", sort="name-asc", **page)
+
+        args = SimpleNamespace(ids=None, gallery_index=True, full_window=None, limit=180, offset=0)
+        compact = _browse_payload(browse, self.catalog, args)
+        self.assertFalse(compact[1]["source_local"])
+        self.assertIsNone(compact[1]["preview_path"])
+        args.gallery_index = False
+        full = _browse_payload(browse, self.catalog, args)
+        self.assertEqual(compact[0]["preview_path"], full[0]["preview_path"])
+        self.assertEqual(compact[-1]["modified_time"], full[-1]["modified_time"])
+        args.gallery_index = True
+        args.full_window = (1, 2)
+        refreshed = _browse_payload(browse, self.catalog, args)
+        self.assertEqual(refreshed[1:3], full[1:3])
+        self.assertEqual(refreshed[:1] + refreshed[3:], compact[:1] + compact[3:])
 
     def test_order_matches_browse_including_ties_missing_dates_and_nested_folders(self) -> None:
         parent = create_collection(self.db, "Trip")["collection_id"]

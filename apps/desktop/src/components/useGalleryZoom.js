@@ -57,6 +57,12 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
         setScrollTop(node.scrollTop);
       }
       setFlight(matchMedia("(prefers-reduced-motion: reduce)").matches ? null : { boxes, time: performance.now(), cards: !layout.pitch });
+    } else if (old?.atEnd && layout.positions.length > old.layout.positions.length
+      && layout.positions.at(-1).item.asset_id === old.layout.positions.at(-1).item.asset_id) {
+      // New imports inserted above the last row. Stay at the end only if
+      // the user was already there and the last photo hasn't changed.
+      node.scrollTop = node.scrollHeight;
+      setScrollTop(node.scrollTop);
     }
     // Hold only the mounted previews. The first zoom can start with these
     // pixels while the smaller sheets are still being read.
@@ -67,7 +73,8 @@ export function useGalleryZoom({ containerRef, contentRef, layout, thumbSize, di
         if (image) images.set(card.dataset.assetId, image);
       }
     }
-    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, images, scroll: node.scrollTop - headerHeight };
+    const atEnd = node.scrollTop > 0 && node.scrollHeight - node.clientHeight - node.scrollTop < 1;
+    previous.current = { size: thumbSize, pitch: layout.pitch, mode: displayMode, layout, images, atEnd, scroll: node.scrollTop - headerHeight };
   }, [layout, thumbSize, displayMode, viewportHeight, selectedAssetId, headerHeight, scrollTop, containerRef, contentRef, setScrollTop]);
 
   useLayoutEffect(() => {
