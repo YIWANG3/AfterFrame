@@ -4,7 +4,7 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { launchApp, closeApp, galleryCards, callToolOk } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, galleryCards, callToolOk } = require("./helpers/app");
 const { devPython } = require("../electron/sidecar/transport");
 
 let ctx, grid, firstId, firstCard;
@@ -51,18 +51,12 @@ async function interruptNextRead(kind) {
   }, kind);
 }
 
-async function resize(value) {
-  const slider = ctx.window.getByLabel("Thumbnail size");
-  await slider.fill(String(value));
-  await slider.blur();
-}
-
 for (const kind of ["page", "index", "bulk"]) {
   const when = { page: "before the first zoom", index: "during the first zoom", bulk: "without an ID list" };
   test(`the card keeps a pick received ${when[kind]}`, async () => {
     await interruptNextRead(kind);
     if (kind === "index") {
-      await resize(64);
+      await showContactSheet(ctx.window);
     } else if (kind === "bulk") {
       await ctx.window.evaluate((id) => window.mediaWorkspace.setAssetFlag([id], "pick"), firstId);
       await ctx.app.evaluate(({ BrowserWindow }) => {
@@ -73,10 +67,11 @@ for (const kind of ["page", "index", "bulk"]) {
     }
     await expect.poll(() => ctx.app.evaluate(() => !!globalThis.releaseBrowse)).toBe(true);
     if (kind === "index") await mark(firstId, "pick");
-    else await resize(64);
+    else await showContactSheet(ctx.window);
     await expect(grid).toHaveAttribute("data-count", "414");
     await release();
-    await resize(180);
+    await ctx.window.keyboard.press("Escape");
+    await expect(ctx.window.getByTestId("contact-sheet")).toHaveCount(0);
     await expect(firstCard).toHaveAttribute("data-flag", "pick");
     await expect(grid).toHaveAttribute("data-count", "414");
   });

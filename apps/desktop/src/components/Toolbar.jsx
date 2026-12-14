@@ -145,23 +145,27 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
   useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
 
   const current = SORT_OPTIONS.includes(sort) ? sort : null;
+  const label = current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback");
 
   return (
     <div ref={ref} className={cx("relative ml-1", compact && "compact-sort")}>
       {compact ? (
         <IconButton
           aria-label={t("toolbar.sortFallback")}
-          title={current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}
+          title={label}
           onClick={() => setOpen((c) => !c)}
         >
           <ArrowUpDown className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       ) : <button
         type="button"
-        className="flex h-8 w-[100px] cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
+        title={label}
+        aria-label={label}
+        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
         onClick={() => setOpen((c) => !c)}
       >
-        <span>{current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}</span>
+        <ArrowUpDown className="hidden h-3.5 w-3.5 stroke-[1.8]" aria-hidden="true" />
+        <span>{label}</span>
       </button>}
       {open && (
         <div className="absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>

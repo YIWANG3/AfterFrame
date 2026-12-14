@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards, callTool, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, galleryCards, callTool, importAndWait } = require("./helpers/app");
 
 const { clickLightboxControl, revealLightboxControl } = require("./helpers/lightbox");
 
@@ -136,9 +136,7 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
 
     // The smallest zoom still includes the selected audio in a mixed gallery.
     const trackId = await track.getAttribute("data-asset-id");
-    const slider = page.getByLabel("Thumbnail size");
-    await slider.fill("0");
-    await slider.blur();
+    await showContactSheet(page, 0);
     await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "4");
     await expect(page.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", trackId);
     await expect(page.locator("[data-inspector-variant]").locator(envelope)).toBeVisible();

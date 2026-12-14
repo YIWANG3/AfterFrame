@@ -5,7 +5,7 @@
 // link), and ⌘↑ goes up one.
 
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, callTool: mcpTool, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, atCiWindow, atWindowSize, callTool: mcpTool, galleryCards } = require("./helpers/app");
 
 let ctx;
 let assets;
@@ -66,7 +66,13 @@ test("the title is the way back up, and ⌘↑ goes up one level", async () => {
   await cards().first().click();
   await w().keyboard.press(`${mod}+ArrowUp`);
   await expect(title()).toHaveText("Trips / Japan", { timeout: 10_000 });
-  await title().locator(`[data-trail-id='${ids.trips}']`).click();
+  // With a selection and subfolders, the parent link must still be clickable
+  // next to the trash and fit buttons at the minimum window size.
+  await atCiWindow(ctx, async () => {
+    await expect(w().getByTestId("zoom-fit")).toBeVisible();
+    await expect(w().getByTestId("toolbar-delete")).toBeVisible();
+    await title().locator(`[data-trail-id='${ids.trips}']`).click();
+  });
   await expect(title()).toHaveText("Trips", { timeout: 10_000 });
   await expect(cards()).toHaveCount(3, { timeout: 10_000 });
   // At the top, ⌘↑ has nowhere to go: still Trips.
@@ -75,7 +81,8 @@ test("the title is the way back up, and ⌘↑ goes up one level", async () => {
   await expect(title()).toHaveText("Trips");
 });
 
-test("zooming below subcollections counts the strip height only once", async () => {
+// The two distinct pitches below require the full slider.
+test("zooming below subcollections counts the strip height only once", () => atWindowSize(ctx, [1440, 900], async () => {
   await row("Trips").click();
   await expect(cards()).toHaveCount(3);
   const slider = w().getByLabel("Thumbnail size");
@@ -116,7 +123,7 @@ test("zooming below subcollections counts the strip height only once", async () 
     await w().keyboard.press("Escape");
   }
   await expect(cards()).toHaveCount(3);
-});
+}));
 
 test("a photo dropped on a collection in the strip joins it", async () => {
   const transfer = await w().evaluateHandle((id) => {

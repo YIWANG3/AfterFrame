@@ -9,7 +9,7 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { launchApp, closeApp, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
 const { devPython } = require("../electron/sidecar/transport");
 
 const ORIGINAL = "image_1f9dab80c352819829ab31a8";
@@ -64,10 +64,7 @@ test.describe("Look-alikes", () => {
     // Only photos that look close: the copy, none of the merely ranked rest.
     await expect(window.locator("[data-testid='similar-asset']")).toHaveCount(1);
     // Zoom keeps similarity order and the same selection, including in the lightbox.
-    const slider = window.getByLabel("Thumbnail size");
-    await slider.fill("64");
-    await slider.blur();
-    await expect(window.getByTestId("contact-sheet")).toBeVisible();
+    await showContactSheet(window);
     await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", ORIGINAL);
     await window.keyboard.press("ArrowRight");
     await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", COPY);

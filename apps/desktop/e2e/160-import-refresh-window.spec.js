@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
-const { launchApp, closeApp, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, importThroughToolbar, galleryCards } = require("./helpers/app");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { writeUniqueJpeg } = require("./helpers/images");
 
@@ -184,10 +184,7 @@ test("after zooming back to cards, live refresh keeps the full order and request
     await w().getByRole("button", { name, exact: true }).click();
     await expect.poll(count).toBe(180);
   }
-  const slider = w().getByLabel("Thumbnail size");
-  await slider.fill("64");
-  await slider.blur();
-  await expect(w().getByTestId("contact-sheet")).toBeVisible();
+  await showContactSheet(w());
   await expect.poll(count).toBeGreaterThanOrEqual(BULK);
   const before = await count();
   await w().keyboard.press("End");
@@ -233,16 +230,13 @@ test("after zooming back to cards, live refresh keeps the full order and request
 test("a folder keeps its Added dates across live refreshes at both sizes", async () => {
   test.setTimeout(60_000);
   await w().getByTestId("sidebar-folder-scroll").locator('[data-collection-id="trip160"]').click();
-  const slider = w().getByLabel("Thumbnail size");
   const labels = scroller().getByTestId("year-label");
   const sheet = w().getByTestId("contact-sheet");
   await w().getByRole("button", { name: /^Imported/ }).click();
   await w().getByRole("button", { name: "Added ↓", exact: true }).click();
   await expect(w().getByRole("button", { name: "Added ↓", exact: true })).toBeVisible();
   const zoomOut = async () => {
-    await slider.fill("64");
-    await slider.blur();
-    await expect(sheet).toBeVisible();
+    await showContactSheet(w());
     await expect(scroller()).toHaveAttribute("data-count", "400");
     await expect(labels).toHaveText(["2022"]);
   };

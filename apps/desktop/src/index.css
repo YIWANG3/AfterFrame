@@ -591,7 +591,13 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 /* 单按钮的胶囊(排序 / 筛选 / 后台活动 / 加号):外壳不留内边距,按钮撑满,发丝边与填充重合 */
 .app-toolbar > .relative:not(.min-w-0) { padding: 0 3px; }
 .app-toolbar > .relative:not(.min-w-0) > button { height: 28px; min-width: 28px; border-radius: 999px; margin: 0; }
-.app-toolbar > .relative:not(.min-w-0) > button.w-\[100px\] { width: auto; padding: 0 14px; }
+.app-toolbar .toolbar-sort { padding: 0 14px; }
+/* Leave room for the parent collection link beside Delete and Fit. */
+@container toolbar (max-width: 540px) {
+  .app-toolbar .toolbar-sort { padding: 0; width: 28px; }
+  .toolbar-sort > span { display: none; }
+  .toolbar-sort > svg { display: block; }
+}
 .app-toolbar > .relative.ml-1 { margin-left: 0; }
 /* 搜索胶囊:label 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
    输入框撑满胶囊,focus 环画在胶囊(label)自身上,与外壳同心,四边等距 */
