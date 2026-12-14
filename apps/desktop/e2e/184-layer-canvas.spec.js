@@ -34,6 +34,20 @@ const note = (type, value) => {
 };
 const round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
 
+// A limit measured on one platform is not another's (R5's plan, 14.2 and 14.5): each is a
+// table by where it was measured, "software" where the GPU does not composite (CI's
+// windows-latest: gpu_compositing "disabled_software"), whatever the platform, else the
+// platform. One not measured yet goes by darwin's (this Mac's, R5's C0) until it is, and
+// says so in the annotations; its number comes from W1 on Windows or from the first CI run,
+// with where it came from beside it.
+let compositing = null;
+function limitOf(name, table) {
+  const key = compositing === "disabled_software" ? "software" : process.platform;
+  const measured = key in table;
+  note(`${name}: held to`, { key, measured, limit: measured ? table[key] : table.darwin, compositing });
+  return measured ? table[key] : table.darwin;
+}
+
 // The photos' grounds: a light grey the dark words stand on, and a mid grey a white glow
 // and a black shadow both show on.
 const PAPER = 200;
@@ -59,6 +73,7 @@ test.beforeAll(async () => {
     await writePlain(photos[key], how);
     await registerPhoto(ctx.window, photos[key]);
   }
+  compositing = (await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus())).gpu_compositing;
   // The handwriting modal's provider (24-handwriting): the mock one, set through the app's
   // own settings, which renders the words locally in the sidecar.
   await ctx.window.evaluate(() => window.mediaWorkspace.updateAiPreferences({
@@ -244,8 +259,8 @@ test("1: each text's hit box is round its ink, in several fonts, on two lines an
 // it at the fit's density would be seen. A stage that draws the text again at the screen's
 // density reads well above 1, one that stretches what it drew at the fit about 1. Measured
 // (R5's C0, the DOM's text): 6.34 in the default window, 6.00 in CI's, 5.73 with the layers
-// panel open; held above SHARP.
-const SHARP = 3;
+// panel open; held above SHARP (by platform: limitOf).
+const SHARP = { darwin: 3 };
 
 test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", async () => {
   await open(photos.paper);
@@ -274,7 +289,7 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
   const ratio = laplacianRms(ofNow) / laplacianRms(stretched);
   note("2: zoom, the box's width now over at the fit, and the sharpness against the fit stretched", { zoom: round(s.viewTransform?.scale ?? 1, 3), widths: round(box.width / fitBox.width, 3), ratio: round(ratio, 3), size: [now.w, now.h] });
   expect(box.width / fitBox.width, "zoomed in about 4 times").toBeGreaterThan(3.5);
-  expect(ratio).toBeGreaterThanOrEqual(SHARP);
+  expect(ratio).toBeGreaterThanOrEqual(limitOf("2", SHARP));
 });
 
 // ── 3: the stage's glow, shadow and outline are the file's ──────────────────
@@ -286,8 +301,14 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // quarter to spare, a ceiling R5's C4 brings down to what one drawing on both reads.
 // Measured (R5's C0, 2026-12-14; outlined text, gradient text, sticker): 15.7, 3.0, 2.2 in
 // the default window; 19.4, 6.1, 5.0 in CI's; 16.0, 3.8, 2.2 with the layers panel open.
+// By platform (limitOf): R4's first CI run saw the file's text unlike the page's on
+// windows-latest (a mean of 44.8 on bar-id's model, R4's review), so its entry may have to
+// come from the first CI run.
+// The search over REACH is for today's file, whose text sits a few px off the page's
+// (C0 finds it at [1, -2] device px in CI's window): from C4, where the stage is the file,
+// the text's best offset has to be [0, 0] and the search goes (R5's plan, 14.2 case 3).
 const REACH = 16;
-const LIMIT = { text: 24, sticker: 7 };
+const LIMIT = { darwin: { text: 24, sticker: 7 } };
 
 test("3: text and a sticker with a glow, a shadow and an outline: the stage against the file", async () => {
   test.setTimeout(120_000);
@@ -302,6 +323,7 @@ test("3: text and a sticker with a glow, a shadow and an outline: the stage agai
     },
   ];
   await putLayers(layers);
+  const limit = limitOf("3", LIMIT);
   const file = path.join(tmp, "fx.png");
   await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
@@ -342,7 +364,7 @@ test("3: text and a sticker with a glow, a shadow and an outline: the stage agai
       }
     }
     note(`3 ${layer.id}: mean difference where there is ink, at the best offset (the file moved by)`, { best: round(best), at: off, unmoved: round(apart(0, 0)) });
-    expect(best, layer.id).toBeLessThanOrEqual(LIMIT[layer.type]);
+    expect(best, layer.id).toBeLessThanOrEqual(limit[layer.type]);
   }
 });
 
