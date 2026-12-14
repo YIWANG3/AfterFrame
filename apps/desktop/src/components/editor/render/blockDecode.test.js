@@ -161,6 +161,10 @@ describe("decodeInWorker", () => {
       fail(message) {
         this.onerror?.({ message, preventDefault() {} });
       }
+
+      unreadable() {
+        this.onmessageerror?.({});
+      }
     }
     vi.stubGlobal("Worker", FakeWorker);
     return made;
@@ -241,6 +245,56 @@ describe("decodeInWorker", () => {
     expect(await next).toBe(fine);
     expect(made).toHaveLength(1);
     expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
+  it("refuses at once only for a deadline's length: then the next block is posted, and a worker stuck for good refuses again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    const stuck = decodeInWorker(blob, box, size);
+    const refused = expect(stuck).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await refused;
+    const [worker] = made;
+    // A second past the deadline: refused, not posted.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(decodeInWorker(blob, box, size)).rejects.toThrow("not answering");
+    expect(worker.posted).toHaveLength(1);
+    // A deadline's length past it: posted, and answered.
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    const probe = decodeInWorker(blob, box, size);
+    expect(worker.posted).toHaveLength(2);
+    const fine = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: fine });
+    expect(await probe).toBe(fine);
+    // Never answering again: the next block posted waits its deadline, and the one after it is
+    // refused at once.
+    const again = decodeInWorker(blob, box, size);
+    const late = expect(again).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await late;
+    await expect(decodeInWorker(blob, box, size)).rejects.toThrow("not answering");
+    expect(worker.posted).toHaveLength(3);
+    expect(made).toHaveLength(1);
+    expect(worker.terminate).not.toHaveBeenCalled();
+  });
+
+  it("takes a message the worker could not read as an answer: the next block is posted at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const made = stubWorker();
+    const { decodeInWorker, DECODE_DEADLINE_MS } = await load();
+    const stuck = decodeInWorker(blob, box, size);
+    const refused = expect(stuck).rejects.toThrow(`${DECODE_DEADLINE_MS} ms`);
+    await vi.advanceTimersByTimeAsync(DECODE_DEADLINE_MS);
+    await refused;
+    const [worker] = made;
+    worker.unreadable();
+    const next = decodeInWorker(blob, box, size);
+    expect(worker.posted).toHaveLength(2);
+    const fine = bitmap();
+    worker.answer(worker.posted[1], { ok: true, bitmap: fine });
+    expect(await next).toBe(fine);
+    expect(made).toHaveLength(1);
   });
 
   it("ends a worker that did not start, refuses the blocks it had, and makes another for the next", async () => {

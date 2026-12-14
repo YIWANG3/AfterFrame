@@ -149,23 +149,34 @@ export function fileOf(source, { fetch: get = fetchBlob } = {}) {
 // held the main thread for tens of seconds (the saves stalled on the macOS CI machine,
 // 2026-12-13: workers ended as they answered). A block answered after its deadline is
 // closed. A worker that never answered (it did not start) holds no context, and is ended.
-// One that has let a block pass its deadline is not ended either; until it answers again
-// (anything) it is taken to be stuck, and a block asked for meanwhile is refused at once,
-// not after a deadline of its own: the caller draws the photo decoded whole.
+// One that has let a block pass its deadline is not ended either. For a deadline's length
+// after that, until it answers (anything, a message it could not read too), it is taken to
+// be stuck, and a block asked for meanwhile is refused at once, not after a deadline of its
+// own: the caller draws the photo decoded whole. The first one asked for after that is
+// posted to it, and tells: answered, the worker goes on; let pass its deadline too, the
+// next deadline's length is refused again. A worker stuck for good then costs one wait for
+// a deadline in each deadline's length, not one for every block, and one that was only
+// slow is asked again.
 let blockWorker = null;
 let lastBlock = 0;
-let overdue = false;
+// When the worker last let a block pass its deadline (performance.now()), or null.
+let overdueAt = null;
 // Blocks asked for and not answered yet: id → { worker, resolve, reject, timer }.
 const waiting = new Map();
 
 function workerForBlocks() {
   if (blockWorker) return blockWorker;
   const worker = new Worker(new URL("./blockDecodeWorker.js", import.meta.url), { type: "module" });
-  overdue = false;
+  overdueAt = null;
   let answered = false;
+  // An answer of the block's it could not read: an answer still, the block's deadline is its.
+  worker.onmessageerror = () => {
+    answered = true;
+    if (blockWorker === worker) overdueAt = null;
+  };
   worker.onmessage = (event) => {
     answered = true;
-    if (blockWorker === worker) overdue = false;
+    if (blockWorker === worker) overdueAt = null;
     const { id, ok, bitmap, error } = event.data || {};
     const block = waiting.get(id);
     if (!block) {
@@ -196,7 +207,7 @@ function workerForBlocks() {
 
 export function decodeInWorker(blob, box, size, { bake = false } = {}) {
   return new Promise((resolve, reject) => {
-    if (blockWorker && overdue) {
+    if (blockWorker && overdueAt != null && performance.now() - overdueAt < DECODE_DEADLINE_MS) {
       reject(new Error("the block worker is not answering"));
       return;
     }
@@ -211,7 +222,7 @@ export function decodeInWorker(blob, box, size, { bake = false } = {}) {
     const id = lastBlock;
     const timer = setTimeout(() => {
       waiting.delete(id);
-      if (blockWorker === worker) overdue = true;
+      if (blockWorker === worker) overdueAt = performance.now();
       reject(new Error(`the block's decode did not answer in ${DECODE_DEADLINE_MS} ms`));
     }, DECODE_DEADLINE_MS);
     waiting.set(id, { worker, resolve, reject, timer });
