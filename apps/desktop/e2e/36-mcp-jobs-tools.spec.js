@@ -10,9 +10,9 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, callTool: mcpTool, galleryCards, importAndWait } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { TINY_JPEG, makeImportDir } = require("./helpers/images");
 
 let ctx;
@@ -30,7 +30,7 @@ test.beforeAll(async () => {
     prepareCatalog(catalogDir) {
       // No HD previews at all: generate_previews and the preview job must
       // actually render something below.
-      execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"), "DELETE FROM preview_entries WHERE kind = 'preview-hd'"]);
+      sqlite(path.join(catalogDir, "catalog.sqlite3"), "DELETE FROM preview_entries WHERE kind = 'preview-hd'");
       fs.rmSync(path.join(catalogDir, "previews-hd"), { recursive: true, force: true });
     },
   });

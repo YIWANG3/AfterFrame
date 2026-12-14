@@ -1,7 +1,7 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { captureElement } = require("./helpers/screenshot");
 
 test.describe("GPS priority and collage menu", () => {
@@ -11,7 +11,7 @@ test.describe("GPS priority and collage menu", () => {
       testName: "gps-location-menu",
       prepareCatalog(catalogDir) {
         // Seed a historic wrong annotation, not a mocked renderer response.
-        assetId = execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"), `
+        assetId = sqlite(path.join(catalogDir, "catalog.sqlite3"), `
           CREATE TEMP TABLE target AS SELECT asset_id FROM assets WHERE asset_type = 'image' LIMIT 1;
           UPDATE assets SET metadata_json = json_set(COALESCE(metadata_json, '{}'),
             '$.gps_latitude', 20.8795, '$.gps_longitude', -156.6899)
@@ -21,7 +21,7 @@ test.describe("GPS priority and collage menu", () => {
             SELECT asset_id, 'openai', 'test', 2, 'Landscape', '[]',
             '{"country":"United Kingdom","admin1":"Scotland","landmark":"Glen Coe","confidence":75}' FROM target;
           SELECT asset_id FROM target;
-        `], { encoding: "utf8" }).trim();
+        `);
       },
     }));
   });
