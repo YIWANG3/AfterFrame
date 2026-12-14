@@ -1,6 +1,6 @@
 // A disk image mounted under /Volumes stands in for an external drive or a
 // network share, and ejecting it for the drive going away (macOS only:
-// hdiutil). 147, 148, 149 and 165 use it.
+// hdiutil). Every spec that mounts one uses it.
 //
 // `hdiutil detach -force` now and then failed on CI's macOS runner, and with
 // its output thrown away nobody could say why. detachDiskImage() tries again
