@@ -4,6 +4,8 @@ import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
 import { parentDir } from "./components/editor/pathParts";
 import { importTargets } from "./utils/importTargets";
+import { skippedUnsupportedToast } from "./utils/skippedFiles";
+import { countWebSkipped, droppedFolders } from "./utils/webImport";
 import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 
 // Web save targets are blob URLs — show the human filename (carried in the
@@ -694,13 +696,18 @@ export default function App() {
         pendingWatchedCatchUpRef.current.clear();
         void runWatchedCatchUpRef.current?.(queued);
       }
-    } else if (fin.status === "failed" && fin.jobType === "import" && unavailableImportSource(fin.error)) {
-      // A folder of the import isn't there, or its drive went during it
-      // (#518): said in words, with what to do, not as the sidecar's error.
+    } else if (fin.jobType === "import" && (
+      (fin.status === "succeeded" && fin.result?.partial) ||
+      (fin.status === "failed" && unavailableImportSource(fin.error))
+    )) {
+      const partial = fin.status === "succeeded";
       const folder = unavailableImportSource(fin.error);
+      const failed = fin.result?.failed_sources || [folder];
       pushToast?.({
-        title: t("importSourceGone", { name: fileName(folder) || folder }),
-        message: t("importSourceGoneMsg"),
+        title: partial ? tNav("activity.importPartial") : t("importSourceGone", { name: fileName(folder) || folder }),
+        message: partial || failed.length > 1
+          ? t("importSourcesRetry", { names: failed.map((path) => fileName(path) || path).join(" · ") })
+          : t("importSourceGoneMsg"),
         ttl: 15_000,
         tone: "error",
       });
@@ -953,16 +960,29 @@ export default function App() {
     if (!event.dataTransfer?.files?.length) return;
     event.preventDefault();
     const paths = [];
-    let unsupported = 0;
-    for (const file of event.dataTransfer.files) {
+    const left = [];
+    // The desktop imports a dropped folder by its path. The web shell takes
+    // files only, and a folder would read as a file of no known type.
+    const folders = api.can("fileSystem") ? new Set() : droppedFolders(event.dataTransfer);
+    let skippedFolders = 0;
+    for (const [index, file] of Array.from(event.dataTransfer.files).entries()) {
+      if (folders.has(index)) {
+        skippedFolders += 1;
+        continue;
+      }
       const p = api.getPathForFile(file) || file.path;
       if (p) paths.push(p);
-      else unsupported += 1;
+      else left.push(file);
     }
-    // Web bridge accepts only images; tell the user instead of silently
-    // dropping their videos/RAWs (desktop resolves a path for everything).
-    if (unsupported > 0 && !api.can("video")) {
-      pushToast({ title: t("webUnsupportedFiles", { count: unsupported }), ttl: 6000 });
+    if (skippedFolders > 0) pushToast({ title: t("webFolderSkipped", { count: skippedFolders }), ttl: 6000 });
+    // The web bridge takes the photo formats only (utils/webImport.js): say
+    // what it left instead of dropping it without a word, RAW, video and audio
+    // as the desktop app's, any other type by extension. The desktop resolves
+    // a path for everything.
+    if (left.length && !api.can("video")) {
+      const { desktop, unsupported } = countWebSkipped(left);
+      if (desktop > 0) pushToast({ title: t("webUnsupportedFiles", { count: desktop }), ttl: 6000 });
+      if (unsupported.count > 0) pushToast(skippedUnsupportedToast(t, unsupported));
     }
     if (paths.length) workspace.addImagesFromPaths(paths);
   }
@@ -2081,7 +2101,8 @@ export default function App() {
                 <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-app/85 backdrop-blur-sm">
                   <div className="rounded-xl border-2 border-dashed border-[rgb(var(--accent-color))] bg-chrome/90 px-8 py-6 text-center shadow-overlay">
                     <div className="text-[15px] font-medium text-text">{t("drop.title")}</div>
-                    <div className="mt-1 text-[12px] text-muted2">{t("drop.subtitle")}</div>
+                    {/* The web shell takes photos, not folders (handleGalleryDrop). */}
+                    <div className="mt-1 text-[12px] text-muted2">{t(api.can("fileSystem") ? "drop.subtitle" : "drop.subtitleWeb")}</div>
                   </div>
                 </div>
               )}

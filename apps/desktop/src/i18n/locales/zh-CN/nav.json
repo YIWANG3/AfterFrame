@@ -482,6 +482,7 @@
     "queued": "排队中",
     "working": "处理中…",
     "workingProgress": "{{label}} · {{processed}}/{{total}}",
+    "importPartial": "导入部分完成",
     "finished": "{{label}}已完成",
     "ended": "{{label}}{{status}}",
     "status": {

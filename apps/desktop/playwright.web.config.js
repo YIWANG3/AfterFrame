@@ -10,6 +10,11 @@
 // The capture sort runs against the same four photos as the desktop test.
 // testMatch takes file names: a regular expression is matched against the
 // whole absolute path.
+//
+// The dev server compiles the app the first time a page asks for it, so the
+// first load of a fresh server is slower than a spec's 5 s waits allow on CI's
+// runner. dev-warmup (e2e-web/warm-dev-server.setup.js) makes that load once,
+// before the dev project's specs, whichever of them runs first or alone.
 const { defineConfig } = require("@playwright/test");
 
 module.exports = defineConfig({
@@ -19,7 +24,8 @@ module.exports = defineConfig({
   outputDir: "e2e-web/.artifacts",
   use: { trace: "retain-on-failure" },
   projects: [
-    { name: "dev", use: { baseURL: "http://127.0.0.1:5190" } },
+    { name: "dev-warmup", testMatch: "warm-dev-server.setup.js", use: { baseURL: "http://127.0.0.1:5190" } },
+    { name: "dev", dependencies: ["dev-warmup"], use: { baseURL: "http://127.0.0.1:5190" } },
     { name: "built", testMatch: ["08-try-phone.spec.js", "09-web-map.spec.js", "10-capture-sort.spec.js"], use: { baseURL: "http://127.0.0.1:5192" } },
   ],
   webServer: [

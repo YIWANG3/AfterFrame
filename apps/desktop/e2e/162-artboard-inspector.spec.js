@@ -739,19 +739,20 @@ test("the photo's row has a picture of it, made again once it is turned and not 
   }
   const before = await settledAt();
   expect(before).toBeGreaterThan(0);
+  // What a worker read is counted by the page: the pixel workers are kept and reused
+  // (inMemoryCopy), so the reads they answered are counted, not the workers made.
+  const readsBefore = await call("getWorkerReads");
 
   await window().evaluate(() => {
-    const log = { reads: [], copies: [], workers: [] };
+    const log = { reads: [], copies: [] };
     window.__rowThumbLog = log;
     const canvasProto = HTMLCanvasElement.prototype;
     const contextProto = CanvasRenderingContext2D.prototype;
     const { toDataURL } = canvasProto;
     const { getImageData, drawImage } = contextProto;
-    const RealWorker = window.Worker;
     window.__rowThumbUnhook = () => {
       Object.assign(canvasProto, { toDataURL });
       Object.assign(contextProto, { getImageData, drawImage });
-      window.Worker = RealWorker;
     };
     const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
     const sizeOf = (c) => `${c.width}x${c.height}`;
@@ -773,12 +774,6 @@ test("the photo's row has a picture of it, made again once it is turned and not 
       }
       return drawImage.call(this, source, ...rest);
     };
-    window.Worker = class extends RealWorker {
-      constructor(url, options) {
-        super(url, options);
-        log.workers.push(String(url));
-      }
-    };
   });
   try {
     await step(() => window().getByRole("button", { name: /90° L/ }).click());
@@ -787,7 +782,7 @@ test("the photo's row has a picture of it, made again once it is turned and not 
     const log = await window().evaluate(() => window.__rowThumbLog);
     expect(log.reads).toEqual([]);
     expect(log.copies).toEqual([]);
-    expect(log.workers.filter((url) => /readPixelsWorker/.test(url)).length).toBeGreaterThan(0);
+    expect(await call("getWorkerReads"), "copies a worker read").toBeGreaterThan(readsBefore);
     await expect(thumb).toBeVisible();
 
     // A text typed into: the photo as it is seen is the same.

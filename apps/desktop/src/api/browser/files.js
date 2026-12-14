@@ -5,11 +5,14 @@
 // browser downloads.
 
 import exifr from "exifr";
+import { countWebSkipped, webImportKind } from "../../utils/webImport";
 import { assets, emitCatalogChanged, hydrateAsset, jobStatus, newAssetId } from "./state";
 import { getInitialLocale } from "./settings";
 
 // Files staged for import, keyed by the pseudo-path handed to the app
-// (pickDirectories/getPathForFile return keys; startImport consumes them).
+// (pickDirectories/getPathForFile return keys; startImport consumes them):
+// { files: the photos to decode, refused: the files the web shell doesn't take
+// (utils/webImport.js), which the import counts when it ends }.
 const pendingFiles = new Map();
 let nextPathId = 1;
 
@@ -101,14 +104,27 @@ export async function ingestFile(file, source = "generated") {
   return hydrated;
 }
 
-function stageFiles(files) {
-  const images = Array.from(files || []).filter((f) => f.type.startsWith("image/") && !f.name.startsWith("._") && !(f.webkitRelativePath || "").split("/").includes("__MACOSX"));
-  if (!images.length) return null;
+// Stages what the user gave under one pseudo-path: the photos, and the files
+// the web shell doesn't take, which the import counts when it ends. Null for
+// nothing at all.
+function stageFiles(given) {
+  if (!given?.length) return null;
+  const files = [];
+  const refused = [];
+  for (const file of given) {
+    const kind = webImportKind(file);
+    if (kind === "image") files.push(file);
+    else if (kind !== "ignore") refused.push(file);
+  }
   const key = `/web-import/${nextPathId++}`;
-  pendingFiles.set(key, images);
+  pendingFiles.set(key, { files, refused });
   return key;
 }
 
+// accept="image/*": on a phone it opens the photo library, and iOS hands a HEIC
+// over as a JPEG only when accept doesn't name HEIC. On a Mac it offers RAW
+// files too; one chosen is counted, and named as the desktop app's, when the
+// import ends.
 function pickFiles() {
   return new Promise((resolve) => {
     const input = document.createElement("input");
@@ -124,21 +140,48 @@ function pickFiles() {
   });
 }
 
-// The one active import job; progress surfaces through getActiveJobs /
-// getImportStatus like a desktop sidecar import.
+// The import running now, or the last one; progress surfaces through
+// getActiveJobs / getImportStatus like a desktop sidecar import.
 let importJob = null;
+let nextImportId = 1;
+// Each ended import's account, until the job poller asks for it by id
+// (useJobs, once it sees the job gone): a second import can start before the
+// poller has seen the first one end, and the first one's report is its own.
+const endedImports = new Map();
 
-const importJobStatus = () => (importJob
+// An import's account, in the shape useImportPipeline reads the sidecar's:
+// nothing is ever in the catalog already here. skipped_unsupported: the types
+// the catalog doesn't import, by extension, as the sidecar counts them;
+// desktop_only: the RAW, video and audio files; both only the picker's (a drop
+// counts its own, in App). undecodable: the photos this browser couldn't
+// decode, by name.
+function importReport(job) {
+  const { desktop, unsupported } = countWebSkipped(job.refused);
+  return [{
+    key: "import",
+    label: "Import",
+    result: {
+      already_in_catalog: 0,
+      newly_added: job.done - job.undecodable.length,
+      skipped_unsupported: unsupported,
+      desktop_only: desktop,
+      undecodable: { count: job.undecodable.length, paths: [...job.undecodable] },
+    },
+  }];
+}
+
+const importJobStatus = (job) => (job
   ? jobStatus({
-    jobId: importJob.jobId,
-    running: importJob.running,
-    active: importJob.running,
-    status: importJob.status,
-    progress: importJob.progress,
-    startedAt: importJob.startedAt,
-    finishedAt: importJob.finishedAt,
+    jobId: job.jobId,
+    running: job.running,
+    active: job.running,
+    status: job.status,
+    progress: job.progress,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
     kind: "import",
-    result: { current_phase: { result: { processed: importJob.done, total: importJob.total } } },
+    phaseResults: job.running ? [] : importReport(job),
+    result: { current_phase: { result: { processed: job.done, total: job.total } } },
   })
   : jobStatus());
 
@@ -195,19 +238,21 @@ export const fileMethods = {
   // pickDirectories opens the browser file picker and returns a staged
   // pseudo-path; startImport ingests whatever was staged under those paths.
   // getPathForFile does the same per dropped File, so drag-drop import works.
+  // It has a path for a photo only (utils/webImport.js): the drop counts the
+  // RAW, video, audio and other files it has none for and says so (App), and
+  // passes over a macOS metadata companion without a word.
   pickDirectories: () => pickFiles(),
-  getPathForFile: (file) => {
-    const key = file?.type?.startsWith("image/") ? stageFiles([file]) : null;
-    return key || undefined;
-  },
+  getPathForFile: (file) => (webImportKind(file) === "image" ? stageFiles([file]) : undefined),
   startImport: async ({ imageDirs = [], rawDirs = [] } = {}) => {
     // A second drop while decoding extends this browser job. Count the
     // files yet to be read too, or two drops can exceed the session limit.
-    const files = [...imageDirs, ...rawDirs].flatMap((d) => {
-      const staged = pendingFiles.get(d) || [];
+    const staged = [...imageDirs, ...rawDirs].map((d) => {
+      const entry = pendingFiles.get(d) || { files: [], refused: [] };
       pendingFiles.delete(d);
-      return staged;
+      return entry;
     });
+    const files = staged.flatMap((entry) => entry.files);
+    const refused = staged.flatMap((entry) => entry.refused);
     const incoming = importJob?.running ? [...importJob.files.slice(importJob.done), ...files] : files;
     const existing = assets.filter(a => a.source === "user");
     if (existing.length + incoming.length > 30 ||
@@ -218,35 +263,53 @@ export const fileMethods = {
     }
     if (importJob?.running) {
       importJob.files.push(...files);
+      importJob.refused.push(...refused);
       importJob.total = importJob.files.length;
       importJob.progress = importJob.done / importJob.total;
-      return { ...importJobStatus(), queued: true };
+      return { ...importJobStatus(importJob), queued: true };
     }
-    importJob = {
-      jobId: `web-import-${Date.now()}`,
+    const job = {
+      jobId: `web-import-${nextImportId++}`,
       running: true, status: "running", progress: 0,
       files, done: 0, total: files.length,
+      refused, undecodable: [],
       startedAt: Date.now(), finishedAt: null,
     };
+    importJob = job;
     void (async () => {
-      for (const file of files) {
-        await ingestFile(file, "user");
-        importJob.done += 1;
-        importJob.progress = importJob.total ? importJob.done / importJob.total : 1;
+      // A second drop while this runs adds to job.files, and this loop reads them.
+      for (const file of job.files) {
+        // A file this browser can't decode (HEIC in Chrome, a damaged JPEG)
+        // stays out of the catalog and is named when the import ends.
+        let added = null;
+        try { added = await ingestFile(file, "user"); } catch { /* named below */ }
+        if (!added) job.undecodable.push(file.name);
+        job.done += 1;
+        job.progress = job.total ? job.done / job.total : 1;
       }
-      importJob.files = [];
-      importJob.running = false;
-      importJob.status = "succeeded";
-      importJob.finishedAt = Date.now();
+      job.files = [];
+      job.running = false;
+      job.status = "succeeded";
+      job.finishedAt = Date.now();
+      endedImports.set(job.jobId, importJobStatus(job));
       // Belt and suspenders alongside job-finish detection: force a browse
       // reload even if the poll never saw this (very fast) job.
       emitCatalogChanged("assets");
     })();
-    return importJobStatus();
+    return importJobStatus(job);
   },
 
   // ── jobs the sidecar would run ──
-  getImportStatus: async () => importJobStatus(),
+  // By id, the one asked about: an ended import's own account (once), or the
+  // running one's. No id: the latest.
+  getImportStatus: async (jobId) => {
+    const ended = jobId ? endedImports.get(jobId) : undefined;
+    if (ended) {
+      endedImports.delete(jobId);
+      return ended;
+    }
+    return !jobId || jobId === importJob?.jobId ? importJobStatus(importJob) : jobStatus({ jobId });
+  },
   getPreviewStatus: async () => jobStatus(),
   // No colour extraction in the browser: nothing to analyse, ever.
   getColorsStatus: async () => ({ ...jobStatus(), analyzed: 0, missing: 0 }),

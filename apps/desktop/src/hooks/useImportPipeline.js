@@ -9,7 +9,7 @@
 //   refreshDuringImport()          the grid again, lighter (useWorkspace, loadBrowser live)
 // `lastFinishedJob` is a hook argument because an effect keys off it.
 
-import { describeSkippedExtensions, describeUnreadableFiles } from "../utils/skippedFiles";
+import { describeUnreadableFiles, skippedUnsupportedToast } from "../utils/skippedFiles";
 import { useEffect, useEffectEvent, useRef } from "react";
 import api from "../api";
 import { collapseRootPaths, determineImportMode, fileName } from "../utils/format";
@@ -216,7 +216,7 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     const already = resolve?.result?.already_in_catalog || 0;
     const added = resolve?.result?.newly_added || 0;
     const { t, pushToast } = bridgeRef.current;
-    if (already > 0) {
+    if (already > 0 && !lastFinishedJob.result?.failed_sources?.length) {
       pushToast?.({
         title: added > 0
           ? t("importMixed", { added, already })
@@ -241,18 +241,14 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
     // type (a .docx in the folder, a .psb): said once, with what they were,
     // and a way to the list of what does import. Sidecars (.xmp, .thm) are
     // counted apart and not mentioned (docs/format-support-plan.md §4.4).
+    // The web shell has no library settings to open.
     const unsupported = resolve?.result?.skipped_unsupported;
     if (unsupported?.count > 0) {
-      pushToast?.({
-        title: t("importSkippedUnsupported", { count: unsupported.count }),
-        message: t("importSkippedUnsupportedMsg", { kinds: describeSkippedExtensions(unsupported.by_extension, t("importSkippedNoExtension")) }),
-        ttl: 9000,
-        actions: [{
-          label: t("importSupportedFormats"),
-          primary: true,
-          onClick: () => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "library" } })),
-        }],
-      });
+      pushToast?.(skippedUnsupportedToast(t, unsupported, api.can("libraryManagement") ? [{
+        label: t("importSupportedFormats"),
+        primary: true,
+        onClick: () => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "library" } })),
+      }] : undefined));
     }
     // Files the folder listed but the import couldn't open (no permission,
     // or a name a network drive lists and won't open): the rest came in, and
@@ -263,6 +259,23 @@ export default function useImportPipeline(bridgeRef, activeJobs, lastFinishedJob
         title: t("importUnreadable", { count: unreadable.count }),
         message: t("importUnreadableMsg", {
           names: describeUnreadableFiles(unreadable, (count) => t("importUnreadableMore", { count })),
+        }),
+        ttl: 15000,
+      });
+    }
+    // The web shell's own two (src/api/browser/files.js): the RAW, video and
+    // audio files the picker was given, which only the desktop app imports (a
+    // drop counts its own, in App), and photos this browser couldn't decode,
+    // by name.
+    const desktopOnly = resolve?.result?.desktop_only || 0;
+    if (desktopOnly > 0) pushToast?.({ title: t("webUnsupportedFiles", { count: desktopOnly }), ttl: 6000 });
+    const undecodable = resolve?.result?.undecodable;
+    if (undecodable?.count > 0) {
+      pushToast?.({
+        title: t("importUndecodable", { count: undecodable.count }),
+        message: t("importUndecodableMsg", {
+          count: undecodable.count,
+          names: describeUnreadableFiles(undecodable, (count) => t("importUnreadableMore", { count })),
         }),
         ttl: 15000,
       });

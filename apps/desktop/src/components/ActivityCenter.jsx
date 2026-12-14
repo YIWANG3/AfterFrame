@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { Button, cx, Z } from "../ui";
 import {
   Activity, X, Ban, FolderInput, Images, Sparkles, Wand2, FileSearch, ScanFace, Palette, Pause, Play,
-  CheckCircle2, XCircle, CircleSlash, RectangleVertical,
+  CheckCircle2, TriangleAlert, XCircle, CircleSlash, RectangleVertical,
   Copy, FileCheck, FolderSync,
 } from "lucide-react";
 
@@ -46,9 +46,12 @@ export function jobLine(job, t) {
   return name || (job.status === "queued" ? t("activity.queued") : t("activity.working"));
 }
 
+const partialImport = (job) => job.jobType === "import" && job.status === "succeeded" && job.result?.partial;
+
 // "Import failed", "导入已取消": the status word is translated too, never the
 // sidecar's own "failed"/"cancelled".
 export function finishedLine(job, t) {
+  if (partialImport(job)) return t("activity.importPartial");
   const label = t(`activity.jobs.${job.jobType}`, (JOB_META[job.jobType] || { label: job.jobType }).label);
   if (job.status === "succeeded") return t("activity.finished", { label });
   return t("activity.ended", { label, status: t(`activity.status.${job.status}`, { defaultValue: job.status || "" }) });
@@ -56,12 +59,12 @@ export function finishedLine(job, t) {
 
 function FinishedRow({ job }) {
   const { t } = useTranslation("nav");
-  const Icon = job.status === "succeeded" ? CheckCircle2 : job.status === "cancelled" ? CircleSlash : XCircle;
-  const tone = job.status === "succeeded" ? "text-green-500" : job.status === "cancelled" ? "text-muted2" : "text-red-400";
+  const Icon = partialImport(job) ? TriangleAlert : job.status === "succeeded" ? CheckCircle2 : job.status === "cancelled" ? CircleSlash : XCircle;
+  const tone = partialImport(job) ? "text-amber-500" : job.status === "succeeded" ? "text-green-500" : job.status === "cancelled" ? "text-muted2" : "text-red-400";
   return (
     <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted2" data-testid="activity-finished">
       <Icon className={`h-3.5 w-3.5 shrink-0 ${tone}`} />
-      <span className="min-w-0 flex-1 truncate">{finishedLine(job, t)}</span>
+      <span className="min-w-0 flex-1 truncate" title={job.result?.failed_sources?.join("\n")}>{finishedLine(job, t)}</span>
     </div>
   );
 }

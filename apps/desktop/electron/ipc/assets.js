@@ -113,6 +113,7 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
     const mode = opts.mode === "move" ? "move" : "copy";
     const assetIds = Array.isArray(opts.assetIds) ? opts.assetIds.filter(Boolean) : [];
     if (!opts.collectionId && !assetIds.length) return null;
+    const catalogPath = getCatalogState().currentCatalogPath;
     const entries = opts.collectionId ? await commands.collectionFiles(opts.collectionId) : await commands.assetFiles(assetIds);
     if (!entries?.length) return { status: "empty" };
     let folder = opts.folder;
@@ -132,8 +133,9 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
         entries,
         dest: folder,
         mode,
-        catalogPath: getCatalogState().currentCatalogPath,
-        relinkMoved: (moves) => commands.relinkMoved(moves),
+        catalogPath,
+        relinkMoved: (moves) => getCatalogState().currentCatalogPath === catalogPath
+          ? commands.relinkMoved(moves) : null,
         onProgress: (progress) => {
           // A few times a second is enough for a toast.
           const now = Date.now();
@@ -229,7 +231,6 @@ function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, 
   ipcMain.handle("workspace:delete-image-assets-from-disk", async (_event, payload) => deleteFromDisk({
     commands,
     assetIds: payload?.assetIds,
-    paths: payload?.paths,
     permanent: Boolean(payload?.permanent),
     files: payload?.permanent ? payload?.files : null,
     trashItem: (file) => shell.trashItem(file),

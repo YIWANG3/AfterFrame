@@ -29,8 +29,11 @@ test.describe("Frame template thumbnails", () => {
   });
 
   test("they are drawn in memory, one task at a time, with the photo in them", async () => {
+    // What a worker read is counted by the page: the pixel workers are kept and reused
+    // (inMemoryCopy), so the reads they answered are counted, not the workers made.
+    const readsBefore = await window.evaluate(() => window.__afterframeTest.getWorkerReads());
     await window.evaluate(() => {
-      const log = { thumbs: [], reads: [], copies: [], workers: [] };
+      const log = { thumbs: [], reads: [], copies: [] };
       window.__thumbLog = log;
       const inMemory = (canvas) => !!canvas.getContext("2d")?.getContextAttributes().willReadFrequently;
       const sizeOf = (c) => `${c.width}x${c.height}`;
@@ -59,13 +62,6 @@ test.describe("Frame template thumbnails", () => {
         }
         return drawImage.call(this, source, ...rest);
       };
-      const RealWorker = window.Worker;
-      window.Worker = class extends RealWorker {
-        constructor(url, options) {
-          super(url, options);
-          log.workers.push(String(url));
-        }
-      };
     });
     await window.evaluate(() => window.__afterframeTest.setTool("frame"));
     const cells = window.locator("[data-frame-template]");
@@ -80,7 +76,7 @@ test.describe("Frame template thumbnails", () => {
     // from comes out of a worker. (The 280 px copy of the preview is the
     // panel's photo-colour swatch, read when the panel opens.)
     expect(log.copies.filter((c) => c.onto !== "280x280" || c.source !== "1600x1000")).toEqual([]);
-    expect(log.workers.filter((url) => /readPixelsWorker/.test(url)).length).toBeGreaterThan(0);
+    expect(await window.evaluate(() => window.__afterframeTest.getWorkerReads()), "copies a worker read").toBeGreaterThan(readsBefore);
     expect(log.thumbs.length % count).toBe(0);
     // No two in one task.
     const tasks = log.thumbs.map((t) => t.task);

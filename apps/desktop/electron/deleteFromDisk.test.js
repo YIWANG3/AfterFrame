@@ -224,7 +224,7 @@ test("permanent: true never unlinks a file the confirmation didn't name: a path 
 });
 
 test("a JPG trashed before its RAW was refused leaves with the RAW alone once that is deleted for good", async () => {
-  const commands = sidecar({ jpg: "present", raw: "present" }, { jpg: "raw" }, "/Volumes/nas");
+  const commands = sidecar({ jpg: "missing", raw: "present" }, { jpg: "raw" }, "/Volumes/nas");
   const unlinked = [];
   const result = await deleteFromDisk({
     commands,
@@ -255,35 +255,86 @@ test("a merged pair goes together, and stays together when its RAW's drive isn't
   assert.deepEqual(result.offline, ["jpg2"]);
 });
 
-test("when the sidecar can't say, trash falls back as before, while permanent deletes nothing", async () => {
-  const commands = sidecar({});
-  commands.checkSources = async () => { throw new Error("busy"); };
+test("checks every file across the 500-id limit, including merged RAWs", async () => {
+  const ids = Array.from({ length: 502 }, (_, n) => String(n));
+  const commands = sidecar({}, { 0: "raw" });
+  const asked = [];
+  commands.checkSources = async ({ assetIds }) => {
+    asked.push(assetIds);
+    return Object.fromEntries(assetIds.slice(0, 500).map((id) => [id, {
+      image_path: id === "raw" ? "/p/raw.dng" : `/p/${id}.jpg`,
+      state: id === "0" || id === "501" ? "present" : "offline",
+    }]));
+  };
   const trashed = [];
   const result = await deleteFromDisk({
-    commands,
-    assetIds: ["a", "b", "a"],
-    paths: ["/p/a.jpg", "/p/b.jpg"],
-    trashItem: async (file) => { trashed.push(file); },
-    exists: () => true,
+    commands, assetIds: ids, exists: () => true, trashItem: async (file) => trashed.push(file),
   });
-  assert.deepEqual(trashed, ["/p/a.jpg", "/p/b.jpg"]);
-  assert.deepEqual(commands.deletedAsked, [["a", "b"]]);
-  assert.deepEqual(result.offline, []);
+  assert.ok(asked.every((batch) => batch.length <= 500));
+  assert.deepEqual(asked.flat().sort(), [...ids, "raw"].sort());
+  assert.deepEqual(trashed, ["/p/501.jpg"]);
+  assert.deepEqual(result.offline, ids.slice(0, 501));
+  assert.deepEqual(commands.deletedAsked.flat(), ["501"]);
+});
 
-  const commands2 = sidecar({});
-  commands2.checkSources = async () => { throw new Error("busy"); };
-  const refused = await deleteFromDisk({
-    commands: commands2,
-    assetIds: ["a"],
-    paths: ["/p/a.jpg"],
-    permanent: true,
-    files: { a: ["/p/a.jpg"] },
-    exists: () => true,
-    unlinkFile: async () => assert.fail("nothing is deleted for good unchecked"),
+test("a failed source or RAW lookup never falls back to deleting the supplied paths or records", async () => {
+  for (const lookup of ["checkSources", "rawPairFiles"]) {
+    for (const permanent of [false, true]) {
+      const commands = sidecar({ a: "present", b: "present" });
+      commands[lookup] = async () => { throw new Error("busy"); };
+      const touched = [];
+      const result = await deleteFromDisk({
+        commands, assetIds: ["a", "b", "a"], paths: ["/p/a.jpg", "/p/b.jpg"],
+        permanent, files: { a: ["/p/a.jpg"], b: ["/p/b.jpg"] },
+        trashItem: async (file) => touched.push(file), unlinkFile: async (file) => touched.push(file),
+        exists: () => true,
+      });
+      assert.deepEqual(touched, []);
+      assert.deepEqual(commands.deletedAsked, []);
+      assert.deepEqual(result.offline, ["a", "b"]);
+      assert.equal(result.permanentlyDeleted, 0);
+    }
+  }
+});
+
+test("missing replies keep both halves of a pair and every unchecked record", async () => {
+  const commands = sidecar({ jpg: "present", other: "present" }, { jpg: "raw" });
+  const trashed = [];
+  const result = await deleteFromDisk({
+    commands, assetIds: ["no-row", "jpg", "other"], exists: () => true,
+    trashItem: async (file) => trashed.push(file),
   });
-  assert.deepEqual(commands2.deletedAsked, []);
-  assert.deepEqual(refused.failed.map((entry) => entry.path), ["/p/a.jpg"]);
-  assert.equal(refused.permanentlyDeleted, 0);
+  assert.deepEqual(trashed, ["/p/other.jpg"]);
+  assert.deepEqual(result.offline, ["no-row", "jpg"]);
+  assert.deepEqual(commands.deletedAsked, [["other"]]);
+});
+
+test("a drive lost after check-sources keeps the photo and its RAW, even after permanent confirmation", async () => {
+  for (const permanent of [false, true]) {
+    const commands = sidecar({ jpg: "present", raw: "present", solo: "present" }, { jpg: "raw" });
+    const touched = [];
+    const result = await deleteFromDisk({
+      commands, assetIds: ["jpg", "solo"], permanent,
+      files: { jpg: ["/p/jpg.jpg", "/p/raw.dng"], solo: ["/p/solo.jpg"] },
+      exists: (file) => file === "/p/jpg.jpg",
+      trashItem: async (file) => touched.push(file), unlinkFile: async (file) => touched.push(file),
+    });
+    assert.deepEqual(touched, []);
+    assert.deepEqual(commands.deletedAsked, []);
+    assert.deepEqual(result.offline, ["jpg", "solo"]);
+  }
+});
+
+test("an unlink that loses the file after both checks keeps its record", async () => {
+  const commands = sidecar({ a: "present" });
+  const result = await deleteFromDisk({
+    commands, assetIds: ["a"], permanent: true, files: { a: ["/p/a.jpg"] },
+    exists: () => true,
+    unlinkFile: async () => { throw Object.assign(new Error("gone"), { code: "ENOENT" }); },
+  });
+  assert.deepEqual(commands.deletedAsked, []);
+  assert.equal(result.permanentlyDeleted, 0);
+  assert.deepEqual(result.failed.map((entry) => entry.path), ["/p/a.jpg"]);
 });
 
 test("nothing asked, nothing done", async () => {

@@ -220,4 +220,26 @@ test.describe("copy and move a collection's files", () => {
     const shelf = await w().evaluate(async () => (await window.mediaWorkspace.listCollections()).find((c) => c.name === "Shelf 12").collection_id);
     await expect.poll(() => w().evaluate((id) => window.mediaWorkspace.browseCollection(id, { limit: 10 }).then((rows) => rows.map((row) => row.asset_id)), shelf)).toEqual([soloId]);
   });
+
+  test("a source the app cannot remove after relinking stays on disk and the move is reported as incomplete", async () => {
+    const source = path.join(root, "Solo", "solo.jpg");
+    const out = path.join(root, "Again");
+    await ctx.app.evaluate((_, source) => {
+      const io = process.getBuiltinModule("node:fs").promises;
+      const unlink = io.unlink;
+      io.unlink = async (file) => {
+        if (file === source) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        return unlink(file);
+      };
+    }, source);
+    await pickFolder(out);
+    await card(soloId).click();
+    await fromGalleryMenu(soloId, "Move Files To…");
+    await expect(toasts().filter({ hasText: "Move incomplete" })).toBeVisible({ timeout: 15_000 });
+    await expect(toasts().filter({ hasText: "1 file may be in both folders" })).toBeVisible();
+    const target = path.join(out, "solo.jpg");
+    expect(fs.readFileSync(target)).toEqual(fs.readFileSync(source));
+    await expect(card(soloId)).toHaveAttribute("data-image-path", target);
+    expect((await detail(soloId)).app_rating).toBe(4);
+  });
 });

@@ -333,6 +333,25 @@ select {
   100% { background-position: -200% 0; }
 }
 
+/* The editor's "Saving…" spinner (EditorHeader): lucide's Loader, eight spokes clockwise from
+   the top, the one in front full and those behind it fainter, turned a spoke at a time, as the
+   macOS activity wheel. Not a smooth turn: an animation that changes every frame has the GPU
+   draw the window every frame, and on a slow GPU (the macOS CI machine's; a software one) a
+   save's readback waited behind those frames for tens of seconds (PR #610, 2026-12-13). In
+   steps the picture changes 8 times a second. Even spokes turned by one would not move. The
+   shading below takes lucide's path order, clockwise from the top (EditorHeader.test.jsx checks
+   it). */
+.spinner-steps { animation: spinner-steps 1s steps(8) infinite; }
+.spinner-steps > :nth-child(1) { opacity: 1; }
+.spinner-steps > :nth-child(2) { opacity: 0.2; }
+.spinner-steps > :nth-child(3) { opacity: 0.25; }
+.spinner-steps > :nth-child(4) { opacity: 0.3; }
+.spinner-steps > :nth-child(5) { opacity: 0.4; }
+.spinner-steps > :nth-child(6) { opacity: 0.55; }
+.spinner-steps > :nth-child(7) { opacity: 0.7; }
+.spinner-steps > :nth-child(8) { opacity: 0.85; }
+@keyframes spinner-steps { to { transform: rotate(360deg); } }
+
 /* Hide number input spinners */
 /* Transparent checkerboard background — used to indicate alpha channel,
    especially in the sticker library grid where each thumbnail is a PNG with

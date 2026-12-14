@@ -23,7 +23,8 @@
   "ratingFailed": "Could not save rating",
   "drop": {
     "title": "Drop to import",
-    "subtitle": "Files and folders will be added to the catalog"
+    "subtitle": "Files and folders will be added to the catalog",
+    "subtitleWeb": "Photos will be added to the catalog"
   },
   "welcome": {
     "title": "Welcome to AfterFrame",
@@ -107,7 +108,7 @@
   "diskDeletePermanentFailed_other": "Couldn't permanently delete {{count}} files",
   "diskDeleteOffline_one": "{{count}} photo wasn't deleted",
   "diskDeleteOffline_other": "{{count}} photos weren't deleted",
-  "diskDeleteOfflineMsg": "The drive or network share they're on isn't connected. They stay in the library; connect it and try again.",
+  "diskDeleteOfflineMsg": "AfterFrame couldn't verify the files. The photos are still in the library. Check the drive or network share and try again.",
   "copiedPath_one": "Path copied",
   "copiedPath_other": "{{count}} paths copied",
   "copiedName_one": "Name copied",
@@ -161,6 +162,11 @@
   "importUnreadable_other": "Couldn't read {{count}} files",
   "importUnreadableMsg": "{{names}}. The rest were imported. If other apps can't open them either, renaming them or copying them again where they're stored usually fixes it.",
   "importUnreadableMore": "+{{count}} more",
+  "importUndecodable_one": "Couldn't import 1 file",
+  "importUndecodable_other": "Couldn't import {{count}} files",
+  "importUndecodableMsg_one": "{{names}}. This browser can't open it.",
+  "importUndecodableMsg_other": "{{names}}. This browser can't open them.",
+  "importSourcesRetry": "Check access to {{names}} and import again. Photos already imported are safe.",
   "importSourceGone": "Couldn't import “{{name}}”",
   "importSourceGoneMsg": "Its drive or network share isn't connected (or was disconnected), or the folder has moved. Connect it and import again; what's already imported stays.",
   "importSupportedFormats": "Supported formats",
@@ -176,6 +182,8 @@
   "watchedCatchUpTitle_other": "{{count}} new files in synced folders",
   "watchedCatchUpMsg": "Importing them now…",
   "webUnsupportedFiles": "{{count}} file(s) skipped: video, audio and RAW require the desktop app",
+  "webFolderSkipped_one": "Skipped 1 folder: drop the photos inside it instead",
+  "webFolderSkipped_other": "Skipped {{count}} folders: drop the photos inside them instead",
   "smartCollection": {
     "saved": "Smart collection saved",
     "updated": "Smart collection updated",
@@ -261,6 +269,7 @@
     "moved_one": "Moved {{count}} photo to “{{folder}}”",
     "moved_other": "Moved {{count}} photos to “{{folder}}”",
     "copiedNone": "Nothing copied",
+    "incomplete": "Move incomplete",
     "movedNone": "Nothing moved",
     "files_one": "{{count}} file, RAWs included",
     "files_other": "{{count}} files, RAWs included",
@@ -272,8 +281,8 @@
     "missing_other": "{{count}} files missing",
     "copiedInstead_one": "{{count}} made by AfterFrame stays in the library, copied",
     "copiedInstead_other": "{{count}} made by AfterFrame stay in the library, copied",
-    "relinkFailed_one": "{{count}} file moved but not relinked: find it under Missing",
-    "relinkFailed_other": "{{count}} files moved but not relinked: find them under Missing",
+    "relinkFailed_one": "{{count}} file may be in both folders. Check before retrying.",
+    "relinkFailed_other": "{{count}} files may be in both folders. Check before retrying.",
     "copyFailed_one": "{{count}} file couldn't be copied: {{error}}",
     "copyFailed_other": "{{count}} files couldn't be copied: {{error}}",
     "moveFailed_one": "{{count}} file couldn't be moved: {{error}}",

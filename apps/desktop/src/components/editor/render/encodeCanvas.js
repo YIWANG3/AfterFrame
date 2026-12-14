@@ -9,23 +9,32 @@
 // OffscreenCanvas and encodes it, so the readback waits in the worker. The
 // encoder and quality are toBlob's, and the bytes come out the same.
 //
-// Where a worker, OffscreenCanvas or createImageBitmap is missing, or the
-// worker fails, the canvas is encoded on the main thread as before. So it is
-// when the snapshot or the worker does not answer within ENCODE_DEADLINE_MS,
-// as a save must end; the warning says which of the two did not answer. (The
-// saves that waited until the test gave up on CI, from 2026-11-30, were not
-// that: the main thread itself was held, where no deadline runs either, by the
-// Frame tool's thumbnails. See useFrameTool and inMemoryCopy.)
+// The canvas is encoded on the main thread, as before, only where a worker,
+// OffscreenCanvas or createImageBitmap is missing, no worker can start, the
+// worker refuses the encode (an `ok: false` answer), or there is no snapshot
+// to give it (createImageBitmap rejects). Where a worker that had encoded
+// before fails (it is replaced), or its answer cannot be read ("failed",
+// workerPool.js), the encode goes to a worker once more, from a fresh
+// snapshot; only a second failure in a row sends it to the main thread.
+//
+// Neither the snapshot nor the worker has a deadline any more: one that has not
+// answered in ENCODE_DEADLINE_MS is warned of and waited for still. The main
+// thread's encode would read the pixels back from the same GPU the worker waits
+// for, and freeze the window for as long (PR #610's saves on the macOS CI
+// machine, 2026-12-13: what the worker waits for is the window's frames, the
+// same as inMemoryCopy's reads). createImageBitmap does not wait for the GPU, so
+// a snapshot that late means the main thread itself was held, and its timer
+// would have fired late too. (#413 had given both a 15 s deadline that sent the
+// save to the main thread, for saves held on CI; the next such hold logged
+// neither deadline's warning.)
 //
 // A block of the canvas (`rect`, R3's slices: one drawn target cut into panels) is encoded
 // as a file of its own: the snapshot is of that block alone, and the main thread's encode
 // copies it onto a canvas its size first.
 
 import { canvasToBlob, encodeQuality, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
+import { workerPool } from "./workerPool";
 
-// A worker that could not even start (an origin that refuses it): every later
-// save goes straight to the main-thread encode.
-let workerUnavailable = false;
 // How many canvases were encoded, and how the last one was: "worker" or
 // "main", and as what ("jpeg", "png", "webp"). The e2e reads it.
 let encodes = 0;
@@ -41,66 +50,63 @@ const formatOf = (mimeType) => mimeType.replace(/^image\//, "");
 // Far longer than an encode takes (a 45 MP JPEG is about a second).
 export const ENCODE_DEADLINE_MS = 15_000;
 
+// The encode workers, kept and reused, never ended once they have answered
+// (workerPool.js says why). This reverses what was here, "one worker per
+// encode, ended when it answers: an idle worker would keep its GPU context
+// alive": ending a worker waits, on the main thread, for the GPU to finish that
+// context's work, and with the GPU taken by the window's frames that held the
+// saves on CI for tens of seconds. Two, so another encode is not held behind
+// one that waits.
+export const ENCODERS = 2;
+
+// An encode that "failed" in a worker (workerPool.js) is given to one once more.
+const WORKER_TRIES = 2;
+
+const encoders = workerPool(
+  () => new Worker(new URL("./encodeWorker.js", import.meta.url), { type: "module" }),
+  { cap: ENCODERS },
+);
+
 function canUseWorker() {
-  return !workerUnavailable
+  return encoders.available()
     && typeof Worker !== "undefined"
     && typeof OffscreenCanvas !== "undefined"
     && typeof createImageBitmap === "function";
 }
 
-// One worker per encode, ended when it answers: a save is seconds apart from
-// the next, and an idle worker would keep its GPU context alive.
-function encodeInWorker(bitmap, mimeType, quality) {
-  return new Promise((resolve, reject) => {
-    let worker;
-    try {
-      worker = new Worker(new URL("./encodeWorker.js", import.meta.url), { type: "module" });
-    } catch (error) {
-      workerUnavailable = true;
-      bitmap.close?.();
-      reject(error);
-      return;
-    }
-    const timer = setTimeout(() => {
-      worker.terminate();
-      reject(new Error(`the encode worker did not answer in ${ENCODE_DEADLINE_MS} ms`));
-    }, ENCODE_DEADLINE_MS);
-    worker.onmessage = (event) => {
-      clearTimeout(timer);
-      worker.terminate();
-      const { ok, buffer, error } = event.data || {};
-      if (ok) resolve(buffer);
-      else reject(new Error(error || "worker encode failed"));
-    };
-    worker.onerror = (event) => {
-      clearTimeout(timer);
-      event.preventDefault?.();
-      worker.terminate();
-      workerUnavailable = true;
-      reject(new Error(event.message || "encode worker failed to start"));
-    };
-    worker.postMessage({ bitmap, type: mimeType, quality }, [bitmap]);
-  });
+// The canvas's color space ("srgb", "display-p3"), where it has a 2D context: the
+// worker draws the snapshot on a canvas of the same space, so it is not converted
+// (encodeWorker.js). The editor's canvases are sRGB.
+function colorSpaceOf(canvas) {
+  return canvas.getContext?.("2d")?.getContextAttributes?.()?.colorSpace;
 }
 
-// A snapshot of the canvas, or of a block of it, or an error when there is none
-// in time. One that comes too late is closed.
-function snapshotCanvas(canvas, rect) {
-  return new Promise((resolve, reject) => {
-    let late = false;
-    const timer = setTimeout(() => {
-      late = true;
-      reject(new Error(`createImageBitmap did not answer in ${ENCODE_DEADLINE_MS} ms`));
-    }, ENCODE_DEADLINE_MS);
-    (rect ? createImageBitmap(canvas, rect.left, rect.top, rect.width, rect.height) : createImageBitmap(canvas)).then((bitmap) => {
-      clearTimeout(timer);
-      if (late) bitmap.close?.();
-      else resolve(bitmap);
-    }, (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
+// Resolves to the file's bytes; rejects where the worker could not start, could
+// not encode it, or failed (the error's `kind`, workerPool.js). One that is slow
+// is warned of once, and waited for.
+async function encodeInWorker(bitmap, mimeType, quality, colorSpace) {
+  const slow = setTimeout(() => {
+    console.warn(`[encodeCanvas] the encode worker has not answered in ${ENCODE_DEADLINE_MS} ms; still waiting for it`);
+  }, ENCODE_DEADLINE_MS);
+  try {
+    const { buffer } = await encoders.run({ bitmap, type: mimeType, quality, colorSpace }, [bitmap]);
+    return buffer;
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+// A snapshot of the canvas, or of a block of it. One that is slow is warned of
+// once, and waited for.
+async function snapshotCanvas(canvas, rect) {
+  const slow = setTimeout(() => {
+    console.warn(`[encodeCanvas] createImageBitmap has not answered in ${ENCODE_DEADLINE_MS} ms; still waiting for it`);
+  }, ENCODE_DEADLINE_MS);
+  try {
+    return await (rect ? createImageBitmap(canvas, rect.left, rect.top, rect.width, rect.height) : createImageBitmap(canvas));
+  } finally {
+    clearTimeout(slow);
+  }
 }
 
 // The block `rect` of a canvas on a canvas of its own, to the pixel. Released by
@@ -137,14 +143,19 @@ export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mim
     lastPath = path;
     lastFormat = formatOf(mimeType);
   };
-  if (canUseWorker()) {
+  for (let tries = 1; tries <= WORKER_TRIES && canUseWorker(); tries += 1) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);
-      const buffer = await encodeInWorker(bitmap, mimeType, quality);
+      const buffer = await encodeInWorker(bitmap, mimeType, quality, colorSpaceOf(canvas));
       counted("worker");
       return buffer;
     } catch (error) {
-      console.warn("[encodeCanvas] encoding on the main thread instead:", error?.message || error);
+      // "failed": a worker that had worked failed (another takes its place), or its
+      // answer could not be read (workerPool.js). Anything else (no worker can start,
+      // an `ok: false`, no snapshot) is the main thread's.
+      const again = error?.kind === "failed" && tries < WORKER_TRIES;
+      console.warn(`[encodeCanvas] ${again ? "the encode worker failed; trying a worker again" : "encoding on the main thread instead"}:`, error?.message || error);
+      if (!again) break;
     }
   }
   const blob = await encodeOnMainThread(canvas, mimeType, quality, rect);

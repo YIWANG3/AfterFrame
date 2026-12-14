@@ -19,15 +19,16 @@
 //
 // Which files are a photo's, and whether they answer, the sidecar says
 // (check-sources); a merged RAW+JPG pair is one photo, and its RAW goes with
-// it. When the sidecar can't say, the paths the renderer sent are trashed and
-// every photo leaves the catalog, as before; `permanent` then deletes nothing.
+// it. Without an answer for every file of a photo, leave the photo alone.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const originals = require("./media/originalFiles");
 const { networkVolumeOf } = require("./networkVolume");
+const { CHECK_SOURCES_MAX } = require("./sidecar/commands");
 
-const UNREACHABLE = new Set(["offline", "unknown"]);
+// Each photo can have a merged RAW. Keep both in the same source check.
+const BATCH_SIZE = CHECK_SOURCES_MAX / 2;
 const PERMISSION_OR_BUSY_CODES = new Set(["EACCES", "EPERM", "EROFS", "EBUSY", "ETXTBSY"]);
 // shell.trashItem rejects with the system's sentence and no code. What it
 // says on macOS 26 (measured, en and zh-Hans):
@@ -73,17 +74,50 @@ async function defaultCanUnlink(file) {
   try {
     await fs.promises.access(path.dirname(file), fs.constants.W_OK);
     return true;
-  } catch (err) {
-    return !PERMISSION_OR_BUSY_CODES.has(err?.code);
+  } catch {
+    return false; // A disconnected share cannot confirm it is writable.
   }
 }
 
-async function defaultUnlink(file) {
+// Only a definite absence can corroborate a "missing" answer. In
+// particular, statOrNull would turn a lost connection into absence too.
+async function fileExists(file) {
   try {
-    await fs.promises.unlink(file);
+    await originals.stat(file);
+    return true;
   } catch (err) {
-    if (err?.code !== "ENOENT") throw err;
+    return err?.code === "ENOENT" ? false : null;
   }
+}
+
+// A drive can drop after check-sources. Check both halves before touching
+// either, including files already trashed in the first pass.
+async function stillMatches(own, exists) {
+  if (!own) return false;
+  for (const { file, state } of own) {
+    if ((await exists(file)) !== (state === "present")) return false;
+  }
+  return true;
+}
+
+async function checkBatch(commands, ids) {
+  const pairs = await commands.rawPairFiles(ids);
+  const rawOf = new Map(pairs.map((pair) => [pair.asset_id, pair]));
+  const states = await commands.checkSources({ assetIds: [...ids, ...pairs.map((pair) => pair.raw_asset_id)] });
+  const files = new Map();
+  for (const id of ids) {
+    const raw = rawOf.get(id);
+    const own = [{ file: states[id]?.image_path, state: states[id]?.state, raw: false }];
+    if (raw) {
+      const source = states[raw.raw_asset_id];
+      if (!source || source.image_path !== raw.raw_path) continue;
+      own.push({ file: raw.raw_path, state: source.state, raw: true });
+    }
+    if (own.every(({ file, state }) => file && (state === "present" || state === "missing"))) {
+      files.set(id, own);
+    }
+  }
+  return files;
 }
 
 // The files the renderer was told about, per photo: { assetId: [path, …] }.
@@ -107,23 +141,16 @@ const EMPTY = Object.freeze({
 async function deleteFromDisk({
   commands,
   assetIds,
-  paths = [],
   trashItem,
-  exists = originals.exists,
+  exists = fileExists,
   permanent = false,
   files = null,
-  unlinkFile = defaultUnlink,
+  unlinkFile = fs.promises.unlink,
   canUnlink = defaultCanUnlink,
   onNetworkVolume = defaultOnNetworkVolume,
 }) {
   const ids = [...new Set((assetIds || []).filter(Boolean))];
   if (!ids.length) return { ...EMPTY };
-  const pairs = (await commands.rawPairFiles(ids).catch(() => [])) || [];
-  const rawOf = new Map(pairs.filter((pair) => pair?.raw_path).map((pair) => [String(pair.asset_id), pair]));
-  const asked = [...ids, ...[...rawOf.values()].map((pair) => pair.raw_asset_id).filter(Boolean)];
-  const states = typeof commands.checkSources === "function"
-    ? await commands.checkSources({ assetIds: asked }).catch(() => null)
-    : null;
 
   // One look at the mounts per folder, not per file.
   const networkByDir = new Map();
@@ -139,14 +166,12 @@ async function deleteFromDisk({
   // → "ok" (gone), "no-trash" (its volume has no Trash, and it could be
   // deleted) or "failed".
   const removeFile = async (file) => {
-    if (!(await exists(file))) return "ok";
     if (permanent) {
       try {
         await unlinkFile(file);
         permanentlyDeleted += 1;
         return "ok";
       } catch (err) {
-        if (err?.code === "ENOENT") return "ok";
         failed.push({ path: file, error: err?.message || String(err) });
         return "failed";
       }
@@ -161,65 +186,39 @@ async function deleteFromDisk({
     }
   };
 
-  if (!states) {
-    // Without the sidecar nothing says which files are the photos': nothing
-    // is deleted for good on the renderer's word alone.
-    if (permanent) {
-      const named = approvedFiles(files);
-      const unchecked = [...new Set(ids.flatMap((id) => [...(named.get(id) || [])]))];
-      return { ...EMPTY, failed: unchecked.map((file) => ({ path: file, error: "Couldn't check the photo's files" })) };
-    }
-    const all = [...new Set([...(paths || []), ...[...rawOf.values()].map((pair) => pair.raw_path)].filter(Boolean))];
-    for (const file of all) await removeFile(file);
-    const deleted = await commands.deleteImageAssets(ids);
-    return { ...EMPTY, deleted, trashed, failed };
-  }
-
   const approved = permanent ? approvedFiles(files) : null;
-  const offline = [];
-  const going = [];
+  const offline = []; // Includes files we could not check, as with an unknown source state.
+  const deleted = [];
   const trashUnsupported = [];
-  for (const id of ids) {
-    const raw = rawOf.get(id);
-    const own = [
-      { file: states[id]?.image_path, state: states[id]?.state, raw: false },
-      ...(raw ? [{ file: raw.raw_path, state: states[raw.raw_asset_id]?.state, raw: true }] : []),
-    ].filter((entry) => entry.file);
-    if (own.some((entry) => UNREACHABLE.has(entry.state))) {
+  const removePhoto = async (id, own) => {
+    if (!(await stillMatches(own, exists))) {
       offline.push(id);
-      continue;
+      return false;
     }
-    if (permanent) {
-      // Exactly the files the second confirmation counted: one of the
-      // photo's that it didn't name and that is still there keeps the photo.
-      const named = approved.get(id) || new Set();
-      let ok = true;
-      for (const entry of own) {
-        if (named.has(entry.file)) {
-          if ((await removeFile(entry.file)) !== "ok") { ok = false; break; }
-        } else if (await exists(entry.file)) {
-          failed.push({ path: entry.file, error: "Not among the files confirmed for permanent deletion" });
-          ok = false;
-          break;
-        }
-      }
-      if (ok) going.push(id);
-      continue;
-    }
-    // Every file is offered to the Trash; a photo whose files the Trash
-    // refused only for want of one is returned with exactly those files.
     const noTrash = [];
-    let ok = true;
     for (const entry of own) {
+      if (entry.state === "missing") continue;
+      if (permanent && !approved.get(id)?.has(entry.file)) {
+        failed.push({ path: entry.file, error: "Not among the files confirmed for permanent deletion" });
+        return false;
+      }
       const outcome = await removeFile(entry.file);
+      if (outcome === "failed") return false;
       if (outcome === "no-trash") noTrash.push({ path: entry.file, raw: entry.raw });
-      else if (outcome === "failed") { ok = false; break; }
     }
-    if (!ok) continue;
     if (noTrash.length) trashUnsupported.push({ assetId: id, files: noTrash });
-    else going.push(id);
+    return !noTrash.length;
+  };
+
+  for (let start = 0; start < ids.length; start += BATCH_SIZE) {
+    const batch = ids.slice(start, start + BATCH_SIZE);
+    const checked = await checkBatch(commands, batch).catch(() => null);
+    const going = [];
+    for (const id of batch) {
+      if (await removePhoto(id, checked?.get(id))) going.push(id);
+    }
+    if (going.length) deleted.push(...await commands.deleteImageAssets(going));
   }
-  const deleted = going.length ? await commands.deleteImageAssets(going) : [];
   return { deleted, trashed, permanentlyDeleted, failed, offline, trashUnsupported };
 }
 

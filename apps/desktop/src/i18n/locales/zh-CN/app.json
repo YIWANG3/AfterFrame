@@ -21,7 +21,8 @@
   "ratingFailed": "评分保存失败",
   "drop": {
     "title": "拖放以导入",
-    "subtitle": "文件和文件夹将被添加到图库"
+    "subtitle": "文件和文件夹将被添加到图库",
+    "subtitleWeb": "照片将被添加到图库"
   },
   "welcome": {
     "title": "欢迎使用 AfterFrame",
@@ -97,7 +98,7 @@
   "diskDeletePermanentFailed_one": "有 {{count}} 个文件未能永久删除",
   "diskDeletePermanentFailed_other": "有 {{count}} 个文件未能永久删除",
   "diskDeleteOffline_other": "{{count}} 张照片没有删除",
-  "diskDeleteOfflineMsg": "它们所在的硬盘或网络共享没有连接，照片仍留在图库中。连接后再试。",
+  "diskDeleteOfflineMsg": "无法确认原文件的状态，照片仍留在图库中。请检查硬盘或网络共享的连接后重试。",
   "copiedPath_other": "已复制 {{count}} 个路径",
   "copiedName_other": "已复制 {{count}} 个名称",
   "copiedFiles_other": "已拷贝 {{count}} 张照片",
@@ -138,6 +139,9 @@
   "importUnreadable_other": "有 {{count}} 个文件读不出来",
   "importUnreadableMsg": "{{names}}。其余文件已导入。如果用别的程序也打不开，到存放它们的磁盘或 NAS 上重命名或重新拷贝一次，通常就能读了。",
   "importUnreadableMore": "等另外 {{count}} 个",
+  "importUndecodable_other": "有 {{count}} 个文件没能导入",
+  "importUndecodableMsg": "{{names}}，当前浏览器打不开。",
+  "importSourcesRetry": "请确认能访问「{{names}}」后重新导入。已导入的照片会保留。",
   "importSourceGone": "无法导入「{{name}}」",
   "importSourceGoneMsg": "它所在的硬盘或网络共享没有连接（或中途断开了），也可能文件夹被挪走了。连上后重新导入即可，已导入的照片会保留。",
   "importSupportedFormats": "支持的格式",
@@ -153,6 +157,7 @@
   "watchedCatchUpTitle_other": "自动同步的文件夹有 {{count}} 个新文件",
   "watchedCatchUpMsg": "正在导入",
   "webUnsupportedFiles": "已跳过 {{count}} 个文件，视频、音频和 RAW 请使用桌面版",
+  "webFolderSkipped_other": "已跳过 {{count}} 个文件夹，请拖入里面的照片",
   "smartCollection": {
     "saved": "已保存智能合集",
     "updated": "已更新智能合集",
@@ -229,13 +234,14 @@
     "copied_other": "已把 {{count}} 张照片拷贝到「{{folder}}」",
     "moved_other": "已把 {{count}} 张照片移动到「{{folder}}」",
     "copiedNone": "没有拷贝任何文件",
+    "incomplete": "移动未完成",
     "movedNone": "没有移动任何文件",
     "files_other": "含配对的 RAW，共 {{count}} 个文件",
     "renamed_other": "{{count}} 张重名，加了编号",
     "alreadyThere_other": "{{count}} 个文件本来就在这个文件夹",
     "missing_other": "{{count}} 个文件缺失",
     "copiedInstead_other": "{{count}} 张 AfterFrame 做的照片留在图库里，拷贝了一份",
-    "relinkFailed_other": "{{count}} 个文件已移动但没接回图库，可在「缺失」里重新连接",
+    "relinkFailed_other": "{{count}} 个文件可能同时保留在两个文件夹中，请检查后再重试。",
     "copyFailed_other": "{{count}} 个文件没能拷贝：{{error}}",
     "moveFailed_other": "{{count}} 个文件没能移动：{{error}}",
     "empty": "这个合集里没有照片",

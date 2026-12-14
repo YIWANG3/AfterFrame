@@ -2261,7 +2261,12 @@ def _cmd_catalog_roots(args, connection, catalog, parser):
 
 def _cmd_register_roots(args, connection, catalog, parser):
     for root_path in args.path:
-        upsert_catalog_root(connection, args.root_type, root_path.resolve(), commit=False)
+        try:
+            upsert_catalog_root(connection, args.root_type, root_path, commit=False)
+        except OSError:
+            # A disconnected share can fail even during path resolution.
+            # The import still receives every selection and reports failures.
+            continue
     connection.commit()
     payload = [
         {

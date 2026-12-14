@@ -743,6 +743,14 @@ def _is_tombstoned(connection, tombstones: dict[str, tuple[int, float]], path: P
     return False
 
 
+@dataclasses.dataclass
+class ImportSources:
+    """Roots that finished or failed. A skipped offline watch is neither."""
+
+    completed: list[Path] = dataclasses.field(default_factory=list)
+    failed: list[Path] = dataclasses.field(default_factory=list)
+
+
 def resolve_image_batch(
     connection,
     image_dirs: list[Path],
@@ -755,6 +763,7 @@ def resolve_image_batch(
     batch_callback=None,
     skip_unchanged: bool = False,
     require_sources: bool = False,
+    sources: ImportSources | None = None,
 ) -> dict[str, Any]:
     """Index every media file under `image_dirs`. With `batch_callback`, the
     files are committed and handed on in batches as they are indexed
@@ -771,12 +780,10 @@ def resolve_image_batch(
     file still counts as already in the catalog, is paired as before, and
     goes on with its batch, so a missing thumbnail is still repaired.
 
-    A drive that goes while its folder is walked or read ends the import
-    with ImportSourceUnavailable (#518), whatever started it. With
-    `require_sources` (an import the user asked for), so does a folder or
-    file of `image_dirs` that isn't there when it starts, before anything
-    is indexed; an automatic import passes it over, as a watched folder on
-    a drive that isn't plugged in is no news."""
+    A caller that supplies `sources` wants independent sources (#518):
+    record a missing or disconnected root and continue with the others. Other
+    callers still fail fast. A watched root already absent at the start is
+    silently skipped unless `require_sources` is set."""
     thresholds = thresholds or Thresholds()
     counts: dict[str, int] = {
         "auto_bound": 0,
@@ -814,28 +821,27 @@ def resolve_image_batch(
     skipped = new_skip_counts()
     # os.path.exists, not Path.exists: a dropped share answers "Socket is not
     # connected", which Path.exists raises.
-    absent = [image_dir for image_dir in image_dirs if not os.path.exists(image_dir)]
-    if require_sources and absent:
-        raise ImportSourceUnavailable(absent[0])
+    absent = {root: None for root in image_dirs if not os.path.exists(root)}
+    if require_sources and absent and sources is None:
+        raise ImportSourceUnavailable(next(iter(absent)))
     sidecars_by_dir: dict[Path, dict[str, Path]] = {}
     symlinks: set[Path] = set()
-    walks = [
-        (
-            image_dir,
-            []
-            if image_dir in absent
-            else list(
-                iter_image_files(
-                    [image_dir.resolve()],
-                    skipped,
-                    strict=True,
-                    sidecars_by_dir=sidecars_by_dir,
-                    symlinks=symlinks,
-                )
-            ),
-        )
-        for image_dir in image_dirs
-    ]
+    walks = []
+    for image_dir in image_dirs:
+        if image_dir in absent:
+            if require_sources and sources is not None:
+                sources.failed.append(image_dir)
+            continue
+        try:
+            files = list(iter_image_files(
+                [image_dir], skipped, strict=True, sidecars_by_dir=sidecars_by_dir, symlinks=symlinks,
+            ))
+        except (ImportSourceUnavailable, OSError):
+            if sources is None:
+                raise
+            sources.failed.append(image_dir)
+            continue
+        walks.append((image_dir, files))
     total = sum(len(files) for _, files in walks)
     report_progress(progress_callback, phase="resolve_images", processed=0, total=total, status_counts=counts)
 
@@ -918,116 +924,137 @@ def resolve_image_batch(
 
     try:
         for image_dir, files in walks:
-            active_files = files
-            file_positions = {p: idx for idx, p in enumerate(files)} if known_rows else {}
-            next_stat_idx = 0
-            stat_cache.clear()
-            # A folder is a root whatever it holds; a lone file only when it is
-            # one the catalog imports (a dropped .docx was registered as a root).
-            if persist_roots and (image_dir.is_dir() or image_dir.suffix.lower() in MEDIA_EXTENSIONS):
-                upsert_catalog_root(connection, "image", image_dir.resolve(), commit=False)
-            # Metadata is read one file at a time below; ExifTool reads the next
-            # few meanwhile.
-            for path in exiftool.read_ahead(files, wanted=wanted):
-                if respect_tombstones or validate_sources:
-                    if _is_tombstoned(connection, tombstones, path):
+            changed_start = len(changed_paths)
+            try:
+                active_files = files
+                file_positions = {p: idx for idx, p in enumerate(files)} if known_rows else {}
+                next_stat_idx = 0
+                stat_cache.clear()
+                # A folder is a root whatever it holds; a lone file only when it is
+                # one the catalog imports (a dropped .docx was registered as a root).
+                if persist_roots and (image_dir.is_dir() or image_dir.suffix.lower() in MEDIA_EXTENSIONS):
+                    upsert_catalog_root(connection, "image", image_dir.resolve(), commit=False)
+                # Metadata is read one file at a time below; ExifTool reads the next
+                # few meanwhile.
+                for path in exiftool.read_ahead(files, wanted=wanted):
+                    if respect_tombstones or validate_sources:
+                        if _is_tombstoned(connection, tombstones, path):
+                            processed += 1
+                            skipped_deleted += 1
+                            report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                            continue
+                    elif str(path) in tombstones:
+                        tombstones.pop(str(path), None)
+                        connection.execute("DELETE FROM deleted_files WHERE path = ?", (str(path),))
+                    kind = formats.kind_of(path)
+                    known_asset_id = unchanged.pop(path) if path in unchanged else (
+                        check_unchanged(path) if skip_unchanged else None
+                    )
+                    resolved = resolved_file(path)
+                    decision: MatchDecision | None = None
+                    if known_asset_id is not None and kind == "image":
+                        decision = rematch_unchanged_image(
+                            connection,
+                            resolved,
+                            known_asset_id,
+                            thresholds=thresholds,
+                            refresh=refresh,
+                            commit=False,
+                            resolved=True,
+                            has_raw_sources=has_raw_sources,
+                        )
+                        if decision is None:
+                            # The catalog doesn't hold what matching reads: read it.
+                            known_asset_id = None
+                    if known_asset_id is not None and decision is None:
+                        if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
+                            raw_pairs_made += 1
+                        registry = get_registry(connection, resolved, resolved=True)
+                        if registry is not None:
+                            counts.setdefault(registry["match_status"], 0)
+                            counts[registry["match_status"]] += 1
+                        already_in_catalog += 1
+                        batch.append(resolved)
                         processed += 1
-                        skipped_deleted += 1
+                        if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
+                            flush()
                         report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
                         continue
-                elif str(path) in tombstones:
-                    tombstones.pop(str(path), None)
-                    connection.execute("DELETE FROM deleted_files WHERE path = ?", (str(path),))
-                kind = formats.kind_of(path)
-                known_asset_id = unchanged.pop(path) if path in unchanged else (
-                    check_unchanged(path) if skip_unchanged else None
-                )
-                resolved = resolved_file(path)
-                decision: MatchDecision | None = None
-                if known_asset_id is not None and kind == "image":
-                    decision = rematch_unchanged_image(
-                        connection,
-                        resolved,
-                        known_asset_id,
-                        thresholds=thresholds,
-                        refresh=refresh,
-                        commit=False,
-                        resolved=True,
-                        has_raw_sources=has_raw_sources,
-                    )
                     if decision is None:
-                        # The catalog doesn't hold what matching reads: read it.
-                        known_asset_id = None
-                if known_asset_id is not None and decision is None:
-                    if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, known_asset_id):
+                        # Only check source completeness when the file will actually
+                        # be read (new, modified, or missing-then-returned): opening
+                        # every unchanged JPEG to check its EOI turns a watched-folder
+                        # re-scan over SMB from seconds into tens of minutes.
+                        if respect_tombstones or validate_sources:
+                            try:
+                                validate_source_ready(path)
+                            except SourceNotReadyError:
+                                # Do not index a first-time partial auto-export: without a
+                                # preview, the gallery would otherwise render the partial
+                                # original. A later watcher change retries once writing resumes.
+                                processed += 1
+                                deferred_files += 1
+                                report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                                continue
+                        try:
+                            decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
+                        except OSError as error:
+                            # The folder lists it but it can't be read: no permission,
+                            # gone since the walk, or a name a network drive lists
+                            # and won't open (a decomposed "ã" over SMB). It is left
+                            # out and named in the summary, and the import goes on.
+                            # A disconnected drive ends this source, even if the
+                            # mount point itself still answers a stat.
+                            if _drive_went(image_dir, error):
+                                raise ImportSourceUnavailable(image_dir) from error
+                            unreadable.append(str(path))
+                            processed += 1
+                            report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+                            continue
+                        if kind == "raw":
+                            has_raw_assets = True
+                            has_raw_sources = True
+                    if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
                         raw_pairs_made += 1
-                    registry = get_registry(connection, resolved, resolved=True)
-                    if registry is not None:
-                        counts.setdefault(registry["match_status"], 0)
-                        counts[registry["match_status"]] += 1
-                    already_in_catalog += 1
+                    counts.setdefault(decision.status, 0)
+                    counts[decision.status] += 1
+                    # A claimed file was not in the catalog under this path, but it
+                    # is not new either: its record came along.
+                    if decision.claimed:
+                        claimed_moved += 1
+                    elif decision.preexisting:
+                        already_in_catalog += 1
+                    if decision.content_changed:
+                        changed_paths.append(str(resolved))
+                        batch_changed.append(resolved)
                     batch.append(resolved)
                     processed += 1
                     if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
                         flush()
+                    elif processed % RESOLVE_BATCH_COMMIT_SIZE == 0:
+                        connection.commit()
                     report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                    continue
-                if decision is None:
-                    # Only check source completeness when the file will actually
-                    # be read (new, modified, or missing-then-returned): opening
-                    # every unchanged JPEG to check its EOI turns a watched-folder
-                    # re-scan over SMB from seconds into tens of minutes.
-                    if respect_tombstones or validate_sources:
-                        try:
-                            validate_source_ready(path)
-                        except SourceNotReadyError:
-                            # Do not index a first-time partial auto-export: without a
-                            # preview, the gallery would otherwise render the partial
-                            # original. A later watcher change retries once writing resumes.
-                            processed += 1
-                            deferred_files += 1
-                            report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                            continue
-                    try:
-                        decision = _index_file(connection, path, kind, thresholds=thresholds, refresh=refresh)
-                    except OSError as error:
-                        # The folder lists it but it can't be read: no permission,
-                        # gone since the walk, or a name a network drive lists
-                        # and won't open (a decomposed "ã" over SMB). It is left
-                        # out and named in the summary, and the import goes on.
-                        # A folder that went too ends it: the drive was unmounted
-                        # or dropped off the network ("Socket is not connected"),
-                        # which os.path.exists answers False to, where
-                        # Path.exists would raise an error of its own.
-                        if not os.path.exists(image_dir):
-                            raise ImportSourceUnavailable(image_dir) from error
-                        unreadable.append(str(path))
-                        processed += 1
-                        report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
-                        continue
-                    if kind == "raw":
-                        has_raw_assets = True
-                        has_raw_sources = True
-                if kind in ("image", "raw") and (has_raw_assets or kind == "raw") and pair_asset(connection, decision.image_asset_id):
-                    raw_pairs_made += 1
-                counts.setdefault(decision.status, 0)
-                counts[decision.status] += 1
-                # A claimed file was not in the catalog under this path, but it
-                # is not new either: its record came along.
-                if decision.claimed:
-                    claimed_moved += 1
-                elif decision.preexisting:
-                    already_in_catalog += 1
-                if decision.content_changed:
-                    changed_paths.append(str(resolved))
-                    batch_changed.append(resolved)
-                batch.append(resolved)
-                processed += 1
-                if batch_callback and (len(batch) >= IMPORT_BATCH_SIZE or time.monotonic() - last_flush >= IMPORT_BATCH_SECONDS):
-                    flush()
-                elif processed % RESOLVE_BATCH_COMMIT_SIZE == 0:
-                    connection.commit()
-                report_progress(progress_callback, phase="resolve_images", processed=processed, total=total, status_counts=counts)
+            except (ImportSourceUnavailable, OSError) as error:
+                if sources is None:
+                    raise
+                # An OS error outside _index_file (e.g. ExifTool read-ahead)
+                # must belong to this source. Never swallow a cache write error.
+                if isinstance(error, OSError) and not (
+                    error.filename and Path(error.filename).is_relative_to(image_dir)
+                ):
+                    raise
+                sources.failed.append(image_dir)
+                # Keep indexed records, but don't chase a detached volume for
+                # previews. The pending batch can also contain earlier roots.
+                interrupted = set(files)
+                batch[:] = [p for p in batch if p not in interrupted]
+                batch_changed[:] = [p for p in batch_changed if p not in interrupted]
+                del changed_paths[changed_start:]
+                unchanged.clear()
+                connection.commit()
+            else:
+                if sources is not None:
+                    sources.completed.append(image_dir)
     finally:
         if stat_pool is not None:
             stat_pool.shutdown(wait=False, cancel_futures=True)
@@ -1212,11 +1239,9 @@ def skip_summary(counts: Counter[str]) -> dict[str, Any]:
 class ImportSourceUnavailable(RuntimeError):
     """A folder (or file) an import was given isn't there: the drive or
     network share it is on isn't connected, or it was moved; or the drive
-    went while the import walked or read it. The import ends (#518): the
-    user connects the drive and imports again, which takes up what this one
-    didn't (an unchanged file isn't read again). It isn't left half done
-    and called a success, nor waited out. Its text is the code the app words
-    its message from, and the folder."""
+    went while the import walked or read it. The user can import that
+    source again without rereading unchanged files. The app translates
+    the error code and names the folder."""
 
     CODE = "import_source_unavailable"
 
@@ -1249,8 +1274,8 @@ def iter_image_files(
 
     With `strict` (an import), a folder whose drive goes while it is walked
     ends the walk with ImportSourceUnavailable, where the rest of it was left
-    out and the import went on with what it had listed. A folder that can't
-    be listed for a reason of its own is passed over either way."""
+    out and the import went on with what it had listed. An unreadable
+    subfolder is still passed over when its drive is available."""
     def take(path: Path) -> bool:
         if path.suffix.lower() in MEDIA_EXTENSIONS:
             return True
@@ -1295,7 +1320,7 @@ def _files_under(
             with os.scandir(current) as entries:
                 listed = list(entries)
         except OSError as error:
-            if strict and _drive_went(folder, error):
+            if strict and (current == folder or _drive_went(folder, error)):
                 raise ImportSourceUnavailable(folder) from error
             continue
         dir_sidecars: dict[str, Path] | None = {} if sidecars_by_dir is not None else None
@@ -1310,7 +1335,9 @@ def _files_under(
                         symlinks.add(entry_path)
                     if dir_sidecars is not None and entry.name.lower().endswith(".xmp"):
                         dir_sidecars[entry.name] = entry_path
-            except OSError:
+            except OSError as error:
+                if strict and _drive_went(folder, error):
+                    raise ImportSourceUnavailable(folder) from error
                 continue
         if sidecars_by_dir is not None and dir_sidecars is not None:
             sidecars_by_dir[current] = dir_sidecars

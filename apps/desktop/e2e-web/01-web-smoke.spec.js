@@ -17,7 +17,7 @@ async function dropFiles(page, urls, { names } = {}) {
       if (!res.ok) throw new Error(`fixture fetch failed: ${urls[i]}`);
       const blob = await res.blob();
       const name = (names && names[i]) || urls[i].split("/").pop();
-      const type = name.endsWith(".mp4") ? "video/mp4" : "image/jpeg";
+      const type = name.endsWith(".mp4") ? "video/mp4" : name.endsWith(".mp3") ? "audio/mpeg" : "image/jpeg";
       dt.items.add(new File([blob], name, { type }));
     }
     const empty = Array.from(document.querySelectorAll("div")).find((d) => d.textContent === "No assets in this view");
@@ -147,9 +147,10 @@ test("two selected photos open the collage and export a download", async ({ page
   expect([...bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
 });
 
-test("videos are rejected with a toast instead of silently dropped", async ({ page }) => {
-  await dropFiles(page, [FIXTURE], { names: ["clip.mp4"] });
-  await expect(page.getByText(/videos and RAW need the desktop app/)).toBeVisible();
+// The browser imports images only; the toast counts every file it skipped.
+test("videos and audio are rejected with a toast instead of silently dropped", async ({ page }) => {
+  await dropFiles(page, [FIXTURE, FIXTURE], { names: ["clip.mp4", "track.mp3"] });
+  await expect(page.getByText("2 file(s) skipped: video, audio and RAW require the desktop app")).toBeVisible();
   await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
 });
 

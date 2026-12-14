@@ -76,7 +76,9 @@ export default function TemplateSection({
         >
           {thumb
             ? <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-contain p-1" />
-            : <div className="absolute inset-0 m-auto h-3.5 w-3.5 animate-pulse rounded-full bg-hover" />}
+            // Still, not pulsing: 30-odd dots animated together kept a slow GPU drawing the
+            // window every frame, and a save's readback waited behind it (PR #610, 2026-12-13).
+            : <div className="absolute inset-0 m-auto h-3.5 w-3.5 rounded-full bg-hover" data-frame-thumb-pending="true" />}
         </button>
         {/* The "⋯" sits in the name's row: the picture's is the cell's one button of its own. */}
         {mine && (

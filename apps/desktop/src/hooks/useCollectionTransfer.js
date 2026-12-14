@@ -14,7 +14,7 @@ export function transferSummary(result, t) {
   const move = result.mode === "move";
   const title = result.photos
     ? t(move ? "transfer.moved" : "transfer.copied", { count: result.photos, folder: folderName(result.dest) })
-    : t(move ? "transfer.movedNone" : "transfer.copiedNone");
+    : t(result.relinkFailed ? "transfer.incomplete" : move ? "transfer.movedNone" : "transfer.copiedNone");
   const failed = result.failed || [];
   const notes = [
     result.files > result.photos ? t("transfer.files", { count: result.files }) : null,
@@ -62,7 +62,7 @@ export default function useCollectionTransfer({ pushToast, updateToast, dismissT
       }
       const summary = transferSummary(result, t);
       pushToast?.({ ...summary, ttl: summary.message ? 9000 : 5000 });
-      if (mode === "move" && result.files) await onMoved?.();
+      if (mode === "move" && (result.files || result.relinkFailed)) await onMoved?.();
     } catch (error) {
       pushToast?.({ title: t(mode === "move" ? "transfer.moveError" : "transfer.copyError"), message: String(error?.message || error), tone: "error", ttl: 7000 });
     } finally {
