@@ -15,6 +15,7 @@ import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { depthPlacement } from "./render/depthProjection";
 import { drawablesOf } from "./render/drawables";
 import { drawLayersOnCanvas } from "./render/drawLayers";
 import { lastEncode } from "./render/encodeCanvas";
@@ -881,6 +882,7 @@ describe("the stage's picture of the photo", () => {
         // The stage's draft: of the preview, and of the sharp raster where one is asked for.
         stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
         palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
+        blobs: edits.blobs,
         ...patch,
       };
       return { api: buildEditorTestApi(handles, () => handles), doc: edits.live.doc, layout: handles.layoutRef.current };
@@ -1054,6 +1056,57 @@ describe("the stage's picture of the photo", () => {
     it("has no layers in the preview's own pixels", async () => {
       const { api } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
       await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);
+    });
+
+    // drawLayersAt mirrors canvas2d's paintLayers (it is not the executor): one behind the
+    // subject alone on a canvas the target's size, what the field hides taken away there by
+    // the plan's depth matrix and clip, scaled from the plan's px to the target's, then drawn
+    // onto the target; one in front straight onto it.
+    it("draws a layer behind the subject alone and takes away what the depth hides, as paintLayers, at the target's size", async () => {
+      const field = { canvas: rec.document.createElement("canvas"), fw: 8, fh: 6 };
+      const behind = createDefaultLayer({ id: "behind", text: "Behind", x: 0.4, y: 0.5, fontSize: 90, zPosition: 0.5 });
+      const { api, doc, layout } = stage({ template: "bar-id", layers: [WORDS[0], behind], patch: { depthField: field } });
+      const plan = viewOf(doc, layout, 1);
+      const depth = imageOf(plan).masks?.depth;
+      expect(depth?.matrix, "the plan has the photo's depth").toBeTruthy();
+      rec.log.length = 0;
+      const got = await api.renderPreviewAt(0.25, { layers: true });
+      const [kx, ky] = [got.width / plan.size.w, got.height / plan.size.h];
+      const out = rec.log.filter(([, method, value]) => method === "globalCompositeOperation" && value === "destination-out");
+      expect(out.length, "one layer taken away from").toBe(1);
+      const alone = out[0][0];
+      const canvas = alone.replace(/\.ctx$/, "");
+      // The target's size, and let go of after (releaseCanvasImage), as paintLayers' is.
+      expect(rec.log.filter(([on, side]) => on === canvas && (side === "width" || side === "height")).map(([, , v]) => v)).toEqual([got.width, got.height, 0, 0]);
+      const on = rec.log.filter(([name]) => name === alone);
+      const { x, y, width, height } = depth.clip;
+      expect(on.find(([, method]) => method === "rect").slice(2)).toEqual([x * kx, y * ky, width * kx, height * ky]);
+      const placement = depthPlacement(field, depth.s1 ?? imageOf(plan).s1);
+      const matrix = affine.toCanvas(affine.mul(affine.mul(affine.scale(kx, ky), depth.matrix), placement));
+      const turned = on.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
+      expect(turned.at(-1).map((v) => +v.toFixed(9))).toEqual(matrix.map((v) => +v.toFixed(9)));
+      // The canvas it was drawn alone on, drawn onto the target once; the words of both drawn.
+      expect(rec.log.filter(([, method, what]) => method === "drawImage" && what === canvas)).toHaveLength(1);
+      expect(rec.log.filter(([, method]) => method === "fillText").map(([, , text]) => text)).toEqual(expect.arrayContaining(["Near", "Behind"]));
+    });
+
+    it("takes a sticker's picture it has not got without adding it to the stage's", async () => {
+      vi.stubGlobal("Image", class {
+        complete = true;
+        naturalWidth = 40;
+        naturalHeight = 20;
+        width = 40;
+        height = 20;
+        decode = async () => {};
+      });
+      const stickers = new Map();
+      const sticker = { id: "s", type: "sticker", stickerPath: "data:image/png;base64,AAAA", naturalWidth: 40, naturalHeight: 20, scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 };
+      const { api } = stage({ layers: [sticker], patch: { stickerImageCache: stickers } });
+      const drawsBefore = rec.log.filter(([, method]) => method === "drawImage").length;
+      await api.renderPreviewAt(0.5, { layers: true });
+      expect(stickers.size, "the stage's cache as it was").toBe(0);
+      // The photo, and the sticker drawn: more than the photo's one draw.
+      expect(rec.log.filter(([, method]) => method === "drawImage").length - drawsBefore).toBeGreaterThan(1);
     });
 
     it("getLayerCanvas is null: the stage's layers are the DOM's until R5's C4", () => {
