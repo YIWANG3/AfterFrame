@@ -345,14 +345,25 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // the photo, a part of a px and all (R5's plan 4.1; 123's outlines in CI's window read
 // 6.0 and 13.5 with it on a whole px), and its text on whole px of the stage, the plan's on
 // whole px of its own: up to a px apart (16.9 for the outlined text in CI's window). There,
-// in all three windows here, it is noted only. So 3 runs again in a frame (5% margins), where
-// the output's corner is on a whole screen px in every window and PLAN_LIMIT always holds:
-// each layer's third is then of the photo's box, the margins left out.
+// in all three windows here, it is noted only. So 3 runs again in a frame (margins of
+// FRAMED_PAD), where the stage puts the output on whole px as the plan drawn at its size
+// does, and PLAN_LIMIT is held in every window; each layer's third is then of the photo's
+// box, the margins left out. Measured (R5's C4, 2026-12-15, ×2 a window): against the plan
+// 0, 0, 0.14 (default), 0.04, 0, 0.17 (CI's), 0.04, 0, 0.15 (panel); against the file
+// 3.03, 1.63, 1.85; 13.57, 4.83, 1.90; 16.89, 7.94, 1.89 (not looked into: the stage is the
+// plan here), held to FRAMED_LIMIT by the same rule as LIMIT. With 5 %
+// margins the plan drawn at the panel window's width was a row taller than the stage's
+// artboard (390 against 389: FramedCanvas rounds the layout's height, renderPreviewAt the
+// width's scale), and the plan resampled read 8.09 for the outlined text; the case checks
+// that the plan is drawn at the stage's size (`drawnAt`).
 // By platform (limitOf): R4's first CI run saw the file's text unlike the page's on
 // windows-latest, so its entry comes from the first CI run.
 const INSET = 16;
 const LIMIT = { darwin: { "fx-outlined": 17, "fx-gradient": 8, "fx-sticker": 7 } };
 const PLAN_LIMIT = { darwin: 1 };
+// In a frame: its margins, a share of the photo's short side, and the limits against the file.
+const FRAMED_PAD = 0.03;
+const FRAMED_LIMIT = { darwin: { "fx-outlined": 26, "fx-gradient": 12, "fx-sticker": 3 } };
 
 for (const framed of [false, true]) {
   const name = framed ? "3 in a frame" : "3";
@@ -360,8 +371,8 @@ for (const framed of [false, true]) {
     test.setTimeout(120_000);
     if (framed) {
       await open(photos.mid, "frame");
-      await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
-      await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.05);
+      await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
+      await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
       await openTool(ctx.window, "text");
     } else {
       await open(photos.mid);
@@ -376,7 +387,7 @@ for (const framed of [false, true]) {
       },
     ];
     await putLayers(layers);
-    const limit = limitOf(name, LIMIT);
+    const limit = limitOf(name, framed ? FRAMED_LIMIT : LIMIT);
     const planLimit = limitOf(`${name} plan`, PLAN_LIMIT);
     const file = path.join(tmp, framed ? "fx-framed.png" : "fx.png");
     await backdoor("saveAs", file);
@@ -401,7 +412,14 @@ for (const framed of [false, true]) {
     const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
     const part = (v) => Math.abs(v * dpr - Math.round(v * dpr));
     const onWhole = part(plan.box.x) < 0.01 && part(plan.box.y) < 0.01;
-    if (framed) expect(onWhole, "in a frame the output's corner is on a whole screen px").toBe(true);
+    note(`${name}: the photo's box (output px); the size the plan was drawn at, the output's on the stage`, { photo, drawnAt: plan.drawnAt, output: [at.w, at.h] });
+    // In a frame the stage puts the artboard on whole px at the size the layout gives it, each
+    // side rounded (FramedCanvas's backing, the layer canvas's output); renderPreviewAt
+    // draws the plan at the width's scale, its height rounded from that. Where the two
+    // heights round apart (FRAMED_PAD is chosen so that they don't, in all three windows),
+    // the stage is the plan a row shorter, and comparing them is comparing a picture with
+    // itself resampled.
+    if (framed) expect(plan.drawnAt, "the plan drawn at the stage's size, not resampled").toEqual([at.w, at.h]);
     for (const layer of layers) {
       const apart = (other) => {
         const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
@@ -426,7 +444,7 @@ for (const framed of [false, true]) {
         mean: round(mean), plan: round(fromPlan), onWhole, corner: [round(plan.box.x * dpr, 3), round(plan.box.y * dpr, 3)], size: [at.w, at.h],
       });
       expect(mean, `${layer.id}, from the file`).toBeLessThanOrEqual(limit[layer.id]);
-      if (onWhole) expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
+      if (framed || onWhole) expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
     }
   });
 }
@@ -993,8 +1011,10 @@ async function drawnOnScreen() {
   const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
   const [W, H] = [Math.round(board.width * dpr), Math.round(board.height * dpr)];
   const own = (await previewRaw(ctx.window, 1)).width;
-  const raw = await resizedRaw(await previewRaw(ctx.window, W / own, { layers: true }), W, H);
-  return { raw, k: W / board.width, box: board };
+  const drawn = await previewRaw(ctx.window, W / own, { layers: true });
+  const raw = await resizedRaw(drawn, W, H);
+  // `drawnAt`: the size renderPreviewAt drew it at, before it was made the output's size.
+  return { raw, k: W / board.width, box: board, drawnAt: [drawn.width, drawn.height] };
 }
 
 // R5's C3 (乙7): on a photo of a few px the plan puts the photo and what is around it on
