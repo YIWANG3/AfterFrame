@@ -108,7 +108,9 @@ function faceOf(layer) {
  *     Infinity for all of them
  *   maxBytes: what the pictures kept may hold. Past it those used least lately go; where
  *     the nodes seen need more, those furthest from the middle of what is seen are made at
- *     half the density (stats().overBudget)
+ *     half the density (stats().overBudget). 96 MB (R5's plan, risk 19): at 128 MB the
+ *     cache full and the stage's layer canvas (19.6 MB at 1440 × 893, DPR 2) came to more
+ *     than G13 allows over C0 (128 MB) zoomed in 16 times; M2's 20 times (62.2 MB) fits
  *   maxSide, maxPixels: a node's picture longer or larger than this is made at the density
  *     it fits at (4.2's 上限) and drawn stretched
  *   isLoaded(text, { weight, italic, family }): whether a text's face has loaded
@@ -117,7 +119,7 @@ function faceOf(layer) {
  *   now: the clock
  */
 export function createLayerCompositor({
-  pictures = new Map(), budgetMs = 6, maxBytes = 128 * 2 ** 20, maxSide = 4096, maxPixels = 16e6,
+  pictures = new Map(), budgetMs = 6, maxBytes = 96 * 2 ** 20, maxSide = 4096, maxPixels = 16e6,
   isLoaded = fontLoaded, now = () => performance.now(),
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first
