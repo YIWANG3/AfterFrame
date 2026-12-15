@@ -8,7 +8,8 @@ on:
 permissions:
   contents: read
 
-# GitHub gives the account five Macs in all, and the rest wait. A push to a
+# GitHub gives the account five Macs in all, and the rest wait (the Mac mini,
+# when it takes the Mac E2E, is a sixth: see `route` below). A push to a
 # pull request cancels the run of the commit before it, whose result nobody
 # needs. On main one run goes at a time and is never cancelled; of the runs
 # that wait for it, GitHub keeps the newest and cancels the others before they
@@ -86,26 +87,83 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --prefix apps/desktop
 
+  route:
+    # Where the Mac E2E runs: on the Mac mini, or in four shards on GitHub's
+    # Macs. The mini is a self-hosted runner, labelled `afterframe-mini` and
+    # nothing else (no `self-hosted`, `macOS`, `ARM64`, so a workflow has to
+    # name it): an M1 with 8 GB on macOS 14 and a real GPU, so the specs that
+    # skip without WebGPU (127) run there. Its three workers take the whole
+    # suite in about 15 minutes; a shard here takes 13 to 17, after waiting
+    # for one of the five Macs (5 to 13 minutes when three were taken,
+    # 2026-12-14).
+    #
+    # The mini takes it only when the repository variable MAC_E2E_RUNNER is
+    # `mini`, and never from a fork: a pull request runs its own copy of this
+    # file, and only the owner's machine is at stake. With the secret
+    # RUNNER_STATUS_TOKEN (a fine-grained token for this repository with
+    # Administration: read, which GITHUB_TOKEN can't have), it also has to be
+    # online and idle, else the shards run; without it a run waits for the
+    # mini, so set MAC_E2E_RUNNER back when it is off for long.
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+      shards: ${{ steps.pick.outputs.shards }}
+      total: ${{ steps.pick.outputs.total }}
+      args: ${{ steps.pick.outputs.args }}
+    steps:
+      - id: pick
+        env:
+          SWITCH: ${{ vars.MAC_E2E_RUNNER }}
+          FORK: ${{ github.event.pull_request.head.repo.fork || false }}
+          TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mini=false
+          if [ "$SWITCH" = mini ] && [ "$FORK" != true ]; then
+            mini=true
+            if [ -n "$TOKEN" ]; then
+              state=$(curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/actions/runners" \
+                | jq -r '[.runners[] | select(any(.labels[]; .name == "afterframe-mini")) | "\(.status) \(.busy)"] | first // "missing"') || state=unknown
+              echo "Mac mini: $state"
+              test "$state" = "online false" || mini=false
+            fi
+          fi
+          echo "on the mini: $mini (MAC_E2E_RUNNER=${SWITCH:-unset}, fork: $FORK)"
+          if [ "$mini" = true ]; then
+            # Three workers: two took 4.5 minutes for a quarter, three 3.4, and
+            # left a quarter of the memory free. One retry: in the whole suite
+            # at three workers one spec in 1375 (69) timed out for the CPU,
+            # and passed alone.
+            { echo "runner=afterframe-mini"; echo "shards=[1]"; echo "total=1"; echo "args=--workers=3 --retries=1"; } >> "$GITHUB_OUTPUT"
+          else
+            { echo "runner=macos-15"; echo "shards=[1, 2, 3, 4]"; echo "total=4"; echo "args="; } >> "$GITHUB_OUTPUT"
+          fi
+
   electron-e2e-shard:
     # macOS 15+: the Swift helpers use current AVFoundation APIs and carry no
-    # old-SDK compatibility branches. The Windows build has its own job below.
+    # old-SDK compatibility branches (built with the macOS 15 SDK, they run
+    # on the mini's macOS 14 as on any 14+). The Windows build has its own
+    # job below.
     #
-    # The suite runs in four shards side by side (playwright --shard): one
-    # runner took 29 to 42 minutes for it (2026-11-30), four take about a
-    # quarter of that plus each one's three minutes of setup. Every spec
-    # launches its own app with a throwaway user-data directory, so a shard
-    # depends on nothing another one ran. Playwright cuts the suite by test
-    # count, in file order, not by time. The check branch protection asks for
-    # is `electron-e2e` below, which reports the shards together.
-    name: electron-e2e (${{ matrix.shard }}/4)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
-    runs-on: macos-15
+    # On GitHub's Macs the suite runs in four shards side by side (playwright
+    # --shard): one runner took 29 to 42 minutes for it (2026-11-30), four
+    # take about a quarter of that plus each one's three minutes of setup.
+    # Every spec launches its own app with a throwaway user-data directory,
+    # so a shard depends on nothing another one ran. Playwright cuts the suite
+    # by test count, in file order, not by time. On the mini it is one shard
+    # of three workers (`route`). The check branch protection asks for is
+    # `electron-e2e` below, which reports the shards together.
+    name: electron-e2e (${{ matrix.shard }}/${{ needs.route.outputs.total }})
+    needs: [changes, route]
+    if: ${{ !cancelled() && needs.route.result == 'success' && needs.changes.outputs.outside_app != 'true' }}
+    runs-on: ${{ needs.route.outputs.runner }}
     timeout-minutes: 40   # the longest took 17 (2026-12-02)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.route.outputs.shards) }}
     steps:
       # Without docs/assets, the site's pictures: 403 of the checkout's 490 MB
       # (2026-12-02), and no spec or build reads them.
@@ -115,11 +173,21 @@ jobs:
             /*
             !/docs/assets/
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@v5
+      - if: runner.environment == 'github-hosted'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: services/sidecar/pyproject.toml
+      # The mini has a Python 3.12 of its own on the runner's PATH (uv's, as
+      # the Mac build bundles): setup-python's Mac builds install with sudo.
+      # A fresh environment each run, so nothing one run installed is left for
+      # the next; pip's own cache stays on the mini.
+      - name: Python 3.12 (Mac mini)
+        if: runner.environment == 'self-hosted'
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/python"
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -201,7 +269,7 @@ jobs:
       # ever running it. The nightly (e2e-nightly.yml) runs the same suite
       # with coverage and the people model.
       - name: Run Electron E2E
-        run: npm run e2e:only --prefix apps/desktop -- --shard=${{ matrix.shard }}/4
+        run: npm run e2e:only --prefix apps/desktop -- --shard=${{ matrix.shard }}/${{ needs.route.outputs.total }} ${{ needs.route.outputs.args }}
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
