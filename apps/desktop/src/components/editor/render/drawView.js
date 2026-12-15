@@ -9,6 +9,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { composeArtboard } from "./composeArtboard";
 import { mixInto } from "./renderContent";
 import { imageOf } from "./renderPlan";
+import { placeOnTarget } from "./planOnTarget";
 
 /**
  * The artboard of a view plan in a frame (plan.fill.drawn), on `ctx`, in the backing's px:
@@ -30,9 +31,7 @@ export function drawFramed(ctx, { plan, draft, draftRect = null, palette, camera
   const W = backing?.W ?? plan.size.w;
   const H = backing?.H ?? plan.size.h;
   const { place, style } = imageOf(plan);
-  const kx = W / plan.size.w;
-  const ky = H / plan.size.h;
-  const contentRect = { x: place.x * kx, y: place.y * ky, width: place.w * kx, height: place.h * ky };
+  const contentRect = placeOnTarget(place, plan.size, { x: 0, y: 0, width: W, height: H });
   composeArtboard(ctx, {
     W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft, ...(draftRect && { photoRect: draftRect }),
     bg: plan.fill.bg, photoStyle: style, mockup: camera, palette,

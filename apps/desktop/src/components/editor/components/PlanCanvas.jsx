@@ -17,11 +17,12 @@
 // anew (back from another tool) is drawn before it is seen. Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
+import { depthOnTarget } from "../render/planOnTarget";
 import { loadStickers } from "../render/stickerPictures";
 
 const RESIZE_SETTLE_MS = 150;
@@ -499,12 +500,7 @@ export function LayerCanvas({
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     const depthOn = depth && {
-      field: depth.field, feather: depth.feather, placement: depth.placement,
-      matrix: affine.mul(affine.scale(view.width / depth.planSize.w, view.height / depth.planSize.h), depth.matrix),
-      clip: depth.clip && {
-        x: (depth.clip.x * view.width) / depth.planSize.w, y: (depth.clip.y * view.height) / depth.planSize.h,
-        width: (depth.clip.width * view.width) / depth.planSize.w, height: (depth.clip.height * view.height) / depth.planSize.h,
-      },
+      field: depth.field, feather: depth.feather, placement: depth.placement, ...depthOnTarget(depth, depth.planSize, view.width, view.height),
     };
     const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,

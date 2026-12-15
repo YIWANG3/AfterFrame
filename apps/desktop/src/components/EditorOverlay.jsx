@@ -41,6 +41,7 @@ import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
+import { placeOnTarget } from "./editor/render/planOnTarget";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -153,10 +154,7 @@ const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup
 // that places it.
 function planPhotoOn(rect, plan) {
   const place = rect && plan?.size && imageOf(plan)?.place;
-  if (!place) return null;
-  const kx = rect.width / plan.size.w;
-  const ky = rect.height / plan.size.h;
-  return { x: rect.x + place.x * kx, y: rect.y + place.y * ky, width: place.w * kx, height: place.h * ky };
+  return place ? placeOnTarget(place, plan.size, rect) : null;
 }
 
 // The platforms (the bridge's, not the browser's user agent) where the split tool's sharp
