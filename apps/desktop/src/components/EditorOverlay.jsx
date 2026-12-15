@@ -917,13 +917,16 @@ export default function EditorOverlay({
   // displayLayers, a wash over the photo as the layout has it.
   const photoBoxRect = planPhotoRect || screenImageRect;
   const outputBoxRect = screenOutputRect || screenImageRect;
-  const washRect = !placed && outputBoxRect && photoBoxRect ? {
-    x: (photoBoxRect.x - outputBoxRect.x) / outputBoxRect.width, y: (photoBoxRect.y - outputBoxRect.y) / outputBoxRect.height,
-    width: photoBoxRect.width / outputBoxRect.width, height: photoBoxRect.height / outputBoxRect.height,
-  } : null;
-  const washKey = washRect ? [washRect.x, washRect.y, washRect.width, washRect.height].map((v) => Math.round(v * 1e6)).join() : "";
+  // The wash's box, in millionths of the output: the nodes are the same for a box that
+  // moved by less (a pan moves both), and the wash is drawn where the key says.
+  const washKey = !placed && outputBoxRect && photoBoxRect ? [
+    (photoBoxRect.x - outputBoxRect.x) / outputBoxRect.width, (photoBoxRect.y - outputBoxRect.y) / outputBoxRect.height,
+    photoBoxRect.width / outputBoxRect.width, photoBoxRect.height / outputBoxRect.height,
+  ].map((v) => Math.round(v * 1e6)).join() : "";
   const layerNodes = useMemo(() => {
     if (!layerTool) return null;
+    const [x, y, width, height] = washKey ? washKey.split(",").map((v) => Number(v) / 1e6) : [];
+    const washRect = washKey ? { x, y, width, height } : null;
     const nodes = placed ? [...placed].map(([id, layer]) => ({ id, layer })) : [];
     let at = 0;
     for (const layer of displayLayers) {
@@ -937,7 +940,7 @@ export default function EditorOverlay({
       at += 1;
     }
     return nodes;
-  }, [layerTool, placed, displayLayers, washKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [layerTool, placed, displayLayers, washKey]);
 
   // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
   // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its
