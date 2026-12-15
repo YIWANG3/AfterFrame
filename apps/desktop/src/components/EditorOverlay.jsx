@@ -148,6 +148,17 @@ async function dirExists(dir) {
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
 
+// Where `plan` (a view plan of the whole output) puts the photo on `rect`, the output's
+// box, on screen or on the output view: its place by the plan's size. Null without a plan
+// that places it.
+function planPhotoOn(rect, plan) {
+  const place = rect && plan?.size && imageOf(plan)?.place;
+  if (!place) return null;
+  const kx = rect.width / plan.size.w;
+  const ky = rect.height / plan.size.h;
+  return { x: rect.x + place.x * kx, y: rect.y + place.y * ky, width: place.w * kx, height: place.h * ky };
+}
+
 // The platforms (the bridge's, not the browser's user agent) where the split tool's sharp
 // picture of a tight crop is decoded from the file off the main thread (blockDecode.js):
 // only where that is no slower than drawing the photo whole (R4 plan 9, 17). None yet. On
@@ -867,9 +878,11 @@ export default function EditorOverlay({
   // photo and the loading picture are placed by (R5 plan 4.1), as the stage and the file
   // draw them: the document's view plan at the photo's own size. In a frame the stage's;
   // without one the document's own (the stage's is of the photo alone, uncut), the last
-  // good one where it fails. None where the stage's is of the photo alone (丙 18): then
-  // they go by the layout, as the stage's picture does.
-  const ownPlanRef = useRef({ plan: null, warned: false });
+  // good one of the same photo where it fails (the overlay stays mounted from one photo to
+  // the next: another photo's plan would put the boxes where that one had them). None
+  // where the stage's is of the photo alone (丙 18), nor where there is no good one of this
+  // photo: then they go by the layout, as the stage's picture does.
+  const ownPlanRef = useRef({ plan: null, item: null, warned: false });
   const inWindow = !!windowView;
   const ownPlanned = useMemo(() => {
     if (framed || !open || !s1 || !editLayout || !(layerTool || inWindow)) return { plan: null, failed: false };
@@ -881,12 +894,13 @@ export default function EditorOverlay({
   }, [framed, open, s1, edit.doc, editLayout, layerTool, inWindow]);
   const ownGood = ownPlanRef.current;
   if (ownPlanned.plan) {
-    ownGood.plan = ownPlanned.plan;
+    Object.assign(ownGood, { plan: ownPlanned.plan, item: itemKey });
   } else if (ownPlanned.failed && !ownGood.warned) {
     console.warn("[plan] the layers keep their last plan:", ownPlanned.error?.message || ownPlanned.error);
     ownGood.warned = true;
   }
-  const layerPlan = framed ? (stageView.alone ? null : stageView.plan) : ownPlanned.failed ? ownGood.plan : ownPlanned.plan;
+  const keptPlan = ownGood.item === itemKey ? ownGood.plan : null;
+  const layerPlan = framed ? (stageView.alone ? null : stageView.plan) : ownPlanned.failed ? keptPlan : ownPlanned.plan;
   // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there. Each
   // the same object for as long as it is drawn the same.
   const placedRef = useRef(null);
@@ -910,27 +924,27 @@ export default function EditorOverlay({
     placedRef.current = placed;
   }, [placed]);
   // Where that plan puts the photo on screen: the output's box on screen, by the plan's
-  // place in it. Where there is no plan, where the layout has the photo.
-  const planPhotoRect = useMemo(() => {
-    const out = screenOutputRect;
-    const place = out && layerPlan?.size && imageOf(layerPlan)?.place;
-    if (!place) return screenOutputView?.contentRect ?? null;
-    const kx = out.width / layerPlan.size.w;
-    const ky = out.height / layerPlan.size.h;
-    return { x: out.x + place.x * kx, y: out.y + place.y * ky, width: place.w * kx, height: place.h * ky };
-  }, [screenOutputRect, layerPlan, screenOutputView?.contentRect]);
+  // place in it (planPhotoOn). Where there is no plan, where the layout has the photo.
+  const planPhotoRect = useMemo(
+    () => planPhotoOn(screenOutputRect, layerPlan) ?? screenOutputView?.contentRect ?? null,
+    [screenOutputRect, layerPlan, screenOutputView?.contentRect],
+  );
 
   // Where the photo's depth goes on the output, for the masks of the layers behind
   // something: where the layers' plan draws the photo's pixels, as a save masks them
-  // (R4's C7), put on the output view by the photo's box. By the output view, not by where
-  // that is on screen: panning and zooming the view move and stretch a mask with its
-  // layer, and its key stays. None without a plan: a photo the plan cannot place is one
-  // the save refuses.
+  // (R4's C7), put on the output view where that plan puts the photo (planPhotoOn), where
+  // the stage draws it too: not the layout's box, which on a photo of a few px is several
+  // px from it (R5's 乙7). By the output view, not by where that is on screen: panning and
+  // zooming the view move and stretch a mask with its layer, and its key stays. None
+  // without a plan: a photo the plan cannot place is one the save refuses.
   const depthMask = useMemo(() => {
     if (!depthField || !layerTool || !outputView || !s1 || !layerPlan) return null;
     const image = imageOf(layerPlan);
-    if (!image?.source.matrix || !image.place) return null;
-    return depthMaskForView({ matrix: image.source.matrix, place: image.place, s1, view: outputView, field: depthField });
+    const contentRect = planPhotoOn(outputView.rect, layerPlan);
+    if (!image?.source.matrix || !contentRect) return null;
+    return depthMaskForView({
+      matrix: image.source.matrix, place: image.place, s1, view: { rect: outputView.rect, contentRect }, field: depthField,
+    });
   }, [depthField, layerTool, outputView, s1, layerPlan]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
