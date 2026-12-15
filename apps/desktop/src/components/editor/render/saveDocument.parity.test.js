@@ -281,6 +281,27 @@ function masking(log, at) {
   return false;
 }
 
+// Whether call `at` of a log, a drawImage, puts its picture's corner on a whole pixel of its
+// canvas, its context moved (translate, setTransform) and not turned or scaled: a text's
+// picture does (drawLayers.js, R5's C1).
+function onWholePixels(log, at) {
+  const [on, , , ...args] = log[at];
+  const [x, y] = args.length === 8 ? args.slice(4, 6) : args.slice(0, 2);
+  let state = { x: 0, y: 0, plain: true };
+  const saved = [];
+  for (let i = 0; i < at; i += 1) {
+    const [name, key, ...v] = log[i];
+    if (name !== on) continue;
+    if (key === "save") saved.push(state);
+    else if (key === "restore") state = saved.pop() ?? state;
+    else if (key === "translate") state = { ...state, x: state.x + v[0], y: state.y + v[1] };
+    else if (key === "setTransform") state = { x: v[4], y: v[5], plain: v[0] === 1 && v[1] === 0 && v[2] === 0 && v[3] === 1 };
+    else if ((key === "rotate" && v[0] !== 0) || key === "scale") state = { ...state, plain: false };
+  }
+  const whole = (v) => Math.abs(v - Math.round(v)) < 1e-6;
+  return state.plain && whole(state.x + x) && whole(state.y + y);
+}
+
 /**
  * Each way the document's save differs from the frozen one, [] for none: a `delta` each,
  * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
@@ -337,7 +358,8 @@ function deltasOf(planned, frozen) {
         if (typeof call[k] === "number" && typeof was[k] === "number") {
           if (!differences(call[k], was[k], { eps: 1e-6 }).length) continue;
           const size = (call[1] === "width" || call[1] === "height") && k === 2;
-          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], masking: masking(planned.log, i), text });
+          const whole = call[1] === "drawImage" && onWholePixels(planned.log, i) && onWholePixels(frozen.log, i);
+          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], masking: masking(planned.log, i), whole, text });
         } else if (differences(call[k], was[k], { eps: 1e-6 }).length) other(text);
       }
     }
@@ -445,10 +467,13 @@ const KNOWN = [
     why: "A box on a half pixel against the right or bottom edge is cut a pixel back inside, whole, where the canvas left its last column empty.",
   },
   {
+    // R5's C1: a text's picture goes on the whole pixel nearest its place (drawLayers.js).
+    // Where its place moved with the photo by a part of a pixel, the two saves may round
+    // it to pixels next to each other (seen on random edits, on none of the fixed corpus).
     id: "K3", commit: "C4", witness: "edge/4032x3024/pad",
     applies: ({ margins, camera }) => margins && !camera,
-    explains: (delta) => delta.kind === "number" && within(delta, 0.5),
-    why: "The photo is on whole pixels in its margins: up to half a pixel from where it was.",
+    explains: (delta) => delta.kind === "number" && (within(delta, 0.5) || (delta.whole && within(delta, 1))),
+    why: "The photo is on whole pixels in its margins: up to half a pixel from where it was; a text on it, put on the whole pixel nearest its place (R5's C1), up to a pixel.",
   },
   {
     // R2's plan says up to a pixel; it is up to 1.15 in the corpus (layers/text-straight):
