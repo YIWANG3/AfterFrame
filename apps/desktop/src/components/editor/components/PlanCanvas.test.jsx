@@ -236,15 +236,19 @@ describe("what is drawn", () => {
     expect(draws).toHaveLength(1); // nothing to draw
   });
 
-  // The plan's place is on the file's whole px; the photo goes where the layout has it on
-  // screen, as its hit zone, the depth map and the layers do (until R5).
-  it("puts the photo where the layout has it on screen, not where the plan rounds it to", async () => {
+  // The plan's place is on the file's whole px; the photo goes there, as its hit zone, the
+  // depth map and the layers do (R5's C3): not where the layout has it on screen.
+  it("puts the photo where the plan rounds it to, not where the layout has it on screen", async () => {
     const plan = planOf({ ...props });
     const rounded = { ...plan, ops: plan.ops.map((op) => (op.op === "image" ? { ...op, place: { ...op.place, y: op.place.y + 44, h: op.place.h - 30 } } : op)) };
     const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
     await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(rounded, { draft: plain })} {...rest} />));
-    expect(last().contentRect).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
-    expect(handle.current.drawn().content).toEqual({ x: 100, y: 100, width: 1000, height: 600 });
+    const { place } = rounded.ops.find(({ op }) => op === "image");
+    const k = 1200 / rounded.size.w;
+    const there = { x: place.x * k, y: place.y * k, width: place.w * k, height: place.h * k };
+    expect(there.y).toBeCloseTo(100 + 44 * k, 9);
+    expect(last().contentRect).toEqual(there);
+    expect(handle.current.drawn().content).toEqual(there);
   });
 
   // R4's 丙 18: a framed plan that threw with none before it to keep is the whole photo's
@@ -252,9 +256,12 @@ describe("what is drawn", () => {
   it("draws the photo where the layout has it on a plan of the photo alone", async () => {
     const { contentDims: _dims, bg: _bg, photoStyle: _style, mockup: _mockup, plain, drawn: _drawn, ...rest } = props;
     const alone = planOf({ rect: props.contentRect, contentRect: props.contentRect, drawn: false, bg: null });
-    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(alone, { draft: plain })} stage {...rest} />));
+    await act(async () => root.render(<PlanCanvas ref={handle} mode="artboard" view={framedViewOf(alone, { draft: plain, alone: true })} stage {...rest} />));
     expect(composed).toHaveLength(1);
-    expect(last()).toMatchObject({ W: 1200, H: 1000, contentRect: { x: 100, y: 100, width: 1000, height: 600 }, photo: expect.objectContaining({ of: "photo" }) });
+    // A canvas of the photo alone, where the layout has the photo on screen.
+    const { x, y, width, height } = props.contentRect;
+    expect(canvas.style).toMatchObject({ left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+    expect(last()).toMatchObject({ W: 1000, H: 600, contentRect: { x: 0, y: 0, width: 1000, height: 600 }, photo: expect.objectContaining({ of: "photo" }) });
     expect(canvas.attributes).toMatchObject({ "data-plan-canvas": "true" });
     expect(canvas.attributes).not.toHaveProperty("data-frame-background");
   });

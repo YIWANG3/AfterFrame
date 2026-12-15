@@ -7,10 +7,10 @@ const MAX_EDGE = 4096;
 const MAX_PIXELS = 16e6;
 
 // The canvas for an artboard shown at `rect`, with the photo at `contentRect` (both
-// on screen), and where the photo goes on it. By the canvas's own size and not by
-// the screen's density: it is stretched back over `rect`, and the photo with it, to
-// the place it has on screen.
-export function artboardBacking({ rect, contentRect, dpr = 1, maxEdge = MAX_EDGE, maxPixels = MAX_PIXELS }) {
+// on screen; all of it where not given), and where the photo goes on it. By the canvas's
+// own size and not by the screen's density: it is stretched back over `rect`, and the
+// photo with it, to the place it has on screen.
+export function artboardBacking({ rect, contentRect = rect, dpr = 1, maxEdge = MAX_EDGE, maxPixels = MAX_PIXELS }) {
   const width = rect.width * dpr;
   const height = rect.height * dpr;
   const k = Math.min(1, maxEdge / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));

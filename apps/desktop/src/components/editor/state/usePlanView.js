@@ -50,13 +50,15 @@ export function cameraOf(plan, contentDims) {
 }
 
 /**
- * A framed view of `plan`: { plan, draft, photo: null, camera, keys, ready, failed }.
- * `draft` is useStageDraft's (key, tier, lutId, get()).
+ * A framed view of `plan`: { plan, draft, photo: null, camera, keys, ready, failed, alone }.
+ * `draft` is useStageDraft's (key, tier, lutId, get()). `alone`: the plan is the photo's
+ * alone, in place of the document's that failed with none before it (丙 18): it is drawn
+ * where the layout has the photo, and nothing is placed by it.
  */
-export function framedViewOf(plan, { draft, contentDims = null, failed = false }) {
+export function framedViewOf(plan, { draft, contentDims = null, failed = false, alone = false }) {
   const camera = cameraOf(plan, contentDims);
   return {
-    mode: "artboard", plan, draft, photo: null, camera,
+    mode: "artboard", plan, draft, photo: null, camera, alone,
     keys: { content: framedKeyOf(plan, draft?.key ?? null, camera) },
     ready: !!(plan?.size && draft?.key), failed,
   };
@@ -128,11 +130,13 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
   }, [active, framed, doc, layout, sid, s1?.w, s1?.h, photoView, pictures?.preview?.width]); // eslint-disable-line react-hooks/exhaustive-deps
   const good = goodRef.current;
   let { plan } = planned;
+  let alone = false;
   if (planned.failed) {
     // With no last plan, the whole photo's at its own size: in a frame it is drawn where the
     // layout has the photo (PlanCanvas's contentRect), and the stage is not empty.
     const last = good[mode];
     plan = last ?? safePhotoPlan(photoView ?? (doc ? photoViewOf(doc) : null), sid, s1);
+    alone = !last && !!plan;
     if (!good.warned) {
       const what = last ? "the stage keeps its last plan" : "the stage draws the photo alone";
       console.warn(`[plan] ${what}:`, planned.error?.message || planned.error);
@@ -142,7 +146,7 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
     good[mode] = plan;
   }
   if (!active) return { mode, plan: null, draft: null, photo: null, camera: null, keys: { content: null }, ready: false, failed: false };
-  if (framed) return framedViewOf(plan, { draft, contentDims, failed: planned.failed });
+  if (framed) return framedViewOf(plan, { draft, contentDims, failed: planned.failed, alone });
   const photo = pictures ? photoPictureOf(pictures, strength) : null;
   return {
     mode, plan, draft: null, photo, camera: null,

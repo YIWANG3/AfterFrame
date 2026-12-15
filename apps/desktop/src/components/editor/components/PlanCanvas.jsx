@@ -19,7 +19,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
-import { artboardBacking, inSteps } from "../render/artboardBacking";
+import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
 
@@ -55,8 +55,10 @@ function useDevicePixelRatio() {
  * @param {object} p
  *   mode         "artboard" | "photo" (usePlanView's)
  *   rect         artboard: the artboard on screen; photo: the whole photo as it is turned,
- *                in the parent's px
- *   contentRect  artboard: the photo on screen
+ *                in the parent's px. In a frame the photo is where the plan puts it on the
+ *                artboard (its place), as the stage's hit zone, depth map and layers are
+ *   contentRect  artboard: the photo on screen, as the layout has it, where a plan of the
+ *                photo alone is drawn (usePlanView's `alone`)
  *   view         usePlanView's { plan, draft, photo, camera, keys }
  *   palette      { key, ready, get() } the colours of a palette background (丙 9), given:
  *                not read off the draft. Asked for only where the background is made of
@@ -77,7 +79,7 @@ export default function PlanCanvas({ mode = "artboard", ref, ...props }) {
   return mode === "photo" ? <PhotoCanvas ref={ref} {...props} /> : <FramedCanvas ref={ref} {...props} />;
 }
 
-function FramedCanvas({ rect, contentRect, view, palette = null, stage = false, onDraw, ref }) {
+function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = null, stage = false, onDraw, ref }) {
   const canvasRef = useRef(null);
   const { plan, draft, camera } = view;
   const asset = camera?.asset ?? null;
@@ -86,18 +88,11 @@ function FramedCanvas({ rect, contentRect, view, palette = null, stage = false, 
   const waitsForPalette = usesPalette && !palette.ready;
 
   const dpr = useDevicePixelRatio();
-  const photoRect = contentRect ?? rect;
-  const backing = artboardBacking({ rect, contentRect: photoRect, dpr });
-  // The photo goes where the layout has it on screen (backing.content), as its hit zone, the
-  // depth map and the layers do, not on the file's whole px the plan rounds its place to:
-  // on a photo of a few px those are several of the screen's apart. Until R5 puts them all
-  // on the plan's. Where it is, then, is in what is drawn.
-  const at = [
-    inSteps(photoRect.x - rect.x, rect.width), inSteps(photoRect.y - rect.y, rect.height),
-    inSteps(photoRect.width, rect.width), inSteps(photoRect.height, rect.height),
-  ].join(",");
+  // A plan of the photo alone has nothing around it: it is the photo where the layout has it.
+  const rect = view.alone && contentRect ? contentRect : artboardRect;
+  const backing = artboardBacking({ rect, dpr });
   const keys = {
-    content: [view.keys.content, at, usesPalette ? palette.key : ""].join("|"),
+    content: [view.keys.content, usesPalette ? palette.key : ""].join("|"),
     size: `${backing.W}x${backing.H}`,
   };
 
@@ -119,7 +114,7 @@ function FramedCanvas({ rect, contentRect, view, palette = null, stage = false, 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     const content = drawFramed(ctx, {
-      plan, draft: photo, backing: { W, H }, content: backing.content,
+      plan, draft: photo, backing: { W, H },
       camera: asset && { asset, spec: camera.spec, image },
       palette: usesPalette ? palette.get() : undefined,
     });

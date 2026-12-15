@@ -67,6 +67,15 @@ function stickerShape(layer, picture) {
 }
 const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
 
+// A layer where it is drawn (R5 plan 丙4): its place and angle, and a text's size or a
+// sticker's, those of `at` (the plan's layer of it, drawablesOf's); the rest its own. As
+// it is without `at`.
+export function shownLayer(layer, at) {
+  if (!at) return layer;
+  const size = layer.type === "sticker" ? { scale: at.scale ?? layer.scale } : { fontSize: at.fontSize ?? layer.fontSize };
+  return { ...layer, x: at.x, y: at.y, rotation: at.rotation ?? layer.rotation, ...size };
+}
+
 // Half-width / half-height of a layer as fractions of the image rect — for
 // element-to-element alignment snapping. Text is measured via the DOM (see
 // measureTextWidthDOM) so the snap edges match what's actually drawn even before
@@ -201,6 +210,12 @@ export default function TextCanvas({
   // (path) → a sticker's picture, as the save draws it (an <img>, loading or not), or
   // null: the outline is drawn of it, and the sticker is its shape.
   stickerPicture = null,
+  // Where each layer is drawn, by id (R5 plan 丙4): the plan's layers as the stage and the
+  // file draw them (EditorOverlay's, drawablesOf), in the same units as `layers`. A layer's
+  // box is there, at its angle and size; one the plan does not draw (hidden, wholly off
+  // the artboard) is where `layers` has it. What a gesture writes is of `layers`, by the
+  // pointer's way from where it began (丙5).
+  placed = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
@@ -208,6 +223,8 @@ export default function TextCanvas({
   // The edited box's edge and width as editing began: { pinned, width }.
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
+  // A layer where it is drawn: its place, angle and size the plan's (`placed`).
+  const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
@@ -249,15 +266,18 @@ export default function TextCanvas({
     const startY = e.clientY;
 
     // Alignment targets: the OTHER layers' left/center/right (+ canvas 0/0.5/1),
-    // computed once at drag start (they don't move during the drag).
-    const half = layerHalfFrac(layer, imageRect, stickerPicture);
+    // computed once at drag start (they don't move during the drag). Where they are drawn,
+    // as the dragged one is (`placed`): the line is where the boxes meet on screen.
+    const shown = shownOf(layer);
+    const half = layerHalfFrac(shown, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
       if (l.id === layerId || l.type === "overlay") continue;
-      const h = layerHalfFrac(l, imageRect, stickerPicture);
-      targetsX.push(l.x - h.hw, l.x, l.x + h.hw);
-      targetsY.push(l.y - h.hh, l.y, l.y + h.hh);
+      const other = shownOf(l);
+      const h = layerHalfFrac(other, imageRect, stickerPicture);
+      targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
+      targetsY.push(other.y - h.hh, other.y, other.y + h.hh);
     }
 
     dragRef.current = {
@@ -268,6 +288,9 @@ export default function TextCanvas({
       startY,
       origX: layer.x,
       origY: layer.y,
+      // Where it is drawn as the drag begins, and about what it turns and grows.
+      shownX: shown.x,
+      shownY: shown.y,
       origRotation: layer.rotation,
       origFontSize: layer.fontSize,
       origScale: layer.scale,
@@ -285,19 +308,20 @@ export default function TextCanvas({
       drag.moved = true;
 
       if (drag.type === "move") {
-        let nx = drag.origX + dx / imageRect.width;
-        let ny = drag.origY + dy / imageRect.height;
-        // Element-to-element (and canvas) alignment snapping: the dragged layer's
-        // left/center/right edges snap to other layers' edges/centers.
+        // Where it is drawn, moved with the pointer, then snapped there: the dragged layer's
+        // left/center/right edges snap to other layers' edges/centers (and the canvas's).
+        // What is written is the layer's own place moved as far (丙5).
+        let nx = drag.shownX + dx / imageRect.width;
+        let ny = drag.shownY + dy / imageRect.height;
         const sx = snapAxis(nx, drag.half.hw, drag.targetsX, 6 / imageRect.width);
         const sy = snapAxis(ny, drag.half.hh, drag.targetsY, 6 / imageRect.height);
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onPatch({ [drag.layerId]: { x: nx, y: ny } });
+        onPatch({ [drag.layerId]: { x: drag.origX + (nx - drag.shownX), y: drag.origY + (ny - drag.shownY) } });
       } else if (drag.type === "rotate") {
-        const cx = imageRect.x + layer.x * imageRect.width;
-        const cy = imageRect.y + layer.y * imageRect.height;
+        const cx = imageRect.x + drag.shownX * imageRect.width;
+        const cy = imageRect.y + drag.shownY * imageRect.height;
         const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
         const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
@@ -306,8 +330,8 @@ export default function TextCanvas({
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
         // toward center shrinks it.
-        const cx = imageRect.x + layer.x * imageRect.width;
-        const cy = imageRect.y + layer.y * imageRect.height;
+        const cx = imageRect.x + drag.shownX * imageRect.width;
+        const cy = imageRect.y + drag.shownY * imageRect.height;
         const ratio = resizeRatio({ x: cx, y: cy }, { x: drag.startX, y: drag.startY }, { x: me.clientX, y: me.clientY });
 
         // The limits reach as far as the size the drag began with: a crop
@@ -335,7 +359,7 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds, stickerPicture]);
+  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own.
@@ -407,7 +431,8 @@ export default function TextCanvas({
           onDoubleClick={onBackgroundDoubleClick || undefined}
         />
       ) : null}
-      {layers.map((layer) => {
+      {layers.map((own) => {
+        const layer = own.type === "overlay" ? own : shownOf(own);
         if (layer.type === "overlay") {
           return (
             <OverlayLayerEl
@@ -516,10 +541,10 @@ export default function TextCanvas({
       })}
       {/* Alignment guide lines — at the snapped fraction (element edge/center or canvas). */}
       {guides.x != null && (
-        <div style={{ position: "absolute", zIndex: 2, left: imageRect.x + imageRect.width * guides.x, top: imageRect.y, width: 1, height: imageRect.height, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
+        <div data-snap-guide="x" style={{ position: "absolute", zIndex: 2, left: imageRect.x + imageRect.width * guides.x, top: imageRect.y, width: 1, height: imageRect.height, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
       )}
       {guides.y != null && (
-        <div style={{ position: "absolute", zIndex: 2, left: imageRect.x, top: imageRect.y + imageRect.height * guides.y, width: imageRect.width, height: 1, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
+        <div data-snap-guide="y" style={{ position: "absolute", zIndex: 2, left: imageRect.x, top: imageRect.y + imageRect.height * guides.y, width: imageRect.width, height: 1, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
       )}
     </div>
   );

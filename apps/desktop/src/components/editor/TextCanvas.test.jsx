@@ -278,3 +278,72 @@ describe("a sticker's outline and shape", () => {
     expect(half(1 / 3)).not.toBeCloseTo(half(324 / 924), 3);
   });
 });
+
+// Where a layer is drawn is the plan's (R5 plan 丙4): its box is there, at the plan's angle
+// and size; what a drag writes is the layer's own place moved as far as the pointer went
+// (丙5), and it snaps by where the boxes are drawn.
+describe("a layer placed by the plan", () => {
+  const other = { ...text, id: "other", x: 0.8, y: 0.3 };
+  // Drawn elsewhere than the layers say: a text 2/1920 of the output to the right and
+  // larger, turned, a sticker smaller.
+  const placed = new Map([
+    ["t", { ...text, x: 0.5, y: 0.45, rotation: 10, fontSize: 80 }],
+    ["s", { ...sticker, x: 0.6, y: 0.7, rotation: -5, scale: 0.3 }],
+    ["other", { ...other, x: 0.8 + 2 / 1920 }],
+  ]);
+  const canvasOf = (layers, props = {}) => hookHost(TextCanvas, {
+    tool: "text", layers, selectedIds: new Set(["t"]), imageRect, onSelectionChange() {}, onPatch() {}, onLayersCommit: vi.fn(), placed, ...props,
+  });
+  const layerEl = (canvas, id) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === id).props;
+  const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
+
+  it("has its hit box where the plan draws it, at its angle and size; one the plan has not, where the layers say", () => {
+    const canvas = canvasOf([text, sticker, { ...text, id: "loose", x: 0.2, y: 0.25 }]);
+    expect(layerEl(canvas, "t")).toMatchObject({ px: 0.5 * 1920, py: 0.45 * 1080, fontSize: 80, layer: { rotation: 10, text: "Tokyo" } });
+    expect(layerEl(canvas, "s")).toMatchObject({ px: 0.6 * 1920, py: 0.7 * 1080, layer: { rotation: -5, scale: 0.3 } });
+    expect(layerEl(canvas, "loose")).toMatchObject({ px: 0.2 * 1920, py: 0.25 * 1080, fontSize: 72 });
+    // What it is drawn with that is no place or size is the layer's own.
+    expect(layerEl(canvas, "t").layer).toMatchObject({ x: 0.5, y: 0.45, fontSize: 80, text: "Tokyo" });
+  });
+
+  it("writes back the layer's own place moved as far as the pointer went", () => {
+    const patches = [];
+    const canvas = canvasOf([text, other], { onPatch: (patch) => patches.push(patch) });
+    layerEl(canvas, "t").onDragStart(pointer([960, 486]), "move");
+    listeners.pointermove(pointer([960 + 37, 486 + 21]));
+    listeners.pointerup(pointer([997, 507]));
+    expect(patches).toEqual([{ t: { x: expect.closeTo(0.3 + 37 / 1920, 12), y: expect.closeTo(0.3 + 21 / 1080, 12) } }]);
+  });
+
+  it("snaps by where the boxes are drawn, and the line is there", () => {
+    const patches = [];
+    const canvas = canvasOf([text, other], { onPatch: (patch) => patches.push(patch) });
+    const otherAt = placed.get("other").x;
+    // Dragged until its middle, as drawn, is 3 px left of the other's, as drawn.
+    const dx = (otherAt - 0.5) * 1920 - 3;
+    layerEl(canvas, "t").onDragStart(pointer([960, 486]), "move");
+    listeners.pointermove(pointer([960 + dx, 486]));
+    canvas.render();
+    const line = elementsOf(canvas.tree).find((e) => e.props.style?.width === 1);
+    expect(line.props.style.left).toBeCloseTo(otherAt * 1920, 9);
+    listeners.pointerup(pointer([960 + dx, 486]));
+    // Moved as far as its drawn middle went to the other's drawn middle.
+    expect(patches.at(-1).t.x).toBeCloseTo(0.3 + (otherAt - 0.5), 12);
+  });
+
+  it("turns and grows about where it is drawn", () => {
+    const patches = [];
+    const canvas = canvasOf([text], { onPatch: (patch) => patches.push(patch) });
+    // 100 px right of where it is drawn, out to 200: twice as large, from its own size.
+    layerEl(canvas, "t").onDragStart(pointer([960 + 100, 486]), "resize");
+    listeners.pointermove(pointer([960 + 200, 486]));
+    listeners.pointerup(pointer([1160, 486]));
+    expect(patches).toEqual([{ t: { fontSize: 144 } }]);
+    patches.length = 0;
+    // A quarter turn about it, from its own angle.
+    layerEl(canvas, "t").onDragStart(pointer([960 + 100, 486]), "rotate");
+    listeners.pointermove(pointer([960, 486 + 100]));
+    listeners.pointerup(pointer([960, 586]));
+    expect(patches).toEqual([{ t: { rotation: 90 } }]);
+  });
+});
