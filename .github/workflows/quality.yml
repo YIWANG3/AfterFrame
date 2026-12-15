@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 
-# GitHub gives the account five Macs in all, and the rest wait (the Mac mini,
-# when it takes the Mac E2E, is a sixth: see `route` below). A push to a
+# GitHub gives the account five Macs in all, and the rest wait (the Mac mini
+# takes the Mac E2E when they're taken: see `route` below). A push to a
 # pull request cancels the run of the commit before it, whose result nobody
 # needs. On main one run goes at a time and is never cancelled; of the runs
 # that wait for it, GitHub keeps the newest and cancels the others before they
@@ -88,58 +88,40 @@ jobs:
         run: npm audit --omit=dev --prefix apps/desktop
 
   route:
-    # Where the Mac E2E runs: on the Mac mini, or in four shards on GitHub's
-    # Macs. The mini is a self-hosted runner, labelled `afterframe-mini` and
-    # nothing else (no `self-hosted`, `macOS`, `ARM64`, so a workflow has to
-    # name it): an M1 with 8 GB on macOS 14 and a real GPU, so the specs that
-    # skip without WebGPU (127) run there. Its three workers take the whole
-    # suite in about 15 minutes; a shard here takes 13 to 17, after waiting
-    # for one of the five Macs (5 to 13 minutes when three were taken,
-    # 2026-12-14).
+    # Where the Mac E2E runs: in four shards on GitHub's Macs, or the whole
+    # suite in one job on the Mac mini, a self-hosted runner labelled
+    # `afterframe-mini` and nothing else (no `self-hosted`, `macOS`, `ARM64`,
+    # so a workflow has to name it): an M1 with 8 GB on macOS 14 and a real
+    # GPU, so the specs that skip without WebGPU (127) run there. Its three
+    # workers take the suite in about 15 minutes; a shard here takes 13 to 17,
+    # once one of the account's five Macs is free (they waited 5 to 13 minutes
+    # when three were taken, 2026-12-14).
     #
-    # The mini takes it only when the repository variable MAC_E2E_RUNNER is
-    # `mini`, and never from a fork: a pull request runs its own copy of this
-    # file, and only the owner's machine is at stake. With the secret
-    # RUNNER_STATUS_TOKEN (a fine-grained token for this repository with
-    # Administration: read, which GITHUB_TOKEN can't have), it also has to be
-    # online and idle, else the shards run; without it a run waits for the
-    # mini, so set MAC_E2E_RUNNER back when it is off for long.
+    # The repository variable MAC_E2E_RUNNER decides: `auto`, GitHub's Macs
+    # while four are free and the mini when they aren't; `mini`, the mini
+    # always; unset, GitHub's always. A fork's run never goes to the mini.
+    # .github/scripts/route-mac-e2e.mjs has the rules and what it reads.
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read   # the repository's runs: how busy the Macs are
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
       shards: ${{ steps.pick.outputs.shards }}
       total: ${{ steps.pick.outputs.total }}
       args: ${{ steps.pick.outputs.args }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - id: pick
         env:
-          SWITCH: ${{ vars.MAC_E2E_RUNNER }}
+          MAC_E2E_RUNNER: ${{ vars.MAC_E2E_RUNNER }}
           FORK: ${{ github.event.pull_request.head.repo.fork || false }}
-          TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          mini=false
-          if [ "$SWITCH" = mini ] && [ "$FORK" != true ]; then
-            mini=true
-            if [ -n "$TOKEN" ]; then
-              state=$(curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
-                "https://api.github.com/repos/$REPO/actions/runners" \
-                | jq -r '[.runners[] | select(any(.labels[]; .name == "afterframe-mini")) | "\(.status) \(.busy)"] | first // "missing"') || state=unknown
-              echo "Mac mini: $state"
-              test "$state" = "online false" || mini=false
-            fi
-          fi
-          echo "on the mini: $mini (MAC_E2E_RUNNER=${SWITCH:-unset}, fork: $FORK)"
-          if [ "$mini" = true ]; then
-            # Three workers: two took 4.5 minutes for a quarter, three 3.4, and
-            # left a quarter of the memory free. One retry: in the whole suite
-            # at three workers one spec in 1375 (69) timed out for the CPU,
-            # and passed alone.
-            { echo "runner=afterframe-mini"; echo "shards=[1]"; echo "total=1"; echo "args=--workers=3 --retries=1"; } >> "$GITHUB_OUTPUT"
-          else
-            { echo "runner=macos-15"; echo "shards=[1, 2, 3, 4]"; echo "total=4"; echo "args="; } >> "$GITHUB_OUTPUT"
-          fi
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: node .github/scripts/route-mac-e2e.mjs
 
   electron-e2e-shard:
     # macOS 15+: the Swift helpers use current AVFoundation APIs and carry no

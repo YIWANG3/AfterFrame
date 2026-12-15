@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { countBusy, decide, outputs } from "./route-mac-e2e.mjs";
+
+const SCRIPT = fileURLToPath(new URL("./route-mac-e2e.mjs", import.meta.url));
+const job = (status, label) => ({ status, labels: [label] });
+
+test("only Mac jobs waiting for a runner or running on one count, GitHub's and the mini's apart", () => {
+  const jobs = [
+    job("in_progress", "macos-15"), job("queued", "macos-14"), job("completed", "macos-15"),
+    job("in_progress", "afterframe-mini"), job("queued", "afterframe-mini"),
+    job("in_progress", "ubuntu-latest"), job("queued", "windows-latest"), { status: "queued" },
+  ];
+  assert.deepEqual(countBusy(jobs), { hostedBusy: 2, miniBusy: 2 });
+});
+
+test("auto: GitHub's Macs while four are free, the mini when they aren't and it is idle", () => {
+  const auto = (hostedBusy, miniBusy, miniOnline) => decide({ mode: "auto", fork: false, hostedBusy, miniBusy, miniOnline }).mini;
+  assert.equal(auto(0, 0), false);
+  assert.equal(auto(1, 0), false);
+  assert.equal(auto(2, 0), true);   // three free: a shard would wait
+  assert.equal(auto(9, 0), true);   // jobs already waiting for one
+  assert.equal(auto(4, 1), false);  // both busy: GitHub's shards start as Macs come free
+  assert.equal(auto(4, 0, false), false);   // the token says it's offline
+  assert.equal(auto(4, 0, true), true);
+  assert.equal(auto(undefined, undefined), false);   // nothing read: as before
+});
+
+test("a fork never goes to the mini, whatever the variable says", () => {
+  for (const mode of ["auto", "mini", ""]) {
+    assert.equal(decide({ mode, fork: true, hostedBusy: 5, miniBusy: 0 }).mini, false, mode);
+  }
+});
+
+test("mini always takes it unless it is known to be offline; unset or anything else never", () => {
+  assert.equal(decide({ mode: "mini", fork: false }).mini, true);
+  assert.equal(decide({ mode: "mini", fork: false, miniOnline: false }).mini, false);
+  assert.equal(decide({ mode: "", fork: false, hostedBusy: 5, miniBusy: 0 }).mini, false);
+  assert.equal(decide({ mode: "on", fork: false, hostedBusy: 5, miniBusy: 0 }).mini, false);
+});
+
+test("the outputs: four shards on macos-15, or one job of three workers on the mini", () => {
+  assert.deepEqual(outputs(false), { runner: "macos-15", shards: "[1, 2, 3, 4]", total: "4", args: "" });
+  assert.deepEqual(outputs(true), { runner: "afterframe-mini", shards: "[1]", total: "1", args: "--workers=3 --retries=1" });
+  assert.deepEqual(JSON.parse(outputs(false).shards), [1, 2, 3, 4]);
+});
+
+// The script as the route job runs it, against a stand-in for GitHub's API.
+async function run(env, api) {
+  const server = createServer((request, response) => {
+    const body = api(new URL(request.url, "http://x"), request.headers.authorization);
+    response.writeHead(body ? 200 : 500, { "Content-Type": "application/json" }).end(JSON.stringify(body || {}));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const dir = mkdtempSync(path.join(tmpdir(), "route-mac-e2e-"));
+  try {
+    const output = path.join(dir, "output");
+    const { stdout } = await promisify(execFile)(process.execPath, [SCRIPT], {
+      env: {
+        PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+        GITHUB_REPOSITORY: "owner/repo", GITHUB_RUN_ID: "100", GITHUB_TOKEN: "github-token", ...env,
+      },
+    });
+    return { stdout, out: Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2))) };
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Run 100 is this one; 101 holds three of GitHub's Macs, 102 waits for one.
+function busyRepo(url) {
+  if (url.pathname === "/repos/owner/repo/actions/runs") {
+    return { workflow_runs: url.searchParams.get("status") === "queued" ? [{ id: 102 }] : [{ id: 100 }, { id: 101 }] };
+  }
+  const jobs = {
+    100: [job("queued", "macos-15"), job("queued", "macos-15")],
+    101: [job("in_progress", "macos-15"), job("in_progress", "macos-15"), job("in_progress", "macos-15"), job("completed", "macos-15")],
+    102: [job("queued", "macos-15")],
+  }[/runs\/(\d+)\/jobs/.exec(url.pathname)?.[1]];
+  return jobs && { jobs };
+}
+
+test("auto with GitHub's Macs taken: the mini, read off the repository's runs, this run left out", async () => {
+  const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto" }, busyRepo);
+  assert.match(stdout, /on the Mac mini: 1 of GitHub's 5 Macs free; the mini is idle/);
+  assert.deepEqual(out, outputs(true));
+});
+
+test("auto: this run's own jobs don't count against it", async () => {
+  const api = (url) => {
+    if (url.pathname === "/repos/owner/repo/actions/runs") {
+      return { workflow_runs: url.searchParams.get("status") === "queued" ? [] : [{ id: 100 }, { id: 101 }] };
+    }
+    const id = /runs\/(\d+)\/jobs/.exec(url.pathname)?.[1];
+    return { jobs: id === "100" ? [job("queued", "macos-15"), job("queued", "macos-15"), job("queued", "macos-15")] : [job("in_progress", "macos-15")] };
+  };
+  const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto" }, api);
+  assert.match(stdout, /on GitHub's Macs: 4 of GitHub's 5 Macs free/);
+  assert.deepEqual(out, outputs(false));
+});
+
+test("auto with the mini asked and offline: GitHub's Macs", async () => {
+  const api = (url, auth) => url.pathname.endsWith("/actions/runners")
+    ? auth === "Bearer status-token" && { runners: [{ status: "offline", busy: false, labels: [{ name: "afterframe-mini" }] }] }
+    : busyRepo(url);
+  const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, api);
+  assert.match(stdout, /on GitHub's Macs: .* the mini is offline/);
+  assert.deepEqual(out, outputs(false));
+});
+
+test("auto when the API fails: GitHub's Macs, with a warning", async () => {
+  const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto" }, () => null);
+  assert.match(stdout, /::warning::The runs couldn't be read/);
+  assert.deepEqual(out, outputs(false));
+});
+
+test("a fork's run asks nothing and stays on GitHub's Macs", async () => {
+  let asked = 0;
+  const { out } = await run({ MAC_E2E_RUNNER: "auto", FORK: "true" }, (url) => { asked++; return busyRepo(url); });
+  assert.equal(asked, 0);
+  assert.deepEqual(out, outputs(false));
+});
