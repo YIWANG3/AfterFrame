@@ -1083,6 +1083,33 @@ describe("the stage's picture of the photo", () => {
       expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
     });
 
+    // R5's C4b (audit R5H-1): where the stage has the output with no frame, a part of a px
+    // past a whole one: the photo stretched over that box, and the layers drawn for a target
+    // there, at its size.
+    it("with `at`, draws the photo and the layers where the stage has the output, a part of a px and all", async () => {
+      const { api, doc, layout } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const at = { x: 0.52, y: 0.45, width: 310.4, height: 248.3 };
+      const plan = viewOf(doc, layout, at.width / 300);
+      rec.log.length = 0;
+      const got = await api.renderPreviewAt(at.width / 300, { layers: true, at });
+      expect([got.width, got.height]).toEqual([311, 249]);
+      // The photo drawn at the plan's scale, then stretched over the box.
+      const target = previewsDrawing();
+      expect(target.onTarget.find(([method]) => method === "drawImage")).toEqual(["drawImage", "a canvas", 0.52, 0.45, 310.4, 248.3]);
+      // The words a save draws on a target of the output's size.
+      const save = savesDrawing(plan, at.width, at.height);
+      expect(save.words.join()).toMatch(/"Near".*"Far away"|"Far away".*"Near"/);
+      expect(target.words).toEqual(save.words);
+    });
+
+    it("says what `at` is where it is given in a frame or out of its range", async () => {
+      await expect(stage({ template: "bar-id" }).api.renderPreviewAt(0.25, { at: { x: 0, y: 0, width: 10, height: 10 } })).rejects.toThrow(/without a frame/);
+      const { api } = stage();
+      await expect(api.renderPreviewAt(0.5, { at: { x: 1, y: 0, width: 10, height: 10 } })).rejects.toThrow(/\[0, 1\)/);
+      await expect(api.renderPreviewAt(0.5, { at: { x: 0, y: -0.1, width: 10, height: 10 } })).rejects.toThrow(/\[0, 1\)/);
+      await expect(api.renderPreviewAt(0.5, { at: { x: 0, y: 0, width: 0, height: 10 } })).rejects.toThrow(/above 0/);
+    });
+
     it("has no layers in the preview's own pixels", async () => {
       const { api } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
       await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);

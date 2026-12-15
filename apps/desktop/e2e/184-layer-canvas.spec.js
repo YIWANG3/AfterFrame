@@ -11,6 +11,18 @@
 // of what is behind the subject.
 // R5's plan numbered this spec 180 (180 to 183 were taken on main since).
 //
+// What each check is read against (R5's C4b, audit R5H-6). The layer canvas draws with the
+// compositor (render/layerCompositor.js, layerRaster's pictures), and so does the test api's
+// drawing of the save's plan (renderPreviewAt's layers, drawLayersAt); the file is the save's
+// own drawing (canvas2d), the hit boxes and the layout the editor's. So:
+// - not the compositor's, whatever it draws or reports: 1, 2, 5, 6 (the screenshot against
+//   the hit boxes and the layout, or against itself), 3's file, 4 and 7 (against the file);
+// - the compositor's drawing against itself (renderPreviewAt): 3's plan, 11 (both), 14, 15's
+//   words and 16, where a fault common to the stage and the save's plan drawn so would not
+//   show; their file's side is 173's, 3's and 7's;
+// - what the compositor says of itself (getLayerCanvas, traceLayerCanvas, getLayerMask: its
+//   counts, its boxes, the mask it hid by): 8, 9, 10, 11's counts, 12 and 12b.
+//
 // Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
 // pixels; each number measured goes into the test's annotations and to stdout.
 
@@ -57,6 +69,8 @@ function limitOf(name, table) {
 // and a black shadow both show on.
 const PAPER = 200;
 const MID = 128;
+// How many times as large as mid 3's photo is (large).
+const LARGE = 2.5;
 const MAGENTA = "#ff00ff";
 
 async function writePlain(file, { width, height, grey }) {
@@ -83,6 +97,10 @@ test.beforeAll(async () => {
     camera: ["camera.jpg", { width: 1600, height: 1000, grey: PAPER, camera: true }],
     // One of a few px in a frame (16), of the shape of 173's case 13's.
     tiny: ["tiny.png", { width: 41, height: 27, grey: MID }],
+    // Mid's, LARGE times as large (3): wider than the output on any stage here, so that a
+    // file can be saved at the output's width on the screen (Export size: no larger than the
+    // photo's own).
+    large: ["large.png", { width: 1600 * LARGE, height: 1000 * LARGE, grey: MID }],
   };
   for (const [key, [name, { camera, ...how }]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
@@ -323,77 +341,78 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 
 // ── 3: the stage's glow, shadow and outline are the file's ──────────────────
 
-// The stage's screenshot against the saved file made as large, over each layer's third of
-// the output (INSET px in from its edges, the window C0 measured over), where either has
-// ink: the mean difference, unmoved. From R5's C4 the layer canvas draws the stage as the
-// file is drawn (layerRaster, DL's three steps): what is left is the file made as large as
-// the screen's output (sharp's resize) against the stage drawn at the screen's density.
-// Before it the DOM drew the stage, a few px off the file (C0 found the text best at
-// [1, -2] device px in CI's window): C0 read 15.7, 3.0, 2.2 (outlined text, gradient text,
-// sticker) at the best offset within 16 px in the default window, 19.4, 6.1, 5.0 in CI's,
-// 16.0, 3.8, 2.2 with the layers panel open, held to 24 and 7.
-// Measured (R5's C4, 2026-12-14, this Mac, unmoved; outlined text, gradient text,
-// sticker): 2.52, 1.72, 2.48 in the default window; 9.88, 1.93, 4.70 in CI's (DPR 1, the
-// output 549 px wide: the file's 6 px stroke made a third as large is not the stroke drawn
-// at that size); 10.92, 5.23, 2.13 with the layers panel open. Each limit is the most of
-// the three with half as much again to spare. Against the save's plan and layers drawn at
-// the screen's density (renderPreviewAt), what the stage is drawn as, held to PLAN_LIMIT
-// (as R5's plan has 181's case 4: a mean of 1 at most) where the output's corner is on a
-// whole screen px, as the stage puts it in a frame: with it there (C4's first cut put it
-// there with no frame too) 0, 0, 0.13 in the default window; 0, 0, 0.16 in CI's; 0, 0,
-// 0.15 with the panel open. With no frame the stage puts the output where the layout has
-// the photo, a part of a px and all (R5's plan 4.1; 123's outlines in CI's window read
-// 6.0 and 13.5 with it on a whole px), and its text on whole px of the stage, the plan's on
-// whole px of its own: up to a px apart (16.9 for the outlined text in CI's window). There,
-// in all three windows here, it is noted only. So 3 runs again in a frame (margins of
-// FRAMED_PAD), where the stage puts the output on whole px as the plan drawn at its size
-// does, and PLAN_LIMIT is held in every window; each layer's third is then of the photo's
-// box, the margins left out. Measured (R5's C4, 2026-12-15, ×2 a window): against the plan
-// 0, 0, 0.14 (default), 0.04, 0, 0.17 (CI's), 0.04, 0, 0.15 (panel); against the file
-// 3.03, 1.63, 1.85; 13.57, 4.83, 1.90; 16.89, 7.94, 1.89 (not looked into: the stage is the
-// plan here), held to FRAMED_LIMIT by the same rule as LIMIT. With 5 %
+// The stage's screenshot against the saved file, over each layer's third of the output
+// (INSET px in from its edges, the window C0 measured over), where either has ink: the mean
+// difference, unmoved. The file is saved at the output's width on the screen (Export size, a
+// width, as 173 saves it) and read as it is, neither resampled (R5's C4b, audit R5H-2), of a
+// photo wider than any of these outputs (large: the size can be no larger than the photo's
+// own) with mid's layers made as many times as large. Before C4b the file was mid's at its
+// own size made as large as the screen's output (sharp's resize), held to 17, 8, 7 and in a
+// frame 26, 12, 3: the resize, not the drawing, was most of that.
+// Before C4 the DOM drew the stage, a few px off the file (C0 found the text best at [1, -2]
+// device px in CI's window): C0 read 15.7, 3.0, 2.2 (outlined text, gradient text, sticker)
+// at the best offset within 16 px in the default window, 19.4, 6.1, 5.0 in CI's, 16.0, 3.8,
+// 2.2 with the layers panel open, held to 24 and 7.
+// What is left, and so each limit's cause (R5's C4b, 2026-12-15, this Mac; outlined text,
+// gradient text, sticker; the most of the three windows with half as much again to spare):
+// - LIMIT, no frame: the stage has the output's corner where the layout has the photo, a
+//   part of a px past a whole one (R5's plan 4.1), and puts each text's and sticker's picture
+//   on a whole px of its canvas (layerRaster's wholePixel); the file has it on its own (0, 0).
+//   Where the corner's part and a layer's own add past a half the two round a px apart. The
+//   corner [0, 0.5] (default) read 0.03, 0.06, 0.33; [0.52, 0.45] (CI's, DPR 1, a px twice
+//   the default's) 7.41, 4.06, 1.96; [0.2, 0] (panel) 0.32, 0.20, 0.37: 11.2, 6.1, 3.0.
+// - FRAMED_LIMIT, in a frame (margins of FRAMED_PAD): the stage has the artboard on whole px
+//   at the size the layout gives it, each side rounded; the file's own lattice at that width
+//   has it a row taller where the layout's height rounds apart, its photo too (edges on the
+//   stage and on the file, noted: bottom 1166 against 1167 in the default window, 373
+//   against 374 with the panel open, the same in CI's), and the layers on the photo half a
+//   px lower: a px once put on whole px. Read 2.29, 1.17, 0.39 (default), 0.02, 0.05, 0.25
+//   (CI's: the same rows), 0.03, 0.05, 1.13 (panel): 3.5, 1.8, 1.7.
+// Against the save's plan and layers drawn at the screen's density where the stage has the
+// output (renderPreviewAt; with no frame at the stage's own corner, a part of a px and all,
+// drawnAtStage: R5's C4b, audit R5H-1), what the stage is drawn as, held to PLAN_LIMIT (as
+// R5's plan has 181's case 4: a mean of 1 at most) in every window, framed or not: read 0.03
+// to 0.39 (no frame), 0.02 to 0.06 and 0.16 to 0.18 for the sticker (in a frame). In a
+// frame the case checks that the plan is drawn at the stage's size (`drawnAt`): with 5 %
 // margins the plan drawn at the panel window's width was a row taller than the stage's
-// artboard (390 against 389: FramedCanvas rounds the layout's height, renderPreviewAt the
-// width's scale), and the plan resampled read 8.09 for the outlined text; the case checks
-// that the plan is drawn at the stage's size (`drawnAt`).
+// artboard (FramedCanvas rounds the layout's height, renderPreviewAt the width's scale), and
+// the plan resampled read 8.09 for the outlined text. Each layer's third is of the photo's
+// box, the margins left out.
 // By platform (limitOf): R4's first CI run saw the file's text unlike the page's on
 // windows-latest, so its entry comes from the first CI run.
 const INSET = 16;
-const LIMIT = { darwin: { "fx-outlined": 17, "fx-gradient": 8, "fx-sticker": 7 } };
+const LIMIT = { darwin: { "fx-outlined": 11.2, "fx-gradient": 6.1, "fx-sticker": 3.0 } };
 const PLAN_LIMIT = { darwin: 1 };
 // In a frame: its margins, a share of the photo's short side, and the limits against the file.
 const FRAMED_PAD = 0.03;
-const FRAMED_LIMIT = { darwin: { "fx-outlined": 26, "fx-gradient": 12, "fx-sticker": 3 } };
+const FRAMED_LIMIT = { darwin: { "fx-outlined": 3.5, "fx-gradient": 1.8, "fx-sticker": 1.7 } };
 
 for (const framed of [false, true]) {
   const name = framed ? "3 in a frame" : "3";
-  test(`${name}: text and a sticker with a glow, a shadow and an outline: the stage against the file${framed ? " and the plan" : ""}`, async () => {
+  const k = LARGE;
+  test(`${name}: text and a sticker with a glow, a shadow and an outline: the stage against the file and the plan`, async () => {
     test.setTimeout(120_000);
     if (framed) {
-      await open(photos.mid, "frame");
+      await open(photos.large, "frame");
       await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
       await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
       await openTool(ctx.window, "text");
     } else {
-      await open(photos.mid);
+      await open(photos.large);
     }
     const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+    // Mid's layers (C0's), each size `k` times as large on a photo as many times as large.
     const layers = [
-      text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6, fillColor: "#f0f0f0", ...glowOf(20, 2), ...shadowOf(0, 24, 8) }),
-      text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16, 2), ...shadowOf(20, 24, 10) }),
+      text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120 * k, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6 * k, fillColor: "#f0f0f0", ...glowOf(20 * k, 2), ...shadowOf(0, 24 * k, 8 * k) }),
+      text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120 * k, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16 * k, 2), ...shadowOf(20 * k, 24 * k, 10 * k) }),
       {
         id: "fx-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 5 / 6, y: 0.5,
-        rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10),
+        rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16 * k, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16 * k, 3), ...shadowOf(30 * k, 30 * k, 10 * k),
       },
     ];
     await putLayers(layers);
     const limit = limitOf(name, framed ? FRAMED_LIMIT : LIMIT);
     const planLimit = limitOf(`${name} plan`, PLAN_LIMIT);
-    const file = path.join(tmp, framed ? "fx-framed.png" : "fx.png");
-    await backdoor("saveAs", file);
-    await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-    const toasts = ctx.window.getByTestId("toast-card");
-    for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
     await settle();
     const shot = await viewShot();
     const { outputRect: rect, outputContentRect: content } = await state();
@@ -402,17 +421,31 @@ for (const framed of [false, true]) {
     const photo = framed
       ? { x: Math.round((content.x - rect.x) * shot.k), y: Math.round((content.y - rect.y) * shot.k), w: Math.round(content.width * shot.k), h: Math.round(content.height * shot.k) }
       : { x: 0, y: 0, w: at.w, h: at.h };
+    // The save's plan and layers as the stage draws them (renderPreviewAt): in a frame at the
+    // output's size, its corner on a whole screen px as the stage puts it; with none where
+    // the stage has the output, a part of a px and all (drawnAtStage).
+    const plan = framed ? await drawnOnScreen() : await drawnAtStage(shot);
+    const planned = plan.raw;
     const screen = cropOf(shot.raw, at);
-    const { data, info } = await sharp(file).ensureAlpha().resize(at.w, at.h, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+    const atPlan = framed ? screen : cropOf(shot.raw, { x: plan.at.x, y: plan.at.y, w: plan.raw.width, h: plan.raw.height });
+    // The file at the output's width on the screen (Export size, a width, as 173 saves it),
+    // read as it is: drawn at the stage's size, neither resampled (R5's C4b, audit R5H-2).
+    const doc = await backdoor("getDocument");
+    doc.artboards[0].export.scale = { mode: "width", px: at.w };
+    await backdoor("loadDocument", doc);
+    await settle();
+    const file = path.join(tmp, framed ? "fx-framed.png" : "fx.png");
+    await backdoor("saveAs", file);
+    await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+    const toasts = ctx.window.getByTestId("toast-card");
+    for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+    const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const saved = { data, width: info.width, height: info.height };
-    // And the save's plan and layers drawn at the screen's density (renderPreviewAt).
-    const plan = await drawnOnScreen();
-    const planned = plan.raw.width === at.w && plan.raw.height === at.h ? plan.raw : await resizedRaw(plan.raw, at.w, at.h);
-    // Where the output's corner is on the screen's px, a part of one or not.
-    const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
-    const part = (v) => Math.abs(v * dpr - Math.round(v * dpr));
-    const onWhole = part(plan.box.x) < 0.01 && part(plan.box.y) < 0.01;
-    note(`${name}: the photo's box (output px); the size the plan was drawn at, the output's on the stage`, { photo, drawnAt: plan.drawnAt, output: [at.w, at.h] });
+    note(`${name}: the photo's box (output px); the output's size on the stage, the file's, the plan's as drawn`, {
+      photo, output: [at.w, at.h], file: [saved.width, saved.height], plan: [plan.raw.width, plan.raw.height], drawnAt: plan.drawnAt ?? null, corner: plan.corner ?? null,
+    });
+    expect(saved.width, "the file at the output's width on the screen").toBe(at.w);
+    expect(Math.abs(saved.height - at.h), "and its height within a px").toBeLessThanOrEqual(1);
     // In a frame the stage puts the artboard on whole px at the size the layout gives it, each
     // side rounded (FramedCanvas's backing, the layer canvas's output); renderPreviewAt
     // draws the plan at the width's scale, its height rounded from that. Where the two
@@ -420,17 +453,22 @@ for (const framed of [false, true]) {
     // the stage is the plan a row shorter, and comparing them is comparing a picture with
     // itself resampled.
     if (framed) expect(plan.drawnAt, "the plan drawn at the stage's size, not resampled").toEqual([at.w, at.h]);
+    // Where the photo's edges are past the output's corner, on the stage and on the file: the
+    // file's own lattice's place of it (FRAMED_LIMIT's cause).
+    if (framed) note(`${name}: the photo's edges (left, top, right, bottom) on the stage and on the file`, { stage: edgesOf(screen, photo), file: edgesOf(saved, photo) });
     for (const layer of layers) {
-      const apart = (other) => {
+      // The mean difference of two pictures of `width` px over the layer's third of the
+      // photo, INSET px in, where either has ink.
+      const apart = (one, other) => {
         const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
         let sum = 0, drawn = 0;
         for (let y = photo.y + INSET; y < photo.y + photo.h - INSET; y++) {
           for (let x = x0; x < x1; x++) {
-            const i = (y * at.w + x) * 4;
+            const [i, j] = [(y * one.width + x) * 4, (y * other.width + x) * 4];
             let diff = 0, ink = 0;
             for (let c = 0; c < 3; c++) {
-              diff = Math.max(diff, Math.abs(screen.data[i + c] - other.data[i + c]));
-              ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(other.data[i + c] - MID));
+              diff = Math.max(diff, Math.abs(one.data[i + c] - other.data[j + c]));
+              ink = Math.max(ink, Math.abs(one.data[i + c] - MID), Math.abs(other.data[j + c] - MID));
             }
             if (ink <= 4) continue;
             drawn += 1;
@@ -439,12 +477,12 @@ for (const framed of [false, true]) {
         }
         return drawn ? sum / drawn : Infinity;
       };
-      const [mean, fromPlan] = [apart(saved), apart(planned)];
-      note(`${name} ${layer.id}: mean difference where there is ink, unmoved, from the file made as large and from the plan drawn at the screen's density; the output's corner on a whole screen px`, {
-        mean: round(mean), plan: round(fromPlan), onWhole, corner: [round(plan.box.x * dpr, 3), round(plan.box.y * dpr, 3)], size: [at.w, at.h],
+      const [mean, fromPlan] = [apart(screen, saved), apart(atPlan, planned)];
+      note(`${name} ${layer.id}: mean difference where there is ink, unmoved, from the file at the output's width and from the plan drawn where the stage has the output`, {
+        mean: round(mean), plan: round(fromPlan), size: [at.w, at.h],
       });
       expect(mean, `${layer.id}, from the file`).toBeLessThanOrEqual(limit[layer.id]);
-      if (framed || onWhole) expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
+      expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
     }
   });
 }
@@ -880,13 +918,40 @@ test("10: a sticker whose picture comes late is not drawn, then drawn when it co
 // R5's plan 4.2: a text whose font has not loaded is drawn in the face standing in for it,
 // and made again when the font has come (the fonts' loadingdone); none of what is kept
 // then is of the face that stood in (provisional), and its ink is as wide as the plan
-// draws it (in a frame: the stage puts the output's corner on a whole px there, as the
-// plan's). A font menu opened (its previews load fonts: loadingdone) makes nothing again.
-// Inter at 100, a face nothing else here uses.
+// draws it: in a frame (the stage puts the output's corner on a whole px there, as the
+// plan's), and with none (R5's C4b, audit R5H-1: the plan drawn where the stage has the
+// output, a part of a px and all, drawnAtStage). A font menu opened (its previews load
+// fonts: loadingdone) makes nothing again (in a frame). Inter at 100 and at 200, faces
+// nothing else here uses.
 const LATE_FONT = { fontFamily: "Inter", fontWeight: 100 };
+const LATE_UNFRAMED = { fontFamily: "Inter", fontWeight: 200 };
 // How far the ink of a text on the stage may be from as wide as the plan draws it (11, 15:
 // measured with 15).
 const INK_WIDTH = 0.5;
+
+// The first half of 11 with no frame: the face come late drawn as wide as the plan draws it
+// where the stage has the output.
+test("11 with no frame: a text whose font comes late is drawn again when it comes, as wide as the plan draws it", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper);
+  const face = `${LATE_UNFRAMED.fontWeight} 90px "${LATE_UNFRAMED.fontFamily}"`;
+  expect(await ctx.window.evaluate((f) => document.fonts.check(f), face), "the face not loaded yet").toBe(false);
+  await putLayers([text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_UNFRAMED })]);
+  await expect.poll(() => ctx.window.evaluate((f) => document.fonts.check(f), face), { timeout: 10_000 }).toBe(true);
+  await backdoor("selectLayers", []);
+  await settle();
+  expect((await layerCanvas()).provisional, "none kept of the face that stood in").toBe(0);
+  const hit = await hitBox("late");
+  const shot = await viewShot();
+  const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
+  const drawn = await drawnAtStage(shot);
+  const inPlan = inkBox(drawn, onShot(drawn, hit, HANG + 4), isMagenta);
+  note("11 with no frame: its ink wide on the stage and as the plan draws it where the stage has the output (css px), and the output's corner past a whole px", {
+    stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width), corner: drawn.corner,
+  });
+  expect(Math.abs(onStage.width - inPlan.width), "drawn in its face").toBeLessThanOrEqual(INK_WIDTH);
+  await backdoor("setTestLayers", []);
+});
 
 test("11: a text whose font comes late is drawn again when it comes; a font menu opened makes nothing again", async () => {
   test.setTimeout(90_000);
@@ -1077,6 +1142,49 @@ async function drawnOnScreen() {
   const raw = await resizedRaw(drawn, W, H);
   // `drawnAt`: the size renderPreviewAt drew it at, before it was made the output's size.
   return { raw, k: W / board.width, box: board, drawnAt: [drawn.width, drawn.height] };
+}
+
+// Where the edges of `box` (a photo's, of one grey on another, its rounded box) are on
+// `raw`, a part of a px and all: left, top, right, bottom, each where its green crosses
+// halfway from the outside's to the inside's within three px of the rounded edge, a tenth of
+// the other side in (away from 3's layers).
+function edgesOf(raw, box) {
+  const green = (x, y) => raw.data[(y * raw.width + x) * 4 + 1];
+  const along = (at, from, inward) => {
+    const [outside, inside] = [at(from - 3 * inward), at(from + 3 * inward)];
+    const half = (outside + inside) / 2;
+    for (let i = from - 3; i < from + 3; i++) {
+      const [a, b] = [at(i), at(i + 1)];
+      if ((a - half) * (b - half) <= 0 && a !== b) return round(i + 0.5 + (half - a) / (b - a), 2);
+    }
+    return null;
+  };
+  const [row, column] = [Math.round(box.y + box.h / 10), Math.round(box.x + box.w / 10)];
+  return [
+    along((i) => green(i, row), box.x, 1), along((i) => green(column, i), box.y, 1),
+    along((i) => green(i, row), box.x + box.w, -1), along((i) => green(column, i), box.y + box.h, -1),
+  ];
+}
+
+// The same with no frame where the stage has the output (R5's C4b, audit R5H-1): its corner
+// a part of a screen px past one, as the layout has the photo, and the layers drawn for a
+// target there, as the stage's layer canvas draws them (renderPreviewAt's `at`), at the
+// screen's density: its raw picture, its px per css px, the page rect of its (0, 0) on (as
+// viewShot's `box`); `at`, where that is on `shot` (viewShot's), and `corner`, the output's
+// corner past it (screen px).
+async function drawnAtStage(shot) {
+  const out = (await state()).outputRect;
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const corner = { x: (shot.box.x + out.x) * dpr, y: (shot.box.y + out.y) * dpr };
+  const whole = { x: Math.floor(corner.x), y: Math.floor(corner.y) };
+  const [width, height] = [out.width * dpr, out.height * dpr];
+  const own = (await previewRaw(ctx.window, 1)).width;
+  const raw = await previewRaw(ctx.window, width / own, { layers: true, at: { x: corner.x - whole.x, y: corner.y - whole.y, width, height } });
+  return {
+    raw, k: dpr, box: { x: whole.x / dpr, y: whole.y / dpr, width: raw.width / dpr, height: raw.height / dpr },
+    at: { x: whole.x - Math.floor(shot.box.x * dpr), y: whole.y - Math.floor(shot.box.y * dpr) },
+    corner: [round(corner.x - whole.x, 3), round(corner.y - whole.y, 3)],
+  };
 }
 
 // R5's C3 (乙7): on a photo of a few px the plan puts the photo and what is around it on

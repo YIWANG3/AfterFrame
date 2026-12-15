@@ -43,6 +43,7 @@ import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
 import { depthPlacement, projectDepthMask } from "./render/depthProjection";
+import { depthOnTarget } from "./render/planOnTarget";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -259,7 +260,9 @@ async function within(promise, ms, message) {
 // stickers' pictures come from a copy of the stage's (it is not added to), and what is
 // missing of them and the text's fonts are waited for. Not the stage's drawing: the stage's
 // layer canvas (R5's C4, PlanCanvas's LayerCanvas) has the editor's compositor, kept.
-async function drawLayersAt(h, plan, canvas) {
+// `view`: where on the canvas the target is, { x, y, width, height } (a part of a px and
+// all: renderPreviewAt's `at`); all of the canvas by default.
+async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.width, height: canvas.height }) {
   const nodes = drawablesOf(plan, { blobs: h.blobs ?? null });
   if (!nodes.length) return;
   const layers = nodes.map(({ layer }) => layer);
@@ -268,23 +271,17 @@ async function drawLayersAt(h, plan, canvas) {
     Promise.all([loadLayerFonts(layers), loadStickers(layers, pictures)]),
     LAYERS_LOADED_MS, `renderPreviewAt: the layers' fonts and pictures had not loaded after ${LAYERS_LOADED_MS} ms`,
   );
-  const { width: W, height: H } = canvas;
   const image = imageOf(plan);
   const behind = image.masks?.depth;
   const field = h.depthField ?? null;
-  // The plan's px → the canvas's.
-  const [kx, ky] = [W / plan.size.w, H / plan.size.h];
+  // The plan's px → the target's.
   const depth = field && behind ? {
-    field,
-    feather: behind.feather,
-    placement: depthPlacement(field, behind.s1 ?? image.s1),
-    matrix: affine.mul(affine.scale(kx, ky), behind.matrix),
-    clip: behind.clip && { x: behind.clip.x * kx, y: behind.clip.y * ky, width: behind.clip.width * kx, height: behind.clip.height * ky },
+    field, feather: behind.feather, placement: depthPlacement(field, behind.s1 ?? image.s1), ...depthOnTarget(behind, plan.size, view.width, view.height),
   } : null;
-  // All of them, at the canvas's density, whatever they take.
+  // All of them, at the target's density, whatever they take.
   const compositor = createLayerCompositor({ pictures, budgetMs: Infinity, maxBytes: Infinity, maxSide: Infinity, maxPixels: Infinity });
   try {
-    compositor.compose(canvas.getContext("2d"), nodes, { width: W, height: H, depth });
+    compositor.compose(canvas.getContext("2d"), nodes, { ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth });
   } finally {
     compositor.dispose();
   }
@@ -300,7 +297,12 @@ async function drawLayersAt(h, plan, canvas) {
 // `raw`: the preview's own pixels (previewPixels), `scale` not used.
 // `layers`: the plan's nodes over the photo drawn on it too, as a save draws them
 // (drawLayersAt); none by default.
-async function previewAt(h, scale, { tier, raw, layers = false }) {
+// `at` (no frame): { x, y, width, height }, the output where the stage has it on the
+// screen's px (R5's C4b, audit R5H-1): its corner a part of a px past the canvas's, x and y
+// in [0, 1), its size of the screen's px. The canvas is as large as reaches its far edge, the
+// photo stretched over that box, and the layers drawn for a target there, as the stage's
+// layer canvas draws them for its output; `scale` is the plan's, width over the photo's own.
+async function previewAt(h, scale, { tier, raw, layers = false, at = null }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
   if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
   const framed = !!h.docFramed;
@@ -315,14 +317,24 @@ async function previewAt(h, scale, { tier, raw, layers = false }) {
   const planAt = (k) => (width && height && h.layoutRef.current?.photo
     ? planDocument(doc, h.layoutRef.current, { kind: "view", scale: k }, { sources: { [photoOf(doc).source.sid]: { w: width, h: height } } })
     : null);
+  if (at && (framed || ![at.x, at.y].every((v) => v >= 0 && v < 1) || !(at.width > 0 && at.height > 0))) {
+    throw new Error(`renderPreviewAt: at is { x, y } in [0, 1) and a width and height above 0, of a photo without a frame, not ${JSON.stringify(at)}`);
+  }
   const plan = planAt(framed ? 1 : scale);
   if (!plan?.size) throw new Error("renderPreviewAt: the artboard has no size yet");
-  const canvas = framed
+  let canvas = framed
     ? drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) }, tier)
     : await drawPhotoAt(h, plan, tier);
+  if (at) {
+    const photo = canvas;
+    const target = targetOf(Math.ceil(at.x + at.width), Math.ceil(at.y + at.height));
+    target.ctx.drawImage(photo, at.x, at.y, at.width, at.height);
+    canvas = target.canvas;
+    releaseCanvasImage(photo);
+  }
   if (!layers) return canvas;
   try {
-    await drawLayersAt(h, plan, canvas);
+    await drawLayersAt(h, plan, canvas, at ?? undefined);
   } catch (error) {
     releaseCanvasImage(canvas);
     throw error;
@@ -646,9 +658,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const hid = shown?.occluded && shown.drawn ? h.layerCompositor?.occlusionOf(id) : null;
       if (!hid) return null;
       const [width, height] = [Math.max(1, Math.round(hid.width)), Math.max(1, Math.round(hid.height))];
-      const [kx, ky] = [width / hid.width, height / hid.height];
-      const clip = hid.clip && { x: hid.clip.x * kx, y: hid.clip.y * ky, width: hid.clip.width * kx, height: hid.clip.height * ky };
-      const canvas = projectDepthMask(hid.occlusion, hid.placement, affine.mul(affine.scale(kx, ky), hid.matrix), { width, height }, clip);
+      const { matrix, clip } = depthOnTarget(hid, { w: hid.width, h: hid.height }, width, height);
+      const canvas = projectDepthMask(hid.occlusion, hid.placement, matrix, { width, height }, clip);
       const url = canvas.toDataURL();
       releaseCanvasImage(canvas);
       return { url, width, height };
@@ -968,7 +979,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // default. Drawn by the plan, from the picture the stage has, on a canvas of its own
     // that is let go of after: nothing on the stage changes, and no save is counted
     // (getLastEncode).
-    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers }),
+    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at }),
     // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
     getWorkerReads: () => readsInWorker(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
