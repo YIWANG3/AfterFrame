@@ -7,6 +7,13 @@ const REPO = path.resolve(__dirname, "../..");
 // Where make-photos.js writes the test photos and the other scripts read them.
 const PHOTOS = process.env.BENCH_EDITOR_PHOTOS || path.join(os.tmpdir(), "afterframe-bench-editor-photos");
 const DESKTOP = path.join(REPO, "apps/desktop");
+// The bench's renderer, and only the bench's, is launched with --js-flags=--expose-gc
+// (R5's C4b), so that what canvases hold can be read after a forced GC (canvasMemory):
+// Playwright's Electron launch, which the e2e helper calls, is wrapped before the helper
+// is loaded. Neither the app nor the e2e specs get the flag.
+const playwright = require(path.join(DESKTOP, "node_modules/@playwright/test"));
+const launchElectron = playwright._electron.launch.bind(playwright._electron);
+playwright._electron.launch = (options = {}) => launchElectron({ ...options, args: ["--js-flags=--expose-gc", ...(options.args ?? [])] });
 const helpers = require(path.join(DESKTOP, "e2e/helpers/app.js"));
 
 // Frame sampler + long tasks, installed in the page.
@@ -174,14 +181,80 @@ async function closeEd(window) {
   await pause(800);
 }
 
-// The renderer's and the GPU process's memory now (workingSetSize, MB).
+// The renderer's and the GPU process's memory now (workingSetSize, MB): information only
+// from R5's C4b, as canvas pixels are not in them (canvasMemory is what G2 and G13 read).
 async function memory(app) {
   const m = await metrics(app);
   return { tabMB: m.filter((x) => x.type === "Tab").map((x) => x.mb), gpuMB: m.filter((x) => x.type === "GPU").map((x) => x.mb) };
 }
 
+// What the page's canvases hold (R5's C4b, the owner's reading for G2 and G13), counted by
+// the bench and not by the app: installed in the page before the editor is opened, it
+// wraps document.createElement and the OffscreenCanvas constructor, keeps a WeakRef to
+// each canvas made from then on, and marks one once it has a context (getContext; a canvas
+// never drawn on has no backing). A reading sweeps the refs: each canvas still alive, with
+// a context and a size, counts width × height × 4 bytes (a 2D backing's, wherever the GPU
+// keeps it). Not counted: canvases made before it was installed (none of the editor's),
+// in workers, or a picture's decoded pixels (an <img>, an ImageBitmap).
+async function installCanvasRegistry(window) {
+  await window.evaluate(() => {
+    if (window.__canvasMemory) return;
+    const made = [];
+    const drawn = new WeakSet();
+    const track = (canvas) => { made.push(new WeakRef(canvas)); return canvas; };
+    const create = Document.prototype.createElement;
+    Document.prototype.createElement = function createElement(tag, ...rest) {
+      const el = create.call(this, tag, ...rest);
+      return String(tag).toLowerCase() === "canvas" ? track(el) : el;
+    };
+    for (const Kind of [HTMLCanvasElement, window.OffscreenCanvas].filter(Boolean)) {
+      const getContext = Kind.prototype.getContext;
+      Kind.prototype.getContext = function getContextCounted(...args) {
+        const ctx = getContext.apply(this, args);
+        if (ctx) drawn.add(this);
+        return ctx;
+      };
+    }
+    if (window.OffscreenCanvas) {
+      const Offscreen = window.OffscreenCanvas;
+      window.OffscreenCanvas = new Proxy(Offscreen, { construct: (Target, args) => track(new Target(...args)) });
+    }
+    window.__canvasMemory = () => {
+      let count = 0, bytes = 0, at = 0;
+      for (const ref of made) {
+        const canvas = ref.deref();
+        if (!canvas) continue;
+        made[at++] = ref;
+        if (!drawn.has(canvas) || !canvas.width || !canvas.height) continue;
+        count += 1;
+        bytes += canvas.width * canvas.height * 4;
+      }
+      made.length = at;
+      return { count, MB: Math.round((bytes / 2 ** 20) * 10) / 10 };
+    };
+  });
+}
+
+// canvasMemory before and after a forced GC (window.gc, the bench's --expose-gc, three
+// times a quarter of a second apart, and two frames): `canvasMB` is what live canvases
+// hold now, `canvasGcMB` what is left once nothing unreachable is (G2's and G13's), with
+// how many canvases each.
+async function canvasMemory(window) {
+  const before = await window.evaluate(() => window.__canvasMemory?.() ?? null);
+  const after = await window.evaluate(async () => {
+    if (typeof window.gc !== "function" || !window.__canvasMemory) return null;
+    for (let i = 0; i < 3; i += 1) {
+      window.gc();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.__canvasMemory();
+  });
+  return { canvasMB: before?.MB ?? null, canvases: before?.count ?? null, canvasGcMB: after?.MB ?? null, canvasesGc: after?.count ?? null };
+}
+
 
 module.exports = {
   REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt,
-  pause, wiggle, cost, openRow, closeEd, memory,
+  pause, wiggle, cost, openRow, closeEd, memory, installCanvasRegistry, canvasMemory,
 };

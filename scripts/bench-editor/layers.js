@@ -15,6 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   DESKTOP, PHOTOS, helpers, installSampler, sample, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+  installCanvasRegistry, canvasMemory,
 } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -37,10 +38,19 @@ const wants = (name) => ONLY.some((o) => name === o || name.startsWith(`${o} `))
 
 const api = (window, name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = (window) => api(window, "getState");
-// The layer canvas's counters, null each until there is one (R5's C4).
+// The layer canvas's counters, null each until there is one (R5's C4); from C4b (audit
+// R5H-12) whether the last compose was over the cache's cap, how many nodes it made at half
+// the density for it (a node's density is the width its picture was made for: the
+// output's, or half that), and the backing's bytes (width × height × 4).
 const layerCounts = (window) => window.evaluate(() => {
   const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
-  return { rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null };
+  const widths = (c?.nodes ?? []).map((node) => node.density).filter((w) => w != null);
+  const most = widths.length ? Math.max(...widths) : null;
+  return {
+    rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null,
+    overBudget: c ? !!c.overBudget : null, halved: c ? widths.filter((w) => w < most * 0.75).length : null,
+    backingBytes: c ? c.width * c.height * 4 : null,
+  };
 });
 const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] == null || b[k] == null ? null : a[k] - b[k]]));
 
@@ -429,6 +439,7 @@ async function main() {
   for (const f of fs.readdirSync(PHOTOS)) fs.copyFileSync(path.join(PHOTOS, f), path.join(importDir, f));
   const ctx = await launchApp({ testName: "perf-layers" });
   const { app, window } = ctx;
+  await installCanvasRegistry(window);
   const cdp = await window.context().newCDPSession(window);
   await cdp.send("Performance.enable");
   const env = { cdp, window };
@@ -510,7 +521,7 @@ async function main() {
             if (times === 20) {
               await pause(1000);
               const m = await memory(app);
-              console.log("layers", "layers-mem zoom-20x", fmt({ ...m, ...(await layerCounts(window)) }));
+              console.log("layers", "layers-mem zoom-20x", fmt({ ...m, ...(await layerCounts(window)), ...(await canvasMemory(window)) }));
             }
             return out;
           },
@@ -764,7 +775,7 @@ async function main() {
         const id = thirty.find((l) => l.type === "text" && l.zPosition === 1).id;
         await wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1);
         await pause(1500);
-        console.log("layers", "layers-mem drag-30", `rep ${rep + 1}/${REPS}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)) }));
+        console.log("layers", "layers-mem drag-30", `rep ${rep + 1}/${REPS}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)), ...(await canvasMemory(window)) }));
         await closeEd(window);
       }
     }

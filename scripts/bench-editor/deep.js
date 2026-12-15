@@ -16,6 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+  installCanvasRegistry, canvasMemory,
 } = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
@@ -51,6 +52,7 @@ async function main() {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfout-"));
   const ctx = await launchApp({ testName: "perf-deep" });
   const { app, window } = ctx;
+  await installCanvasRegistry(window);
   const cdp = await window.context().newCDPSession(window);
   await cdp.send("Performance.enable");
   try {
@@ -454,7 +456,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
     }, () => events, async (rep) => {
       console.log("drags", `sticker-outline-wheel-${times}x`, `rep ${rep + 1}`, "events", events, "zoom", await zoom());
       await pause(1500);
-      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)) }));
+      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)), ...(await canvasMemory(window)) }));
       for (let i = 0; i < 400 && (await zoom()) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
       await pause(600);
     });
