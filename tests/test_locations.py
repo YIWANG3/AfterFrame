@@ -394,6 +394,9 @@ class LocationTestCase(unittest.TestCase):
         self.assertEqual(both(filters={"camera": "OtherCam"}), set())
         self.assertEqual(both(search="no-such-photo"), set())
         self.assertEqual(both(search="x100"), {paris})
+        self.connection.execute("UPDATE assets SET user_description = 'Blue hour' WHERE asset_id = ?", (paris,))
+        self.assertEqual(both(search='x100 "Blue hour"'), {paris})
+        self.assertEqual(both(search="x100 moon"), set())
         # The viewport itself is the one facet the map never applies to its own points.
         far_away = {"mode": "bounds", "west": 100, "south": 0, "east": 101, "north": 1}
         self.assertEqual(self._map_asset_ids(collection_id="col1", filters={"geo": far_away}), {paris})

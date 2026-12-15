@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sortAssets } from "./query";
+import { matchesRules, matchesSearch, sortAssets } from "./query";
 
 it("reverses only capture times, keeping ties in stem and asset id order like SQLite", () => {
   const shot = { capture_time: "2026-06-01T12:00:00" };
@@ -14,4 +14,15 @@ it("reverses only capture times, keeping ties in stem and asset id order like SQ
   const ids = (sort) => sortAssets(photos, sort).map((photo) => photo.asset_id);
   expect(ids("captured-asc")).toEqual(["1", "2", "3", "4", "5", "6"]);
   expect(ids("captured-desc")).toEqual(["6", "3", "4", "5", "1", "2"]);
+});
+
+it("matches words across web fields and preserves old smart collection phrases", () => {
+  const photo = { stem: "DSC_01", userDescription: "Blue moon", tags: ["京都", "夜景"] };
+  expect(matchesSearch(photo, '夜景 "Blue moon"')).toBe(true);
+  expect(matchesSearch(photo, "京都 夜景")).toBe(true);
+  expect(matchesSearch(photo, "京都 夕阳")).toBe(false);
+  expect(matchesSearch(photo, "“京都 夜景”")).toBe(false);
+  expect(matchesSearch(photo, "DSC%01")).toBe(false);
+  expect(matchesRules(photo, { search: "京都 夜景" })).toBe(false);
+  expect(matchesRules(photo, { search: "京都 夜景", search_mode: "terms" })).toBe(true);
 });

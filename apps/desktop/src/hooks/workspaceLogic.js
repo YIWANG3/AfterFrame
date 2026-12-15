@@ -5,6 +5,8 @@
 // races) is only covered by E2E, and two of the bugs in the 2026-09-16 review
 // lived in exactly this logic.
 
+import { matchesTerms, searchTerms } from "../utils/searchTerms";
+
 export const browseScopeKey = ({ status, collectionId, includeDescendants, search, sort, filters, base, similarTo }) => JSON.stringify({
   status, collectionId: collectionId || null, search: search || "", sort, filters: filters || {}, base: base || null,
   similarTo: similarTo || null,
@@ -45,14 +47,29 @@ export const folderBase = (path, includeDescendants = true) => ({
   status: "all", search: "", filters: { in_folder: path, in_folder_descendants: includeDescendants !== false },
 });
 
+// A saved single plain word already has both meanings. Only mark a rule
+// when the new syntax could change an older collection's membership.
+const needsSearchMode = (search) => /[\s"“_%]/u.test(search);
+const usesOldSearch = (scope, query) => scope.editingRules && query && query === scope.legacySearch;
+
+// While editing an old search, let the original rule do the matching until
+// the user changes its text. Facets are still editable refinements. We put
+// back only the layer editScopeFromRules took off, never an extra level.
+export function searchScopeOf(scope, query = scope.query) {
+  const search = query.trim() || undefined;
+  if (usesOldSearch(scope, search)) {
+    return { search: undefined, base: { status: scope.status, search, base: scope.base } };
+  }
+  return { search, base: scope.collectionId ? undefined : scope.base || undefined };
+}
+
 export const scopeKeyOf = (scope) => browseScopeKey({
   status: scope.status,
   collectionId: scope.collectionId,
   includeDescendants: scope.includeDescendants,
-  search: scope.query.trim() || undefined,
+  ...searchScopeOf(scope),
   sort: scope.sort,
   filters: scope.filters,
-  base: scope.base,
   similarTo: scope.similarTo,
 });
 
@@ -89,9 +106,8 @@ export const facetScopeOf = (scope) => ({
   collectionId: scope.collectionId || undefined,
   includeDescendants: scope.collectionId ? scope.includeDescendants !== false : undefined,
   status: scope.collectionId || scope.base ? undefined : scope.status,
-  search: scope.query.trim() || undefined,
+  ...searchScopeOf(scope),
   filters: scope.filters && Object.keys(scope.filters).length ? scope.filters : undefined,
-  base: scope.collectionId ? undefined : scope.base || undefined,
 });
 
 // ── smart collections ─────────────────────────────────────────────────────
@@ -126,6 +142,7 @@ export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
   // docs/collections-and-folders-design.md): nothing to save from inside one.
   if (scope.folderPath) return null;
   const search = (scope.query || "").trim();
+  const text = needsSearchMode(search) && !usesOldSearch(scope, search) ? { search, search_mode: "terms" } : { search };
   const filters = savableFilters(scope.filters);
   const refined = !!search || activeFilterCount(filters) > 0;
   if (scope.collectionId) {
@@ -136,14 +153,14 @@ export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
     // folder goes underneath instead of into the same key, which would
     // overwrite it or, excluded, flip it.
     if (filters.in_collection !== undefined || listOf(filters.exclude).includes("in_collection")) {
-      return { status: "all", search, filters, base: { status: "all", search: "", filters: folder } };
+      return { status: "all", ...text, filters, base: { status: "all", search: "", filters: folder } };
     }
-    return { status: "all", search, filters: { ...filters, ...folder } };
+    return { status: "all", ...text, filters: { ...filters, ...folder } };
   }
   if (scope.base && !scope.editingRules) {
-    return refined ? { status: "all", search, filters, base: scope.base } : null;
+    return refined ? { status: "all", ...text, filters, base: scope.base } : null;
   }
-  const rules = { status: scope.status || "all", search, filters };
+  const rules = { status: scope.status || "all", ...text, filters };
   if (scope.base) rules.base = scope.base;
   if (rules.status === "all" && !refined && !rules.base) return null;
   return rules;
@@ -182,7 +199,10 @@ const scopeNaming = (keys) => {
   return (scope) => !!scope && (filtersName(scope.filters) || rulesName(scope.base));
 };
 export const scopeSelectsByFlag = scopeNaming(["flag"]);
-export const scopeSelectsByTag = scopeNaming(["tag", "tag_group"]);
+const hasTagFilter = scopeNaming(["tag", "tag_group"]);
+const rulesSearch = (rules) => !!rules && (!!rules.search || rulesSearch(rules.base));
+export const scopeSearchesText = (scope) => !!scope && (!!scope.query?.trim() || rulesSearch(scope.base));
+export const scopeSelectsByTag = (scope) => hasTagFilter(scope) || scopeSearchesText(scope);
 
 // Whether a view holds only photos whose original is missing on disk, which
 // is when the relink / remove bar (MissingFilesBar) may act on all of it: the
@@ -253,6 +273,7 @@ export function editScopeFromRules(collection, currentSort) {
     base: rules.base || null,
     editingRules: true,
     query: rules.search || "",
+    legacySearch: rules.search_mode !== "terms" && needsSearchMode(rules.search) ? rules.search : null,
     filters: { ...(rules.filters || {}) },
     sort: sortOutsideFolder(currentSort || DEFAULT_SCOPE.sort),
   };
@@ -265,6 +286,7 @@ const stable = (value) => JSON.stringify(value, (_key, v) => {
 });
 const comparable = (rules) => (rules ? {
   status: rules.status || "all", search: rules.search || "", filters: savableFilters(rules.filters), base: rules.base ? comparable(rules.base) : null,
+  search_mode: needsSearchMode(rules.search) ? rules.search_mode : undefined,
 } : null);
 
 // While editing: do the bar's conditions differ from what is saved?
@@ -273,13 +295,8 @@ export function rulesDirty(scope, rules) {
   return stable(comparable(rulesFromScope(scope))) !== stable(comparable(rules));
 }
 
-// Fields the client narrows on while the 250ms search debounce is pending.
-// This MUST stay a superset of what the sidecar's `_search_clause`
-// (db/browse.py) matches — filename/path, camera, lens, AI caption, OCR text
-// and tags — because the projection also runs over the server's result. It
-// once omitted caption/OCR/tags/lens, so an annotation-only hit came back from
-// the sidecar and was filtered out here, leaving the gallery blank. Add every
-// field the server learns to match on.
+// The local projection only runs until the server answers. Compact rows
+// can lack fields and aliases, so never narrow the settled result again.
 export function searchableFields(item) {
   return [
     item.stem,
@@ -291,22 +308,21 @@ export function searchableFields(item) {
     item.raw_metadata?.camera_model,
     item.image_metadata?.lens_model,
     item.raw_metadata?.lens_model,
+    item.description,
+    item.ai_caption,
+    ...(item.asset_type === "audio" ? [item.image_metadata?.title, item.image_metadata?.artist] : []),
     item.annotation?.caption,
     item.annotation?.detected_text,
     ...(item.tags || item.annotation?.tags || []),
   ];
 }
 
-function itemMatchesQuery(item, normalizedQuery) {
-  return searchableFields(item).some((field) => String(field ?? "").toLowerCase().includes(normalizedQuery));
-}
-
 // Same array back when there is nothing to filter, so memo consumers don't
 // re-render for an identity change.
 export function filterItemsByQuery(items, query) {
-  const normalizedQuery = String(query || "").trim().toLowerCase();
-  if (!normalizedQuery) return items;
-  return items.filter((item) => itemMatchesQuery(item, normalizedQuery));
+  const terms = searchTerms(query);
+  if (!terms.length) return items;
+  return items.filter((item) => matchesTerms(searchableFields(item), terms));
 }
 
 // Pages are fetched by offset, so a view that gains photos between two pages

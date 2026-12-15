@@ -227,7 +227,7 @@ def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
         return "", []
     if depth >= _MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
-    search_clause, params = _search_clause(base.get("search") or None)
+    search_clause, params = _search_clause(base.get("search") or None, legacy=base.get("search_mode") != "terms")
     facet_clause, facet_params = _facet_clauses(base.get("filters"))
     nested_clause, nested_params = _base_clause(base.get("base"), depth + 1)
     clause = f"AND ({_status_clause(base.get('status') or 'all')}) {search_clause} {facet_clause} {nested_clause}"
@@ -262,30 +262,57 @@ def _status_only_clause(status: str) -> str:
     raise ValueError(f"unsupported status: {status}")
 
 
-def _search_clause(search: str | None) -> tuple[str, list[object]]:
-    """Full-text-ish search across filename/path, camera/lens, and the AI
-    annotation (caption, detected OCR text, tags). LIKE is plenty fast at
-    this scale; FTS5 can replace it later if libraries grow very large.
-    Requires `registry` and `anno` to be joined. Shared with map points."""
+# Keep in step with src/utils/searchTerms.js. Quotation marks at the start of
+# a word group a phrase. A lone quote (also a valid filename character) stays
+# literal. Split before building SQL so a term can match any one of the fields.
+_SEARCH_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|\S+')
+
+
+def _matches_term(pattern: str, alias: str) -> str:
+    """SQL fragments only. The patterns themselves always travel as parameters."""
+    return (
+        f"(assets.stem LIKE {pattern} OR registry.image_path LIKE {pattern} "
+        f"OR assets.meta_camera_model LIKE {pattern} OR assets.meta_lens_model LIKE {pattern} "
+        f"OR assets.user_description LIKE {pattern} "
+        f"OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE {pattern} "
+        f"OR json_extract(assets.metadata_json, '$.artist') LIKE {pattern})) "
+        f"OR anno.caption LIKE {pattern} OR anno.detected_text LIKE {pattern} "
+        f"OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE {pattern}) "
+        # Aliases are stored in lower case, including non-ASCII letters.
+        "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
+        f"WHERE st.asset_id = assets.asset_id AND al.alias LIKE {alias}))"
+    )
+
+
+def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, list[object]]:
+    """All terms must match the same asset, possibly across fields or tags.
+    Old smart collections retain their single LIKE pattern, wildcards included."""
     if not search:
         return "", []
-    clause = (
-        "AND (assets.stem LIKE ? OR registry.image_path LIKE ? "
-        "OR assets.meta_camera_model LIKE ? OR assets.meta_lens_model LIKE ? "
-        "OR assets.user_description LIKE ? "
-        "OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE ? "
-        "OR json_extract(assets.metadata_json, '$.artist') LIKE ?)) "
-        "OR anno.caption LIKE ? OR anno.detected_text LIKE ? "
-        "OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE ?) "
-        # A tag's other spellings (the vocabulary's other language, a merged-away
-        # name): searching 日落 finds the photos tagged sunset.
-        "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
-        "WHERE st.asset_id = assets.asset_id AND al.alias LIKE ?))"
-    )
-    like_pattern = f"%{search}%"
-    params: list[object] = [like_pattern] * 10
-    params.append(f"%{search.lower()}%")
-    return clause, params
+    if legacy:
+        params: list[object] = [f"%{search}%"] * 10
+        params.append(f"%{search.lower()}%")
+        return "AND " + _matches_term("?", "?"), params
+
+    patterns = {}
+    for match in _SEARCH_TERM.finditer(search):
+        term = match[1] or match[2] or match[0]
+        escaped = term.replace("!", "!!").replace("_", "!_").replace("%", "!%")
+        patterns[f"%{escaped}%"] = f"%{escaped.lower()}%"
+    if not patterns:
+        return "", []
+    if len(patterns) == 1:
+        pattern, alias = next(iter(patterns.items()))
+        like = "? ESCAPE '!'"
+        params = [pattern] * 10
+        params.append(alias)
+        return "AND " + _matches_term(like, like), params
+
+    # One JSON object (pattern → alias pattern) keeps statement size and the
+    # parameter count fixed even for pasted lists. NULL fields yield NULL for
+    # a miss, which must reject the row just as a false comparison does.
+    hit = _matches_term("term.key ESCAPE '!'", "term.value ESCAPE '!'")
+    return f"AND NOT EXISTS (SELECT 1 FROM json_each(?) AS term WHERE {hit} IS NOT TRUE)", [json.dumps(patterns, ensure_ascii=False)]
 
 
 def _view_where(

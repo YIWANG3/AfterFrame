@@ -17,7 +17,7 @@
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
-import { scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
+import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
   deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
@@ -103,7 +103,7 @@ export default function useAssetMutations(bridgeRef) {
       read: descriptionFields,
       patch: descriptionPatch(value),
       call: (ids) => api.setAssetDescription(ids, value),
-      refreshWhen: (scope) => !!(scope.query?.trim() || scope.filters?.caption_contains),
+      refreshWhen: (scope) => scopeSearchesText(scope) || !!scope.filters?.caption_contains,
       failedTitle: "descriptionFailed",
     });
   }

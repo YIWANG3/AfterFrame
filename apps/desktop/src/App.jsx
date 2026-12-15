@@ -2058,9 +2058,9 @@ export default function App() {
                   status={workspace.status}
                   collectionId={workspace.activeCollectionId}
                   includeDescendants={workspace.includeDescendants}
-                  search={workspace.query}
+                  search={workspace.mapSearch.search}
                   filters={workspace.filters}
-                  base={workspace.activeBase}
+                  base={workspace.mapSearch.base}
                   catalogKey={workspace.info?.catalogPath || null}
                   refreshToken={workspace.catalogRevision}
                   onViewportChange={mapDrawer.handleViewportChange}

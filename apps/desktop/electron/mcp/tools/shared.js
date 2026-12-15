@@ -151,7 +151,8 @@ function facetFiltersFrom(source, { groups = true } = {}) {
 // manage_collections `rules` → what the sidecar stores for a smart collection.
 function smartRulesFrom(rules) {
   if (!rules || typeof rules !== "object") throw new Error("rules is required for a smart collection.");
-  return { status: rules.status || "all", search: rules.query ? String(rules.query) : "", filters: facetFiltersFrom(rules) };
+  const search = rules.query ? String(rules.query) : "";
+  return { status: rules.status || "all", search, ...(search && { search_mode: "terms" }), filters: facetFiltersFrom(rules) };
 }
 
 // The schema of the conditions above that search_assets and smart collection

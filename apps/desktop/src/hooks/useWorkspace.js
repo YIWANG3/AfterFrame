@@ -13,7 +13,7 @@ import { createRefreshGate } from "./refreshGate";
 import { adoptLegacyPref, bool, intIn, oneOf, readPref, writePref } from "../utils/prefs";
 import { isEmptyValue,
   DEFAULT_SCOPE, LIBRARY_SORTS, appendPage, folderBase, chooseSelectionAfterReload, detailIsStale, editScopeFromRules, filterItemsByQuery, facetScopeOf, hasRefinement, isNarrowedScope, rulesDirty,
-  rulesFromScope, scopeFromRules, scopeKeyOf, rejectedFilters, sortOutsideFolder,
+  rulesFromScope, scopeFromRules, scopeKeyOf, searchScopeOf, rejectedFilters, sortOutsideFolder,
   scopeShowsMissingOnly, shouldResetScopeForReveal, stillInCatalog,
   readGalleryRows, unchangedGalleryRows,
 } from "./workspaceLogic";
@@ -283,16 +283,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     document.documentElement.style.setProperty("--inspector-width", `${inspectorWidth}px`);
   }, [inspectorWidth]);
 
-  // Backend handles sorting; the client only narrows the PREVIOUS page locally
-  // so typing feels instant during the 250ms search debounce. The server result
-  // then replaces `items` wholesale. Field list + the superset invariant live
-  // in workspaceLogic.searchableFields.
-  // Compact rows lack some searchable fields. Once that query has landed,
-  // take all server matches, including matches in tags or descriptions.
+  // Project only while typing or awaiting the new result. Even a full card
+  // lacks some searchable fields (e.g. tag aliases), so trust every server
+  // match once the query lands, whether paged or in the compact index.
   const [indexedScope, setIndexedScope] = useState(null);
   const indexedKey = useMemo(() => indexedScope && scopeKeyOf(indexedScope), [indexedScope]);
-  const filteredItems = useMemo(() => typedQuery.trim() === indexedScope?.query.trim()
-    ? items : filterItemsByQuery(items, typedQuery), [items, typedQuery, indexedScope]);
+  const [loadedQuery, setLoadedQuery] = useState("");
+  const filteredItems = useMemo(() => typedQuery.trim() === loadedQuery
+    ? items : filterItemsByQuery(items, typedQuery), [items, typedQuery, loadedQuery]);
 
   // Typed search → scope.query after 250ms. Programmatic scope changes set
   // both at once (browseTo, reveals), so this only fires for keystrokes. The
@@ -496,7 +494,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     try {
       const nextOffset = append ? browserOffset : 0;
       const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset) : PAGE_SIZE;
-      const search = target.query.trim() || undefined;
+      const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
       const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters };
       const browse = (read) => target.collectionId
@@ -504,7 +502,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
           ...options, includeDescendants: target.includeDescendants !== false, ...read,
         })
         : api.browseImages({
-          ...options, status: target.status, base: target.base || undefined, similarTo: target.similarTo || undefined, ...read,
+          ...options, status: target.status, base, similarTo: target.similarTo || undefined, ...read,
         });
       const key = scopeKeyOf(target);
       const refresh = preserveView && key === loadedScopeRef.current && !append;
@@ -543,6 +541,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
+      setLoadedQuery(target.query.trim());
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
@@ -739,6 +738,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function installLoadedScope(next, { keepRows = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(null);
+    setLoadedQuery(next.query.trim());
     setTypedQuery(next.query);
     replaceScope(next);
   }
@@ -784,7 +784,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     try {
       const asQuery = (s) => ({
         status: s.status, collectionId: s.collectionId, includeDescendants: s.collectionId ? s.includeDescendants !== false : undefined,
-        search: s.query.trim() || undefined, sort: s.sort, filters: s.filters, base: s.base || undefined,
+        ...searchScopeOf(s), sort: s.sort, filters: s.filters,
       });
       // The whole library, in the current order ("added to folder" has no
       // meaning outside a folder).
@@ -919,12 +919,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // actions with nothing selected). `filters`: the view's own unless given.
   async function collectView(filters = scopeRef.current.filters) {
     const scope = scopeRef.current;
-    const search = scope.query.trim() || undefined;
+    const { search, base } = searchScopeOf(scope);
     const rows = [];
     for (let offset = 0; ; offset += 500) {
       const page = scope.collectionId
         ? await api.browseCollection(scope.collectionId, { limit: 500, offset, search, filters, sort: scope.sort || undefined, includeDescendants: scope.includeDescendants !== false })
-        : await api.browseImages({ status: scope.status, limit: 500, offset, search, filters, base: scope.base || undefined, sort: scope.sort || undefined, similarTo: scope.similarTo || undefined });
+        : await api.browseImages({ status: scope.status, limit: 500, offset, search, filters, base, sort: scope.sort || undefined, similarTo: scope.similarTo || undefined });
       for (const row of page || []) rows.push({ asset_id: row.asset_id, image_path: row.image_path });
       if (!page || page.length < 500) break;
     }
@@ -1250,6 +1250,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       if (LIBRARY_SORTS.includes(sort)) writePref(SORT_PREF, sort);
     },
     query: typedQuery,
+    mapSearch: searchScopeOf(scope, typedQuery),
     setQuery: setTypedQuery,
     filters: scope.filters,
     setFilters: applyFilters,

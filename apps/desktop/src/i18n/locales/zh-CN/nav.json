@@ -43,6 +43,7 @@
   "toolbar": {
     "closeSearch": "关闭搜索",
     "search": "搜索",
+    "searchHint": "用空格隔开多个关键词，照片需匹配所有关键词。用双引号搜索完整短语。",
     "refresh": "刷新",
     "filters": "筛选",
     "thumbnailSize": "缩略图大小",

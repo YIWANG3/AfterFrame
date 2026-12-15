@@ -94,6 +94,10 @@ def normalize_rules(rules: Any, _depth: int = 0) -> dict[str, Any]:
         "search": str(rules.get("search") or "").strip(),
         "filters": _normalize_filters(rules.get("filters") or {}),
     }
+    # Older rules match one pattern. Preserve the distinction at each level,
+    # including a new search saved inside an old smart collection.
+    if rules.get("search_mode") == "terms" and out["search"]:
+        out["search_mode"] = "terms"
     if rules.get("sort"):
         out["sort"] = str(rules["sort"])
     if rules.get("base"):

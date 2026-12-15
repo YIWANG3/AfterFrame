@@ -53,6 +53,7 @@
   "toolbar": {
     "closeSearch": "Close search",
     "search": "Search",
+    "searchHint": "Separate words with spaces to match all of them. Use double quotes for a phrase.",
     "refresh": "Refresh",
     "filters": "Filters",
     "thumbnailSize": "Thumbnail size",

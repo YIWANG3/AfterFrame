@@ -64,6 +64,41 @@ class TwoLayerTests(unittest.TestCase):
         self.assertNotIn("d", self.stems(base=urban, filters={"rating_min": 5}))
         self.assertEqual(self.stems(base=urban, search="canon"), [])
 
+    def test_all_search_terms_can_match_different_fields_in_every_scope(self):
+        query = "  night　 CFV   urban "
+        self.assertEqual(self.stems(search=query), ["a", "c"])
+        self.assertEqual(self.stems(search='CFV "night" urban'), ["a", "c"])
+        self.assertEqual(self.stems(search='“urban night”'), [])
+        self.assertEqual(self.stems(search='CFV night missing'), [])
+        self.assertEqual(self.stems(search=" ".join(["CFV"] * 1100)), ["a", "b", "c"])
+        self.assertEqual(count_image_assets(self.connection, "all", search=query), 2)
+        self.assertEqual(locate_image_asset(self.connection, "image_c", search=query, sort="name-asc"), 1)
+        self.assertEqual(locate_image_asset(self.connection, "image_d", search=query), None)
+        self.assertEqual([row["value"] for row in get_facet_values(self.connection, search=query)["cameras"]], ["CFV"])
+        folder = create_collection(self.connection, "Trip", "manual")
+        add_collection_items(self.connection, folder["collection_id"], ["image_a", "image_b", "image_d"])
+        self.assertEqual([r["stem"] for r in browse_collection(self.connection, folder["collection_id"], search=query)], ["a"])
+
+    def test_filename_punctuation_is_literal_and_quotes_keep_a_phrase_together(self):
+        for stem, label in [("a", "DSC_0012 100%! Blue Moon"), ("b", "DSC00012 100x! Blue Sky Moon")]:
+            self.connection.execute("UPDATE assets SET user_description = ? WHERE stem = ?", (label, stem))
+        self.assertEqual(self.stems(search="DSC_0012"), ["a"])
+        self.assertEqual(self.stems(search="100%!"), ["a"])
+        self.assertEqual(self.stems(search="moon blue"), ["a", "b"])
+        self.assertEqual(self.stems(search='night "Blue Moon"'), ["a"])
+        self.assertEqual(self.stems(search='“Blue Moon” urban'), ["a"])
+        self.assertEqual(self.stems(search='""'), [])
+
+    def test_new_smart_keywords_and_nested_legacy_phrases_keep_their_own_matching_rules(self):
+        self.assertEqual(self.stems(base={"search": "urban night"}), [])
+        self.assertEqual(self.stems(base={"search": "C_V"}), ["a", "b", "c"])
+        rules = {"search": "urban night", "search_mode": "terms", "base": {"search": "C_V"}}
+        create_collection(self.connection, "New inside old", "smart", json.dumps(rules))
+        saved = next(c for c in list_collections(self.connection) if c["name"] == "New inside old")
+        self.assertEqual(saved["item_count"], 2)
+        self.assertEqual(self.stems(base=saved["rules"]), ["a", "c"])
+        self.assertEqual(self.stems(base={"search": "C_V", "search_mode": "terms"}), [])
+
     def test_the_same_key_in_both_layers_means_both_must_hold(self):
         # Merging {tag: urban} with {tag: night} would keep one. Layers keep both.
         urban = {"filters": {"tag": "urban"}}

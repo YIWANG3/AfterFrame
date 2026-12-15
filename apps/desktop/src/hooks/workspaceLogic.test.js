@@ -24,6 +24,7 @@ import {
   rulesDirty,
   rulesFromScope,
   scopeFromRules,
+  searchScopeOf,
   scopeKeyOf,
   scopeSelectsByRating,
   scopeShowsMissingOnly,
@@ -62,6 +63,21 @@ describe("filterItemsByQuery", () => {
     expect(filterItemsByQuery(items, "夜景").map((i) => i.asset_id)).toEqual(["c"]);
     expect(filterItemsByQuery(items, "exit").map((i) => i.asset_id)).toEqual(["d"]);
     expect(filterItemsByQuery(items, "24-70").map((i) => i.asset_id)).toEqual(["e"]);
+  });
+
+  it("matches every term across fields, with literal punctuation and quoted phrases", () => {
+    const a = item("a", { image_path: "/京都/DSC_0012.jpg", description: "Blue Moon 100%", tags: ["夜景"] });
+    const b = item("b", { image_path: "/京都/DSC00012.jpg", description: "blue full moon 1000" });
+    const rows = [a, b];
+    expect(filterItemsByQuery(rows, "夜景  京都")).toEqual([a]);
+    expect(filterItemsByQuery(rows, "京都　夜景")).toEqual([a]);
+    expect(filterItemsByQuery(rows, "moon blue")).toEqual(rows);
+    expect(filterItemsByQuery(rows, '京都 "blue moon"')).toEqual([a]);
+    expect(filterItemsByQuery(rows, "“blue moon” 京都")).toEqual([a]);
+    expect(filterItemsByQuery(rows, "DSC_0012 100%")).toEqual([a]);
+    expect(filterItemsByQuery(rows, '""')).toEqual([]);
+    const song = item("song", { asset_type: "audio", image_metadata: { title: "Daylight", artist: "Jane" } });
+    expect(filterItemsByQuery([a, song], "jane day")).toEqual([song]);
   });
 
   it("is case-insensitive on filename/path and tolerates missing fields", () => {
@@ -410,6 +426,21 @@ describe("two layers: where the user is, and the refinement inside it", () => {
   it("the base is part of what the grid shows, so it is part of the browse key", () => {
     expect(scopeKeyOf(scope({ base: urban }))).not.toBe(scopeKeyOf(scope({})));
     expect(scopeKeyOf(scope({ base: urban, smartCollectionId: "a" }))).toBe(scopeKeyOf(scope({ base: urban, smartCollectionId: "b" })));
+  });
+
+  it("keeps old patterns in the base while editing and saves new terms at the right level", () => {
+    const rules = { status: "rated", search: "IMG_1234 night", filters: {}, base: urban };
+    const edit = editScopeFromRules({ collection_id: "old", rules });
+    expect(rulesDirty(edit, rules)).toBe(false);
+    expect(rulesFromScope(edit)).toEqual(rules);
+    expect(searchScopeOf(edit)).toEqual({ base: { status: "rated", search: rules.search, base: urban } });
+    expect(facetScopeOf(edit).base).toEqual(searchScopeOf(edit).base);
+    const changed = { ...edit, query: "night IMG_1234" };
+    expect(searchScopeOf(changed)).toEqual({ search: changed.query, base: urban });
+    const saved = rulesFromScope(changed);
+    expect(saved).toEqual({ ...rules, search: changed.query, search_mode: "terms" });
+    expect(rulesDirty(editScopeFromRules({ collection_id: "new", rules: saved }), saved)).toBe(false);
+    expect(rulesFromScope(scope({ query: "DSC_0012", base: rules }))).toMatchObject({ search_mode: "terms", base: rules });
   });
 
   it("a plain view saves its status, trimmed search and non-empty filters; the viewport never", () => {

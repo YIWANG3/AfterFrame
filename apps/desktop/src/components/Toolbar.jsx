@@ -407,6 +407,7 @@ export default function Toolbar({
           // ⌘F (src/shortcuts) focuses this box.
           data-toolbar-search="true"
           placeholder={t("toolbar.search")}
+          title={t("toolbar.searchHint")}
           className={cx(
             "h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50",
             onFindByList ? "pr-7" : "pr-2",
