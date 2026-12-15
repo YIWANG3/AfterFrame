@@ -60,6 +60,10 @@ async function readPixels(file) {
 }
 const lum = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b;
 
+// How far inside and outside a pill's arc, in screen px, its background and the photo are read
+// (the background's case): clear of the arc's antialiased px.
+const ARC = 3;
+
 test.describe("Frame backgrounds made from the photo", () => {
   let app, window, userDataDir;
 
@@ -227,6 +231,18 @@ test.describe("Frame backgrounds made from the photo", () => {
     const pill = await stage();
     for (const [x, y] of corners) expect(apart(plain.pixel(x, y), pill.pixel(x, y)), `the pill's corner at ${x},${y}`).toBeLessThanOrEqual(8);
     for (const [x, y] of edges) expect(apart(plain.pixel(x, y), pill.pixel(x, y)), `the pill's edge at ${x},${y}`).toBeGreaterThan(30);
+    // And round by half its height (R5's C4b, audit R5H-13): at 45° from each corner's centre,
+    // ARC px inside its arc the background's, ARC px outside the photo's. A smaller radius
+    // puts the background on the outside one too; the corners 1 px in tell only square
+    // from round.
+    const r = (bottom - top + 1) / 2;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const [cx, cy] = [sx < 0 ? left + r : right + 1 - r, sy < 0 ? top + r : bottom + 1 - r];
+      const at = (d) => [Math.floor(cx + (sx * d) / Math.SQRT2), Math.floor(cy + (sy * d) / Math.SQRT2)];
+      const [inside, outside] = [at(r - ARC), at(r + ARC)];
+      expect(apart(plain.pixel(...inside), pill.pixel(...inside)), `inside the pill's arc at ${inside}`).toBeGreaterThan(30);
+      expect(apart(plain.pixel(...outside), pill.pixel(...outside)), `outside the pill's arc at ${outside}`).toBeLessThanOrEqual(8);
+    }
     await window.screenshot({ path: path.join(SHOTS, "text-round.png") });
     const round = await saveTo("text-round.jpg");
 
