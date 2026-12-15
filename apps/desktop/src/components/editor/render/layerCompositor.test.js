@@ -1,0 +1,393 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { STICKER_KEY, TEXT_KEY, createLayerCompositor } from "./layerCompositor";
+import { drawLayersOnCanvas } from "./drawLayers";
+import { measureText, rasterLayer, textFont } from "./layerRaster";
+import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { recorder } from "./testing/recordingContext";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+// A target of 1920 × 1080: a layer's sizes are its own.
+const W = 1920;
+const H = 1080;
+const text = (fields) => createDefaultLayer({ id: "t", text: "Hello", fontFamily: "Inter", fontSize: 64, x: 0.4, y: 0.55, ...fields });
+const sticker = (fields) => ({ id: "s", type: "sticker", stickerPath: "/s.png", x: 0.6, y: 0.4, scale: 0.3, rotation: 0, opacity: 100, ...fields });
+const glow = { glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2 };
+const shadow = { shadow: true, shadowColor: "#000000", shadowOpacity: 60, shadowX: 6, shadowY: 8, shadowBlur: 10 };
+const node = (layer) => ({ id: layer.id, layer });
+
+// A recorder with the document stubbed, a target of W × H, the stickers' pictures, and a
+// compositor of `options` (every face loaded, a clock that does not move).
+function setup(options = {}) {
+  const r = recorder();
+  vi.stubGlobal("document", r.document);
+  const target = document.createElement("canvas");
+  target.width = W;
+  target.height = H;
+  const pictures = new Map([["/s.png", r.picture("sticker", 64, 48)], ["/t.png", r.picture("other", 32, 32)]]);
+  const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, ...options });
+  return { r, ctx: target.getContext("2d"), pictures, comp, view: { width: W, height: H } };
+}
+// The log from `from` on, as plain data.
+const since = (r, from) => JSON.parse(JSON.stringify(r.log.slice(from)));
+// What a log drew anywhere but on the target (c0) and the gradients made on it.
+function elsewhere(log) {
+  const made = new Set(log.filter(([on, method]) => on === "c0.ctx" && method === "createLinearGradient").map(([, , id]) => id));
+  return log.filter(([on]) => on !== "c0.ctx" && !made.has(on));
+}
+// The calls on the target, a canvas or gradient named as any.
+function onTarget(log) {
+  const made = new Set(log.filter(([on, method]) => on === "c0.ctx" && method === "createLinearGradient").map(([, , id]) => id));
+  return log.filter(([on]) => on === "c0.ctx" || made.has(on))
+    .map((entry) => entry.map((v) => (typeof v !== "string" ? v : /^c\d+$/.test(v) ? "a canvas" : /^g\d+$/.test(v) ? "a gradient" : v)));
+}
+// A canvas let go of (releaseCanvasImage: 0 × 0).
+const released = (log, name) => log.some(([on, side, v]) => on === name && side === "width" && v === 0);
+
+describe("layerCompositor", () => {
+  const LAYERS = [
+    text({ id: "a", text: "Two\nlines", align: "left", strokeEnabled: true, strokeWidth: 3, underline: true }),
+    text({ id: "b", align: "right", fillMode: "gradient", bgMode: "solid", bgColor: "#102030", ...glow, ...shadow }),
+    text({ id: "c", rotation: 30, opacity: 60, bgMode: "gradient", bgGradFrom: "#000000", bgGradTo: "#ffffff", ...shadow }),
+    sticker({ id: "d", outlineWidth: 12, rotation: -20, opacity: 70, ...glow }),
+    { ...createOverlayLayer({ id: "e" }), rotation: 12, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } },
+    sticker({ id: "f" }),
+  ];
+
+  it("places on the target what the file draws there, call for call, and draws a text's glyphs on its own canvases only (丙8)", () => {
+    const file = setup();
+    const start = file.r.log.length;
+    drawLayersOnCanvas(file.ctx, W, H, LAYERS, file.pictures);
+    const { r, ctx, comp, view } = setup();
+    const from = r.log.length;
+    const first = comp.compose(ctx, LAYERS.map(node), view);
+    expect(first).toEqual({ draws: 6, rasters: 5, settled: true });
+    const log = since(r, from);
+    expect(onTarget(log)).toEqual(onTarget(since(file.r, start)));
+    expect(log.filter(([on, method]) => on === "c0.ctx" && (method === "fillText" || method === "strokeText"))).toEqual([]);
+    expect(log.some(([on, method]) => on !== "c0.ctx" && method === "fillText")).toBe(true);
+  });
+
+  it("draws them again from what it kept: on the target alone, moved, turned and faded too", () => {
+    const { r, ctx, comp, view } = setup();
+    comp.compose(ctx, LAYERS.map(node), view);
+    let from = r.log.length;
+    expect(comp.compose(ctx, LAYERS.map(node), view)).toEqual({ draws: 12, rasters: 5, settled: true });
+    expect(elsewhere(since(r, from))).toEqual([]);
+    const moved = LAYERS.map((layer) => node({ ...layer, x: 0.3, y: 0.62, rotation: 45, opacity: 25, bgMode: "solid", zPosition: 0.4 }));
+    from = r.log.length;
+    expect(comp.compose(ctx, moved, view).rasters).toBe(5);
+    expect(elsewhere(since(r, from))).toEqual([]);
+  });
+
+  describe("keys (4.2)", () => {
+    // A value other than the one there.
+    const other = (v) => (typeof v === "boolean" ? !v : typeof v === "number" ? v + 1 : v == null ? 2 : `${v}x`);
+
+    it("makes a text again for each field of its content, and for no other", () => {
+      const base = text({ strokeEnabled: true, strokeWidth: 2, strokeMode: "gradient", fillMode: "gradient", ...glow, ...shadow });
+      for (const field of TEXT_KEY.filter((f) => f !== "type")) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(base)], view);
+        expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(2);
+      }
+      for (const field of ["x", "y", "rotation", "opacity", "bgMode", "bgColor", "bgOpacity", "bgPadTop", "bgRadius", "zPosition", "id", "preset"]) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(base)], view);
+        expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(1);
+      }
+    });
+
+    it("makes a sticker again for each field of its content, and for no other", () => {
+      const base = sticker({ outlineWidth: 4, outlineColor: "#ff0000", outlineOpacity: 80, ...glow, ...shadow });
+      for (const field of STICKER_KEY.filter((f) => f !== "type")) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(base)], view);
+        const changed = field === "stickerPath" ? "/t.png" : other(base[field]);
+        expect(comp.compose(ctx, [node({ ...base, [field]: changed })], view).rasters, field).toBe(2);
+      }
+      for (const field of ["x", "y", "rotation", "opacity", "zPosition", "id"]) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(base)], view);
+        expect(comp.compose(ctx, [node({ ...base, [field]: other(base[field]) })], view).rasters, field).toBe(1);
+      }
+    });
+
+    it("has every field a picture is made from: rasterLayer, and what it is given, read no other", () => {
+      const reads = new Set();
+      const watched = (layer) => new Proxy(layer, { get: (on, key) => { reads.add(key); return on[key]; } });
+      const { ctx, pictures } = setup();
+      const texts = [
+        text({ strokeEnabled: true, strokeWidth: 2, strokeMode: "gradient", fillMode: "gradient", underline: true, strikethrough: true, ...glow, ...shadow }),
+        text({ text: "a\nb", align: "left", textCase: "upper", strokeEnabled: true, strokeWidth: 2, ...shadow }),
+        text({ align: "right", italic: true, fontWeight: undefined, bold: true, tracking: 0.1 }),
+      ];
+      for (const layer of texts) {
+        const seen = watched(layer);
+        const { fontSize, font, letterSpacing } = textFont(seen, W);
+        const measured = measureText(ctx, seen, fontSize);
+        rasterLayer(seen, W, { font, letterSpacing, measured, attrs: {} });
+      }
+      expect([...reads].filter((key) => !TEXT_KEY.includes(key))).toEqual([]);
+      reads.clear();
+      for (const layer of [sticker({ outlineWidth: 4, ...glow, ...shadow }), sticker({})]) {
+        rasterLayer(watched(layer), W, { attrs: {}, pictures });
+      }
+      expect([...reads].filter((key) => !STICKER_KEY.includes(key))).toEqual([]);
+    });
+
+    it("has no id: two nodes of the same content share one picture", () => {
+      const { ctx, comp, view } = setup();
+      const nodes = [node(text({ id: "one" })), node(text({ id: "two", x: 0.7, rotation: 10 }))];
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 2, rasters: 1, settled: true });
+    });
+
+    it("has the density, to 1/64 px", () => {
+      const { ctx, comp } = setup();
+      const nodes = [node(text())];
+      comp.compose(ctx, nodes, { width: W, height: H });
+      expect(comp.compose(ctx, nodes, { width: W + 0.004, height: H }).rasters).toBe(1);
+      expect(comp.compose(ctx, nodes, { width: W + 1, height: H }).rasters).toBe(2);
+    });
+
+    it("makes again at fontsLoaded only what was made before its face had loaded, drawn from until then", () => {
+      let late = false, step = 0, t = 0;
+      const { ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late, now: () => (t += step) });
+      const nodes = [node(text({ id: "inter", y: 0.2 })), node(text({ id: "late", fontFamily: "Late", x: 0.5, y: 0.5 })),
+        node(text({ id: "later", fontFamily: "Late", text: "World", y: 0.85 }))];
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
+      late = true;
+      comp.fontsLoaded();
+      // Time for one: the other drawn from the picture it had.
+      step = 10;
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 6, rasters: 4, settled: false });
+      expect(comp.stats().nodes.map(({ id, drawn, stale }) => [id, drawn, stale])).toEqual([["inter", true, false], ["late", true, false], ["later", true, true]]);
+      step = 0;
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 9, rasters: 5, settled: true });
+      // Nothing made before its face had: none made again (a font menu's previews loading).
+      comp.fontsLoaded();
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(5);
+    });
+
+    it("makes a sticker again when its picture comes (its generation), and no other", () => {
+      const { ctx, comp, view } = setup();
+      const nodes = [node(sticker({ id: "s" })), node(sticker({ id: "t", stickerPath: "/t.png" }))];
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      comp.pictureLoaded("/s.png");
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
+    });
+
+    it("does not draw a sticker whose picture has not come, and says it waits for it", () => {
+      const { ctx, comp, pictures, view } = setup();
+      pictures.set("/later.png", { complete: false, naturalWidth: 0 });
+      const got = comp.compose(ctx, [node(sticker({ stickerPath: "/later.png" }))], view);
+      expect(got).toEqual({ draws: 0, rasters: 0, settled: false });
+      expect(comp.stats().waiting).toEqual(["/later.png"]);
+    });
+  });
+
+  describe("memory (4.2)", () => {
+    it("lets go of what was used least lately when what it keeps is past maxBytes", () => {
+      const { r, ctx, view } = setup();
+      const words = (id, y) => text({ id, text: id, y });
+      // Each of the three pictures the same size: two fit.
+      const probe = setup();
+      probe.comp.compose(probe.ctx, [node(words("aa", 0.2))], probe.view);
+      const each = probe.comp.stats().bytes;
+      vi.stubGlobal("document", r.document);
+      const comp = createLayerCompositor({ isLoaded: () => true, now: () => 0, maxBytes: 2 * each });
+      comp.compose(ctx, [node(words("aa", 0.2))], view);
+      comp.compose(ctx, [node(words("bb", 0.4))], view);
+      comp.compose(ctx, [node(words("aa", 0.2))], view);
+      const from = r.log.length;
+      comp.compose(ctx, [node(words("cc", 0.6))], view);
+      expect(comp.stats().bytes).toBe(2 * each);
+      // "bb" was used least lately: let go of; "aa" is still kept.
+      expect(since(r, from).filter(([, side, v]) => side === "width" && v === 0)).toHaveLength(1);
+      expect(comp.compose(ctx, [node(words("aa", 0.2))], view).rasters).toBe(3);
+      expect(comp.compose(ctx, [node(words("bb", 0.4))], view).rasters).toBe(4);
+    });
+
+    it("makes those seen furthest from the middle at half the density when what is seen is past maxBytes", () => {
+      const probe = setup();
+      probe.comp.compose(probe.ctx, [node(text({ id: "x" }))], probe.view);
+      const each = probe.comp.stats().bytes;
+      // Three that need 3 × each: the furthest at half the density needs a quarter.
+      const { r, ctx, comp, view } = setup({ maxBytes: 2.5 * each });
+      const nodes = [node(text({ id: "far", x: 0.1, y: 0.1 })), node(text({ id: "middle", x: 0.5, y: 0.5, text: "Hellp" })),
+        node(text({ id: "near", x: 0.55, y: 0.6, text: "Hellq" }))];
+      const from = r.log.length;
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 3, rasters: 3, settled: true });
+      const { overBudget, nodes: drawn } = comp.stats();
+      expect(overBudget).toBe(true);
+      expect(Object.fromEntries(drawn.map(({ id, density }) => [id, density]))).toEqual({ far: W / 2, middle: W, near: W });
+      // The one at half the density drawn twice as large.
+      expect(since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale")).toEqual([["c0.ctx", "scale", 2, 2]]);
+    });
+
+    it("makes a picture past the cap at the density it fits at, drawn stretched, and is settled", () => {
+      const { r, ctx, comp, view } = setup({ maxSide: 1000 });
+      const from = r.log.length;
+      expect(comp.compose(ctx, [node(text({ text: "x".repeat(40), fontSize: 200 }))], view)).toEqual({ draws: 1, rasters: 1, settled: true });
+      const [{ density }] = comp.stats().nodes;
+      expect(density).toBeLessThan(W / 4);
+      const scaled = since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale");
+      expect(scaled).toHaveLength(1);
+      expect(scaled[0][2]).toBeCloseTo(W / density, 9);
+      expect(comp.compose(ctx, [node(text({ text: "x".repeat(40), fontSize: 200 }))], view).rasters).toBe(1);
+    });
+
+    it("keeps only what placing draws from: the picture; with shadows, them; made smaller, both", () => {
+      const kept = (layer) => {
+        const { r, ctx, comp, view } = setup({ maxSide: Infinity, maxPixels: Infinity, maxBytes: Infinity });
+        const from = r.log.length;
+        comp.compose(ctx, [node(layer)], view);
+        const log = since(r, from);
+        // The canvases made of a size (not the one it measures on), less those let go of.
+        const made = new Set(log.filter(([on, side, v]) => /^c\d+$/.test(on) && side === "width" && v > 0).map(([on]) => on));
+        return [...made].filter((name) => !released(log, name)).length;
+      };
+      expect(kept(text())).toBe(1);
+      expect(kept(text({ ...glow }))).toBe(1);
+      expect(kept(text({ text: "x".repeat(30), fontSize: 1000, ...glow }))).toBe(2);
+      expect(kept(sticker({ scale: 7, ...glow }))).toBe(2);
+    });
+
+    it("lets go of everything in the next task, unless it composes before then (StrictMode)", () => {
+      vi.useFakeTimers();
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(text())];
+      comp.compose(ctx, nodes, view);
+      comp.release();
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(1);
+      vi.runAllTimers();
+      expect(comp.stats().bytes).toBeGreaterThan(0);
+      comp.release();
+      const from = r.log.length;
+      vi.runAllTimers();
+      expect(comp.stats().bytes).toBe(0);
+      expect(since(r, from).filter(([, side, v]) => side === "width" && v === 0).length).toBeGreaterThan(0);
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+    });
+  });
+
+  describe("drafts (4.3)", () => {
+    it("draws a draft in a text's place; Esc, clearDraft, draws the document's again", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(text({ text: "Hello" }))];
+      comp.compose(ctx, nodes, view);
+      comp.setDraft("t", "Hello typed");
+      let from = r.log.length;
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      expect(since(r, from).some(([, method, words]) => method === "fillText" && words === "Hello typed")).toBe(true);
+      expect(comp.stats().drafts).toEqual({ t: "Hello typed" });
+      comp.clearDraft("t");
+      from = r.log.length;
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      expect(elsewhere(since(r, from))).toEqual([]);
+      expect(comp.stats().drafts).toEqual({});
+    });
+
+    it("lets a draft go when the document has its text (blur): drawn from the same picture, none made", () => {
+      const { ctx, comp, view } = setup();
+      comp.compose(ctx, [node(text({ text: "Hello" }))], view);
+      comp.setDraft("t", "Hello there");
+      comp.compose(ctx, [node(text({ text: "Hello" }))], view);
+      expect(comp.compose(ctx, [node(text({ text: "Hello there" }))], view)).toEqual({ draws: 3, rasters: 2, settled: true });
+      expect(comp.stats().drafts).toEqual({});
+    });
+  });
+
+  describe("the queue (4.2)", () => {
+    it("makes pictures as long as the budget lasts, those seen first, and draws one never made not at all", () => {
+      let t = 0;
+      const { ctx, comp, view } = setup({ budgetMs: 6, now: () => (t += 5) });
+      const unseen = (id, x) => node(text({ id, text: id, x }));
+      const nodes = [unseen("left", -0.05), unseen("right", 1.06), node(text({ id: "a", text: "a" })),
+        node(text({ id: "b", text: "b", y: 0.2 })), node(text({ id: "c", text: "c", y: 0.8 }))];
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 2, rasters: 2, settled: false });
+      expect(comp.stats().nodes.filter(({ drawn }) => drawn).map(({ id }) => id)).toEqual(["a", "b"]);
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 5, rasters: 4, settled: true });
+      // Near the area seen and not in it: made when there is time, not drawn.
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 8, rasters: 5, settled: true });
+      expect(comp.stats().nodes.filter(({ drawn }) => drawn).map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    });
+
+    it("draws what is not made at this density yet from the picture it had, stretched", () => {
+      const { r, ctx, comp } = setup({ budgetMs: 0 });
+      const nodes = [node(text({ id: "a", text: "a" })), node(text({ id: "b", text: "b", y: 0.2 }))];
+      comp.compose(ctx, nodes, { width: W, height: H });
+      comp.compose(ctx, nodes, { width: W, height: H });
+      const from = r.log.length;
+      // a, then b, made one a compose.
+      expect(comp.compose(ctx, nodes, { width: 2 * W, height: 2 * H })).toEqual({ draws: 5, rasters: 3, settled: false });
+      expect(since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale")).toEqual([["c0.ctx", "scale", 2, 2]]);
+      expect(comp.stats().nodes.map(({ id, stale, density }) => [id, stale, density])).toEqual([["a", false, 2 * W], ["b", true, W]]);
+    });
+
+    it("does not draw a node outside the area seen", () => {
+      const { ctx, comp } = setup();
+      const nodes = [node(text({ id: "a", text: "a", x: 0.1 })), node(text({ id: "b", text: "b", x: 0.9 }))];
+      comp.compose(ctx, nodes, { width: W, height: H, area: { x: 0, y: 0, width: W / 2, height: H } });
+      expect(comp.stats().nodes.map(({ id, drawn }) => [id, drawn])).toEqual([["a", true], ["b", false]]);
+    });
+  });
+
+  describe("behind the subject (4.5)", () => {
+    const depthOf = (r) => {
+      const canvas = r.document.createElement("canvas");
+      canvas.width = 4;
+      canvas.height = 4;
+      return { field: { canvas, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
+    };
+
+    it("takes away what hides it on a canvas the node's size, kept: a pan draws it again, another node's drag does not touch it", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const behind = text({ id: "behind", zPosition: 0.5 });
+      const front = text({ id: "front", text: "front", y: 0.2 });
+      const nodes = [node(behind), node(front)];
+      const view = { width: W, height: H, depth };
+      let from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      expect(comp.stats().occlusionBuilds).toBe(1);
+      const log = since(r, from);
+      // Not a canvas the target's size: the node's.
+      const made = log.filter(([on, side]) => /^c\d+$/.test(on) && side === "width").map(([, , v]) => v);
+      expect(made).not.toContain(W);
+      expect(log.filter(([on, method]) => on === "c0.ctx" && method === "drawImage")).toHaveLength(2);
+      // Panned, and the other node dragged: built again never.
+      comp.compose(ctx, nodes, { ...view, x: 40.4, y: -12 });
+      comp.compose(ctx, [node(behind), node({ ...front, x: 0.8 })], view);
+      expect(comp.stats().occlusionBuilds).toBe(1);
+      // Itself moved, or the depth's place: built again.
+      comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], view);
+      expect(comp.stats().occlusionBuilds).toBe(2);
+      const cropped = { ...view, depth: { ...depth, matrix: [W / 5, 0, 0, 0, H / 5, 0, 0, 0, 1] } };
+      comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], cropped);
+      expect(comp.stats().occlusionBuilds).toBe(3);
+      from = r.log.length;
+      comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], cropped);
+      expect(elsewhere(since(r, from))).toEqual([]);
+      expect(comp.stats().occlusionBuilds).toBe(3);
+    });
+
+    it("draws a node behind the subject on its canvas as it is on the target, and takes away there what the target would", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const from = r.log.length;
+      comp.compose(ctx, [node(text({ id: "behind", zPosition: 0.5 }))], { width: W, height: H, depth });
+      const log = since(r, from);
+      const at = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+      const [x0, y0] = at.slice(3);
+      // The occlusion drawn through the matrix moved to the canvas's corner.
+      const set = log.filter(([, method]) => method === "setTransform").at(-1);
+      expect(set.slice(2)).toEqual([W / 4, 0, 0, H / 4, -W / 4 - x0, -H / 4 - y0]);
+      expect(Number.isInteger(x0) && Number.isInteger(y0)).toBe(true);
+    });
+  });
+});

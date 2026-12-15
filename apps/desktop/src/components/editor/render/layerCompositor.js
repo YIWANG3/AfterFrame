@@ -1,0 +1,472 @@
+// The layers drawn from pictures kept, one per node's content (R5's C2; the plan's 4.2 and
+// 4.5). A node's picture is what layerRaster's rasterLayer makes of it, its shadows pressed
+// under it: it depends on the node's content and the density it is drawn at, not on where
+// the node is, how it is turned or how see-through it is. A node moved, turned or faded is
+// placed again (beginLayer and finishLayer, the file's own calls on the target) and not
+// drawn anew; it is drawn anew when what it shows changes.
+//
+// No React, and no DOM but the canvases it makes as the file's drawing makes them. The
+// stage's layer canvas uses one from R5's C4; renderPreviewAt's layers (editorTestApi) use
+// one of their own from C2.
+//
+// compose(ctx, nodes, view): the nodes ({ id, layer }, drawablesOf's, in the order they are
+// drawn) on ctx, for a target view.width × view.height px whose (0, 0) is at (view.x,
+// view.y) of ctx's px (ctx without a transform of its own). Of the target, what is on ctx is
+// `view.area` (ctx px; all of it by default): a node outside it is not drawn. What is not
+// made yet is made, those seen first and then those near, as long as `budgetMs` lasts (the
+// first whatever it takes); a node whose picture is not made yet is drawn from the one it
+// had, stretched, and one that never had one is not drawn. `view.depth` ({ field, matrix,
+// clip, placement, feather }: the depth field, its matrix from S1 to the target's px, the
+// clip in the target's px, depthPlacement's, the feather) takes away what the photo's
+// nearer parts hide of a node behind the subject, as canvas2d's paintLayers does, on a
+// canvas the node's size.
+//
+// Keys (4.2): a node's content fields (TEXT_KEY, STICKER_KEY; a text's draft for its text),
+// the density (the target's width, to 1/64 px) and a sticker's picture's generation. Not its
+// place, turn, opacity, background, wash or id: two nodes with the same content share one
+// picture.
+
+import { affine } from "../../../../shared/editGeometry.mjs";
+import { releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
+import { applyDepthOcclusion, buildDepthOcclusion } from "./depthProjection";
+import { fontLoaded } from "../fontFaces";
+import { applyTextCase } from "../textState";
+import {
+  TEXT_RENDERING, beginLayer, drawWash, finishLayer, layerBox, measureText, pictureOf, rasterLayer, textBackgroundBox, textFont,
+} from "./layerRaster";
+
+const SHADOW = ["shadow", "shadowX", "shadowY", "shadowBlur", "shadowColor", "shadowOpacity"];
+const GLOW = ["glow", "glowColor", "glowOpacity", "glowBlur", "glowIntensity"];
+
+/** What a text's picture is made from: rasterLayer reads these of it and nothing else. */
+export const TEXT_KEY = [
+  "type", "text", "textCase", "fontFamily", "fontSize", "fontWeight", "bold", "italic", "tracking", "lineHeight", "align",
+  "fillMode", "fillColor", "fillOpacity", "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
+  "strokeEnabled", "strokeWidth", "strokeColor", "strokeMode", "strokeGradFrom", "strokeGradFromOpacity", "strokeGradTo",
+  "strokeGradToOpacity", "strokeGradAngle", "underline", "strikethrough", ...SHADOW, ...GLOW,
+];
+/** What a sticker's picture is made from, besides the picture itself (its generation). */
+export const STICKER_KEY = ["type", "stickerPath", "scale", "outlineWidth", "outlineColor", "outlineOpacity", ...SHADOW, ...GLOW];
+
+// The density a node is drawn at: the target's width, to 1/64 px.
+const densityOf = (W) => Math.round(W * 64) / 64;
+const bytesOf = (canvas) => (canvas ? canvas.width * canvas.height * 4 : 0);
+// Px about the area seen a node not seen is still made in when there is time: for a pan.
+const NEAR = 256;
+const near = (v) => Math.round(v * 1e6) / 1e6;
+
+const union = (a, b) => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+};
+// How far apart two boxes are, 0 where they meet.
+const apart = (box, area) => Math.max(0, area.x - (box.x + box.width), box.x - (area.x + area.width))
+  + Math.max(0, area.y - (box.y + box.height), box.y - (area.y + area.height));
+// A box of a node's own px (before it is turned, about its place) on ctx: the box round it.
+function onCtx(rect, at, rotation) {
+  const m = affine.mul(affine.translate(at[0], at[1]), affine.rotateDeg(rotation || 0));
+  const { x, y, w, h } = affine.bbox(affine.quad(m, { x: rect.x, y: rect.y, w: rect.width, h: rect.height }));
+  return { x, y, width: w, height: h };
+}
+
+/**
+ * @param {object} [options]
+ *   pictures: Map path → picture (the stickers'), read at each compose
+ *   budgetMs: how long a compose makes pictures for (one is made whatever it takes);
+ *     Infinity for all of them
+ *   maxBytes: what the pictures kept may hold. Past it those used least lately go; where
+ *     the nodes seen need more, those furthest from the middle of what is seen are made at
+ *     half the density (stats().overBudget)
+ *   maxSide, maxPixels: a node's picture longer or larger than this is made at the density
+ *     it fits at (4.2's 上限) and drawn stretched
+ *   isLoaded(text, { weight, italic, family }): whether a text's face has loaded
+ *     (fontFaces' fontLoaded); a picture made before it had is made again at fontsLoaded()
+ *   now: the clock
+ */
+export function createLayerCompositor({
+  pictures = new Map(), budgetMs = 6, maxBytes = 128 * 2 ** 20, maxSide = 4096, maxPixels = 16e6,
+  isLoaded = fontLoaded, now = () => performance.now(),
+} = {}) {
+  const kept = new Map(); // key → entry, used least lately first
+  const retired = new Set(); // entries out of `kept` still drawn from until a node has its own again
+  const lastOf = new Map(); // node id → the picture it was last drawn from
+  const occludedOf = new Map(); // node id → its occluded picture last drawn
+  const caps = new Map(); // a node's key → the density its picture fits at (maxSide, maxPixels)
+  const generations = new Map(); // sticker path → generation
+  const drafts = new Map(); // node id → the text typed
+  const fields = new WeakMap(); // depth field → a number of its own
+  let fieldCount = 0;
+  let measuring = null;
+  let draws = 0, rasters = 0, occlusionBuilds = 0, bytes = 0, serials = 0;
+  let last = { settled: true, overBudget: false, nodes: [], waiting: [] };
+  let releasing = null;
+
+  // ── What is kept ──────────────────────────────────────────────────────────
+
+  function letGo(entry) {
+    if (entry.released) return;
+    entry.released = true;
+    const canvases = entry.occluded ? [entry.canvas] : [entry.raster.picture, entry.raster.below];
+    for (const canvas of canvases) if (canvas) releaseCanvasImage(canvas);
+  }
+  function forget(key) {
+    const entry = kept.get(key);
+    if (!entry) return;
+    kept.delete(key);
+    bytes -= entry.bytes;
+    letGo(entry);
+  }
+  function keep(key, entry) {
+    kept.set(key, entry);
+    bytes += entry.bytes;
+    return entry;
+  }
+  function touch(key) {
+    const entry = kept.get(key);
+    if (!entry) return null;
+    kept.delete(key);
+    kept.set(key, entry);
+    return entry;
+  }
+  function releaseAll() {
+    for (const key of [...kept.keys()]) forget(key);
+    for (const entry of retired) letGo(entry);
+    retired.clear();
+    lastOf.clear();
+    occludedOf.clear();
+    caps.clear();
+    if (measuring) releaseCanvasImage(measuring.canvas);
+    measuring = null;
+  }
+  function cancelRelease() {
+    if (releasing === null) return;
+    clearTimeout(releasing);
+    releasing = null;
+  }
+
+  // ── Keys ──────────────────────────────────────────────────────────────────
+
+  function keyOf(layer, W) {
+    const sticker = layer.type === "sticker";
+    const content = (sticker ? STICKER_KEY : TEXT_KEY).map((field) => layer[field] ?? null);
+    return JSON.stringify([content, densityOf(W), sticker ? generations.get(layer.stickerPath) ?? 0 : 0]);
+  }
+  function fieldId(field) {
+    if (!fields.has(field)) fields.set(field, ++fieldCount);
+    return fields.get(field);
+  }
+  // An occluded picture's (4.5): what it is a picture of (the node's picture, by the number
+  // it was made with: one made again is another; or a wash), all the node's fields but its id (its place, turn, opacity), the target's size
+  // and the depth that hides it. Not where the target is on ctx: a pan is drawn from it.
+  function occludedKeyOf(of, layer, view) {
+    const { id: _id, ...placed } = layer;
+    const { depth } = view;
+    return JSON.stringify(["occluded", of, placed, view.width, view.height, fieldId(depth.field), depth.feather ?? 0,
+      depth.matrix.slice(0, 6).map(near), depth.clip ?? null, depth.placement?.slice(0, 6).map(near) ?? null]);
+  }
+
+  // ── Measuring ─────────────────────────────────────────────────────────────
+
+  // What rasterLayer takes of the target, without the target: a text measured on a canvas
+  // of the compositor's, set as beginLayer sets the target.
+  function headOf(layer, W) {
+    if (layer.type === "sticker") return {};
+    measuring ??= { canvas: document.createElement("canvas"), font: null, spacing: null };
+    const ctx = measuring.canvas.getContext("2d");
+    const { fontSize, font, letterSpacing } = textFont(layer, W);
+    if (measuring.font !== font) ctx.font = measuring.font = font;
+    if ("textRendering" in ctx && ctx.textRendering !== TEXT_RENDERING) ctx.textRendering = TEXT_RENDERING;
+    if ("letterSpacing" in ctx && measuring.spacing !== letterSpacing) ctx.letterSpacing = measuring.spacing = letterSpacing;
+    return { font: ctx.font, letterSpacing, measured: measureText(ctx, layer, fontSize) };
+  }
+  // Where a node's picture draws about its place at W, and with a text's background.
+  function extentOf(layer, W, { measured }, picture) {
+    const box = layerBox(layer, W, { measured, picture });
+    const bg = measured ? textBackgroundBox(layer, layer.fontSize * (W / 1920), measured) : null;
+    return { picture: box, all: bg ? union(box, bg) : box };
+  }
+  function loadedFor(layer) {
+    try {
+      const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+      return !!isLoaded(applyTextCase(layer.text, layer.textCase) || " ", { weight, italic: !!layer.italic, family: layer.fontFamily });
+    } catch {
+      return false;
+    }
+  }
+
+  // ── compose ───────────────────────────────────────────────────────────────
+
+  function compose(ctx, nodes, given) {
+    cancelRelease();
+    const start = now();
+    const attrs = ctx.getContextAttributes?.();
+    const view = { x: 0, y: 0, depth: null, ...given, attrs };
+    const area = given.area ?? { x: view.x, y: view.y, width: view.width, height: view.height };
+    const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
+    const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
+    // A draft the document has caught up with is let go of (4.3): drawn from the plan.
+    for (const { id, layer } of nodes) if (drafts.has(id) && drafts.get(id) === layer.text) drafts.delete(id);
+
+    const waiting = [];
+    const items = nodes.map(({ id, layer: given }) => {
+      const text = given.type !== "overlay" && given.type !== "sticker";
+      const layer = text && drafts.has(id) ? { ...given, text: drafts.get(id) } : given;
+      if (layer.type === "overlay") return { id, layer, wash: true };
+      const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height] };
+      if (layer.type === "sticker") {
+        item.picture = pictureOf(layer, pictures);
+        if (!item.picture) {
+          if (!pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
+          return { ...item, missing: true };
+        }
+      }
+      settle(item, view.width);
+      return item;
+    });
+    const drawable = items.filter((item) => !item.wash && !item.missing);
+
+    // Over what may be kept: the nodes seen furthest from the middle at half the density,
+    // until what is seen fits.
+    const seen = drawable.filter((item) => item.seen);
+    let wanted = seen.reduce((sum, item) => sum + item.bytes, 0);
+    let overBudget = false;
+    for (const item of [...seen].sort((a, b) => apart(b.box, middle) - apart(a.box, middle))) {
+      if (wanted <= maxBytes) break;
+      wanted -= item.bytes;
+      settle(item, item.W / 2);
+      wanted += item.bytes;
+      overBudget = true;
+    }
+
+    // What is not made yet: those seen first, then those near, nearest the middle first.
+    const queue = drawable.filter((item) => !item.entry && (item.seen || apart(item.box, area) <= NEAR))
+      .sort((a, b) => (b.seen - a.seen) || (apart(a.box, middle) - apart(b.box, middle)));
+    let made = 0;
+    for (const item of queue) {
+      if (made > 0 && now() - start >= budgetMs) break;
+      // Two nodes of the same content: one picture.
+      item.entry = touch(item.key) ?? make(item, view.attrs);
+      made += 1;
+    }
+
+    // Drawn in order: a wash whole; a node from its picture, or from the one it had,
+    // stretched; one behind the subject through its occluded picture.
+    const inUse = new Set();
+    const report = [];
+    for (const item of items) {
+      const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
+      report.push(record);
+      if (item.wash) {
+        if (!record.occluded) drawWashAt(ctx, item.layer, view);
+        record.drawn = !record.occluded || occludedWash(ctx, item, view, inUse);
+      } else {
+        const had = lastOf.get(item.id);
+        const entry = item.entry ?? (had && !had.released ? had : null);
+        Object.assign(record, { density: entry?.W ?? null, stale: !item.entry });
+        if (!entry || item.missing || !item.seen) continue;
+        inUse.add(entry);
+        if (item.entry) lastOf.set(item.id, item.entry);
+        if (record.occluded) {
+          record.drawn = occludedNode(ctx, item, entry, view, inUse);
+        } else {
+          place(ctx, item, entry, view.width, item.at);
+          record.drawn = true;
+        }
+      }
+      if (record.drawn) draws += 1;
+    }
+    // Least lately used first, none of those drawn now; what was retired and not drawn
+    // from now.
+    for (const [key, entry] of kept) {
+      if (bytes <= maxBytes) break;
+      if (!inUse.has(entry)) forget(key);
+    }
+    for (const entry of retired) {
+      if (inUse.has(entry)) continue;
+      letGo(entry);
+      retired.delete(entry);
+    }
+    // Settled: every node seen drawn from its own picture, at the density it is given (its
+    // own, half that over budget, or the cap's), and no sticker waited for.
+    const settled = !waiting.length && seen.every((item) => item.entry);
+    last = { settled, overBudget, nodes: report, waiting };
+    return { draws, rasters, settled };
+
+    // The density an item is made at (`W`, or the cap's where its picture would be past
+    // it), its key, its picture if kept, where it draws on ctx, its bytes, whether seen.
+    function settle(item, W) {
+      const { layer } = item;
+      let key = keyOf(layer, W);
+      if (caps.has(key)) {
+        W = caps.get(key);
+        key = keyOf(layer, W);
+      }
+      let entry = touch(key);
+      let head = null;
+      let extent = entry?.extent;
+      if (!entry) {
+        head = headOf(layer, W);
+        extent = extentOf(layer, W, head, item.picture);
+        const { width: w, height: h } = extent.picture;
+        const fit = Math.min(1, maxSide / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
+        if (fit < 1) {
+          if (caps.size > 4096) caps.clear();
+          const to = Math.max(1 / 64, Math.floor(W * fit * 64) / 64);
+          caps.set(key, to);
+          W = to;
+          key = keyOf(layer, W);
+          entry = touch(key);
+          head = entry ? null : headOf(layer, W);
+          extent = entry?.extent ?? extentOf(layer, W, head, item.picture);
+        }
+      }
+      Object.assign(item, { W, key, entry, head, extent });
+      // On ctx: the picture at W drawn view.width / W as large, a px more each way (an
+      // unturned text is put on a whole px; a background drawn at the target's size, from
+      // one at another, is near it).
+      const k = view.width / W;
+      const e = extent.all;
+      item.box = onCtx({ x: e.x * k - 1, y: e.y * k - 1, width: e.width * k + 2, height: e.height * k + 2 }, item.at, layer.rotation);
+      item.seen = apart(item.box, area) === 0;
+      item.bytes = entry?.bytes ?? Math.ceil(extent.picture.width) * Math.ceil(extent.picture.height) * 4;
+    }
+  }
+
+  // A node's picture made: rasterLayer, pressed. Only what placing it draws from is kept:
+  // with shadows `below` (it has the picture in it), and the picture too where it is
+  // drawn over them (made smaller, k < 1); without, the picture.
+  function make(item, attrs) {
+    const { layer, W, head, extent } = item;
+    const raster = rasterLayer(layer, W, { ...head, attrs, pictures, press: true });
+    if (raster.below && raster.k === 1) {
+      releaseCanvasImage(raster.picture);
+      raster.picture = null;
+    }
+    rasters += 1;
+    return keep(item.key, {
+      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional: layer.type !== "sticker" && !loadedFor(layer),
+      bytes: bytesOf(raster.picture) + bytesOf(raster.below), released: false,
+    });
+  }
+
+  // A node placed at `at` (ctx px) for a target `width` wide: from its own picture as the
+  // file draws it; from another, stretched.
+  function place(ctx, item, entry, width, at) {
+    const { layer } = item;
+    const stretch = width / entry.W;
+    const own = entry === item.entry && stretch === 1;
+    beginLayer(ctx, layer, width, at[0], at[1], { measured: own ? entry.measured : null });
+    finishLayer(ctx, entry.raster, layer, at[0], at[1], { stretch: own ? 1 : stretch });
+  }
+
+  function drawWashAt(ctx, layer, view) {
+    if (!view.x && !view.y) {
+      drawWash(ctx, layer, view.width, view.height);
+      return;
+    }
+    ctx.save();
+    ctx.translate(view.x, view.y);
+    drawWash(ctx, layer, view.width, view.height);
+    ctx.restore();
+  }
+
+  // ── Behind the subject (4.5) ──────────────────────────────────────────────
+
+  // A node behind the subject, on a canvas the size of its box on ctx (within the target),
+  // what the depth hides of it taken away there as paintLayers does on one the target's
+  // size; kept, and drawn on ctx on a whole px.
+  function occludedNode(ctx, item, entry, view, inUse) {
+    if (item.entry !== entry) return drawOccluded(ctx, occludedOf.get(item.id), view, item.id, inUse);
+    const okey = occludedKeyOf(entry.serial, item.layer, view);
+    const made = touch(okey) ?? buildOccluded(item.box, view, item.layer, okey, (c, ox, oy) => {
+      place(c, item, entry, view.width, [ox + item.layer.x * view.width, oy + item.layer.y * view.height]);
+    });
+    return drawOccluded(ctx, made, view, item.id, inUse);
+  }
+  function occludedWash(ctx, item, view, inUse) {
+    const { layer } = item;
+    const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
+    const [w, h] = [r.width * view.width, r.height * view.height];
+    const centre = [view.x + r.x * view.width + w / 2, view.y + r.y * view.height + h / 2];
+    const box = onCtx({ x: -w / 2 - 1, y: -h / 2 - 1, width: w + 2, height: h + 2 }, centre, layer.rotation);
+    const okey = occludedKeyOf("wash", layer, view);
+    const made = touch(okey) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
+      c.save();
+      c.translate(ox, oy);
+      drawWash(c, layer, view.width, view.height);
+      c.restore();
+    });
+    return drawOccluded(ctx, made, view, item.id, inUse);
+  }
+  function buildOccluded(box, view, layer, okey, drawOn) {
+    const { depth } = view;
+    const x0 = Math.floor(Math.max(box.x - 1, view.x)), y0 = Math.floor(Math.max(box.y - 1, view.y));
+    const x1 = Math.ceil(Math.min(box.x + box.width + 1, view.x + view.width));
+    const y1 = Math.ceil(Math.min(box.y + box.height + 1, view.y + view.height));
+    if (x1 <= x0 || y1 <= y0) return null;
+    const canvas = scratchCanvasWith(view.attrs, x1 - x0, y1 - y0);
+    const c = canvas.getContext("2d");
+    // The target's (0, 0) on it.
+    const [ox, oy] = [view.x - x0, view.y - y0];
+    drawOn(c, ox, oy);
+    const clip = depth.clip && { ...depth.clip, x: depth.clip.x + ox, y: depth.clip.y + oy };
+    applyDepthOcclusion(c, buildDepthOcclusion(depth.field, layer.zPosition, depth.feather ?? 0), depth.placement,
+      affine.mul(affine.translate(ox, oy), depth.matrix), clip);
+    occlusionBuilds += 1;
+    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], bytes: bytesOf(canvas), released: false });
+  }
+  // Where it was made, moved as far as the target has moved on ctx since, on a whole px.
+  // The node's one before, if another, let go of (a node dragged: one each event).
+  function drawOccluded(ctx, made, view, id, inUse) {
+    if (!made || made.released) return false;
+    ctx.drawImage(made.canvas, made.x + Math.round(view.x - made.from[0]), made.y + Math.round(view.y - made.from[1]));
+    const before = occludedOf.get(id);
+    if (before && before !== made && !inUse.has(before) && kept.get(before.key) === before) forget(before.key);
+    occludedOf.set(id, made);
+    inUse.add(made);
+    return true;
+  }
+
+  return {
+    compose,
+    /** What it has done and holds: the nodes drawn and the pictures made so far, the
+     *  occluded pictures made, the bytes kept; of the last compose, whether it was settled
+     *  and over budget, the stickers it waits for, and each node (whether drawn, at what
+     *  density, behind the subject, from a picture of before); the drafts. */
+    stats: () => ({
+      draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
+      nodes: last.nodes, drafts: Object.fromEntries(drafts),
+    }),
+    /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
+    setDraft: (id, text) => { drafts.set(id, String(text)); },
+    /** The draft let go of (Esc, or the text put in the document): the document's text
+     *  drawn again. */
+    clearDraft: (id) => { drafts.delete(id); },
+    /** A sticker's picture has come (decoded): what was drawn of it is made again. */
+    pictureLoaded: (path) => { generations.set(path, (generations.get(path) ?? 0) + 1); },
+    /** Fonts have loaded (document.fonts' loadingdone): the pictures made before their face
+     *  had are made again, and no other; drawn from until they are. */
+    fontsLoaded: () => {
+      for (const [key, entry] of [...kept]) {
+        if (entry.occluded || !entry.provisional) continue;
+        kept.delete(key);
+        bytes -= entry.bytes;
+        retired.add(entry);
+      }
+    },
+    /** Everything let go of in the next task, unless it is composed with before (a view
+     *  taken down and put up again in one task, React's StrictMode, keeps it). */
+    release: () => {
+      cancelRelease();
+      releasing = setTimeout(() => {
+        releasing = null;
+        releaseAll();
+      }, 0);
+    },
+    /** Everything let go of now. */
+    dispose: () => {
+      cancelRelease();
+      releaseAll();
+    },
+  };
+}
