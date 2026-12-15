@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import errno
+import json
+import sqlite3
 import tempfile
 import unittest
+from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,6 +21,7 @@ from media_workspace.db import (
     request_job_cancel,
     request_job_pause,
     set_catalog_path,
+    update_job,
 )
 from media_workspace.derived import register_image_file
 from media_workspace.disk_space import GB, JobSpace, background_reserve, space_issue
@@ -119,6 +123,79 @@ class DiskSpaceTest(unittest.TestCase):
         self.assertEqual(len(set(rendered)), 3)
         self.assertEqual(result["generated"], 3)
         self.assertEqual(get_job(self.conn, job_id)["status"], "succeeded")
+
+    def test_wait_retries_a_heartbeat_that_cannot_fit(self) -> None:
+        job_id = create_job(self.conn, "preview", status="running", result={"generated": 2})["job_id"]
+        attempts = []
+
+        def heartbeat(connection, key, **kwargs):
+            attempts.append(kwargs["result"])
+            if len(attempts) == 1:
+                connection.execute("UPDATE jobs SET progress = 0.9 WHERE job_id = ?", (key,))
+                raise sqlite3.OperationalError("database or disk is full")
+            return update_job(connection, key, **kwargs)
+
+        def sleep(_delay):
+            self.assertFalse(self.conn.in_transaction)
+
+        with patch("media_workspace.disk_space.update_job", side_effect=heartbeat), \
+                patch("media_workspace.disk_space.space_issue", side_effect=["low", "low", None]), \
+                patch("media_workspace.disk_space.time.sleep", side_effect=sleep):
+            JobSpace(self.conn, job_id, lambda: None).check_catalog()
+        self.assertEqual(attempts[1]["space_wait"]["reason"], "low")
+        self.assertEqual(get_job(self.conn, job_id)["result"], {"generated": 2})
+        self.assertEqual(get_job(self.conn, job_id)["progress"], 0)
+
+    def test_audio_cover_is_not_deleted_if_the_volume_fills_during_render(self) -> None:
+        source = self.root / "track.mp3"
+        source.write_bytes(b"track")
+        row = {"asset_id": "song", "canonical_path": str(source), "metadata_json": {"has_cover": True}}
+        service = PreviewService(self.catalog)
+        target = service.output_path("song", "preview")
+        target.write_bytes(b"old cover")
+        art = BytesIO()
+        Image.new("RGB", (10, 10)).save(art, "PNG")
+        with patch("media_workspace.preview_service.audio.cover_bytes", return_value=art.getvalue()), \
+                patch("media_workspace.preview_service.validate_source_ready"), \
+                patch("media_workspace.preview_service.validate_source_unchanged"), \
+                patch("media_workspace.preview_service.render_pillow_preview", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError):
+                service.generate_for_row(row, "preview", force=True)
+        self.assertEqual(target.read_bytes(), b"old cover")
+        self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_full_in_flight_render_retries_only_that_row_after_recovery(self) -> None:
+        source = self.root / "shot.jpg"
+        Image.new("RGB", (10, 10)).save(source)
+        register_image_file(self.conn, self.catalog, source)
+        job_id = create_job(self.conn, "preview")["job_id"]
+        generate = PreviewService.generate_for_row
+        calls = []
+
+        def render(service, row, **kwargs):
+            calls.append(row["asset_id"])
+            if len(calls) == 1:
+                raise OSError(errno.ENOSPC, "disk full")
+            return generate(service, row, **kwargs)
+
+        with patch.object(PreviewService, "generate_for_row", render):
+            result = run_preview_job(self.conn, self.catalog.root, job_id, force=True)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["generated"], 1)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(get_job(self.conn, job_id)["status"], "succeeded")
+
+    def test_automatic_thumbnail_catchup_defers_instead_of_waiting(self) -> None:
+        from media_workspace.cli import _cmd_generate_previews
+
+        args = SimpleNamespace(kind="preview", paths=["a.jpg", "b.jpg"])
+        with patch("media_workspace.disk_space.space_issue", side_effect=[None, "low"]) as probe, \
+                patch.object(PreviewService, "generate_batch") as render, \
+                patch("sys.stdout", new_callable=StringIO) as out:
+            _cmd_generate_previews(args, self.conn, self.catalog, None)
+        self.assertEqual(json.loads(out.getvalue())["deferred"], 2)
+        self.assertEqual(probe.call_args.args, (self.catalog.previews_dir,))
+        render.assert_not_called()
 
     def test_full_during_render_does_not_replace_the_existing_preview(self) -> None:
         service = PreviewService(self.catalog)

@@ -102,8 +102,9 @@ function register({
       if (fs.existsSync(path.join(dir, "manifest.json"))) {
         touch(dir);
       } else {
+        await fs.promises.mkdir(root, { recursive: true });
+        if (!(await canCache(root))) return [];
         fs.mkdirSync(dir, { recursive: true });
-        if (!(await canCache(dir))) return [];
         if (!(await runTool(["frames", resolved, dir, "--count", String(n), "--max-edge", "320"], framesTimeoutMs))) return [];
         touch(dir);
         pruneToBudget(root, keyframesBudget, { keep: [dir] });

@@ -3,7 +3,7 @@
 export function spaceMessage(error, t) {
   const message = String(error?.message ?? error);
   if (/\bAF_SPACE_UNKNOWN\b/.test(message)) return t("common:space.unknown");
-  if (/\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded/i.test(message)) {
+  if (/\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|not enough space on the disk/i.test(message)) {
     return t("common:space.full");
   }
   return null;

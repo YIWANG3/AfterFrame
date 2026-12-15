@@ -164,6 +164,7 @@ function register({
     }
     // Written under another name and renamed in once it is whole: a map cut
     // short by a quit or a crash would be found by its name for good.
+    await fs.promises.mkdir(depthCacheDir, { recursive: true });
     await requireSpace(depthCacheDir, 0, { background: true });
     const outputPath = depthMapPath(depthKey);
     const partial = path.join(depthCacheDir, partialName(depthKey));

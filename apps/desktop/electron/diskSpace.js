@@ -45,4 +45,9 @@ async function canCache(directory) {
   }
 }
 
-module.exports = { backgroundReserve, requireSpace, canCache };
+function isSpaceError(error) {
+  return ["ENOSPC", "EDQUOT", "AF_SPACE_UNKNOWN"].includes(error?.code)
+    || /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|not enough space on the disk/i.test(error?.message);
+}
+
+module.exports = { backgroundReserve, requireSpace, canCache, isSpaceError };

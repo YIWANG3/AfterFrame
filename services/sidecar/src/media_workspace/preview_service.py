@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -21,7 +22,7 @@ from .colors import extract_palette
 from .db import list_assets_for_preview, set_display_shape, upsert_preview_entry
 from .db.colors import analyze_asset_colors, replace_asset_colors
 from .db.visual import VISUAL_ASSET_TYPES, VisualAnalyzer
-from .disk_space import JobSpace
+from .disk_space import JobSpace, space_issue
 from .imaging import register_heif
 from .platform_tools import has_image_io
 from .processes import no_window
@@ -318,6 +319,10 @@ class PreviewResult:
     status: str
 
 
+def _full(error: BaseException) -> bool:
+    return isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
+
+
 class PreviewService:
     def __init__(self, catalog: CatalogPaths, *, space: JobSpace | None = None) -> None:
         self.catalog = catalog
@@ -407,7 +412,9 @@ class PreviewService:
                 rendered = self._atomic(
                     output_path, lambda tmp: render_pillow_preview(BytesIO(art), tmp, KIND_SIZES[kind]), validate=validate
                 )
-            except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+            except (OSError, ValueError, Image.DecompressionBombError, SyntaxError) as error:
+                if _full(error):
+                    raise
                 # A damaged or removed cover doesn't make a track unplayable.
                 validate()
                 output_path.unlink(missing_ok=True)
@@ -424,8 +431,8 @@ class PreviewService:
                 rendered = self._atomic(output_path, _poster, validate=validate)
             except SourceNotReadyError:
                 raise
-            except Exception:
-                if not has_image_io():
+            except Exception as error:
+                if _full(error) or not has_image_io():
                     raise
                 rendered = self._render_with_quicklook(
                     source_path, output_path, KIND_SIZES[kind], validate=validate
@@ -568,6 +575,7 @@ class PreviewService:
                     analyzer()  # before the threads start: the model probe is theirs to share
                 directory = self.catalog.previews_dir if kind == "preview" else self.catalog.previews_hd_dir
                 futures: dict = {}
+                retried = set()
                 to_render.reverse()
                 try:
                     while to_render or futures:
@@ -576,10 +584,10 @@ class PreviewService:
                             self.space.check(directory)
                         while to_render and len(futures) < _MAX_WORKERS:
                             row, row_force = to_render.pop()
-                            futures[pool.submit(render_and_measure, row, row_force)] = row
+                            futures[pool.submit(render_and_measure, row, row_force)] = (row, row_force)
                         done, _ = wait(futures, return_when=FIRST_COMPLETED)
                         for future in done:
-                            row = futures.pop(future)
+                            row, row_force = futures.pop(future)
                             try:
                                 result, measured, swatches = future.result()
                                 if swatches:
@@ -610,8 +618,19 @@ class PreviewService:
                             except Exception as error:
                                 # A full destination is not a broken photo. Leave its
                                 # previous preview and catalog entry intact.
-                                if isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                                if isinstance(error, sqlite3.Error):
                                     raise
+                                # Native decoders sometimes report a generic exit
+                                # code. Probe both volumes again before blaming the
+                                # photo. A render in flight can fail while another
+                                # worker is waiting and the disk has since recovered.
+                                if _full(error) or space_issue(directory) or space_issue(self.catalog.root):
+                                    if not self.space or row["asset_id"] in retried:
+                                        raise
+                                    retried.add(row["asset_id"])
+                                    self.space.recheck()
+                                    to_render.append((row, row_force))
+                                    continue
                                 upsert_preview_entry(
                                     connection,
                                     asset_id=row["asset_id"],
@@ -659,14 +678,16 @@ class PreviewService:
                 return self._render_with_image_io(helper_path, source_path, output_path, size, validate=validate)
             except SourceNotReadyError:
                 raise
-            except Exception:
-                pass  # Pillow, below
+            except Exception as error:
+                if _full(error):
+                    raise
+                # Pillow, below
         try:
             return self._render_with_pillow(source_path, output_path, size, validate=validate)
         except SourceNotReadyError:
             raise
-        except Exception:
-            if not has_image_io():
+        except Exception as error:
+            if _full(error) or not has_image_io():
                 raise
             return self._render_with_sips(source_path, output_path, size, validate=validate)
 
@@ -759,16 +780,19 @@ class PreviewService:
                     return self._render_with_quicklook(source_path, output_path, _RAW_DECODE_HD_EDGE, validate=validate)
             except SourceNotReadyError:
                 raise
-            except Exception:
-                pass  # failed, hung or came out black: LibRaw next
+            except Exception as error:
+                if _full(error):
+                    raise
+                # failed, hung or came out black: LibRaw next
         if raw_decode.available():
             try:
                 decode_edge = _RAW_DECODE_HD_EDGE if hd else KIND_SIZES[kind]
                 return self._atomic(output_path, lambda tmp: raw_decode.decode_in_child(source_path, tmp, decode_edge), validate=validate)
             except SourceNotReadyError:
                 raise
-            except Exception:
-                pass
+            except Exception as error:
+                if _full(error):
+                    raise
         if embedded:
             return self._atomic(output_path, from_embedded, validate=validate)
         raise ValueError(f"no preview for {source_path.name}: nothing embedded and no decoder could read it")

@@ -13,6 +13,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const originals = require("./media/originalFiles");
+const { requireSpace, isSpaceError } = require("./diskSpace");
 
 // Renders kept: enough to go back to the last few RAWs, not a second library.
 const CACHE_KEEP = 6;
@@ -121,6 +122,8 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
       renderer = readRenderer(target);
     } else {
       try {
+        await fs.promises.mkdir(dir, { recursive: true });
+        await requireSpace(dir, 0, { background: true });
         renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
         if (renderer) writeRenderer(target, renderer);
       } catch (err) {
@@ -129,6 +132,7 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
         // can say a save will have that many pixels and not the RAW's (a JPEG
         // XL DNG on Windows, whose LibRaw has no JPEG XL decoder).
         console.warn("[workspace:raw-edit-source] full render failed:", err?.message || err);
+        if (!hdPath && isSpaceError(err)) throw err;
         if (!hdPath) return null;
         const hdSize = await sizeOf(hdPath);
         return {

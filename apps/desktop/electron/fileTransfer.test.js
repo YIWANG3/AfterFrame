@@ -208,3 +208,55 @@ test("a replaced source or a disconnected target before cleanup never costs the 
     assert.equal(result.relinkFailed, 1);
   }
 });
+
+test("if only the JPEG fits on another disk, neither it nor its RAW moves and the batch stops", async (t) => {
+  const { write, entry, dest, catalogPath, relinks, relinkMoved } = scene(t);
+  separateVolumes(t);
+  const jpeg = write("Shoot/pair.jpg", "photo");
+  const raw = write("Shoot/pair.dng", "larger raw");
+  const next = write("Shoot/next.jpg", "next");
+  t.mock.method(fs.promises, "statfs", async () => ({ blocks: 1e11, bsize: 1, bavail: 16 * 1024 ** 2 + 6 }));
+  const result = await transferFiles({
+    entries: [entry("j", "Shoot/pair.jpg", entry("r", "Shoot/pair.dng")), entry("n", "Shoot/next.jpg")],
+    dest, mode: "move", catalogPath, relinkMoved,
+  });
+  assert.equal(result.files, 0);
+  assert.match(result.failed[0].error, /ENOSPC/);
+  assert.deepEqual(relinks, []);
+  for (const file of [jpeg, raw, next]) assert.ok(fs.existsSync(file));
+  assert.deepEqual(fs.readdirSync(dest), []);
+});
+
+test("a sync failure before relinking never removes the source or leaves a partial copy", async (t) => {
+  const { write, entry, dest, catalogPath, relinks, relinkMoved } = scene(t);
+  separateVolumes(t);
+  const original = write("Shoot/1.jpg");
+  const open = fs.promises.open;
+  t.mock.method(fs.promises, "open", async (...args) => {
+    const handle = await open(...args);
+    handle.sync = async () => { throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }); };
+    return handle;
+  });
+  const result = await transferFiles({ entries: [entry("1", "Shoot/1.jpg")], dest, mode: "move", catalogPath, relinkMoved });
+  assert.equal(result.files, 0);
+  assert.deepEqual(relinks, []);
+  assert.ok(fs.existsSync(original));
+  assert.deepEqual(fs.readdirSync(dest), []);
+});
+
+test("a drive filling after staging the JPEG keeps both originals and undoes that copy", async (t) => {
+  const { write, entry, dest, catalogPath, relinks, relinkMoved } = scene(t);
+  separateVolumes(t);
+  const jpg = write("Shoot/a.jpg");
+  const raw = write("Shoot/a.dng");
+  t.mock.method(fs.promises, "statfs", async () => ({
+    blocks: 1e11, bsize: 1, bavail: fs.existsSync(path.join(dest, "a.jpg")) ? 0 : 1e10,
+  }));
+  const result = await transferFiles({
+    entries: [entry("j", "Shoot/a.jpg", entry("r", "Shoot/a.dng"))], dest, mode: "move", catalogPath, relinkMoved,
+  });
+  assert.match(result.failed[0].error, /ENOSPC/);
+  assert.deepEqual(relinks, []);
+  assert.ok(fs.existsSync(jpg) && fs.existsSync(raw));
+  assert.deepEqual(fs.readdirSync(dest), []);
+});

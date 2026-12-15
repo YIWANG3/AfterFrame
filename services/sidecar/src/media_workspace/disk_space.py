@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -48,6 +49,10 @@ class JobSpace:
         self.catalog_dir = Path(database).parent if database else None
         self.next_check: dict[Path, float] = {}
 
+    def recheck(self) -> None:
+        """Do not use a cached probe after a worker reports a write failure."""
+        self.next_check.clear()
+
     def check_catalog(self) -> None:
         if self.catalog_dir and not self.connection.in_transaction:
             self.check(self.catalog_dir)
@@ -62,24 +67,38 @@ class JobSpace:
         self.next_check[directory] = time.monotonic() + 1
 
     def _wait(self, directory: Path, issue: str) -> None:
-        job = get_job(self.connection, self.job_id) or {}
-        result = job.get("result") or {}
-        if not isinstance(result, dict):
-            result = {}
         shown = None
         heartbeat = 0.0
         reason: str | None = issue
-        while reason:
-            self.check_cancel()
-            if reason != shown or time.monotonic() >= heartbeat:
-                # No open write transaction while waiting. The stale-job
-                # reaper needs a heartbeat even if the user is away.
-                update_job(self.connection, self.job_id, result={
-                    **result, "space_wait": {"reason": reason, "path": str(directory)},
-                })
-                shown = reason
-                heartbeat = time.monotonic() + 60
+        first = True
+        while True:
+            try:
+                self.check_cancel()
+                if not first:
+                    reason = space_issue(directory)
+                if not reason or reason != shown or time.monotonic() >= heartbeat:
+                    # Read back progress each time. Never restore a stale wait
+                    # from a previous heartbeat, including after a failed commit.
+                    job = get_job(self.connection, self.job_id) or {}
+                    result = job.get("result")
+                    result = dict(result) if isinstance(result, dict) else {}
+                    result.pop("space_wait", None)
+                    if reason:
+                        result["space_wait"] = {"reason": reason, "path": str(directory)}
+                    update_job(self.connection, self.job_id, result=result)
+                    if not reason:
+                        return
+                    shown = reason
+                    heartbeat = time.monotonic() + 60
+            except sqlite3.OperationalError as error:
+                # The catalog itself can be on the full drive. A heartbeat
+                # that cannot extend the journal must not end the import.
+                code = getattr(error, "sqlite_errorcode", 0) & 0xff
+                if code not in (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN) and (
+                    "database or disk is full" not in str(error) and "disk I/O error" not in str(error)
+                ):
+                    raise
+                if self.connection.in_transaction:
+                    self.connection.rollback()
+            first = False
             time.sleep(1)
-            self.check_cancel()
-            reason = space_issue(directory)
-        update_job(self.connection, self.job_id, result=result)

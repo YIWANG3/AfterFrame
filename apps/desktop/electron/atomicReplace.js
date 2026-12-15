@@ -4,6 +4,7 @@
 
 const crypto = require("node:crypto");
 const { requireSpace } = require("./diskSpace");
+const { copyExclusive } = require("./copyExclusive");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
@@ -57,7 +58,17 @@ async function throughTemp(target, write, { mode = null, beforeRename = null, re
   unfinished.add(temp);
   try {
     if (mode !== null) await cloneOnMac(target, temp);
-    const answer = await write(temp);
+    let answer;
+    try {
+      answer = await write(temp);
+    } catch (error) {
+      // libvips can report only "unable to write". Check before removing
+      // the partial image, which would make the volume look healthy again.
+      await requireSpace(path.dirname(target)).catch((probe) => {
+        if (probe.code === "ENOSPC") throw probe;
+      });
+      throw error;
+    }
     // The encoder may only now know the file size. Another writer may
     // also have consumed the margin since the first check.
     await requireSpace(path.dirname(target));
@@ -111,8 +122,7 @@ async function writeNew(file, write, { bytes = 0 } = {}) {
         try {
           await fs.promises.link(temp, candidate).catch(async (error) => {
             if (error.code === "EEXIST") throw error;
-            await requireSpace(dir, (await fs.promises.stat(temp)).size);
-            return fs.promises.copyFile(temp, candidate, fs.constants.COPYFILE_EXCL);
+            return copyExclusive(temp, candidate);
           });
           saved = candidate;
           break;

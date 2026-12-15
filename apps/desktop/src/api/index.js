@@ -45,7 +45,7 @@ const api = {
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
 };
 
-const writes = new Set(["saveImage", "processAndSave", "processAndSavePanels", "holdOriginal", "overwriteOriginal", "computeDepth"]);
+const writes = new Set(["saveImage", "processAndSave", "processAndSavePanels", "holdOriginal", "overwriteOriginal", "computeDepth", "rawEditSource", "transferFiles"]);
 for (const method of IPC_METHOD_NAMES) {
   api[method] = (...args) => {
     const result = invoke(method, ...args);

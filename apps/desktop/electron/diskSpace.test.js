@@ -95,3 +95,28 @@ test("a cache miss defers conversion, a cache hit stays usable, and a later requ
   assert.equal(await transcode(src), cached);
   assert.equal(convert.mock.callCount(), 1);
 });
+
+test("an opaque encoder failure is identified before deleting its partial file", async (t) => {
+  const dir = folder(t);
+  const file = path.join(dir, "old.png");
+  fs.writeFileSync(file, "old");
+  t.mock.method(fs.promises, "statfs", async () => disk(fs.readdirSync(dir).length === 1 ? GB : 0));
+  await assert.rejects(writeWhole(file, async (temp) => {
+    await fs.promises.writeFile(temp, "part");
+    throw new Error("vips2png: unable to write");
+  }), { code: "ENOSPC" });
+  assert.deepEqual(fs.readdirSync(dir), ["old.png"]);
+  assert.equal(fs.readFileSync(file, "utf8"), "old");
+});
+
+test("a RAW export without a fallback reports a full cache volume before decoding", async (t) => {
+  const dir = folder(t);
+  const raw = path.join(dir, "test.dng");
+  fs.writeFileSync(raw, "raw");
+  const { createRawEditSource } = require("./rawEditSource");
+  const commands = { renderRawFull: t.mock.fn(async () => null) };
+  const { rawEditSource } = createRawEditSource({ commands, getUserDataPath: () => dir });
+  t.mock.method(fs.promises, "statfs", async () => disk(0));
+  await assert.rejects(rawEditSource({ path: raw }), { code: "ENOSPC" });
+  assert.equal(commands.renderRawFull.mock.callCount(), 0);
+});

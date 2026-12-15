@@ -21,7 +21,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { requireSpace } = require("./diskSpace");
+const { copyExclusive } = require("./copyExclusive");
+const { requireSpace, isSpaceError } = require("./diskSpace");
 const { isDerivedFile, realOrResolved } = require("./derivedFiles");
 
 // A folder's real path, symlinks and Windows' short names resolved, also
@@ -52,13 +53,6 @@ function targetNames(files, dest, taken, exists = fs.existsSync) {
   }
 }
 
-async function copyKeepingTimes(src, dst) {
-  const stat = await fs.promises.stat(src);
-  await requireSpace(path.dirname(dst), stat.size);
-  await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
-  await fs.promises.utimes(dst, stat.atime, stat.mtime);
-}
-
 const snapshot = (file) => fs.promises.lstat(file, { bigint: true });
 
 async function unchanged(file, before) {
@@ -70,28 +64,27 @@ async function unchanged(file, before) {
 // A second name on the same disk keeps large moves cheap and, unlike rename,
 // cannot overwrite a destination that appeared since targetNames. Across disks
 // (or on a filesystem without hard links), write the copy before committing.
-async function moveFile(file, target, relinkMoved) {
+async function prepareMove(file, target) {
   const src = file.path;
   const before = await snapshot(src);
-  if (!before.isFile()) return false;
+  if (!before.isFile()) return null;
   try {
     await fs.promises.link(src, target);
   } catch (err) {
     if (err?.code === "EEXIST") throw err;
-    await copyKeepingTimes(src, target);
-    const copy = await fs.promises.open(target, "r+");
-    try {
-      await copy.sync();
-    } finally {
-      await copy.close();
-    }
+    const destination = await copyExclusive(src, target, { keepTimes: true, sync: true });
+    return { before, destination };
   }
+  return { before, destination: before };
+}
 
+async function finishMove(file, target, before, destination, relinkMoved) {
+  const src = file.path;
   // A timeout can mean the commit succeeded and only its reply was lost.
   // In that case both files must stay. The sidecar checks the fingerprint.
   try {
-    const destination = await snapshot(target);
-    if (!destination.isFile() || destination.size !== before.size || !(await unchanged(src, before))) return false;
+    if (!destination.isFile() || destination.size !== before.size) return false;
+    if (!(await unchanged(target, destination)) || !(await unchanged(src, before))) return false;
     const outcome = await relinkMoved([{ asset_id: file.asset_id, new_path: target }]);
     if (outcome?.relinked !== 1 || outcome.failed?.length !== 0) return false;
     // The source could have been replaced, or the new drive ejected.
@@ -105,7 +98,7 @@ async function moveFile(file, target, relinkMoved) {
 
 // entries: the sidecar's collection-files or asset-files rows, {asset_id, path, exists, raw}.
 // mode: "copy" | "move". relinkMoved(moves) → {relinked, failed}: the
-// sidecar's relink-moved. onProgress({done, total}) after each file.
+// sidecar's relink-moved. onProgress({done, total}) after each photo and its RAW.
 async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, onProgress = () => {} }) {
   if (mode !== "copy" && mode !== "move") throw new Error(`unknown mode: ${mode}`);
   if (catalogPath && inside(realDir(dest), realDir(catalogPath))) {
@@ -144,29 +137,52 @@ async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, on
       continue;
     }
     const { names, renamed } = targetNames(going.map((file) => file.path), destDir, taken);
-    let moved = 0;
+    // A RAW and its JPEG travel as a pair. Prepare both names before
+    // relinking either, so a drive filling mid-copy keeps both originals.
+    const prepared = [];
     for (let i = 0; i < going.length; i += 1) {
       const file = going[i];
       const target = path.join(destDir, names[i]);
       try {
-        let complete = true;
-        if (mode === "move" && !isDerivedFile(file.path, catalogPath)) {
-          complete = await moveFile(file, target, relinkMoved);
-          if (!complete) result.relinkFailed += 1;
-        } else {
-          await copyKeepingTimes(file.path, target);
-          if (mode === "move") result.copiedInstead += 1;
+        if (i === 0 && going.length > 1) {
+          const sizes = await Promise.all(going.map((f) => fs.promises.stat(f.path)));
+          await requireSpace(destDir, sizes.reduce((sum, stat) => sum + stat.size, 0));
         }
-        if (complete) {
-          moved += 1;
-          result.files += 1;
+        const move = mode === "move" && !isDerivedFile(file.path, catalogPath);
+        const stage = move
+          ? await prepareMove(file, target)
+          : { destination: await copyExclusive(file.path, target, { keepTimes: true }) };
+        if (!stage) {
+          result.relinkFailed += 1;
+          continue;
         }
+        prepared.push({ file, target, ...stage });
       } catch (err) {
         result.failed.push({ path: file.path, error: err?.message || String(err) });
+        if (isSpaceError(err)) {
+          // No catalog change yet. Clean up only the copies we made.
+          for (const { file: source, target, before, destination } of prepared) {
+            if (before && !(await unchanged(source.path, before).catch(() => false))) continue;
+            if (destination.ino && await unchanged(target, destination).catch(() => false)) {
+              await fs.promises.unlink(target).catch(() => {});
+            }
+          }
+          return result;
+        }
       }
-      done += 1;
-      onProgress({ done, total });
     }
+    let moved = 0;
+    for (const { file, target, before, destination } of prepared) {
+      if (before && !(await finishMove(file, target, before, destination, relinkMoved))) {
+        result.relinkFailed += 1;
+        continue;
+      }
+      if (mode === "move" && !before) result.copiedInstead += 1;
+      moved += 1;
+      result.files += 1;
+    }
+    done += going.length;
+    onProgress({ done, total });
     if (moved) {
       result.photos += 1;
       if (renamed) result.renamed += 1;
