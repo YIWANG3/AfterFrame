@@ -295,17 +295,21 @@ const LAYER_CANVAS_PIXELS = 16e6;
  *  1.0 to 1.1 ms an event over C0, 0.5 allowed): while a wheel zoom or a frame's slider
  *  changes the output's size, the stage's own size the same, the canvas is not drawn again
  *  but moved and stretched by CSS from where it was last drawn, and drawn once that has
- *  stopped. `holdTextResize` (risk 18; G15, a text with effects resized at the fit 1.6 ms
- *  an event over C0): a text resized is drawn stretched until the gesture has stopped, as a
- *  sticker with an outline or shadows is. Set through the test api (setLayerCanvasFallbacks). */
+ *  stopped. `holdTextResize` (risk 18; G15, a text with a shadow and a glow resized at the
+ *  fit 1.6 ms an event over C0): a text with a shadow or a glow resized by its handle on the
+ *  stage is drawn stretched until it has been still 150 ms, as a sticker with an outline or
+ *  shadows is; a plain text, and a size set in a panel, are made at each size at once (the
+ *  plan's 4.2 and 乙6). Set through the test api (setLayerCanvasFallbacks). */
 export const layerCanvasFallbacks = { zoomTransform: true, holdTextResize: true };
 
 /** For e2e (the test api's traceLayerCanvas): while `on`, each compose, the pictures made
  *  so far after it and each node's size (a text's fontSize, a sticker's scale) by id. */
 export const layerCanvasTrace = { on: false, composes: [] };
 
-// What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6).
+// What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6); a
+// text's: shadows, a glow (pressed under it; risk 18).
 const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow || !!layer.glow;
+const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
 
 /**
  * The stage's layers, on one canvas over the whole stage (R5's plan 丙1, 4.1): the nodes
@@ -328,8 +332,10 @@ const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow ||
  * made: the canvas is stretched by CSS from its last drawing (layerCanvasFallbacks'
  * zoomTransform; with the window, the nodes are drawn from their pictures, stretched), and
  * made at the new size once it has been still for RESIZE_SETTLE_MS; so is a sticker with an
- * outline or shadows that is resized (乙6), and a text (holdTextResize). A change of the
- * screen's density makes them again at once. A sticker whose
+ * outline or shadows that is resized (乙6), and a text with a shadow or a glow resized by its
+ * handle (`resizing`; holdTextResize). What else such a node shows changed while it is held
+ * is made (the compositor's hold). A change of the screen's density makes them again at once.
+ * A sticker whose
  * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
  * when it has; the fonts' coming makes again what was made before its face had loaded.
  *
@@ -345,17 +351,18 @@ const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow ||
  *               clip in the plan's px)
  *   wholePx     the output's box put on whole px of the screen (in a frame), or not
  *   skip        the id of the text being typed in (its words are the editor's), or null
+ *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
  *   ref         gets { canvas, stats() }: stats() is getLayerCanvas's
  */
-export function LayerCanvas({ compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, pictures, ref }) {
+export function LayerCanvas({ compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, resizing = null, pictures, ref }) {
   const canvasRef = useRef(null);
   const dpr = useDevicePixelRatio();
   // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
   // how many of its px a css px is: { key, x, y, density, W, H }.
   const placeRef = useRef(null);
   // What was last drawn: { width, dpr, view, place (placeRef's key), density, what it showed
-  // (nodes, depth, skip, wholePx), transformed }.
+  // (nodes, depth, skip, wholePx), transformed: the CSS stretch { tx, ty, k } or null }.
   const drawnRef = useRef(null);
   // The draw once what is held has been still (settle), the next frame's while there are
   // pictures still to make (frame), and until when the output's size is held (zoomUntil).
@@ -412,7 +419,8 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   }
 
   // What is held now: all of it while the output's size changes, else the nodes whose size
-  // changes (a sticker with an outline or shadows; a text, as risk 18 has it).
+  // changes (a sticker with an outline or shadows; a text with a shadow or a glow resized by
+  // its handle, as risk 18 has it).
   function heldNow(view, now) {
     const last = drawnRef.current;
     if (last && last.dpr === dpr && last.width !== view.width) timers.current.zoomUntil = now + RESIZE_SETTLE_MS;
@@ -422,7 +430,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     const seen = new Set();
     for (const { id, layer } of nodes) {
       const sticker = layer.type === "sticker";
-      if (layer.type === "overlay" || (sticker ? !hasEffects(layer) : !layerCanvasFallbacks.holdTextResize)) continue;
+      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : layerCanvasFallbacks.holdTextResize && textHasEffects(layer))) continue;
       seen.add(id);
       const now_ = sticker ? layer.scale : layer.fontSize;
       const had = sizes.current.get(id);
@@ -432,7 +440,8 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
       }
       if (had[0] !== now_) sizes.current.set(id, [now_, now]);
       const at = sizes.current.get(id)[1];
-      if (now - at < RESIZE_SETTLE_MS) {
+      // A text only while its handle resizes it: a size set in a panel is made at once.
+      if (now - at < RESIZE_SETTLE_MS && (sticker || resizing === id)) {
         held.add(id);
         wait = Math.max(wait, RESIZE_SETTLE_MS - (now - at));
       }
@@ -462,7 +471,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
       canvas.style.transformOrigin = "0 0";
       canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
-      drawnRef.current = { ...last, width: view.width, dpr, transformed: true };
+      drawnRef.current = { ...last, width: view.width, dpr, transformed: { tx, ty, k } };
       return;
     }
     if (canvas.style.transform) canvas.style.transform = "";
@@ -493,7 +502,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
       });
     }
     drawnRef.current = {
-      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, wholePx, transformed: false,
+      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, wholePx, transformed: null,
     };
     const { queued, waiting } = compositor.stats();
     if (queued > 0) nextFrame();
@@ -513,6 +522,11 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   useLayoutEffect(() => {
     latest.current = { draw };
   });
+  // What was made before its face had loaded and whose face has come while it was not
+  // shown (another tool): let go of before it is first drawn, so that it is made again.
+  useLayoutEffect(() => {
+    compositor.fontsLoaded();
+  }, [compositor]);
   // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
   // screen, the depth, the text typed in.
   const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
@@ -521,9 +535,8 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, skip]);
 
   // Fonts that come: what was made before its face had is made again (only that: a font
-  // menu's previews load fonts too). And those that came while it was not shown.
+  // menu's previews load fonts too).
   useEffect(() => {
-    compositor.fontsLoaded();
     const fonts = typeof document !== "undefined" ? document.fonts : null;
     if (!fonts?.addEventListener) return undefined;
     const loaded = () => {
@@ -566,17 +579,20 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
       if (!canvas || !place || !drawn) return null;
       const parent = canvas.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const d = place.density;
-      // A box on the canvas as css px of the page.
+      // A box on the canvas as css px of the page: where the canvas is now, stretched by CSS
+      // or not.
+      const { tx = 0, ty = 0, k = 1 } = drawn.transformed ?? {};
       const onPage = (box) => box && box.width !== undefined && {
-        x: parent.left + place.x + box.x / d, y: parent.top + place.y + box.y / d, width: box.width / d, height: box.height / d,
+        x: parent.left + place.x + tx + (k * box.x) / d, y: parent.top + place.y + ty + (k * box.y) / d,
+        width: (k * box.width) / d, height: (k * box.height) / d,
       };
       const stats = compositor.stats();
-      const holding = timers.current.settle !== null || drawn.transformed;
+      const holding = timers.current.settle !== null || !!drawn.transformed;
       return {
         draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
         settled: stats.settled && !holding,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
-        provisional: stats.provisional ?? 0,
+        provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
         nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, skipped }) => ({
           id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, ...(skipped ? { skipped } : null),
         })),

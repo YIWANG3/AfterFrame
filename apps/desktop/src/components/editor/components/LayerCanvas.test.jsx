@@ -11,6 +11,7 @@ vi.mock("../render/stickerPictures", () => ({
   loadStickers: (layers, pictures) => new Promise((resolve) => { loads.push({ layers, pictures, resolve }); }),
 }));
 
+import { affine } from "../../../../shared/editGeometry.mjs";
 import { recorder } from "../render/testing/recordingContext";
 import { LayerCanvas, layerCanvasFallbacks } from "./PlanCanvas";
 
@@ -52,25 +53,27 @@ function stubDocument() {
 
 // A compositor that writes down each compose's view and says what it is told to.
 function fakeCompositor() {
-  const calls = { compose: [], fontsLoaded: 0, pictureLoaded: [] };
+  const calls = { compose: [], fontsLoaded: 0, pictureLoaded: [], order: [] };
   let next = { waiting: [], queued: 0, nodes: [] };
   return {
     calls,
     answer: (stats) => { next = { ...next, ...stats }; },
     compose: (ctx, nodes, view) => {
       calls.compose.push({ nodes, view });
+      calls.order.push("compose");
       const answer = next;
       next = { ...next, waiting: [], queued: 0 };
       Object.assign(calls, { last: answer });
       return { draws: 0, rasters: 0, settled: true };
     },
     stats: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, bytes: 0, settled: true, overBudget: false, drafts: {}, ...calls.last }),
-    fontsLoaded: () => { calls.fontsLoaded += 1; },
+    fontsLoaded: () => { calls.fontsLoaded += 1; calls.order.push("fontsLoaded"); },
     pictureLoaded: (path) => { calls.pictureLoaded.push(path); },
   };
 }
 
 const text = { id: "t", type: "text", text: "Hi", fontSize: 40, x: 0.5, y: 0.5 };
+const glowing = { ...text, glow: true, glowBlur: 16 };
 const outlined = (scale) => ({ id: "s", type: "sticker", stickerPath: "/s.png", scale, outlineWidth: 16, x: 0.3, y: 0.3 });
 const plain = (scale) => ({ id: "p", type: "sticker", stickerPath: "/p.png", scale, x: 0.7, y: 0.3 });
 
@@ -167,10 +170,11 @@ describe("LayerCanvas", () => {
     await wait(50);
     expect(views()).toHaveLength(4);
     expect(views().at(-1).hold).toBe(null);
-    // Risk 18's fallback: a text too.
+    // Risk 18's fallback: a text with effects resized by its handle too.
     layerCanvasFallbacks.holdTextResize = true;
-    await show({ nodes: at(0.3, 70) });
-    await show({ nodes: at(0.3, 80) });
+    const fx = (scale, fontSize) => [...at(scale, fontSize).slice(0, 2), { id: "t", layer: { ...glowing, fontSize } }];
+    await show({ nodes: fx(0.3, 70), resizing: "t" });
+    await show({ nodes: fx(0.3, 80), resizing: "t" });
     expect([...views().at(-1).hold]).toEqual(["t"]);
   });
 
@@ -200,12 +204,16 @@ describe("LayerCanvas", () => {
     expect(views()).toHaveLength(2);
   });
 
-  it("makes again what was made before its font had loaded when fonts load, and when it is put up", async () => {
+  it("makes again what was made before its font had loaded when fonts load, and when it is put up: before it first draws", async () => {
     await show({ nodes: [{ id: "t", layer: text }] });
-    expect(comp.calls.fontsLoaded).toBe(1);
+    expect(comp.calls.order).toEqual(["fontsLoaded", "compose"]);
     await act(async () => fonts.fire("loadingdone"));
-    expect(comp.calls.fontsLoaded).toBe(2);
-    expect(views()).toHaveLength(2);
+    expect(comp.calls.order).toEqual(["fontsLoaded", "compose", "fontsLoaded", "compose"]);
+    // Taken down (another tool) and put up again: a face that came meanwhile is let go of
+    // before the first drawing, not after it with nothing drawn again.
+    await act(async () => root.render(null));
+    await show({ nodes: [{ id: "t", layer: text }] });
+    expect(comp.calls.order.slice(4)).toEqual(["fontsLoaded", "compose"]);
   });
 
   it("with risk 1's fallback, stretches the canvas by CSS while the output's size changes, and draws once it is still", async () => {
@@ -252,20 +260,63 @@ describe("LayerCanvas", () => {
     expect(handle.canvas.style.transform).not.toBe("");
   });
 
-  it("with risk 18's fallback, holds a text while it is resized, and draws it made at its size 150 ms after", async () => {
-    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 40 } }] });
-    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }] });
+  it("with risk 18's fallback, holds a text with a shadow or a glow while its handle resizes it, and draws it made at its size 150 ms after", async () => {
+    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 40 } }] });
+    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 50 } }], resizing: "t" });
     await wait(50);
-    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 60 } }] });
+    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 60 } }], resizing: "t" });
     expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["t"], ["t"]]);
     await wait(150);
     expect(views()).toHaveLength(4);
     expect(views().at(-1).hold).toBe(null);
   });
 
+  it("with risk 18's fallback, does not hold a plain text resized by its handle, nor one with effects whose size is set elsewhere (a panel)", async () => {
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 40 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 40 } }] });
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 40 } }], resizing: "t" });
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 50 } }] });
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 60 } }] });
+    expect(views().map(({ hold }) => hold)).toEqual([null, null, null, null]);
+  });
+
+  it("says where each node's block is while the canvas is stretched by CSS (a zoom), and that it is", async () => {
+    comp.answer({ nodes: [{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 } }] });
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+    const before = handle.stats();
+    expect(before.transformed).toBe(false);
+    await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 } });
+    const during = handle.stats();
+    expect(during.transformed).toBe(true);
+    // 1.1 as large about the canvas's corner, moved as the output's corner moved.
+    const k = 1.1;
+    const [tx, ty] = [(160 - 200 * k) / 2, (80 - 100 * k) / 2];
+    const box = during.nodes[0].box;
+    for (const [got, want] of [[box.x, 0.5 + tx + (k * 400) / 2], [box.y, 10 + ty + (k * 300) / 2], [box.width, (k * 80) / 2], [box.height, (k * 40) / 2]]) {
+      expect(got).toBeCloseTo(want, 9);
+    }
+  });
+
+  it("puts the depth's matrix and clip, of the plan's px, on the output's box on its canvas", async () => {
+    const depth = {
+      field: {}, feather: 0.1, placement: [1, 0, 0, 0, 1, 0, 0, 0, 1], planSize: { w: 300, h: 200 },
+      matrix: affine.translate(10, 20), clip: { x: 30, y: 40, width: 150, height: 100 },
+    };
+    await show({ nodes: [{ id: "t", layer: text }], rect: { x: 100, y: 50, width: 600, height: 400 }, depth });
+    const { width, height, depth: on } = views()[0];
+    expect([width, height]).toEqual([1200, 800]);
+    // The plan's (0, 0) at its (10, 20) px, on an output 4 times as large.
+    expect(affine.apply(on.matrix, [0, 0])).toEqual([40, 80]);
+    expect(affine.apply(on.matrix, [300, 200])).toEqual([1240, 880]);
+    expect(on.clip).toEqual({ x: 120, y: 160, width: 600, height: 400 });
+    expect([on.field, on.feather, on.placement]).toEqual([depth.field, 0.1, depth.placement]);
+  });
+
   it("says where each node's block is in css px of the page; keeps drawing when mounted again at once (StrictMode)", async () => {
     comp.answer({ nodes: [{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 } }] });
     await show({ nodes: [{ id: "t", layer: text }] }, true);
+    // Past the task its first unmounting let the backing go in.
+    await wait(1);
     const { nodes, width, height, dpr } = handle.stats();
     expect([width, height, dpr]).toEqual([2001, 1401, 2]);
     // The canvas's corner: the stage's (0.25, 10) moved to the next whole screen px (0.5, 10).

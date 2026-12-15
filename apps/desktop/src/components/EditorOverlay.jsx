@@ -405,6 +405,9 @@ export default function EditorOverlay({
   // The text typed in on the stage (TextCanvas's editor): its words are the editor's until
   // R5's C5, the layer canvas draws its background only.
   const [typedLayerId, setTypedLayerId] = useState(null);
+  // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
+  // while it is (R5's risk 18).
+  const [resizedLayerId, setResizedLayerId] = useState(null);
   const layerCanvasRef = useRef(null);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
@@ -1969,6 +1972,7 @@ export default function EditorOverlay({
                   depth={layerDepth}
                   wholePx={framed}
                   skip={typedLayerId}
+                  resizing={resizedLayerId}
                   pictures={stickerImageCache}
                 />
                 <TextCanvas
@@ -1980,6 +1984,7 @@ export default function EditorOverlay({
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
                   onEditingChange={setTypedLayerId}
+                  onResizingChange={setResizedLayerId}
                   pinnedSide={pinnedSide}
                   tool={tool}
                   backgroundPanRect={planPhotoRect || screenImageRect}

@@ -144,6 +144,9 @@ export default function TextCanvas({
   // Told the id of the text typed in, null once none is (the layer canvas draws its
   // background only: its words are the editor's).
   onEditingChange = null,
+  // Told the id of the layer its handle resizes as that begins, null once it ends (the
+  // layer canvas holds a text with effects resized: R5's risk 18).
+  onResizingChange = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
   onBackgroundDoubleClick = null,
@@ -302,7 +305,9 @@ export default function TextCanvas({
       }
     };
 
+    if (type === "resize") onResizingChange?.(layerId);
     const onUp = () => {
+      if (type === "resize") onResizingChange?.(null);
       dragRef.current = null;
       setGuides({ x: null, y: null });
       window.removeEventListener("pointermove", onMove);
@@ -314,7 +319,7 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds, stickerPicture]);
+  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, onResizingChange, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own.
