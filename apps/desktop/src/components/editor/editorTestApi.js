@@ -38,9 +38,11 @@ import { encodeCanvas, lastEncode } from "./render/encodeCanvas";
 import { readsInWorker } from "./render/inMemoryCopy";
 import { traceNextSave } from "./render/saveDocument";
 import { adoptTestDepthEngine, canvas2d } from "./render/executors";
-import { layerDrawer, loadLayerFonts } from "./render/drawLayers";
+import { loadLayerFonts } from "./render/drawLayers";
+import { createLayerCompositor } from "./render/layerCompositor";
+import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
-import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "./render/depthProjection";
+import { depthPlacement } from "./render/depthProjection";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -247,46 +249,44 @@ async function within(promise, ms, message) {
 }
 
 // The nodes over the photo of `plan`, drawn over what `canvas` has of the plan, as a save
-// draws them (R5's C0): the plan's drawables (drawablesOf), each by the file's drawing
-// (drawLayers), the whole canvas their target, as large as it is (the plan's size, or that
-// stretched to it in a frame: their places are fractions of it, their sizes of its width).
-// One behind the subject is drawn alone first and what the photo's nearer parts hide of it
-// taken away there, as canvas2d's paintLayers does, by the depth field the stage has. The
+// draws them (R5's C0), by a layer compositor of its own (R5's C2: layerCompositor.js, the
+// stage's from C4; not the stage's, nothing of it read or kept): the plan's drawables
+// (drawablesOf), each made at the canvas's density and placed with the file's own calls,
+// the whole canvas their target, as large as it is (the plan's size, or that stretched to
+// it in a frame: their places are fractions of it, their sizes of its width). One behind the
+// subject has what the photo's nearer parts hide of it taken away, as canvas2d's
+// paintLayers does, by the depth field the stage has, on a canvas the node's size. The
 // stickers' pictures come from a copy of the stage's (it is not added to), and what is
 // missing of them and the text's fonts are waited for. Not the stage's drawing: its layers
 // are the DOM's until R5's C4.
 async function drawLayersAt(h, plan, canvas) {
-  const layers = drawablesOf(plan, { blobs: h.blobs ?? null }).map(({ layer }) => layer);
-  if (!layers.length) return;
-  const pictures = layerDrawer(new Map(h.stickerImageCache ?? []));
+  const nodes = drawablesOf(plan, { blobs: h.blobs ?? null });
+  if (!nodes.length) return;
+  const layers = nodes.map(({ layer }) => layer);
+  const pictures = new Map(h.stickerImageCache ?? []);
   await within(
-    Promise.all([loadLayerFonts(layers), pictures.loadLayerPictures(layers)]),
+    Promise.all([loadLayerFonts(layers), loadStickers(layers, pictures)]),
     LAYERS_LOADED_MS, `renderPreviewAt: the layers' fonts and pictures had not loaded after ${LAYERS_LOADED_MS} ms`,
   );
   const { width: W, height: H } = canvas;
-  const ctx = canvas.getContext("2d");
   const image = imageOf(plan);
   const behind = image.masks?.depth;
-  const depth = h.depthField ?? null;
+  const field = h.depthField ?? null;
   // The plan's px → the canvas's.
   const [kx, ky] = [W / plan.size.w, H / plan.size.h];
-  let placement = null;
-  for (const layer of layers) {
-    if (!(depth && behind && layer.zPosition != null && layer.zPosition < 1)) {
-      pictures.drawLayersToCtx(ctx, W, H, [layer]);
-      continue;
-    }
-    // A canvas of the context's own defaults, as paintLayers' (canvas2d.canvasOf).
-    const alone = document.createElement("canvas");
-    alone.width = W;
-    alone.height = H;
-    const aloneCtx = alone.getContext("2d");
-    pictures.drawLayersToCtx(aloneCtx, W, H, [layer]);
-    placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
-    const clip = behind.clip && { x: behind.clip.x * kx, y: behind.clip.y * ky, width: behind.clip.width * kx, height: behind.clip.height * ky };
-    applyDepthOcclusion(aloneCtx, buildDepthOcclusion(depth, layer.zPosition, behind.feather), placement, affine.mul(affine.scale(kx, ky), behind.matrix), clip);
-    ctx.drawImage(alone, 0, 0);
-    releaseCanvasImage(alone);
+  const depth = field && behind ? {
+    field,
+    feather: behind.feather,
+    placement: depthPlacement(field, behind.s1 ?? image.s1),
+    matrix: affine.mul(affine.scale(kx, ky), behind.matrix),
+    clip: behind.clip && { x: behind.clip.x * kx, y: behind.clip.y * ky, width: behind.clip.width * kx, height: behind.clip.height * ky },
+  } : null;
+  // All of them, at the canvas's density, whatever they take.
+  const compositor = createLayerCompositor({ pictures, budgetMs: Infinity, maxBytes: Infinity, maxSide: Infinity, maxPixels: Infinity });
+  try {
+    compositor.compose(canvas.getContext("2d"), nodes, { width: W, height: H, depth });
+  } finally {
+    compositor.dispose();
   }
 }
 

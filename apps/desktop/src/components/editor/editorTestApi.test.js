@@ -1002,26 +1002,51 @@ describe("the stage's picture of the photo", () => {
       await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);
     });
 
-    // R5's C0: with `layers`, what a save draws over the photo, of the same plan.
-    // The words drawn and the fonts set for them: [method, ...args] each.
+    // R5's C0: with `layers`, what a save draws over the photo, of the same plan; from C2
+    // by a compositor of its own (layerCompositor.js), which makes each node's picture
+    // before it places them all: the same words on the same canvases, in another order.
+    // The words drawn and the fonts set for them on canvases of their own: [method, ...args]
+    // each, in order.
     const WORDY = new Set(["fillText", "font"]);
     const texts = () => rec.log.filter(([, method]) => WORDY.has(method)).map(([, ...call]) => call);
     const WORDS = [
       createDefaultLayer({ id: "near", text: "Near", x: 0.3, y: 0.4, fontSize: 90 }),
       createDefaultLayer({ id: "far", text: "Far away", x: 0.6, y: 0.7, fontSize: 60, align: "left" }),
     ];
-    // What drawLayersOnCanvas draws of the plan's drawables on a canvas of W × H: its
-    // words and fonts (texts()), taken off the log again (its scratch canvases are made on
-    // the global document, the log's).
-    function savesWords(plan, W, H) {
+    // Each canvas's words and fonts in `log`, but `but`'s, the canvas named as any: a
+    // picture of a layer's.
+    function wordsOn(log, but) {
+      const on = new Map();
+      for (const [name, method, ...args] of log) {
+        if (!WORDY.has(method) || name === but) continue;
+        if (!on.has(name)) on.set(name, []);
+        on.get(name).push([method, ...args]);
+      }
+      return [...on.values()].filter((calls) => calls.some(([method]) => method === "fillText")).map((calls) => JSON.stringify(calls)).sort();
+    }
+    // The calls on `ctx` (a context's name) in `log`, a canvas named as any.
+    const callsOn = (log, ctx) => log.filter(([name]) => name === ctx)
+      .map(([, ...call]) => call.map((v) => (typeof v === "string" && /^c\d+$/.test(v) ? "a canvas" : v)));
+    // What drawLayersOnCanvas draws of the plan's drawables on a canvas of W × H: the
+    // pictures' words and fonts (wordsOn), and its calls on the canvas; taken off the log
+    // again (its scratch canvases are made on the global document, the log's).
+    function savesDrawing(plan, W, H) {
       const from = rec.log.length;
       const canvas = document.createElement("canvas");
       canvas.width = W;
       canvas.height = H;
-      drawLayersOnCanvas(canvas.getContext("2d"), W, H, drawablesOf(plan, {}).map(({ layer }) => layer), new Map());
-      const words = rec.log.slice(from).filter(([, method]) => WORDY.has(method)).map(([, ...call]) => call);
+      const ctx = canvas.getContext("2d");
+      drawLayersOnCanvas(ctx, W, H, drawablesOf(plan, {}).map(({ layer }) => layer), new Map());
+      const log = rec.log.slice(from);
       rec.log.length = from;
-      return words;
+      const target = `${rec.nameOf(canvas)}.ctx`;
+      return { words: wordsOn(log, target), onTarget: callsOn(log, target) };
+    }
+    // renderPreviewAt's: its canvas is the one the last layer is put back on (restore);
+    // the layers are the last calls on it.
+    function previewsDrawing() {
+      const target = rec.log.findLast(([name, method]) => /^c\d+\.ctx$/.test(name) && method === "restore")[0];
+      return { words: wordsOn(rec.log, target), onTarget: callsOn(rec.log, target) };
     }
 
     it("draws no layers unless asked, and with layers the plan's drawables over the photo, as a save draws them", async () => {
@@ -1032,10 +1057,12 @@ describe("the stage's picture of the photo", () => {
       const got = await api.renderPreviewAt(0.5, { layers: true });
       const plan = viewOf(doc, layout, 0.5);
       expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
-      const words = savesWords(plan, plan.size.w, plan.size.h);
-      expect(words.filter(([method]) => method === "fillText").map(([, text]) => text)).toEqual(["Near", "Far away"]);
-      expect(texts()).toEqual(words);
-      // After the photo: its one draw comes first.
+      const save = savesDrawing(plan, plan.size.w, plan.size.h);
+      expect(save.words.join()).toMatch(/"Near".*"Far away"|"Far away".*"Near"/);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      // On the canvas: the calls a save makes there, after the photo's.
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
       const order = rec.log.filter(([, method]) => method === "drawImage" || method === "fillText").map(([, method, what]) => (method === "fillText" ? "text" : what));
       expect(order[0]).toBe("source");
     });
@@ -1046,11 +1073,14 @@ describe("the stage's picture of the photo", () => {
       const got = await api.renderPreviewAt(0.25, { layers: true });
       const [W, H] = [Math.round(plan.size.w * 0.25), Math.round(plan.size.h * 0.25)];
       expect([got.width, got.height]).toEqual([W, H]);
-      const words = savesWords(plan, W, H);
-      expect(words.filter(([method]) => method === "fillText").map(([, text]) => text)).toEqual(expect.arrayContaining(["Near", "Far away"]));
+      const save = savesDrawing(plan, W, H);
+      expect(save.words.join()).toMatch(/"Near"/);
+      expect(save.words.join()).toMatch(/"Far away"/);
       // At the size of the artboard drawn: not the plan's (scale 1), whose fonts are 4 times as large.
-      expect(savesWords(plan, plan.size.w, plan.size.h)).not.toEqual(words);
-      expect(texts()).toEqual(words);
+      expect(savesDrawing(plan, plan.size.w, plan.size.h).words).not.toEqual(save.words);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
     });
 
     it("has no layers in the preview's own pixels", async () => {
@@ -1058,11 +1088,12 @@ describe("the stage's picture of the photo", () => {
       await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);
     });
 
-    // drawLayersAt mirrors canvas2d's paintLayers (it is not the executor): one behind the
-    // subject alone on a canvas the target's size, what the field hides taken away there by
-    // the plan's depth matrix and clip, scaled from the plan's px to the target's, then drawn
-    // onto the target; one in front straight onto it.
-    it("draws a layer behind the subject alone and takes away what the depth hides, as paintLayers, at the target's size", async () => {
+    // drawLayersAt's compositor does what canvas2d's paintLayers does (it is not the
+    // executor), on a canvas the node's size (R5's C2; paintLayers' is the target's): one
+    // behind the subject placed there, what the field hides taken away by the plan's depth
+    // matrix and clip, scaled from the plan's px to the target's and moved to the canvas's
+    // corner, then drawn onto the target at that corner; one in front straight onto it.
+    it("draws a layer behind the subject on a canvas its size and takes away what the depth hides, as paintLayers", async () => {
       const field = { canvas: rec.document.createElement("canvas"), fw: 8, fh: 6 };
       const behind = createDefaultLayer({ id: "behind", text: "Behind", x: 0.4, y: 0.5, fontSize: 90, zPosition: 0.5 });
       const { api, doc, layout } = stage({ template: "bar-id", layers: [WORDS[0], behind], patch: { depthField: field } });
@@ -1076,17 +1107,24 @@ describe("the stage's picture of the photo", () => {
       expect(out.length, "one layer taken away from").toBe(1);
       const alone = out[0][0];
       const canvas = alone.replace(/\.ctx$/, "");
-      // The target's size, and let go of after (releaseCanvasImage), as paintLayers' is.
-      expect(rec.log.filter(([on, side]) => on === canvas && (side === "width" || side === "height")).map(([, , v]) => v)).toEqual([got.width, got.height, 0, 0]);
+      // Smaller than the target, and let go of after (releaseCanvasImage).
+      const [w, h, ...after] = rec.log.filter(([on, side]) => on === canvas && (side === "width" || side === "height")).map(([, , v]) => v);
+      expect(after).toEqual([0, 0]);
+      expect(w * h).toBeLessThan(got.width * got.height);
+      // Drawn onto the target once, at a whole px: its corner.
+      const onto = rec.log.filter(([, method, what]) => method === "drawImage" && what === canvas);
+      expect(onto).toHaveLength(1);
+      const [x0, y0] = onto[0].slice(3);
+      expect(Number.isInteger(x0) && Number.isInteger(y0)).toBe(true);
       const on = rec.log.filter(([name]) => name === alone);
       const { x, y, width, height } = depth.clip;
-      expect(on.find(([, method]) => method === "rect").slice(2)).toEqual([x * kx, y * ky, width * kx, height * ky]);
+      expect(on.find(([, method]) => method === "rect").slice(2).map((v) => +v.toFixed(9)))
+        .toEqual([x * kx - x0, y * ky - y0, width * kx, height * ky].map((v) => +v.toFixed(9)));
       const placement = depthPlacement(field, depth.s1 ?? imageOf(plan).s1);
-      const matrix = affine.toCanvas(affine.mul(affine.mul(affine.scale(kx, ky), depth.matrix), placement));
+      const matrix = affine.toCanvas(affine.mul(affine.translate(-x0, -y0), affine.scale(kx, ky), depth.matrix, placement));
       const turned = on.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
       expect(turned.at(-1).map((v) => +v.toFixed(9))).toEqual(matrix.map((v) => +v.toFixed(9)));
-      // The canvas it was drawn alone on, drawn onto the target once; the words of both drawn.
-      expect(rec.log.filter(([, method, what]) => method === "drawImage" && what === canvas)).toHaveLength(1);
+      // The words of both drawn.
       expect(rec.log.filter(([, method]) => method === "fillText").map(([, , text]) => text)).toEqual(expect.arrayContaining(["Near", "Behind"]));
     });
 
