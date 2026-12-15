@@ -42,7 +42,7 @@
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
-import { applyDepthOcclusion, buildDepthOcclusion } from "./depthProjection";
+import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { fontLoaded } from "../fontFaces";
 import { applyTextCase } from "../textState";
 import {
@@ -570,8 +570,7 @@ export function createLayerCompositor({
       field: depth.field, z: layer.zPosition, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
       clip: depth.clip ?? null, width: view.width, height: view.height,
     };
-    const clip = hid.clip && { ...hid.clip, x: hid.clip.x + ox, y: hid.clip.y + oy };
-    applyDepthOcclusion(c, buildDepthOcclusion(hid.field, hid.z, hid.feather), hid.placement, affine.mul(affine.translate(ox, oy), hid.matrix), clip);
+    occludeOn(c, hid, ox, oy);
     occlusionBuilds += 1;
     return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, hid, bytes: bytesOf(canvas), released: false });
   }

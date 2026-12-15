@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement, drawDepthField, projectDepthMask,
+  applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement, drawDepthField, occludeOn, projectDepthMask,
 } from "./depthProjection";
 import { mockupById } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
@@ -349,6 +349,36 @@ describe("the mask's pixels", () => {
     applyDepthOcclusion(ctx, occlusion, affine.identity(), affine.identity());
     drawn.mockRestore();
     expect(smoothing).toEqual(["high", "high"]);
+  });
+});
+
+// R5's C4b (audit R5H-17): the save's and the layer canvas's one way to take away what the
+// depth hides: on a target whose (0, 0) is on ctx, as given; elsewhere, moved there, the
+// clip with it.
+describe("occludeOn", () => {
+  const calls = () => {
+    const log = [];
+    const ctx = new Proxy({}, {
+      get: (_, key) => (...args) => log.push([key, ...args]),
+      set: (_, key, value) => (log.push([key, value]), true),
+    });
+    return { ctx, log };
+  };
+  const field = makeField(4, 4, () => 100);
+  const hid = { field, z: 0.5, feather: 0.08, placement: affine.scale(2, 3), matrix: affine.translate(10, 20), clip: { x: 1, y: 2, width: 30, height: 40 } };
+
+  it("takes away what applyDepthOcclusion does, of the occlusion buildDepthOcclusion makes, where the target is", () => {
+    const at0 = calls();
+    const given = calls();
+    occludeOn(at0.ctx, hid);
+    applyDepthOcclusion(given.ctx, buildDepthOcclusion(field, 0.5, 0.08), hid.placement, hid.matrix, hid.clip);
+    expect(at0.log).toEqual(given.log);
+    const moved = calls();
+    const there = calls();
+    occludeOn(moved.ctx, hid, 5.5, -3);
+    applyDepthOcclusion(there.ctx, buildDepthOcclusion(field, 0.5, 0.08), hid.placement, affine.mul(affine.translate(5.5, -3), hid.matrix), { x: 6.5, y: -1, width: 30, height: 40 });
+    expect(moved.log).toEqual(there.log);
+    expect(moved.log).not.toEqual(at0.log);
   });
 });
 

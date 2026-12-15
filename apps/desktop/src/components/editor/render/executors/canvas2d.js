@@ -12,7 +12,7 @@
 // its own, and hands on what was drawn.
 
 import { affine, d4Matrix, makeFrames, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
-import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
+import { depthPlacement, occludeOn } from "../depthProjection";
 import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
@@ -379,7 +379,7 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
-    applyDepthOcclusion(aloneCtx, buildDepthOcclusion(depth, layer.zPosition, behind.feather), placement, behind.matrix, behind.clip);
+    occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
     ctx.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
   }

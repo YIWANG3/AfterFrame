@@ -111,6 +111,23 @@ export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = nu
   ctx.restore();
 }
 
+/**
+ * Takes away what the depth hides of a layer behind the subject, drawn on `ctx` alone: the one
+ * way the save (executors/canvas2d.js paintLayers, on a canvas the target's size) and the
+ * layer canvas (layerCompositor.js, on one the node's box's size) do it (R5's C4b, audit
+ * R5H-17). `hid`: { field, z, feather, placement, matrix, clip }, the occlusion of the field
+ * at depth z (buildDepthOcclusion) put on the target by the field's placement and the plan's
+ * depth matrix and clip, in the target's px; (ox, oy): where the target's (0, 0) is on ctx.
+ */
+export function occludeOn(ctx, { field, z, feather, placement, matrix, clip = null }, ox = 0, oy = 0) {
+  const moved = ox !== 0 || oy !== 0;
+  applyDepthOcclusion(
+    ctx, buildDepthOcclusion(field, z, feather), placement,
+    moved ? affine.mul(affine.translate(ox, oy), matrix) : matrix,
+    clip && moved ? { ...clip, x: clip.x + ox, y: clip.y + oy } : clip,
+  );
+}
+
 /** The same as a picture of its own: white, opaque where a layer shows and
  *  transparent where it is hidden, drawn as applyDepthOcclusion draws it on the
  *  layer canvas and in a save (the test api's getLayerMask). Kept in memory,
