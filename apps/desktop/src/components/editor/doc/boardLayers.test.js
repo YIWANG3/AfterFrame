@@ -169,6 +169,25 @@ describe("offBoardIds", () => {
     expect(edit.board.offBoardOf(edit.doc, widths, 2)).toEqual(["mine"]);
   });
 
+  // Review N43: a text attached to the photo and bound to its data is drawn with the words
+  // it is laid out with, the photo's EXIF's, and is on the artboard or off it by those, not
+  // by those it stored. Stored short and all past the edge, laid out long enough to reach
+  // back onto it: kept. Stored long and on it, laid out all past it: left out.
+  it("is what is attached and bound to the photo's data, by the words it is laid out with", () => {
+    const boundAt = (x, text) => openBoard().attach(ownText({ text, tokenSource: { content: "{camera_model}" }, x, y: 0.5, fontSize: 60 }));
+    const short = boundAt(1.05, "i");
+    const layout = short.board.layoutOf(short.doc);
+    expect(layout.texts.mine).toBe("Canon EOS R5");
+    expect(offBoardIds(short.doc, ctxOf(short))).toEqual([]);
+    expect(short.board.offBoardOf(short.doc)).toEqual([]);
+    // By the words it stored, it would be all off.
+    expect(offBoardIds(short.doc, ctxOf(short, { ...layout, texts: {} }))).toEqual(["mine"]);
+    const long = boundAt(1.15, "A long stored name of another camera");
+    expect(offBoardIds(long.doc, ctxOf(long))).toEqual(["mine"]);
+    expect(long.board.offBoardOf(long.doc)).toEqual(["mine"]);
+    expect(offBoardIds(long.doc, ctxOf(long, { ...long.board.layoutOf(long.doc), texts: {} }))).toEqual([]);
+  });
+
   it("is not, of what is attached, without a measure of its words: that is drawn", () => {
     const edit = attachedAt(1.9);
     expect(offBoardIds(edit.doc, { ...ctxOf(edit), measure: undefined })).toEqual([]);

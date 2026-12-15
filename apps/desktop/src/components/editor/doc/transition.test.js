@@ -190,6 +190,33 @@ describe("reading", () => {
     expect(T.layers(dragged)[0].tokenSource).toEqual({ content: "{camera_model}" });
   });
 
+  // The same, with the text moved and made larger before the EXIF comes: what a tool wrote
+  // is read back as it was written, place and size, but in the words laid out now.
+  it("when EXIF arrives after a write, the written place and size are kept and the words are the laid-out ones", () => {
+    let now = Object.freeze({ ...ENV, exif: {}, version: 2 });
+    const store = createBlobStore();
+    const T = createTransition({ s1: S1, blobs: store, env: () => now });
+    const made = docFromLegacy({ editorState: stateWith({}), layers: [bound("b", { text: "Leica Q3" })] }, { s1: S1, blobs: store, env: now });
+    const doc = T.writeLayers(made, [...T.layers(made)]);
+    const { sid } = photoOf(doc).source;
+    const drawn = (at) => drawablesOf(planDocument(at, T.layoutOf(at), { kind: "view", scale: 1 }, { sources: { [sid]: S1 } }), { blobs: store });
+    const wordsOf = (at) => ({
+      tool: T.layers(at)[0].text, read: T.read(at, nodeOf(at, "b")).text, layout: T.layoutOf(at).texts.b,
+      whole: layOutColoured(at, now).texts.b, drawn: drawn(at)[0].layer.text,
+    });
+    const all = (words) => ({ tool: words, read: words, layout: words, whole: words, drawn: words });
+    const written = T.writeLayers(doc, withLayer(T.layers(doc), "b", { x: 0.2, y: 0.7, fontSize: 300 }));
+    expect(wordsOf(written)).toEqual(all("Leica Q3"));
+
+    now = ENV;
+    expect(wordsOf(written)).toEqual(all("Canon EOS R5"));
+    for (const layer of [T.layers(written)[0], T.read(written, nodeOf(written, "b"))]) {
+      expect(layer).toMatchObject({ x: expect.closeTo(0.2, 12), y: expect.closeTo(0.7, 12), fontSize: 300 });
+    }
+    // Read back as it is, it writes nothing.
+    expect(T.writeLayers(written, [...T.layers(written)])).toBe(written);
+  });
+
   it("gives the same objects for the same document", () => {
     const { T, doc } = open({ state: { ...everything, ...GEOMETRIES.straightened }, layers });
     expect(T.layers(doc)).toBe(T.layers(doc));

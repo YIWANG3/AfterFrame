@@ -331,6 +331,31 @@ describe("a layer placed by the plan", () => {
     expect(patches.at(-1).t.x).toBeCloseTo(0.3 + (otherAt - 0.5), 12);
   });
 
+  // Its edges are those of the box drawn, at the plan's size: drawn twice as large as its
+  // own, its top snaps to the other's bottom as drawn, where its own size would be 24 px
+  // from any line.
+  it("snaps by its edges where it is drawn, at the size it is drawn", () => {
+    const patches = [];
+    const half = (fontSize) => (1.2 * fontSize) / 2; // a line's half height, in px
+    const twice = new Map([
+      ["t", { ...text, x: 0.5, y: 0.45, fontSize: 80 }],
+      ["other", { ...other, y: 0.3 + 4 / 1080 }],
+    ]);
+    const canvas = canvasOf([{ ...text, fontSize: 40 }, other], { placed: twice, onPatch: (patch) => patches.push(patch) });
+    const bottom = (0.3 * 1080 + 4) + half(72);
+    // Dragged until its top, as drawn, is 3 px under the other's bottom, as drawn; 100 px
+    // across, clear of every line that way.
+    const dy = bottom + 3 + half(80) - 0.45 * 1080;
+    layerEl(canvas, "t").onDragStart(pointer([960, 486]), "move");
+    listeners.pointermove(pointer([960 + 100, 486 + dy]));
+    canvas.render();
+    const line = elementsOf(canvas.tree).find((e) => e.props["data-snap-guide"] === "y");
+    expect(line?.props.style.top).toBeCloseTo(bottom, 9);
+    listeners.pointerup(pointer([1060, 486 + dy]));
+    // Moved as far as its top, as drawn, went to the other's bottom.
+    expect(patches.at(-1).t.y).toBeCloseTo(0.3 + (bottom + half(80) - 0.45 * 1080) / 1080, 12);
+  });
+
   it("turns and grows about where it is drawn", () => {
     const patches = [];
     const canvas = canvasOf([text], { onPatch: (patch) => patches.push(patch) });
