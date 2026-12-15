@@ -49,6 +49,11 @@ BUILTIN_GROUP_IDS = frozenset(group_id for group_id, _, _ in BUILTIN_GROUPS)
 VOCABULARY_PATH = Path(__file__).parent.parent / "data" / "tag_vocabulary.json"
 
 
+def literal_like(value: str) -> str:
+    """Substring pattern for user input. Pair with LIKE ? ESCAPE '!'."""
+    return "%" + value.replace("!", "!!").replace("_", "!_").replace("%", "!%") + "%"
+
+
 def normalize_tag(tag: str) -> str:
     """Lowercase, strip, collapse whitespace. The equality key for tags."""
     return re.sub(r"\s+", " ", str(tag or "").lower().strip())
@@ -452,8 +457,9 @@ def list_tags_grouped(
     where: list[str] = []
     params: list[object] = []
     if query:
-        like = f"%{normalize_tag(query)}%"
-        where.append("(LOWER(t.tag) LIKE ? OR EXISTS (SELECT 1 FROM tag_aliases a WHERE a.tag = t.tag AND a.alias LIKE ?))")
+        like = literal_like(normalize_tag(query))
+        where.append("(LOWER(t.tag) LIKE ? ESCAPE '!' OR EXISTS "
+                     "(SELECT 1 FROM tag_aliases a WHERE a.tag = t.tag AND a.alias LIKE ? ESCAPE '!'))")
         params.extend([like, like])
     if group == "ungrouped":
         where.append("t.group_id IS NULL")

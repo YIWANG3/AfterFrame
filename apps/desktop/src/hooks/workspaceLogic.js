@@ -5,7 +5,7 @@
 // races) is only covered by E2E, and two of the bugs in the 2026-09-16 review
 // lived in exactly this logic.
 
-import { matchesTerms, searchTerms } from "../utils/searchTerms";
+import { matchesTerms, needsSearchMode, searchTerms } from "../../shared/searchTerms.mjs";
 
 export const browseScopeKey = ({ status, collectionId, includeDescendants, search, sort, filters, base, similarTo }) => JSON.stringify({
   status, collectionId: collectionId || null, search: search || "", sort, filters: filters || {}, base: base || null,
@@ -47,9 +47,6 @@ export const folderBase = (path, includeDescendants = true) => ({
   status: "all", search: "", filters: { in_folder: path, in_folder_descendants: includeDescendants !== false },
 });
 
-// A saved single plain word already has both meanings. Only mark a rule
-// when the new syntax could change an older collection's membership.
-const needsSearchMode = (search) => /[\s"“_%]/u.test(search);
 const usesOldSearch = (scope, query) => scope.editingRules && query && query === scope.legacySearch;
 
 // While editing an old search, let the original rule do the matching until
@@ -59,6 +56,11 @@ export function searchScopeOf(scope, query = scope.query) {
   const search = query.trim() || undefined;
   if (usesOldSearch(scope, search)) {
     return { search: undefined, base: { status: scope.status, search, base: scope.base } };
+  }
+  // A nested base carries its own status. While editing its parent the
+  // parent's status must still hold, including after changing the query.
+  if (scope.editingRules && scope.base && scope.status !== "all") {
+    return { search, base: { status: scope.status, base: scope.base } };
   }
   return { search, base: scope.collectionId ? undefined : scope.base || undefined };
 }
@@ -483,14 +485,8 @@ export function detailIsStale(detail, payload) {
     || JSON.stringify(row.image_metadata ?? {}) !== JSON.stringify(detail.image_metadata ?? {});
 }
 
-// A related-version reveal must fall back to the unfiltered library when the
-// target isn't in the current scope at all — or when it IS on the server's
-// page but the local text projection would hide it (an annotation-only match
-// on a filename-only query).
-export function shouldResetScopeForReveal({ locationIndex, query, items, filteredItems, assetId }) {
-  if (locationIndex == null) return true;
-  const hasQuery = !!String(query || "").trim();
-  const loaded = items.some((item) => item.asset_id === assetId);
-  const visible = filteredItems.some((item) => item.asset_id === assetId);
-  return hasQuery && loaded && !visible;
+// A provisional local miss (aliases, compact rows) cannot override a
+// successful server locate. Installing its page also settles the typed query.
+export function shouldResetScopeForReveal({ locationIndex, inAllAssets = false }) {
+  return !inAllAssets && locationIndex == null;
 }

@@ -237,7 +237,6 @@ export default function App() {
   const mapDrawer = useMapDrawer({
     workspaceRef,
     filters: workspace.filters,
-    activeCollectionId: workspace.activeCollectionId,
     splitRef: workspaceSplitRef,
     pushToast,
   });
@@ -1946,7 +1945,11 @@ export default function App() {
                   : null}
                 onOpenTrail={(id) => workspace.selectCollection(id)}
                 title={galleryTitle}
-                onReturnToSearch={workspace.returnToSearch ? () => setPeopleGroup(workspace.returnToSearch()) : null}
+                onReturnToSearch={workspace.returnToSearch ? () => {
+                  const { scope, personGroup } = workspace.returnToSearch();
+                  setPeopleGroup(personGroup);
+                  if (scope.filters.geo && !scope.filters.geo.label && !mapExpanded) mapDrawer.restoreViewport(scope.filters.geo);
+                } : null}
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}

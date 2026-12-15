@@ -806,9 +806,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       let location = await api.locateImageAsset({ assetId, ...asQuery(target) });
       log("located", JSON.stringify(location));
       if (!isCurrent()) { log("superseded after locate"); return; }
-      const resetScope = !inAllAssets && shouldResetScopeForReveal({
-        locationIndex: location.index, query: typedQuery, items, filteredItems, assetId,
-      });
+      const resetScope = shouldResetScopeForReveal({ locationIndex: location.index, inAllAssets });
       if (resetScope) {
         target = allAssets;
         location = await api.locateImageAsset({ assetId, ...asQuery(target) });
@@ -1043,6 +1041,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     goTo({ query: typedQuery, searchOrigin: scope.searchOrigin || { scope, personGroup } });
   }
 
+  const setQuery = useCallback((text) => {
+    setTypedQuery(text);
+    if (!text.trim()) {
+      clearTimeout(searchTimerRef.current);
+      updateScope({ query: "", searchOrigin: null });
+    }
+  }, [updateScope]);
+
   function applyFilters(nextFilters) {
     updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
   }
@@ -1052,7 +1058,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function clearRefinement() {
     clearTimeout(searchTimerRef.current);
     setTypedQuery("");
-    updateScope({ filters: {}, query: "" });
+    updateScope({ filters: {}, query: "", searchOrigin: null });
   }
 
   // Status/summary/roots/collections, then the gallery. `scope` is
@@ -1220,6 +1226,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const activeSmartCollection = scope.smartCollectionId
     ? collections.find((c) => c.collection_id === scope.smartCollectionId) || null
     : null;
+  // A deleted folder (including a deleted parent's subtree) or smart
+  // collection cannot be a destination, even if it was removed via MCP.
+  const origin = scope.searchOrigin;
+  const originId = origin?.scope.collectionId || origin?.scope.smartCollectionId;
+  const canReturn = origin && (!originId || collections.some((c) => c.collection_id === originId));
 
   return {
     theme,
@@ -1263,11 +1274,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     searchPending: typedQuery.trim() !== scope.query.trim(),
     searchSettled: !projecting && loadedBrowse?.key === scopeKey && !!typedQuery.trim(),
     searchAllAssets: !scope.editingRules && isNarrowedScope({ ...scope, query: "" }) ? searchAllAssets : null,
-    returnToSearch: scope.searchOrigin ? () => {
-      goTo(scope.searchOrigin.scope);
-      return scope.searchOrigin.personGroup;
+    returnToSearch: canReturn ? () => {
+      goTo(origin.scope);
+      return origin;
     } : null,
-    setQuery: setTypedQuery,
+    setQuery,
     filters: scope.filters,
     setFilters: applyFilters,
     clearRefinement,

@@ -334,7 +334,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     // `group`: tags only — one tag group id, or "ungrouped".
     searchFacet({ field, q = "", limit, group, ...view } = {}) {
       const argv = ["search-facet", "--field", String(field)];
-      if (q) argv.push("--q", String(q));
+      if (q) argv.push(`--q=${q}`);
       if (limit) argv.push("--limit", String(limit));
       if (group) argv.push("--group", String(group));
       argv.push(...facetViewArgv(view));
@@ -595,7 +595,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     listTags({ limit, query, group } = {}) {
       const argv = ["list-tags"];
       if (limit) argv.push("--limit", String(limit));
-      if (query) argv.push("--query", String(query));
+      if (query) argv.push(`--query=${query}`);
       if (group) argv.push("--group", String(group));
       return callJson(argv).then((result) => result || { count: 0, groups: [], ungrouped: [] });
     },

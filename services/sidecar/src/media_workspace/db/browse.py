@@ -17,7 +17,7 @@ from .collection_scope import members_join, members_subquery, scope_collection_i
 from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
-from .tags import list_tag_groups
+from .tags import list_tag_groups, literal_like
 
 # How many of a group's tags the filter bar lists before "N more" (the rest
 # through search_facet_values with group=).
@@ -265,7 +265,10 @@ def _status_only_clause(status: str) -> str:
 # Keep in step with src/utils/searchTerms.js. Quotation marks at the start of
 # a word group a phrase. A lone quote (also a valid filename character) stays
 # literal. Split before building SQL so a term can match any one of the fields.
-_SEARCH_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|\S+')
+# Use Unicode White_Space plus the BOM. Python alone also treats the
+# four ASCII separators U+001C..U+001F as whitespace.
+_SEARCH_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|(?:[^\s\ufeff]|[\x1c-\x1f])+')
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 def _matches_term(pattern: str, alias: str) -> str:
@@ -297,8 +300,9 @@ def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, li
     patterns = {}
     for match in _SEARCH_TERM.finditer(search):
         term = match[1] or match[2] or match[0]
-        escaped = term.replace("!", "!!").replace("_", "!_").replace("%", "!%")
-        patterns[f"%{escaped}%"] = f"%{escaped.lower()}%"
+        # SQLite LIKE folds ASCII. Alias keys additionally fold Unicode.
+        pattern = literal_like(term.translate(_ASCII_LOWER))
+        patterns[pattern] = pattern.lower()
     if not patterns:
         return "", []
     # Simple ANDs avoid parsing JSON once per candidate for ordinary
@@ -317,7 +321,10 @@ def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, li
     # parameter count fixed even for pasted lists. NULL fields yield NULL for
     # a miss, which must reject the row just as a false comparison does.
     hit = _matches_term("term.key ESCAPE '!'", "term.value ESCAPE '!'")
-    return f"AND NOT EXISTS (SELECT 1 FROM json_each(?) AS term WHERE {hit} IS NOT TRUE)", [json.dumps(patterns, ensure_ascii=False)]
+    # Materialize once, not on every candidate row in the correlated query.
+    clause = ("AND NOT EXISTS (WITH words AS MATERIALIZED (SELECT key, value FROM json_each(?)) "
+              f"SELECT 1 FROM words AS term WHERE {hit} IS NOT TRUE)")
+    return clause, [json.dumps(patterns, ensure_ascii=False)]
 
 
 def _view_where(
@@ -940,7 +947,7 @@ def _city_options(
         SELECT loc.city_en AS v, MAX(loc.city_zh) AS zh, MAX(loc.country_code) AS country, COUNT(*) AS c
         {_FACET_FROM}
         JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER}
-        WHERE {where} AND loc.city_en IS NOT NULL AND (loc.city_en LIKE ? OR loc.city_zh LIKE ?)
+        WHERE {where} AND loc.city_en IS NOT NULL AND (loc.city_en LIKE ? ESCAPE '!' OR loc.city_zh LIKE ? ESCAPE '!')
         GROUP BY v ORDER BY c DESC, v
         LIMIT ?
         """,
@@ -973,7 +980,7 @@ def search_facet_values(
     tag's other spellings match too."""
     if field not in ("tag", "camera", "lens", "city"):
         return []
-    like = f"%{q}%" if q else "%"
+    like = literal_like(q) if q else "%"
     collection_ids = scope_collection_ids(connection, collection_id, include_descendants) if collection_id else None
     where, params = _facet_scope(field, collection_id=collection_id, status=status, search=search, filters=filters, base=base,
                                  collection_ids=collection_ids)
@@ -996,7 +1003,7 @@ def search_facet_values(
             LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
             LEFT JOIN tags AS tg ON tg.tag = t.tag
             WHERE {where} {group_clause}
-              AND (t.tag LIKE ? OR EXISTS (SELECT 1 FROM tag_aliases al WHERE al.tag = t.tag AND al.alias LIKE ?))
+              AND (t.tag LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM tag_aliases al WHERE al.tag = t.tag AND al.alias LIKE ? ESCAPE '!'))
             GROUP BY t.tag
             ORDER BY pinned DESC, c DESC, t.tag
             LIMIT ?
@@ -1010,7 +1017,7 @@ def search_facet_values(
             f"""
             SELECT assets.{col} AS v, COUNT(*) AS c {_FACET_FROM}
             WHERE {where} AND assets.{col} IS NOT NULL
-              AND assets.{col} != '' AND assets.{col} LIKE ?
+              AND assets.{col} != '' AND assets.{col} LIKE ? ESCAPE '!'
             GROUP BY assets.{col}
             ORDER BY c DESC
             LIMIT ?

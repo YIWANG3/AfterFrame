@@ -71,6 +71,7 @@ describe("filterItemsByQuery", () => {
     const rows = [a, b];
     expect(filterItemsByQuery(rows, "夜景  京都")).toEqual([a]);
     expect(filterItemsByQuery(rows, "京都　夜景")).toEqual([a]);
+    expect(filterItemsByQuery(rows, "京都\ufeff夜景")).toEqual([a]);
     expect(filterItemsByQuery(rows, "moon blue")).toEqual(rows);
     expect(filterItemsByQuery(rows, '京都 "blue moon"')).toEqual([a]);
     expect(filterItemsByQuery(rows, "“blue moon” 京都")).toEqual([a]);
@@ -363,9 +364,11 @@ describe("shouldResetScopeForReveal", () => {
     expect(shouldResetScopeForReveal({ locationIndex: null, query: "", items, filteredItems: items, assetId: "x" })).toBe(true);
   });
 
-  it("resets when the asset is on the server page but the local projection hides it", () => {
-    const filtered = filterItemsByQuery(items, "IMG_9");   // filename-only query, caption-only asset
-    expect(shouldResetScopeForReveal({ locationIndex: 3, query: "IMG_9", items, filteredItems: filtered, assetId: "x" })).toBe(true);
+  it("keeps a server-located alias hit even when the local projection hides it", () => {
+    const filtered = filterItemsByQuery(items, "nightwalk");
+    expect(filtered).toEqual([]);
+    expect(shouldResetScopeForReveal({ locationIndex: 0, query: "nightwalk", items, filteredItems: filtered, assetId: "x" })).toBe(false);
+    expect(shouldResetScopeForReveal({ locationIndex: null, inAllAssets: true })).toBe(false);
   });
 
   it("does not reset when the asset is located and visible", () => {
@@ -436,7 +439,7 @@ describe("two layers: where the user is, and the refinement inside it", () => {
     expect(searchScopeOf(edit)).toEqual({ base: { status: "rated", search: rules.search, base: urban } });
     expect(facetScopeOf(edit).base).toEqual(searchScopeOf(edit).base);
     const changed = { ...edit, query: "night IMG_1234" };
-    expect(searchScopeOf(changed)).toEqual({ search: changed.query, base: urban });
+    expect(searchScopeOf(changed)).toEqual({ search: changed.query, base: { status: "rated", base: urban } });
     const saved = rulesFromScope(changed);
     expect(saved).toEqual({ ...rules, search: changed.query, search_mode: "terms" });
     expect(rulesDirty(editScopeFromRules({ collection_id: "new", rules: saved }), saved)).toBe(false);

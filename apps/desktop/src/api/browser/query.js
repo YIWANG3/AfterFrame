@@ -2,7 +2,7 @@
 // search clause, facet filters and smart-collection rules (db/browse.py,
 // db/facets.py), as predicates over asset records.
 
-import { matchesTerms, searchTerms } from "../../utils/searchTerms";
+import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
 import { filterExtensions } from "../../../shared/formats.mjs";
 import { assets, fileExt, folderAssetIds, normalizeTag } from "./state";
 import { aliasesOf, groups as tagGroups, tagEntry } from "./tags";

@@ -11,6 +11,7 @@ from media_workspace.db.browse import (
     count_image_assets,
     get_facet_values,
     locate_image_asset,
+    search_facet_values,
 )
 from media_workspace.db.collections import add_collection_items, create_collection, list_collections
 from media_workspace.db.smart_rules import normalize_rules
@@ -106,6 +107,19 @@ class TwoLayerTests(unittest.TestCase):
         self.assertEqual(saved["rules"]["base"]["version"], 1)
         self.assertEqual(self.stems(base=saved["rules"]), ["a", "c"])
         self.assertEqual(self.stems(base={"search": "C_V", "search_mode": "terms"}), [])
+
+    def test_terms_in_nested_queries_are_independent_and_share_whitespace_rules(self):
+        self.connection.execute("UPDATE assets SET user_description = 'one two three four five six' WHERE stem = 'b'")
+        base = {"search": "one two three four five", "search_mode": "terms"}
+        self.assertEqual(self.stems(base=base, search="six\ufeffthree two CFV urban"), ["b"])
+        self.assertEqual(self.stems(base=base, search="six three two CFV missing"), [])
+
+    def test_facet_suggestions_match_punctuation_literally(self):
+        for tag in ("100%!", "1000!", "DSC_1", "DSC01"):
+            self.connection.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES ('image_a', ?, 'user')", (tag,))
+        for q, expected in (("100%!", "100%!"), ("_", "DSC_1")):
+            self.assertEqual([r["value"] for r in search_facet_values(self.connection, "tag", q)], [expected])
+        self.assertEqual(search_facet_values(self.connection, "camera", "C_V"), [])
 
     def test_the_same_key_in_both_layers_means_both_must_hold(self):
         # Merging {tag: urban} with {tag: night} would keep one. Layers keep both.

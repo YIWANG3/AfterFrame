@@ -22,10 +22,14 @@ test.beforeAll(async () => {
       sqlite(path.join(dir, "catalog.sqlite3"), `
         UPDATE assets SET user_description = '京都 Blue Moon DSC_0012 100%! --status' WHERE stem = '001-red';
         UPDATE assets SET user_description = '京都 Blue Full Moon DSC00012 100x!' WHERE stem = '002-orange';
+        UPDATE assets SET app_rating = CASE WHEN stem = '001-red' THEN 5 ELSE 0 END WHERE stem IN ('001-red', '002-orange');
         INSERT INTO asset_tags (asset_id, tag, source)
           SELECT asset_id, '夜景', 'user' FROM assets WHERE stem IN ('001-red', '003-yellow');
+        INSERT INTO asset_tags (asset_id, tag, source)
+          SELECT asset_id, '-night_100%', 'user' FROM assets WHERE stem = '001-red';
         INSERT INTO collections (collection_id, name, kind, rules_json)
-          VALUES ('old', 'Old pattern', 'smart', '{"version":1,"search":"DSC_0012"}');
+          VALUES ('old', 'Old pattern', 'smart', '{"version":1,"search":"DSC_0012"}'),
+            ('nested', 'Rated Kyoto', 'smart', '{"version":1,"status":"rated","search":"DSC_0012","base":{"search":"京都"}}');
       `);
     },
   });
@@ -93,4 +97,42 @@ test("new searches save as words, old saved wildcard patterns still work even wh
   await shown("001-red", "002-orange");
   await smart("Kyoto at night").click();
   await shown("001-red");
+});
+
+test("tag suggestions handle literal underscores and leading dashes", async () => {
+  await ctx.window.getByRole("button", { name: /^All Assets/ }).click();
+  await search().click();
+  const tags = ctx.window.locator("[data-search-tag]");
+  for (const query of ["_", "夜景", "-night"]) {
+    await search().fill(query);
+    await expect(tags).toHaveCount(1);
+    await expect(tags).toHaveAttribute("data-search-tag", query === "夜景" ? "夜景" : "-night_100%");
+  }
+});
+
+test("editing a nested legacy query keeps the outer status and a wider search ends on clear or deletion", async () => {
+  const rated = smart("Rated Kyoto");
+  await rated.click();
+  await shown("001-red");
+  await rated.click({ button: "right" });
+  await ctx.window.locator("[data-menu-item='edit-rules']").click();
+  await search().fill("Blue Full");
+  await expect(ctx.window.getByTestId("gallery-empty-search")).toBeVisible();
+  await ctx.window.locator("[data-filter-actions]").getByRole("button", { name: "Cancel", exact: true }).click();
+  await shown("001-red");
+
+  const back = ctx.window.getByRole("button", { name: "Back to previous search" });
+  for (const action of ["clear", "delete"]) {
+    await rated.click();
+    await search().fill("002-orange");
+    await ctx.window.getByRole("button", { name: "Search All Assets" }).click();
+    await shown("002-orange");
+    await expect(back).toBeVisible();
+    if (action === "clear") await search().fill("");
+    else {
+      await callToolOk(ctx.mcpPort, "manage_collections", { action: "delete", collection_id: "nested" });
+      await expect(rated).toHaveCount(0);
+    }
+    await expect(back).toHaveCount(0);
+  }
 });
