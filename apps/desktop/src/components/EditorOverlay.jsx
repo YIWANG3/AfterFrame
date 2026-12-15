@@ -1967,6 +1967,7 @@ export default function EditorOverlay({
                   rect={screenOutputRect || screenImageRect}
                   size={viewportSize}
                   depth={layerDepth}
+                  wholePx={framed}
                   skip={typedLayerId}
                   pictures={stickerImageCache}
                 />

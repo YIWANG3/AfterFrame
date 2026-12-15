@@ -609,21 +609,13 @@ test("bar-id: its words on screen are where the file's are, as large", async () 
 });
 
 test("bar-id: its words on screen are the file's", async () => {
-  // The stage's words (the page's text) and the file's (a canvas's) are as large and where
-  // they are (the test above), but not drawn alike. On macOS the file's strokes are heavier:
-  // a third of their ink apart (C0: 37.7 to 45.9); in CI's window the model's name has 12 %
-  // more ink in the file, darkest 29 against the page's 26. Not the page's font smoothing
-  // alone (antialiased, index.css): with it off they still read 41.5. Not software
-  // rendering: a Mac with --disable-gpu reads 46.7 and the same heavier strokes, with the
-  // GPU 45.3, the same on C0. On Windows CI (R4's PR #610, first run) the file's are paler
-  // and wider instead: 44.8, the same ink as the page's but darkest 68 against 26. Not the
-  // same look; the cause of either is not known, and neither is R4's: the annotations are
-  // for R5. R5's C1 draws the file's words as the page does (geometricPrecision, the page's
-  // baselines): on this Mac 9.23 to 25.3 in the default window (ten runs, two sessions),
-  // 32.45 in CI's, still over 9; the stage is drawn by a canvas from C4. 9.23 is 0.23 over:
-  // a Mac that reads under 9 turns this red as "passed unexpectedly", which is the case
-  // starting to pass, not a regression.
-  test.fail(process.platform === "darwin" || process.platform === "win32", "the file's words are drawn unlike the page's: heavier on macOS, paler on Windows");
+  // The stage's words and the file's, drawn alike. Until R5's C4 the stage's were the
+  // page's text and the file's a canvas's, as large and where they are (the test above) but
+  // not drawn alike, and this was expected to fail on macOS and Windows: on macOS the
+  // file's strokes were heavier (C0: 37.7 to 45.9; C1, which draws the file's words as the
+  // page does, 9.23 to 25.3 in the default window and 32.45 in CI's), on Windows CI paler
+  // and wider (R4's PR #610: 44.8). From C4 the layer canvas draws the stage's words as the
+  // file's are drawn (the readings: the annotations).
   const words = await barIdWords();
   await noteWords(words);
   expect(words.best, `file moved by ${words.at}`).toBeLessThan(9);

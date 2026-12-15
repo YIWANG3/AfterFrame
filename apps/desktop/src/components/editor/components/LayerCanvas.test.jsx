@@ -77,7 +77,7 @@ let handle;
 const STAGE = { width: 1000, height: 700 };
 const show = (props, strict = false) => {
   const canvas = (
-    <LayerCanvas ref={(h) => { handle = h; }} compositor={comp} pictures={new Map()} size={STAGE} rect={{ x: 100.3, y: 50.2, width: 600.4, height: 400.3 }} nodes={[]} {...props} />
+    <LayerCanvas ref={(h) => { handle = h; }} compositor={comp} pictures={new Map()} size={STAGE} rect={{ x: 100.3, y: 50.2, width: 600.4, height: 400.3 }} nodes={[]} wholePx {...props} />
   );
   return act(async () => root.render(strict ? <StrictMode>{canvas}</StrictMode> : canvas));
 };
@@ -99,7 +99,7 @@ afterEach(async () => {
 });
 
 describe("LayerCanvas", () => {
-  it("puts its corner and the output's on whole px of the screen, the output's size whole px, and draws all of its canvas", async () => {
+  it("puts its corner on a whole px of the screen and, in a frame, the output's corner and size, and draws all of its canvas", async () => {
     await show({ nodes: [{ id: "t", layer: text }] });
     const [view] = views();
     // The stage's corner is 0.25 css px (half a screen px) past a whole one: the canvas
@@ -109,6 +109,12 @@ describe("LayerCanvas", () => {
     expect([x, y, width, height]).toEqual([Math.round((100.3 - 0.25) * 2), Math.round(50.2 * 2), Math.round(600.4 * 2), Math.round(400.3 * 2)]);
     expect([hold, skip]).toEqual([null, null]);
     expect(area).toEqual({ x: 0, y: 0, width: Math.ceil(1000 * 2 + 1), height: Math.ceil(700 * 2 + 1) });
+  });
+
+  it("puts the output where the photo is, a part of a px and all, with no frame", async () => {
+    await show({ nodes: [{ id: "t", layer: text }], wholePx: false });
+    const { x, y, width, height } = views()[0];
+    for (const [got, want] of [[x, (100.3 - 0.25) * 2], [y, 50.2 * 2], [width, 600.4 * 2], [height, 400.3 * 2]]) expect(got).toBeCloseTo(want, 9);
   });
 
   it("draws again when what it shows changes, and not when nothing it shows has", async () => {

@@ -311,10 +311,14 @@ const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow ||
  * next) where the output's box is on the stage, at the screen's density. Under the hit
  * boxes and the handles (TextCanvas), over the photo; the pointer goes through it.
  *
- * The canvas's corner is on a whole px of the screen, and so is the output's corner on it,
- * and its size whole px (as FramedCanvas puts the artboard): a node is drawn as the file
- * draws it on a target that size (an unturned text on a whole px), a pan moves all of it by
- * whole px, and what is behind the subject is not made again for it. Drawn in a layout
+ * The canvas's corner is on a whole px of the screen (R5's plan 4.1). The output's box on it
+ * is where the picture under it is: in a frame on whole px, corner and size, as
+ * FramedCanvas puts the artboard (`wholePx`); else where the layout has the photo, as
+ * PhotoCanvas puts it, a part of a px and all (4.1: the origin with its fraction; an
+ * unturned text goes on a whole px of this canvas all the same). A node is drawn as the
+ * file draws it on a target that size, and a pan moves it without making it again, nor
+ * what is behind the subject (by whole px of the screen: an occluded picture after a pan
+ * by a part of one is up to half a px from where one made there would be). Drawn in a layout
  * effect, in the commit the hit boxes move in, whenever what it shows changes; a change of
  * the stage's size changes the backing and draws again in the same effect.
  *
@@ -335,11 +339,12 @@ const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow ||
  *   depth       what hides the layers behind the subject, or null: { field, feather,
  *               placement, matrix, clip, planSize } (the plan's masks.depth: its matrix and
  *               clip in the plan's px)
+ *   wholePx     the output's box put on whole px of the screen (in a frame), or not
  *   skip        the id of the text being typed in (its words are the editor's), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
  *   ref         gets { canvas, stats() }: stats() is getLayerCanvas's
  */
-export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip = null, pictures, ref }) {
+export function LayerCanvas({ compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, pictures, ref }) {
   const canvasRef = useRef(null);
   const dpr = useDevicePixelRatio();
   // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
@@ -375,12 +380,14 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip 
     return placeRef.current;
   }
 
-  // The output's box on the canvas: its corner and size on whole px.
+  // The output's box on the canvas: in a frame its corner and size on whole px, as the
+  // artboard's; else as the photo's.
   function viewOf(place) {
     const d = place.density;
+    const at = { x: (rect.x - place.x) * d, y: (rect.y - place.y) * d, width: rect.width * d, height: rect.height * d };
+    if (!wholePx) return { ...at, width: Math.max(1e-3, at.width), height: Math.max(1e-3, at.height) };
     return {
-      x: Math.round((rect.x - place.x) * d), y: Math.round((rect.y - place.y) * d),
-      width: Math.max(1, Math.round(rect.width * d)), height: Math.max(1, Math.round(rect.height * d)),
+      x: Math.round(at.x), y: Math.round(at.y), width: Math.max(1, Math.round(at.width)), height: Math.max(1, Math.round(at.height)),
     };
   }
 
@@ -499,7 +506,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip 
   const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
   useLayoutEffect(() => {
     latest.current.draw();
-  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, skip]);
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, skip]);
 
   // Fonts that come: what was made before its face had is made again (only that: a font
   // menu's previews load fonts too). And those that came while it was not shown.
