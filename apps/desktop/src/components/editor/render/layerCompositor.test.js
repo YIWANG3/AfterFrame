@@ -46,6 +46,45 @@ function onTarget(log) {
 }
 // A canvas let go of (releaseCanvasImage: 0 × 0).
 const released = (log, name) => log.some(([on, side, v]) => on === name && side === "width" && v === 0);
+// The canvases drawn on the target, in order.
+const drawnOnTarget = (log) => log.filter(([on, method]) => on === "c0.ctx" && method === "drawImage").map(([, , name]) => name);
+// The size a canvas was made at (its last width and height of a size).
+const sizeOf = (log, name) => ["width", "height"].map((side) => log.filter(([on, s, v]) => on === name && s === side && v > 0).at(-1)?.[2]);
+// Where each node a log draws on the target (in order) puts its picture's corner, in the
+// target's px: a node placed there, by its place and how much larger it is drawn (its
+// calls from save to restore); one behind the subject, by its occluded canvas's place and
+// its picture's on that canvas (that canvas's calls in `all`, up to its restore). Of
+// pictures drawn at their corner (no shadows).
+function landings(log, all = log) {
+  const corner = (calls) => {
+    const at = calls.find(([, method]) => method === "translate");
+    const k = calls.find(([, method]) => method === "scale")?.[2] ?? 1;
+    const draw = calls.find(([, method]) => method === "drawImage");
+    return [at[2] + k * draw[3], at[3] + k * draw[4]];
+  };
+  const out = [];
+  let open = null;
+  for (const entry of log) {
+    const [on, method] = entry;
+    if (on !== "c0.ctx") continue;
+    if (open) {
+      if (method === "restore") {
+        out.push(corner(open));
+        open = null;
+      } else {
+        open.push(entry);
+      }
+    } else if (method === "save") {
+      open = [];
+    } else if (method === "drawImage") {
+      const [, , canvas, x, y] = entry;
+      const own = all.filter(([at]) => at === `${canvas}.ctx`);
+      const [cx, cy] = corner(own.slice(0, own.findIndex(([, m]) => m === "restore")));
+      out.push([x + cx, y + cy]);
+    }
+  }
+  return out;
+}
 
 describe("layerCompositor", () => {
   const LAYERS = [
@@ -153,6 +192,29 @@ describe("layerCompositor", () => {
       expect(comp.compose(ctx, nodes, { width: W + 1, height: H }).rasters).toBe(2);
     });
 
+    it("draws a picture of the density it is drawn at, to that 1/64 px, as its own: as the file draws it there, on a whole px", () => {
+      // A target width with a part of a px, and two near it: a float's last bit, and less
+      // than 1/128 px.
+      const base = 1920.3;
+      for (const width of [base + 1e-9, base + 0.004]) {
+        const { r, ctx, comp } = setup();
+        const nodes = [node(text())];
+        comp.compose(ctx, nodes, { width: base, height: H });
+        const from = r.log.length;
+        expect(comp.compose(ctx, nodes, { width, height: H })).toEqual({ draws: 2, rasters: 1, settled: true });
+        expect(comp.stats().nodes[0].stale, `${width}`).toBe(false);
+        const drawn = since(r, from);
+        const file = setup();
+        const start = file.r.log.length;
+        drawLayersOnCanvas(file.ctx, width, H, nodes.map(({ layer }) => layer), file.pictures);
+        expect(onTarget(drawn), `${width}`).toEqual(onTarget(since(file.r, start)));
+        expect(drawn.some(([on, method]) => on === "c0.ctx" && method === "scale"), `${width}`).toBe(false);
+        // The glyphs' corner on a whole px of the target.
+        const [x, y] = landings(drawn)[0];
+        expect([x, y].map((v) => Math.abs(v - Math.round(v)) < 1e-6), `${width}: ${x}, ${y}`).toEqual([true, true]);
+      }
+    });
+
     it("makes again at fontsLoaded only what was made before its face had loaded, drawn from until then", () => {
       let late = false, step = 0, t = 0;
       const { ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late, now: () => (t += step) });
@@ -172,6 +234,21 @@ describe("layerCompositor", () => {
       expect(comp.compose(ctx, nodes, view).rasters).toBe(5);
     });
 
+    it("does not make again at fontsLoaded what was made before its face had loaded while the face still has not", () => {
+      let late = false;
+      const { ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late });
+      const nodes = [node(text({ fontFamily: "Late" }))];
+      comp.compose(ctx, nodes, view);
+      // Other faces load (a font menu's previews): not this one.
+      for (let i = 0; i < 3; i++) {
+        comp.fontsLoaded();
+        expect(comp.compose(ctx, nodes, view).rasters).toBe(1);
+      }
+      late = true;
+      comp.fontsLoaded();
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+    });
+
     it("makes a sticker again when its picture comes (its generation), and no other", () => {
       const { ctx, comp, view } = setup();
       const nodes = [node(sticker({ id: "s" })), node(sticker({ id: "t", stickerPath: "/t.png" }))];
@@ -179,6 +256,29 @@ describe("layerCompositor", () => {
       comp.pictureLoaded("/s.png");
       expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
       expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
+    });
+
+    it("culls a node by its background as it has it now, not as it was when its picture was made", () => {
+      // The area seen is the left half; the words just right of it, a background padded to
+      // the left reaching into it.
+      const view = { width: W, height: H, area: { x: 0, y: 0, width: W / 2, height: H } };
+      const words = (fields) => text({ text: "Hi", x: 0.53, y: 0.5, ...fields });
+      const padded = { bgMode: "solid", bgColor: "#ff0000", bgPadLeft: 300 };
+      const drawn = (comp) => comp.stats().nodes.map(({ id, drawn: d }) => [id, d]);
+      const { ctx, comp } = setup();
+      comp.compose(ctx, [node(words({}))], view);
+      expect(drawn(comp)).toEqual([["t", false]]);
+      // The same picture (the background is not in its key), and drawn: its background is seen.
+      expect(comp.compose(ctx, [node(words(padded))], view).rasters).toBe(1);
+      expect(drawn(comp)).toEqual([["t", true]]);
+      comp.compose(ctx, [node(words({}))], view);
+      expect(drawn(comp)).toEqual([["t", false]]);
+      // Two nodes of the one picture, each by its own background, again and again.
+      const two = [node(words({ id: "plain", y: 0.2 })), node(words({ id: "bg", ...padded }))];
+      for (let i = 0; i < 2; i++) {
+        comp.compose(ctx, two, view);
+        expect(drawn(comp)).toEqual([["plain", false], ["bg", true]]);
+      }
     });
 
     it("does not draw a sticker whose picture has not come, and says it waits for it", () => {
@@ -210,6 +310,69 @@ describe("layerCompositor", () => {
       expect(since(r, from).filter(([, side, v]) => side === "width" && v === 0)).toHaveLength(1);
       expect(comp.compose(ctx, [node(words("aa", 0.2))], view).rasters).toBe(3);
       expect(comp.compose(ctx, [node(words("bb", 0.4))], view).rasters).toBe(4);
+    });
+
+    it("lets go of every canvas it drew from when it lets go: a picture, the shadows pressed under it, both", () => {
+      const { r, ctx, comp, view } = setup({ maxSide: Infinity, maxPixels: Infinity, maxBytes: Infinity });
+      const nodes = [node(text({ id: "plain" })), node(text({ id: "glowing", text: "Glow", y: 0.2, ...glow })),
+        node(text({ id: "huge", text: "x".repeat(30), fontSize: 1000, ...glow })), node(sticker({ ...shadow }))];
+      const from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      const used = drawnOnTarget(since(r, from)).filter((name) => /^c\d+$/.test(name));
+      // The plain one's picture; the glowing one's shadows; the huge one's both (made smaller).
+      expect(used).toHaveLength(5);
+      comp.dispose();
+      const log = since(r, from);
+      expect(used.filter((name) => !released(log, name))).toEqual([]);
+      expect(comp.stats().bytes).toBe(0);
+    });
+
+    it("lets go of a picture made before its face had loaded once the one made after is drawn, its bytes counted till then", () => {
+      let late = false;
+      const { r, ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late });
+      const nodes = [node(text({ fontFamily: "Late" }))];
+      let from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      const [before] = drawnOnTarget(since(r, from));
+      const bytes = comp.stats().bytes;
+      late = true;
+      comp.fontsLoaded();
+      expect(comp.stats().bytes).toBe(bytes);
+      from = r.log.length;
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      const log = since(r, from);
+      expect(drawnOnTarget(log)).not.toContain(before);
+      expect(released(log, before)).toBe(true);
+      expect(comp.stats().bytes).toBe(bytes);
+    });
+
+    it("keeps what it draws even when that is past maxBytes at half the density: nothing drawn let go of, nothing made again", () => {
+      const { r, ctx, comp, view } = setup({ maxBytes: 1 });
+      const nodes = [node(text({ id: "a", text: "a" })), node(text({ id: "b", text: "b", y: 0.2 }))];
+      const from = r.log.length;
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 2, rasters: 2, settled: true });
+      expect(comp.stats().overBudget).toBe(true);
+      const log = since(r, from);
+      expect(drawnOnTarget(log).filter((name) => released(log, name))).toEqual([]);
+      expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 4, rasters: 2, settled: true });
+    });
+
+    it("draws a stretched text's background as the file draws it at that width, not at the width its picture was made at", () => {
+      const { r, ctx, comp } = setup({ budgetMs: 0 });
+      const boxed = text({ id: "boxed", text: "boxed", x: 0.1, y: 0.1, bgMode: "solid", bgColor: "#102030", bgRadius: 0 });
+      const nodes = [node(text({ id: "a", text: "a", x: 0.5, y: 0.5 })), node(boxed)];
+      comp.compose(ctx, nodes, { width: W, height: H });
+      comp.compose(ctx, nodes, { width: W, height: H });
+      const from = r.log.length;
+      comp.compose(ctx, nodes, { width: 2 * W, height: 2 * H });
+      expect(comp.stats().nodes.map(({ id, stale }) => [id, stale])).toEqual([["a", false], ["boxed", true]]);
+      const rects = (log) => onTarget(log).filter(([, method]) => method === "rect" || method === "roundRect");
+      const drawn = rects(since(r, from));
+      const file = setup();
+      const start = file.r.log.length;
+      drawLayersOnCanvas(file.ctx, 2 * W, 2 * H, [boxed], file.pictures);
+      expect(drawn).toEqual(rects(since(file.r, start)));
+      expect(drawn).toHaveLength(1);
     });
 
     it("makes those seen furthest from the middle at half the density when what is seen is past maxBytes", () => {
@@ -376,7 +539,7 @@ describe("layerCompositor", () => {
       expect(comp.stats().occlusionBuilds).toBe(3);
     });
 
-    it("draws a node behind the subject on its canvas as it is on the target, and takes away there what the target would", () => {
+    it("takes away on a node's canvas what the target would: the depth's matrix moved to the canvas's corner, a whole px", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);
       const from = r.log.length;
@@ -388,6 +551,114 @@ describe("layerCompositor", () => {
       const set = log.filter(([, method]) => method === "setTransform").at(-1);
       expect(set.slice(2)).toEqual([W / 4, 0, 0, H / 4, -W / 4 - x0, -H / 4 - y0]);
       expect(Number.isInteger(x0) && Number.isInteger(y0)).toBe(true);
+    });
+
+    // Where a node's glyphs land on the target, the target at a place with a part of a px:
+    // behind the subject (on its canvas, through the depth) or not.
+    function landsAt(layer, view, comp) {
+      const r = comp.recorder;
+      vi.stubGlobal("document", r.document);
+      const from = r.log.length;
+      // One depth field for a compositor: another is another depth (its occluded pictures made again).
+      r.depth ??= depthOf(r);
+      comp.compose(r.ctx, [node(layer)], { width: W, height: H, ...view, depth: r.depth });
+      return landings(since(r, from), since(r, 0))[0];
+    }
+    const withRecorder = (options) => {
+      const { r, ctx, comp } = setup(options);
+      return Object.assign(comp, { recorder: Object.assign(r, { ctx }) });
+    };
+
+    it("puts a node behind the subject's glyphs where the target's would be: the same whole px", () => {
+      const at = { x: 100.3, y: 10.6 };
+      for (const layer of [text({ x: 0.4003, y: 0.551 }), text({ x: 0.71, y: 0.27, align: "left", text: "Two\nlines" })]) {
+        const behind = landsAt({ ...layer, zPosition: 0.5 }, at, withRecorder());
+        const front = landsAt(layer, at, withRecorder());
+        expect(behind[0]).toBeCloseTo(front[0], 6);
+        expect(behind[1]).toBeCloseTo(front[1], 6);
+        expect(Math.abs(front[0] - Math.round(front[0]))).toBeLessThan(1e-6);
+      }
+    });
+
+    it("does not make a node behind the subject again for a pan: moved to a whole px, its glyphs within 1 px of a picture made there", () => {
+      const layer = text({ x: 0.4003, y: 0.55, zPosition: 0.5 });
+      const kept = withRecorder();
+      let most = 0;
+      for (const x of [100, 100.3, 100.6, 101.4, 99.8]) {
+        const [kx, ky] = landsAt(layer, { x, y: 10 }, kept);
+        const [fx, fy] = landsAt(layer, { x, y: 10 }, withRecorder());
+        most = Math.max(most, Math.abs(kx - fx), Math.abs(ky - fy));
+        expect(Math.abs(kx - Math.round(kx))).toBeLessThan(1e-6);
+      }
+      expect(kept.stats().occlusionBuilds).toBe(1);
+      expect(most).toBeLessThanOrEqual(1);
+      // 100.6 is one where it is 1 (the place it was made at, 100, rounded the other way).
+      expect(most).toBe(1);
+    });
+
+    it("draws a node behind the subject not made at this density yet from the picture it had, stretched, where the target's would be", () => {
+      const depthAt = (r, w, h) => ({ ...depthOf(r), matrix: [w / 4, 0, 0, 0, h / 4, 0, 0, 0, 1] });
+      const back = text({ id: "back", text: "Back", x: 0.25, y: 0.25 });
+      const front = text({ id: "front", text: "Front", x: 0.5, y: 0.5 });
+      const lands = (behind) => {
+        const { r, ctx, comp } = setup({ budgetMs: 0 });
+        const nodes = [node(behind ? { ...back, zPosition: 0.5 } : back), node(front)];
+        comp.compose(ctx, nodes, { width: W, height: H, depth: depthAt(r, W, H) });
+        comp.compose(ctx, nodes, { width: W, height: H, depth: depthAt(r, W, H) });
+        const from = r.log.length;
+        comp.compose(ctx, nodes, { width: 2 * W, height: 2 * H, depth: depthAt(r, 2 * W, 2 * H) });
+        const log = since(r, from);
+        return { r, log, at: landings(log, since(r, 0))[0], stats: comp.stats() };
+      };
+      const behind = lands(true);
+      const before = lands(false);
+      expect(behind.stats.nodes[0]).toEqual({ id: "back", drawn: true, occluded: true, density: W, stale: true });
+      // Made once at W (the first compose made the front one only), once stretched at 2W.
+      expect(behind.stats.occlusionBuilds).toBe(2);
+      expect(behind.at[0]).toBeCloseTo(before.at[0], 6);
+      expect(behind.at[1]).toBeCloseTo(before.at[1], 6);
+      // Its canvas holds all of the picture drawn twice as large.
+      const [canvas] = drawnOnTarget(behind.log);
+      const all = since(behind.r, 0);
+      const picture = all.find(([on, method]) => on === `${canvas}.ctx` && method === "drawImage")[2];
+      const [pw, ph] = sizeOf(all, picture);
+      const [cw, ch] = sizeOf(all, canvas);
+      expect(cw).toBeGreaterThanOrEqual(2 * pw);
+      expect(ch).toBeGreaterThanOrEqual(2 * ph);
+    });
+
+    it("draws a node behind the subject on a canvas that holds its background as it has it now", () => {
+      const padded = { bgMode: "solid", bgColor: "#ff0000", bgPadLeft: 300, bgPadRight: 300 };
+      const behind = (fields) => text({ id: "b", text: "Behind", x: 0.5, y: 0.5, zPosition: 0.5, ...fields });
+      const canvasOf = (comp, r, layer) => {
+        vi.stubGlobal("document", r.document);
+        const from = r.log.length;
+        r.depth ??= depthOf(r);
+        comp.compose(r.ctx, [node(layer)], { width: W, height: H, depth: r.depth });
+        return sizeOf(since(r, 0), drawnOnTarget(since(r, from)).at(-1));
+      };
+      const fresh = withRecorder();
+      const wanted = canvasOf(fresh, fresh.recorder, behind(padded));
+      const kept = withRecorder();
+      const bare = canvasOf(kept, kept.recorder, behind({}));
+      expect(bare[0]).toBeLessThan(wanted[0]);
+      expect(canvasOf(kept, kept.recorder, behind(padded))).toEqual(wanted);
+      expect(kept.stats().rasters).toBe(1);
+    });
+
+    it("keeps one occluded picture of a node behind the subject dragged: those before it let go of", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const from = r.log.length;
+      const used = [];
+      for (const x of [0.3, 0.32, 0.35, 0.4]) {
+        const at = r.log.length;
+        comp.compose(ctx, [node(text({ id: "behind", x, zPosition: 0.5 }))], { width: W, height: H, depth });
+        used.push(drawnOnTarget(since(r, at))[0]);
+      }
+      expect(comp.stats().occlusionBuilds).toBe(4);
+      const log = since(r, from);
+      expect(used.map((name) => released(log, name))).toEqual([true, true, true, false]);
     });
   });
 });

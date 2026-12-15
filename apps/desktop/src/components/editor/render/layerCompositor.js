@@ -24,7 +24,10 @@
 // Keys (4.2): a node's content fields (TEXT_KEY, STICKER_KEY; a text's draft for its text),
 // the density (the target's width, to 1/64 px) and a sticker's picture's generation. Not its
 // place, turn, opacity, background, wash or id: two nodes with the same content share one
-// picture.
+// picture. A picture of the density a node is drawn at, to that 1/64 px, is drawn as its
+// own, as the file draws it (an unturned text on a whole px); one of another, stretched.
+// What a node covers on ctx (what is culled by, and what a node behind the subject is drawn
+// on) is its picture's box with its background as it has it now, worked out each compose.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
@@ -68,6 +71,17 @@ function onCtx(rect, at, rotation) {
   const { x, y, w, h } = affine.bbox(affine.quad(m, { x: rect.x, y: rect.y, w: rect.width, h: rect.height }));
   return { x, y, width: w, height: h };
 }
+// The same, of a box drawn `k` times as large, a px more each way (an unturned text is put
+// on a whole px; a background drawn at one size from a measure at another is near it).
+const onCtxAt = (rect, k, at, rotation) => onCtx({ x: rect.x * k - 1, y: rect.y * k - 1, width: rect.width * k + 2, height: rect.height * k + 2 }, at, rotation);
+// How much larger a picture made at `W` is drawn on a target `width` wide: 1 where it is of
+// the same density (to 1/64 px, as its key has it).
+const stretchOf = (width, W) => (densityOf(width) === densityOf(W) ? 1 : width / W);
+// What a text's face is checked by (isLoaded's arguments).
+function faceOf(layer) {
+  const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  return { text: applyTextCase(layer.text, layer.textCase) || " ", options: { weight, italic: !!layer.italic, family: layer.fontFamily } };
+}
 
 /**
  * @param {object} [options]
@@ -80,7 +94,8 @@ function onCtx(rect, at, rotation) {
  *   maxSide, maxPixels: a node's picture longer or larger than this is made at the density
  *     it fits at (4.2's 上限) and drawn stretched
  *   isLoaded(text, { weight, italic, family }): whether a text's face has loaded
- *     (fontFaces' fontLoaded); a picture made before it had is made again at fontsLoaded()
+ *     (fontFaces' fontLoaded); a picture made before it had is made again at
+ *     fontsLoaded() once it has
  *   now: the clock
  */
 export function createLayerCompositor({
@@ -88,7 +103,9 @@ export function createLayerCompositor({
   isLoaded = fontLoaded, now = () => performance.now(),
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first
-  const retired = new Set(); // entries out of `kept` still drawn from until a node has its own again
+  // Entries out of `kept` (made before their face had loaded) still drawn from until a node
+  // has its own again; their bytes counted until they are let go of.
+  const retired = new Set();
   const lastOf = new Map(); // node id → the picture it was last drawn from
   const occludedOf = new Map(); // node id → its occluded picture last drawn
   const caps = new Map(); // a node's key → the density its picture fits at (maxSide, maxPixels)
@@ -121,6 +138,11 @@ export function createLayerCompositor({
     bytes += entry.bytes;
     return entry;
   }
+  function drop(entry) {
+    retired.delete(entry);
+    bytes -= entry.bytes;
+    letGo(entry);
+  }
   function touch(key) {
     const entry = kept.get(key);
     if (!entry) return null;
@@ -130,8 +152,7 @@ export function createLayerCompositor({
   }
   function releaseAll() {
     for (const key of [...kept.keys()]) forget(key);
-    for (const entry of retired) letGo(entry);
-    retired.clear();
+    for (const entry of [...retired]) drop(entry);
     lastOf.clear();
     occludedOf.clear();
     caps.clear();
@@ -156,8 +177,11 @@ export function createLayerCompositor({
     return fields.get(field);
   }
   // An occluded picture's (4.5): what it is a picture of (the node's picture, by the number
-  // it was made with: one made again is another; or a wash), all the node's fields but its id (its place, turn, opacity), the target's size
-  // and the depth that hides it. Not where the target is on ctx: a pan is drawn from it.
+  // it was made with: one made again, or one of before drawn stretched, is another; or a
+  // wash), all the node's fields but its id (its place, turn, opacity, background), the
+  // target's size and the depth that hides it. Not where the target is on ctx: a pan is
+  // drawn from it, made again never (the plan's 4.5; its 180 #12, e2e 184 here, and 131
+  // hold occlusionBuilds over a pan), moved by the pan to a whole px (drawOccluded).
   function occludedKeyOf(of, layer, view) {
     const { id: _id, ...placed } = layer;
     const { depth } = view;
@@ -179,16 +203,17 @@ export function createLayerCompositor({
     if ("letterSpacing" in ctx && measuring.spacing !== letterSpacing) ctx.letterSpacing = measuring.spacing = letterSpacing;
     return { font: ctx.font, letterSpacing, measured: measureText(ctx, layer, fontSize) };
   }
-  // Where a node's picture draws about its place at W, and with a text's background.
-  function extentOf(layer, W, { measured }, picture) {
-    const box = layerBox(layer, W, { measured, picture });
+  // Where a node draws about its place at W: its picture's box, and a text's background as
+  // the node has it now (`measured`, its text's at W). The background is not of the picture
+  // nor in its key: a picture is shared by nodes of other backgrounds, and kept over a
+  // change of one.
+  function reachOf(layer, W, extent, measured) {
     const bg = measured ? textBackgroundBox(layer, layer.fontSize * (W / 1920), measured) : null;
-    return { picture: box, all: bg ? union(box, bg) : box };
+    return bg ? union(extent, bg) : extent;
   }
-  function loadedFor(layer) {
+  function loaded(face) {
     try {
-      const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
-      return !!isLoaded(applyTextCase(layer.text, layer.textCase) || " ", { weight, italic: !!layer.italic, family: layer.fontFamily });
+      return !!isLoaded(face.text, face.options);
     } catch {
       return false;
     }
@@ -275,16 +300,12 @@ export function createLayerCompositor({
       }
       if (record.drawn) draws += 1;
     }
-    // Least lately used first, none of those drawn now; what was retired and not drawn
-    // from now.
+    // What was retired and not drawn from now; then, past maxBytes, those used least lately
+    // first, none of those drawn now.
+    for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
     for (const [key, entry] of kept) {
       if (bytes <= maxBytes) break;
       if (!inUse.has(entry)) forget(key);
-    }
-    for (const entry of retired) {
-      if (inUse.has(entry)) continue;
-      letGo(entry);
-      retired.delete(entry);
     }
     // Settled: every node seen drawn from its own picture, at the density it is given (its
     // own, half that over budget, or the cap's), and no sticker waited for.
@@ -303,11 +324,12 @@ export function createLayerCompositor({
       }
       let entry = touch(key);
       let head = null;
+      // The picture's box about the node's place, at W (layerBox).
       let extent = entry?.extent;
       if (!entry) {
         head = headOf(layer, W);
-        extent = extentOf(layer, W, head, item.picture);
-        const { width: w, height: h } = extent.picture;
+        extent = layerBox(layer, W, { measured: head.measured, picture: item.picture });
+        const { width: w, height: h } = extent;
         const fit = Math.min(1, maxSide / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
         if (fit < 1) {
           if (caps.size > 4096) caps.clear();
@@ -317,18 +339,15 @@ export function createLayerCompositor({
           key = keyOf(layer, W);
           entry = touch(key);
           head = entry ? null : headOf(layer, W);
-          extent = entry?.extent ?? extentOf(layer, W, head, item.picture);
+          extent = entry?.extent ?? layerBox(layer, W, { measured: head.measured, picture: item.picture });
         }
       }
       Object.assign(item, { W, key, entry, head, extent });
-      // On ctx: the picture at W drawn view.width / W as large, a px more each way (an
-      // unturned text is put on a whole px; a background drawn at the target's size, from
-      // one at another, is near it).
-      const k = view.width / W;
-      const e = extent.all;
-      item.box = onCtx({ x: e.x * k - 1, y: e.y * k - 1, width: e.width * k + 2, height: e.height * k + 2 }, item.at, layer.rotation);
+      // On ctx: the picture at W drawn view.width / W as large, with the node's background.
+      const reach = reachOf(layer, W, extent, entry ? entry.measured : head.measured ?? null);
+      item.box = onCtxAt(reach, view.width / W, item.at, layer.rotation);
       item.seen = apart(item.box, area) === 0;
-      item.bytes = entry?.bytes ?? Math.ceil(extent.picture.width) * Math.ceil(extent.picture.height) * 4;
+      item.bytes = entry?.bytes ?? Math.ceil(extent.width) * Math.ceil(extent.height) * 4;
     }
   }
 
@@ -343,20 +362,25 @@ export function createLayerCompositor({
       raster.picture = null;
     }
     rasters += 1;
+    // A text made before its face had loaded: made again at fontsLoaded once it has.
+    const face = layer.type !== "sticker" ? faceOf(layer) : null;
+    const provisional = !!face && !loaded(face);
     return keep(item.key, {
-      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional: layer.type !== "sticker" && !loadedFor(layer),
+      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional, face: provisional ? face : null,
       bytes: bytesOf(raster.picture) + bytesOf(raster.below), released: false,
     });
   }
 
-  // A node placed at `at` (ctx px) for a target `width` wide: from its own picture as the
-  // file draws it; from another, stretched.
+  // A node placed at `at` (ctx px) for a target `width` wide: from a picture of its
+  // density (to 1/64 px) as the file draws it, an unturned text on a whole px; from one of
+  // another, stretched. Its own picture's measures are its text's; one of before, of
+  // another text maybe, has its background measured on ctx as the file does.
   function place(ctx, item, entry, width, at) {
     const { layer } = item;
-    const stretch = width / entry.W;
+    const stretch = stretchOf(width, entry.W);
     const own = entry === item.entry && stretch === 1;
     beginLayer(ctx, layer, width, at[0], at[1], { measured: own ? entry.measured : null });
-    finishLayer(ctx, entry.raster, layer, at[0], at[1], { stretch: own ? 1 : stretch });
+    finishLayer(ctx, entry.raster, layer, at[0], at[1], { stretch });
   }
 
   function drawWashAt(ctx, layer, view) {
@@ -374,12 +398,16 @@ export function createLayerCompositor({
 
   // A node behind the subject, on a canvas the size of its box on ctx (within the target),
   // what the depth hides of it taken away there as paintLayers does on one the target's
-  // size; kept, and drawn on ctx on a whole px.
+  // size; kept, and drawn on ctx on a whole px. From its own picture, or from the one it
+  // had, stretched (a zoom, its content changed): placed there as on the target, the
+  // canvas as large as what that draws.
   function occludedNode(ctx, item, entry, view, inUse) {
-    if (item.entry !== entry) return drawOccluded(ctx, occludedOf.get(item.id), view, item.id, inUse);
-    const okey = occludedKeyOf(entry.serial, item.layer, view);
-    const made = touch(okey) ?? buildOccluded(item.box, view, item.layer, okey, (c, ox, oy) => {
-      place(c, item, entry, view.width, [ox + item.layer.x * view.width, oy + item.layer.y * view.height]);
+    const { layer } = item;
+    const box = entry === item.entry ? item.box
+      : union(item.box, onCtxAt(entry.extent, stretchOf(view.width, entry.W), item.at, layer.rotation));
+    const okey = occludedKeyOf(entry.serial, layer, view);
+    const made = touch(okey) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
+      place(c, item, entry, view.width, [ox + layer.x * view.width, oy + layer.y * view.height]);
     });
     return drawOccluded(ctx, made, view, item.id, inUse);
   }
@@ -415,8 +443,11 @@ export function createLayerCompositor({
     occlusionBuilds += 1;
     return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], bytes: bytesOf(canvas), released: false });
   }
-  // Where it was made, moved as far as the target has moved on ctx since, on a whole px.
-  // The node's one before, if another, let go of (a node dragged: one each event).
+  // Where it was made, moved as far as the target has moved on ctx since, to a whole px:
+  // after a pan by a part of a px its glyphs are up to 1 px from where a picture made at the
+  // new place would put them (an unturned text's whole px is rounded for the place it was
+  // made at), and the depth's edge up to half a px from the photo's. The node's one
+  // before, if another, let go of (a node dragged: one each event).
   function drawOccluded(ctx, made, view, id, inUse) {
     if (!made || made.released) return false;
     ctx.drawImage(made.canvas, made.x + Math.round(view.x - made.from[0]), made.y + Math.round(view.y - made.from[1]));
@@ -445,12 +476,12 @@ export function createLayerCompositor({
     /** A sticker's picture has come (decoded): what was drawn of it is made again. */
     pictureLoaded: (path) => { generations.set(path, (generations.get(path) ?? 0) + 1); },
     /** Fonts have loaded (document.fonts' loadingdone): the pictures made before their face
-     *  had are made again, and no other; drawn from until they are. */
+     *  had, whose face has now, are made again, and no other (a font menu loading its
+     *  previews, a face that never loads); drawn from until they are. */
     fontsLoaded: () => {
       for (const [key, entry] of [...kept]) {
-        if (entry.occluded || !entry.provisional) continue;
+        if (!entry.provisional || !loaded(entry.face)) continue;
         kept.delete(key);
-        bytes -= entry.bytes;
         retired.add(entry);
       }
     },
