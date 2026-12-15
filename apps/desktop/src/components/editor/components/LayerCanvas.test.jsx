@@ -123,6 +123,33 @@ describe("LayerCanvas", () => {
     for (const [got, want] of [[x, (100.3 - 0.25) * 2], [y, 50.2 * 2], [width, 600.4 * 2], [height, 400.3 * 2]]) expect(got).toBeCloseTo(want, 9);
   });
 
+  // R5's C4b (audit R5H-18): what is behind the subject is drawn moved by whole px while the
+  // output is panned, and made where it is once that has stopped.
+  it("with no frame, says it pans while the output moves, and draws again 150 ms after, no longer panning; in a frame never", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    const at = (x) => ({ x, y: 50.2, width: 600.4, height: 400.3 });
+    await show({ nodes, rect: at(100.3), wholePx: false });
+    await show({ nodes, rect: at(110.45), wholePx: false });
+    await wait(50);
+    await show({ nodes, rect: at(120.6), wholePx: false });
+    expect(views().map(({ panning }) => panning)).toEqual([false, true, true]);
+    expect(handle.stats().settled).toBe(false);
+    await wait(149);
+    expect(views()).toHaveLength(3);
+    await wait(1);
+    expect(views().map(({ panning, x }) => [panning, x])).toEqual([[false, (100.3 - 0.25) * 2], [true, (110.45 - 0.25) * 2], [true, (120.6 - 0.25) * 2], [false, (120.6 - 0.25) * 2]].map(([p, x]) => [p, expect.closeTo(x, 9)]));
+    expect(handle.stats().settled).toBe(true);
+    // In a frame: on whole px, a pan moves all by whole px.
+    await show({ nodes, rect: at(130.3) });
+    await wait(200);
+    const framed = views().length;
+    await show({ nodes, rect: at(140.3) });
+    await show({ nodes, rect: at(150.3) });
+    expect(views().slice(framed).map(({ panning }) => panning)).toEqual([false, false]);
+    await wait(200);
+    expect(views()).toHaveLength(framed + 2);
+  });
+
   it("draws again when what it shows changes, and not when nothing it shows has", async () => {
     const nodes = [{ id: "t", layer: text }];
     await show({ nodes });

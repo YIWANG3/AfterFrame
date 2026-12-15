@@ -1317,10 +1317,9 @@ export default function EditorOverlay({
     // `layers`, the stickers' pictures and the depth field a save draws them with.
     stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
     stickerImageCache, depthField,
-    // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and what a mask of
-    // a layer behind the subject is projected by.
-    layerCanvasRef, layerNodes, layerPlan, layersFailed: placingFailed, s1, depthFeather,
-    layerMaskView: outputView && layerPlan ? { rect: outputView.rect, contentRect: planPhotoOn(outputView.rect, layerPlan) } : null,
+    // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and its compositor,
+    // which says what hid a layer behind the subject.
+    layerCanvasRef, layerCompositor, layerNodes, layersFailed: placingFailed,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,

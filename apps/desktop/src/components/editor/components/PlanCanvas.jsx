@@ -372,8 +372,9 @@ export function LayerCanvas({
   // (nodes, depth, skip, wholePx), transformed: the CSS stretch { tx, ty, k } or null }.
   const drawnRef = useRef(null);
   // The draw once what is held has been still (settle), the next frame's while there are
-  // pictures still to make (frame), and until when the output's size is held (zoomUntil).
-  const timers = useRef({ settle: null, frame: null, zoomUntil: 0 });
+  // pictures still to make (frame), until when the output's size is held (zoomUntil), and
+  // until when it is panned (panUntil: the compositor's `panning`).
+  const timers = useRef({ settle: null, frame: null, zoomUntil: 0, panUntil: 0 });
   // When each node's size last changed, for those held while it does: id → [size, at].
   const sizes = useRef(new Map());
   const loading = useRef(new Set());
@@ -429,13 +430,17 @@ export function LayerCanvas({
 
   // What is held now: all of it while the output's size changes, else the nodes whose size
   // changes (a sticker with an outline or shadows; a text with a shadow or a glow resized by
-  // its handle, as risk 18 has it).
+  // its handle, as risk 18 has it). With no frame, while the output moves (a pan: its corner
+  // has a part of a px), what is behind the subject is drawn moved by whole px, and drawn
+  // made where it is RESIZE_SETTLE_MS after (R5's C4b).
   function heldNow(view, now) {
     const last = drawnRef.current;
     if (last && last.dpr === dpr && last.width !== view.width) timers.current.zoomUntil = now + RESIZE_SETTLE_MS;
+    const moved = last?.view && last.dpr === dpr && last.view.width === view.width && (last.view.x !== view.x || last.view.y !== view.y);
+    if (!wholePx && moved) timers.current.panUntil = now + RESIZE_SETTLE_MS;
     const all = now < timers.current.zoomUntil;
     const held = new Set();
-    let wait = all ? timers.current.zoomUntil - now : 0;
+    let wait = Math.max(all ? timers.current.zoomUntil - now : 0, timers.current.panUntil - now);
     const seen = new Set();
     for (const { id, layer } of nodes) {
       const sticker = layer.type === "sticker";
@@ -503,6 +508,7 @@ export function LayerCanvas({
     };
     const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
+      panning: now < timers.current.panUntil,
     });
     const trace = traceRef.current;
     if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;

@@ -35,7 +35,9 @@
 // outline or shadows resized: made once that has stopped; one whose words, colours or the
 // like changed too is made);
 // `view.skip` (a Set of ids) draws a text's background and not its words (the one typed in,
-// whose words the editor shows until R5's C5). stats().nodes[].box is where a node's block
+// whose words the editor shows until R5's C5). `view.panning`: the target is being moved (a
+// pan), and an occluded picture made where it was at another part of a px is drawn moved by
+// whole px, not made again; without it, it is made again where the target is now. stats().nodes[].box is where a node's block
 // (a text's lines, a sticker's picture; not turned) was put on ctx, a wash's what it covers.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
@@ -142,6 +144,9 @@ export function createLayerCompositor({
   let measuring = null;
   let draws = 0, rasters = 0, occlusionBuilds = 0, bytes = 0, serials = 0;
   let last = { settled: true, overBudget: false, nodes: [], waiting: [], queued: 0 };
+  // Whether this compose drew an occluded picture made where the target was at another part
+  // of a px (a pan going on): not settled.
+  let offPhase = false;
   let releasing = null;
 
   // ── What is kept ──────────────────────────────────────────────────────────
@@ -221,9 +226,10 @@ export function createLayerCompositor({
   // An occluded picture's (4.5): what it is a picture of (the node's picture, by the number
   // it was made with: one made again, or one of before drawn stretched, is another; or a
   // wash), all the node's fields but its id (its place, turn, opacity, background), the
-  // target's size and the depth that hides it. Not where the target is on ctx: a pan is
-  // drawn from it, made again never (the plan's 4.5; its 180 #12, e2e 184 here, and 131
-  // hold occlusionBuilds over a pan), moved by the pan to a whole px (drawOccluded).
+  // target's size and the depth that hides it. Not where the target is on ctx: a pan by whole
+  // px is drawn from it, made again never (the plan's 4.5; its 180 #12, e2e 184 here, and
+  // 131 hold occlusionBuilds over a pan), moved by the pan (drawOccluded); one by a part of
+  // a px is too while it goes on, and made again once it is over (occludedAt).
   function occludedKeyOf(of, layer, view) {
     const { id: _id, stickerPath, ...placed } = layer;
     const { depth } = view;
@@ -266,6 +272,7 @@ export function createLayerCompositor({
   function compose(ctx, nodes, given) {
     cancelRelease();
     const start = now();
+    offPhase = false;
     const attrs = ctx.getContextAttributes?.();
     const view = { x: 0, y: 0, depth: null, ...given, attrs };
     const area = given.area ?? { x: view.x, y: view.y, width: view.width, height: view.height };
@@ -383,7 +390,7 @@ export function createLayerCompositor({
     }
     // Settled: every node seen drawn from its own picture, at the density it is given (its
     // own, half that over budget, or the cap's), and no sticker waited for.
-    const settled = !waiting.length && seen.every((item) => item.entry);
+    const settled = !waiting.length && seen.every((item) => item.entry) && !offPhase;
     last = { settled, overBudget, nodes: report, waiting, queued: queue.length - made };
     return { draws, rasters, settled };
 
@@ -506,7 +513,7 @@ export function createLayerCompositor({
     const box = entry === item.entry ? item.box
       : union(item.box, onCtxAt(entry.extent, stretchFor(entry, layer, view.width), item.at, layer.rotation));
     const okey = occludedKeyOf(entry.serial, layer, view);
-    const made = touch(okey) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => (
+    const made = occludedAt(okey, view) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => (
       place(c, item, entry, view.width, [ox + layer.x * view.width, oy + layer.y * view.height])
     ));
     return drawOccluded(ctx, made, view, item.id, inUse);
@@ -518,7 +525,7 @@ export function createLayerCompositor({
     const centre = [view.x + r.x * view.width + w / 2, view.y + r.y * view.height + h / 2];
     const box = onCtx({ x: -w / 2 - 1, y: -h / 2 - 1, width: w + 2, height: h + 2 }, centre, layer.rotation);
     const okey = occludedKeyOf("wash", layer, view);
-    const made = touch(okey) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
+    const made = occludedAt(okey, view) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
       c.save();
       c.translate(ox, oy);
       drawWash(c, layer, view.width, view.height);
@@ -526,6 +533,26 @@ export function createLayerCompositor({
       return null;
     });
     return !!drawOccluded(ctx, made, view, item.id, inUse);
+  }
+  // The occluded picture kept for `okey`, if it can be drawn where the target is now: made
+  // where the target was at the same part of a px (to 1/64), so that the pan moves it by
+  // whole px, its glyphs and the depth's edge where a picture made now would have them; or
+  // at another while a pan goes on (`view.panning`, which then is not settled). Else none,
+  // the one kept let go of, to be made again.
+  function occludedAt(okey, view) {
+    const made = touch(okey);
+    if (!made) return null;
+    const part = (v) => {
+      const f = ((v % 1) + 1) % 1;
+      return Math.min(f, 1 - f);
+    };
+    if (part(view.x - made.from[0]) <= 1 / 64 && part(view.y - made.from[1]) <= 1 / 64) return made;
+    if (view.panning) {
+      offPhase = true;
+      return made;
+    }
+    forget(okey);
+    return null;
   }
   function buildOccluded(box, view, layer, okey, drawOn) {
     const { depth } = view;
@@ -538,21 +565,23 @@ export function createLayerCompositor({
     // The target's (0, 0) on it.
     const [ox, oy] = [view.x - x0, view.y - y0];
     const block = drawOn(c, ox, oy);
-    const clip = depth.clip && { ...depth.clip, x: depth.clip.x + ox, y: depth.clip.y + oy };
-    applyDepthOcclusion(c, buildDepthOcclusion(depth.field, layer.zPosition, depth.feather ?? 0), depth.placement,
-      affine.mul(affine.translate(ox, oy), depth.matrix), clip);
+    // What hid it, on the target (occlusionOf).
+    const hid = {
+      field: depth.field, z: layer.zPosition, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
+      clip: depth.clip ?? null, width: view.width, height: view.height,
+    };
+    const clip = hid.clip && { ...hid.clip, x: hid.clip.x + ox, y: hid.clip.y + oy };
+    applyDepthOcclusion(c, buildDepthOcclusion(hid.field, hid.z, hid.feather), hid.placement, affine.mul(affine.translate(ox, oy), hid.matrix), clip);
     occlusionBuilds += 1;
-    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, bytes: bytesOf(canvas), released: false });
+    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, hid, bytes: bytesOf(canvas), released: false });
   }
-  // Where it was made, moved as far as the target has moved on ctx since, to a whole px:
-  // after a pan by a part of a px its glyphs are up to 1 px from where a picture made at the
-  // new place would put them (an unturned text's whole px is rounded for the place it was
-  // made at), and the depth's edge up to half a px from the photo's. In a frame the stage
-  // puts the target on whole px (LayerCanvas), so a pan moves it by whole px; with no frame
-  // the target is where the photo is, a part of a px and all, and a pan by the wheel or the
-  // pointer is not rounded: there the half px stands. The node's one before, if another,
-  // let go of (a node dragged: one each event). Returns where its block is on ctx (a wash's:
-  // {}), null where nothing was drawn.
+  // Where it was made, moved as far as the target has moved on ctx since, to a whole px: by
+  // whole px but while a pan by a part of one goes on (occludedAt), when its glyphs are up
+  // to 1 px from where a picture made at the new place would put them (an unturned text's
+  // whole px is rounded for the place it was made at) and the depth's edge up to half a px
+  // from the photo's, until it is made again. The node's one before, if another, let go of
+  // (a node dragged: one each event). Returns where its block is on ctx (a wash's: {}), null
+  // where nothing was drawn.
   function drawOccluded(ctx, made, view, id, inUse) {
     if (!made || made.released) return null;
     const [x, y] = [made.x + Math.round(view.x - made.from[0]), made.y + Math.round(view.y - made.from[1])];
@@ -577,6 +606,17 @@ export function createLayerCompositor({
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries(drafts),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
     }),
+    /** What hid the node `id` behind the subject where it was last drawn so (its occluded
+     *  picture, kept): { occlusion, placement, matrix, clip, width, height }, the occlusion
+     *  buildDepthOcclusion gave it and the matrix and clip it was put on the target with, in
+     *  the target's px (its size `width` × `height`), whatever its place on ctx; null for
+     *  none. */
+    occlusionOf: (id) => {
+      const made = occludedOf.get(id);
+      if (!made || made.released) return null;
+      const { field, z, feather, ...on } = made.hid;
+      return { occlusion: buildDepthOcclusion(field, z, feather), ...on };
+    },
     /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
     setDraft: (id, text) => { drafts.set(id, String(text)); },
     /** The draft let go of (Esc, or the text put in the document): the document's text

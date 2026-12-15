@@ -42,7 +42,7 @@ import { loadLayerFonts } from "./render/drawLayers";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
-import { buildDepthOcclusion, depthMaskForView, depthPlacement, projectDepthMask } from "./render/depthProjection";
+import { depthPlacement, projectDepthMask } from "./render/depthProjection";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -634,29 +634,24 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       adoptTestDepthEngine();
       return h.adoptDepthField(path);
     },
-    // What hides a layer behind the subject on the stage, as a mask over the output view:
-    // { url, width, height } (R5's plan 丙11). The stage's layer canvas hides it by the
-    // occlusion buildDepthOcclusion keeps for its depth, its zPosition and the feather; this
-    // projects that occlusion on the output view (depthMaskForView: no more than 1024 px a
-    // side), where the layers' plan puts the photo, the same way each time: the same url for
-    // the same depth, the photo where it is, whatever the view's pan and zoom. Null without
-    // a depth, for a layer in front (zPosition 1) and for one the layer canvas does not
-    // have behind the subject (none on the stage, the tool not one of the layers').
+    // What hid a layer behind the subject on the stage, as a mask over the output's box:
+    // { url, width, height } (R5's plan 丙11, its C4b): the occlusion the stage's layer
+    // canvas drew it through, put on the output by the matrix and clip it used, at the
+    // stage's px (the compositor's occlusionOf), white where the layer shows. The same url
+    // for the same depth, the photo where it is, the output as large, wherever it is panned
+    // to. Null for a layer the layer canvas did not draw behind the subject (in front, not
+    // seen, none on the stage, the tool not one of the layers').
     getLayerMask: async (id) => {
       const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
-      const field = h.depthField;
-      const plan = h.layerPlan;
-      const view = h.layerMaskView;
-      if (!shown?.occluded || !field || !plan || !view?.contentRect || !h.s1) return null;
-      const zPosition = h.displayLayers?.find((layer) => layer.id === id)?.zPosition;
-      const image = imageOf(plan);
-      if (zPosition == null || zPosition >= 1 || !image?.source?.matrix) return null;
-      const mask = depthMaskForView({ matrix: image.source.matrix, place: image.place, s1: h.s1, view, field });
-      const feather = image.masks?.depth?.feather ?? h.depthFeather ?? 0;
-      const canvas = projectDepthMask(buildDepthOcclusion(field, zPosition, feather), mask.placement, mask.matrix, mask, mask.clip);
+      const hid = shown?.occluded && shown.drawn ? h.layerCompositor?.occlusionOf(id) : null;
+      if (!hid) return null;
+      const [width, height] = [Math.max(1, Math.round(hid.width)), Math.max(1, Math.round(hid.height))];
+      const [kx, ky] = [width / hid.width, height / hid.height];
+      const clip = hid.clip && { x: hid.clip.x * kx, y: hid.clip.y * ky, width: hid.clip.width * kx, height: hid.clip.height * ky };
+      const canvas = projectDepthMask(hid.occlusion, hid.placement, affine.mul(affine.scale(kx, ky), hid.matrix), { width, height }, clip);
       const url = canvas.toDataURL();
       releaseCanvasImage(canvas);
-      return { url, width: mask.width, height: mask.height };
+      return { url, width, height };
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,

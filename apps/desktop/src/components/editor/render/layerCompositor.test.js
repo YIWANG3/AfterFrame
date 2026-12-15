@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STICKER_KEY, TEXT_KEY, createLayerCompositor } from "./layerCompositor";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { measureText, rasterLayer, textFont } from "./layerRaster";
+import { buildDepthOcclusion } from "./depthProjection";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
 
@@ -724,10 +725,14 @@ describe("layerCompositor", () => {
       const made = log.filter(([on, side]) => /^c\d+$/.test(on) && side === "width").map(([, , v]) => v);
       expect(made).not.toContain(W);
       expect(log.filter(([on, method]) => on === "c0.ctx" && method === "drawImage")).toHaveLength(2);
-      // Panned, and the other node dragged: built again never.
-      comp.compose(ctx, nodes, { ...view, x: 40.4, y: -12 });
+      // Panned by whole px, panning by a part of one, and the other node dragged: built again
+      // never.
+      comp.compose(ctx, nodes, { ...view, x: 40, y: -12 });
+      comp.compose(ctx, nodes, { ...view, x: 40.4, y: -12, panning: true });
+      expect(comp.stats().settled).toBe(false);
       comp.compose(ctx, [node(behind), node({ ...front, x: 0.8 })], view);
       expect(comp.stats().occlusionBuilds).toBe(1);
+      expect(comp.stats().settled).toBe(true);
       // Itself moved, or the depth's place: built again.
       comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], view);
       expect(comp.stats().occlusionBuilds).toBe(2);
@@ -738,6 +743,25 @@ describe("layerCompositor", () => {
       comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], cropped);
       expect(elsewhere(since(r, from))).toEqual([]);
       expect(comp.stats().occlusionBuilds).toBe(3);
+      // A pan by a part of a px over (R5's C4b): built again where the target is now, once.
+      comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], { ...cropped, x: 0.4 });
+      comp.compose(ctx, [node({ ...behind, x: 0.45 }), node(front)], { ...cropped, x: 0.4 });
+      expect(comp.stats().occlusionBuilds).toBe(4);
+    });
+
+    // R5's C4b (audit R5H-5): the test api's getLayerMask is drawn of this.
+    it("says what hid a node behind the subject where it was drawn: the occlusion it used, its matrix and clip on the target, wherever that is", () => {
+      const { r, ctx, comp } = setup();
+      const depth = { ...depthOf(r), clip: { x: 10, y: 20, width: 300, height: 200 } };
+      const nodes = [node(text({ id: "behind", zPosition: 0.5 })), node(text({ id: "front", y: 0.2 }))];
+      comp.compose(ctx, nodes, { width: W, height: H, x: 100.25, y: 10, depth });
+      const hid = comp.occlusionOf("behind");
+      expect(hid).toEqual({ occlusion: buildDepthOcclusion(depth.field, 0.5, 0.1), placement: depth.placement, matrix: depth.matrix, clip: depth.clip, width: W, height: H });
+      expect(comp.occlusionOf("front")).toBe(null);
+      comp.compose(ctx, nodes, { width: W, height: H, x: 140.25, y: -5, depth });
+      expect(comp.occlusionOf("behind")).toEqual(hid);
+      comp.dispose();
+      expect(comp.occlusionOf("behind")).toBe(null);
     });
 
     it("takes away on a node's canvas what the target would: the depth's matrix moved to the canvas's corner, a whole px", () => {
@@ -781,12 +805,12 @@ describe("layerCompositor", () => {
       }
     });
 
-    it("does not make a node behind the subject again for a pan: moved to a whole px, its glyphs within 1 px of a picture made there", () => {
+    it("does not make a node behind the subject again while a pan goes on: moved to a whole px, its glyphs within 1 px of a picture made there", () => {
       const layer = text({ x: 0.4003, y: 0.55, zPosition: 0.5 });
       const kept = withRecorder();
       let most = 0;
       for (const x of [100, 100.3, 100.6, 101.4, 99.8]) {
-        const [kx, ky] = landsAt(layer, { x, y: 10 }, kept);
+        const [kx, ky] = landsAt(layer, { x, y: 10, panning: true }, kept);
         const [fx, fy] = landsAt(layer, { x, y: 10 }, withRecorder());
         most = Math.max(most, Math.abs(kx - fx), Math.abs(ky - fy));
         expect(Math.abs(kx - Math.round(kx))).toBeLessThan(1e-6);
@@ -795,6 +819,21 @@ describe("layerCompositor", () => {
       expect(most).toBeLessThanOrEqual(1);
       // 100.6 is one where it is 1 (the place it was made at, 100, rounded the other way).
       expect(most).toBe(1);
+    });
+
+    // R5's C4b (audit R5H-18): without a frame the target's corner has a part of a px, and a
+    // pan by the wheel moves it by one.
+    it("makes a node behind the subject again once a pan by a part of a px is over: its glyphs where a picture made there puts them", () => {
+      const layer = text({ x: 0.4003, y: 0.55, zPosition: 0.5 });
+      const kept = withRecorder();
+      const xs = [100, 100.3, 101.3, 100.6, 101.4, 99.8];
+      for (const x of xs) {
+        const [kx, ky] = landsAt(layer, { x, y: 10 }, kept);
+        const [fx, fy] = landsAt(layer, { x, y: 10 }, withRecorder());
+        expect([kx, ky], `at ${x}`).toEqual([fx, fy]);
+      }
+      // Once for each other part of a px; 101.3 is 100.3's, moved by a whole px.
+      expect(kept.stats().occlusionBuilds).toBe(5);
     });
 
     it("says where a node behind the subject's block is after a pan of whole px: moved as far, not made again", () => {

@@ -998,6 +998,68 @@ test("12: a pan makes nothing behind the subject again; getLayerMask's mask is t
   await backdoor("setTestLayers", []);
 });
 
+// R5's C4b (audit R5H-18): without a frame the output's corner is where the photo is, a part
+// of a px and all, and a sideways scroll by a part of a px moves it by that much. What is
+// behind the subject is drawn moved by whole px while a pan goes on, and made again where it
+// is once it has stopped: its block then goes where a twin's in front does (unturned texts of
+// one look at one x, each put on the whole px nearest its place), not a px off, and it is
+// made again at most once a pan. Four pairs, a quarter of a screen px apart: moved by whole px
+// from where it was made, one of them is a px off the twin after a pan by 0.4 of one or so,
+// wherever the text's corner fell when made.
+test("12b: a pan by a part of a px makes what is behind the subject again once it has stopped, where the one in front is", async () => {
+  test.setTimeout(90_000);
+  await open(photos.mid);
+  const depth = Buffer.alloc(FIELD * FIELD);
+  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
+  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  await putLayers([text("probe", { text: "Behind it", x: 0.5, y: 0.5 })]);
+  await settle();
+  // The output's width in the layer canvas's px, which a layer's x is a share of.
+  const width = (await state()).outputRect.width * (await layerCanvas()).density;
+  const look = { text: "Behind it", fontSize: 80, fontWeight: 800, fillColor: MAGENTA };
+  const pairs = [0, 1, 2, 3].map((k) => ({ k, x: 0.55 + (k * 0.25) / width }));
+  await putLayers(pairs.flatMap(({ k, x }) => [
+    text(`behind${k}`, { ...look, x, y: 0.4 + k * 0.1, zPosition: 0.5 }), text(`twin${k}`, { ...look, x, y: 0.35 + k * 0.1 }),
+  ]));
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "behind0")), { timeout: 15_000 }).toBe(true);
+  await settle();
+  // Panned by hand first, into the room a sideways scroll has back to the fit (12's).
+  const photo = await ctx.window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
+  const bare = { x: photo.x + photo.width * 0.9, y: photo.y + photo.height * 0.15 };
+  await ctx.window.mouse.move(bare.x, bare.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(bare.x + 20, bare.y + 12, { steps: 6 });
+  await ctx.window.mouse.up();
+  await settle();
+  const readings = [];
+  let builds = (await layerCanvas()).occlusionBuilds;
+  let hit = await hitBox("behind0");
+  for (const [i, by] of [0.3, 5.3, -2.45, 0.3].entries()) {
+    // A wheel event to each place: one where the last went is taken for the same scroll.
+    await ctx.window.mouse.move(bare.x + i + 1, bare.y);
+    await ctx.window.mouse.wheel(by, 0);
+    await settle();
+    const now = await layerCanvas();
+    const was = hit;
+    hit = await hitBox("behind0");
+    const off = pairs.map(({ k }) => {
+      const [behind] = nodesOf(now, `behind${k}`);
+      const [twin] = nodesOf(now, `twin${k}`);
+      expect(behind.occluded && behind.drawn, `${by}: ${k} drawn behind the subject`).toBe(true);
+      return round((behind.box.x - twin.box.x) * now.dpr, 3);
+    });
+    const reading = { by, moved: round((hit.x - was.x) * now.dpr, 3), builds: now.occlusionBuilds - builds, off };
+    readings.push(reading);
+    builds = now.occlusionBuilds;
+    expect(reading.builds, `${by}: each made again at most once`).toBeLessThanOrEqual(pairs.length);
+    for (const [k, by_] of off.entries()) expect(Math.abs(by_), `${by}: ${k}'s block where its twin's is, in the screen's px`).toBeLessThan(0.01);
+  }
+  note("12b: per sideways scroll (css px), the hit box moved by, made again, each pair's block x off the twin's (the screen's px)", readings);
+  expect(readings.some(({ moved }) => Math.abs(moved - Math.round(moved)) > 0.1), "a pan by a part of a screen px").toBe(true);
+  await backdoor("setTestLayers", []);
+});
+
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
 
 // The output as renderPreviewAt draws it with its layers (the save's plan and layers, which
