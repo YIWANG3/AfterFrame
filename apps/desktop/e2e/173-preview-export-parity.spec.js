@@ -397,7 +397,23 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="behind"]')).toBeAttached();
   await settled();
-  const file = await readRaw(await save("depth-layer"));
+  const saved = await save("depth-layer");
+  // The layer as the file draws it, the whole picture (R5's C2): renderPreviewAt's layers
+  // are placed by a compositor of their own, the one behind what is near taken away on a
+  // canvas its own size.
+  for (const scale of [1, 0.5]) {
+    const shown = await previewRaw(ctx.window, scale, { layers: true });
+    const inFile = await fileRaw(saved, shown.width, shown.height);
+    const diff = meanDiff(shown, inFile);
+    const bare = meanDiff(await previewRaw(ctx.window, scale), inFile);
+    note(`at ${scale}: mean difference, renderPreviewAt with the layer against the file`, round(diff));
+    note(`at ${scale}: and without it`, round(bare));
+    expect(bare, `the layer is what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(2);
+  }
+  // On the screen, where the stage's layers are still the DOM's: the layer is where it is
+  // in the file.
+  const file = await readRaw(saved);
   const onScreen = await captureComposed(ctx.app, ctx.window);
   const at = (fx, fy) => pixelAt(file, Math.floor(fx * file.width), Math.floor(fy * file.height)).slice(0, 3);
   let worst = 0;

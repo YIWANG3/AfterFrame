@@ -362,7 +362,9 @@ function paintPlain(ctx, plan, image, picture, strength) {
 }
 
 // In the order they are drawn. One behind the subject is drawn alone first, and what the
-// photo's nearer parts hide of it taken away there; the margins are in front of it.
+// photo's nearer parts hide of it taken away there; the margins are in front of it. Each by
+// drawLayersOnCanvas (pictures.drawLayersToCtx): layerRaster's beginLayer, rasterLayer and
+// finishLayer one after the other, nothing kept (R5's C2).
 function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
   const { size } = plan;
   const behind = image.masks?.depth;
