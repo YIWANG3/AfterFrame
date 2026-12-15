@@ -388,6 +388,11 @@ function layOut(board, layout, context) {
  * @param {object} node  a text node with a `bind`
  * @param {string} sid  the photo's it is bound to
  */
+/** The source a bound text's data is read from (`bind.from`: an image's id, or "driver",
+ *  the default, for the artboard's driver, `driver`'s id): its sid of `sids`, { [imageId]:
+ *  sid }. One rule for the layout's and the attached texts' (boardTransition.js). */
+export const boundSidOf = (from, driver, sids) => sids?.[(from ?? "driver") === "driver" ? driver : from];
+
 export function boundTextOf(node, sid, env) {
   const words = env.exif?.[sid] ? boundWords(node.bind, env, sid) : node.bind.resolved ?? node.text;
   return env.exif?.[sid] ? inFont(words, node.fontFamily, env) : words;
@@ -462,7 +467,7 @@ function contextOf(doc, env) {
   const isShown = (id) => id === undefined || (nodes.get(id).visible !== false && isShown(groups.get(id)));
   const sids = {};
   for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
-  const sidOf = (from) => sids[(from ?? "driver") === "driver" ? board.driver : from];
+  const sidOf = (from) => boundSidOf(from, board.driver, sids);
 
   // A shape of no size is a square.
   const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });

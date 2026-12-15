@@ -13,7 +13,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { docFromAgentRecipe } from "./agentRecipe";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
 import { withColors } from "./frameColors";
-import { cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
+import { boundSidOf, cameraOf, effectiveScale, layoutKey, needsResources, resolveArtboard, resolveInstance, savedScaleOf } from "./layout";
 import { docFromLegacy } from "./legacy";
 import { legacyFromAttached } from "./legacyLayers";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -1492,5 +1492,15 @@ describe("a document that is sound", () => {
     expect(without(({ def }) => { delete def.elements[0].anchor; def.elements[2].anchor = null; })).toEqual(["model", "logo"]);
     expect(without((component) => { Object.assign(component, { format: "frame-user@1", def: { canvas: {} } }); })).toEqual([]);
     expect(without((component) => { Object.assign(component, { format: "frame-user@1", def: { layers: null } }); })).toEqual([]);
+  });
+});
+
+// R5's C4b (audit R5D-14): one rule for the source a bound text reads, the layout's and the
+// attached texts' (boardTransition.attachedWordsOf).
+describe("boundSidOf", () => {
+  it("is the driver's for none or \"driver\", the image's of its id, and none without sids", () => {
+    const sids = { photo: "s1", other: "s2" };
+    expect([undefined, "driver", "photo", "other", "gone"].map((from) => boundSidOf(from, "photo", sids))).toEqual(["s1", "s1", "s1", "s2", undefined]);
+    expect(boundSidOf("other", "photo", undefined)).toBe(undefined);
   });
 });

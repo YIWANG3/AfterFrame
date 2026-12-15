@@ -31,8 +31,6 @@ import { attachedFromLegacy, legacyFromAttached, withLaidOutWords } from "./lega
 import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};
-// As many sets of a bound text's words as are kept: a gesture goes between a few.
-const KEPT_WORDS = 16;
 
 // On the artboard a layer says every size it is drawn with (boardLayers), so one that
 // has been there and back says what it left without: the same as drawn.
@@ -196,20 +194,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   }
 
   // The words the texts attached to the photo and bound to its data are laid out with,
-  // where it has any: of the layout that has them (boardTransition.js layoutOf). The same
-  // object for the same words, whatever else is laid out anew.
-  const wordsFor = new Map(); // their words, said as one string → { [id]: words }
-  function textsOf(doc) {
-    const bound = photoOf(doc).children.filter(isBound);
-    if (!bound.length) return null;
-    const { texts } = board.layoutOf(doc);
-    const key = bound.map(({ id }) => `${id}\u0000${texts[id]}`).join("\u0001");
-    if (!wordsFor.has(key)) {
-      if (wordsFor.size >= KEPT_WORDS) wordsFor.delete(wordsFor.keys().next().value);
-      wordsFor.set(key, Object.fromEntries(bound.map(({ id }) => [id, texts[id]])));
-    }
-    return wordsFor.get(key);
-  }
+  // where it has any: of the layout that has them (boardTransition.js attachedWords). The
+  // same object for the same words, whatever else is laid out anew.
+  const textsOf = (doc) => board.attachedWords(doc);
 
   // ── Reading ─────────────────────────────────────────────────────────────────
 

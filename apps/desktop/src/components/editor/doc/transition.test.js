@@ -9,6 +9,8 @@ import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { createBoardLayers } from "./boardTransition";
+import { resolveArtboard } from "./layout";
 import { createTransition, layOutColoured } from "./transition";
 import { drawablesOf } from "../render/drawables";
 import { planDocument } from "../render/renderPlan";
@@ -188,6 +190,34 @@ describe("reading", () => {
     expect(changedKeys(nodeOf(doc, "b"), nodeOf(dragged, "b"))).toEqual(["anchor"]);
     expect(wordsOf(dragged)).toEqual(all("Canon EOS R5"));
     expect(T.layers(dragged)[0].tokenSource).toEqual({ content: "{camera_model}" });
+  });
+
+  // R5's C4b (audit R5H-15): one cache of a bound text's words, boardTransition's. The words
+  // are one object for the same words, whatever else is laid out anew, the layout's texts
+  // have them, and transition.js reads them there; a photo with none bound lays nothing out.
+  it("keeps a bound text's words one object for the same words, whatever else is laid out anew", () => {
+    let now = Object.freeze({ ...ENV, exif: {}, version: 2 });
+    const store = createBlobStore();
+    const layOut = vi.fn(resolveArtboard);
+    const B = createBoardLayers({ s1: S1, blobs: store, env: () => now, layOut });
+    const made = docFromLegacy({ editorState: stateWith({}), layers: [bound("b", { text: "Leica Q3" })] }, { s1: S1, blobs: store, env: now });
+    const words = B.attachedWords(made);
+    expect(words).toEqual({ b: "Leica Q3" });
+    expect(B.layoutOf(made).texts.b).toBe("Leica Q3");
+    const padded = patchBoard(made, { fill: { ...boardOf(made).fill, bg: { mode: "solid", color: "#123456" } } });
+    expect(B.layoutOf(padded)).not.toBe(B.layoutOf(made));
+    expect(B.attachedWords(padded)).toBe(words);
+    now = ENV;
+    expect(B.attachedWords(made)).toEqual({ b: "Canon EOS R5" });
+    now = Object.freeze({ ...ENV, exif: {}, version: 3 });
+    expect(B.attachedWords(made)).toBe(words);
+    // transition.js's layers have them.
+    const T = createTransition({ s1: S1, blobs: store, env: () => now });
+    expect(T.layers(made)[0].text).toBe("Leica Q3");
+    const plain = docFromLegacy({ editorState: stateWith({}), layers: [createDefaultLayer({ id: "p", text: "Plain" })] }, { s1: S1, blobs: store, env: now });
+    layOut.mockClear();
+    expect(B.attachedWords(plain)).toBe(null);
+    expect(layOut).not.toHaveBeenCalled();
   });
 
   // The same, with the text moved and made larger before the EXIF comes: what a tool wrote
