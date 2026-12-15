@@ -40,9 +40,7 @@ import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
-import { exportPixelsOf, imageOf, planDocument, savedScaleOf } from "./editor/render/renderPlan";
-import { drawablesOf } from "./editor/render/drawables";
-import { valueEquals } from "../../shared/editDocument.mjs";
+import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -70,6 +68,7 @@ import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainLayer } from "./editor/state/usePlainLayer";
+import { usePlacedLayers } from "./editor/state/usePlacedLayers";
 import { usePlanView } from "./editor/state/usePlanView";
 import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
@@ -872,11 +871,15 @@ export default function EditorOverlay({
     [transformedPreview, normalizedCrop],
   );
 
-  const planViewOf = (mode, active) => ({
-    mode, active: open && active && !!transformedPreview, doc: edit.doc, layout: editLayout, s1,
-    draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
+  // The stage's plan is made once (usePlanView): in a frame it is drawn; without one the
+  // layers, their hit zones, the depth map and the window are placed by it, and only then is
+  // it made. The stage's photo without a frame is drawn without it, also before its preview.
+  const inWindow = !!windowView;
+  const planViewOf = (mode, active, planned = true) => ({
+    mode, active: open && active && (mode === "photo" || !!transformedPreview), planned, item: itemKey,
+    doc: edit.doc, layout: editLayout, s1, draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
   });
-  const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true));
+  const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true, layerTool || inWindow));
   // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
   const splitView = usePlanView(planViewOf("artboard", tool === "split"));
 
@@ -896,53 +899,12 @@ export default function EditorOverlay({
 
   // The plan the layers, the photo's hit zone and outline, the depth map, what covers the
   // photo and the loading picture are placed by (R5 plan 4.1), as the stage and the file
-  // draw them: the document's view plan at the photo's own size. In a frame the stage's;
-  // without one the document's own (the stage's is of the photo alone, uncut), the last
-  // good one of the same photo where it fails (the overlay stays mounted from one photo to
-  // the next: another photo's plan would put the boxes where that one had them). None
-  // where the stage's is of the photo alone (丙 18), nor where there is no good one of this
-  // photo: then they go by the layout, as the stage's picture does.
-  const ownPlanRef = useRef({ plan: null, item: null, warned: false });
-  const inWindow = !!windowView;
-  const ownPlanned = useMemo(() => {
-    if (framed || !open || !s1 || !editLayout || !(layerTool || inWindow)) return { plan: null, failed: false };
-    try {
-      return { plan: planDocument(edit.doc, editLayout, { kind: "view", scale: 1 }, { sources: { [photoOf(edit.doc).source.sid]: s1 } }), failed: false };
-    } catch (error) {
-      return { plan: null, failed: true, error };
-    }
-  }, [framed, open, s1, edit.doc, editLayout, layerTool, inWindow]);
-  const ownGood = ownPlanRef.current;
-  if (ownPlanned.plan) {
-    Object.assign(ownGood, { plan: ownPlanned.plan, item: itemKey });
-  } else if (ownPlanned.failed && !ownGood.warned) {
-    console.warn("[plan] the layers keep their last plan:", ownPlanned.error?.message || ownPlanned.error);
-    ownGood.warned = true;
-  }
-  const keptPlan = ownGood.item === itemKey ? ownGood.plan : null;
-  const layerPlan = framed ? (stageView.alone ? null : stageView.plan) : ownPlanned.failed ? keptPlan : ownPlanned.plan;
-  // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there. Each
-  // the same object for as long as it is drawn the same.
-  const placedRef = useRef(null);
-  const placed = useMemo(() => {
-    if (!layerTool || !layerPlan) return null;
-    let drawn;
-    try {
-      drawn = drawablesOf(layerPlan, { blobs });
-    } catch {
-      return null;
-    }
-    const last = placedRef.current;
-    const next = new Map();
-    for (const { id, layer } of drawn) {
-      const was = last?.get(id);
-      next.set(id, was && valueEquals(was, layer) ? was : layer);
-    }
-    return next;
-  }, [layerTool, layerPlan, blobs]);
-  useEffect(() => {
-    placedRef.current = placed;
-  }, [placed]);
+  // draw them: the document's view plan at the photo's own size, the stage's (usePlanView:
+  // where it throws, the last good one of this photo). None where the stage's is of the
+  // photo alone (丙 18): then they go by the layout, as the stage's picture does.
+  const layerPlan = stageView.alone ? null : stageView.plan;
+  // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there.
+  const { placed, failed: placingFailed } = usePlacedLayers({ plan: layerPlan, blobs, on: layerTool, item: itemKey });
   // Where that plan puts the photo on screen: the output's box on screen, by the plan's
   // place in it (planPhotoOn). Where there is no plan, where the layout has the photo.
   const planPhotoRect = useMemo(
@@ -1354,7 +1316,7 @@ export default function EditorOverlay({
     stickerImageCache, depthField,
     // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and what a mask of
     // a layer behind the subject is projected by.
-    layerCanvasRef, layerNodes, layerPlan, s1, depthFeather,
+    layerCanvasRef, layerNodes, layerPlan, layersFailed: placingFailed, s1, depthFeather,
     layerMaskView: outputView && layerPlan ? { rect: outputView.rect, contentRect: planPhotoOn(outputView.rect, layerPlan) } : null,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,

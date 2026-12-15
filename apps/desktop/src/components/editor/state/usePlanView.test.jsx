@@ -136,6 +136,20 @@ describe("in a frame", () => {
     expect(view.failed).toBe(false);
   });
 
+  // The overlay stays mounted from one photo to the next: another photo's plan would put the
+  // layers where that one had them. A failure is told of again for another photo.
+  it("keeps the last good plan of the same photo only, and tells of a failure once a photo", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await show({ item: "a" });
+    planning.throws = () => true;
+    await show({ item: "b", s1: { w: entry.s1.w + 1, h: entry.s1.h } });
+    expect(view).toMatchObject({ failed: true, plan: null, alone: false });
+    await show({ item: "b", s1: { w: entry.s1.w + 2, h: entry.s1.h } });
+    expect(warn).toHaveBeenCalledTimes(1);
+    await show({ item: "c", s1: { w: entry.s1.w + 3, h: entry.s1.h } });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   // R4's 丙 18: with no good plan to keep, the whole photo's at its own size, which the stage
   // draws where the layout has the photo (PlanCanvas): not an empty stage.
   it("with none to keep is the whole photo's plan at its own size, and says so once", async () => {
@@ -172,19 +186,30 @@ describe("without a frame", () => {
     gradedPreview: null, gradedTransformed: null, gradedId: null, lutShown: false, roi: null, gradedRoi: null, frames, s1: S1, ...more,
   });
   const raster = { key: "roi|k", box: BOX, size: ROI_SIZE, canvas: picture("raster", ROI_SIZE.w, ROI_SIZE.h) };
+  const layout = createTransition({ s1: S1, env: () => ({}) }).layoutOf(doc);
+  const sid = photoOf(doc).source.sid;
   beforeEach(() => {
-    props = { mode: "photo", doc, layout: null, s1: S1, pictures: pictures(), strength: 1 };
+    props = { mode: "photo", doc, layout, s1: S1, pictures: pictures(), strength: 1, planned: false };
   });
 
-  it("is the whole photo turned, on the preview's pixels, drawn from the preview where there is no raster", async () => {
+  it("is the whole photo turned, drawn from the preview where there is no raster", async () => {
     await show();
-    const { doc: whole, layout } = photoViewOf(doc);
-    const sid = photoOf(doc).source.sid;
-    expect(view.plan).toEqual(planDocument(whole, layout, { kind: "view", scale: 2200 / 6000 }, { sources: { [sid]: S1 } }));
-    expect(view.plan.size).toEqual({ w: 1467, h: 2200 });
     expect(view.photo).toMatchObject({ tier: "preview", box: { x: 0, y: 0, w: 1, h: 1 }, lutId: null, strength: 1, lower: null });
     expect(view.photo.turned.base.name).toBe("turned");
-    expect(view).toMatchObject({ mode: "photo", ready: true, failed: false, camera: null, draft: null });
+    expect(view).toMatchObject({ mode: "photo", ready: true, failed: false, camera: null, draft: null, plan: null });
+  });
+
+  // R5's C4b (audit R5H-11): the plan the layers and the window are placed by, made once.
+  it("makes the document's own view plan at the photo's own size where it is asked for, a frame's", async () => {
+    await show({ planned: true });
+    expect(view.plan).toEqual(planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: S1 } }));
+    expect(view).toMatchObject({ failed: false, alone: false, ready: true });
+    const { plan } = view;
+    // Not again for another picture of the photo, nor for the same size given anew.
+    await show({ planned: true, pictures: pictures({ roi: raster }), s1: { ...S1 } });
+    expect(view.plan).toBe(plan);
+    await show({ planned: false });
+    expect(view.plan).toBe(null);
   });
 
   it("is drawn from the raster where it covers the crop, in its own part of the photo, on the same plan", async () => {
@@ -228,13 +253,22 @@ describe("without a frame", () => {
     expect(view.keys.content).not.toBe(null);
   });
 
-  it("keeps the last good plan where one throws, and falls back on the photo's own size before that", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    planning.throws = (_doc, _layout, { scale }) => scale !== 1;
-    await show();
-    expect(view.failed).toBe(true);
-    expect(view.plan.size).toEqual({ w: 4000, h: 6000 });
+  it("keeps the last good plan where one throws, and before that is the photo's alone at its own size, which nothing is placed by", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    planning.throws = (given) => given === doc;
+    await show({ planned: true, item: "a" });
+    const whole = photoViewOf(doc);
+    expect(view).toMatchObject({ failed: true, alone: true });
+    expect(view.plan).toEqual(planDocument(whole.doc, whole.layout, { kind: "view", scale: 1 }, { sources: { [sid]: S1 } }));
     expect(view.photo).toMatchObject({ tier: "preview" });
+    planning.throws = null;
+    await show({ planned: true, item: "a", s1: { w: S1.w + 2, h: S1.h } });
+    const { plan } = view;
+    planning.throws = () => true;
+    await show({ planned: true, item: "a", s1: { w: S1.w + 1, h: S1.h } });
+    expect(view).toMatchObject({ failed: true, alone: false });
+    expect(view.plan).toBe(plan);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("is the same in StrictMode", async () => {

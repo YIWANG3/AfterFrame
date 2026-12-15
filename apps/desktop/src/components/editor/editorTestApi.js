@@ -932,9 +932,13 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // size, the bytes of the pictures kept, how many of them were made before their font
     // had loaded (provisional); and of the last compose, each node in the order
     // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
-    // in css px of the page, a wash's what it covers; skipped: the text typed in). Null
-    // while there is none (a tool that does not edit layers).
-    getLayerCanvas: () => h.layerCanvasRef?.current?.stats() ?? null,
+    // in css px of the page, a wash's what it covers; skipped: the text typed in); and
+    // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
+    // layers go by the layout). Null while there is none (a tool that does not edit layers).
+    getLayerCanvas: () => {
+      const stats = h.layerCanvasRef?.current?.stats() ?? null;
+      return stats && { ...stats, failed: !!h.layersFailed };
+    },
     // The picture the layer canvas draws a sticker from (the plan's node's stickerPath), as a
     // URL an <img> loads; null for none.
     getLayerPicture: (id) => {

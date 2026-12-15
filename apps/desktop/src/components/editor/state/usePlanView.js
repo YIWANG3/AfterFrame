@@ -5,10 +5,13 @@
 // drawn stretched to the canvas, from the draft, the photo as it is seen (useStageDraft's
 // get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
 // turned and mirrored (photoView.js), drawn 1:1 from the picture pickPicture picks; the
-// crop, the angle, the zoom and the pan are the CSS's.
+// crop, the angle, the zoom and the pan are the CSS's. There the same plan is made where it
+// is asked for (`planned`: the layers and the window are placed by it, R5's 4.1), not drawn.
 //
 // The plan is the same for a zoom, a pan, the window, the screen's density and the
-// picture it is drawn from: none of them is in it, nor in the keys.
+// picture it is drawn from: none of them is in it, nor in the keys. It is made once for the
+// stage, and what places the layers is it (EditorOverlay's layerPlan): one plan, one
+// fallback where it throws, told of once a photo.
 
 import { useMemo, useRef } from "react";
 import { inSteps } from "../render/artboardBacking";
@@ -98,6 +101,9 @@ export function photoKeyOf(photo, turn) {
  * @param {object} o
  *   mode       "artboard" (a frame, the split tool's stand-in) or "photo"
  *   active     false: no view (all of it null)
+ *   planned    "photo": whether the plan is made (it is drawn in a frame, always made there)
+ *   item       the photo the editor is on: a last good plan is kept, and a failure told of,
+ *              for the same photo only
  *   doc, layout  the edit's document and its layout
  *   s1         the photo's own size { w, h }, null before it is decoded
  *   draft      useStageDraft's: what a framed view's photo is drawn from
@@ -105,36 +111,39 @@ export function photoKeyOf(photo, turn) {
  *   pictures   pickPicture's input (the preview, its turned copy, the raster, their graded
  *              copies, whether the LUT is seen, the geometry)
  *   strength   the LUT's
- * @returns {{ mode, plan, draft, photo, camera, keys, ready, failed }}
+ * @returns {{ mode, plan, draft, photo, camera, keys, ready, failed, alone }}
  */
-export function usePlanView({ mode, active = true, doc, layout, s1, draft = null, contentDims = null, pictures = null, strength = 1 }) {
+export function usePlanView({
+  mode, active = true, planned: asked = true, item = null, doc, layout, s1, draft = null, contentDims = null, pictures = null, strength = 1,
+}) {
   const framed = mode === "artboard";
   const sid = doc && photoOf(doc).source.sid;
   const photoView = active && !framed && doc ? photoViewOf(doc) : null;
-  // The last good plan, and whether a failure was told of: a plan that throws (a photo off
-  // its lattice, past the limits, a group) leaves the stage as it was; before there was a
-  // good one, the stage draws the whole photo's plan (丙 18).
-  const goodRef = useRef({ artboard: null, photo: null, warned: false });
+  const making = active && (framed || asked);
+  // The last good plan of this photo, and whether a failure was told of: a plan that throws
+  // (a photo off its lattice, past the limits, a group) leaves the stage as it was; before
+  // there was a good one, the stage draws the whole photo's plan (丙 18), and the layers go
+  // by the layout (`alone`). Another photo's is never kept: the overlay stays mounted from
+  // one photo to the next, and that plan would put the boxes where that photo had them.
+  const goodRef = useRef({ item: null, plan: null, warned: false });
+  // By the photo's sides: a new object of the same size is the same plan.
+  const [w, h] = [s1?.w, s1?.h];
   const planned = useMemo(() => {
-    if (!active || !doc || !s1 || (framed && !layout)) return { plan: null, failed: false };
-    const sources = { [sid]: { w: s1.w, h: s1.h } };
+    if (!making || !doc || !w || !h || !layout) return { plan: null, failed: false };
     try {
-      const plan = framed
-        ? planDocument(doc, layout, { kind: "view", scale: 1 }, { sources })
-        // The preview's px per the photo's own: the backing in S2, whatever is drawn on it.
-        : planDocument(photoView.doc, photoView.layout, { kind: "view", scale: pictures?.preview?.width ? pictures.preview.width / s1.w : 1 }, { sources });
-      return { plan, failed: false };
+      return { plan: planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: { w, h } } }), failed: false };
     } catch (error) {
       return { plan: null, failed: true, error };
     }
-  }, [active, framed, doc, layout, sid, s1?.w, s1?.h, photoView, pictures?.preview?.width]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [making, doc, layout, sid, w, h]);
   const good = goodRef.current;
+  if (good.item !== item) Object.assign(good, { item, plan: null, warned: false });
   let { plan } = planned;
   let alone = false;
   if (planned.failed) {
     // With no last plan, the whole photo's at its own size: in a frame it is drawn where the
     // layout has the photo (PlanCanvas's contentRect), and the stage is not empty.
-    const last = good[mode];
+    const last = good.plan;
     plan = last ?? safePhotoPlan(photoView ?? (doc ? photoViewOf(doc) : null), sid, s1);
     alone = !last && !!plan;
     if (!good.warned) {
@@ -143,15 +152,15 @@ export function usePlanView({ mode, active = true, doc, layout, s1, draft = null
     }
     good.warned = true;
   } else if (plan) {
-    good[mode] = plan;
+    good.plan = plan;
   }
-  if (!active) return { mode, plan: null, draft: null, photo: null, camera: null, keys: { content: null }, ready: false, failed: false };
+  if (!active) return { mode, plan: null, draft: null, photo: null, camera: null, keys: { content: null }, ready: false, failed: false, alone: false };
   if (framed) return framedViewOf(plan, { draft, contentDims, failed: planned.failed, alone });
   const photo = pictures ? photoPictureOf(pictures, strength) : null;
   return {
     mode, plan, draft: null, photo, camera: null,
     keys: { content: photoKeyOf(photo, photoView?.key ?? "") },
-    ready: !!photo, failed: planned.failed,
+    ready: !!photo, failed: planned.failed, alone,
   };
 }
 
