@@ -1,6 +1,7 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { LoaderCircle, Images } from "lucide-react";
+import { LoaderCircle, Images, SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "../ui";
 import { addRepair, dropHealthyRepairs, staleSourceRepairs, thumbnailNeeds } from "./galleryRepair";
 import GalleryCard from "./GalleryCard";
 import ContactSheet from "./ContactSheet";
@@ -33,6 +34,7 @@ export default function Gallery({
   onLoadMore,
   // Shown above the photos, scrolling with them (SubcollectionStrip).
   header = null,
+  emptySearch = null,
   displayMode,
   thumbSize,
   sort,
@@ -492,6 +494,25 @@ export default function Gallery({
       <div className="flex h-full items-center justify-center text-muted">
         <LoaderCircle className="mr-2 h-4 w-4 animate-spin" />
         <span className="text-[13px]">{t("gallery.loading")}</span>
+      </div>
+    );
+  }
+  if (!items.length && emptySearch) {
+    const { query, place, filtered, onClear, onWiden } = emptySearch;
+    return (
+      <div data-testid="gallery-scroll" className="flex h-full flex-col overflow-y-auto bg-app p-2">
+        {header && <div ref={headerRef}>{header}</div>}
+        <div data-testid="gallery-empty-search" className="my-auto flex shrink-0 flex-col items-center px-4 py-6 text-center">
+          <SearchX aria-hidden="true" className="mb-3 h-7 w-7 text-muted2" strokeWidth={1.5} />
+          <div role="status" className="max-w-full">
+            <div className="line-clamp-2 break-words text-[13px] font-semibold text-text" title={query}>{t("gallery.noSearchResults", { query })}</div>
+            <div className="mt-1 truncate text-[12px] text-muted" title={place}>{filtered ? t("gallery.filteredPlace", { place }) : place}</div>
+          </div>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button onClick={onClear}>{t("gallery.clearSearch")}</Button>
+            {onWiden && <Button variant="primary" onClick={onWiden}>{t("gallery.searchAll")}</Button>}
+          </div>
+        </div>
       </div>
     );
   }

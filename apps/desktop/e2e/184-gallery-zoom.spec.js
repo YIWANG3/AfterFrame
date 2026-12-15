@@ -472,7 +472,11 @@ test("left labels follow the existing sort and the gallery's search", async () =
   }
   const search = window.locator("[data-toolbar-search]");
   await search.fill("never-a-match-182");
-  await expect(window.getByText("No assets in this view", { exact: true })).toBeVisible();
+  const miss = window.getByTestId("gallery-empty-search");
+  await expect(miss.getByText("No matches for “never-a-match-182”", { exact: true })).toBeVisible();
+  await expect(miss.getByRole("button", { name: "Clear search" })).toBeVisible();
+  await expect(sheet()).toHaveCount(0);
+  await expect(galleryCards(window)).toHaveCount(0);
   await search.fill("DSC_0000");
   await expect(gallery()).toHaveAttribute("data-count", "1");
   await expect(sheet()).toBeVisible();

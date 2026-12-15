@@ -288,9 +288,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // match once the query lands, whether paged or in the compact index.
   const [indexedScope, setIndexedScope] = useState(null);
   const indexedKey = useMemo(() => indexedScope && scopeKeyOf(indexedScope), [indexedScope]);
-  const [loadedQuery, setLoadedQuery] = useState("");
-  const filteredItems = useMemo(() => typedQuery.trim() === loadedQuery
-    ? items : filterItemsByQuery(items, typedQuery), [items, typedQuery, loadedQuery]);
+  const [loadedBrowse, setLoadedBrowse] = useState(null);
+  const projecting = typedQuery.trim() !== (loadedBrowse?.query ?? "");
+  const filteredItems = useMemo(() => projecting
+    ? filterItemsByQuery(items, typedQuery) : items, [items, typedQuery, projecting]);
 
   // Typed search → scope.query after 250ms. Programmatic scope changes set
   // both at once (browseTo, reveals), so this only fires for keystrokes. The
@@ -541,7 +542,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
-      setLoadedQuery(target.query.trim());
+      setLoadedBrowse({ key, query: target.query.trim() });
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
@@ -738,7 +739,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function installLoadedScope(next, { keepRows = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(null);
-    setLoadedQuery(next.query.trim());
+    setLoadedBrowse({ key: loadedScopeRef.current, query: next.query.trim() });
     setTypedQuery(next.query);
     replaceScope(next);
   }
@@ -1036,6 +1037,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     goTo({ status, collectionId, query, filters: filters && typeof filters === "object" ? filters : {} });
   }
 
+  // A single detour. The origin is local to this destination, so another
+  // sidebar selection or a catalog switch drops it along with the search.
+  function searchAllAssets(personGroup) {
+    goTo({ query: typedQuery, searchOrigin: scope.searchOrigin || { scope, personGroup } });
+  }
+
   function applyFilters(nextFilters) {
     updateScope({ filters: nextFilters && typeof nextFilters === "object" ? nextFilters : {} });
   }
@@ -1251,6 +1258,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     },
     query: typedQuery,
     mapSearch: searchScopeOf(scope, typedQuery),
+    // Never offer to widen a provisional miss. The database may yet return
+    // an alias or a match outside the pages in memory.
+    searchPending: typedQuery.trim() !== scope.query.trim(),
+    searchSettled: !projecting && loadedBrowse?.key === scopeKey && !!typedQuery.trim(),
+    searchAllAssets: !scope.editingRules && isNarrowedScope({ ...scope, query: "" }) ? searchAllAssets : null,
+    returnToSearch: scope.searchOrigin ? () => {
+      goTo(scope.searchOrigin.scope);
+      return scope.searchOrigin.personGroup;
+    } : null,
     setQuery: setTypedQuery,
     filters: scope.filters,
     setFilters: applyFilters,

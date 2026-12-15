@@ -9,6 +9,7 @@ import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
 import {
   CalendarDays,
+  ArrowLeft,
   ChevronDown,
   Plus,
   RotateCw,
@@ -200,6 +201,7 @@ export default function Toolbar({
   // ones above are links back up (onOpenTrail(id)), Finder's path bar.
   titleTrail = null,
   onOpenTrail,
+  onReturnToSearch,
   query,
   setQuery,
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
@@ -322,6 +324,11 @@ export default function Toolbar({
   return (
     <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
       {compact ? null : addMenu}
+      {onReturnToSearch && (
+        <IconButton className="shrink-0" aria-label={t("gallery.returnToSearch")} title={t("gallery.returnToSearch")} onClick={onReturnToSearch}>
+          <ArrowLeft className="h-4 w-4" />
+        </IconButton>
+      )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
         <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
