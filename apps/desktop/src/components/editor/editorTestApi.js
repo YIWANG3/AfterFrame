@@ -942,8 +942,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
       return path ? stickerSrc(path) : null;
     },
-    // R5's fallbacks for the bench (PlanCanvas's layerCanvasFallbacks): { zoomTransform,
-    // holdTextResize }, each off by default. Returns them as they are now.
+    // R5's fallbacks (PlanCanvas's layerCanvasFallbacks): { zoomTransform, holdTextResize },
+    // each on by default since C4's bench; off, for the bench or a spec. Returns them as they
+    // are now.
     setLayerCanvasFallbacks: (fallbacks) => ({ ...h.setLayerCanvasFallbacks(fallbacks ?? {}) }),
     // Each compose of the layer canvas from now (true, which returns each node's size now),
     // or until now (false, which returns them): [{ rasters, held, sizes }], the pictures

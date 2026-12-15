@@ -14,6 +14,9 @@ vi.mock("../render/stickerPictures", () => ({
 import { recorder } from "../render/testing/recordingContext";
 import { LayerCanvas, layerCanvasFallbacks } from "./PlanCanvas";
 
+// Both fallbacks are on (R5's C4 bench); a case of what they replace turns them off.
+const DEFAULT_FALLBACKS = { ...layerCanvasFallbacks };
+
 let r;
 let parentAt; // the stage's corner on the page
 class FakeNode {
@@ -93,7 +96,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  Object.assign(layerCanvasFallbacks, { zoomTransform: false, holdTextResize: false });
+  Object.assign(layerCanvasFallbacks, DEFAULT_FALLBACKS);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -128,7 +131,12 @@ describe("LayerCanvas", () => {
     expect(views().map(({ x, skip }) => [x, skip ? [...skip] : null])).toEqual([[200, null], [240, null], [240, ["t"]]]);
   });
 
-  it("holds everything while the output's size changes, and draws it made at the new size once that has been still 150 ms", async () => {
+  it("are both on", () => {
+    expect(DEFAULT_FALLBACKS).toEqual({ zoomTransform: true, holdTextResize: true });
+  });
+
+  it("without risk 1's fallback, holds everything while the output's size changes, and draws it made at the new size once that has been still 150 ms", async () => {
+    layerCanvasFallbacks.zoomTransform = false;
     const nodes = [{ id: "t", layer: text }];
     await show({ nodes });
     for (const width of [610, 620, 630]) {
@@ -146,7 +154,8 @@ describe("LayerCanvas", () => {
     expect(views().at(-1).hold).toBe(null);
   });
 
-  it("holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one and a text not", async () => {
+  it("without risk 18's fallback, holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one and a text not", async () => {
+    layerCanvasFallbacks.holdTextResize = false;
     const at = (scale, fontSize) => [{ id: "s", layer: outlined(scale) }, { id: "p", layer: plain(scale) }, { id: "t", layer: { ...text, fontSize } }];
     await show({ nodes: at(0.2, 40) });
     await show({ nodes: at(0.25, 50) });
@@ -200,7 +209,6 @@ describe("LayerCanvas", () => {
   });
 
   it("with risk 1's fallback, stretches the canvas by CSS while the output's size changes, and draws once it is still", async () => {
-    layerCanvasFallbacks.zoomTransform = true;
     const nodes = [{ id: "t", layer: text }];
     await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
     await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 } });
@@ -213,6 +221,29 @@ describe("LayerCanvas", () => {
     await wait(150);
     expect(views()).toHaveLength(2);
     expect(canvas.style.transform).toBe("");
+  });
+
+  it("with risk 1's fallback, does not stretch by CSS what the stage's own size changed with (the window): draws it held", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+    await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, size: { width: 1100, height: 770 } });
+    expect(views()).toHaveLength(2);
+    expect(views()[1].hold).toBe(true);
+    expect(handle.canvas.style.transform ?? "").toBe("");
+    await wait(150);
+    expect(views()).toHaveLength(3);
+    expect(views().at(-1).hold).toBe(null);
+  });
+
+  it("with risk 18's fallback, holds a text while it is resized, and draws it made at its size 150 ms after", async () => {
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 40 } }] });
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }] });
+    await wait(50);
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 60 } }] });
+    expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["t"], ["t"]]);
+    await wait(150);
+    expect(views()).toHaveLength(4);
+    expect(views().at(-1).hold).toBe(null);
   });
 
   it("says where each node's block is in css px of the page; keeps drawing when mounted again at once (StrictMode)", async () => {

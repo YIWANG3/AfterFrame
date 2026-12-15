@@ -290,13 +290,15 @@ export function PlanDepthMap({ field, preview, turn, style }) {
 // 1440 at DPR 2 is 14.7 MP).
 const LAYER_CANVAS_PIXELS = 16e6;
 
-/** What the layer canvas falls back to, off unless the bench says a gate is not met (R5's
- *  plan, section 16): `zoomTransform` (risk 1), while a wheel zoom, the window or a frame's
- *  slider changes the output's size, the canvas is not drawn again but moved and stretched
- *  by CSS from where it was last drawn, and drawn once that has stopped; `holdTextResize`
- *  (risk 18), a text resized is drawn stretched until the gesture has stopped, as a sticker
- *  with an outline or shadows is. Set through the test api (setLayerCanvasFallbacks). */
-export const layerCanvasFallbacks = { zoomTransform: false, holdTextResize: false };
+/** What the layer canvas falls back to (R5's plan, section 16), both on: without them the
+ *  bench of R5's C4 did not meet its gates (12.2). `zoomTransform` (risk 1; G5, a wheel zoom
+ *  1.0 to 1.1 ms an event over C0, 0.5 allowed): while a wheel zoom or a frame's slider
+ *  changes the output's size, the stage's own size the same, the canvas is not drawn again
+ *  but moved and stretched by CSS from where it was last drawn, and drawn once that has
+ *  stopped. `holdTextResize` (risk 18; G15, a text with effects resized at the fit 1.6 ms
+ *  an event over C0): a text resized is drawn stretched until the gesture has stopped, as a
+ *  sticker with an outline or shadows is. Set through the test api (setLayerCanvasFallbacks). */
+export const layerCanvasFallbacks = { zoomTransform: true, holdTextResize: true };
 
 /** For e2e (the test api's traceLayerCanvas): while `on`, each compose, the pictures made
  *  so far after it and each node's size (a text's fontSize, a sticker's scale) by id. */
@@ -323,9 +325,11 @@ const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow ||
  * the stage's size changes the backing and draws again in the same effect.
  *
  * While the output's size changes (a wheel zoom, the window, a frame's slider) nothing is
- * made: the nodes are drawn from their pictures, stretched, and made at the new size once it
- * has been still for RESIZE_SETTLE_MS; so is a sticker with an outline or shadows that is
- * resized (乙6). A change of the screen's density makes them again at once. A sticker whose
+ * made: the canvas is stretched by CSS from its last drawing (layerCanvasFallbacks'
+ * zoomTransform; with the window, the nodes are drawn from their pictures, stretched), and
+ * made at the new size once it has been still for RESIZE_SETTLE_MS; so is a sticker with an
+ * outline or shadows that is resized (乙6), and a text (holdTextResize). A change of the
+ * screen's density makes them again at once. A sticker whose
  * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
  * when it has; the fonts' coming makes again what was made before its face had loaded.
  *
@@ -350,7 +354,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
   // how many of its px a css px is: { key, x, y, density, W, H }.
   const placeRef = useRef(null);
-  // What was last drawn: { width, dpr, view, density, transformed }.
+  // What was last drawn: { width, dpr, view, place (placeRef's key), density, transformed }.
   const drawnRef = useRef(null);
   // The draw once what is held has been still (settle), the next frame's while there are
   // pictures still to make (frame), and until when the output's size is held (zoomUntil).
@@ -446,8 +450,10 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     const hold = heldNow(view, now);
     const last = drawnRef.current;
     // Risk 1's fallback: while the output's size changes, the last drawing moved and
-    // stretched to where the output is now (about its corner), and nothing drawn.
-    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.density === place.density) {
+    // stretched to where the output is now (about its corner), and nothing drawn. Not when
+    // the stage's size changed too (the window): the canvas's css box is another, and a
+    // drawing stretched to it would be stretched twice; that is drawn held.
+    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density) {
       const k = view.width / last.view.width;
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
       canvas.style.transformOrigin = "0 0";
@@ -482,7 +488,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
       });
     }
-    drawnRef.current = { width: view.width, dpr, view, density: place.density, transformed: false };
+    drawnRef.current = { width: view.width, dpr, view, place: place.key, density: place.density, transformed: false };
     const { queued, waiting } = compositor.stats();
     if (queued > 0) nextFrame();
     for (const path of waiting) {

@@ -652,9 +652,10 @@ async function traced(box, dx, dy, steps) {
 // where it is. Dragged, a text is made never, nor once it is let go of. A sticker with a
 // 16 px outline resized is drawn from the picture it had, stretched, while its size
 // changes, and made once at its size 150 ms after (the gesture is over well within that:
-// Playwright's steps are ms apart). A text resized is made at once at each size it is
-// composed at (the trace: each compose's sizes), and no more once it stops.
-test("8: a drag makes no picture; a sticker with an outline resized is made once, after; a text at each size it had", async () => {
+// Playwright's steps are ms apart). So is a text resized, since C4's bench (risk 18's
+// fallback, holdTextResize: a text with effects made at each size it went through was
+// 1.6 ms an event over C0 at the fit, G15); before, it was made at each size at once.
+test("8: a drag makes no picture; a sticker with an outline and a text resized are each made once, after", async () => {
   test.setTimeout(90_000);
   await open(photos.paper);
   const outlined = {
@@ -708,12 +709,13 @@ test("8: a drag makes no picture; a sticker with an outline resized is made once
   const afterGrow = (await layerCanvas()).rasters;
   const during = grown.length ? grown.at(-1).rasters - before : 0;
   const endSize = (await state()).layers.find((layer) => layer.id === "moved").fontSize;
-  note("8 text: composes, the sizes it was drawn at (on the output), the pictures made while it was resized and once still; its font size before and after", {
-    composes: grown.length, sizes: sizes.map((v) => round(v, 3)), during, after: afterGrow - before, fontSize: [startSize, endSize],
+  note("8 text: composes, the sizes it was composed at (on the output), held, the pictures made while it was resized and once still; its font size before and after", {
+    composes: grown.length, sizes: sizes.map((v) => round(v, 3)), held: grown.filter((c) => c.held === true || c.held?.includes("moved")).length,
+    during, after: afterGrow - before, fontSize: [startSize, endSize],
   });
   expect(sizes.length, "resized as it went").toBeGreaterThan(1);
-  if (during !== sizes.length) problems.push(`text: ${during} made while it was resized, for ${sizes.length} sizes`);
-  if (afterGrow - before !== during) problems.push(`text: ${afterGrow - before - during} more made once it was still`);
+  if (grown.some((c) => c.rasters !== before)) problems.push(`text: ${during} made while it was resized, for ${sizes.length} sizes`);
+  if (afterGrow - before !== 1) problems.push(`text: ${afterGrow - before} made once it was still, not 1`);
   expect(problems).toEqual([]);
 });
 
