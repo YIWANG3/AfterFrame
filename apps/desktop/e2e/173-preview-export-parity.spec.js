@@ -556,10 +556,18 @@ let barIdInk = null;
 async function barIdWords() {
   if (barIdInk) return barIdInk;
   const { layout, file, area, screen, k } = await barIdSaved();
-  const saved = await fileRaw(file, area.width, area.height);
+  // The file at its own pixels, not resized to the screen's. It is saved at the artboard's
+  // width on screen, and its height follows from that width, where the stage puts the
+  // artboard's corner and size each on whole screen px: the two heights can be a px apart
+  // (R5's C4, a window 894 css px high: 1335 on screen, 1334 in the file at 1805 wide).
+  // Resized 1334 to 1335 the file's words were resampled, and read 29.63 against the stage's
+  // where unresized they read 4.55 (as a window of 893, where both are 1333, reads 6.65).
+  const saved = await toRaw(sharp(file));
+  expect(saved.width, "the file as wide as the artboard on screen").toBe(area.width);
+  expect(Math.abs(saved.height - area.height), "the file as high as the artboard on screen, to a px").toBeLessThanOrEqual(1);
   const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
-  const band = { x: 0, y: photoBottom, w: area.width, h: area.height - photoBottom };
-  const paper = pixelAt(saved, 2, area.height - 3).slice(0, 3);
+  const band = { x: 0, y: photoBottom, w: area.width, h: Math.min(area.height, saved.height) - photoBottom };
+  const paper = pixelAt(saved, 2, saved.height - 3).slice(0, 3);
   const { best, at } = bestInk(screen, saved, band, paper, 16);
   const heights = { screen: inkHeight(screen, band, paper), file: inkHeight(saved, band, paper) };
   const pictures = [];
