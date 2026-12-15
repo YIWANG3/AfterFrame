@@ -16,7 +16,7 @@ import { isOverlayLayer } from "../layerStack";
 import { apart, elementFields, isLayer, layersOnBoard, offBoardIds, placedFields, quadOfBox, quadOfLayer, within } from "./boardLayers";
 import { boardOf, photoOf, putBack, removeNode, sameItems, setBoardChildren, setNodeFields } from "./commands";
 import { addPlaced, componentOf, frameOf, placedOf, replaceOnBoard, setHidden, setOverride } from "./frameCommands";
-import { resolveArtboard } from "./layout";
+import { boundTextOf, resolveArtboard } from "./layout";
 import { FRAME_ID, withOwnIds } from "./legacy";
 import { boardOf as boardBox, isOnPhoto, legacyFromNode, placedFromLegacy } from "./legacyLayers";
 
@@ -71,6 +71,16 @@ const SAID_BY = {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The words a text attached to `photo` and bound to a photo's data is laid out with
+ *  (layout.js boundTextOf, as the whole layout has them); undefined for any other node.
+ *  `sids`: the layout's, of a photo it is bound to that is not this one. */
+export function attachedWordsOf(node, photo, sids, env) {
+  if (node.type !== "text" || !node.bind) return undefined;
+  const from = node.bind.from ?? "driver";
+  const sid = from === "driver" || from === photo.id ? photo.source.sid : sids?.[from];
+  return boundTextOf(node, sid, env);
+}
+
 /**
  * Reads and writes the frame's layers of one photo's documents. What writes returns the
  * next document, which is the same one where nothing of it is changed.
@@ -111,8 +121,35 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
   let laidOut = []; // [{ parts, layout }], the last few, the newest first
   const byDoc = new WeakMap(); // doc → { parts, layout }
 
-  /** Where everything on the artboard is, without what is attached to the photo. The same
-   *  object for as long as nothing of it is another. */
+  // The words of the texts attached to the photo that are bound to its data, as the whole
+  // layout has them (layout.js boundTextOf), in `texts`: the tools, the stage and the file
+  // read them there (legacyLayers.withLaidOutWords), not the words last stored (review
+  // N43). A layout with them is the same object for as long as they are the same words.
+  const worded = new WeakMap(); // layout → Map(their words → the layout with them)
+  function withAttachedWords(doc, layout) {
+    const photo = photoOf(doc);
+    const now = env();
+    const texts = {};
+    let key = "";
+    for (const node of photo.children) {
+      const words = attachedWordsOf(node, photo, layout.sids, now);
+      if (words === undefined) continue;
+      texts[node.id] = words;
+      key += `${node.id}\u0000${words}\u0001`;
+    }
+    if (!key) return layout;
+    if (!worded.has(layout)) worded.set(layout, new Map());
+    const made = worded.get(layout);
+    if (!made.has(key)) {
+      if (made.size >= KEPT) made.delete(made.keys().next().value);
+      made.set(key, { ...layout, texts: { ...layout.texts, ...texts } });
+    }
+    return made.get(key);
+  }
+
+  /** Where everything on the artboard is, without what is attached to the photo but the
+   *  words of its texts bound to the photo's data (withAttachedWords). The same object for
+   *  as long as nothing of it is another. */
   function layoutOf(doc) {
     const parts = partsOf(doc);
     const isKnown = (item) => !!item && sameItems(item.parts, parts) === item.parts;
@@ -122,7 +159,7 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     const hit = (isKnown(known) ? known : laidOut.find(isKnown)) ?? { parts, layout: layOut(withoutAttached(doc), env()) };
     if (laidOut[0] !== hit) laidOut = [hit, ...laidOut.filter((item) => item !== hit)].slice(0, KEPT);
     byDoc.set(doc, hit);
-    return hit.layout;
+    return withAttachedWords(doc, hit.layout);
   }
 
   // ── Reading ─────────────────────────────────────────────────────────────────

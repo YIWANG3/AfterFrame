@@ -11,7 +11,7 @@
 // (doc/shownBasis.js, R4); R5 draws them from the plan, and maps a node the same way.
 
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { legacyFromAttached, legacyFromNode } from "../doc/legacyLayers";
+import { legacyFromAttached, legacyFromNode, withLaidOutWords } from "../doc/legacyLayers";
 import { scaledNodeSizes } from "../doc/nodeSizes";
 import { projectAttached } from "../doc/projectLayers";
 import { scaledSizes } from "../layerSizeFields";
@@ -76,7 +76,7 @@ export function drawablesOf(plan, { layout = plan.layout, blobs }) {
     turn: degrees(Math.atan2(b, a)), k: (frames.s2.w * image.k) / plan.size.w,
   };
   return drawnNodes(plan).map(({ id, from, node }) => {
-    if (from === "attached") return { id, layer: onTarget(legacyFromAttached(node, frames, { blobs }), projectAttached(node, ctx), ctx) };
+    if (from === "attached") return { id, layer: onTarget(legacyFromAttached(withLaidOutWords(node, layout?.texts), frames, { blobs }), projectAttached(node, ctx), ctx) };
     const projected = node.place ? projectPlaced(node, ctx) : projectAttached(node, ctx);
     return { id, layer: onTarget(legacyFromNode(node, frames, layout, { blobs }), projected, ctx) };
   });

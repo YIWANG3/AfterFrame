@@ -8,7 +8,7 @@ import { extent } from "../frameUserTemplates";
 import { layerSize, scaledSizes } from "../layerSizeFields";
 import { applyTextCase } from "../textState";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
-import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode } from "./legacyLayers";
+import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode, withLaidOutWords } from "./legacyLayers";
 import { pictureShapeOf } from "./layout";
 import { logoPicture, pictureFromLegacy } from "./pictures";
 
@@ -80,7 +80,7 @@ export function offBoardIds(doc, { frames, layout, measure, blobs, pictureSize }
   const placed = board.children.filter((node) => isLayer(node) && isOffBoard(layout, node.id));
   const attached = (photo?.children ?? []).filter((node) => (layout.boxes[node.id]
     ? isOffBoard(layout, node.id)
-    : isAttachedOffBoard(legacyFromAttached(node, frames, { blobs }), { frames, layout, measure, pictureSize, blobs })));
+    : isAttachedOffBoard(legacyFromAttached(withLaidOutWords(node, layout.texts), frames, { blobs }), { frames, layout, measure, pictureSize, blobs })));
   return [...placed, ...attached].map(({ id }) => id);
 }
 
