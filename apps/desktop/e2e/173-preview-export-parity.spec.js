@@ -369,6 +369,17 @@ test("the sharp raster: the stage's picture at its own density is the file's", a
 
 // ── 9: depth ─────────────────────────────────────────────────────────────────
 
+// 9 and 9b: renderPreviewAt's layers against the file, the mean difference at each scale
+// (from R5's C2 drawn by a compositor of renderPreviewAt's own, placed with the file's own
+// calls). At 1 the two are drawn alike: 0 for both on a dev Mac in the default and CI
+// windows (C2, 2026-12-14), and 0 for 9b on CI's windows-latest in software (R5's draft PR
+// #625, C1's drawing). At 0.5 the file is resized and the layers drawn at half the size:
+// 9b 0.5 on the Mac, 0.557 on windows-latest; 9 0.029. What the limits catch (C2's review,
+// the Mac): 9b with a node behind the subject 3 px off on its canvas reads 0.337 at 1 and
+// 1.149 at 0.5; with every node at half the density, 0.367 and 1.352. 9's sticker covers
+// the photo in one grey, so only where it is hidden shows: neither of those moves it.
+const LAYERS_PARITY = { 1: 0.1, 0.5: 1 };
+
 // A depth field of the test's own (131-depth-follows-geometry's): the right half near.
 async function nearOnTheRight() {
   const size = 64;
@@ -409,7 +420,7 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
     note(`at ${scale}: mean difference, renderPreviewAt with the layer against the file`, round(diff));
     note(`at ${scale}: and without it`, round(bare));
     expect(bare, `the layer is what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
-    expect(diff, `at ${scale}`).toBeLessThanOrEqual(2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(LAYERS_PARITY[scale]);
   }
   // On the screen, where the stage's layers are still the DOM's: the layer is where it is
   // in the file.
@@ -480,7 +491,7 @@ test("9b: renderPreviewAt's layers are the file's: glows, shadows, outlines, a g
     note(`9b at ${scale}: mean difference, renderPreviewAt with its layers against the file`, round(diff));
     note(`9b at ${scale}: and without them`, round(bare));
     expect(bare, `the layers are what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
-    expect(diff, `at ${scale}`).toBeLessThanOrEqual(2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(LAYERS_PARITY[scale]);
   }
   // Behind the subject indeed: the sticker behind it is drawn over the far half (left of
   // the middle) and not over the near one, in renderPreviewAt as in the file.
