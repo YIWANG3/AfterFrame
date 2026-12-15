@@ -2,6 +2,8 @@
 // return, the facet-condition schema and parser search_assets and smart
 // collection rules have in common, and the thumbnail URL.
 
+const { needsSearchMode } = require("../../../shared/searchTerms.mjs");
+
 function thumbnailUrl(port, assetId) {
   return `http://127.0.0.1:${port}/assets/${assetId}`;
 }
@@ -151,7 +153,8 @@ function facetFiltersFrom(source, { groups = true } = {}) {
 // manage_collections `rules` → what the sidecar stores for a smart collection.
 function smartRulesFrom(rules) {
   if (!rules || typeof rules !== "object") throw new Error("rules is required for a smart collection.");
-  return { status: rules.status || "all", search: rules.query ? String(rules.query) : "", filters: facetFiltersFrom(rules) };
+  const search = rules.query ? String(rules.query).trim() : "";
+  return { status: rules.status || "all", search, ...(needsSearchMode(search) && { search_mode: "terms" }), filters: facetFiltersFrom(rules) };
 }
 
 // The schema of the conditions above that search_assets and smart collection

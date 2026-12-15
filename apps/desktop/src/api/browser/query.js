@@ -2,6 +2,7 @@
 // search clause, facet filters and smart-collection rules (db/browse.py,
 // db/facets.py), as predicates over asset records.
 
+import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
 import { filterExtensions } from "../../../shared/formats.mjs";
 import { assets, fileExt, folderAssetIds, normalizeTag } from "./state";
 import { aliasesOf, groups as tagGroups, tagEntry } from "./tags";
@@ -31,20 +32,19 @@ export function matchesRules(asset, rules, depth = 0) {
   if (!rules || depth >= 4) return true;
   if (rules.status === "rated" && !(asset.app_rating > 0)) return false;
   if (rules.status === "matched") return false;
-  if (rules.search && !matchesSearch(asset, rules.search)) return false;
+  if (rules.search && !matchesSearch(asset, rules.search, rules.search_mode !== "terms")) return false;
   if (!matchesFacetFilters(asset, rules.filters || {})) return false;
   return matchesRules(asset, rules.base, depth + 1);
 }
 
 // Sidecar _search_clause fields, minus paths: stem, camera/lens, annotation
 // caption/detected_text/tags.
-export function matchesSearch(asset, search) {
-  const q = String(search).toLowerCase();
+export function matchesSearch(asset, search, legacy = false) {
+  const terms = legacy ? [String(search).toLowerCase()] : searchTerms(search);
   const meta = asset.image_metadata || {};
   const ann = asset.annotation;
-  return [asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text]
-    .some((v) => v && String(v).toLowerCase().includes(q))
-    || (asset.tags || []).some((t) => String(t).toLowerCase().includes(q) || aliasesOf(t).some((alias) => alias.includes(q)));
+  const tags = (asset.tags || []).flatMap((tag) => [tag, ...aliasesOf(tag)]);
+  return matchesTerms([asset.stem, meta.camera_model, meta.lens_model, asset.userDescription, ann?.caption, ann?.detected_text, ...tags], terms);
 }
 
 // Mirrors the sidecar's facet filter semantics (db/browse.py _facet_clauses),

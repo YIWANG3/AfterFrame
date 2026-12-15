@@ -121,6 +121,14 @@ class SmartCollectionTests(unittest.TestCase):
         out = normalize_rules({"filters": {"camera": "X-T3", "lens": "", "tag": None}, "sort": "rating-desc"})
         self.assertEqual(out, {"version": 1, "status": "all", "search": "", "filters": {"camera": "X-T3"}, "sort": "rating-desc"})
 
+    def test_search_version_distinguishes_terms_from_legacy_and_unknown_rules(self):
+        terms = normalize_rules({"search": "tree sky", "search_mode": "terms"})
+        self.assertEqual(terms["version"], 2)
+        self.assertEqual(parse_rules(json.dumps(terms)), terms)
+        self.assertEqual(normalize_rules({"search": "tree sky"})["version"], 1)
+        for invalid in ({"version": 3}, {"version": 2, "search_mode": None}, {"search_mode": "unknown"}):
+            self.assertIsNone(parse_rules(json.dumps({**terms, **invalid})))
+
     def test_every_facet_key_is_one_the_clause_builder_reads(self):
         # FACET_KEYS is what rules are validated against; a key listed there
         # but ignored by _facet_clauses would save a condition that does nothing.

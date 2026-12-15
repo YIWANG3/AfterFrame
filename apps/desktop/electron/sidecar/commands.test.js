@@ -3,6 +3,32 @@ const assert = require("node:assert/strict");
 
 const { createSidecarCommands } = require("./commands");
 
+test("a filename fragment beginning with a dash stays a search value in every view", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  const search = "--status";
+  await commands.browseImages({ search });
+  await commands.browseCollection("c", { search });
+  await commands.locateImageAsset({ assetId: "a", search });
+  await commands.browseMapPoints({ search });
+  await commands.facetValues({ search });
+  await commands.searchFacet({ field: "camera", search });
+  assert.equal(asked.length, 6);
+  for (const argv of asked) assert.ok(argv.includes("--search=--status"), argv[0]);
+  await commands.searchFacet({ field: "tag", q: "-night" });
+  await commands.listTags({ query: "--status" });
+  assert.ok(asked[6].includes("--q=-night"));
+  assert.ok(asked[7].includes("--query=--status"));
+});
+
+test("MCP smart collections only need a newer reader for the new search syntax", () => {
+  const { smartRulesFrom } = require("../mcp/tools/shared");
+  assert.equal(smartRulesFrom({ query: "sunset" }).search_mode, undefined);
+  for (const query of ["京都 夜景", "DSC_1", "100%", '"sunset"']) {
+    assert.equal(smartRulesFrom({ query }).search_mode, "terms");
+  }
+});
+
 test("an overwritten photo is taken in by the resident sidecar, and when that is busy by a process that waits", async () => {
   const asked = [];
   const commands = createSidecarCommands(

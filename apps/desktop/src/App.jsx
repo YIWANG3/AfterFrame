@@ -45,7 +45,7 @@ import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
-import { filtersWith, refinementCount } from "./hooks/workspaceLogic";
+import { activeFilterCount, filtersWith, refinementCount } from "./hooks/workspaceLogic";
 import { diskDeleteSummary } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
@@ -237,7 +237,6 @@ export default function App() {
   const mapDrawer = useMapDrawer({
     workspaceRef,
     filters: workspace.filters,
-    activeCollectionId: workspace.activeCollectionId,
     splitRef: workspaceSplitRef,
     pushToast,
   });
@@ -1431,6 +1430,12 @@ export default function App() {
   const activeSmartCollection = workspace.activeSmartCollectionId
     ? (workspace.collections || []).find((c) => c.collection_id === workspace.activeSmartCollectionId) || null
     : null;
+  const galleryTitle = workspace.activeCollectionId
+    ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
+    : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
+    : (activeSmartCollection?.name
+      || (workspace.similarTo ? tNav("browse.similar")
+        : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))));
   // A view of missing originals (the filter bar's Missing files, in any
   // place, or a smart collection saved with it): its bar relinks or removes
   // them in bulk.
@@ -1939,12 +1944,12 @@ export default function App() {
                     .map((id) => ({ id, name: workspace.collections.find((c) => c.collection_id === id)?.name || "" }))
                   : null}
                 onOpenTrail={(id) => workspace.selectCollection(id)}
-                title={workspace.activeCollectionId
-                  ? (pathOf(workspace.collections, workspace.activeCollectionId) || "Folder")
-                  : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
-                  : (activeSmartCollection?.name
-                    || (workspace.similarTo ? tNav("browse.similar")
-                      : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))))}
+                title={galleryTitle}
+                onReturnToSearch={workspace.returnToSearch ? () => {
+                  const { scope, personGroup } = workspace.returnToSearch();
+                  setPeopleGroup(personGroup);
+                  if (scope.filters.geo && !scope.filters.geo.label && !mapExpanded) mapDrawer.restoreViewport(scope.filters.geo);
+                } : null}
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
@@ -2058,9 +2063,9 @@ export default function App() {
                   status={workspace.status}
                   collectionId={workspace.activeCollectionId}
                   includeDescendants={workspace.includeDescendants}
-                  search={workspace.query}
+                  search={workspace.mapSearch.search}
                   filters={workspace.filters}
-                  base={workspace.activeBase}
+                  base={workspace.mapSearch.base}
                   catalogKey={workspace.info?.catalogPath || null}
                   refreshToken={workspace.catalogRevision}
                   onViewportChange={mapDrawer.handleViewportChange}
@@ -2083,6 +2088,11 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
+                  emptySearch={!currentItems.length && workspace.searchSettled ? {
+                    query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
+                    onClear: () => workspace.setQuery(""),
+                    onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
+                  } : null}
                   header={workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
                     <SubcollectionStrip
                       collections={workspace.collections}
@@ -2103,7 +2113,7 @@ export default function App() {
                   onClearSelection={clearSelection}
                   onPrepareDragSelection={prepareDragSelection}
                   onLayoutItemsChange={updateLayout}
-                  loading={workspace.browserLoading}
+                  loading={workspace.browserLoading || (!currentItems.length && workspace.searchPending)}
                   browserReady={workspace.browserReady}
                   loadingMore={workspace.browserLoadingMore}
                   hasMore={workspace.browserHasMore}

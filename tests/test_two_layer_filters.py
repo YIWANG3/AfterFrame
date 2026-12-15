@@ -11,6 +11,7 @@ from media_workspace.db.browse import (
     count_image_assets,
     get_facet_values,
     locate_image_asset,
+    search_facet_values,
 )
 from media_workspace.db.collections import add_collection_items, create_collection, list_collections
 from media_workspace.db.smart_rules import normalize_rules
@@ -63,6 +64,62 @@ class TwoLayerTests(unittest.TestCase):
         # A refinement can never reach outside the base: d is five stars, not urban.
         self.assertNotIn("d", self.stems(base=urban, filters={"rating_min": 5}))
         self.assertEqual(self.stems(base=urban, search="canon"), [])
+
+    def test_all_search_terms_can_match_different_fields_in_every_scope(self):
+        query = "  night　 CFV   urban "
+        self.assertEqual(self.stems(search=query), ["a", "c"])
+        self.assertEqual(self.stems(search='CFV "night" urban'), ["a", "c"])
+        self.assertEqual(self.stems(search='“urban night”'), [])
+        self.assertEqual(self.stems(search='CFV night missing'), [])
+        self.assertEqual(self.stems(search=" ".join(["CFV"] * 1100)), ["a", "b", "c"])
+        # Distinct words must also fit in one query. Repetitions alone are
+        # deduplicated before the SQL is built.
+        pasted = " ".join(f"word-{i}!" for i in range(1100))
+        self.connection.execute("UPDATE assets SET user_description = ? WHERE stem = 'b'", (pasted,))
+        self.assertEqual(self.stems(search=pasted), ["b"])
+        self.assertEqual(self.stems(search=pasted + " absent"), [])
+        self.assertEqual(count_image_assets(self.connection, "all", search=query), 2)
+        self.assertEqual(locate_image_asset(self.connection, "image_c", search=query, sort="name-asc"), 1)
+        self.assertEqual(locate_image_asset(self.connection, "image_d", search=query), None)
+        self.assertEqual([row["value"] for row in get_facet_values(self.connection, search=query)["cameras"]], ["CFV"])
+        folder = create_collection(self.connection, "Trip", "manual")
+        add_collection_items(self.connection, folder["collection_id"], ["image_a", "image_b", "image_d"])
+        self.assertEqual([r["stem"] for r in browse_collection(self.connection, folder["collection_id"], search=query)], ["a"])
+
+    def test_filename_punctuation_is_literal_and_quotes_keep_a_phrase_together(self):
+        for stem, label in [("a", "DSC_0012 100%! Blue Moon"), ("b", "DSC00012 100x! Blue Sky Moon")]:
+            self.connection.execute("UPDATE assets SET user_description = ? WHERE stem = ?", (label, stem))
+        self.assertEqual(self.stems(search="DSC_0012"), ["a"])
+        self.assertEqual(self.stems(search="100%!"), ["a"])
+        self.assertEqual(self.stems(search="moon blue"), ["a", "b"])
+        self.assertEqual(self.stems(search='night "Blue Moon"'), ["a"])
+        self.assertEqual(self.stems(search='“Blue Moon” urban'), ["a"])
+        self.assertEqual(self.stems(search='""'), [])
+
+    def test_new_smart_keywords_and_nested_legacy_phrases_keep_their_own_matching_rules(self):
+        self.assertEqual(self.stems(base={"search": "urban night"}), [])
+        self.assertEqual(self.stems(base={"search": "C_V"}), ["a", "b", "c"])
+        rules = {"search": "urban night", "search_mode": "terms", "base": {"search": "C_V"}}
+        create_collection(self.connection, "New inside old", "smart", json.dumps(rules))
+        saved = next(c for c in list_collections(self.connection) if c["name"] == "New inside old")
+        self.assertEqual(saved["item_count"], 2)
+        self.assertEqual(saved["rules"]["version"], 2)
+        self.assertEqual(saved["rules"]["base"]["version"], 1)
+        self.assertEqual(self.stems(base=saved["rules"]), ["a", "c"])
+        self.assertEqual(self.stems(base={"search": "C_V", "search_mode": "terms"}), [])
+
+    def test_terms_in_nested_queries_are_independent_and_share_whitespace_rules(self):
+        self.connection.execute("UPDATE assets SET user_description = 'one two three four five six' WHERE stem = 'b'")
+        base = {"search": "one two three four five", "search_mode": "terms"}
+        self.assertEqual(self.stems(base=base, search="six\ufeffthree two CFV urban"), ["b"])
+        self.assertEqual(self.stems(base=base, search="six three two CFV missing"), [])
+
+    def test_facet_suggestions_match_punctuation_literally(self):
+        for tag in ("100%!", "1000!", "DSC_1", "DSC01"):
+            self.connection.execute("INSERT INTO asset_tags (asset_id, tag, source) VALUES ('image_a', ?, 'user')", (tag,))
+        for q, expected in (("100%!", "100%!"), ("_", "DSC_1")):
+            self.assertEqual([r["value"] for r in search_facet_values(self.connection, "tag", q)], [expected])
+        self.assertEqual(search_facet_values(self.connection, "camera", "C_V"), [])
 
     def test_the_same_key_in_both_layers_means_both_must_hold(self):
         # Merging {tag: urban} with {tag: night} would keep one. Layers keep both.

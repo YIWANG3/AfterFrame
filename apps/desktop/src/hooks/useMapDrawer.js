@@ -24,7 +24,7 @@ export function defaultMapHeight() {
 adoptLegacyPref("afterframe-map-expanded", "map.expanded", (raw) => raw === "true");
 adoptLegacyPref("afterframe-map-height", "map.height", Number);
 
-export default function useMapDrawer({ workspaceRef, filters, activeCollectionId, splitRef, pushToast }) {
+export default function useMapDrawer({ workspaceRef, filters, splitRef, pushToast }) {
   const { t: tNav } = useTranslation("nav");
   const [mapExpanded, setMapExpanded] = usePref("map.expanded", false, bool);
   const [mapHeight, setMapHeightPref] = usePref("map.height", defaultMapHeight(), intIn(MAP_MIN_HEIGHT, 10_000));
@@ -100,17 +100,8 @@ export default function useMapDrawer({ workspaceRef, filters, activeCollectionId
     setMapFitBounds({ west, south, east, north });
   }, [mapExpanded, placeKey]);
 
-  // Entering a collection drops it too: the viewport belongs to wherever the
-  // user was looking before, and a folder opened through it would look empty
-  // for no visible reason. Moving the map inside the folder filters it afresh.
-  useEffect(() => {
-    if (!activeCollectionId) return;
-    const current = workspaceRef.current.filters;
-    if (!current?.geo) return;
-    const { geo: _geo, ...rest } = current;
-    workspaceRef.current.setFilters(rest);
-  }, [activeCollectionId, workspaceRef]);
-
+  // goTo clears filters on ordinary collection navigation. A restored
+  // search brings its own bounds, so do not clear them on collectionId.
   return {
     mapExpanded,
     setMapExpanded,
@@ -122,6 +113,10 @@ export default function useMapDrawer({ workspaceRef, filters, activeCollectionId
     setMapResizing,
     mapFlyTo,
     mapFitBounds,
+    restoreViewport: (bounds) => {
+      setMapExpanded(true);
+      setMapFitBounds({ ...bounds });
+    },
     showMapFor,
     jumpToAssetLocation,
     handleViewportChange,

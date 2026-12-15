@@ -57,6 +57,25 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
   await expect(page.getByText("ISO 3200")).toBeVisible();
 });
 
+test("search combines EXIF and filename, keeps phrases together and recovers from no matches", async ({ page }) => {
+  const names = ["DSC_0012 Blue Moon.jpg", "DSC00012 Blue Full Moon.jpg"];
+  await dropFiles(page, [FIXTURE, FIXTURE2], { names });
+  const [first, second] = names.map((name) => card(page, name.slice(0, -4)));
+  await expect(first).toBeVisible({ timeout: 15_000 });
+  await expect(second).toBeVisible();
+  const input = page.locator("[data-toolbar-search]");
+  await input.fill('DSC_0012 "blue moon" 6D');
+  await expect(second).toBeHidden();
+  await expect(first).toBeVisible();
+  await input.fill('DSC00012 "blue moon"');
+  const empty = page.getByTestId("gallery-empty-search");
+  await expect(empty).toContainText("All Assets");
+  await expect(empty.getByRole("button", { name: "Search All Assets" })).toHaveCount(0);
+  await empty.getByRole("button", { name: "Clear search" }).click();
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+});
+
 test("a second drop while the first photo decodes imports both photos", async ({ page }) => {
   await page.evaluate(() => {
     const decode = window.createImageBitmap;

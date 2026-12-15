@@ -60,6 +60,36 @@ test("a rating filter narrows the folder, and clearing it brings the folder back
   await expect(cards()).toHaveCount(4);
 });
 
+test("an empty search can widen to All Assets, return to the filtered collection and clear only the words", async () => {
+  const w = ctx.window;
+  const input = w.locator("[data-toolbar-search]");
+  const query = members[3].stem;
+  await w.getByTitle("Rating ≥ 5").click();
+  await expect(cards()).toHaveCount(2);
+  await input.fill(query);
+  const empty = w.getByTestId("gallery-empty-search");
+  await expect(empty).toContainText(query);
+  await expect(empty).toContainText("Filter me");
+  await expect(empty).toContainText("Filters applied");
+  if (process.env.AF_EMPTY_SEARCH_SHOT) await w.screenshot({ path: process.env.AF_EMPTY_SEARCH_SHOT });
+  await empty.getByRole("button", { name: "Search All Assets" }).click();
+  await expect(w.getByTestId("gallery-title")).toHaveText("All Assets");
+  await expect(input).toHaveValue(query);
+  await expect(cards()).toHaveCount(1);
+  expect(await cardIds()).toEqual([members[3].id]);
+  const back = w.getByRole("button", { name: "Back to previous search" });
+  await back.click();
+  await expect(back).toHaveCount(0);
+  await expect(empty).toContainText("Filter me");
+  await expect(input).toHaveValue(query);
+  await empty.getByRole("button", { name: "Clear search" }).click();
+  await expect(input).toHaveValue("");
+  await expect(cards()).toHaveCount(2);
+  expect(await cardIds()).toEqual(members.slice(0, 2).map((m) => m.id).sort());
+  await w.getByRole("button", { name: /^Clear/ }).click();
+  await expect(cards()).toHaveCount(4);
+});
+
 test("search inside a folder is answered by the catalog, not just the loaded page", async () => {
   const target = members[3];
   await ctx.window.getByPlaceholder("Search").fill(target.stem);
