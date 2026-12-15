@@ -584,10 +584,11 @@ class PreviewService:
                             self.space.check(directory)
                         while to_render and len(futures) < _MAX_WORKERS:
                             row, row_force = to_render.pop()
-                            futures[pool.submit(render_and_measure, row, row_force)] = (row, row_force)
+                            waits = self.space.wait_count if self.space else 0
+                            futures[pool.submit(render_and_measure, row, row_force)] = (row, row_force, waits)
                         done, _ = wait(futures, return_when=FIRST_COMPLETED)
                         for future in done:
-                            row, row_force = futures.pop(future)
+                            row, row_force, waits = futures.pop(future)
                             try:
                                 result, measured, swatches = future.result()
                                 if swatches:
@@ -624,7 +625,8 @@ class PreviewService:
                                 # code. Probe both volumes again before blaming the
                                 # photo. A render in flight can fail while another
                                 # worker is waiting and the disk has since recovered.
-                                if _full(error) or space_issue(directory) or space_issue(self.catalog.root):
+                                waited = self.space and waits != self.space.wait_count and row["asset_id"] not in retried
+                                if waited or _full(error) or space_issue(directory) or space_issue(self.catalog.root):
                                     if not self.space or row["asset_id"] in retried:
                                         raise
                                     retried.add(row["asset_id"])

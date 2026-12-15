@@ -145,8 +145,16 @@ async function transferFiles({ entries, dest, mode, catalogPath, relinkMoved, on
       const target = path.join(destDir, names[i]);
       try {
         if (i === 0 && going.length > 1) {
-          const sizes = await Promise.all(going.map((f) => fs.promises.stat(f.path)));
-          await requireSpace(destDir, sizes.reduce((sum, stat) => sum + stat.size, 0));
+          // Moves on this volume normally add hard links. Any fallback
+          // copy still checks its own size before creating a destination.
+          const device = mode === "move" ? (await fs.promises.stat(destDir)).dev : null;
+          const sizes = await Promise.all(going.map(async (member) => {
+            const stat = await fs.promises.stat(member.path);
+            if (device != null && stat.dev === device && !isDerivedFile(member.path, catalogPath)) return 0;
+            return stat.size;
+          }));
+          const bytes = sizes.reduce((sum, size) => sum + size, 0);
+          if (bytes) await requireSpace(destDir, bytes);
         }
         const move = mode === "move" && !isDerivedFile(file.path, catalogPath);
         const stage = move

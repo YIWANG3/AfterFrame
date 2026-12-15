@@ -48,6 +48,7 @@ class JobSpace:
         database = connection.execute("PRAGMA database_list").fetchone()[2]
         self.catalog_dir = Path(database).parent if database else None
         self.next_check: dict[Path, float] = {}
+        self.wait_count = 0
 
     def recheck(self) -> None:
         """Do not use a cached probe after a worker reports a write failure."""
@@ -67,6 +68,7 @@ class JobSpace:
         self.next_check[directory] = time.monotonic() + 1
 
     def _wait(self, directory: Path, issue: str) -> None:
+        self.wait_count += 1
         shown = None
         heartbeat = 0.0
         reason: str | None = issue

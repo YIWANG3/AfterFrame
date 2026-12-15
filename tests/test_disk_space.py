@@ -210,3 +210,37 @@ class DiskSpaceTest(unittest.TestCase):
             service._atomic(target, render)
         self.assertEqual(target.read_bytes(), b"previous")
         self.assertEqual(list(target.parent.iterdir()), [target])
+
+    def test_retry_opaque_native_failure_collected_after_a_space_wait(self) -> None:
+        from concurrent.futures import wait
+
+        source = self.root / "native.jpg"
+        Image.new("RGB", (10, 10)).save(source)
+        register_image_file(self.conn, self.catalog, source)
+        job_id = create_job(self.conn, "preview", status="running")["job_id"]
+        space = JobSpace(self.conn, job_id, lambda: None)
+        service = PreviewService(self.catalog, space=space)
+        original = service.generate_for_row
+        attempts = []
+
+        def render(*args, **kwargs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("native decoder exited")
+            return original(*args, **kwargs)
+
+        def recover(futures, **kwargs):
+            done = wait(futures, **kwargs)
+            if len(attempts) == 1:
+                with patch("media_workspace.disk_space.space_issue", side_effect=["low", None]), \
+                        patch("media_workspace.disk_space.time.sleep"):
+                    space.recheck()
+                    space.check_catalog()
+            return done
+
+        with patch.object(service, "generate_for_row", render), \
+                patch("media_workspace.preview_service.wait", side_effect=recover):
+            result = service.generate_batch(self.conn, kind="preview-hd", force=True)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(result["generated"], 1)
+        self.assertEqual(result["failed"], 0)

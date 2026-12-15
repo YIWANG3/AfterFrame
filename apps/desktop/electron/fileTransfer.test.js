@@ -260,3 +260,37 @@ test("a drive filling after staging the JPEG keeps both originals and undoes tha
   assert.ok(fs.existsSync(jpg) && fs.existsSync(raw));
   assert.deepEqual(fs.readdirSync(dest), []);
 });
+
+test("a same-volume pair can move by hard link when the disk cannot fit a second copy", async (t) => {
+  const { write, entry, dest, catalogPath, relinkMoved } = scene(t);
+  const jpg = write("Shoot/a.jpg");
+  const raw = write("Shoot/a.dng");
+  t.mock.method(fs.promises, "statfs", async () => ({ blocks: 1e11, bsize: 1, bavail: 16 * 1024 ** 2 }));
+  const result = await transferFiles({
+    entries: [entry("j", "Shoot/a.jpg", entry("r", "Shoot/a.dng"))], dest, mode: "move", catalogPath, relinkMoved,
+  });
+  assert.equal(result.files, 2);
+  assert.deepEqual(result.failed, []);
+  assert.equal(fs.existsSync(jpg) || fs.existsSync(raw), false);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ["a.dng", "a.jpg"]);
+});
+
+test("a read-only original only makes the new copy read-only once the write succeeds", async (t) => {
+  const { write, entry, dest, catalogPath, relinkMoved } = scene(t);
+  const file = write("Shoot/locked.jpg");
+  fs.chmodSync(file, 0o444);
+  const open = fs.promises.open;
+  let modeWhileWriting;
+  t.mock.method(fs.promises, "open", async (...args) => {
+    const out = await open(...args);
+    modeWhileWriting = (await out.stat()).mode;
+    return out;
+  });
+  const result = await transferFiles({
+    entries: [entry("j", "Shoot/locked.jpg")], dest, mode: "copy", catalogPath, relinkMoved,
+  });
+  assert.equal(result.files, 1);
+  assert.ok(modeWhileWriting & 0o200);
+  assert.equal(fs.statSync(file).mode & 0o200, 0);
+  assert.equal(fs.statSync(path.join(dest, "locked.jpg")).mode & 0o200, 0);
+});
