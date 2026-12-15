@@ -345,74 +345,91 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // the photo, a part of a px and all (R5's plan 4.1; 123's outlines in CI's window read
 // 6.0 and 13.5 with it on a whole px), and its text on whole px of the stage, the plan's on
 // whole px of its own: up to a px apart (16.9 for the outlined text in CI's window). There,
-// in all three windows here, it is noted only.
+// in all three windows here, it is noted only. So 3 runs again in a frame (5% margins), where
+// the output's corner is on a whole screen px in every window and PLAN_LIMIT always holds:
+// each layer's third is then of the photo's box, the margins left out.
 // By platform (limitOf): R4's first CI run saw the file's text unlike the page's on
 // windows-latest, so its entry comes from the first CI run.
 const INSET = 16;
 const LIMIT = { darwin: { "fx-outlined": 17, "fx-gradient": 8, "fx-sticker": 7 } };
 const PLAN_LIMIT = { darwin: 1 };
 
-test("3: text and a sticker with a glow, a shadow and an outline: the stage against the file", async () => {
-  test.setTimeout(120_000);
-  await open(photos.mid);
-  const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
-  const layers = [
-    text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6, fillColor: "#f0f0f0", ...glowOf(20, 2), ...shadowOf(0, 24, 8) }),
-    text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16, 2), ...shadowOf(20, 24, 10) }),
-    {
-      id: "fx-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 5 / 6, y: 0.5,
-      rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10),
-    },
-  ];
-  await putLayers(layers);
-  const limit = limitOf("3", LIMIT);
-  const planLimit = limitOf("3 plan", PLAN_LIMIT);
-  const file = path.join(tmp, "fx.png");
-  await backdoor("saveAs", file);
-  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
-  const toasts = ctx.window.getByTestId("toast-card");
-  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
-  await settle();
-  const shot = await viewShot();
-  const rect = (await state()).outputRect;
-  const at = { x: Math.round(rect.x * shot.k), y: Math.round(rect.y * shot.k), w: Math.round(rect.width * shot.k), h: Math.round(rect.height * shot.k) };
-  const screen = cropOf(shot.raw, at);
-  const { data, info } = await sharp(file).ensureAlpha().resize(at.w, at.h, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
-  const saved = { data, width: info.width, height: info.height };
-  // And the save's plan and layers drawn at the screen's density (renderPreviewAt).
-  const plan = await drawnOnScreen();
-  const planned = plan.raw.width === at.w && plan.raw.height === at.h ? plan.raw : await resizedRaw(plan.raw, at.w, at.h);
-  // Where the output's corner is on the screen's px, a part of one or not.
-  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
-  const part = (v) => Math.abs(v * dpr - Math.round(v * dpr));
-  const onWhole = part(plan.box.x) < 0.01 && part(plan.box.y) < 0.01;
-  for (const layer of layers) {
-    const apart = (other) => {
-      const x0 = Math.round((layer.x - 1 / 6) * at.w) + INSET, x1 = Math.round((layer.x + 1 / 6) * at.w) - INSET;
-      let sum = 0, drawn = 0;
-      for (let y = INSET; y < at.h - INSET; y++) {
-        for (let x = x0; x < x1; x++) {
-          const i = (y * at.w + x) * 4;
-          let diff = 0, ink = 0;
-          for (let c = 0; c < 3; c++) {
-            diff = Math.max(diff, Math.abs(screen.data[i + c] - other.data[i + c]));
-            ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(other.data[i + c] - MID));
+for (const framed of [false, true]) {
+  const name = framed ? "3 in a frame" : "3";
+  test(`${name}: text and a sticker with a glow, a shadow and an outline: the stage against the file${framed ? " and the plan" : ""}`, async () => {
+    test.setTimeout(120_000);
+    if (framed) {
+      await open(photos.mid, "frame");
+      await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+      await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.05);
+      await openTool(ctx.window, "text");
+    } else {
+      await open(photos.mid);
+    }
+    const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+    const layers = [
+      text("fx-outlined", { text: "Glow", fontWeight: 800, fontSize: 120, x: 1 / 6, y: 0.5, strokeEnabled: true, strokeColor: "#101010", strokeWidth: 6, fillColor: "#f0f0f0", ...glowOf(20, 2), ...shadowOf(0, 24, 8) }),
+      text("fx-gradient", { text: "Fade", fontWeight: 800, fontSize: 120, x: 3 / 6, y: 0.5, fillMode: "gradient", ...glowOf(16, 2), ...shadowOf(20, 24, 10) }),
+      {
+        id: "fx-sticker", type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 5 / 6, y: 0.5,
+        rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10),
+      },
+    ];
+    await putLayers(layers);
+    const limit = limitOf(name, LIMIT);
+    const planLimit = limitOf(`${name} plan`, PLAN_LIMIT);
+    const file = path.join(tmp, framed ? "fx-framed.png" : "fx.png");
+    await backdoor("saveAs", file);
+    await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+    const toasts = ctx.window.getByTestId("toast-card");
+    for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+    await settle();
+    const shot = await viewShot();
+    const { outputRect: rect, outputContentRect: content } = await state();
+    const at = { x: Math.round(rect.x * shot.k), y: Math.round(rect.y * shot.k), w: Math.round(rect.width * shot.k), h: Math.round(rect.height * shot.k) };
+    // The photo's box in the output's px: all of it with no frame.
+    const photo = framed
+      ? { x: Math.round((content.x - rect.x) * shot.k), y: Math.round((content.y - rect.y) * shot.k), w: Math.round(content.width * shot.k), h: Math.round(content.height * shot.k) }
+      : { x: 0, y: 0, w: at.w, h: at.h };
+    const screen = cropOf(shot.raw, at);
+    const { data, info } = await sharp(file).ensureAlpha().resize(at.w, at.h, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+    const saved = { data, width: info.width, height: info.height };
+    // And the save's plan and layers drawn at the screen's density (renderPreviewAt).
+    const plan = await drawnOnScreen();
+    const planned = plan.raw.width === at.w && plan.raw.height === at.h ? plan.raw : await resizedRaw(plan.raw, at.w, at.h);
+    // Where the output's corner is on the screen's px, a part of one or not.
+    const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+    const part = (v) => Math.abs(v * dpr - Math.round(v * dpr));
+    const onWhole = part(plan.box.x) < 0.01 && part(plan.box.y) < 0.01;
+    if (framed) expect(onWhole, "in a frame the output's corner is on a whole screen px").toBe(true);
+    for (const layer of layers) {
+      const apart = (other) => {
+        const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
+        let sum = 0, drawn = 0;
+        for (let y = photo.y + INSET; y < photo.y + photo.h - INSET; y++) {
+          for (let x = x0; x < x1; x++) {
+            const i = (y * at.w + x) * 4;
+            let diff = 0, ink = 0;
+            for (let c = 0; c < 3; c++) {
+              diff = Math.max(diff, Math.abs(screen.data[i + c] - other.data[i + c]));
+              ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(other.data[i + c] - MID));
+            }
+            if (ink <= 4) continue;
+            drawn += 1;
+            sum += diff;
           }
-          if (ink <= 4) continue;
-          drawn += 1;
-          sum += diff;
         }
-      }
-      return drawn ? sum / drawn : Infinity;
-    };
-    const [mean, fromPlan] = [apart(saved), apart(planned)];
-    note(`3 ${layer.id}: mean difference where there is ink, unmoved, from the file made as large and from the plan drawn at the screen's density; the output's corner on a whole screen px`, {
-      mean: round(mean), plan: round(fromPlan), onWhole, corner: [round(plan.box.x * dpr, 3), round(plan.box.y * dpr, 3)], size: [at.w, at.h],
-    });
-    expect(mean, `${layer.id}, from the file`).toBeLessThanOrEqual(limit[layer.id]);
-    if (onWhole) expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
-  }
-});
+        return drawn ? sum / drawn : Infinity;
+      };
+      const [mean, fromPlan] = [apart(saved), apart(planned)];
+      note(`${name} ${layer.id}: mean difference where there is ink, unmoved, from the file made as large and from the plan drawn at the screen's density; the output's corner on a whole screen px`, {
+        mean: round(mean), plan: round(fromPlan), onWhole, corner: [round(plan.box.x * dpr, 3), round(plan.box.y * dpr, 3)], size: [at.w, at.h],
+      });
+      expect(mean, `${layer.id}, from the file`).toBeLessThanOrEqual(limit[layer.id]);
+      if (onWhole) expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
+    }
+  });
+}
 
 // ── 4: dragged wholly off the artboard ───────────────────────────────────────
 
@@ -652,17 +669,22 @@ async function traced(box, dx, dy, steps) {
 // where it is. Dragged, a text is made never, nor once it is let go of. A sticker with a
 // 16 px outline resized is drawn from the picture it had, stretched, while its size
 // changes, and made once at its size 150 ms after (the gesture is over well within that:
-// Playwright's steps are ms apart). So is a text resized, since C4's bench (risk 18's
-// fallback, holdTextResize: a text with effects made at each size it went through was
-// 1.6 ms an event over C0 at the fit, G15); before, it was made at each size at once.
-test("8: a drag makes no picture; a sticker with an outline and a text resized are each made once, after", async () => {
+// Playwright's steps are ms apart). A plain text resized is made at once at each size it is
+// composed at (the trace: each compose's sizes), and no more once it stops. A text with a
+// glow resized by its handle is held as the sticker is, since C4's bench (risk 18's
+// fallback, holdTextResize: one with a shadow and a glow made at each size it went through
+// was 1.6 ms an event over C0 at the fit, G15).
+test("8: a drag makes no picture; a sticker with an outline and a text with a glow resized are each made once, after; a plain text at each size it had", async () => {
   test.setTimeout(90_000);
   await open(photos.paper);
   const outlined = {
     id: "outlined", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.7, y: 0.5,
     rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
   };
-  await putLayers([text("moved", { text: "Moved", fontSize: 90, x: 0.3, y: 0.3 }), outlined]);
+  await putLayers([
+    text("moved", { text: "Moved", fontSize: 90, x: 0.3, y: 0.3 }), outlined,
+    text("glowing", { text: "Glow", fontSize: 90, x: 0.3, y: 0.7, ...glowOf(16, 2) }),
+  ]);
   const problems = [];
 
   // Dragged.
@@ -714,8 +736,24 @@ test("8: a drag makes no picture; a sticker with an outline and a text resized a
     during, after: afterGrow - before, fontSize: [startSize, endSize],
   });
   expect(sizes.length, "resized as it went").toBeGreaterThan(1);
-  if (grown.some((c) => c.rasters !== before)) problems.push(`text: ${during} made while it was resized, for ${sizes.length} sizes`);
-  if (afterGrow - before !== 1) problems.push(`text: ${afterGrow - before} made once it was still, not 1`);
+  if (during !== sizes.length) problems.push(`text: ${during} made while it was resized, for ${sizes.length} sizes`);
+  if (afterGrow - before !== during) problems.push(`text: ${afterGrow - before - during} more made once it was still`);
+
+  // The text with a glow, resized.
+  await backdoor("selectLayers", ["glowing"]);
+  await settle();
+  before = (await layerCanvas()).rasters;
+  const glowed = await traced(await cornerOf("glowing").boundingBox(), 40, 30, 8);
+  const glowSizes = [...new Set(glowed.map((c) => c.sizes.glowing))].filter((size) => size !== glowed.sizes.glowing);
+  await settle();
+  const afterGlow = (await layerCanvas()).rasters;
+  note("8 text with a glow: composes, the sizes it was composed at (on the output), held, the pictures made while it was resized and once still", {
+    composes: glowed.length, sizes: glowSizes.map((v) => round(v, 3)), held: glowed.filter((c) => c.held === true || c.held?.includes("glowing")).length,
+    during: glowed.length ? glowed.at(-1).rasters - before : null, after: afterGlow - before,
+  });
+  expect(glowSizes.length, "resized as it went").toBeGreaterThan(1);
+  if (glowed.some((c) => c.rasters !== before)) problems.push("text with a glow: a picture made while it was resized");
+  if (afterGlow - before !== 1) problems.push(`text with a glow: ${afterGlow - before} made once it was still, not 1`);
   expect(problems).toEqual([]);
 });
 
@@ -1117,8 +1155,12 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   const editor = ctx.window.locator('[data-editor-layer-wrapper="bound"] [contenteditable]');
   await expect(editor).toHaveCount(1);
   expect((await editor.innerText()).trim()).toBe(words);
+  // The layer canvas leaves its words to the editor while it is typed in (until R5's C5),
+  // and draws them again once it is not.
+  expect(nodesOf(await layerCanvas(), "bound").map((n) => !!n.skipped), "its words left to the editor").toEqual([true]);
   await ctx.window.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+  await expect.poll(async () => nodesOf(await layerCanvas(), "bound").map((n) => [!!n.skipped, n.drawn])).toEqual([[false, true]]);
 });
 
 // R5's C3 (乙7): the rest of what goes where the plan puts the photo. A photo 41 px wide in a
