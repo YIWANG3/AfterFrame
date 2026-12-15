@@ -221,6 +221,7 @@ describe("layerCompositor", () => {
       const nodes = [node(text({ id: "inter", y: 0.2 })), node(text({ id: "late", fontFamily: "Late", x: 0.5, y: 0.5 })),
         node(text({ id: "later", fontFamily: "Late", text: "World", y: 0.85 }))];
       expect(comp.compose(ctx, nodes, view).rasters).toBe(3);
+      expect(comp.stats().provisional).toBe(2);
       late = true;
       comp.fontsLoaded();
       // Time for one: the other drawn from the picture it had.
@@ -229,6 +230,8 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes.map(({ id, drawn, stale }) => [id, drawn, stale])).toEqual([["inter", true, false], ["late", true, false], ["later", true, true]]);
       step = 0;
       expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 9, rasters: 5, settled: true });
+      // None kept made in the face that stood in for it.
+      expect(comp.stats().provisional).toBe(0);
       // Nothing made before its face had: none made again (a font menu's previews loading).
       comp.fontsLoaded();
       expect(comp.compose(ctx, nodes, view).rasters).toBe(5);

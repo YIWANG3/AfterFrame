@@ -1,10 +1,14 @@
 // The stage's layers as R5 draws them (docs/edit-document.md, R5: the layers on a canvas,
 // F19's end). What holds of the stage's text and stickers whichever draws them, the DOM
-// (today) or a canvas of the layers (R5's C4): each text's hit box is round its ink, text
-// zoomed in stays sharp, the stage's glow, shadow and outline are the file's, what is
-// dragged wholly off the artboard is seen on the stage and is in no file, a hidden layer
+// (before R5's C4) or the canvas of the layers (from C4): each text's hit box is round its
+// ink, text zoomed in stays sharp, the stage's glow, shadow and outline are the file's, what
+// is dragged wholly off the artboard is seen on the stage and is in no file, a hidden layer
 // has no pixels, and a handwriting on the artboard is hit where its ink is. From R5's C1,
-// left- and right-aligned lines are in the file where the stage has them.
+// left- and right-aligned lines are in the file where the stage has them. From C4 (8 to
+// 12), what the layer canvas makes and when: a drag makes nothing, a resize what its
+// sizes need, a node changing hands is drawn once where its hit box is at every frame, a
+// sticker or a font that comes late is drawn when it comes, and a pan makes nothing again
+// of what is behind the subject.
 // R5's plan numbered this spec 180 (180 to 183 were taken on main since).
 //
 // Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
@@ -139,10 +143,13 @@ async function putLayers(layers) {
   for (const { id } of layers) await expect(ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`)).toBeAttached();
   await settle();
 }
+// From R5's C4 the stage's layers are the layer canvas's: settled once it draws every node
+// from a picture of its size and holds none (a zoom's or a resize's 150 ms: R5's 乙6).
 async function settle() {
   await ctx.window.mouse.move(2, 2);
   await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
   await backdoor("waitForRender");
+  await expect.poll(async () => (await backdoor("getLayerCanvas"))?.settled ?? true, { timeout: 10_000 }).toBe(true);
   await ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)))));
 }
 
@@ -317,20 +324,26 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // ── 3: the stage's glow, shadow and outline are the file's ──────────────────
 
 // The stage's screenshot against the saved file made as large, over each layer's third of
-// the output, where either has ink: the mean difference, the file moved by up to REACH px
-// where they lie best on each other (a text sits a few px higher in today's file: 123).
-// Today the DOM draws the stage and a canvas the file: LIMIT is what C0 measured, with a
-// quarter to spare, a ceiling R5's C4 brings down to what one drawing on both reads.
-// Measured (R5's C0, 2026-12-14; outlined text, gradient text, sticker): 15.7, 3.0, 2.2 in
-// the default window; 19.4, 6.1, 5.0 in CI's; 16.0, 3.8, 2.2 with the layers panel open.
+// the output (INSET px in from its edges, the window C0 measured over), where either has
+// ink: the mean difference, unmoved. From R5's C4 the layer canvas draws the stage as the
+// file is drawn (layerRaster, DL's three steps): what is left is the file made as large as
+// the screen's output (sharp's resize) against the stage drawn at the screen's density.
+// Before it the DOM drew the stage, a few px off the file (C0 found the text best at
+// [1, -2] device px in CI's window): C0 read 15.7, 3.0, 2.2 (outlined text, gradient text,
+// sticker) at the best offset within 16 px in the default window, 19.4, 6.1, 5.0 in CI's,
+// 16.0, 3.8, 2.2 with the layers panel open, held to 24 and 7.
+// Measured (R5's C4, 2026-12-14, this Mac, unmoved; outlined text, gradient text,
+// sticker): 2.52, 1.72, 1.90 in the default window; 12.04, 1.93, 1.15 in CI's (DPR 1, the
+// output 549 px wide: the file's 6 px stroke made a third as large is not the stroke drawn
+// at that size); 10.67, 5.30, 1.90 with the layers panel open. Each limit is the most of
+// the three with half as much again to spare. Against the save's plan and layers drawn at
+// the screen's density (renderPreviewAt), what the stage is drawn as: 0, 0, 0.13; 0, 0,
+// 0.16; 0, 0, 0.15, held to PLAN_LIMIT (as R5's plan has 181's case 4: a mean of 1 at most).
 // By platform (limitOf): R4's first CI run saw the file's text unlike the page's on
-// windows-latest (a mean of 44.8 on bar-id's model, R4's review), so its entry may have to
-// come from the first CI run.
-// The search over REACH is for today's file, whose text sits a few px off the page's
-// (C0 finds it at [1, -2] device px in CI's window): from C4, where the stage is the file,
-// the text's best offset has to be [0, 0] and the search goes (R5's plan, 14.2 case 3).
-const REACH = 16;
-const LIMIT = { darwin: { text: 24, sticker: 7 } };
+// windows-latest, so its entry comes from the first CI run.
+const INSET = 16;
+const LIMIT = { darwin: { "fx-outlined": 18, "fx-gradient": 8, "fx-sticker": 3 } };
+const PLAN_LIMIT = { darwin: 1 };
 
 test("3: text and a sticker with a glow, a shadow and an outline: the stage against the file", async () => {
   test.setTimeout(120_000);
@@ -346,6 +359,7 @@ test("3: text and a sticker with a glow, a shadow and an outline: the stage agai
   ];
   await putLayers(layers);
   const limit = limitOf("3", LIMIT);
+  const planLimit = limitOf("3 plan", PLAN_LIMIT);
   const file = path.join(tmp, "fx.png");
   await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
@@ -358,17 +372,20 @@ test("3: text and a sticker with a glow, a shadow and an outline: the stage agai
   const screen = cropOf(shot.raw, at);
   const { data, info } = await sharp(file).ensureAlpha().resize(at.w, at.h, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
   const saved = { data, width: info.width, height: info.height };
+  // And the save's plan and layers drawn at the screen's density (renderPreviewAt).
+  const plan = await drawnOnScreen();
+  const planned = plan.raw.width === at.w && plan.raw.height === at.h ? plan.raw : await resizedRaw(plan.raw, at.w, at.h);
   for (const layer of layers) {
-    const apart = (dx, dy) => {
-      const x0 = Math.round((layer.x - 1 / 6) * at.w) + REACH, x1 = Math.round((layer.x + 1 / 6) * at.w) - REACH;
+    const apart = (other) => {
+      const x0 = Math.round((layer.x - 1 / 6) * at.w) + INSET, x1 = Math.round((layer.x + 1 / 6) * at.w) - INSET;
       let sum = 0, drawn = 0;
-      for (let y = REACH; y < at.h - REACH; y++) {
+      for (let y = INSET; y < at.h - INSET; y++) {
         for (let x = x0; x < x1; x++) {
-          const i = (y * at.w + x) * 4, j = ((y + dy) * at.w + x + dx) * 4;
+          const i = (y * at.w + x) * 4;
           let diff = 0, ink = 0;
           for (let c = 0; c < 3; c++) {
-            diff = Math.max(diff, Math.abs(screen.data[i + c] - saved.data[j + c]));
-            ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(saved.data[j + c] - MID));
+            diff = Math.max(diff, Math.abs(screen.data[i + c] - other.data[i + c]));
+            ink = Math.max(ink, Math.abs(screen.data[i + c] - MID), Math.abs(other.data[i + c] - MID));
           }
           if (ink <= 4) continue;
           drawn += 1;
@@ -377,16 +394,12 @@ test("3: text and a sticker with a glow, a shadow and an outline: the stage agai
       }
       return drawn ? sum / drawn : Infinity;
     };
-    let best = apart(0, 0);
-    let off = [0, 0];
-    if (layer.type === "text") {
-      for (let dy = -REACH; dy <= REACH; dy++) for (let dx = -REACH; dx <= REACH; dx++) {
-        const d = apart(dx, dy);
-        if (d < best) [best, off] = [d, [dx, dy]];
-      }
-    }
-    note(`3 ${layer.id}: mean difference where there is ink, at the best offset (the file moved by)`, { best: round(best), at: off, unmoved: round(apart(0, 0)) });
-    expect(best, layer.id).toBeLessThanOrEqual(limit[layer.type]);
+    const [mean, fromPlan] = [apart(saved), apart(planned)];
+    note(`3 ${layer.id}: mean difference where there is ink, unmoved, from the file made as large and from the plan drawn at the screen's density`, {
+      mean: round(mean), plan: round(fromPlan), size: [at.w, at.h], planSize: [plan.raw.width, plan.raw.height],
+    });
+    expect(mean, `${layer.id}, from the file`).toBeLessThanOrEqual(limit[layer.id]);
+    expect(fromPlan, `${layer.id}, from the plan drawn`).toBeLessThanOrEqual(planLimit);
   }
 });
 
@@ -599,6 +612,319 @@ test("7: two lines aligned left and two aligned right: the stage's ink box again
   expect(problems).toEqual([]);
 });
 
+// ── 8 to 12: the layer canvas (R5's C4) ─────────────────────────────────────
+
+const layerCanvas = () => backdoor("getLayerCanvas");
+// A depth field's side (12, 16): far on its left half, near on its right.
+const FIELD = 64;
+const nodesOf = (stats, id) => stats?.nodes.filter((node) => node.id === id) ?? [];
+// A picture of one colour, `size` px square, as a data URL.
+async function squareOf(color, size = 64) {
+  return `data:image/png;base64,${(await sharp({ create: { width: size, height: size, channels: 4, background: color } }).png().toBuffer()).toString("base64")}`;
+}
+// A selected layer's bottom right handle (SelectionHandles' last resize handle).
+const cornerOf = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] [data-selection-handle="resize"]`).last();
+// A pointer gesture from the middle of `box` by (dx, dy) css px, in `steps`, with the layer
+// canvas's composes traced from its start to its end (traceLayerCanvas): each node's size
+// before it, and what the canvas was asked to draw while it went on.
+async function traced(box, dx, dy, steps) {
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await ctx.window.mouse.move(from.x, from.y);
+  const { sizes } = await backdoor("traceLayerCanvas", true);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(from.x + dx, from.y + dy, { steps });
+  await ctx.window.mouse.up();
+  return Object.assign(await backdoor("traceLayerCanvas", false), { sizes });
+}
+
+// R5's 4.2 and 乙6: a node's picture is made for what it looks like at a size, not for
+// where it is. Dragged, a text is made never, nor once it is let go of. A sticker with a
+// 16 px outline resized is drawn from the picture it had, stretched, while its size
+// changes, and made once at its size 150 ms after (the gesture is over well within that:
+// Playwright's steps are ms apart). A text resized is made at once at each size it is
+// composed at (the trace: each compose's sizes), and no more once it stops.
+test("8: a drag makes no picture; a sticker with an outline resized is made once, after; a text at each size it had", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper);
+  const outlined = {
+    id: "outlined", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.7, y: 0.5,
+    rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
+  };
+  await putLayers([text("moved", { text: "Moved", fontSize: 90, x: 0.3, y: 0.3 }), outlined]);
+  const problems = [];
+
+  // Dragged.
+  let before = (await layerCanvas()).rasters;
+  const from = await hitBox("moved");
+  const dragged = await traced(from, 60, 40, 10);
+  await settle();
+  const to = await hitBox("moved");
+  const afterDrag = (await layerCanvas()).rasters;
+  note("8 drag: composes, the pictures made in them and once still, the hit box moved by (css px)", {
+    composes: dragged.length, during: dragged.length ? dragged.at(-1).rasters - before : null, after: afterDrag - before,
+    moved: [round(to.x - from.x), round(to.y - from.y)],
+  });
+  expect(Math.hypot(to.x - from.x, to.y - from.y), "it was dragged").toBeGreaterThan(40);
+  expect(dragged.length, "drawn as it went").toBeGreaterThan(2);
+  if (dragged.some((c) => c.rasters !== before)) problems.push("drag: a picture made while it went");
+  if (afterDrag !== before) problems.push(`drag: ${afterDrag - before} made once it was let go of`);
+
+  // The sticker with an outline, resized.
+  await backdoor("selectLayers", ["outlined"]);
+  await settle();
+  before = (await layerCanvas()).rasters;
+  const resized = await traced(await cornerOf("outlined").boundingBox(), 40, 40, 8);
+  const scales = [...new Set(resized.map((c) => c.sizes.outlined))];
+  await settle();
+  const afterResize = (await layerCanvas()).rasters;
+  note("8 sticker: composes, its scales, the pictures made while it was resized and once still", {
+    composes: resized.length, scales: scales.map((v) => round(v, 4)), held: resized.filter((c) => c.held === true || c.held?.includes("outlined")).length,
+    during: resized.length ? resized.at(-1).rasters - before : null, after: afterResize - before,
+  });
+  expect(scales.length, "resized as it went").toBeGreaterThan(2);
+  if (resized.some((c) => c.rasters !== before)) problems.push("sticker: a picture made while it was resized");
+  if (afterResize - before !== 1) problems.push(`sticker: ${afterResize - before} made once it was still, not 1`);
+
+  // The text, resized.
+  await backdoor("selectLayers", ["moved"]);
+  await settle();
+  before = (await layerCanvas()).rasters;
+  const startSize = (await state()).layers.find((layer) => layer.id === "moved").fontSize;
+  const grown = await traced(await cornerOf("moved").boundingBox(), 40, 30, 8);
+  // Those it had not been at before: the one it was at was made.
+  const sizes = [...new Set(grown.map((c) => c.sizes.moved))].filter((size) => size !== grown.sizes.moved);
+  await settle();
+  const afterGrow = (await layerCanvas()).rasters;
+  const during = grown.length ? grown.at(-1).rasters - before : 0;
+  const endSize = (await state()).layers.find((layer) => layer.id === "moved").fontSize;
+  note("8 text: composes, the sizes it was drawn at (on the output), the pictures made while it was resized and once still; its font size before and after", {
+    composes: grown.length, sizes: sizes.map((v) => round(v, 3)), during, after: afterGrow - before, fontSize: [startSize, endSize],
+  });
+  expect(sizes.length, "resized as it went").toBeGreaterThan(1);
+  if (during !== sizes.length) problems.push(`text: ${during} made while it was resized, for ${sizes.length} sizes`);
+  if (afterGrow - before !== during) problems.push(`text: ${afterGrow - before - during} more made once it was still`);
+  expect(problems).toEqual([]);
+});
+
+// R5's plan 4.4: a text dragged from the photo into a margin changes hands (141) as it goes.
+// At every frame the layer canvas has drawn it once, its block where its hit box is.
+const NODE_AT_HIT = 1; // css px
+
+test("9: a text dragged into a margin: at every frame drawn once, where its hit box is", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper, "frame");
+  await backdoor("setPad", { bottom: 0.5 });
+  await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(0.5);
+  await openTool(ctx.window, "text");
+  await putLayers([text("words", { text: "Margin", fontSize: 90, fillColor: MAGENTA, x: 0.5, y: 0.85 })]);
+  expect((await state()).attachedLayers).toEqual(["words"]);
+  const s = await state();
+  const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  const photoBottom = view.y + s.outputContentRect.y + s.outputContentRect.height;
+  const boardBottom = view.y + s.outputRect.y + s.outputRect.height;
+  const from = await hitBox("words");
+  // Into the margin, clear of where the canvas snaps (its middle line and the edges).
+  const to = { x: from.x + from.width / 2 + 24, y: (photoBottom + boardBottom) / 2 + 14 };
+  await ctx.window.evaluate(() => {
+    const seen = { frames: [], on: true };
+    const tick = () => {
+      if (!seen.on) return;
+      const hit = document.querySelector('[data-editor-layer-wrapper="words"] > div')?.getBoundingClientRect();
+      const stats = window.__afterframeTest.getLayerCanvas();
+      seen.frames.push({
+        hit: hit ? { x: hit.x, y: hit.y, width: hit.width, height: hit.height } : null,
+        nodes: stats?.nodes.filter((node) => node.id === "words").map(({ box, drawn }) => ({ box, drawn })) ?? null,
+      });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    window.__layerFrames = seen;
+  });
+  await ctx.window.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(to.x, to.y, { steps: 24 });
+  await ctx.window.mouse.up();
+  await settle();
+  const frames = await ctx.window.evaluate(() => {
+    window.__layerFrames.on = false;
+    return window.__layerFrames.frames;
+  });
+  const after = await state();
+  expect(after.artboardLayers.some((layer) => layer.id === "words" && layer.kind === "own"), "the artboard's now").toBe(true);
+  const problems = [];
+  let most = 0;
+  for (const [i, { hit, nodes }] of frames.entries()) {
+    if (!hit) continue;
+    if (nodes?.length !== 1 || !nodes[0].drawn) {
+      problems.push(`frame ${i}: drawn ${nodes?.filter((node) => node.drawn).length ?? 0} times`);
+      continue;
+    }
+    const { box } = nodes[0];
+    const off = Math.max(...Object.keys(sides(hit)).map((side) => Math.abs(sides(box)[side] - sides(hit)[side])));
+    most = Math.max(most, off);
+    if (off > NODE_AT_HIT) problems.push(`frame ${i}: its block ${round(off)} css px from its hit box`);
+  }
+  note("9: frames looked at, the most a block was from its hit box (css px)", { frames: frames.length, most: round(most) });
+  expect(frames.length, "frames as it went").toBeGreaterThan(10);
+  expect(problems).toEqual([]);
+});
+
+// R5's plan 4.2 (丙16): a sticker whose picture has not come is not drawn, and is drawn
+// when it has (the layer canvas loads it, LayerCanvas's loadStickers). Its picture a file
+// of some MB: it is still coming when the layers are first drawn.
+test("10: a sticker whose picture comes late is not drawn, then drawn when it comes", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper);
+  const file = path.join(tmp, "late-sticker.png");
+  await sharp({ create: { width: 2400, height: 1600, channels: 4, background: "#ff00ff" } })
+    .composite([{ input: { create: { width: 2400, height: 1600, channels: 4, noise: { type: "gaussian", mean: 128, sigma: 60 } } }, blend: "multiply" }])
+    .png({ compressionLevel: 1 }).toFile(file);
+  const late = {
+    id: "late", type: "sticker", stickerPath: file, naturalWidth: 2400, naturalHeight: 1600, scale: 0.3, x: 0.5, y: 0.5,
+    rotation: 0, opacity: 100, zPosition: 1,
+  };
+  // From the commit the layers are put in until it is drawn, as each draw had it.
+  const seen = await ctx.window.evaluate(async (layer) => {
+    const t = window.__afterframeTest;
+    const records = [];
+    t.setTestLayers([layer]);
+    const start = performance.now();
+    while (performance.now() - start < 15_000) {
+      const node = t.getLayerCanvas()?.nodes.find((n) => n.id === layer.id);
+      if (node && (!records.length || records.at(-1).drawn !== node.drawn)) records.push({ drawn: node.drawn, at: Math.round(performance.now() - start) });
+      if (node?.drawn) break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    return records;
+  }, late);
+  await backdoor("selectLayers", []);
+  await settle();
+  note("10: whether it was drawn, from the layers put in (ms)", seen);
+  expect(seen[0], "first not drawn").toEqual(expect.objectContaining({ drawn: false }));
+  expect(seen.at(-1), "then drawn").toEqual(expect.objectContaining({ drawn: true }));
+  const hit = await hitBox("late");
+  const shot = await viewShot();
+  const ink = inkBox(shot, onShot(shot, hit), (r, g, b) => r > b - 30 && r > 60 && g < r - 40);
+  expect(ink?.count ?? 0, "its pixels on the stage where its hit box is").toBeGreaterThan(0.5 * hit.width * hit.height * shot.k * shot.k);
+});
+
+// R5's plan 4.2: a text whose font has not loaded is drawn in the face standing in for it,
+// and made again when the font has come (the fonts' loadingdone); none of what is kept
+// then is of the face that stood in (provisional), and its ink is as wide as the plan
+// draws it. A font menu opened (its previews load fonts: loadingdone) makes nothing again.
+// Inter at 100, a face nothing else here uses.
+const LATE_FONT = { fontFamily: "Inter", fontWeight: 100 };
+// How far the ink of a text on the stage may be from as wide as the plan draws it (11, 15:
+// measured with 15).
+const INK_WIDTH = 0.5;
+
+test("11: a text whose font comes late is drawn again when it comes; a font menu opened makes nothing again", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper);
+  expect(await ctx.window.evaluate(() => document.fonts.check('100 90px "Inter"')), "the face not loaded yet").toBe(false);
+  const before = (await layerCanvas())?.rasters ?? 0;
+  const layer = text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_FONT });
+  const first = await ctx.window.evaluate(async (given) => {
+    const t = window.__afterframeTest;
+    t.setTestLayers([given]);
+    const start = performance.now();
+    while (performance.now() - start < 5_000) {
+      const stats = t.getLayerCanvas();
+      if (stats?.nodes.some((n) => n.id === given.id && n.drawn)) {
+        return { provisional: stats.provisional, rasters: stats.rasters, loaded: document.fonts.check('100 90px "Inter"') };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    return null;
+  }, layer);
+  await backdoor("selectLayers", []);
+  await settle();
+  const now = await layerCanvas();
+  note("11: first drawn (pictures kept made in the face standing in, made so far, whether the face had loaded when that was read) and once settled", {
+    first: first && { ...first, rasters: first.rasters - before }, settled: { provisional: now.provisional, rasters: now.rasters - before },
+  });
+  expect(first, "drawn").not.toBe(null);
+  expect(first.provisional, "first made in the face standing in").toBeGreaterThan(0);
+  expect(now.provisional, "none kept of the face that stood in").toBe(0);
+  expect(now.rasters - first.rasters, "made again in its face").toBeGreaterThanOrEqual(1);
+  const hit = await hitBox("late");
+  const shot = await viewShot();
+  const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
+  const drawn = await drawnOnScreen();
+  const inPlan = inkBox(drawn, onShot(drawn, hit, HANG + 4), isMagenta);
+  note("11: its ink wide on the stage and as the plan draws it (css px)", { stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width) });
+  expect(Math.abs(onStage.width - inPlan.width), "drawn in its face").toBeLessThanOrEqual(INK_WIDTH);
+
+  // A font menu.
+  await backdoor("selectLayers", ["late"]);
+  const menu = ctx.window.getByTestId("font-select");
+  await expect(menu).toBeVisible();
+  await settle();
+  const made = (await layerCanvas()).rasters;
+  await ctx.window.evaluate(() => {
+    window.__fontsDone = 0;
+    document.fonts.addEventListener("loadingdone", () => { window.__fontsDone += 1; });
+  });
+  await menu.click();
+  // And a face loaded as a menu's preview would (one nothing else here uses): a loadingdone
+  // whatever the menu's previews had loaded before.
+  await ctx.window.evaluate(() => document.fonts.load('900 40px "Inter"'));
+  await expect.poll(() => ctx.window.evaluate(() => window.__fontsDone)).toBeGreaterThan(0);
+  await settle();
+  const opened = (await layerCanvas()).rasters;
+  note("11: fonts' loadingdone with the menu open, pictures made", { loadingdone: await ctx.window.evaluate(() => window.__fontsDone), made: opened - made });
+  await ctx.window.keyboard.press("Escape");
+  expect(opened, "nothing made again").toBe(made);
+});
+
+// R5's plan 4.5 (丙11): what is behind the subject is made for the output's size and the
+// depth, not for where the output is: a pan (by hand, then a sideways scroll, as 131's)
+// makes no occluded picture again (occlusionBuilds), and getLayerMask's mask, of the output
+// view, is the same. Its block goes as far as its hit box.
+test("12: a pan makes nothing behind the subject again; getLayerMask's mask is the same", async () => {
+  test.setTimeout(90_000);
+  await open(photos.mid);
+  const depth = Buffer.alloc(FIELD * FIELD);
+  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
+  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  await putLayers([text("behind", { text: "Behind it", fontSize: 160, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5, zPosition: 0.5 })]);
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "behind")), { timeout: 15_000 }).toBe(true);
+  await settle();
+  const mask = await backdoor("getLayerMask", "behind");
+  const start = await layerCanvas();
+  const [node] = nodesOf(start, "behind");
+  expect(node, "drawn behind the subject").toEqual(expect.objectContaining({ drawn: true, occluded: true }));
+  const hit0 = await hitBox("behind");
+  const photo = await ctx.window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
+  const bare = { x: photo.x + photo.width * 0.9, y: photo.y + photo.height * 0.15 };
+  const readings = [];
+  const check = async (how) => {
+    await settle();
+    const now = await layerCanvas();
+    const [moved] = nodesOf(now, "behind");
+    const hit = await hitBox("behind");
+    const same = (await backdoor("getLayerMask", "behind"))?.url === mask.url;
+    const off = { x: round(moved.box.x - node.box.x - (hit.x - hit0.x), 3), y: round(moved.box.y - node.box.y - (hit.y - hit0.y), 3) };
+    readings.push({ how, builds: now.occlusionBuilds - start.occlusionBuilds, same, moved: [round(hit.x - hit0.x), round(hit.y - hit0.y)], off });
+    expect(Math.hypot(hit.x - hit0.x, hit.y - hit0.y), `${how}: the view moved`).toBeGreaterThan(5);
+    expect(now.occlusionBuilds, `${how}: nothing behind the subject made again`).toBe(start.occlusionBuilds);
+    expect(same, `${how}: getLayerMask's mask the same`).toBe(true);
+    expect(moved.occluded && moved.drawn, `${how}: still drawn behind the subject`).toBe(true);
+    for (const [axis, by] of Object.entries(off)) expect(Math.abs(by), `${how}: its block moved as its hit box, ${axis}`).toBeLessThanOrEqual(1 / start.dpr + 0.01);
+  };
+  await ctx.window.mouse.move(bare.x, bare.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(bare.x + 20, bare.y + 12, { steps: 6 });
+  await ctx.window.mouse.up();
+  await check("by hand");
+  await ctx.window.mouse.move(bare.x, bare.y);
+  await ctx.window.mouse.wheel(40, 0);
+  await check("a sideways scroll");
+  note("12: per pan, occluded pictures made, the mask the same, the hit box moved by, the block's move from the hit box's (css px)", readings);
+  await backdoor("setTestLayers", []);
+});
+
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
 
 // The output as renderPreviewAt draws it with its layers (the save's plan and layers, which
@@ -725,8 +1051,12 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
 // on after the text. Then the tools, the hit box and the editor read the words the layout
 // gives it, which the save's plan draws: the hit box as wide as the block the plan draws
 // (its background, solid and with no padding, renderPreviewAt's at the screen's density),
-// and a double click puts those words in the editor. The words' ink on the stage and as
-// drawn are noted (a device px apart at DPR 1).
+// and a double click puts those words in the editor. From R5's C4 the layer canvas draws
+// the words: their ink on the stage as wide as the plan draws them, within INK_WIDTH css
+// px. At C3 the DOM drew them, 1.02 css px apart in CI's window (DPR 1), and this was only
+// noted. Measured (R5's C4, 2026-12-14, this Mac): 0.05 css px in the default window, 0.02
+// in CI's, 0.10 with the layers panel open (11's late font: 0, 0.01, 0.06); held to half a
+// css px, half a screen px at DPR 1.
 test("15: a text on the photo bound to the camera, the EXIF late: the hit box and the editor have the words drawn", async () => {
   test.setTimeout(90_000);
   await open(photos.camera, "text", { record: true });
@@ -764,6 +1094,7 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   expect(inPlan, "its words drawn").not.toBe(null);
   expect(block, "its block drawn").not.toBe(null);
   expect(Math.abs(hit.width - block.width), "the hit box as wide as the block the plan draws").toBeLessThanOrEqual(1);
+  expect(Math.abs(onStage.width - inPlan.width), "its words on the stage as wide as the plan draws them").toBeLessThanOrEqual(INK_WIDTH);
   // Edited, the words in the editor are those.
   await box.dblclick();
   const editor = ctx.window.locator('[data-editor-layer-wrapper="bound"] [contenteditable]');
@@ -784,7 +1115,6 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
 // The loading picture goes by the same rect as the hot zone (EditorOverlay's planPhotoRect);
 // no case holds it, it is there only while the photo loads.
 const PLACED = 1.5; // css px: a screen pixel either way, and as much for the canvas put on the screen's
-const FIELD = 64;
 const isPhoto = (r, g, b) => r > MID / 2 && Math.abs(r - g) < 30 && Math.abs(g - b) < 30;
 const isWash = (r, g, b) => r > 180 && g > 180 && b < 90;
 const isRed = (r, g, b) => r - g > 110 && r - b > 110;

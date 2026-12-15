@@ -1351,7 +1351,7 @@ export default function EditorOverlay({
     stickerImageCache, depthField,
     // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and what a mask of
     // a layer behind the subject is projected by.
-    layerCanvasRef, layerPlan, s1, depthFeather,
+    layerCanvasRef, layerNodes, layerPlan, s1, depthFeather,
     layerMaskView: outputView && layerPlan ? { rect: outputView.rect, contentRect: planPhotoOn(outputView.rect, layerPlan) } : null,
     setLayerCanvasFallbacks: (fallbacks) => Object.assign(layerCanvasFallbacks, fallbacks),
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),

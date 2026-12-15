@@ -521,10 +521,12 @@ export function createLayerCompositor({
      *  occluded pictures made, the bytes kept; of the last compose, whether it was settled
      *  and over budget, the stickers it waits for, how many it had yet to make (`queued`:
      *  none held), and each node (whether drawn, at what density, behind the subject, from a
-     *  picture of before, skipped; where its block went on ctx, `box`); the drafts. */
+     *  picture of before, skipped; where its block went on ctx, `box`); the drafts; how many
+     *  of the pictures kept were made before their face had loaded (`provisional`). */
     stats: () => ({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries(drafts),
+      provisional: [...kept.values()].filter((entry) => entry.provisional).length,
     }),
     /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
     setDraft: (id, text) => { drafts.set(id, String(text)); },

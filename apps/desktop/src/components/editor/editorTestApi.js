@@ -43,6 +43,7 @@ import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
 import { buildDepthOcclusion, depthMaskForView, depthPlacement, projectDepthMask } from "./render/depthProjection";
+import { layerCanvasTrace } from "./components/PlanCanvas";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -929,7 +930,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
     // made, occlusionBuilds: pictures behind the subject made), whether what is seen is
     // drawn from pictures of its density and content and nothing is held, the canvas's
-    // size, the bytes of the pictures kept; and of the last compose, each node in the order
+    // size, the bytes of the pictures kept, how many of them were made before their font
+    // had loaded (provisional); and of the last compose, each node in the order
     // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
     // in css px of the page, a wash's what it covers; skipped: the text typed in). Null
     // while there is none (a tool that does not edit layers).
@@ -937,6 +939,22 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // R5's fallbacks for the bench (PlanCanvas's layerCanvasFallbacks): { zoomTransform,
     // holdTextResize }, each off by default. Returns them as they are now.
     setLayerCanvasFallbacks: (fallbacks) => ({ ...h.setLayerCanvasFallbacks(fallbacks ?? {}) }),
+    // Each compose of the layer canvas from now (true, which returns each node's size now),
+    // or until now (false, which returns them): [{ rasters, held, sizes }], the pictures
+    // made so far after it, what was held (true: all), each node's size by id (a text's
+    // fontSize, a sticker's scale, on the output).
+    traceLayerCanvas: (on) => {
+      if (on) {
+        Object.assign(layerCanvasTrace, { on: true, composes: [] });
+        return {
+          sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+        };
+      }
+      layerCanvasTrace.on = false;
+      const { composes } = layerCanvasTrace;
+      layerCanvasTrace.composes = [];
+      return composes;
+    },
     // The stage's picture of the photo drawn again, once the render has caught up, at
     // `scale` of the artboard's own pixels (the document's view plan, the export at the
     // photo's own size times it): { width, height, png } (base64). `tier`: "auto" (what the

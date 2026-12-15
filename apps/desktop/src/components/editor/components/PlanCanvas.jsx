@@ -298,6 +298,10 @@ const LAYER_CANVAS_PIXELS = 16e6;
  *  with an outline or shadows is. Set through the test api (setLayerCanvasFallbacks). */
 export const layerCanvasFallbacks = { zoomTransform: false, holdTextResize: false };
 
+/** For e2e (the test api's traceLayerCanvas): while `on`, each compose, the pictures made
+ *  so far after it and each node's size (a text's fontSize, a sticker's scale) by id. */
+export const layerCanvasTrace = { on: false, composes: [] };
+
 // What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6).
 const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow || !!layer.glow;
 
@@ -462,9 +466,15 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip 
         width: (depth.clip.width * view.width) / depth.planSize.w, height: (depth.clip.height * view.height) / depth.planSize.h,
       },
     };
-    compositor.compose(ctx, nodes, {
+    const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
     });
+    if (layerCanvasTrace.on) {
+      layerCanvasTrace.composes.push({
+        rasters, held: hold === true ? true : hold ? [...hold] : null,
+        sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+      });
+    }
     drawnRef.current = { width: view.width, dpr, view, density: place.density, transformed: false };
     const { queued, waiting } = compositor.stats();
     if (queued > 0) nextFrame();
@@ -547,6 +557,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip 
         draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
         settled: stats.settled && !holding,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
+        provisional: stats.provisional ?? 0,
         nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, skipped }) => ({
           id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, ...(skipped ? { skipped } : null),
         })),
