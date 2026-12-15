@@ -289,11 +289,28 @@ async function main() {
 // One drag segment REPS times: its cost (main-thread ms per event, frames, long tasks),
 // the stage's draws and the main-thread readbacks; the median after. `after` runs after
 // each, untimed (what puts back what the next one starts from).
+// The layer canvas's counters (getLayerCanvas; null each until R5's C4): the pictures made,
+// the composes and the occluded pictures made so far, the bytes its pictures keep and its
+// backing's (width × height × 4).
+const layerCounts = (window) => window.evaluate(() => {
+  const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
+  return {
+    rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null,
+    bytes: c?.bytes ?? null, backingBytes: c ? c.width * c.height * 4 : null,
+  };
+});
+const since = (a, b) => (a == null || b == null ? null : a - b);
+
 async function segment(label, { cdp, window }, fn, events, after = null) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
+    const l0 = await layerCounts(window);
     const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
-    runs.push({ ...out, draws, readbacks: readbacks.total });
+    const l1 = await layerCounts(window);
+    runs.push({
+      ...out, draws, readbacks: readbacks.total, rasters: since(l1.rasters, l0.rasters), layerDraws: since(l1.layerDraws, l0.layerDraws),
+      occlusionBuilds: since(l1.occlusionBuilds, l0.occlusionBuilds),
+    });
     console.log("drags", label, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
     if (after) await after(rep);
     await pause(400);
@@ -437,7 +454,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
     }, () => events, async (rep) => {
       console.log("drags", `sticker-outline-wheel-${times}x`, `rep ${rep + 1}`, "events", events, "zoom", await zoom());
       await pause(1500);
-      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt(await memory(app)));
+      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)) }));
       for (let i = 0; i < 400 && (await zoom()) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
       await pause(600);
     });
