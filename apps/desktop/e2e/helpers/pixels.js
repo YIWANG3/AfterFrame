@@ -119,4 +119,13 @@ function meanOf(raw, rect = { x: 0, y: 0, w: raw.width, h: raw.height }) {
   return sums.map((s) => s / (rect.w * rect.h));
 }
 
-module.exports = { readRaw, pixelAt, difference, bestOffset, markCentroid, columnAlpha, rowAlpha, crop, meanOf };
+/** A depth field of a test's own (131-depth-follows-geometry's), `size` px square: its right
+ *  half near, its left far. A PNG's data URL, for the test api's loadTestDepth. */
+async function nearOnTheRight(size = 64) {
+  const px = Buffer.alloc(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px[y * size + x] = x >= size / 2 ? 255 : 0;
+  const png = await sharp(px, { raw: { width: size, height: size, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+module.exports = { readRaw, pixelAt, difference, bestOffset, markCentroid, columnAlpha, rowAlpha, crop, meanOf, nearOnTheRight };

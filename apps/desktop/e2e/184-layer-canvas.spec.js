@@ -35,6 +35,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDoc
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
+const { crop, nearOnTheRight } = require("./helpers/pixels");
 
 // libvips keeps a file it has read open: on Windows the app then cannot write that name.
 sharp.cache(false);
@@ -218,12 +219,6 @@ const BLOCK = "#1040c0";
 const isBlock = (r, g, b) => b > 150 && r < 80 && g < 110;
 const sides = (r) => ({ left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height });
 
-function cropOf(raw, { x, y, w, h }) {
-  const data = Buffer.alloc(w * h * 4);
-  for (let row = 0; row < h; row++) raw.data.copy(data, row * w * 4, ((y + row) * raw.width + x) * 4, ((y + row) * raw.width + x + w) * 4);
-  return { data, width: w, height: h };
-}
-
 // The view zoomed by the wheel about `at` (page px) until it is `factor` of the fit
 // (viewTransform.scale), as 173's wheelZoom zooms: ×e^(0.003 px) a wheel event.
 async function zoomAt(at, factor) {
@@ -328,8 +323,8 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
   const u = { x0: (seen.x0 - box.x) / box.width, x1: (seen.x1 - box.x) / box.width, y0: (seen.y0 - box.y) / box.height, y1: (seen.y1 - box.y) / box.height };
   const now = onShot(zoomed, { x: seen.x0, y: seen.y0, width: seen.x1 - seen.x0, height: seen.y1 - seen.y0 });
   const then = onShot(fit, { x: fitBox.x + u.x0 * fitBox.width, y: fitBox.y + u.y0 * fitBox.height, width: (u.x1 - u.x0) * fitBox.width, height: (u.y1 - u.y0) * fitBox.height });
-  const ofNow = cropOf(zoomed.raw, now);
-  const thenPart = cropOf(fit.raw, then);
+  const ofNow = crop(zoomed.raw, now);
+  const thenPart = crop(fit.raw, then);
   const { data, info } = await sharp(thenPart.data, { raw: { width: then.w, height: then.h, channels: 4 } })
     .resize(now.w, now.h, { fit: "fill", kernel: "cubic" }).raw().toBuffer({ resolveWithObject: true });
   const stretched = { data, width: info.width, height: info.height };
@@ -426,8 +421,8 @@ for (const framed of [false, true]) {
     // the stage has the output, a part of a px and all (drawnAtStage).
     const plan = framed ? await drawnOnScreen() : await drawnAtStage(shot);
     const planned = plan.raw;
-    const screen = cropOf(shot.raw, at);
-    const atPlan = framed ? screen : cropOf(shot.raw, { x: plan.at.x, y: plan.at.y, w: plan.raw.width, h: plan.raw.height });
+    const screen = crop(shot.raw, at);
+    const atPlan = framed ? screen : crop(shot.raw, { x: plan.at.x, y: plan.at.y, w: plan.raw.width, h: plan.raw.height });
     // The file at the output's width on the screen (Export size, a width, as 173 saves it),
     // read as it is: drawn at the stage's size, neither resampled (R5's C4b, audit R5H-2).
     const doc = await backdoor("getDocument");
@@ -1022,10 +1017,7 @@ test("11: a text whose font comes late is drawn again when it comes; a font menu
 test("12: a pan makes nothing behind the subject again; getLayerMask's mask is the same", async () => {
   test.setTimeout(90_000);
   await open(photos.mid);
-  const depth = Buffer.alloc(FIELD * FIELD);
-  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
-  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
-  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   await putLayers([text("behind", { text: "Behind it", fontSize: 160, fontWeight: 800, fillColor: MAGENTA, x: 0.5, y: 0.5, zPosition: 0.5 })]);
   await expect.poll(async () => !!(await backdoor("getLayerMask", "behind")), { timeout: 15_000 }).toBe(true);
   await settle();
@@ -1074,10 +1066,7 @@ test("12: a pan makes nothing behind the subject again; getLayerMask's mask is t
 test("12b: a pan by a part of a px makes what is behind the subject again once it has stopped, where the one in front is", async () => {
   test.setTimeout(90_000);
   await open(photos.mid);
-  const depth = Buffer.alloc(FIELD * FIELD);
-  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
-  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
-  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   await putLayers([text("probe", { text: "Behind it", x: 0.5, y: 0.5 })]);
   await settle();
   // The output's width in the layer canvas's px, which a layer's x is a share of.
@@ -1432,10 +1421,7 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   hold("the wash", washOff);
 
   // A layer behind the subject, which is the right half of the photo.
-  const depth = Buffer.alloc(FIELD * FIELD);
-  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
-  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
-  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
   const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
   await backdoor("setTestLayers", [{
     id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,

@@ -734,6 +734,7 @@ async function main() {
               const layers = window.__afterframeTest.getLayerCanvas?.();
               let seen;
               if (layers) seen = layers.settled;
+              // C0's (and any build before R5's C4: getLayerCanvas null), which A B B A runs against.
               else {
                 const wrappers = document.querySelectorAll("[data-editor-layer-wrapper]");
                 const pictures = [...document.querySelectorAll("[data-editor-layer-wrapper] img")];

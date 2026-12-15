@@ -18,7 +18,7 @@ const {
   launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, lacks,
 } = require("./helpers/app");
 const { captureElement, captureComposed } = require("./helpers/screenshot");
-const { readRaw, pixelAt } = require("./helpers/pixels");
+const { readRaw, pixelAt, nearOnTheRight } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 const {
   writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
@@ -379,15 +379,6 @@ test("the sharp raster: the stage's picture at its own density is the file's", a
 // 1.149 at 0.5; with every node at half the density, 0.367 and 1.352. 9's sticker covers
 // the photo in one grey, so only where it is hidden shows: neither of those moves it.
 const LAYERS_PARITY = { 1: 0.1, 0.5: 1 };
-
-// A depth field of the test's own (131-depth-follows-geometry's): the right half near.
-async function nearOnTheRight() {
-  const size = 64;
-  const px = Buffer.alloc(size * size);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px[y * size + x] = x >= size / 2 ? 255 : 0;
-  const png = await sharp(px, { raw: { width: size, height: size, channels: 1 } }).toColourspace("srgb").png().toBuffer();
-  return `data:image/png;base64,${png.toString("base64")}`;
-}
 
 test("a layer behind the near half: the stage's picture is the file's, and the layer is where it is in the file", async () => {
   await open(photos.greys);
