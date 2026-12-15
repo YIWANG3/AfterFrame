@@ -53,6 +53,25 @@ function useDevicePixelRatio() {
   return dpr;
 }
 
+// A canvas's backing let go of once it is unmounted, not when it is collected, in the next
+// task, so that one mounted again at once (StrictMode) keeps what it has drawn: the stage's
+// photo (PlanCanvas) and its layers (LayerCanvas) alike (R5's C4b, audit R5D-10).
+function useBackingReleased(canvasRef) {
+  const releaseRef = useRef(null);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    clearTimeout(releaseRef.current);
+    releaseRef.current = null;
+    return () => {
+      releaseRef.current = setTimeout(() => {
+        if (!canvas) return;
+        canvas.width = 0;
+        canvas.height = 0;
+      }, 0);
+    };
+  }, [canvasRef]);
+}
+
 /**
  * @param {object} p
  *   mode         "artboard" | "photo" (usePlanView's)
@@ -126,21 +145,8 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
 
   // Its backing let go of once it is unmounted, not when it is collected: the split tool's
   // soft picture takes the stand-in's place on the stage just before the photo is drawn
-  // whole, the largest draw there is (R4 plan 9). After this task, so that one mounted again
-  // at once (StrictMode) keeps what it has drawn.
-  const releaseRef = useRef(null);
-  useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    clearTimeout(releaseRef.current);
-    releaseRef.current = null;
-    return () => {
-      releaseRef.current = setTimeout(() => {
-        if (!canvas) return;
-        canvas.width = 0;
-        canvas.height = 0;
-      }, 0);
-    };
-  }, []);
+  // whole, the largest draw there is (R4 plan 9).
+  useBackingReleased(canvasRef);
   const latest = useRef(null);
   useLayoutEffect(() => {
     latest.current = { draw, keys };
@@ -561,24 +567,16 @@ export function LayerCanvas({
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
 
-  // Its backing let go of in the next task once it is unmounted (StrictMode mounts it again
-  // at once, and keeps it); the compositor's pictures are the editor's, kept.
-  const releaseRef = useRef(null);
+  // Its backing let go of once it is unmounted (useBackingReleased), and its timers at once;
+  // the compositor's pictures are the editor's, kept.
+  useBackingReleased(canvasRef);
   useLayoutEffect(() => {
-    const canvas = canvasRef.current;
     const pending = timers.current;
-    clearTimeout(releaseRef.current);
-    releaseRef.current = null;
     return () => {
       clearTimeout(pending.settle);
       pending.settle = null;
       if (pending.frame !== null) cancelAnimationFrame(pending.frame);
       pending.frame = null;
-      releaseRef.current = setTimeout(() => {
-        if (!canvas) return;
-        canvas.width = 0;
-        canvas.height = 0;
-      }, 0);
       placeRef.current = null;
       drawnRef.current = null;
     };
