@@ -9,6 +9,8 @@
 // Also enforced by _cmd_check_sources in the sidecar.
 const CHECK_SOURCES_MAX = 500;
 
+// Keep each --search=value in one argument. A fragment such as -NR-3
+// would otherwise be read as another option by argparse.
 // argv for the view a facet query is counted inside; shared by facet-values
 // and search-facet so the two can never disagree about it.
 // `includeDescendants`: inside a folder, read the folders under it too.
@@ -17,7 +19,7 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
   if (collectionId) argv.push("--collection-id", String(collectionId));
   if (collectionId && includeDescendants) argv.push("--include-descendants");
   if (status) argv.push("--status", String(status));
-  if (search) argv.push("--search", String(search));
+  if (search) argv.push(`--search=${search}`);
   if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
   if (base && !collectionId) argv.push("--base", JSON.stringify(base));
   return argv;
@@ -52,7 +54,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       const argv = ["locate-image-asset", "--asset-id", String(assetId), "--status", String(status)];
       if (collectionId) argv.push("--collection-id", String(collectionId));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
@@ -67,7 +69,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
         "--limit", String(limit),
         "--offset", String(offset),
       ];
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
@@ -112,7 +114,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (collectionId) argv.push("--collection-id", String(collectionId));
       else argv.push("--status", String(status));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base && !collectionId) argv.push("--base", JSON.stringify(base));
       if (minPrecision) argv.push("--min-precision", String(minPrecision));
@@ -168,7 +170,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
         "--offset", String(offset),
       ];
       if (includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
       argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));

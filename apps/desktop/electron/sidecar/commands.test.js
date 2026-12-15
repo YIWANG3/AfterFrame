@@ -3,6 +3,20 @@ const assert = require("node:assert/strict");
 
 const { createSidecarCommands } = require("./commands");
 
+test("a filename fragment beginning with a dash stays a search value in every view", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return []; });
+  const search = "--status";
+  await commands.browseImages({ search });
+  await commands.browseCollection("c", { search });
+  await commands.locateImageAsset({ assetId: "a", search });
+  await commands.browseMapPoints({ search });
+  await commands.facetValues({ search });
+  await commands.searchFacet({ field: "camera", search });
+  assert.equal(asked.length, 6);
+  for (const argv of asked) assert.ok(argv.includes("--search=--status"), argv[0]);
+});
+
 test("an overwritten photo is taken in by the resident sidecar, and when that is busy by a process that waits", async () => {
   const asked = [];
   const commands = createSidecarCommands(

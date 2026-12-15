@@ -20,7 +20,7 @@ test.beforeAll(async () => {
     testName: "keyword-search",
     prepareCatalog(dir) {
       sqlite(path.join(dir, "catalog.sqlite3"), `
-        UPDATE assets SET user_description = '京都 Blue Moon DSC_0012 100%!' WHERE stem = '001-red';
+        UPDATE assets SET user_description = '京都 Blue Moon DSC_0012 100%! --status' WHERE stem = '001-red';
         UPDATE assets SET user_description = '京都 Blue Full Moon DSC00012 100x!' WHERE stem = '002-orange';
         INSERT INTO asset_tags (asset_id, tag, source)
           SELECT asset_id, '夜景', 'user' FROM assets WHERE stem IN ('001-red', '003-yellow');
@@ -54,6 +54,7 @@ test("the gallery and MCP agree on separate words, quoted phrases and literal pu
     ["DSC_0012", ["001-red"]],
     ["100%!", ["001-red"]],
     ["京都 夜景 absent", []],
+    ["--status", ["001-red"]],
   ]) {
     // Starting from a single result forces a fresh database read when the
     // next query should find two photos that are no longer on screen.
