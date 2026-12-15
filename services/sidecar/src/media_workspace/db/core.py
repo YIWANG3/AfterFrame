@@ -89,15 +89,36 @@ _LATEST_COLUMNS = [
     ("people_asset_index", "file_mtime", "REAL"),
 ]
 
-# Everything init_db brings a catalog up to, as one number: the schema version
-# and what _apply_latest_schema runs. A full init stores it in the database
-# header (PRAGMA user_version); a catalog carrying it needs no init again.
+# Everything init_db brings a catalog up to, as one number: the schema version,
+# what _apply_latest_schema runs, and the SQLite that ran it. A full init stores
+# it in the database header (PRAGMA user_version); a catalog carrying it needs
+# no init again.
 # One-time data fixes _apply_latest_schema makes; naming a new one here brings
 # every catalog through a full init once more, so it runs.
 _DATA_FIXES = ("asset-files-backfill", "hand-tag-stand-ins", "metadata-nul-padding")
-INIT_STAMP = zlib.crc32(
-    repr((SCHEMA_VERSION, SCHEMA_STATEMENTS, _LATEST_COLUMNS, _FACET_COLUMNS, _FACET_INDEXES, _DATA_FIXES)).encode()
-) & 0x7FFFFFFF
+
+
+def _init_stamp(sqlite_version: str) -> int:
+    """The stamp for this code and the SQLite library `sqlite_version`.
+
+    The SQLite is in it because the facet indexes hold what json_extract
+    returned when each row was written, and SQLites don't all return the same:
+    up to 3.44 it cut a string at a NUL (JSON's \\u0000), since 3.45 it keeps
+    the NUL. An index one of them filled, the other can't find its rows in:
+    integrity_check says "row N missing from index idx_assets_meta_lens", and
+    on 3.50 the UPDATE that cuts the padding failed "database disk image is
+    malformed", so the catalog didn't open (e2e 121 on macOS 14, whose sqlite3
+    is 3.43.2, against the sidecar's 3.50.4; 2026-12-14). A catalog last
+    brought up by another SQLite gets a full init, and that rebuilds those
+    indexes before anything writes (_reindex_computed_indexes)."""
+    return zlib.crc32(
+        repr(
+            (SCHEMA_VERSION, SCHEMA_STATEMENTS, _LATEST_COLUMNS, _FACET_COLUMNS, _FACET_INDEXES, _DATA_FIXES, sqlite_version)
+        ).encode()
+    ) & 0x7FFFFFFF
+
+
+INIT_STAMP = _init_stamp(sqlite3.sqlite_version)
 
 
 def _is_current(connection: sqlite3.Connection) -> bool:
@@ -222,6 +243,8 @@ def init_db(connection: sqlite3.Connection) -> None:
             ).fetchone()
             if row is None:
                 raise SchemaMigrationError("catalog_info is missing its catalog row")
+            # Before any migration or data fix writes a row (see _init_stamp).
+            _reindex_computed_indexes(connection)
             migrate(connection, int(row["schema_version"]), SCHEMA_VERSION)
             _apply_latest_schema(connection)
         refresh_place_fields(connection)
@@ -238,6 +261,34 @@ def init_db(connection: sqlite3.Connection) -> None:
         raise
     # Only once the upgrade has held: a failed one keeps every way back.
     _prune_schema_backups(connection)
+
+
+def _reindex_computed_indexes(connection: sqlite3.Connection) -> list[str]:
+    """Rebuild every index over a VIRTUAL generated column or an expression:
+    what it holds was computed by whichever SQLite wrote each row (_init_stamp).
+    REINDEX builds from the table and never reads the old entries, so it
+    mends an index another SQLite filled. Returns the indexes rebuilt."""
+
+    def quoted(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    rebuilt: list[str] = []
+    tables = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    for (table,) in tables:
+        # table_xinfo's last field is 2 for a VIRTUAL generated column, computed
+        # on read. (A STORED one, 3, keeps its value in the row: its index can't
+        # disagree with it.)
+        generated = {row[1] for row in connection.execute(f"PRAGMA table_xinfo({quoted(table)})") if row[6] == 2}
+        for index in connection.execute(f"PRAGMA index_list({quoted(table)})").fetchall():
+            name = index[1]
+            # index_xinfo: (seqno, cid, name, desc, coll, key); cid -2 is an expression.
+            keys = [row for row in connection.execute(f"PRAGMA index_xinfo({quoted(name)})") if row[5]]
+            if any(row[1] == -2 or row[2] in generated for row in keys):
+                connection.execute(f"REINDEX {quoted(name)}")
+                rebuilt.append(name)
+    return rebuilt
 
 
 def _apply_latest_schema(connection: sqlite3.Connection) -> None:
