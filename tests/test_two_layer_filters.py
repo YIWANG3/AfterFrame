@@ -71,6 +71,12 @@ class TwoLayerTests(unittest.TestCase):
         self.assertEqual(self.stems(search='“urban night”'), [])
         self.assertEqual(self.stems(search='CFV night missing'), [])
         self.assertEqual(self.stems(search=" ".join(["CFV"] * 1100)), ["a", "b", "c"])
+        # Distinct words must also fit in one query. Repetitions alone are
+        # deduplicated before the SQL is built.
+        pasted = " ".join(f"word-{i}!" for i in range(1100))
+        self.connection.execute("UPDATE assets SET user_description = ? WHERE stem = 'b'", (pasted,))
+        self.assertEqual(self.stems(search=pasted), ["b"])
+        self.assertEqual(self.stems(search=pasted + " absent"), [])
         self.assertEqual(count_image_assets(self.connection, "all", search=query), 2)
         self.assertEqual(locate_image_asset(self.connection, "image_c", search=query, sort="name-asc"), 1)
         self.assertEqual(locate_image_asset(self.connection, "image_d", search=query), None)
@@ -96,6 +102,8 @@ class TwoLayerTests(unittest.TestCase):
         create_collection(self.connection, "New inside old", "smart", json.dumps(rules))
         saved = next(c for c in list_collections(self.connection) if c["name"] == "New inside old")
         self.assertEqual(saved["item_count"], 2)
+        self.assertEqual(saved["rules"]["version"], 2)
+        self.assertEqual(saved["rules"]["base"]["version"], 1)
         self.assertEqual(self.stems(base=saved["rules"]), ["a", "c"])
         self.assertEqual(self.stems(base={"search": "C_V", "search_mode": "terms"}), [])
 

@@ -301,12 +301,17 @@ def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, li
         patterns[f"%{escaped}%"] = f"%{escaped.lower()}%"
     if not patterns:
         return "", []
-    if len(patterns) == 1:
-        pattern, alias = next(iter(patterns.items()))
+    # Simple ANDs avoid parsing JSON once per candidate for ordinary
+    # searches. Cap the expansion at 44 binds per layer (four nested
+    # collections plus a refinement can all contribute search conditions).
+    if len(patterns) <= 4:
         like = "? ESCAPE '!'"
-        params = [pattern] * 10
-        params.append(alias)
-        return "AND " + _matches_term(like, like), params
+        hit = _matches_term(like, like)
+        params = []
+        for pattern, alias in patterns.items():
+            params.extend([pattern] * 10)
+            params.append(alias)
+        return "AND " + " AND ".join([hit] * len(patterns)), params
 
     # One JSON object (pattern → alias pattern) keeps statement size and the
     # parameter count fixed even for pasted lists. NULL fields yield NULL for
