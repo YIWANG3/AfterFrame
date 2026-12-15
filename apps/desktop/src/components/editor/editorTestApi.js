@@ -648,14 +648,15 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // What hid a layer behind the subject on the stage, as a mask over the output's box:
     // { url, width, height } (R5's plan 丙11, its C4b): the occlusion the stage's layer
-    // canvas drew it through, put on the output by the matrix and clip it used, at the
-    // stage's px (the compositor's occlusionOf), white where the layer shows. The same url
-    // for the same depth, the photo where it is, the output as large, wherever it is panned
-    // to. Null for a layer the layer canvas did not draw behind the subject (in front, not
-    // seen, none on the stage, the tool not one of the layers').
+    // canvas composed it through, put on the output by the matrix and clip it used, at the
+    // stage's px (the compositor's occlusionOf), white where the layer shows; also for one
+    // none of which fell on the output (wholly past its edge). The same url for the same
+    // depth, the photo where it is, the output as large, wherever it is panned to. Null for
+    // a layer the layer canvas did not compose behind the subject (in front, typed in, none
+    // on the stage, the tool not one of the layers').
     getLayerMask: async (id) => {
       const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
-      const hid = shown?.occluded && shown.drawn ? h.layerCompositor?.occlusionOf(id) : null;
+      const hid = shown?.occluded ? h.layerCompositor?.occlusionOf(id) : null;
       if (!hid) return null;
       const [width, height] = [Math.max(1, Math.round(hid.width)), Math.max(1, Math.round(hid.height))];
       const { matrix, clip } = depthOnTarget(hid, { w: hid.width, h: hid.height }, width, height);

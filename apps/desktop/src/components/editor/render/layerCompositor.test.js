@@ -764,6 +764,20 @@ describe("layerCompositor", () => {
       expect(comp.occlusionOf("behind")).toBe(null);
     });
 
+    // R5's C4b: 141 drags a text behind the subject wholly past the artboard's bottom, where
+    // none of it is drawn; what hides it there is still the depth on the target.
+    it("says what hid a node behind the subject none of which fell on the target, and nothing once it is in front", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const past = text({ id: "past", zPosition: 0.5, y: 1.4 });
+      comp.compose(ctx, [node(past)], { width: W, height: H, depth });
+      expect(comp.stats().nodes).toEqual([expect.objectContaining({ id: "past", occluded: true, drawn: false })]);
+      expect(comp.stats().occlusionBuilds).toBe(0);
+      expect(comp.occlusionOf("past")).toEqual({ occlusion: buildDepthOcclusion(depth.field, 0.5, depth.feather ?? 0), placement: depth.placement, matrix: depth.matrix, clip: depth.clip ?? null, width: W, height: H });
+      comp.compose(ctx, [node({ ...past, zPosition: 1 })], { width: W, height: H, depth });
+      expect(comp.occlusionOf("past")).toBe(null);
+    });
+
     it("takes away on a node's canvas what the target would: the depth's matrix moved to the canvas's corner, a whole px", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);

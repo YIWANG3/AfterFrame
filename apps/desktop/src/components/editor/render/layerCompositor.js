@@ -133,6 +133,9 @@ export function createLayerCompositor({
   const retired = new Set();
   const lastOf = new Map(); // node id → the picture it was last drawn from
   const occludedOf = new Map(); // node id → its occluded picture last drawn
+  // Node id → what hid it behind the subject at the last compose (hiddenBy), whether or not
+  // any of it fell on the target: occlusionOf's (R5's C4b).
+  const hidOf = new Map();
   const caps = new Map(); // a node's key → the density its picture fits at (maxSide, maxPixels)
   const generations = new Map(); // sticker path → generation
   // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
@@ -186,6 +189,7 @@ export function createLayerCompositor({
     for (const entry of [...retired]) drop(entry);
     lastOf.clear();
     occludedOf.clear();
+    hidOf.clear();
     caps.clear();
     pathIds.clear();
     if (measuring) releaseCanvasImage(measuring.canvas);
@@ -350,9 +354,11 @@ export function createLayerCompositor({
     // stretched; one behind the subject through its occluded picture.
     const inUse = new Set();
     const report = [];
+    hidOf.clear();
     for (const item of items) {
       const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
       report.push(record);
+      if (record.occluded && !item.skipped) hidOf.set(item.id, hiddenBy(item.layer, view));
       if (item.wash) {
         if (!record.occluded) drawWashAt(ctx, item.layer, view);
         record.drawn = !record.occluded || occludedWash(ctx, item, view, inUse);
@@ -554,8 +560,16 @@ export function createLayerCompositor({
     forget(okey);
     return null;
   }
+  // What hides `layer` behind the subject on the target of `view`: the depth's field, the
+  // layer's z and the feather, put on the target by the depth's placement, matrix and clip,
+  // in the target's px.
+  function hiddenBy(layer, { depth, width, height }) {
+    return {
+      field: depth.field, z: layer.zPosition, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
+      clip: depth.clip ?? null, width, height,
+    };
+  }
   function buildOccluded(box, view, layer, okey, drawOn) {
-    const { depth } = view;
     const x0 = Math.floor(Math.max(box.x - 1, view.x)), y0 = Math.floor(Math.max(box.y - 1, view.y));
     const x1 = Math.ceil(Math.min(box.x + box.width + 1, view.x + view.width));
     const y1 = Math.ceil(Math.min(box.y + box.height + 1, view.y + view.height));
@@ -565,14 +579,10 @@ export function createLayerCompositor({
     // The target's (0, 0) on it.
     const [ox, oy] = [view.x - x0, view.y - y0];
     const block = drawOn(c, ox, oy);
-    // What hid it, on the target (occlusionOf).
-    const hid = {
-      field: depth.field, z: layer.zPosition, feather: depth.feather ?? 0, placement: depth.placement, matrix: depth.matrix,
-      clip: depth.clip ?? null, width: view.width, height: view.height,
-    };
+    const hid = hiddenBy(layer, view);
     occludeOn(c, hid, ox, oy);
     occlusionBuilds += 1;
-    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, hid, bytes: bytesOf(canvas), released: false });
+    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, bytes: bytesOf(canvas), released: false });
   }
   // Where it was made, moved as far as the target has moved on ctx since, to a whole px: by
   // whole px but while a pan by a part of one goes on (occludedAt), when its glyphs are up
@@ -605,15 +615,17 @@ export function createLayerCompositor({
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries(drafts),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
     }),
-    /** What hid the node `id` behind the subject where it was last drawn so (its occluded
-     *  picture, kept): { occlusion, placement, matrix, clip, width, height }, the occlusion
-     *  buildDepthOcclusion gave it and the matrix and clip it was put on the target with, in
-     *  the target's px (its size `width` × `height`), whatever its place on ctx; null for
-     *  none. */
+    /** What hid the node `id` behind the subject at the last compose: { occlusion,
+     *  placement, matrix, clip, width, height }, the occlusion buildDepthOcclusion gives it
+     *  and the matrix and clip it is put on the target with, in the target's px (its size
+     *  `width` × `height`), whatever its place on ctx, and whether or not any of it fell on
+     *  the target (a node wholly past the artboard's edge is hidden by the target's edge,
+     *  none of it drawn); null for one composed in front, typed in, or none since it was
+     *  let go of. */
     occlusionOf: (id) => {
-      const made = occludedOf.get(id);
-      if (!made || made.released) return null;
-      const { field, z, feather, ...on } = made.hid;
+      const hid = hidOf.get(id);
+      if (!hid) return null;
+      const { field, z, feather, ...on } = hid;
       return { occlusion: buildDepthOcclusion(field, z, feather), ...on };
     },
     /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
