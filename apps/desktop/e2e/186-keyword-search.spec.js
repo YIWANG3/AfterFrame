@@ -135,4 +135,15 @@ test("editing a nested legacy query keeps the outer status and a wider search en
     }
     await expect(back).toHaveCount(0);
   }
+
+  // The deleted origin must not prevent a second, independent detour.
+  await ctx.window.getByTitle("Rating ≥ 5").click();
+  const empty = ctx.window.getByTestId("gallery-empty-search");
+  await empty.getByRole("button", { name: "Search All Assets" }).click();
+  await shown("002-orange");
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(empty).toContainText("All Assets");
+  await expect(empty).toContainText("Filters applied");
+  await expect(back).toHaveCount(0);
 });

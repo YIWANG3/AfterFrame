@@ -262,7 +262,7 @@ def _status_only_clause(status: str) -> str:
     raise ValueError(f"unsupported status: {status}")
 
 
-# Keep in step with src/utils/searchTerms.js. Quotation marks at the start of
+# Keep in step with shared/searchTerms.mjs. Quotation marks at the start of
 # a word group a phrase. A lone quote (also a valid filename character) stays
 # literal. Split before building SQL so a term can match any one of the fields.
 # Use Unicode White_Space plus the BOM. Python alone also treats the

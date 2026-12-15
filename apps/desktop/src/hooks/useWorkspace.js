@@ -1038,7 +1038,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A single detour. The origin is local to this destination, so another
   // sidebar selection or a catalog switch drops it along with the search.
   function searchAllAssets(personGroup) {
-    goTo({ query: typedQuery, searchOrigin: scope.searchOrigin || { scope, personGroup } });
+    const searchOrigin = canReturn ? origin : { scope: { ...scope, searchOrigin: null }, personGroup };
+    goTo({ query: typedQuery, searchOrigin });
   }
 
   const setQuery = useCallback((text) => {
