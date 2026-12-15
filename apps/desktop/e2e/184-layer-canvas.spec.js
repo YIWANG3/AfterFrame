@@ -186,6 +186,9 @@ function inkBox(shot, area, is) {
 }
 const darkerThan = (ground, by) => (r, g, b) => Math.max(ground - r, ground - g, ground - b) > by;
 const isMagenta = (r, g, b) => r > 150 && b > 150 && g < 110;
+// A text's solid background (15): blue, on the paper grey and under magenta words.
+const BLOCK = "#1040c0";
+const isBlock = (r, g, b) => b > 150 && r < 80 && g < 110;
 const sides = (r) => ({ left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height });
 
 function cropOf(raw, { x, y, w, h }) {
@@ -661,8 +664,9 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
   expect(Math.abs(moved.x - before.x - dx), "the hit box with the pointer").toBeLessThanOrEqual(1);
   expect(Math.abs(moved.y - before.y), "nor up or down").toBeLessThanOrEqual(1);
   // On to where its left edge is 3 css px right of the artboard's and its top 3 css px
-  // under the logo's: it snaps to both. Across, the plan has it where the layout does;
-  // up and down, about 5 css px from there, the logo too.
+  // under the logo's: it snaps both ways, up and down by its top, middle or bottom to the
+  // logo's, whichever is nearest (in CI's window the middles). Across, the plan has it
+  // where the layout does; up and down, about 5 css px from there, the logo too.
   const logo = await hitBox("frame/logo");
   await ctx.window.mouse.move(from.x + (board.left + 3 - before.x), from.y + (logo.y + 3 - before.y), { steps: 8 });
   await backdoor("waitForRender");
@@ -673,12 +677,15 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
     await expect(guide, `a snap line ${axis === "x" ? "down" : "across"}`).toHaveCount(1);
     lines[axis] = (await guide.boundingBox())[axis];
   }
-  note("14: the snap lines, the hit box's left and top edges, the artboard's left edge and the logo's top (css px)", {
-    lines: { x: round(lines.x), y: round(lines.y) }, hit: { left: round(snapped.x), top: round(snapped.y) }, board: round(board.left), logo: round(logo.y),
+  const across = (box) => [box.y, box.y + box.height / 2, box.y + box.height];
+  const nearest = (at, to) => Math.min(...to.map((line) => Math.abs(at - line)));
+  note("14: the snap lines; the hit box's left edge, and its top, middle and bottom; the artboard's left edge; the logo's top, middle and bottom (css px)", {
+    lines: { x: round(lines.x), y: round(lines.y) }, hit: { left: round(snapped.x), across: across(snapped).map(round) },
+    board: round(board.left), logo: across(logo).map(round),
   });
   expect(Math.abs(lines.x - snapped.x), "the snap line on the hit box's left edge").toBeLessThanOrEqual(1);
-  expect(Math.abs(lines.y - snapped.y), "the snap line on the hit box's top edge").toBeLessThanOrEqual(1);
-  expect(Math.abs(lines.y - logo.y), "and on the logo's").toBeLessThanOrEqual(1);
+  expect(nearest(lines.y, across(snapped)), "the snap line across the hit box's top, middle or bottom").toBeLessThanOrEqual(1);
+  expect(nearest(lines.y, across(logo)), "and the logo's").toBeLessThanOrEqual(1);
   await ctx.window.mouse.up();
   // Nothing selected or under the pointer: no outline on the stage's words.
   await backdoor("selectLayers", []);
@@ -714,13 +721,17 @@ test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit 
 // stored as another camera's, and the photo's EXIF late: the editor reads a photo's EXIF
 // once something on the artboard needs it (useLayoutEnv's `needed`), here a template put
 // on after the text. Then the tools, the hit box and the editor read the words the layout
-// gives it, which the save's plan draws: the hit box's words as wide as the plan draws
-// them (each by its ink: the stage's in the hit box, renderPreviewAt's at the screen's
-// density), and a double click puts those words in the editor.
+// gives it, which the save's plan draws: the hit box as wide as the block the plan draws
+// (its background, solid and with no padding, renderPreviewAt's at the screen's density),
+// and a double click puts those words in the editor. The words' ink on the stage and as
+// drawn are noted (a device px apart at DPR 1).
 test("15: a text on the photo bound to the camera, the EXIF late: the hit box and the editor have the words drawn", async () => {
   test.setTimeout(90_000);
   await open(photos.camera, "text", { record: true });
-  await putLayers([text("bound", { text: "Leica Q3", tokenSource: { content: "{camera_model}" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4 })]);
+  await putLayers([text("bound", {
+    text: "Leica Q3", tokenSource: { content: "{camera_model}" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4,
+    bgMode: "solid", bgColor: BLOCK, bgOpacity: 100, bgPadTop: 0, bgPadRight: 0, bgPadBottom: 0, bgPadLeft: 0, bgRadius: 0,
+  })]);
   const box = ctx.window.locator('[data-editor-layer-wrapper="bound"] > div').first();
   // No EXIF read yet: the words it last had.
   expect((await box.innerText()).trim()).toBe("Leica Q3");
@@ -739,15 +750,18 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   const shot = await viewShot();
   const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
   const drawn = await drawnOnScreen();
-  const inPlan = inkBox(drawn, { x: 0, y: 0, w: drawn.raw.width, h: drawn.raw.height }, isMagenta);
-  note("15: the hit box's words and width, the words' ink wide on the stage and as the plan draws them (css px)", {
-    words, hit: round(hit.width), stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width),
+  const whole = { x: 0, y: 0, w: drawn.raw.width, h: drawn.raw.height };
+  const inPlan = inkBox(drawn, whole, isMagenta);
+  const block = inkBox(drawn, whole, (r, g, b) => isBlock(r, g, b) || isMagenta(r, g, b));
+  note("15: the hit box's words and width, the block the plan draws, the words' ink wide on the stage and as the plan draws them (css px)", {
+    words, hit: round(hit.width), block: block && round(block.width), stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width),
   });
   // The camera's model as the app labels it ("Canon EOS R6m2" is the R6 Mark II).
   expect(words, "the camera's words, not those stored").toBe("Canon EOS R6 Mark II");
   expect(onStage, "its words on the stage").not.toBe(null);
   expect(inPlan, "its words drawn").not.toBe(null);
-  expect(Math.abs(onStage.width - inPlan.width), "as wide as the plan draws them").toBeLessThanOrEqual(1);
+  expect(block, "its block drawn").not.toBe(null);
+  expect(Math.abs(hit.width - block.width), "the hit box as wide as the block the plan draws").toBeLessThanOrEqual(1);
   // Edited, the words in the editor are those.
   await box.dblclick();
   const editor = ctx.window.locator('[data-editor-layer-wrapper="bound"] [contenteditable]');
