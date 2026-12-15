@@ -178,3 +178,9 @@ Antigravity 在同一会话中复审了 `5d3f4f87..b4d1e2a6`，确认 I1 和 I2 
 - **F3**：`browse.py:search_facet_values` 补齐 `%`/`_` 字面转义。
 - **F4**：收敛 `shouldResetScopeForReveal`，避免防抖窗口内对别名/紧凑行误重置。
 - **F5 / F6 / I5**：外层带非 `all` `status` 的嵌套合集编辑预览、BOM/非 ASCII 大小写细节、MCP 单普通词与 UI 的 `v1`/`v2` 对齐。
+
+## 搜索无结果时的操作
+
+在测试合集中按五星筛选，搜索一个只在筛选范围外存在的文件名。清空搜索会保留原有的五星筛选。选择在全部素材中搜索后，可以返回这个合集和筛选范围。
+
+![带有筛选条件的合集无匹配结果](assets/449/keyword-empty.png)
