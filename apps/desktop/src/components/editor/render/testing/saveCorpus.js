@@ -207,7 +207,14 @@ export function edgeGroups() {
       const square = { w: 3000, h: 2000 };
       const squareCrop = { x: 0.1, y: 0, width: 2001 / 3000, height: 1 };
       const pad5 = { ...PAD0, top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 };
+      const [{ s1: fourK, crop: fourKCrop }] = fractional;
       return [
+        // edge/4032x3024/pad with a text whose place, moved by the photo's part of a pixel,
+        // rounds to the next pixel (the parity test's K3-text, R5's C4b).
+        entry("edge/4032x3024/pad-text", fromLegacy({
+          s1: fourK, state: { normalizedCrop: fourKCrop, canvas: { pad: { ...PAD0, top: 0.0333, right: 0.0333, bottom: 0.0333, left: 0.0333 }, bg: { mode: "solid", color: "#f0f0f0" } } },
+          layers: [text({ x: 0.4369, y: 0.3 })],
+        }), { s1: fourK }),
         entry("edge/odd-right/crop", fromLegacy({ s1: odd, state: { normalizedCrop: right } }), { s1: odd, format: "jpg" }),
         entry("edge/odd-right/text", fromLegacy({ s1: odd, state: { normalizedCrop: right }, layers: [TEXTS.plain()] }), { s1: odd }),
         entry("edge/odd-right/pad", fromLegacy({ s1: odd, state: { normalizedCrop: right, canvas: { pad: pad5, bg: { mode: "solid", color: "#ffffff" } } } }), { s1: odd }),

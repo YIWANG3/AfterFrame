@@ -302,6 +302,24 @@ function onWholePixels(log, at) {
   return state.plain && whole(state.x + x) && whole(state.y + y);
 }
 
+// Whether call `at` of a log, a drawImage, draws a text's picture (layerRaster's offscreen of
+// a text, R5's C1): a canvas made of words only, before it. Words put on it (fillText,
+// strokeText), or such a canvas drawn on it (its glow's and its shadow's passes), and no
+// other picture: not a photo's, a sticker's, nor the output's.
+function textPicture(log, at) {
+  const words = new Set();
+  const other = new Set();
+  for (let i = 0; i < at; i += 1) {
+    const [name, key, what] = log[i];
+    const canvas = name.endsWith(".ctx") ? name.slice(0, -4) : null;
+    if (!canvas) continue;
+    if (key === "fillText" || key === "strokeText") words.add(canvas);
+    else if (key === "drawImage") (words.has(what) && !other.has(what) ? words : other).add(canvas);
+  }
+  const [, , source] = log[at];
+  return words.has(source) && !other.has(source);
+}
+
 /**
  * Each way the document's save differs from the frozen one, [] for none: a `delta` each,
  * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
@@ -358,8 +376,8 @@ function deltasOf(planned, frozen) {
         if (typeof call[k] === "number" && typeof was[k] === "number") {
           if (!differences(call[k], was[k], { eps: 1e-6 }).length) continue;
           const size = (call[1] === "width" || call[1] === "height") && k === 2;
-          const whole = call[1] === "drawImage" && onWholePixels(planned.log, i) && onWholePixels(frozen.log, i);
-          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], masking: masking(planned.log, i), whole, text });
+          const wholeText = call[1] === "drawImage" && [planned.log, frozen.log].every((log) => textPicture(log, i) && onWholePixels(log, i));
+          deltas.push({ kind: size ? "size" : "number", call: call[1], d: call[k] - was[k], masking: masking(planned.log, i), wholeText, text });
         } else if (differences(call[k], was[k], { eps: 1e-6 }).length) other(text);
       }
     }
@@ -467,13 +485,21 @@ const KNOWN = [
     why: "A box on a half pixel against the right or bottom edge is cut a pixel back inside, whole, where the canvas left its last column empty.",
   },
   {
-    // R5's C1: a text's picture goes on the whole pixel nearest its place (drawLayers.js).
-    // Where its place moved with the photo by a part of a pixel, the two saves may round
-    // it to pixels next to each other (seen on random edits, on none of the fixed corpus).
     id: "K3", commit: "C4", witness: "edge/4032x3024/pad",
     applies: ({ margins, camera }) => margins && !camera,
-    explains: (delta) => delta.kind === "number" && (within(delta, 0.5) || (delta.whole && within(delta, 1))),
-    why: "The photo is on whole pixels in its margins: up to half a pixel from where it was; a text on it, put on the whole pixel nearest its place (R5's C1), up to a pixel.",
+    explains: (delta) => delta.kind === "number" && within(delta, 0.5),
+    why: "The photo is on whole pixels in its margins: up to half a pixel from where it was.",
+  },
+  {
+    // R5's C1 (ba651b6f, the owner's choice (a), widened K3 so); from C4b a row of its own,
+    // of a text's picture only, and seen on the fixed corpus (audit R5H-8). A text's picture
+    // goes on the whole pixel nearest its place (layerRaster.js): where its place moved with
+    // the photo by a part of a pixel (K3), the two saves may round it to pixels next to each
+    // other. Its witness has a text whose place does: 0.78 px.
+    id: "K3-text", commit: "R5-C1", witness: "edge/4032x3024/pad-text",
+    applies: ({ margins, camera }) => margins && !camera,
+    explains: (delta) => delta.kind === "number" && delta.wholeText && within(delta, 1),
+    why: "A text on the photo moved so (K3) is put on the whole pixel nearest its place (R5's C1): up to a pixel from where it was.",
   },
   {
     // R2's plan says up to a pixel; it is up to 1.15 in the corpus (layers/text-straight):
@@ -754,6 +780,25 @@ describe("the frozen save and the document's, over the corpus", () => {
       checked += 1;
     }
     expect(checked).toBe(5);
+  });
+
+  // K3-text's (R5's C4b, audit R5H-8): a text's picture, through its glow's and shadow's
+  // passes, is one; a photo's or a sticker's, or a canvas any of them was drawn on, is not.
+  it("tell a text's picture from any other drawn", () => {
+    const log = [
+      ["c0.ctx", "fillText", "Words", 0, 10],
+      ["c1.ctx", "drawImage", "c0", 0, 0],
+      ["c2.ctx", "drawImage", "c1", 0, 0],
+      ["c3.ctx", "drawImage", "sticker.png", 0, 0],
+      ["c4.ctx", "drawImage", "c0", 0, 0],
+      ["c4.ctx", "drawImage", "c3", 0, 0],
+      ["c5.ctx", "drawImage", "photo", 0, 0],
+      ["c5.ctx", "drawImage", "c2", 12, 7],
+      ["c5.ctx", "drawImage", "c3", 30, 40],
+      ["c5.ctx", "drawImage", "c4", 30, 40],
+      ["c6.ctx", "drawImage", "c5", 0, 0],
+    ];
+    expect([7, 8, 9, 10].map((at) => textPicture(log, at))).toEqual([true, false, false, false]);
   });
 
   it("let through what a known row explains, on its witness, and nothing else", () => {
