@@ -77,6 +77,8 @@ test.beforeAll(async () => {
     // A camera's (14, 15): one of a few px, of the paper's shape (R5's 乙7), and one as large.
     tinyCamera: ["tiny-camera.jpg", { width: 41, height: 26, grey: MID, camera: true }],
     camera: ["camera.jpg", { width: 1600, height: 1000, grey: PAPER, camera: true }],
+    // One of a few px in a frame (16), of the shape of 173's case 13's.
+    tiny: ["tiny.png", { width: 41, height: 27, grey: MID }],
   };
   for (const [key, [name, { camera, ...how }]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
@@ -769,4 +771,110 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   expect((await editor.innerText()).trim()).toBe(words);
   await ctx.window.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+});
+
+// R5's C3 (乙7): the rest of what goes where the plan puts the photo. A photo 41 px wide in a
+// 4:5 frame with margins, black (as 173's 13; the plan has it up to about 13 css px from
+// where the layout does): its pan hot zone, a wash over its lower half and where its depth
+// hides a layer behind its subject, against where renderPreviewAt (the save's plan and
+// layers) draws the photo, the wash and the cut on the output's box at the screen's
+// density. The depth is near on the right half of the photo; a red sticker over all of it
+// is behind the subject: along the photo's middle row it is red where the photo is far and
+// the photo where it is near, and the cut is the middle of the photo as the plan draws it.
+// The loading picture goes by the same rect as the hot zone (EditorOverlay's planPhotoRect);
+// no case holds it, it is there only while the photo loads.
+const PLACED = 1.5; // css px: a screen pixel either way, and as much for the canvas put on the screen's
+const FIELD = 64;
+const isPhoto = (r, g, b) => r > MID / 2 && Math.abs(r - g) < 30 && Math.abs(g - b) < 30;
+const isWash = (r, g, b) => r > 180 && g > 180 && b < 90;
+const isRed = (r, g, b) => r - g > 110 && r - b > 110;
+
+// The right edge of the run of `is` that starts at or after `from` along the page row `y`
+// (css px), in a picture from viewShot or drawnOnScreen; null with none.
+function runEnd({ raw, k, box }, y, from, is) {
+  const row = Math.round((y - box.y) * k);
+  let x = Math.max(0, Math.floor((from - box.x) * k));
+  const pixel = (at) => {
+    const i = (row * raw.width + at) * 4;
+    return is(raw.data[i], raw.data[i + 1], raw.data[i + 2]);
+  };
+  while (x < raw.width && !pixel(x)) x += 1;
+  if (x >= raw.width) return null;
+  while (x < raw.width && pixel(x)) x += 1;
+  return box.x + x / k;
+}
+
+test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where its depth hides a layer are where the plan draws them", async () => {
+  test.setTimeout(120_000);
+  await open(photos.tiny, "frame");
+  await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+  await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "4:5", exact: true }).click();
+  await expect.poll(async () => (await state()).canvasAspect).toBe("4:5");
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await openTool(ctx.window, "text");
+  await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
+  await backdoor("selectLayers", []);
+  await settle();
+  const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const out = (await state()).outputRect;
+  const board = { x: view.x + out.x, y: view.y + out.y, width: out.width, height: out.height };
+  const layout = (await state()).outputContentRect;
+  const r = (at) => at && Object.fromEntries(Object.entries(at).map(([key, v]) => [key, round(v)]));
+  const apart = (a, b) => Object.fromEntries(Object.keys(a).map((side) => [side, round(a[side] - b[side])]));
+  const problems = [];
+  const hold = (what, off) => {
+    for (const [side, by] of Object.entries(off)) if (Math.abs(by) > PLACED) problems.push(`${what}: ${side} ${by} css px`);
+  };
+
+  // The photo and its hot zone.
+  let drawn = await drawnOnScreen();
+  const photo = inkBox(drawn, onShot(drawn, board), isPhoto);
+  expect(photo, "the photo drawn").not.toBe(null);
+  const hot = await ctx.window.locator("[data-editor-photo-pan-hotspot]").boundingBox();
+  expect(hot, "the photo's hot zone").not.toBe(null);
+  const hotOff = apart(sides(hot), sides(photo));
+  note("16: the photo as the plan draws it, the layout's photo, and the hot zone from the plan's photo (css px)", {
+    photo: r(sides(photo)), layout: layout && r(sides({ ...layout, x: view.x + layout.x, y: view.y + layout.y })), hot: hotOff,
+  });
+  hold("the hot zone", hotOff);
+
+  // A wash over its lower half.
+  await backdoor("setTestLayers", [{ id: "wash", type: "overlay", mode: "solid", color: "#ffff00", opacity: 100, edge: "bottom", coverage: 0.5 }]);
+  await backdoor("selectLayers", []);
+  await settle();
+  let shot = await viewShot();
+  const washOnStage = inkBox(shot, onShot(shot, board), isWash);
+  drawn = await drawnOnScreen();
+  const washDrawn = inkBox(drawn, onShot(drawn, board), isWash);
+  expect(washOnStage, "the wash on the stage").not.toBe(null);
+  expect(washDrawn, "the wash drawn").not.toBe(null);
+  const washOff = apart(sides(washOnStage), sides(washDrawn));
+  note("16: the wash on the stage from the wash drawn (css px)", washOff);
+  hold("the wash", washOff);
+
+  // A layer behind the subject, which is the right half of the photo.
+  const depth = Buffer.alloc(FIELD * FIELD);
+  for (let y = 0; y < FIELD; y++) for (let x = 0; x < FIELD; x++) depth[y * FIELD + x] = x >= FIELD / 2 ? 255 : 0;
+  const field = await sharp(depth, { raw: { width: FIELD, height: FIELD, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  await backdoor("loadTestDepth", `data:image/png;base64,${field.toString("base64")}`);
+  const red = await sharp({ create: { width: 64, height: 64, channels: 4, background: "#ff0000" } }).png().toBuffer();
+  await backdoor("setTestLayers", [{
+    id: "behind", type: "sticker", stickerPath: `data:image/png;base64,${red.toString("base64")}`, naturalWidth: 64, naturalHeight: 64,
+    scale: 1, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  }]);
+  await backdoor("selectLayers", []);
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "behind")), { timeout: 15_000 }).toBe(true);
+  await settle();
+  const middle = photo.y + photo.height / 2;
+  shot = await viewShot();
+  drawn = await drawnOnScreen();
+  const cut = { stage: runEnd(shot, middle, photo.x, isRed), drawn: runEnd(drawn, middle, photo.x, isRed) };
+  note("16: where the depth cuts the layer along the photo's middle row: on the stage, drawn; the plan's photo's middle and the layout's (css px)", {
+    ...r(cut), photo: round(photo.x + photo.width / 2), layout: layout && round(view.x + layout.x + layout.width / 2),
+  });
+  expect(cut.stage, "the layer on the stage, red").not.toBe(null);
+  expect(cut.drawn, "the layer drawn, red").not.toBe(null);
+  hold("the depth's cut", { across: round(cut.stage - cut.drawn) });
+  await backdoor("setTestLayers", []);
+  expect(problems).toEqual([]);
 });
