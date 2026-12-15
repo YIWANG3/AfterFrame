@@ -13,6 +13,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("./sharp");
+const { requireSpace } = require("./diskSpace");
 const { assertReplaceable } = require("./atomicReplace");
 const { fileIdentity } = require("./ipc/renditionInfo");
 const { isAnimatedPng } = require("./ipc/pngText");
@@ -110,6 +111,7 @@ function createHeldOriginals({ dir, isAllowed, pid = process.pid }) {
       const copy = path.join(folder, copyName(target));
       try {
         await fs.promises.mkdir(folder, { recursive: true });
+        await requireSpace(folder, (await fs.promises.stat(target)).size);
         await fs.promises.copyFile(target, copy, fs.constants.COPYFILE_FICLONE);
         // The copy's time is the file's: the catalog can tell whether it has
         // read this very version (refresh_overwritten).

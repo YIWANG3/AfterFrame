@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -20,6 +21,7 @@ from .colors import extract_palette
 from .db import list_assets_for_preview, set_display_shape, upsert_preview_entry
 from .db.colors import analyze_asset_colors, replace_asset_colors
 from .db.visual import VISUAL_ASSET_TYPES, VisualAnalyzer
+from .disk_space import JobSpace
 from .imaging import register_heif
 from .platform_tools import has_image_io
 from .processes import no_window
@@ -317,8 +319,9 @@ class PreviewResult:
 
 
 class PreviewService:
-    def __init__(self, catalog: CatalogPaths) -> None:
+    def __init__(self, catalog: CatalogPaths, *, space: JobSpace | None = None) -> None:
         self.catalog = catalog
+        self.space = space
 
     def output_path(self, asset_id: str, kind: str) -> Path:
         directory = self.catalog.previews_dir if kind == "preview" else self.catalog.previews_hd_dir
@@ -513,6 +516,9 @@ class PreviewService:
         total = len(rows)
         report_progress(progress_callback, phase="generate_previews", processed=0, total=total, generated=0, skipped=0, failed=0, deferred=0)
 
+        if self.space:
+            self.space.check_catalog()
+
         # Split rows into skip vs work
         to_render = []
         for row in rows:
@@ -531,6 +537,8 @@ class PreviewService:
                 if not row["has_visual"] and visual_applies(row["asset_type"], row["existing_relative_path"]):
                     analyzer().analyze(row["asset_id"], row["asset_type"], self.catalog.root / row["existing_relative_path"])
                     connection.commit()
+                if self.space:
+                    self.space.check_catalog()
                 skipped += 1
                 processed += 1
                 report_progress(
@@ -546,10 +554,8 @@ class PreviewService:
             else:
                 to_render.append((row, row_force))
 
-        # Parallel render. All futures are submitted upfront, so if the
-        # progress callback raises (cooperative job cancellation) we cancel the
-        # queued futures before unwinding — otherwise the executor's exit
-        # handler would block until every queued render finished anyway.
+        # Only one render per worker in flight. A space wait on this thread
+        # must stop the pool too, even on a whole-library preview job.
         # Whatever has finished is written and committed in one go before
         # waiting for the next render: an open transaction holds the catalog's
         # write lock, and other processes (the app's own reads and writes)
@@ -560,16 +566,20 @@ class PreviewService:
             with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as pool:
                 if any(visual_applies(row["asset_type"], "x") for row, _ in to_render):
                     analyzer()  # before the threads start: the model probe is theirs to share
-                futures = {
-                    pool.submit(render_and_measure, row, row_force): row
-                    for row, row_force in to_render
-                }
+                directory = self.catalog.previews_dir if kind == "preview" else self.catalog.previews_hd_dir
+                futures: dict = {}
+                to_render.reverse()
                 try:
-                    pending = set(futures)
-                    while pending:
-                        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    while to_render or futures:
+                        if to_render and self.space:
+                            self.space.check_catalog()
+                            self.space.check(directory)
+                        while to_render and len(futures) < _MAX_WORKERS:
+                            row, row_force = to_render.pop()
+                            futures[pool.submit(render_and_measure, row, row_force)] = row
+                        done, _ = wait(futures, return_when=FIRST_COMPLETED)
                         for future in done:
-                            row = futures[future]
+                            row = futures.pop(future)
                             try:
                                 result, measured, swatches = future.result()
                                 if swatches:
@@ -597,7 +607,11 @@ class PreviewService:
                                 # Keep an existing good preview/DB entry. A later watcher
                                 # change event retries after the editor finishes writing.
                                 deferred += 1
-                            except Exception:
+                            except Exception as error:
+                                # A full destination is not a broken photo. Leave its
+                                # previous preview and catalog entry intact.
+                                if isinstance(error, OSError) and error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                                    raise
                                 upsert_preview_entry(
                                     connection,
                                     asset_id=row["asset_id"],

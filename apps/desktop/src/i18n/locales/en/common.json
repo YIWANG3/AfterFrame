@@ -6,6 +6,10 @@
   "actions": {
     "cancel": "Cancel"
   },
+  "space": {
+    "full": "Not enough disk space. Free up space or choose another drive and try again.",
+    "unknown": "Couldn’t check free space. Check the drive connection or choose another folder."
+  },
   "desktop": {
     "macOnly": "Available in the macOS app for now",
     "needsMacOS14": "Needs AfterFrame for macOS 14 or later",

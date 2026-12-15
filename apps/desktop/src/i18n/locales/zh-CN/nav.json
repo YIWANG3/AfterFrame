@@ -487,6 +487,8 @@
     "pause": "暂停",
     "resume": "继续",
     "paused": "已暂停",
+    "lowSpace": "磁盘空间不足，腾出空间后将自动继续。",
+    "spaceUnknown": "无法检查剩余空间，请检查磁盘连接。正在自动重试。",
     "waitingForImport": "等导入结束",
     "queued": "排队中",
     "working": "处理中…",

@@ -50,6 +50,7 @@ from .db import (
     upsert_face_model,
     upsert_people_asset_index,
 )
+from .disk_space import JobSpace
 from .preview_service import PreviewService
 from .processes import no_window
 from .reverse_lookup import ImportSources, ImportSourceUnavailable, resolve_image_batch
@@ -396,6 +397,7 @@ def run_people_index_job(
         _check_cancel(connection, job_id)
         _check_pause(connection, job_id)
 
+    space = JobSpace(connection, job_id, checkpoint)
     prior_payload = _as_dict(job.get("payload"))
     prior_result = _as_dict(job.get("result"))
     stored_scope = prior_payload.get("resolved_asset_ids")
@@ -585,6 +587,7 @@ def run_people_index_job(
                 next_position += 1
                 continue
             checkpoint()
+            space.check_catalog()
             next_position += 1
             candidate = candidates[position]
             known_hash = candidate.get("input_hash") if candidate.get("index_status") == "indexed" else None
@@ -922,6 +925,8 @@ def run_import_job(
     update_job(connection, job_id, status="running", payload=payload, progress=0.0)
 
     try:
+        space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
+        space.check_catalog()
         phase_cursor = 0
 
         if raw_dirs:
@@ -966,6 +971,7 @@ def run_import_job(
                         progress=(phase_cursor + _scan_fraction(phase_result)) / len(phases),
                         commit=True,
                     )
+                    space.check_catalog()
 
                 for raw_dir in raw_dirs:
                     if not os.path.exists(raw_dir):
@@ -1046,6 +1052,7 @@ def run_import_job(
                 )
                 if held:
                     _e2e_hold(connection, job_id, hold_file)
+                space.check_catalog()
 
             # Each batch shows up whole: indexed, then its thumbnails (and
             # colours), before the next is indexed. The gallery refreshes
@@ -1053,7 +1060,7 @@ def run_import_job(
             # than staying empty until every file is indexed (#130).
             batch_previews = None
             if any(phase["key"] == "generate_previews" for phase in phases):
-                batch_service = PreviewService(ensure_catalog(catalog_path))
+                batch_service = PreviewService(ensure_catalog(catalog_path), space=space)
 
                 def batch_previews(paths: list[Path], changed: list[Path]) -> None:
                     batch_preview_results.append(batch_service.generate_batch(
@@ -1133,7 +1140,7 @@ def run_import_job(
                     commit=True,
                 )
 
-            preview_service = PreviewService(ensure_catalog(catalog_path))
+            preview_service = PreviewService(ensure_catalog(catalog_path), space=space)
             # Batches already made (and re-made, when changed) their thumbnails:
             # this pass only picks up what they missed, so it skips what's ready.
             thumbnail_force_paths = [] if batched_thumbnails else changed_paths
@@ -1245,7 +1252,7 @@ def run_import_job(
                     commit=True,
                 )
 
-            preview_hd_result = PreviewService(ensure_catalog(catalog_path)).generate_batch(
+            preview_hd_result = PreviewService(ensure_catalog(catalog_path), space=space).generate_batch(
                 connection,
                 kind="preview-hd",
                 asset_type="image",
@@ -1305,6 +1312,7 @@ def _run_single_phase_job(
     work: Callable[[ProgressCallback], dict[str, Any]],
     payload_extra: dict[str, Any] | None = None,
     commit_on_cancel: bool = False,
+    space: JobSpace | None = None,
 ) -> dict[str, Any]:
     """The skeleton every one-phase job shares.
 
@@ -1325,6 +1333,7 @@ def _run_single_phase_job(
     }
     update_job(connection, job_id, status="running", payload=payload, progress=0.0)
 
+    space = space or JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
     gate = _ProgressGate()
 
     def progress(update: dict[str, Any]) -> None:
@@ -1339,8 +1348,10 @@ def _run_single_phase_job(
             progress=_fraction(int(update.get("processed", 0)), int(update.get("total", 0))),
             commit=True,
         )
+        space.check_catalog()
 
     try:
+        space.check_catalog()
         result = work(progress)
         update_job(
             connection,
@@ -1402,8 +1413,10 @@ def run_preview_job(
     force: bool = False,
     analyze_colors: bool = True,
 ) -> dict[str, Any]:
+    space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
+
     def work(progress: ProgressCallback) -> dict[str, Any]:
-        return PreviewService(ensure_catalog(catalog_path)).generate_batch(
+        return PreviewService(ensure_catalog(catalog_path), space=space).generate_batch(
             connection,
             kind=kind,
             asset_type=asset_type,
@@ -1414,7 +1427,7 @@ def run_preview_job(
         )
 
     return _run_single_phase_job(
-        connection, job_id, phase_key="generate_previews", phase_label="Generate Previews", work=work,
+        connection, job_id, phase_key="generate_previews", phase_label="Generate Previews", work=work, space=space,
         payload_extra={"kind": kind, "asset_type": asset_type, "limit": limit, "force": force},
     )
 

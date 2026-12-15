@@ -42,6 +42,8 @@ export function jobLine(job, t) {
   const total = Number(phase.total || 0);
   const name = phaseName(job, t);
   if (job.status === "paused") return t(job.pausedForImport ? "activity.waitingForImport" : "activity.paused");
+  const wait = job.result?.space_wait;
+  if (wait) return t(wait.reason === "low" ? "activity.lowSpace" : "activity.spaceUnknown");
   if (total > 0) return t("activity.workingProgress", { label: name || t("activity.working"), processed, total });
   return name || (job.status === "queued" ? t("activity.queued") : t("activity.working"));
 }
@@ -159,7 +161,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                         <Ban className="h-3 w-3" />
                       </button>
                     </div>
-                    <div className="mt-1 truncate pl-[22px] text-[10px] text-muted2">
+                    <div title={job.result?.space_wait?.path} className="mt-1 pl-[22px] text-[10px] text-muted2">
                       {cancelling ? t("activity.cancelling") : jobLine(job, t)}
                     </div>
                     <div className="ml-[22px] mt-1 h-1 overflow-hidden rounded-full bg-app">

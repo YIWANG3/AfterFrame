@@ -21,6 +21,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { requireSpace } = require("./diskSpace");
 const { isDerivedFile, realOrResolved } = require("./derivedFiles");
 
 // A folder's real path, symlinks and Windows' short names resolved, also
@@ -52,8 +53,9 @@ function targetNames(files, dest, taken, exists = fs.existsSync) {
 }
 
 async function copyKeepingTimes(src, dst) {
-  await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
   const stat = await fs.promises.stat(src);
+  await requireSpace(path.dirname(dst), stat.size);
+  await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
   await fs.promises.utimes(dst, stat.atime, stat.mtime);
 }
 
