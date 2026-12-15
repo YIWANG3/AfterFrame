@@ -299,12 +299,13 @@ const LAYER_CANVAS_PIXELS = 16e6;
  *  fit 1.6 ms an event over C0): a text with a shadow or a glow resized by its handle on the
  *  stage is drawn stretched until it has been still 150 ms, as a sticker with an outline or
  *  shadows is; a plain text, and a size set in a panel, are made at each size at once (the
- *  plan's 4.2 and 乙6). Set through the test api (setLayerCanvasFallbacks). */
-export const layerCanvasFallbacks = { zoomTransform: true, holdTextResize: true };
+ *  plan's 4.2 and 乙6). The editor's LayerCanvas has these; only a unit test gives it others
+ *  (its `fallbacks`). */
+export const LAYER_CANVAS_FALLBACKS = Object.freeze({ zoomTransform: true, holdTextResize: true });
 
-/** For e2e (the test api's traceLayerCanvas): while `on`, each compose, the pictures made
- *  so far after it and each node's size (a text's fontSize, a sticker's scale) by id. */
-export const layerCanvasTrace = { on: false, composes: [] };
+// The most composes a trace keeps (the handle's trace(), the test api's traceLayerCanvas): one
+// past it and the trace says it was cut short, and keeps no more.
+export const LAYER_TRACE_MOST = 512;
 
 // What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6); a
 // text's: shadows, a glow (pressed under it; risk 18).
@@ -329,7 +330,7 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * the stage's size changes the backing and draws again in the same effect.
  *
  * While the output's size changes (a wheel zoom, the window, a frame's slider) nothing is
- * made: the canvas is stretched by CSS from its last drawing (layerCanvasFallbacks'
+ * made: the canvas is stretched by CSS from its last drawing (LAYER_CANVAS_FALLBACKS'
  * zoomTransform; with the window, the nodes are drawn from their pictures, stretched), and
  * made at the new size once it has been still for RESIZE_SETTLE_MS; so is a sticker with an
  * outline or shadows that is resized (乙6), and a text with a shadow or a glow resized by its
@@ -353,9 +354,15 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *   skip        the id of the text being typed in (its words are the editor's), or null
  *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
- *   ref         gets { canvas, stats() }: stats() is getLayerCanvas's
+ *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
+ *   ref         gets { canvas, stats(), trace(on) }: stats() is getLayerCanvas's; trace(true)
+ *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
+ *               stops and returns { composes, cut }: [{ rasters, held, sizes }] (held: true for
+ *               all; sizes: a text's fontSize, a sticker's scale, by id), and whether more came
  */
-export function LayerCanvas({ compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, resizing = null, pictures, ref }) {
+export function LayerCanvas({
+  compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, resizing = null, pictures, fallbacks = LAYER_CANVAS_FALLBACKS, ref,
+}) {
   const canvasRef = useRef(null);
   const dpr = useDevicePixelRatio();
   // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
@@ -370,6 +377,8 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   // When each node's size last changed, for those held while it does: id → [size, at].
   const sizes = useRef(new Map());
   const loading = useRef(new Set());
+  // The composes written down while traced (trace()), or null.
+  const traceRef = useRef(null);
 
   function placeOf() {
     const canvas = canvasRef.current;
@@ -430,7 +439,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     const seen = new Set();
     for (const { id, layer } of nodes) {
       const sticker = layer.type === "sticker";
-      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : layerCanvasFallbacks.holdTextResize && textHasEffects(layer))) continue;
+      if (layer.type === "overlay" || !(sticker ? hasEffects(layer) : fallbacks.holdTextResize && textHasEffects(layer))) continue;
       seen.add(id);
       const now_ = sticker ? layer.scale : layer.fontSize;
       const had = sizes.current.get(id);
@@ -465,7 +474,7 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     // box is another, and a drawing stretched to it would be stretched twice), nor the nodes,
     // the depth or the text typed in (a frame's slider, a layer put in as the size settles:
     // the last drawing has not got them). Those are drawn held.
-    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
+    if (hold === true && fallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
       && last.nodes === nodes && last.depth === depth && last.skip === skip && last.wholePx === wholePx) {
       const k = view.width / last.view.width;
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
@@ -495,8 +504,10 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
     });
-    if (layerCanvasTrace.on) {
-      layerCanvasTrace.composes.push({
+    const trace = traceRef.current;
+    if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;
+    else if (trace) {
+      trace.composes.push({
         rasters, held: hold === true ? true : hold ? [...hold] : null,
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
       });
@@ -572,6 +583,11 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
 
   useImperativeHandle(ref, () => ({
     get canvas() { return canvasRef.current; },
+    trace(on) {
+      const was = traceRef.current;
+      traceRef.current = on ? { composes: [], cut: false } : null;
+      return on ? undefined : was ?? { composes: [], cut: false };
+    },
     stats() {
       const canvas = canvasRef.current;
       const place = placeRef.current;

@@ -24,7 +24,7 @@ import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
 import { depthPlacement } from "./editor/render/depthProjection";
 import { createLayerCompositor } from "./editor/render/layerCompositor";
-import PlanCanvas, { LayerCanvas, PlanDepthMap, layerCanvasFallbacks } from "./editor/components/PlanCanvas";
+import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
@@ -1356,7 +1356,6 @@ export default function EditorOverlay({
     // a layer behind the subject is projected by.
     layerCanvasRef, layerNodes, layerPlan, s1, depthFeather,
     layerMaskView: outputView && layerPlan ? { rect: outputView.rect, contentRect: planPhotoOn(outputView.rect, layerPlan) } : null,
-    setLayerCanvasFallbacks: (fallbacks) => Object.assign(layerCanvasFallbacks, fallbacks),
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,

@@ -13,10 +13,11 @@ vi.mock("../render/stickerPictures", () => ({
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { recorder } from "../render/testing/recordingContext";
-import { LayerCanvas, layerCanvasFallbacks } from "./PlanCanvas";
+import { LAYER_CANVAS_FALLBACKS, LAYER_TRACE_MOST, LayerCanvas } from "./PlanCanvas";
 
-// Both fallbacks are on (R5's C4 bench); a case of what they replace turns them off.
-const DEFAULT_FALLBACKS = { ...layerCanvasFallbacks };
+// Both fallbacks are on (R5's C4 bench); a case of what they replace gives the canvas others.
+const NO_ZOOM_TRANSFORM = { ...LAYER_CANVAS_FALLBACKS, zoomTransform: false };
+const NO_TEXT_HOLD = { ...LAYER_CANVAS_FALLBACKS, holdTextResize: false };
 
 let r;
 let parentAt; // the stage's corner on the page
@@ -99,7 +100,6 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  Object.assign(layerCanvasFallbacks, DEFAULT_FALLBACKS);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -134,16 +134,34 @@ describe("LayerCanvas", () => {
     expect(views().map(({ x, skip }) => [x, skip ? [...skip] : null])).toEqual([[200, null], [240, null], [240, ["t"]]]);
   });
 
-  it("are both on", () => {
-    expect(DEFAULT_FALLBACKS).toEqual({ zoomTransform: true, holdTextResize: true });
+  it("are both on, and cannot be turned off but by a canvas given others", () => {
+    expect(LAYER_CANVAS_FALLBACKS).toEqual({ zoomTransform: true, holdTextResize: true });
+    expect(Object.isFrozen(LAYER_CANVAS_FALLBACKS)).toBe(true);
+  });
+
+  it("writes down its own composes while traced, no more than it keeps, and says when there were more", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes });
+    expect(handle.trace(false)).toEqual({ composes: [], cut: false });
+    // Panned: drawn again, at the same size.
+    const at = (x) => ({ x, y: 50.2, width: 600.4, height: 400.3 });
+    handle.trace(true);
+    await show({ nodes, rect: at(120) });
+    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 } }], cut: false });
+    // Not traced: nothing kept.
+    await show({ nodes, rect: at(130) });
+    expect(handle.trace(false).composes).toEqual([]);
+    handle.trace(true);
+    for (let i = 0; i <= LAYER_TRACE_MOST; i += 1) await show({ nodes, rect: at(140 + i) });
+    const { composes, cut } = handle.trace(false);
+    expect([composes.length, cut]).toEqual([LAYER_TRACE_MOST, true]);
   });
 
   it("without risk 1's fallback, holds everything while the output's size changes, and draws it made at the new size once that has been still 150 ms", async () => {
-    layerCanvasFallbacks.zoomTransform = false;
     const nodes = [{ id: "t", layer: text }];
-    await show({ nodes });
+    await show({ nodes, fallbacks: NO_ZOOM_TRANSFORM });
     for (const width of [610, 620, 630]) {
-      await show({ nodes, rect: { x: 100, y: 50, width, height: 400 } });
+      await show({ nodes, rect: { x: 100, y: 50, width, height: 400 }, fallbacks: NO_ZOOM_TRANSFORM });
       await wait(16);
     }
     expect(views().slice(1).map(({ hold }) => hold)).toEqual([true, true, true]);
@@ -153,17 +171,16 @@ describe("LayerCanvas", () => {
     expect(views().at(-1)).toMatchObject({ width: 1260, hold: null });
     expect(handle.stats().settled).toBe(true);
     // A pan is no change of size.
-    await show({ nodes, rect: { x: 140, y: 50, width: 630, height: 400 } });
+    await show({ nodes, rect: { x: 140, y: 50, width: 630, height: 400 }, fallbacks: NO_ZOOM_TRANSFORM });
     expect(views().at(-1).hold).toBe(null);
   });
 
-  it("without risk 18's fallback, holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one and a text not", async () => {
-    layerCanvasFallbacks.holdTextResize = false;
-    const at = (scale, fontSize) => [{ id: "s", layer: outlined(scale) }, { id: "p", layer: plain(scale) }, { id: "t", layer: { ...text, fontSize } }];
-    await show({ nodes: at(0.2, 40) });
-    await show({ nodes: at(0.25, 50) });
+  it("without risk 18's fallback, holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one, and a text with a glow resized by its handle, not", async () => {
+    const at = (scale, fontSize) => [{ id: "s", layer: outlined(scale) }, { id: "p", layer: plain(scale) }, { id: "t", layer: { ...glowing, fontSize } }];
+    await show({ nodes: at(0.2, 40), fallbacks: NO_TEXT_HOLD });
+    await show({ nodes: at(0.25, 50), resizing: "t", fallbacks: NO_TEXT_HOLD });
     await wait(50);
-    await show({ nodes: at(0.3, 60) });
+    await show({ nodes: at(0.3, 60), resizing: "t", fallbacks: NO_TEXT_HOLD });
     expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["s"], ["s"]]);
     await wait(100);
     expect(views()).toHaveLength(3);
@@ -171,10 +188,8 @@ describe("LayerCanvas", () => {
     expect(views()).toHaveLength(4);
     expect(views().at(-1).hold).toBe(null);
     // Risk 18's fallback: a text with effects resized by its handle too.
-    layerCanvasFallbacks.holdTextResize = true;
-    const fx = (scale, fontSize) => [...at(scale, fontSize).slice(0, 2), { id: "t", layer: { ...glowing, fontSize } }];
-    await show({ nodes: fx(0.3, 70), resizing: "t" });
-    await show({ nodes: fx(0.3, 80), resizing: "t" });
+    await show({ nodes: at(0.3, 70), resizing: "t" });
+    await show({ nodes: at(0.3, 80), resizing: "t" });
     expect([...views().at(-1).hold]).toEqual(["t"]);
   });
 

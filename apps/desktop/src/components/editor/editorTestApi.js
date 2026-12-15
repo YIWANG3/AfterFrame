@@ -43,7 +43,6 @@ import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
 import { buildDepthOcclusion, depthMaskForView, depthPlacement, projectDepthMask } from "./render/depthProjection";
-import { layerCanvasTrace } from "./components/PlanCanvas";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -942,24 +941,23 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
       return path ? stickerSrc(path) : null;
     },
-    // R5's fallbacks (PlanCanvas's layerCanvasFallbacks): { zoomTransform, holdTextResize },
-    // each on by default since C4's bench; off, for the bench or a spec. Returns them as they
-    // are now.
-    setLayerCanvasFallbacks: (fallbacks) => ({ ...h.setLayerCanvasFallbacks(fallbacks ?? {}) }),
     // Each compose of the layer canvas from now (true, which returns each node's size now),
     // or until now (false, which returns them): [{ rasters, held, sizes }], the pictures
     // made so far after it, what was held (true: all), each node's size by id (a text's
-    // fontSize, a sticker's scale, on the output).
+    // fontSize, a sticker's scale, on the output). The layer canvas's own (LayerCanvas's
+    // trace()): one put up anew in between has none; one that wrote down more than it keeps
+    // (LAYER_TRACE_MOST) throws.
     traceLayerCanvas: (on) => {
+      const canvas = h.layerCanvasRef?.current;
+      if (!canvas) throw new Error("traceLayerCanvas: there is no layer canvas");
       if (on) {
-        Object.assign(layerCanvasTrace, { on: true, composes: [] });
+        canvas.trace(true);
         return {
           sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
         };
       }
-      layerCanvasTrace.on = false;
-      const { composes } = layerCanvasTrace;
-      layerCanvasTrace.composes = [];
+      const { composes, cut } = canvas.trace(false);
+      if (cut) throw new Error(`traceLayerCanvas: more composes than the ${composes.length} kept`);
       return composes;
     },
     // The stage's picture of the photo drawn again, once the render has caught up, at
