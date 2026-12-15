@@ -1,13 +1,33 @@
 """The statistics page (db/stats.py catalog_stats) and the camera names it
 shows (camera_names.py)."""
+import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from media_workspace.camera_names import camera_label, crop_factor
 from media_workspace.db import connect, init_db, upsert_image_asset, upsert_registry
+from media_workspace.db.core import INIT_STAMP, _init_stamp
 from media_workspace.db.stats import TIMELINE_MONTHS, catalog_stats
 from media_workspace.models import ImageCandidate, MatchDecision
+
+
+def _another_sqlites_json_extract(document, path):
+    """json_extract as a SQLite other than the one running the test answers
+    it. A NUL in a string falls on the other side of 3.45: before it, a
+    string was cut at its NUL; since, the NUL is kept. And, so that an index
+    it fills disagrees whichever SQLite runs the test, every other string
+    comes back in lower case."""
+    value = json.loads(document)
+    for key in path[2:].split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    if isinstance(value, str):
+        if "\x00" in value:
+            keeps_nul = sqlite3.sqlite_version_info >= (3, 45, 0)
+            return value.split("\x00", 1)[0] if keeps_nul else value
+        return value.lower()
+    return json.dumps(value) if isinstance(value, (dict, list)) else value
 
 
 class CameraNamesTests(unittest.TestCase):
@@ -120,6 +140,48 @@ class CatalogStatsTests(unittest.TestCase):
 
         lenses = catalog_stats(self.connection)["gear"]["lenses"]
         self.assertEqual([(row["lens"], row["count"]) for row in lenses], [(lens, 3)])
+
+    def test_facet_indexes_another_sqlite_filled_are_rebuilt_when_the_catalog_opens(self):
+        # The facet indexes hold what json_extract returned when each row was
+        # written. Rows written by another SQLite: e2e 121's sqlite3 shell,
+        # 3.43.2 on macOS 14 and 15, against the sidecar's 3.50.4.
+        lens = "EF24-105mm f/4L IS USM"
+        other = sqlite3.connect(Path(self.directory.name) / "catalog.sqlite")
+        other.create_function("json_extract", 2, _another_sqlites_json_extract, deterministic=True)
+        for stem, metadata in (
+            ("padded", {"lens_model": lens + "\x00\x00\x00", "camera_model": "EOS R5"}),
+            ("plain", {"lens_model": lens, "camera_model": "EOS R5"}),
+        ):
+            other.execute(
+                """
+                INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key,
+                                    extension, fingerprint, file_size, modified_time, metadata_json)
+                VALUES (?, 'image', ?, ?, ?, ?, '.jpg', ?, 1, '2026-01-01T00:00:00', ?)
+                """,
+                (f"image_{stem}", f"/{stem}.jpg", stem, stem, stem, f"fp-{stem}", json.dumps(metadata)),
+            )
+        other.commit()
+        other.close()
+        integrity = lambda: self.connection.execute("PRAGMA integrity_check").fetchone()[0]  # noqa: E731
+        self.assertIn("missing from index", integrity())
+
+        # The catalog was last brought up by another SQLite: not current, so a
+        # full init runs, and it rebuilds the indexes before the NUL fix
+        # rewrites the padded row (that UPDATE was what failed "database disk
+        # image is malformed").
+        another = "3.43.2" if sqlite3.sqlite_version != "3.43.2" else "3.50.4"
+        self.assertNotEqual(_init_stamp(another), INIT_STAMP)
+        self.connection.execute(f"PRAGMA user_version = {_init_stamp(another)}")
+        self.connection.commit()
+        init_db(self.connection)
+
+        self.assertEqual(integrity(), "ok")
+        self.assertEqual(self.connection.execute("PRAGMA user_version").fetchone()[0], INIT_STAMP)
+        found = self.connection.execute(
+            "SELECT asset_id FROM assets INDEXED BY idx_assets_meta_lens WHERE meta_lens_model = ? ORDER BY asset_id",
+            (lens,),
+        ).fetchall()
+        self.assertEqual([row[0] for row in found], ["image_padded", "image_plain"])
 
     def test_exposure_bins_fill_the_gaps_and_keep_the_range(self):
         self.add("a", aperture=1.7, shutter=1 / 250, iso=100)
