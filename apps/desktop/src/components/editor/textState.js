@@ -7,6 +7,11 @@ let nextId = 1;
 // the save's (R5's C4b, audit CR-2).
 export const GRADIENT_ANGLE = 90;
 
+// The weight a text is drawn in: its own, or bold's 700 and else 400 where it says none (a
+// text from before weights): one rule for the panel, the hit boxes, the stage's pictures and
+// the save (R5's C4b, audit R5D-15).
+export const fontWeightOf = (layer) => layer.fontWeight ?? (layer.bold ? 700 : 400);
+
 // Measure a text run's width the way the editor lays out its hit boxes and the
 // text being typed (TextLayerEl's text styles: whiteSpace:pre; line-height
 // doesn't affect width), via a hidden DOM element, instead of canvas

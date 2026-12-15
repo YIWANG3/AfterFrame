@@ -24,7 +24,7 @@
 
 import { angledGradientAbout, drawScrim, hexToRgba, scratchCanvasWith } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
-import { GRADIENT_ANGLE, getBgPadding, applyTextCase } from "../textState";
+import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase } from "../textState";
 import { drawPressed, pressShadows, pressedBox, stickerShadows, textShadows } from "./layerShadows";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
 
@@ -57,7 +57,7 @@ const wholePixel = (v) => Math.round(Math.round(v * 1e6) / 1e6);
 /** The canvas font a text layer is drawn with, at `fontSize` px. */
 export function layerFont(layer, fontSize) {
   const fontStyle = layer.italic ? "italic" : "normal";
-  const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  const fontWeight = fontWeightOf(layer);
   return `${fontStyle} ${fontWeight} ${fontSize}px "${layer.fontFamily}", sans-serif`;
 }
 

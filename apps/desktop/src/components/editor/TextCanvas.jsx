@@ -5,7 +5,7 @@
 // its picture's shape. Nothing here draws a layer: no picture, canvas, filter or mask.
 
 import { useRef, useCallback, useState, memo, useEffect, useLayoutEffect } from "react";
-import { measureTextWidthDOM, getDisplayText } from "./textState";
+import { fontWeightOf, measureTextWidthDOM, getDisplayText } from "./textState";
 import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
@@ -44,7 +44,7 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
     return { hw: (wPx / 2) / imageRect.width, hh: (wPx * aspect / 2) / imageRect.height };
   }
   const fontPx = (layer.fontSize || 0) * s;
-  const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  const weight = fontWeightOf(layer);
   const displayText = getDisplayText(layer) || " ";
   const wPx = measureTextWidthDOM(displayText, { fontPx, weight, italic: layer.italic, family: layer.fontFamily, tracking: layer.tracking });
   const lineCount = displayText.split("\n").length;
@@ -469,7 +469,7 @@ function textLayout(layer, fontSize) {
     fontFamily: `"${layer.fontFamily}", sans-serif`,
     fontSize: `${fontSize}px`,
     fontStyle: layer.italic ? "italic" : "normal",
-    fontWeight: layer.fontWeight ?? (layer.bold ? 700 : 400),
+    fontWeight: fontWeightOf(layer),
     // pre: no wrapping, but \n renders as a line break (multi-line layers).
     whiteSpace: "pre",
     lineHeight: layer.lineHeight ?? 1.2,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyPreset, createDefaultLayer, createOverlayLayer, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
+import { applyPreset, createDefaultLayer, createOverlayLayer, fontWeightOf, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
 
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
@@ -47,5 +47,12 @@ describe("an overlay layer", () => {
       expect(layer).not.toHaveProperty(key);
       expect(own).not.toHaveProperty(key);
     }
+  });
+});
+
+// R5's C4b (audit R5D-15): one rule for the weight a text is drawn in.
+describe("fontWeightOf", () => {
+  it("is the text's own weight, or bold's 700 and else 400 where it says none", () => {
+    expect([{ fontWeight: 300, bold: true }, { bold: true }, { bold: false }, {}].map(fontWeightOf)).toEqual([300, 700, 400, 400]);
   });
 });

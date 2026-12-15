@@ -44,7 +44,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { fontLoaded } from "../fontFaces";
-import { applyTextCase } from "../textState";
+import { applyTextCase, fontWeightOf } from "../textState";
 import {
   TEXT_RENDERING, beginLayer, drawWash, finishLayer, layerBox, measureText, pictureOf, rasterLayer, textBackgroundBox, textFont,
 } from "./layerRaster";
@@ -102,7 +102,7 @@ function stretchFor(entry, layer, width) {
 const moved = (box, dx, dy) => box && { x: box.x + dx, y: box.y + dy, width: box.width, height: box.height };
 // What a text's face is checked by (isLoaded's arguments).
 function faceOf(layer) {
-  const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  const weight = fontWeightOf(layer);
   return { text: applyTextCase(layer.text, layer.textCase) || " ", options: { weight, italic: !!layer.italic, family: layer.fontFamily } };
 }
 

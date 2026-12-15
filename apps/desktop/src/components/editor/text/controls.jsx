@@ -12,7 +12,7 @@ import {
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
-import { GRADIENT_ANGLE } from "../textState";
+import { GRADIENT_ANGLE, fontWeightOf } from "../textState";
 import {
   alignLeft, alignCenterH, alignRight,
   alignTop, alignCenterV, alignBottom,
@@ -176,7 +176,7 @@ export function PresetPreview({ preset }) {
   const gradient = s.fillMode === "gradient";
   const style = {
     fontSize: "16px",
-    fontWeight: s.fontWeight ?? (s.bold ? 700 : 400),
+    fontWeight: fontWeightOf(s),
     fontStyle: s.italic ? "italic" : "normal",
     fontFamily: `"${s.fontFamily || "Plus Jakarta Sans"}", sans-serif`,
     // Tracking capped so wide presets (Dune 55%) still fit the tiny chip while
