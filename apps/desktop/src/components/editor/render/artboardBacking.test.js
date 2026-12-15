@@ -8,52 +8,44 @@ const view = (scale = 1, x = 40, y = 25) => {
 };
 
 describe("artboardBacking", () => {
-  it("has the screen's pixels, and the photo where it is on screen", () => {
-    expect(artboardBacking({ ...view(), dpr: 2 })).toEqual({
-      W: 2040, H: 1760, content: { x: 120, y: 120, width: 1800, height: 1200 },
-    });
-    expect(artboardBacking(view())).toMatchObject({ W: 1020, H: 880 });
+  it("has the screen's pixels", () => {
+    expect(artboardBacking({ ...view(), dpr: 2 })).toEqual({ W: 2040, H: 1760 });
+    expect(artboardBacking(view())).toEqual({ W: 1020, H: 880 });
   });
 
-  it("is whole pixels, and the photo goes by them: stretched over the artboard it is in its place", () => {
+  it("is whole pixels", () => {
     for (const scale of [0.3371, 0.777, 1.0049, 1.61]) {
-      const { rect, contentRect } = view(scale, 13.7, -8.1);
+      const { rect } = view(scale, 13.7, -8.1);
       for (const dpr of [1, 1.1, 1.5, 2]) {
-        const { W, H, content } = artboardBacking({ rect, contentRect, dpr });
+        const { W, H } = artboardBacking({ rect, dpr });
         expect([W, H].every((side) => Number.isInteger(side))).toBe(true);
         expect(Math.abs(W - rect.width * dpr)).toBeLessThanOrEqual(0.5);
-        const onScreen = {
-          x: rect.x + (content.x * rect.width) / W, y: rect.y + (content.y * rect.height) / H,
-          width: (content.width * rect.width) / W, height: (content.height * rect.height) / H,
-        };
-        for (const key of ["x", "y", "width", "height"]) expect(onScreen[key]).toBeCloseTo(contentRect[key], 9);
+        expect(Math.abs(H - rect.height * dpr)).toBeLessThanOrEqual(0.5);
       }
     }
   });
 
   it("stops at 4096 px on an edge and 16 megapixels, and keeps the shape", () => {
-    for (const { rect, contentRect } of [
+    for (const { rect } of [
       view(6), view(40),
-      { rect: { x: 0, y: 0, width: 9000, height: 400 }, contentRect: { x: 100, y: 100, width: 8800, height: 200 } },
-      { rect: { x: 0, y: 0, width: 300, height: 7000 }, contentRect: { x: 10, y: 10, width: 280, height: 6900 } },
+      { rect: { x: 0, y: 0, width: 9000, height: 400 } },
+      { rect: { x: 0, y: 0, width: 300, height: 7000 } },
     ]) {
-      const { W, H, content } = artboardBacking({ rect, contentRect, dpr: 2 });
+      const { W, H } = artboardBacking({ rect, dpr: 2 });
       expect(Math.max(W, H)).toBeLessThanOrEqual(4096);
       expect(W * H).toBeLessThanOrEqual(16e6 * 1.001);
       expect(W / H / (rect.width / rect.height)).toBeCloseTo(1, 2);
-      expect(content.width / W).toBeCloseTo(contentRect.width / rect.width, 9);
-      expect(content.height / H).toBeCloseTo(contentRect.height / rect.height, 9);
     }
     // Both limits are met: a square by its pixels, a strip by its edge.
-    const square = { rect: { x: 0, y: 0, width: 5000, height: 5000 }, contentRect: { x: 0, y: 0, width: 5000, height: 5000 } };
-    expect(artboardBacking(square)).toMatchObject({ W: 4000, H: 4000 });
-    expect(artboardBacking({ rect: { ...square.rect, height: 1000 }, contentRect: square.contentRect }).W).toBe(4096);
-    expect(artboardBacking({ ...square, maxEdge: 1000 })).toMatchObject({ W: 1000, H: 1000 });
+    const square = { rect: { x: 0, y: 0, width: 5000, height: 5000 } };
+    expect(artboardBacking(square)).toEqual({ W: 4000, H: 4000 });
+    expect(artboardBacking({ rect: { ...square.rect, height: 1000 } }).W).toBe(4096);
+    expect(artboardBacking({ ...square, maxEdge: 1000 })).toEqual({ W: 1000, H: 1000 });
   });
 
   it("is never empty", () => {
     const speck = { x: 0, y: 0, width: 0.1, height: 0.1 };
-    expect(artboardBacking({ rect: speck, contentRect: speck })).toMatchObject({ W: 1, H: 1 });
+    expect(artboardBacking({ rect: speck })).toEqual({ W: 1, H: 1 });
   });
 });
 
@@ -61,7 +53,7 @@ describe("artboardKeys", () => {
   const keysOf = (patch = {}) => {
     const { rect, contentRect } = patch.view || view();
     return artboardKeys({
-      rect, contentRect, backing: artboardBacking({ rect, contentRect, dpr: 2 }),
+      rect, contentRect, backing: artboardBacking({ rect, dpr: 2 }),
       plainKey: "photo", bg: { mode: "blur", blur: 40 }, photoStyle: { radius: 10, shadow: 20 }, mockup: { id: "camera", fit: "contain" },
       ...patch,
     });

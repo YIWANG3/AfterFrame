@@ -6,27 +6,15 @@
 const MAX_EDGE = 4096;
 const MAX_PIXELS = 16e6;
 
-// The canvas for an artboard shown at `rect`, with the photo at `contentRect` (both
-// on screen; all of it where not given), and where the photo goes on it. By the canvas's
-// own size and not by the screen's density: it is stretched back over `rect`, and the
-// photo with it, to the place it has on screen.
-export function artboardBacking({ rect, contentRect = rect, dpr = 1, maxEdge = MAX_EDGE, maxPixels = MAX_PIXELS }) {
+// The canvas for an artboard shown at `rect` (on screen): { W, H }, its pixels. By the
+// canvas's own size and not by the screen's density: it is stretched back over `rect`.
+// Where the photo goes on it is the plan's (drawView.drawFramed, R5's C3), not the
+// layout's.
+export function artboardBacking({ rect, dpr = 1, maxEdge = MAX_EDGE, maxPixels = MAX_PIXELS }) {
   const width = rect.width * dpr;
   const height = rect.height * dpr;
   const k = Math.min(1, maxEdge / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
-  const W = Math.max(1, Math.round(width * k));
-  const H = Math.max(1, Math.round(height * k));
-  const kx = W / rect.width;
-  const ky = H / rect.height;
-  return {
-    W, H,
-    content: {
-      x: (contentRect.x - rect.x) * kx,
-      y: (contentRect.y - rect.y) * ky,
-      width: contentRect.width * kx,
-      height: contentRect.height * ky,
-    },
-  };
+  return { W: Math.max(1, Math.round(width * k)), H: Math.max(1, Math.round(height * k)) };
 }
 
 // The layout is told apart in steps of this share of a side, less than a pixel of the
