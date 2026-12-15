@@ -1,0 +1,220 @@
+// The stage's layer canvas (R5's C4, plan 丙1, 4.1, 4.2): where it puts the output on its
+// canvas, what it holds while a size changes, and what it does when a sticker's picture or
+// a font comes. The compositor is a stand-in that writes down what it is asked.
+
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const loads = vi.hoisted(() => []);
+vi.mock("../render/stickerPictures", () => ({
+  loadStickers: (layers, pictures) => new Promise((resolve) => { loads.push({ layers, pictures, resolve }); }),
+}));
+
+import { recorder } from "../render/testing/recordingContext";
+import { LayerCanvas, layerCanvasFallbacks } from "./PlanCanvas";
+
+let r;
+let parentAt; // the stage's corner on the page
+class FakeNode {
+  constructor(tag, document) {
+    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {} });
+    this.namespaceURI = "http://www.w3.org/1999/xhtml";
+  }
+}
+const inert = Object.fromEntries(
+  ["addEventListener", "removeEventListener", "appendChild", "insertBefore", "removeChild", "setAttribute", "removeAttribute"].map((name) => [name, () => {}]),
+);
+let fonts;
+function stubDocument() {
+  r = recorder();
+  const listeners = new Map();
+  fonts = {
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: (name) => listeners.delete(name),
+    fire: (name) => listeners.get(name)?.(),
+  };
+  const document = { nodeType: 9, ...inert, fonts };
+  const parentElement = { getBoundingClientRect: () => ({ left: parentAt.x, top: parentAt.y }) };
+  document.createElement = (tag) => (tag === "canvas"
+    ? Object.assign(r.document.createElement("canvas"), new FakeNode("CANVAS", document), inert, { parentElement })
+    : Object.assign(new FakeNode(tag.toUpperCase(), document), inert));
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { document, devicePixelRatio: 2, HTMLIFrameElement: class {}, ...inert });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("requestAnimationFrame", (fn) => setTimeout(fn, 16));
+  vi.stubGlobal("cancelAnimationFrame", (id) => clearTimeout(id));
+  return Object.assign(new FakeNode("DIV", document), inert);
+}
+
+// A compositor that writes down each compose's view and says what it is told to.
+function fakeCompositor() {
+  const calls = { compose: [], fontsLoaded: 0, pictureLoaded: [] };
+  let next = { waiting: [], queued: 0, nodes: [] };
+  return {
+    calls,
+    answer: (stats) => { next = { ...next, ...stats }; },
+    compose: (ctx, nodes, view) => {
+      calls.compose.push({ nodes, view });
+      const answer = next;
+      next = { ...next, waiting: [], queued: 0 };
+      Object.assign(calls, { last: answer });
+      return { draws: 0, rasters: 0, settled: true };
+    },
+    stats: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, bytes: 0, settled: true, overBudget: false, drafts: {}, ...calls.last }),
+    fontsLoaded: () => { calls.fontsLoaded += 1; },
+    pictureLoaded: (path) => { calls.pictureLoaded.push(path); },
+  };
+}
+
+const text = { id: "t", type: "text", text: "Hi", fontSize: 40, x: 0.5, y: 0.5 };
+const outlined = (scale) => ({ id: "s", type: "sticker", stickerPath: "/s.png", scale, outlineWidth: 16, x: 0.3, y: 0.3 });
+const plain = (scale) => ({ id: "p", type: "sticker", stickerPath: "/p.png", scale, x: 0.7, y: 0.3 });
+
+let root;
+let comp;
+let handle;
+const STAGE = { width: 1000, height: 700 };
+const show = (props, strict = false) => {
+  const canvas = (
+    <LayerCanvas ref={(h) => { handle = h; }} compositor={comp} pictures={new Map()} size={STAGE} rect={{ x: 100.3, y: 50.2, width: 600.4, height: 400.3 }} nodes={[]} {...props} />
+  );
+  return act(async () => root.render(strict ? <StrictMode>{canvas}</StrictMode> : canvas));
+};
+const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const views = () => comp.calls.compose.map(({ view }) => view);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
+  parentAt = { x: 0.25, y: 10 };
+  loads.length = 0;
+  comp = fakeCompositor();
+  root = createRoot(stubDocument());
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  Object.assign(layerCanvasFallbacks, { zoomTransform: false, holdTextResize: false });
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("LayerCanvas", () => {
+  it("puts its corner and the output's on whole px of the screen, the output's size whole px, and draws all of its canvas", async () => {
+    await show({ nodes: [{ id: "t", layer: text }] });
+    const [view] = views();
+    // The stage's corner is 0.25 css px (half a screen px) past a whole one: the canvas
+    // goes 0.25 css px right of it, to the next.
+    expect(r.log.find(([on, side]) => on === "c0" && side === "width")).toBeDefined();
+    const { x, y, width, height, area, hold, skip } = view;
+    expect([x, y, width, height]).toEqual([Math.round((100.3 - 0.25) * 2), Math.round(50.2 * 2), Math.round(600.4 * 2), Math.round(400.3 * 2)]);
+    expect([hold, skip]).toEqual([null, null]);
+    expect(area).toEqual({ x: 0, y: 0, width: Math.ceil(1000 * 2 + 1), height: Math.ceil(700 * 2 + 1) });
+  });
+
+  it("draws again when what it shows changes, and not when nothing it shows has", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes });
+    await show({ nodes });
+    expect(views()).toHaveLength(1);
+    const moved = { x: 120.3, y: 50.2, width: 600.4, height: 400.3 };
+    await show({ nodes, rect: moved });
+    await show({ nodes, rect: moved, skip: "t" });
+    expect(views().map(({ x, skip }) => [x, skip ? [...skip] : null])).toEqual([[200, null], [240, null], [240, ["t"]]]);
+  });
+
+  it("holds everything while the output's size changes, and draws it made at the new size once that has been still 150 ms", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes });
+    for (const width of [610, 620, 630]) {
+      await show({ nodes, rect: { x: 100, y: 50, width, height: 400 } });
+      await wait(16);
+    }
+    expect(views().slice(1).map(({ hold }) => hold)).toEqual([true, true, true]);
+    expect(handle.stats().settled).toBe(false);
+    await wait(150);
+    expect(views()).toHaveLength(5);
+    expect(views().at(-1)).toMatchObject({ width: 1260, hold: null });
+    expect(handle.stats().settled).toBe(true);
+    // A pan is no change of size.
+    await show({ nodes, rect: { x: 140, y: 50, width: 630, height: 400 } });
+    expect(views().at(-1).hold).toBe(null);
+  });
+
+  it("holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one and a text not", async () => {
+    const at = (scale, fontSize) => [{ id: "s", layer: outlined(scale) }, { id: "p", layer: plain(scale) }, { id: "t", layer: { ...text, fontSize } }];
+    await show({ nodes: at(0.2, 40) });
+    await show({ nodes: at(0.25, 50) });
+    await wait(50);
+    await show({ nodes: at(0.3, 60) });
+    expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["s"], ["s"]]);
+    await wait(100);
+    expect(views()).toHaveLength(3);
+    await wait(50);
+    expect(views()).toHaveLength(4);
+    expect(views().at(-1).hold).toBe(null);
+    // Risk 18's fallback: a text too.
+    layerCanvasFallbacks.holdTextResize = true;
+    await show({ nodes: at(0.3, 70) });
+    await show({ nodes: at(0.3, 80) });
+    expect([...views().at(-1).hold]).toEqual(["t"]);
+  });
+
+  it("loads a sticker's picture the compositor waits for, once, and draws again when it has come", async () => {
+    const pictures = new Map();
+    comp.answer({ waiting: ["/later.png"] });
+    await show({ nodes: [{ id: "t", layer: text }], pictures });
+    expect(loads).toHaveLength(1);
+    expect(loads[0].pictures).toBe(pictures);
+    expect(loads[0].layers).toEqual([{ type: "sticker", stickerPath: "/later.png" }]);
+    comp.answer({ waiting: ["/later.png"] });
+    await show({ nodes: [{ id: "t", layer: { ...text, x: 0.4 } }], pictures });
+    expect(loads).toHaveLength(1);
+    const drawn = views().length;
+    await act(async () => { loads[0].resolve(); });
+    expect(comp.calls.pictureLoaded).toEqual(["/later.png"]);
+    expect(views()).toHaveLength(drawn + 1);
+  });
+
+  it("draws again in the next frame while there are pictures to make", async () => {
+    comp.answer({ queued: 2 });
+    await show({ nodes: [{ id: "t", layer: text }] });
+    expect(views()).toHaveLength(1);
+    await wait(20);
+    expect(views()).toHaveLength(2);
+    await wait(50);
+    expect(views()).toHaveLength(2);
+  });
+
+  it("makes again what was made before its font had loaded when fonts load, and when it is put up", async () => {
+    await show({ nodes: [{ id: "t", layer: text }] });
+    expect(comp.calls.fontsLoaded).toBe(1);
+    await act(async () => fonts.fire("loadingdone"));
+    expect(comp.calls.fontsLoaded).toBe(2);
+    expect(views()).toHaveLength(2);
+  });
+
+  it("with risk 1's fallback, stretches the canvas by CSS while the output's size changes, and draws once it is still", async () => {
+    layerCanvasFallbacks.zoomTransform = true;
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+    await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 } });
+    expect(views()).toHaveLength(1);
+    const canvas = handle.canvas;
+    // From (200, 100) 1200 wide to (160, 80) 1320 wide: 1.1 as large, moved.
+    const k = 1320 / 1200;
+    expect(canvas.style.transform).toBe(`translate(${(160 - 200 * k) / 2}px, ${(80 - 100 * k) / 2}px) scale(${k})`);
+    expect(handle.stats().settled).toBe(false);
+    await wait(150);
+    expect(views()).toHaveLength(2);
+    expect(canvas.style.transform).toBe("");
+  });
+
+  it("says where each node's block is in css px of the page; keeps drawing when mounted again at once (StrictMode)", async () => {
+    comp.answer({ nodes: [{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 } }] });
+    await show({ nodes: [{ id: "t", layer: text }] }, true);
+    const { nodes, width, height, dpr } = handle.stats();
+    expect([width, height, dpr]).toEqual([2001, 1401, 2]);
+    // The canvas's corner: the stage's (0.25, 10) moved to the next whole screen px (0.5, 10).
+    expect(nodes).toEqual([{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 200.5, y: 160, width: 40, height: 20 } }]);
+  });
+});

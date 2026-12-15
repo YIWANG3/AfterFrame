@@ -264,7 +264,7 @@ export function createLayerCompositor({
       if (layer.type === "sticker") {
         item.picture = pictureOf(layer, pictures);
         if (!item.picture) {
-          if (!pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
+          if (layer.stickerPath && !pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
           return { ...item, missing: true };
         }
       }

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionHandles from "./components/SelectionHandles";
-import StickerOutlineCanvas from "./components/StickerOutlineCanvas";
 import TextCanvas, { editBoxPlace } from "./TextCanvas";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
@@ -220,9 +219,12 @@ describe("a layer locked, hovered, or toggled into the selection", () => {
   });
 });
 
-// A sticker's outline as the save draws it (render/stickerOutline): a canvas under its
-// picture, which is the <img> it was; and the sticker is its picture's shape.
-describe("a sticker's outline and shape", () => {
+// The hit boxes (R5's C4): what a layer looks like is the stage's layer canvas's
+// (PlanCanvas's LayerCanvas), under them. A box holds no picture, canvas, filter or mask
+// and has none of the layer's opacity; a sticker's is its picture's shape, a text's its
+// words laid out, transparent. What the outline, the shadows and the depth were checked
+// for here is the compositor's (render/layerCompositor.test.js) and e2e 184's.
+describe("a layer's hit box and a sticker's shape", () => {
   // Its picture decoded: not the size its layer says (a library entry's, its outline not
   // counted), and loading.
   const decoded = { complete: true, naturalWidth: 924, naturalHeight: 324, decode: async () => {} };
@@ -237,21 +239,44 @@ describe("a sticker's outline and shape", () => {
     return elementsOf(hookHost(el.type, el.props).tree);
   };
 
-  it("is a canvas under the sticker's picture, of the picture decoded, and no filter", () => {
-    const els = drawn(outlined, decoded);
-    const outline = els.findIndex((e) => e.type === StickerOutlineCanvas);
-    const img = els.findIndex((e) => e.type === "img");
-    expect(els[outline].props).toEqual({ picture: decoded, width: 768, height: (768 * 324) / 924, outlineWidth: 8, color: "rgba(255,0,0,0.5)" });
-    expect(outline).toBeLessThan(img);
-    expect(els[img].props).toMatchObject({ src: "media:///cat.png", style: { position: "relative", objectFit: "contain" } });
-    expect(els.filter((e) => ["svg", "filter", "feMorphology", "image"].includes(e.type))).toEqual([]);
+  const effects = {
+    opacity: 40, shadow: true, shadowX: 4, shadowY: 4, shadowBlur: 8, shadowColor: "#000000", shadowOpacity: 60,
+    glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 12, glowIntensity: 2, zPosition: 0.5,
+  };
+  const STYLE_OF_LOOKS = ["filter", "opacity", "maskImage", "WebkitMaskImage", "textShadow", "WebkitTextStrokeWidth", "backgroundImage", "textDecorationLine", "background"];
+  const looks = (style) => STYLE_OF_LOOKS.filter((key) => style?.[key] !== undefined);
+
+  it("holds no picture, canvas, filter or mask, even of a layer with an outline, shadows, a glow and a depth: a sticker's is its picture's shape", () => {
+    const els = drawn({ ...outlined, ...effects }, decoded);
+    expect(els.map((e) => e.type)).toEqual(["div"]);
+    expect(els[0].props.style).toMatchObject({ width: "768px", height: `${(768 * 324) / 924}px` });
+    expect(looks(els[0].props.style)).toEqual([]);
+    // Selected: its handles, and still nothing of how it looks.
+    const canvas = canvasOf([{ ...outlined, ...effects }], decoded);
+    canvas.render({ selectedIds: new Set(["o"]) });
+    const el = elementsOf(canvas.tree).find((e) => e.props.layer?.id === "o");
+    const selected = elementsOf(hookHost(el.type, el.props).tree);
+    expect(selected.map((e) => e.type)).toEqual(["div", SelectionHandles]);
   });
 
-  it("is none without a width, and none until the picture is decoded: the <img> is all there is", () => {
-    for (const [layer, picture] of [[{ ...outlined, outlineWidth: 0 }, decoded], [outlined, loading], [outlined, null]]) {
-      const els = drawn(layer, picture);
-      expect(els.map((e) => e.type).filter((type) => type !== "div")).toEqual(["img"]);
-    }
+  it("holds a text's words laid out and transparent, and nothing of how they look; the wrapper no mask; a wash no box", () => {
+    const styled = {
+      ...text, ...effects, strokeEnabled: true, strokeWidth: 4, strokeMode: "gradient", fillMode: "gradient",
+      gradientFrom: "#ff0000", gradientTo: "#0000ff", bgMode: "solid", bgColor: "#102030", underline: true, italic: true, tracking: 0.1,
+    };
+    const els = drawn(styled, null);
+    expect(els.map((e) => e.type)).toEqual(["div", "div"]);
+    const [box, words] = els.map((e) => e.props.style);
+    expect(looks(box)).toEqual([]);
+    expect(words).toMatchObject({ color: "transparent", fontSize: "72px", fontStyle: "italic", whiteSpace: "pre", letterSpacing: `${0.1 * 72}px` });
+    expect(looks(words)).toEqual([]);
+    expect(els[1].props.children).toBe("Tokyo");
+    const wash = { id: "w", type: "overlay", mode: "solid", color: "#000000", opacity: 50, edge: "bottom", coverage: 0.5 };
+    const all = elementsOf(canvasOf([styled, wash], null).tree);
+    const wrappers = all.filter((e) => e.props["data-editor-layer-wrapper"]);
+    expect(wrappers.map((e) => e.props["data-editor-layer-wrapper"])).toEqual(["t"]);
+    expect(looks(wrappers[0].props.style)).toEqual([]);
+    expect(all.filter((e) => e.type === "img" || e.type === "canvas" || e.type === "svg" || e.props["data-editor-layer-type"])).toEqual([]);
   });
 
   it("the sticker is its picture's shape, and until that is decoded the shape its layer says", () => {

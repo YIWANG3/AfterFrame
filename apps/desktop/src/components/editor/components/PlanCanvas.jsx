@@ -1,5 +1,5 @@
 // The stage's picture of the photo, drawn of the view usePlanView gives (R4's 丙 6). The
-// layers go over it, in the DOM.
+// layers go over it, on a canvas of their own (LayerCanvas, R5's C4).
 //
 // In a frame ("artboard"): the artboard, the background, the camera the photo plays back on,
 // the photo's shadow and corners, and the photo, cut, straightened and graded, by the saved
@@ -17,11 +17,12 @@
 // anew (back from another tool) is drawn before it is seen. Panning moves the element.
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
 import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
+import { loadStickers } from "../render/stickerPictures";
 
 const RESIZE_SETTLE_MS = 150;
 
@@ -281,4 +282,277 @@ export function PlanDepthMap({ field, preview, turn, style }) {
     drawDepthField(canvas.getContext("2d"), field, depthPlacement(field, s1), frames.M("S1", "S2"));
   }, [field, preview?.w, preview?.h, quarterTurns, flipX, flipY]);
   return <canvas ref={canvasRef} data-depth-map="true" className="pointer-events-none absolute block select-none" style={style} />;
+}
+
+// ── The layers (R5's C4) ──────────────────────────────────────────────────────
+
+// Past this many px the layer canvas is drawn at a lower density (R5's plan 4.1: 2560 ×
+// 1440 at DPR 2 is 14.7 MP).
+const LAYER_CANVAS_PIXELS = 16e6;
+
+/** What the layer canvas falls back to, off unless the bench says a gate is not met (R5's
+ *  plan, section 16): `zoomTransform` (risk 1), while a wheel zoom, the window or a frame's
+ *  slider changes the output's size, the canvas is not drawn again but moved and stretched
+ *  by CSS from where it was last drawn, and drawn once that has stopped; `holdTextResize`
+ *  (risk 18), a text resized is drawn stretched until the gesture has stopped, as a sticker
+ *  with an outline or shadows is. Set through the test api (setLayerCanvasFallbacks). */
+export const layerCanvasFallbacks = { zoomTransform: false, holdTextResize: false };
+
+// What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6).
+const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow || !!layer.glow;
+
+/**
+ * The stage's layers, on one canvas over the whole stage (R5's plan 丙1, 4.1): the nodes
+ * drawn by `compositor` (layerCompositor.js, the editor's own: kept from one tool to the
+ * next) where the output's box is on the stage, at the screen's density. Under the hit
+ * boxes and the handles (TextCanvas), over the photo; the pointer goes through it.
+ *
+ * The canvas's corner is on a whole px of the screen, and so is the output's corner on it,
+ * and its size whole px (as FramedCanvas puts the artboard): a node is drawn as the file
+ * draws it on a target that size (an unturned text on a whole px), a pan moves all of it by
+ * whole px, and what is behind the subject is not made again for it. Drawn in a layout
+ * effect, in the commit the hit boxes move in, whenever what it shows changes; a change of
+ * the stage's size changes the backing and draws again in the same effect.
+ *
+ * While the output's size changes (a wheel zoom, the window, a frame's slider) nothing is
+ * made: the nodes are drawn from their pictures, stretched, and made at the new size once it
+ * has been still for RESIZE_SETTLE_MS; so is a sticker with an outline or shadows that is
+ * resized (乙6). A change of the screen's density makes them again at once. A sticker whose
+ * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
+ * when it has; the fonts' coming makes again what was made before its face had loaded.
+ *
+ * @param {object} p
+ *   compositor  createLayerCompositor's
+ *   nodes       [{ id, layer }], in the order they are drawn (drawablesOf's, and what is
+ *               off the artboard: R5's 丙3)
+ *   rect        the output's box on the stage (the parent's css px): what the layers' places
+ *               are fractions of, as TextCanvas's imageRect
+ *   size        the stage's size { width, height } (the parent's css px)
+ *   depth       what hides the layers behind the subject, or null: { field, feather,
+ *               placement, matrix, clip, planSize } (the plan's masks.depth: its matrix and
+ *               clip in the plan's px)
+ *   skip        the id of the text being typed in (its words are the editor's), or null
+ *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
+ *   ref         gets { canvas, stats() }: stats() is getLayerCanvas's
+ */
+export function LayerCanvas({ compositor, nodes, rect, size, depth = null, skip = null, pictures, ref }) {
+  const canvasRef = useRef(null);
+  const dpr = useDevicePixelRatio();
+  // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
+  // how many of its px a css px is: { key, x, y, density, W, H }.
+  const placeRef = useRef(null);
+  // What was last drawn: { width, dpr, view, density, transformed }.
+  const drawnRef = useRef(null);
+  // The draw once what is held has been still (settle), the next frame's while there are
+  // pictures still to make (frame), and until when the output's size is held (zoomUntil).
+  const timers = useRef({ settle: null, frame: null, zoomUntil: 0 });
+  // When each node's size last changed, for those held while it does: id → [size, at].
+  const sizes = useRef(new Map());
+  const loading = useRef(new Set());
+
+  function placeOf() {
+    const canvas = canvasRef.current;
+    const key = `${size.width}x${size.height}@${dpr}`;
+    if (placeRef.current?.key === key) return placeRef.current;
+    const parent = canvas.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const k = Math.min(1, Math.sqrt(LAYER_CANVAS_PIXELS / Math.max(1, (size.width * dpr + 1) * (size.height * dpr + 1))));
+    const density = dpr * k;
+    // The parent's corner from the screen's px before it, in css px.
+    const x = (Math.round(parent.left * dpr) - parent.left * dpr) / dpr;
+    const y = (Math.round(parent.top * dpr) - parent.top * dpr) / dpr;
+    const W = Math.max(1, Math.ceil(size.width * density + 1));
+    const H = Math.max(1, Math.ceil(size.height * density + 1));
+    placeRef.current = { key, x, y, density, W, H };
+    const { style } = canvas;
+    style.left = `${x}px`;
+    style.top = `${y}px`;
+    style.width = `${W / density}px`;
+    style.height = `${H / density}px`;
+    return placeRef.current;
+  }
+
+  // The output's box on the canvas: its corner and size on whole px.
+  function viewOf(place) {
+    const d = place.density;
+    return {
+      x: Math.round((rect.x - place.x) * d), y: Math.round((rect.y - place.y) * d),
+      width: Math.max(1, Math.round(rect.width * d)), height: Math.max(1, Math.round(rect.height * d)),
+    };
+  }
+
+  function later(ms) {
+    clearTimeout(timers.current.settle);
+    timers.current.settle = setTimeout(() => {
+      timers.current.settle = null;
+      latest.current?.draw();
+    }, ms);
+  }
+  function nextFrame() {
+    if (timers.current.frame !== null) return;
+    timers.current.frame = requestAnimationFrame(() => {
+      timers.current.frame = null;
+      latest.current.draw();
+    });
+  }
+
+  // What is held now: all of it while the output's size changes, else the nodes whose size
+  // changes (a sticker with an outline or shadows; a text, as risk 18 has it).
+  function heldNow(view, now) {
+    const last = drawnRef.current;
+    if (last && last.dpr === dpr && last.width !== view.width) timers.current.zoomUntil = now + RESIZE_SETTLE_MS;
+    const all = now < timers.current.zoomUntil;
+    const held = new Set();
+    let wait = all ? timers.current.zoomUntil - now : 0;
+    const seen = new Set();
+    for (const { id, layer } of nodes) {
+      const sticker = layer.type === "sticker";
+      if (layer.type === "overlay" || (sticker ? !hasEffects(layer) : !layerCanvasFallbacks.holdTextResize)) continue;
+      seen.add(id);
+      const now_ = sticker ? layer.scale : layer.fontSize;
+      const had = sizes.current.get(id);
+      if (!had) {
+        sizes.current.set(id, [now_, -Infinity]);
+        continue;
+      }
+      if (had[0] !== now_) sizes.current.set(id, [now_, now]);
+      const at = sizes.current.get(id)[1];
+      if (now - at < RESIZE_SETTLE_MS) {
+        held.add(id);
+        wait = Math.max(wait, RESIZE_SETTLE_MS - (now - at));
+      }
+    }
+    for (const id of [...sizes.current.keys()]) if (!seen.has(id)) sizes.current.delete(id);
+    if (wait > 0) later(wait);
+    return all ? true : held.size ? held : null;
+  }
+
+  function draw() {
+    const canvas = canvasRef.current;
+    if (!canvas || !rect || !(size?.width > 0 && size.height > 0)) return;
+    const place = placeOf();
+    const view = viewOf(place);
+    const now = performance.now();
+    const hold = heldNow(view, now);
+    const last = drawnRef.current;
+    // Risk 1's fallback: while the output's size changes, the last drawing moved and
+    // stretched to where the output is now (about its corner), and nothing drawn.
+    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.density === place.density) {
+      const k = view.width / last.view.width;
+      const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
+      canvas.style.transformOrigin = "0 0";
+      canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
+      drawnRef.current = { ...last, width: view.width, dpr, transformed: true };
+      return;
+    }
+    if (canvas.style.transform) canvas.style.transform = "";
+    if (canvas.width !== place.W || canvas.height !== place.H) {
+      canvas.width = place.W;
+      canvas.height = place.H;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const depthOn = depth && {
+      field: depth.field, feather: depth.feather, placement: depth.placement,
+      matrix: affine.mul(affine.scale(view.width / depth.planSize.w, view.height / depth.planSize.h), depth.matrix),
+      clip: depth.clip && {
+        x: (depth.clip.x * view.width) / depth.planSize.w, y: (depth.clip.y * view.height) / depth.planSize.h,
+        width: (depth.clip.width * view.width) / depth.planSize.w, height: (depth.clip.height * view.height) / depth.planSize.h,
+      },
+    };
+    compositor.compose(ctx, nodes, {
+      ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
+    });
+    drawnRef.current = { width: view.width, dpr, view, density: place.density, transformed: false };
+    const { queued, waiting } = compositor.stats();
+    if (queued > 0) nextFrame();
+    for (const path of waiting) {
+      if (!path || loading.current.has(path)) continue;
+      loading.current.add(path);
+      const done = () => {
+        loading.current.delete(path);
+        compositor.pictureLoaded(path);
+        latest.current?.draw();
+      };
+      loadStickers([{ type: "sticker", stickerPath: path }], pictures).then(done, done);
+    }
+  }
+
+  const latest = useRef(null);
+  useLayoutEffect(() => {
+    latest.current = { draw };
+  });
+  // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
+  // screen, the depth, the text typed in.
+  const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
+  useLayoutEffect(() => {
+    latest.current.draw();
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, skip]);
+
+  // Fonts that come: what was made before its face had is made again (only that: a font
+  // menu's previews load fonts too). And those that came while it was not shown.
+  useEffect(() => {
+    compositor.fontsLoaded();
+    const fonts = typeof document !== "undefined" ? document.fonts : null;
+    if (!fonts?.addEventListener) return undefined;
+    const loaded = () => {
+      compositor.fontsLoaded();
+      latest.current?.draw();
+    };
+    fonts.addEventListener("loadingdone", loaded);
+    return () => fonts.removeEventListener("loadingdone", loaded);
+  }, [compositor]);
+
+  // Its backing let go of in the next task once it is unmounted (StrictMode mounts it again
+  // at once, and keeps it); the compositor's pictures are the editor's, kept.
+  const releaseRef = useRef(null);
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    const pending = timers.current;
+    clearTimeout(releaseRef.current);
+    releaseRef.current = null;
+    return () => {
+      clearTimeout(pending.settle);
+      pending.settle = null;
+      if (pending.frame !== null) cancelAnimationFrame(pending.frame);
+      pending.frame = null;
+      releaseRef.current = setTimeout(() => {
+        if (!canvas) return;
+        canvas.width = 0;
+        canvas.height = 0;
+      }, 0);
+      placeRef.current = null;
+      drawnRef.current = null;
+    };
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    get canvas() { return canvasRef.current; },
+    stats() {
+      const canvas = canvasRef.current;
+      const place = placeRef.current;
+      const drawn = drawnRef.current;
+      if (!canvas || !place || !drawn) return null;
+      const parent = canvas.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      const d = place.density;
+      // A box on the canvas as css px of the page.
+      const onPage = (box) => box && box.width !== undefined && {
+        x: parent.left + place.x + box.x / d, y: parent.top + place.y + box.y / d, width: box.width / d, height: box.height / d,
+      };
+      const stats = compositor.stats();
+      const holding = timers.current.settle !== null || drawn.transformed;
+      return {
+        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
+        settled: stats.settled && !holding,
+        width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
+        nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, skipped }) => ({
+          id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, ...(skipped ? { skipped } : null),
+        })),
+      };
+    },
+  }), [compositor, dpr]);
+
+  return <canvas ref={canvasRef} data-layer-canvas="true" className="pointer-events-none absolute block select-none" />;
 }

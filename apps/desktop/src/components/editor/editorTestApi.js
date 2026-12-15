@@ -42,7 +42,7 @@ import { loadLayerFonts } from "./render/drawLayers";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
 import { drawablesOf } from "./render/drawables";
-import { depthPlacement } from "./render/depthProjection";
+import { buildDepthOcclusion, depthMaskForView, depthPlacement, projectDepthMask } from "./render/depthProjection";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -257,8 +257,8 @@ async function within(promise, ms, message) {
 // subject has what the photo's nearer parts hide of it taken away, as canvas2d's
 // paintLayers does, by the depth field the stage has, on a canvas the node's size. The
 // stickers' pictures come from a copy of the stage's (it is not added to), and what is
-// missing of them and the text's fonts are waited for. Not the stage's drawing: its layers
-// are the DOM's until R5's C4.
+// missing of them and the text's fonts are waited for. Not the stage's drawing: the stage's
+// layer canvas (R5's C4, PlanCanvas's LayerCanvas) has the editor's compositor, kept.
 async function drawLayersAt(h, plan, canvas) {
   const nodes = drawablesOf(plan, { blobs: h.blobs ?? null });
   if (!nodes.length) return;
@@ -634,16 +634,29 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       adoptTestDepthEngine();
       return h.adoptDepthField(path);
     },
-    // The mask a layer is shown through, going by the page, and the size it is:
-    // { url, width, height }, null without one.
+    // What hides a layer behind the subject on the stage, as a mask over the output view:
+    // { url, width, height } (R5's plan 丙11). The stage's layer canvas hides it by the
+    // occlusion buildDepthOcclusion keeps for its depth, its zPosition and the feather; this
+    // projects that occlusion on the output view (depthMaskForView: no more than 1024 px a
+    // side), where the layers' plan puts the photo, the same way each time: the same url for
+    // the same depth, the photo where it is, whatever the view's pan and zoom. Null without
+    // a depth, for a layer in front (zPosition 1) and for one the layer canvas does not
+    // have behind the subject (none on the stage, the tool not one of the layers').
     getLayerMask: async (id) => {
-      const wrapper = document.querySelector(`[data-editor-layer-wrapper="${CSS.escape(id)}"]`);
-      const url = wrapper && /^url\("(.+)"\)$/.exec(getComputedStyle(wrapper).maskImage)?.[1];
-      if (!url) return null;
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      return { url, width: image.naturalWidth, height: image.naturalHeight };
+      const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
+      const field = h.depthField;
+      const plan = h.layerPlan;
+      const view = h.layerMaskView;
+      if (!shown?.occluded || !field || !plan || !view?.contentRect || !h.s1) return null;
+      const zPosition = h.displayLayers?.find((layer) => layer.id === id)?.zPosition;
+      const image = imageOf(plan);
+      if (zPosition == null || zPosition >= 1 || !image?.source?.matrix) return null;
+      const mask = depthMaskForView({ matrix: image.source.matrix, place: image.place, s1: h.s1, view, field });
+      const feather = image.masks?.depth?.feather ?? h.depthFeather ?? 0;
+      const canvas = projectDepthMask(buildDepthOcclusion(field, zPosition, feather), mask.placement, mask.matrix, mask, mask.clip);
+      const url = canvas.toDataURL();
+      releaseCanvasImage(canvas);
+      return { url, width: mask.width, height: mask.height };
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
@@ -911,10 +924,19 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The stage's picture of the photo: { draws, lastDrawMs, tier, key, settled, width,
     // height } (planCanvasOf).
     getPlanCanvas: () => planCanvasOf(h),
-    // The stage's canvas of the layers (R5): { draws, rasters, occlusionBuilds, settled,
-    // width, height, dpr, bytes, overBudget, drafts, nodes }. Null: the stage draws its
-    // layers in the DOM (TextCanvas) until R5's C4 puts them on a canvas.
-    getLayerCanvas: () => null,
+    // The stage's canvas of the layers (R5's C4, PlanCanvas's LayerCanvas): { draws,
+    // rasters, occlusionBuilds, settled, width, height, dpr, density, bytes, overBudget,
+    // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
+    // made, occlusionBuilds: pictures behind the subject made), whether what is seen is
+    // drawn from pictures of its density and content and nothing is held, the canvas's
+    // size, the bytes of the pictures kept; and of the last compose, each node in the order
+    // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
+    // in css px of the page, a wash's what it covers; skipped: the text typed in). Null
+    // while there is none (a tool that does not edit layers).
+    getLayerCanvas: () => h.layerCanvasRef?.current?.stats() ?? null,
+    // R5's fallbacks for the bench (PlanCanvas's layerCanvasFallbacks): { zoomTransform,
+    // holdTextResize }, each off by default. Returns them as they are now.
+    setLayerCanvasFallbacks: (fallbacks) => ({ ...h.setLayerCanvasFallbacks(fallbacks ?? {}) }),
     // The stage's picture of the photo drawn again, once the render has caught up, at
     // `scale` of the artboard's own pixels (the document's view plan, the export at the
     // photo's own size times it): { width, height, png } (base64). `tier`: "auto" (what the

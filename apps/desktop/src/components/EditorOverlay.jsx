@@ -22,8 +22,9 @@ import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/can
 import { savedEdit } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
-import { depthMaskForView } from "./editor/render/depthProjection";
-import PlanCanvas, { PlanDepthMap } from "./editor/components/PlanCanvas";
+import { depthPlacement } from "./editor/render/depthProjection";
+import { createLayerCompositor } from "./editor/render/layerCompositor";
+import PlanCanvas, { LayerCanvas, PlanDepthMap, layerCanvasFallbacks } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
@@ -389,6 +390,22 @@ export default function EditorOverlay({
     if (!stickerImageCache.has(path)) stickerImageCache.set(path, loadSticker(path));
     return stickerImageCache.get(path);
   }, [stickerImageCache]);
+
+  // The pictures the stage's layers are drawn from (R5's plan 4.1, 4.2): the editor's,
+  // kept from one tool to the next (G17) as LayerCanvas comes and goes, the stickers' from
+  // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
+  // unmounted: in the next task, so that StrictMode's mounting it again keeps them.
+  const layerCompositorRef = useRef(null);
+  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache });
+  const layerCompositor = layerCompositorRef.current;
+  useEffect(() => {
+    if (!open) layerCompositor.release();
+  }, [open, layerCompositor]);
+  useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
+  // The text typed in on the stage (TextCanvas's editor): its words are the editor's until
+  // R5's C5, the layer canvas draws its background only.
+  const [typedLayerId, setTypedLayerId] = useState(null);
+  const layerCanvasRef = useRef(null);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
@@ -929,23 +946,49 @@ export default function EditorOverlay({
     () => planPhotoOn(screenOutputRect, layerPlan) ?? screenOutputView?.contentRect ?? null,
     [screenOutputRect, layerPlan, screenOutputView?.contentRect],
   );
+  // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
+  // its order; and what is shown and is no node of it (a node dragged wholly off the
+  // artboard) at its place in the document, as displayLayers has it. Without a plan,
+  // displayLayers, a wash over the photo as the layout has it.
+  const photoBoxRect = planPhotoRect || screenImageRect;
+  const outputBoxRect = screenOutputRect || screenImageRect;
+  const washRect = !placed && outputBoxRect && photoBoxRect ? {
+    x: (photoBoxRect.x - outputBoxRect.x) / outputBoxRect.width, y: (photoBoxRect.y - outputBoxRect.y) / outputBoxRect.height,
+    width: photoBoxRect.width / outputBoxRect.width, height: photoBoxRect.height / outputBoxRect.height,
+  } : null;
+  const washKey = washRect ? [washRect.x, washRect.y, washRect.width, washRect.height].map((v) => Math.round(v * 1e6)).join() : "";
+  const layerNodes = useMemo(() => {
+    if (!layerTool) return null;
+    const nodes = placed ? [...placed].map(([id, layer]) => ({ id, layer })) : [];
+    let at = 0;
+    for (const layer of displayLayers) {
+      const i = placed ? nodes.findIndex((n) => n.id === layer.id) : -1;
+      if (i >= 0) {
+        at = i + 1;
+        continue;
+      }
+      if (placed && layer.type === "overlay") continue;
+      nodes.splice(at, 0, { id: layer.id, layer: layer.type === "overlay" && washRect ? { ...layer, overlayRect: washRect } : layer });
+      at += 1;
+    }
+    return nodes;
+  }, [layerTool, placed, displayLayers, washKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Where the photo's depth goes on the output, for the masks of the layers behind
-  // something: where the layers' plan draws the photo's pixels, as a save masks them
-  // (R4's C7), put on the output view where that plan puts the photo (planPhotoOn), where
-  // the stage draws it too: not the layout's box, which on a photo of a few px is several
-  // px from it (R5's 乙7). By the output view, not by where that is on screen: panning and
-  // zooming the view move and stretch a mask with its layer, and its key stays. None
-  // without a plan: a photo the plan cannot place is one the save refuses.
-  const depthMask = useMemo(() => {
-    if (!depthField || !layerTool || !outputView || !s1 || !layerPlan) return null;
+  // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
+  // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its
+  // matrix and clip in the plan's px, which LayerCanvas puts on the output's box on the
+  // stage. None without a plan (a photo the plan cannot place is one the save refuses),
+  // nor without a depth: the layers are drawn in front, as the file draws them.
+  const layerDepth = useMemo(() => {
+    if (!depthField || !layerTool || !layerPlan) return null;
     const image = imageOf(layerPlan);
-    const contentRect = planPhotoOn(outputView.rect, layerPlan);
-    if (!image?.source.matrix || !contentRect) return null;
-    return depthMaskForView({
-      matrix: image.source.matrix, place: image.place, s1, view: { rect: outputView.rect, contentRect }, field: depthField,
-    });
-  }, [depthField, layerTool, outputView, s1, layerPlan]);
+    const behind = image?.masks?.depth;
+    if (!behind?.matrix) return null;
+    return {
+      field: depthField, feather: behind.feather, placement: depthPlacement(depthField, behind.s1 ?? image.s1),
+      matrix: behind.matrix, clip: behind.clip ?? null, planSize: layerPlan.size,
+    };
+  }, [depthField, layerTool, layerPlan]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
   // them (displayLayers, above): a change of the margins or the crop moves nothing that is
@@ -1306,6 +1349,11 @@ export default function EditorOverlay({
     // `layers`, the stickers' pictures and the depth field a save draws them with.
     stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
     stickerImageCache, depthField,
+    // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and what a mask of
+    // a layer behind the subject is projected by.
+    layerCanvasRef, layerPlan, s1, depthFeather,
+    layerMaskView: outputView && layerPlan ? { rect: outputView.rect, contentRect: planPhotoOn(outputView.rect, layerPlan) } : null,
+    setLayerCanvasFallbacks: (fallbacks) => Object.assign(layerCanvasFallbacks, fallbacks),
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
@@ -1910,20 +1958,29 @@ export default function EditorOverlay({
                 regardless of how many layers the user adds. */}
             {layerTool && (
               <div className="absolute inset-0 isolate">
+                {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
+                    the hit boxes and handles and the outlines. */}
+                <LayerCanvas
+                  ref={layerCanvasRef}
+                  compositor={layerCompositor}
+                  nodes={layerNodes}
+                  rect={screenOutputRect || screenImageRect}
+                  size={viewportSize}
+                  depth={layerDepth}
+                  skip={typedLayerId}
+                  pictures={stickerImageCache}
+                />
                 <TextCanvas
                   layers={displayLayers}
                   selectedIds={selectedIds}
                   imageRect={screenOutputRect || screenImageRect}
                   placed={placed}
-                  overlayRect={planPhotoRect || screenImageRect}
                   onSelectionChange={setSelectedIds}
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
+                  onEditingChange={setTypedLayerId}
                   pinnedSide={pinnedSide}
                   tool={tool}
-                  depthField={depthField}
-                  depthFeather={depthFeather}
-                  depthMask={depthMask}
                   backgroundPanRect={planPhotoRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}
