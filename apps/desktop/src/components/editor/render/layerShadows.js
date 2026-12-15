@@ -61,24 +61,12 @@ export function shadowScale(w, h) {
 }
 
 /**
- * Draw `picture` (a canvas) at (x, y) of ctx with its shadows under it. ctx's
- * transform and globalAlpha apply to the whole. The two halves of it, apart:
- * pressShadows, which draws on canvases of its own only, and drawPressed (R5's C2:
- * the stage keeps what is pressed and only draws it).
+ * `picture` (a canvas) with its shadows under it, on a canvas of its own (`below`), `pad`
+ * px larger all round and `k` times as large (shadowScale). Draws on nothing but canvases
+ * it makes, kept where a context of `attrs` (getContextAttributes()'s) is: one in memory,
+ * or not. The first half of drawing a picture with its shadows; drawPressed is the other
+ * (R5's C2: the stage keeps what is pressed and only draws it; layerRaster.js).
  * @param {Array<{ x: number, y: number, std: number, color: string }>} shadows
- */
-export function drawWithShadows(ctx, picture, x, y, shadows) {
-  if (shadows.length === 0) {
-    ctx.drawImage(picture, x, y);
-    return;
-  }
-  drawPressed(ctx, picture, pressShadows(picture, shadows, ctx.getContextAttributes?.()), x, y, { release: true });
-}
-
-/**
- * `picture` with its shadows under it, on a canvas of its own (`below`), `pad` px larger
- * all round and `k` times as large (shadowScale). Draws on nothing but canvases it makes,
- * kept where a context of `attrs` (getContextAttributes()'s) is: one in memory, or not.
  * @returns {{ below: HTMLCanvasElement, pad: number, k: number }}
  */
 export function pressShadows(picture, shadows, attrs) {
@@ -109,7 +97,8 @@ export function pressShadows(picture, shadows, attrs) {
 
 /**
  * What pressShadows made of `picture`, drawn at (x, y) of ctx: `picture` over it, sharp,
- * where it was made smaller and is drawn opaque. `release`: `below` let go of after.
+ * where it was made smaller and is drawn opaque. ctx's transform and globalAlpha apply to
+ * the whole. `release`: `below` let go of after.
  */
 export function drawPressed(ctx, picture, { below, pad, k }, x, y, { release = false } = {}) {
   ctx.drawImage(below, 0, 0, below.width, below.height, x - pad, y - pad, below.width / k, below.height / k);
