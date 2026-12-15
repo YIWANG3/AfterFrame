@@ -7,7 +7,7 @@
 // Blur radii: drop-shadow() takes the standard deviation itself, text-shadow
 // and the canvas's shadowBlur twice that. `std` here is the deviation, in px.
 
-import { hexToRgba, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
+import { hexToRgba, releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
 
 const glowShadows = (layer, scale) => {
   if (!layer.glow) return [];
@@ -62,7 +62,9 @@ export function shadowScale(w, h) {
 
 /**
  * Draw `picture` (a canvas) at (x, y) of ctx with its shadows under it. ctx's
- * transform and globalAlpha apply to the whole.
+ * transform and globalAlpha apply to the whole. The two halves of it, apart:
+ * pressShadows, which draws on canvases of its own only, and drawPressed (R5's C2:
+ * the stage keeps what is pressed and only draws it).
  * @param {Array<{ x: number, y: number, std: number, color: string }>} shadows
  */
 export function drawWithShadows(ctx, picture, x, y, shadows) {
@@ -70,11 +72,21 @@ export function drawWithShadows(ctx, picture, x, y, shadows) {
     ctx.drawImage(picture, x, y);
     return;
   }
+  drawPressed(ctx, picture, pressShadows(picture, shadows, ctx.getContextAttributes?.()), x, y, { release: true });
+}
+
+/**
+ * `picture` with its shadows under it, on a canvas of its own (`below`), `pad` px larger
+ * all round and `k` times as large (shadowScale). Draws on nothing but canvases it makes,
+ * kept where a context of `attrs` (getContextAttributes()'s) is: one in memory, or not.
+ * @returns {{ below: HTMLCanvasElement, pad: number, k: number }}
+ */
+export function pressShadows(picture, shadows, attrs) {
   const pad = shadowReach(shadows);
   const w = picture.width + 2 * pad, h = picture.height + 2 * pad;
   const k = shadowScale(w, h);
   const blank = () => {
-    const c = scratchCanvas(ctx, Math.max(1, Math.ceil(w * k)), Math.max(1, Math.ceil(h * k)));
+    const c = scratchCanvasWith(attrs, Math.max(1, Math.ceil(w * k)), Math.max(1, Math.ceil(h * k)));
     const cx = c.getContext("2d");
     cx.imageSmoothingQuality = "high";
     return c;
@@ -92,8 +104,16 @@ export function drawWithShadows(ctx, picture, x, y, shadows) {
     releaseCanvasImage(below);
     below = next;
   }
+  return { below, pad, k };
+}
+
+/**
+ * What pressShadows made of `picture`, drawn at (x, y) of ctx: `picture` over it, sharp,
+ * where it was made smaller and is drawn opaque. `release`: `below` let go of after.
+ */
+export function drawPressed(ctx, picture, { below, pad, k }, x, y, { release = false } = {}) {
   ctx.drawImage(below, 0, 0, below.width, below.height, x - pad, y - pad, below.width / k, below.height / k);
   // Made smaller, the picture itself went soft with its shadows: over it, sharp.
   if (k < 1 && ctx.globalAlpha === 1) ctx.drawImage(picture, x, y);
-  releaseCanvasImage(below);
+  if (release) releaseCanvasImage(below);
 }

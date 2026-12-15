@@ -244,10 +244,16 @@ export const IN_MEMORY = { willReadFrequently: true };
 /** A canvas to draw on `ctx` from, kept where ctx's own canvas is: one on the
  *  GPU drawn on one in memory would have to be read back first. */
 export function scratchCanvas(ctx, width, height) {
+  return scratchCanvasWith(ctx.getContextAttributes?.(), width, height);
+}
+
+/** The same, for a context whose options are `attrs` (getContextAttributes()'s), by one
+ *  that has not got the context itself (layerRaster.rasterLayer). */
+export function scratchCanvasWith(attrs, width, height) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext("2d", ctx.getContextAttributes?.()?.willReadFrequently ? IN_MEMORY : undefined);
+  canvas.getContext("2d", attrs?.willReadFrequently ? IN_MEMORY : undefined);
   return canvas;
 }
 
