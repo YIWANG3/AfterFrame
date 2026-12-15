@@ -1,5 +1,6 @@
-// How the artboard on screen is drawn on a canvas: how many pixels it gets, and what
-// makes it be drawn again (components/PlanCanvas.jsx). Pure.
+// How the artboard on screen is drawn on a canvas: how many pixels it gets, and the steps
+// its key tells the layout apart in (usePlanView's framedKeyOf; the key is the plan's, R5's
+// C3, and the layout-keyed model of it, artboardKeys, went in C4b, audit R5D-11). Pure.
 
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
 
@@ -25,20 +26,3 @@ export function artboardBacking({ rect, dpr = 1, maxEdge = MAX_EDGE, maxPixels =
 // rounding error in the view would move it back and forth.
 const LAYOUT_STEPS = 1e5 * Math.SQRT1_2;
 export const inSteps = (part, whole) => Math.round((part / whole) * LAYOUT_STEPS);
-
-// What the canvas shows, as two strings:
-//   content  what is in it: the photo, what is around it, and where. Not where the
-//            artboard is on screen, nor how large
-//   size     how many pixels it has
-export function artboardKeys({ rect, contentRect, backing, plainKey, bg, photoStyle, mockup }) {
-  return {
-    content: [
-      plainKey,
-      inSteps(rect.height, rect.width),
-      inSteps(contentRect.x - rect.x, rect.width), inSteps(contentRect.y - rect.y, rect.height),
-      inSteps(contentRect.width, rect.width), inSteps(contentRect.height, rect.height),
-      JSON.stringify([bg || null, photoStyle || null, mockup || null]),
-    ].join("|"),
-    size: `${backing.W}x${backing.H}`,
-  };
-}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artboardBacking, artboardKeys } from "./artboardBacking";
+import { artboardBacking, inSteps } from "./artboardBacking";
 
 // A 3:2 photo in margins: 60 px at the sides and above, 180 below, on screen.
 const view = (scale = 1, x = 40, y = 25) => {
@@ -49,30 +49,11 @@ describe("artboardBacking", () => {
   });
 });
 
-describe("artboardKeys", () => {
-  const keysOf = (patch = {}) => {
-    const { rect, contentRect } = patch.view || view();
-    return artboardKeys({
-      rect, contentRect, backing: artboardBacking({ rect, dpr: 2 }),
-      plainKey: "photo", bg: { mode: "blur", blur: 40 }, photoStyle: { radius: 10, shadow: 20 }, mockup: { id: "camera", fit: "contain" },
-      ...patch,
-    });
-  };
-
-  it("a pan changes neither", () => {
-    for (const [x, y] of [[0, 0], [-812.4, 377.9], [40.25, 25.125]]) expect(keysOf({ view: view(1, x, y) })).toEqual(keysOf());
-  });
-
-  it("a zoom changes the size and nothing else, and nothing at all past the limit", () => {
-    for (let scale = 0.2; scale < 2; scale *= 1.013) {
-      const keys = keysOf({ view: view(scale, scale * 7, -scale * 3) });
-      expect(keys.content, `${scale}`).toBe(keysOf().content);
-      if (Math.abs(scale - 1) > 0.01) expect(keys.size, `${scale}`).not.toBe(keysOf().size);
-    }
-    expect(keysOf({ view: view(9) })).toEqual(keysOf({ view: view(7) }));
-  });
-
-  it("a zoom changes nothing else with the margins a layout commonly has", () => {
+// The steps framedKeyOf tells a layout apart in (R5's C4b: artboardKeys, which keyed the
+// layout on screen by them, is gone, audit R5D-11; the zoom and pan checks are
+// useViewportWheel.test's and usePlanView.test's, over the plan).
+describe("inSteps", () => {
+  it("is one step whatever float noise a share has, with the margins a layout commonly has", () => {
     // With the last of them it is a half of the artboard, or of a side, in one way or other.
     for (const [side, other] of [
       [0.0125, 0.0125], [0.05, 0.05], [0.0625, 0.0625], [0.1, 0.1], [0.2, 0.2], [0.025, 0.075], [0.075, 0.025], [0.5, 0.5], [0.75, 0.75], [0, 1], [1.5, 0.5],
@@ -80,36 +61,18 @@ describe("artboardKeys", () => {
       const seen = new Set();
       for (let scale = 0.3; scale < 3; scale *= 1.0173) {
         const [w, h] = [900 * scale, 600 * scale];
-        const contentRect = { x: 11.3 * scale, y: 7.7 * scale, width: w, height: h };
-        const rect = {
-          x: contentRect.x - side * h, y: contentRect.y - side * h,
-          width: w + (side + other) * h, height: h + (side + other) * h,
-        };
-        seen.add(keysOf({ view: { rect, contentRect } }).content);
+        const content = { x: 11.3 * scale, y: 7.7 * scale, width: w, height: h };
+        const rect = { x: content.x - side * h, y: content.y - side * h, width: w + (side + other) * h, height: h + (side + other) * h };
+        seen.add([
+          inSteps(rect.height, rect.width), inSteps(content.x - rect.x, rect.width), inSteps(content.y - rect.y, rect.height),
+          inSteps(content.width, rect.width), inSteps(content.height, rect.height),
+        ].join("|"));
       }
       expect(seen.size, `${side} and ${other}`).toBe(1);
     }
   });
 
-  it("a margin dragged by half a percent changes what is in it", () => {
-    const { rect, contentRect } = view();
-    for (const side of ["left", "right", "top", "bottom"]) {
-      const by = 0.005 * 600;
-      const moved = { ...rect };
-      if (side === "left") moved.x -= by;
-      if (side === "top") moved.y -= by;
-      moved[side === "left" || side === "right" ? "width" : "height"] += by;
-      expect(keysOf({ view: { rect: moved, contentRect } }).content, side).not.toBe(keysOf().content);
-    }
-  });
-
-  it("so do the photo, the background, the photo's corners and shadow, and the camera", () => {
-    const changed = [
-      { plainKey: "graded" }, { bg: { mode: "blur", blur: 41 } }, { bg: null }, { photoStyle: { radius: 10, shadow: 21 } },
-      { photoStyle: null }, { mockup: { id: "camera", fit: "fill" } }, { mockup: null },
-    ].map((patch) => keysOf(patch));
-    const contents = changed.map(({ content }) => content);
-    expect(new Set([...contents, keysOf().content]).size).toBe(changed.length + 1);
-    for (const { size } of changed) expect(size).toBe(keysOf().size);
+  it("tells a margin half a percent wider apart", () => {
+    for (const share of [0, 0.05, 0.5, 0.75]) expect(inSteps(share + 0.005, 1), `${share}`).not.toBe(inSteps(share, 1));
   });
 });
