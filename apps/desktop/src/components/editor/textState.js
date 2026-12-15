@@ -2,15 +2,22 @@ import { normalizeScrim } from "./render/canvasHelpers";
 
 let nextId = 1;
 
-// Measure a text run's width the SAME WAY the editor renders it — via a hidden
-// DOM element — instead of canvas `measureText`. Canvas measureText silently
-// falls back to a system font until a web font (@font-face, font-display:swap)
-// has loaded, and that fallback can be markedly wider/narrower than the real
-// font; a hidden DOM node uses the exact same layout engine + font-load state as
-// the on-canvas <div> text, so measurement can never diverge from what's drawn.
-// This keeps alignment snapping and preset placement correct regardless of when
-// the font finishes loading. Mirror TextLayerEl's text styles (whiteSpace:pre;
-// line-height doesn't affect width) so the measured box matches the rendered one.
+// A text's gradient's angle (its fill's, stroke's and background's) where it says none, as
+// a new text has it (CSS's: 90deg, to the right): one name for the panel's, the stage's and
+// the save's (R5's C4b, audit CR-2).
+export const GRADIENT_ANGLE = 90;
+
+// Measure a text run's width the way the editor lays out its hit boxes and the
+// text being typed (TextLayerEl's text styles: whiteSpace:pre; line-height
+// doesn't affect width), via a hidden DOM element, instead of canvas
+// `measureText`. Canvas measureText silently falls back to a system font until
+// a web font (@font-face, font-display:swap) has loaded, and that fallback can be
+// markedly wider/narrower than the real font; a hidden DOM node has the same font-
+// load state as the hit boxes. From R5's C4 the stage's words are drawn on the
+// layer canvas (render/layerRaster.js, measureText of the loaded face), which
+// can differ from this by a part of a px: R5's C5 makes the two one (audit
+// R5H-16). This keeps alignment snapping and preset placement correct regardless
+// of when the font finishes loading.
 let _measureEl = null;
 export function measureTextWidthDOM(text, { fontPx, weight = 400, italic = false, family = "sans-serif", tracking = 0 } = {}) {
   if (typeof document === "undefined" || !document.body) return 0;
@@ -186,7 +193,7 @@ export function createDefaultLayer(overrides = {}) {
     gradientFromOpacity: 100,
     gradientTo: "#d2a05a",
     gradientToOpacity: 100,
-    gradientAngle: 90,
+    gradientAngle: GRADIENT_ANGLE,
     opacity: 100,
     strokeEnabled: false,
     strokeColor: "#000000",

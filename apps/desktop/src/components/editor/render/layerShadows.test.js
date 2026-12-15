@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultLayer, createStickerLayer } from "../textState";
-import { shadowReach, shadowScale, stickerShadows, textShadows } from "./layerShadows";
+import { pressedBox, shadowReach, shadowScale, stickerShadows, textShadows } from "./layerShadows";
 
 const sticker = (rest) => createStickerLayer({ stickerPath: "/a.png", naturalWidth: 10, naturalHeight: 10 }, rest);
 const glowing = { glow: true, glowBlur: 24, glowIntensity: 2, glowColor: "#ffffff", glowOpacity: 100 };
@@ -43,5 +43,20 @@ describe("a layer's shadows, as the editor's CSS stacks them", () => {
     expect(shadowScale(24000, 1000)).toBeCloseTo(0.5, 9);
     const k = shadowScale(16000, 16000);
     expect(16000 * k * (16000 * k)).toBeLessThanOrEqual(64e6 + 1);
+  });
+});
+
+// R5's C4b (audit R5D-13): the one place the canvas pressShadows makes is worked out, which
+// layerRaster's layerBox reads.
+describe("pressedBox", () => {
+  it("is the picture with its shadows' reach all round, made as large as shadowScale has it, in whole px", () => {
+    const shadows = [{ x: 3, y: 5, std: 6, color: "#000" }];
+    const pad = shadowReach(shadows);
+    expect(pad).toBeGreaterThan(0);
+    expect(pressedBox(100, 40, shadows)).toEqual({ pad, k: 1, W: 100 + 2 * pad, H: 40 + 2 * pad });
+    const huge = pressedBox(15000, 5001, shadows);
+    const k = shadowScale(15000 + 2 * pad, 5001 + 2 * pad);
+    expect(k).toBeLessThan(1);
+    expect(huge).toEqual({ pad, k, W: Math.ceil((15000 + 2 * pad) * k), H: Math.ceil((5001 + 2 * pad) * k) });
   });
 });

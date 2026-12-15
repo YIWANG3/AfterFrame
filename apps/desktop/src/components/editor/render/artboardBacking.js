@@ -1,10 +1,12 @@
 // How the artboard on screen is drawn on a canvas: how many pixels it gets, and what
 // makes it be drawn again (components/PlanCanvas.jsx). Pure.
 
+import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
+
 // The artboard zoomed in is larger than the stage, and the preview has no more than
 // this to show. Past it the canvas is stretched.
-const MAX_EDGE = 4096;
-const MAX_PIXELS = 16e6;
+const MAX_EDGE = MAX_CANVAS_EDGE;
+const MAX_PIXELS = MAX_CANVAS_PIXELS;
 
 // The canvas for an artboard shown at `rect` (on screen): { W, H }, its pixels. By the
 // canvas's own size and not by the screen's density: it is stretched back over `rect`.

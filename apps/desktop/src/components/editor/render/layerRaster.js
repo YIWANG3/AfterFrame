@@ -22,10 +22,10 @@
 // Units are the target's px; a layer's places are fractions of the target, its sizes
 // against a target 1920 px wide (drawables.js).
 
-import { drawScrim, hexToRgba, scratchCanvasWith } from "./canvasHelpers";
+import { angledGradientAbout, drawScrim, hexToRgba, scratchCanvasWith } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
-import { getBgPadding, applyTextCase } from "../textState";
-import { drawPressed, pressShadows, shadowReach, shadowScale, stickerShadows, textShadows } from "./layerShadows";
+import { GRADIENT_ANGLE, getBgPadding, applyTextCase } from "../textState";
+import { drawPressed, pressShadows, pressedBox, stickerShadows, textShadows } from "./layerShadows";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
 
 // How a text is laid out and drawn: as the page does (the stage's text, TextCanvas; R5's
@@ -138,15 +138,8 @@ function drawTextBackground(ctx, layer, fontSize, { tw, th }) {
   const padL = (fontSize * pad.left) / 100;
   const bgOp = (layer.bgOpacity ?? 100) / 100;
   if (layer.bgMode === "gradient") {
-    // CSS linear-gradient angle convention: 0deg = up, 90deg = right.
-    // Direction vector for CSS angle θ is (sin θ, -cos θ).
-    const angleRad = ((layer.bgGradAngle ?? 90) * Math.PI) / 180;
-    const dx = Math.sin(angleRad);
-    const dy = -Math.cos(angleRad);
-    const halfDiag = (Math.abs(dx) * (tw + padL + padR) + Math.abs(dy) * (th + padT + padB)) / 2;
-    const gx = dx * halfDiag;
-    const gy = dy * halfDiag;
-    const grad = ctx.createLinearGradient(-gx, -gy, gx, gy);
+    // Centred on the box's middle, ctx's (0, 0).
+    const grad = angledGradientAbout(ctx, layer.bgGradAngle ?? GRADIENT_ANGLE, tw + padL + padR, th + padT + padB, 0, 0);
     grad.addColorStop(0, hexToRgba(layer.bgGradFrom ?? layer.bgColor ?? "#000", ((layer.bgGradFromOpacity ?? 100) / 100) * bgOp));
     grad.addColorStop(1, hexToRgba(layer.bgGradTo ?? "#fff", ((layer.bgGradToOpacity ?? 100) / 100) * bgOp));
     ctx.fillStyle = grad;
@@ -242,10 +235,8 @@ function stickerGeometry(layer, W, img) {
 // pressShadows makes them and drawPressed draws them.
 function boxWith(at, width, height, shadows) {
   if (!shadows.length) return { x: at.x, y: at.y, width, height };
-  const pad = shadowReach(shadows);
-  const w = width + 2 * pad, h = height + 2 * pad;
-  const k = shadowScale(w, h);
-  return { x: at.x - pad, y: at.y - pad, width: Math.max(1, Math.ceil(w * k)) / k, height: Math.max(1, Math.ceil(h * k)) / k };
+  const { pad, k, W, H } = pressedBox(width, height, shadows);
+  return { x: at.x - pad, y: at.y - pad, width: W / k, height: H / k };
 }
 
 /**
@@ -290,13 +281,7 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
 
   if (strokeLW > 0) {
     if (layer.strokeMode === "gradient") {
-      const angleRad = ((layer.strokeGradAngle ?? 90) * Math.PI) / 180;
-      const dx = Math.sin(angleRad);
-      const dy = -Math.cos(angleRad);
-      const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
-      const gx = dx * halfDiag;
-      const gy = dy * halfDiag;
-      const grad = offCtx.createLinearGradient(midX - gx, midY - gy, midX + gx, midY + gy);
+      const grad = angledGradientAbout(offCtx, layer.strokeGradAngle ?? GRADIENT_ANGLE, tw, th, midX, midY);
       grad.addColorStop(0, hexToRgba(layer.strokeGradFrom ?? layer.strokeColor, (layer.strokeGradFromOpacity ?? 100) / 100));
       grad.addColorStop(1, hexToRgba(layer.strokeGradTo ?? "#000", (layer.strokeGradToOpacity ?? 100) / 100));
       offCtx.strokeStyle = grad;
@@ -309,13 +294,7 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
   }
 
   if (layer.fillMode === "gradient") {
-    const angleRad = (layer.gradientAngle * Math.PI) / 180;
-    const dx = Math.sin(angleRad);
-    const dy = -Math.cos(angleRad);
-    const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
-    const gx = dx * halfDiag;
-    const gy = dy * halfDiag;
-    const grad = offCtx.createLinearGradient(midX - gx, midY - gy, midX + gx, midY + gy);
+    const grad = angledGradientAbout(offCtx, layer.gradientAngle ?? GRADIENT_ANGLE, tw, th, midX, midY);
     grad.addColorStop(0, hexToRgba(layer.gradientFrom, (layer.gradientFromOpacity ?? 100) / 100));
     grad.addColorStop(1, hexToRgba(layer.gradientTo, (layer.gradientToOpacity ?? 100) / 100));
     offCtx.fillStyle = grad;

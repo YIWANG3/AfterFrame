@@ -41,7 +41,7 @@
 // (a text's lines, a sticker's picture; not turned) was put on ctx, a wash's what it covers.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
+import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { fontLoaded } from "../fontFaces";
 import { applyTextCase } from "../textState";
@@ -124,7 +124,7 @@ function faceOf(layer) {
  *   now: the clock
  */
 export function createLayerCompositor({
-  pictures = new Map(), budgetMs = 6, maxBytes = 96 * 2 ** 20, maxSide = 4096, maxPixels = 16e6,
+  pictures = new Map(), budgetMs = 6, maxBytes = 96 * 2 ** 20, maxSide = MAX_CANVAS_EDGE, maxPixels = MAX_CANVAS_PIXELS,
   isLoaded = fontLoaded, now = () => performance.now(),
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first

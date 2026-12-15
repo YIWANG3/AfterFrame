@@ -61,6 +61,19 @@ export function shadowScale(w, h) {
 }
 
 /**
+ * The canvas pressShadows makes of a picture `width` × `height` with `shadows`: `pad` px
+ * larger all round, `k` times as large (shadowScale), W × H px. Where what it makes draws,
+ * without making it (layerRaster's layerBox; R5's C4b, audit R5D-13).
+ * @returns {{ pad: number, k: number, W: number, H: number }}
+ */
+export function pressedBox(width, height, shadows) {
+  const pad = shadowReach(shadows);
+  const w = width + 2 * pad, h = height + 2 * pad;
+  const k = shadowScale(w, h);
+  return { pad, k, W: Math.max(1, Math.ceil(w * k)), H: Math.max(1, Math.ceil(h * k)) };
+}
+
+/**
  * `picture` (a canvas) with its shadows under it, on a canvas of its own (`below`), `pad`
  * px larger all round and `k` times as large (shadowScale). Draws on nothing but canvases
  * it makes, kept where a context of `attrs` (getContextAttributes()'s) is: one in memory,
@@ -70,11 +83,9 @@ export function shadowScale(w, h) {
  * @returns {{ below: HTMLCanvasElement, pad: number, k: number }}
  */
 export function pressShadows(picture, shadows, attrs) {
-  const pad = shadowReach(shadows);
-  const w = picture.width + 2 * pad, h = picture.height + 2 * pad;
-  const k = shadowScale(w, h);
+  const { pad, k, W, H } = pressedBox(picture.width, picture.height, shadows);
   const blank = () => {
-    const c = scratchCanvasWith(attrs, Math.max(1, Math.ceil(w * k)), Math.max(1, Math.ceil(h * k)));
+    const c = scratchCanvasWith(attrs, W, H);
     const cx = c.getContext("2d");
     cx.imageSmoothingQuality = "high";
     return c;

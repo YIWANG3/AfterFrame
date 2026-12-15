@@ -1,6 +1,8 @@
 // The text panel's pure logic: the layer's flat paint fields ↔ the paint
 // object the colour picker edits, and merging a handwriting fill patch.
 
+import { GRADIENT_ANGLE } from "../textState";
+
 // Map flat layer fields ↔ unified "paint" object the picker expects.
 export function paintFromFields(layer, kind) {
   if (kind === "fill") {
@@ -13,7 +15,7 @@ export function paintFromFields(layer, kind) {
         fromOpacity: (layer.gradientFromOpacity ?? 100) / 100,
         to: layer.gradientTo ?? "#d2a05a",
         toOpacity: (layer.gradientToOpacity ?? 100) / 100,
-        angle: layer.gradientAngle ?? 90,
+        angle: layer.gradientAngle ?? GRADIENT_ANGLE,
       },
     };
   }
@@ -27,7 +29,7 @@ export function paintFromFields(layer, kind) {
         fromOpacity: (layer.strokeGradFromOpacity ?? 100) / 100,
         to: layer.strokeGradTo ?? "#ffffff",
         toOpacity: (layer.strokeGradToOpacity ?? 100) / 100,
-        angle: layer.strokeGradAngle ?? 90,
+        angle: layer.strokeGradAngle ?? GRADIENT_ANGLE,
       },
     };
   }
@@ -41,7 +43,7 @@ export function paintFromFields(layer, kind) {
         fromOpacity: (layer.bgGradFromOpacity ?? 100) / 100,
         to: layer.bgGradTo ?? "#ffffff",
         toOpacity: (layer.bgGradToOpacity ?? 100) / 100,
-        angle: layer.bgGradAngle ?? 90,
+        angle: layer.bgGradAngle ?? GRADIENT_ANGLE,
       },
     };
   }

@@ -288,7 +288,8 @@ export function PlanDepthMap({ field, preview, turn, style }) {
 // ── The layers (R5's C4) ──────────────────────────────────────────────────────
 
 // Past this many px the layer canvas is drawn at a lower density (R5's plan 4.1: 2560 ×
-// 1440 at DPR 2 is 14.7 MP).
+// 1440 at DPR 2 is 14.7 MP): of the viewport, a budget apart from canvasHelpers'
+// MAX_CANVAS_PIXELS, which is each picture's and the artboard's.
 const LAYER_CANVAS_PIXELS = 16e6;
 
 /** What the layer canvas falls back to (R5's plan, section 16), both on: without them the

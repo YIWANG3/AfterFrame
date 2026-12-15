@@ -12,6 +12,7 @@ import {
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
+import { GRADIENT_ANGLE } from "../textState";
 import {
   alignLeft, alignCenterH, alignRight,
   alignTop, alignCenterV, alignBottom,
@@ -185,7 +186,7 @@ export function PresetPreview({ preset }) {
     color: s.fillColor === "transparent" ? "transparent" : (s.fillColor || "#fff"),
     ...(gradient
       ? {
-          backgroundImage: `linear-gradient(${s.gradientAngle ?? 90}deg, ${s.gradientFrom}, ${s.gradientTo})`,
+          backgroundImage: `linear-gradient(${s.gradientAngle ?? GRADIENT_ANGLE}deg, ${s.gradientFrom}, ${s.gradientTo})`,
           WebkitBackgroundClip: "text",
           WebkitTextFillColor: "transparent",
           color: "transparent",

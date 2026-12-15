@@ -3,7 +3,7 @@ import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { beginLayer, drawWash, finishLayer, pictureOf, rasterLayer } from "./layerRaster";
-import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { GRADIENT_ANGLE, createDefaultLayer, createOverlayLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
 
 // What drawLayersOnCanvas drew at R5's C1, call by call, for each kind of layer: R5's C2
@@ -90,6 +90,26 @@ describe("drawLayersOnCanvas's calls, as they were at R5's C1", () => {
   it("keeps none it does not make", () => {
     if (UPDATE) return;
     expect(Object.keys(kept).sort()).toEqual([...Object.keys(LAYERS), "all of them"].sort());
+  });
+});
+
+// R5's C4b (audit CR-2): a gradient's angle where the layer says none is GRADIENT_ANGLE, a
+// new text's, for the fill as for the stroke and the background (the fill's threw: NaN).
+describe("a gradient that says no angle", () => {
+  it.each([
+    ["fill", { fillMode: "gradient" }, "gradientAngle"],
+    ["stroke", { strokeEnabled: true, strokeWidth: 3, strokeMode: "gradient" }, "strokeGradAngle"],
+    ["background", { bgMode: "gradient" }, "bgGradAngle"],
+  ])("is drawn at a new text's angle: its %s", (_kind, fields, angle) => {
+    const drawnWith = (layer) => {
+      const { r, ctx, pictures, from } = recording();
+      drawLayersOnCanvas(ctx, W, H, [layer], pictures);
+      return JSON.parse(JSON.stringify(r.log.slice(from)));
+    };
+    const { [angle]: _given, ...none } = text({ text: "Fade", ...fields });
+    expect(GRADIENT_ANGLE).toBe(90);
+    expect(drawnWith(none)).toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: GRADIENT_ANGLE })));
+    expect(drawnWith(none)).not.toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: 30 })));
   });
 });
 
