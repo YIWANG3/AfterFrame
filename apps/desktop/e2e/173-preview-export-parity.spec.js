@@ -1003,9 +1003,9 @@ test("12: back from another tool, the stage's picture is drawn, and the photo is
 
 // ── 13: a photo of a few pixels, in a frame ──────────────────────────────────
 
-// Its hit zone, the depth map and the layers are where the layout puts the photo on screen;
-// the stage draws it there too, not on the file's whole pixels, which on a photo of a few
-// px are several of the screen's from there (until R5 puts them all on the plan's).
+// The stage draws it where the plan puts it, on the file's whole pixels, which on a photo
+// of a few px are several of the screen's from where the layout has it; its hit zone, its
+// outline, the depth map and the layers are there too (R5's C3, 乙7).
 test("13: a photo of a few pixels in a frame is drawn where its hit zone is", async () => {
   test.setTimeout(120_000);
   for (const [w, h, pad, aspect] of [[41, 27, 0.05, "4:5"], [130, 87, 0.03, null]]) {
@@ -1049,5 +1049,15 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     note(`${label}: the drawn photo's edges from its hit zone's, css px`, off);
     // A screen pixel's worth either way, and as much again for the canvas put on the screen's.
     for (const side of Object.keys(off)) expect(Math.abs(off[side]), `${label}, ${side}`).toBeLessThan(1.5);
+    // Selected, its outline is round it as it is drawn, as near.
+    await backdoor("selectLayers", ["photo"]);
+    const outline = ctx.window.locator('[data-stage-outline="photo"]');
+    await expect(outline).toHaveCount(1);
+    const ring = await outline.boundingBox();
+    const ringSides = { left: ring.x - box.x, top: ring.y - box.y, right: ring.x - box.x + ring.width, bottom: ring.y - box.y + ring.height };
+    const outlineOff = Object.fromEntries(Object.keys(ringSides).map((side) => [side, round(drawn[side] - ringSides[side], 2)]));
+    note(`${label}: the drawn photo's edges from its outline's, css px`, outlineOff);
+    for (const side of Object.keys(outlineOff)) expect(Math.abs(outlineOff[side]), `${label}, the outline's ${side}`).toBeLessThan(1.5);
+    await backdoor("selectLayers", []);
   }
 });

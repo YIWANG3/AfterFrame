@@ -18,7 +18,7 @@ const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
-const { laplacianRms } = require("./helpers/parity");
+const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
 
 // libvips keeps a file it has read open: on Windows the app then cannot write that name.
 sharp.cache(false);
@@ -59,6 +59,12 @@ async function writePlain(file, { width, height, grey }) {
   await sharp({ create: { width, height, channels: 3, background: { r: grey, g: grey, b: grey } } }).png().toFile(file);
 }
 
+// A camera's photo: its EXIF says what a template's words and a bound text read (173's).
+const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
+async function writeCamera(file, { width, height, grey }) {
+  await sharp({ create: { width, height, channels: 3, background: { r: grey, g: grey, b: grey } } }).withExif(CANON).jpeg({ quality: 95 }).toFile(file);
+}
+
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-layer-canvas-"));
@@ -68,11 +74,18 @@ test.beforeAll(async () => {
     mid: ["mid.png", { width: 1600, height: 1000, grey: MID }],
     // A portrait photo: room beside it on the screen for what is dragged off it.
     tall: ["tall.png", { width: 1000, height: 1600, grey: PAPER }],
+    // A camera's (14, 15): one of a few px, of the paper's shape (R5's 乙7), and one as large.
+    tinyCamera: ["tiny-camera.jpg", { width: 41, height: 26, grey: MID, camera: true }],
+    camera: ["camera.jpg", { width: 1600, height: 1000, grey: PAPER, camera: true }],
   };
-  for (const [key, [name, how]] of Object.entries(made)) {
+  for (const [key, [name, { camera, ...how }]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
-    await writePlain(photos[key], how);
+    await (camera ? writeCamera : writePlain)(photos[key], how);
     await registerPhoto(ctx.window, photos[key]);
+  }
+  // A template and a bound text read the camera off the catalog's record.
+  for (const key of ["tinyCamera", "camera"]) {
+    await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[key]))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
   }
   compositing = (await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus())).gpu_compositing;
   // The handwriting modal's provider (24-handwriting): the mock one, set through the app's
@@ -93,9 +106,12 @@ test.afterEach(async () => {
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
-async function open(file, tool = "text") {
+// `record`: opened on its catalog record, as the grid opens it, which carries what a
+// template and a bound text read (its camera).
+async function open(file, tool = "text", { record = false } = {}) {
   if (await backdoor("getEditorOpen")) await closeEditor(ctx.window);
-  await openEditorOn(ctx.window, file);
+  const item = record ? await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file) : file;
+  await openEditorOn(ctx.window, item);
   await openTool(ctx.window, tool);
   await backdoor("waitForRender");
 }
@@ -576,4 +592,167 @@ test("7: two lines aligned left and two aligned right: the stage's ink box again
     for (const [s, d] of Object.entries(apart)) if (Math.abs(d) > 2) problems.push(`${id}: ${s} ${d} css px apart`);
   }
   expect(problems).toEqual([]);
+});
+
+// ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
+
+// The output as renderPreviewAt draws it with its layers (the save's plan and layers, which
+// 173's 9b holds to the file's), on the output's box on the screen at its density, as the
+// stage stretches the plan's artboard over that box and viewShot gives the stage: its raw
+// picture, its px per css px, and the page rect of the output.
+async function drawnOnScreen() {
+  const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const out = (await state()).outputRect;
+  const board = { x: view.x + out.x, y: view.y + out.y, width: out.width, height: out.height };
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const [W, H] = [Math.round(board.width * dpr), Math.round(board.height * dpr)];
+  const own = (await previewRaw(ctx.window, 1)).width;
+  const raw = await resizedRaw(await previewRaw(ctx.window, W / own, { layers: true }), W, H);
+  return { raw, k: W / board.width, box: board };
+}
+
+// R5's C3 (乙7): on a photo of a few px the plan puts the photo and what is around it on
+// the file's whole px, up to 22.5 device px from where the layout has them (R5's plan, its
+// probe), and the hit boxes, the snap lines and what is drawn go by the plan. bar-id on a
+// photo 41 px wide, of the paper's shape (its bar 5 px of 31 in the plan, 0.122 of 1.122
+// in the layout: its words about 5 css px higher by the plan): its model's words dragged
+// DRAG css px go as far with the pointer; dragged on to where they snap to the artboard's
+// left edge, the snap line is on the hit box's; let go, the words the save's plan draws
+// are in the hit box, where the stage has them. The file itself, at the photo's own size,
+// is 41 px wide and its words under a px high: they are read off renderPreviewAt, the
+// save's plan and layers, at the screen's density.
+const DRAG = 20;
+const SNAP_PX = 6; // as near as TextCanvas snaps from
+
+test("14: on a photo 41 px wide in a frame, a template's words dragged: the hit box goes with the pointer, the snap line is on it, the words are drawn in it", async () => {
+  test.setTimeout(120_000);
+  await open(photos.tinyCamera, "frame", { record: true });
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", "bar-id");
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await openTool(ctx.window, "text");
+  await backdoor("selectLayers", []);
+  await settle();
+  const { id } = (await state()).artboardLayers.find(({ element }) => element === "model");
+  const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const out = (await state()).outputRect;
+  const board = { left: view.x + out.x, top: view.y + out.y, right: view.x + out.x + out.width, bottom: view.y + out.y + out.height };
+  const before = await hitBox(id);
+  // What it snaps to across: the artboard's edges and middle, the others' boxes.
+  const targets = [board.left, (board.left + board.right) / 2, board.right];
+  const others = await ctx.window.locator("[data-editor-layer-wrapper]").evaluateAll((els, own) => els
+    .filter((el) => el.dataset.editorLayerWrapper !== own && el.firstElementChild)
+    .map((el) => el.firstElementChild.getBoundingClientRect())
+    .map(({ x, width }) => [x, x + width / 2, x + width]), id);
+  targets.push(...others.flat());
+  const clear = (dx) => [before.x, before.x + before.width / 2, before.x + before.width]
+    .every((edge) => targets.every((t) => Math.abs(edge + dx - t) > SNAP_PX + 2));
+  const dx = [DRAG, -DRAG].find(clear);
+  expect(dx, `a way ${DRAG} css px clear of what it snaps to`).toBeDefined();
+  const from = { x: before.x + before.width / 2, y: before.y + before.height / 2 };
+  await ctx.window.mouse.move(from.x, from.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(from.x + dx, from.y, { steps: 8 });
+  await backdoor("waitForRender");
+  const moved = await hitBox(id);
+  note("14: the hit box moved by (css px), for the pointer's", { moved: round(moved.x - before.x), pointer: dx, down: round(moved.y - before.y) });
+  expect(Math.abs(moved.x - before.x - dx), "the hit box with the pointer").toBeLessThanOrEqual(1);
+  expect(Math.abs(moved.y - before.y), "nor up or down").toBeLessThanOrEqual(1);
+  // On to where its left edge is 3 css px right of the artboard's and its top 3 css px
+  // under the logo's: it snaps to both. Across, the plan has it where the layout does;
+  // up and down, about 5 css px from there, the logo too.
+  const logo = await hitBox("frame/logo");
+  await ctx.window.mouse.move(from.x + (board.left + 3 - before.x), from.y + (logo.y + 3 - before.y), { steps: 8 });
+  await backdoor("waitForRender");
+  const snapped = await hitBox(id);
+  const lines = {};
+  for (const axis of ["x", "y"]) {
+    const guide = ctx.window.locator(`[data-snap-guide="${axis}"]`);
+    await expect(guide, `a snap line ${axis === "x" ? "down" : "across"}`).toHaveCount(1);
+    lines[axis] = (await guide.boundingBox())[axis];
+  }
+  note("14: the snap lines, the hit box's left and top edges, the artboard's left edge and the logo's top (css px)", {
+    lines: { x: round(lines.x), y: round(lines.y) }, hit: { left: round(snapped.x), top: round(snapped.y) }, board: round(board.left), logo: round(logo.y),
+  });
+  expect(Math.abs(lines.x - snapped.x), "the snap line on the hit box's left edge").toBeLessThanOrEqual(1);
+  expect(Math.abs(lines.y - snapped.y), "the snap line on the hit box's top edge").toBeLessThanOrEqual(1);
+  expect(Math.abs(lines.y - logo.y), "and on the logo's").toBeLessThanOrEqual(1);
+  await ctx.window.mouse.up();
+  // Nothing selected or under the pointer: no outline on the stage's words.
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(view.x + 2, view.y + 2);
+  await settle();
+  const hit = await hitBox(id);
+  // The words the save's plan draws, in the hit box, and where the stage has its words:
+  // the model's ink (#1a1a1a), not the lens's (#9a9a9a) where the camera has one, on the
+  // bar's white, a css px in from the artboard's edge (the stage round it is dark).
+  const isInk = darkerThan(255, 160);
+  const grown = { x: hit.x - HANG - 4, y: hit.y - HANG - 4, width: hit.width + 2 * (HANG + 4), height: hit.height + 2 * (HANG + 4) };
+  const [x0, y0] = [Math.max(grown.x, board.left + 1), Math.max(grown.y, board.top + 1)];
+  const area = {
+    x: x0, y: y0,
+    width: Math.min(grown.x + grown.width, board.right - 1) - x0, height: Math.min(grown.y + grown.height, board.bottom - 1) - y0,
+  };
+  const shot = await viewShot();
+  const onStage = inkBox(shot, onShot(shot, area), isInk);
+  const drawn = await drawnOnScreen();
+  const ink = inkBox(drawn, onShot(drawn, area), isInk);
+  expect(onStage, "its words on the stage").not.toBe(null);
+  expect(ink, "its words drawn").not.toBe(null);
+  const [h, i, o] = [sides(hit), sides(ink), sides(onStage)];
+  const past = { left: h.left - i.left, top: h.top - i.top, right: i.right - h.right, bottom: i.bottom - h.bottom };
+  const off = Object.fromEntries(Object.keys(i).map((side) => [side, i[side] - o[side]]));
+  const r = (at) => Object.fromEntries(Object.entries(at).map(([k, v]) => [k, round(v)]));
+  note("14: the drawn words past the hit box, and from the stage's (css px); the hit box", { past: r(past), off: r(off), hit });
+  for (const [side, by] of Object.entries(past)) expect(by, `the drawn words past the hit box's ${side}`).toBeLessThanOrEqual(HANG);
+  for (const [side, by] of Object.entries(off)) expect(Math.abs(by), `the drawn words' ${side} from the stage's`).toBeLessThanOrEqual(1.5);
+});
+
+// R5's C3 (乙9, review N43): a text on the photo bound to its camera's model, its words
+// stored as another camera's, and the photo's EXIF late: the editor reads a photo's EXIF
+// once something on the artboard needs it (useLayoutEnv's `needed`), here a template put
+// on after the text. Then the tools, the hit box and the editor read the words the layout
+// gives it, which the save's plan draws: the hit box's words as wide as the plan draws
+// them (each by its ink: the stage's in the hit box, renderPreviewAt's at the screen's
+// density), and a double click puts those words in the editor.
+test("15: a text on the photo bound to the camera, the EXIF late: the hit box and the editor have the words drawn", async () => {
+  test.setTimeout(90_000);
+  await open(photos.camera, "text", { record: true });
+  await putLayers([text("bound", { text: "Leica Q3", tokenSource: { content: "{camera_model}" }, fontSize: 90, fontWeight: 700, fillColor: MAGENTA, x: 0.5, y: 0.4 })]);
+  const box = ctx.window.locator('[data-editor-layer-wrapper="bound"] > div').first();
+  // No EXIF read yet: the words it last had.
+  expect((await box.innerText()).trim()).toBe("Leica Q3");
+  await openTool(ctx.window, "frame");
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", "bar-id");
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  // The EXIF has come: the template's words read the camera.
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await openTool(ctx.window, "text");
+  await backdoor("selectLayers", []);
+  await settle();
+  const words = (await box.innerText()).trim();
+  const hit = await hitBox("bound");
+  const shot = await viewShot();
+  const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
+  const drawn = await drawnOnScreen();
+  const inPlan = inkBox(drawn, { x: 0, y: 0, w: drawn.raw.width, h: drawn.raw.height }, isMagenta);
+  note("15: the hit box's words and width, the words' ink wide on the stage and as the plan draws them (css px)", {
+    words, hit: round(hit.width), stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width),
+  });
+  // The camera's model as the app labels it ("Canon EOS R6m2" is the R6 Mark II).
+  expect(words, "the camera's words, not those stored").toBe("Canon EOS R6 Mark II");
+  expect(onStage, "its words on the stage").not.toBe(null);
+  expect(inPlan, "its words drawn").not.toBe(null);
+  expect(Math.abs(onStage.width - inPlan.width), "as wide as the plan draws them").toBeLessThanOrEqual(1);
+  // Edited, the words in the editor are those.
+  await box.dblclick();
+  const editor = ctx.window.locator('[data-editor-layer-wrapper="bound"] [contenteditable]');
+  await expect(editor).toHaveCount(1);
+  expect((await editor.innerText()).trim()).toBe(words);
+  await ctx.window.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
 });
