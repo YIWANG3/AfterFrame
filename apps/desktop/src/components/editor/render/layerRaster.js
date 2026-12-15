@@ -386,7 +386,9 @@ export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pi
  * what was pressed let go of after (the file's: nothing is drawn from it again; one pressed
  * here is let go of whatever it says). `stretch`: a picture made for a target of another
  * width (raster.W), drawn that much larger about the layer's place, not on a whole pixel
- * (a picture kept, until one at this size is made).
+ * (a picture kept, until one at this size is made). Returns where the picture's corner went
+ * about the layer's place, in its own px before it is stretched: raster.at, an unturned
+ * text's moved to the whole pixel (the stage's layer canvas reports the box drawn by it).
  */
 export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1 } = {}) {
   if (raster.kind === "text") ctx.globalAlpha = layer.opacity / 100;
@@ -405,4 +407,5 @@ export function finishLayer(ctx, raster, layer, px, py, { release = false, stret
     drawPressed(ctx, raster.picture, pressShadows(raster.picture, raster.shadows, raster.attrs), x, y, { release: true });
   }
   ctx.restore();
+  return { x, y };
 }

@@ -492,11 +492,119 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes.map(({ id, stale, density }) => [id, stale, density])).toEqual([["a", false, 2 * W], ["b", true, W]]);
     });
 
+    it("says how many it has yet to make, and none once it has", () => {
+      let t = 0;
+      const { ctx, comp, view } = setup({ budgetMs: 6, now: () => (t += 5) });
+      const nodes = ["a", "b", "c"].map((id, i) => node(text({ id, text: id, y: 0.2 + 0.3 * i })));
+      comp.compose(ctx, nodes, view);
+      expect(comp.stats().queued).toBe(1);
+      comp.compose(ctx, nodes, view);
+      expect(comp.stats().queued).toBe(0);
+    });
+
     it("does not draw a node outside the area seen", () => {
       const { ctx, comp } = setup();
       const nodes = [node(text({ id: "a", text: "a", x: 0.1 })), node(text({ id: "b", text: "b", x: 0.9 }))];
       comp.compose(ctx, nodes, { width: W, height: H, area: { x: 0, y: 0, width: W / 2, height: H } });
       expect(comp.stats().nodes.map(({ id, drawn }) => [id, drawn])).toEqual([["a", true], ["b", false]]);
+    });
+  });
+
+
+  describe("held, skipped (the stage's: R5's C4)", () => {
+    it("makes nothing held that it has a picture of from before, drawn from that stretched; made once it is not held", () => {
+      const { r, ctx, comp } = setup();
+      const nodes = [node(text({ id: "a", text: "a" })), node(sticker({ id: "s", outlineWidth: 16 }))];
+      comp.compose(ctx, nodes, { width: W, height: H });
+      const from = r.log.length;
+      expect(comp.compose(ctx, nodes, { width: 1.5 * W, height: 1.5 * H, hold: true })).toEqual({ draws: 4, rasters: 2, settled: false });
+      expect(since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale")).toEqual([["c0.ctx", "scale", 1.5, 1.5], ["c0.ctx", "scale", 1.5, 1.5]]);
+      expect(comp.stats().nodes.map(({ id, stale, density }) => [id, stale, density])).toEqual([["a", true, W], ["s", true, W]]);
+      expect(comp.stats().queued).toBe(0);
+      expect(comp.compose(ctx, nodes, { width: 1.5 * W, height: 1.5 * H })).toEqual({ draws: 6, rasters: 4, settled: true });
+    });
+
+    it("makes one held that it never drew: there is nothing to stretch", () => {
+      const { ctx, comp, view } = setup();
+      expect(comp.compose(ctx, [node(text())], { ...view, hold: true })).toEqual({ draws: 1, rasters: 1, settled: true });
+      expect(comp.compose(ctx, [node(text()), node(sticker())], { ...view, hold: new Set(["s"]) })).toEqual({ draws: 3, rasters: 2, settled: true });
+    });
+
+    it("draws a sticker resized while held from its picture of before, as large as it is now; made once it is not (乙6)", () => {
+      const { r, ctx, comp, view } = setup();
+      const at = (scale) => [node(sticker({ id: "s", outlineWidth: 16, scale })), node(text({ id: "t", text: "t", fontSize: 60 }))];
+      comp.compose(ctx, at(0.2), view);
+      const hold = new Set(["s"]);
+      let from = r.log.length;
+      // The text resized is made at once; the sticker held, drawn 1.5 times as large.
+      expect(comp.compose(ctx, [node(sticker({ id: "s", outlineWidth: 16, scale: 0.3 })), node(text({ id: "t", text: "t", fontSize: 90 }))], { ...view, hold }))
+        .toEqual({ draws: 4, rasters: 3, settled: false });
+      const scaled = since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale");
+      expect(scaled).toHaveLength(1);
+      expect(scaled[0][2]).toBeCloseTo(1.5, 9);
+      const { box } = comp.stats().nodes[0];
+      expect(box.width).toBeCloseTo(0.3 * W, 6);
+      // The picture's shape (64 × 48), about its place.
+      expect(box.height).toBeCloseTo(0.3 * W * 0.75, 6);
+      expect(box.x + box.width / 2).toBeCloseTo(0.6 * W, 6);
+      expect(box.y + box.height / 2).toBeCloseTo(0.4 * H, 6);
+      for (const scale of [0.35, 0.4]) comp.compose(ctx, [node(sticker({ id: "s", outlineWidth: 16, scale })), node(text({ id: "t", text: "t", fontSize: 90 }))], { ...view, hold });
+      expect(comp.stats().rasters).toBe(3);
+      from = r.log.length;
+      expect(comp.compose(ctx, [node(sticker({ id: "s", outlineWidth: 16, scale: 0.4 })), node(text({ id: "t", text: "t", fontSize: 90 }))], view).rasters).toBe(4);
+      expect(since(r, from).some(([on, method]) => on === "c0.ctx" && method === "scale")).toBe(false);
+    });
+
+    it("draws a skipped text's background on the target, and not its words: nothing made", () => {
+      const { r, ctx, comp, view } = setup();
+      const from = r.log.length;
+      const nodes = [node(text({ id: "bg", bgMode: "solid", bgColor: "#102030" })), node(text({ id: "bare", text: "bare", y: 0.2 }))];
+      expect(comp.compose(ctx, nodes, { ...view, skip: new Set(["bg", "bare"]) })).toEqual({ draws: 0, rasters: 0, settled: true });
+      const log = since(r, from);
+      expect(log.filter(([on, method]) => on === "c0.ctx" && (method === "drawImage" || method === "fillText"))).toEqual([]);
+      expect(log.filter(([on, method]) => on === "c0.ctx" && (method === "fill" || method === "fillRect")).length).toBeGreaterThan(0);
+      expect(comp.stats().nodes).toEqual([{ id: "bg", drawn: false, occluded: false, skipped: true }, { id: "bare", drawn: false, occluded: false, skipped: true }]);
+      // The bare one draws nothing at all.
+      const again = r.log.length;
+      comp.compose(ctx, [nodes[1]], { ...view, skip: new Set(["bare"]) });
+      expect(since(r, again).filter(([on, method]) => on === "c0.ctx" && !["save", "restore", "translate", "font", "textAlign", "textBaseline", "textRendering", "letterSpacing"].includes(method))).toEqual([]);
+    });
+  });
+
+  describe("where each node's block is (stats' box)", () => {
+    it("is a text's lines where its picture went: on the whole px an unturned text is put on, the lines' size", () => {
+      const fromCorner = [];
+      for (const x of [0.4003, 0.4006]) {
+        const { r, ctx, comp } = setup();
+        const layer = text({ x, y: 0.551, text: "Two\nlines" });
+        const from = r.log.length;
+        comp.compose(ctx, [node(layer)], { width: W, height: H, x: 10.3, y: 4.6 });
+        const [cx, cy] = landings(since(r, from))[0];
+        const { box } = comp.stats().nodes[0];
+        // The recorder's text: 0.55 em a character, the lines 1.2 em apart.
+        expect(box.width).toBeCloseTo(5 * 64 * 0.55, 6);
+        expect(box.height).toBeCloseTo(2 * 64 * 1.2, 6);
+        expect(Math.abs(box.x + box.width / 2 - (10.3 + x * W))).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(box.y + box.height / 2 - (4.6 + 0.551 * H))).toBeLessThanOrEqual(0.5);
+        fromCorner.push([box.x - cx, box.y - cy]);
+      }
+      // As far from the picture's corner as the lines are on it, at both places: moved with it.
+      expect(fromCorner[0][0]).toBeCloseTo(fromCorner[1][0], 9);
+      expect(fromCorner[0][1]).toBeCloseTo(fromCorner[1][1], 9);
+    });
+
+    it("is a wash's cover, and a turned text's lines not turned, about its place", () => {
+      const { ctx, comp, view } = setup();
+      const wash = { ...createOverlayLayer({ id: "w" }), edge: "bottom", coverage: 0.25, overlayRect: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } };
+      comp.compose(ctx, [node(wash), node(text({ id: "t", rotation: 30 }))], view);
+      const [w, t] = comp.stats().nodes;
+      expect(w.box.x).toBeCloseTo(0.1 * W, 6);
+      expect(w.box.width).toBeCloseTo(0.5 * W, 6);
+      expect(w.box.y).toBeCloseTo(0.2 * H + 0.4 * H * 0.75, 6);
+      expect(w.box.height).toBeCloseTo(0.4 * H * 0.25, 6);
+      expect(t.box.x + t.box.width / 2).toBeCloseTo(0.4 * W, 6);
+      expect(t.box.y + t.box.height / 2).toBeCloseTo(0.55 * H, 6);
+      expect(t.box.width).toBeCloseTo(5 * 64 * 0.55, 6);
     });
   });
 
@@ -596,6 +704,18 @@ describe("layerCompositor", () => {
       expect(most).toBe(1);
     });
 
+    it("says where a node behind the subject's block is after a pan of whole px: moved as far, not made again", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const nodes = [node(text({ id: "behind", zPosition: 0.5 }))];
+      comp.compose(ctx, nodes, { width: W, height: H, x: 100, y: 10, depth });
+      const before = comp.stats().nodes[0].box;
+      comp.compose(ctx, nodes, { width: W, height: H, x: 140, y: -5, depth });
+      const after = comp.stats().nodes[0].box;
+      expect(comp.stats().occlusionBuilds).toBe(1);
+      expect([after.x - before.x, after.y - before.y, after.width, after.height]).toEqual([40, -15, before.width, before.height]);
+    });
+
     it("draws a node behind the subject not made at this density yet from the picture it had, stretched, where the target's would be", () => {
       const depthAt = (r, w, h) => ({ ...depthOf(r), matrix: [w / 4, 0, 0, 0, h / 4, 0, 0, 0, 1] });
       const back = text({ id: "back", text: "Back", x: 0.25, y: 0.25 });
@@ -612,7 +732,9 @@ describe("layerCompositor", () => {
       };
       const behind = lands(true);
       const before = lands(false);
-      expect(behind.stats.nodes[0]).toEqual({ id: "back", drawn: true, occluded: true, density: W, stale: true });
+      expect(behind.stats.nodes[0]).toEqual({ id: "back", drawn: true, occluded: true, density: W, stale: true, box: expect.any(Object) });
+      // Its block where the target's is: drawn twice as large about its place.
+      for (const side of ["x", "y", "width", "height"]) expect(behind.stats.nodes[0].box[side]).toBeCloseTo(before.stats.nodes[0].box[side], 6);
       // Made once at W (the first compose made the front one only), once stretched at 2W.
       expect(behind.stats.occlusionBuilds).toBe(2);
       expect(behind.at[0]).toBeCloseTo(before.at[0], 6);
