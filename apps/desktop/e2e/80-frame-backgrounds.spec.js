@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, openEditorOn } = require("./helpers/app");
+const { captureElement } = require("./helpers/screenshot");
 
 const SRC_W = 1600, SRC_H = 1000;
 const BLUE = [40, 90, 200], ORANGE = [210, 120, 30];
@@ -179,22 +180,53 @@ test.describe("Frame backgrounds made from the photo", () => {
 
   test("a text layer's background gets round corners, in the preview and in the saved file", async () => {
     await window.evaluate(() => window.__afterframeTest.setTool("text"));
-    await window.evaluate(() => window.__afterframeTest.addTextLayer("ROUND"));
+    const id = (await window.evaluate(() => window.__afterframeTest.addTextLayer("ROUND"))).id;
     await clearToasts();
+    // The stage as the layer canvas draws it (R5's C4), the text not selected nor hovered:
+    // its pixels, and its px per css px.
+    const stage = async () => {
+      await window.evaluate(() => window.__afterframeTest.selectLayers([]));
+      await window.mouse.move(2, 2);
+      await window.evaluate(() => window.__afterframeTest.waitForRender());
+      await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.settled)) ?? true).toBe(true);
+      const view = window.locator("[data-editor-viewport='true']");
+      const at = await view.boundingBox();
+      const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      return { data, info, at, k: info.width / at.width, pixel: (x, y) => [0, 1, 2].map((c) => data[(y * info.width + x) * info.channels + c]) };
+    };
+    const select = () => window.evaluate((given) => window.__afterframeTest.selectLayers([given]), id);
+    const plain = await stage();
+    await select();
     const section = window.locator('[data-editor-section="Background"]');
     await section.getByRole("switch").click();
     await expect.poll(async () => (await state()).layers.find((l) => l.text === "ROUND")?.bgMode).toBe("solid");
-    const box = window.locator('[data-text-bg="solid"]');
-    await expect(box).toBeVisible();
-    const radius = () => box.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
-    expect(await radius()).toBe(0); // square by default
+    const squared = await stage();
+    // The background on the stage: where the stage is other than without it, about the
+    // text's hit box; its corners a screen px in.
+    const hit = await window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+    const apart = (a, b) => Math.max(...a.map((v, c) => Math.abs(v - b[c])));
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let y = Math.max(0, Math.floor((hit.y - 80 - plain.at.y) * plain.k)); y < Math.min(plain.info.height, Math.ceil((hit.y + hit.height + 80 - plain.at.y) * plain.k)); y++) {
+      for (let x = Math.max(0, Math.floor((hit.x - 120 - plain.at.x) * plain.k)); x < Math.min(plain.info.width, Math.ceil((hit.x + hit.width + 120 - plain.at.x) * plain.k)); x++) {
+        if (apart(plain.pixel(x, y), squared.pixel(x, y)) <= 30) continue;
+        left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
+      }
+    }
+    expect(right - left, "a background on the stage").toBeGreaterThan(20);
+    const corners = [[left + 1, top + 1], [right - 1, top + 1], [left + 1, bottom - 1], [right - 1, bottom - 1]];
+    const edges = [[Math.round((left + right) / 2), top + 1], [Math.round((left + right) / 2), bottom - 1]];
+    // Square by default: its corners are the background's.
+    for (const [x, y] of corners) expect(apart(plain.pixel(x, y), squared.pixel(x, y)), `the square's corner at ${x},${y}`).toBeGreaterThan(30);
     const square = await saveTo("text-square.jpg");
 
+    await select();
     await section.getByTestId("text-bg-radius").fill("100");
     await expect.poll(async () => (await state()).layers.find((l) => l.text === "ROUND")?.bgRadius).toBe(100);
-    // 100 is a pill: the radius is half the box's height.
-    const rect = await box.boundingBox();
-    await expect.poll(radius).toBeCloseTo(rect.height / 2, 0);
+    // 100 is a pill: its corners are the photo's, the middles of its top and bottom edges
+    // still the background's.
+    const pill = await stage();
+    for (const [x, y] of corners) expect(apart(plain.pixel(x, y), pill.pixel(x, y)), `the pill's corner at ${x},${y}`).toBeLessThanOrEqual(8);
+    for (const [x, y] of edges) expect(apart(plain.pixel(x, y), pill.pixel(x, y)), `the pill's edge at ${x},${y}`).toBeGreaterThan(30);
     await window.screenshot({ path: path.join(SHOTS, "text-round.png") });
     const round = await saveTo("text-round.jpg");
 

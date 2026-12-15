@@ -1560,7 +1560,8 @@ test("a text behind something is cut where the crop has it", async () => {
     await rendered();
   };
   await behind(0.5);
-  await expect(wrapper(id)).not.toHaveCSS("mask-image", "none");
+  // Behind the subject on the stage (R5's C4: the layer canvas's occlusion, getLayerMask).
+  await expect.poll(() => ctx.window.evaluate((given) => window.__afterframeTest.getLayerMask(given).then((mask) => !!mask), id)).toBe(true);
   await ctx.window.evaluate(() => document.fonts.load('400 300px "Plus Jakarta Sans"', "MMMM"));
 
   // The edge is in the middle of the photo: two thirds across the crop.

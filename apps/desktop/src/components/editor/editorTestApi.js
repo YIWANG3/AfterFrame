@@ -936,6 +936,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // in css px of the page, a wash's what it covers; skipped: the text typed in). Null
     // while there is none (a tool that does not edit layers).
     getLayerCanvas: () => h.layerCanvasRef?.current?.stats() ?? null,
+    // The picture the layer canvas draws a sticker from (the plan's node's stickerPath), as a
+    // URL an <img> loads; null for none.
+    getLayerPicture: (id) => {
+      const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
+      return path ? stickerSrc(path) : null;
+    },
     // R5's fallbacks for the bench (PlanCanvas's layerCanvasFallbacks): { zoomTransform,
     // holdTextResize }, each off by default. Returns them as they are now.
     setLayerCanvasFallbacks: (fallbacks) => ({ ...h.setLayerCanvasFallbacks(fallbacks ?? {}) }),

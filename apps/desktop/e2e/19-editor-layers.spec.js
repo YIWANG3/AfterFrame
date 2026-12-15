@@ -10,6 +10,16 @@ const { ensureFixture } = require("./fixtures/make-fixture");
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
 const layerCount = (window) => window.evaluate(() => window.__afterframeTest.getLayerCount());
 const firstId = (window) => window.evaluate(() => window.__afterframeTest.getState().layers[0]?.id);
+// Whether the stage hides a layer behind the subject (R5's C4: the layer canvas, read
+// through getLayerMask; before it the wrapper's CSS mask).
+const masked = (window, id) => window.evaluate((given) => window.__afterframeTest.getLayerMask(given).then((mask) => !!mask), id);
+// The washes the stage's layer canvas drew last (R5's C4): its nodes of the overlay layers,
+// { id, box, drawn }, the box what each covers in css px of the page.
+const washes = (window) => window.evaluate(() => {
+  const t = window.__afterframeTest;
+  const ids = new Set(t.getState().layers.filter((layer) => layer.type === "overlay").map((layer) => layer.id));
+  return (t.getLayerCanvas()?.nodes ?? []).filter((node) => ids.has(node.id) && node.drawn);
+});
 
 test.describe("Depth-mask layer stacking", () => {
   const fs = require("node:fs");
@@ -71,8 +81,7 @@ test.describe("Depth-mask layer stacking", () => {
         }, { overlay, layer, zPosition });
         const wrapper = window.locator(`[data-editor-layer-wrapper='${layer.id}']`);
         await expect(wrapper).toBeVisible();
-        if (zPosition < 1) await expect(wrapper).not.toHaveCSS("mask-image", "none");
-        else await expect(wrapper).toHaveCSS("mask-image", "none");
+        await expect.poll(() => masked(window, layer.id)).toBe(zPosition < 1);
         await expect.poll(async () => (await redPixels(await captureElement(app, window, wrapper))).left).toBeGreaterThan(100);
         const shown = await redPixels(await captureElement(app, window, wrapper));
         if (zPosition < 1) expect(shown.right).toBe(0);
@@ -89,7 +98,7 @@ test.describe("Depth-mask layer stacking", () => {
       }
       // Compare to the real export pipeline, with the depth mask active.
       await window.evaluate(({ overlay, layer }) => window.__afterframeTest.setTestLayers([overlay, { ...layer, zPosition: 0.5 }]), { overlay, layer });
-      await expect(window.locator(`[data-editor-layer-wrapper='${layer.id}']`)).not.toHaveCSS("mask-image", "none");
+      await expect.poll(() => masked(window, layer.id)).toBe(true);
       const exportPath = path.join(temp, `${kind}.png`);
       await window.evaluate((p) => window.__afterframeTest.saveAs(p), exportPath);
       await expect.poll(() => fs.existsSync(exportPath)).toBe(true);
@@ -292,7 +301,7 @@ test.describe("Overlay layers", () => {
     const first = await firstId(window);
     await addOverlay.click();
     await expect.poll(() => layerCount(window), { timeout: 5000 }).toBe(2);
-    await expect(window.locator('[data-editor-layer-type="overlay"]')).toHaveCount(2);
+    await expect.poll(async () => (await washes(window)).length).toBe(2);
 
     const beforeOrder = (await state(window)).layers.map((layer) => layer.id);
     expect((await state(window)).layers.every((layer) => layer.type === "overlay")).toBe(true);
@@ -306,7 +315,7 @@ test.describe("Overlay layers", () => {
     await expect.poll(async () => (await state(window)).tool).toBe("text");
     const kept = await state(window);
     expect(kept.layers.map((layer) => layer.id)).toEqual([beforeOrder[1], beforeOrder[0]]);
-    await expect(window.locator('[data-editor-layer-type="overlay"]')).toHaveCount(2);
+    await expect.poll(async () => (await washes(window)).length).toBe(2);
     expect(await sourcePixel()).toEqual(beforePixel);
 
     // The file has them.
@@ -334,9 +343,11 @@ test.describe("Overlay layers", () => {
 // with the same paint controls (solid / multi-stop gradient) plus a coverage
 // (edge + how far the wash reaches). Guards that the preset's scrim arrives
 // as an editable overlay with its edge/coverage, that editing coverage/edge
-// moves the live element the way the export math does, and that the picker
+// moves what the stage draws of it the way the export math does (R5's C4: the layer
+// canvas's wash, and its pixels), and that the picker
 // can add a third gradient stop.
 test.describe("Overlay coverage + multi-stop gradient", () => {
+  const sharp = require("sharp");
   let app, window, userDataDir;
 
   test.beforeAll(async () => {
@@ -350,11 +361,24 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
   test.afterEach(() => expectSoundDocument(window));
   test.afterAll(async () => { await closeApp(app, userDataDir); });
 
-  const overlayEl = () => window.locator('[data-editor-layer-type="overlay"]').first();
+  // What the wash covers on the stage (the layer canvas's node), once it is drawn.
   const box = async () => {
-    const b = await overlayEl().boundingBox();
-    return b;
+    await window.evaluate(() => window.__afterframeTest.waitForRender());
+    await expect.poll(async () => (await washes(window)).length).toBe(1);
+    return (await washes(window))[0].box;
   };
+  // The stage's pixel at a point of the page (css px).
+  const pixelAt = async (points) => {
+    const view = window.locator("[data-editor-viewport]");
+    const at = await view.boundingBox();
+    const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const k = info.width / at.width;
+    return points.map(({ x, y }) => {
+      const i = (Math.round((y - at.y) * k) * info.width + Math.round((x - at.x) * k)) * info.channels;
+      return [data[i], data[i + 1], data[i + 2]];
+    });
+  };
+  const sum = (pixel) => pixel.reduce((total, value) => total + value, 0);
 
   test("a frame preset's scrim is a normal overlay layer with edge + coverage", async () => {
     await window.evaluate(() => window.__afterframeTest.applyFramePreset("overlay-exif"));
@@ -368,14 +392,14 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     // Template stops run inner (transparent) → edge (dark).
     expect(scrim.gradientStops[0].opacity).toBe(0);
     expect(scrim.gradientStops[1].opacity).toBeCloseTo(0.5, 5);
-    // The live element only covers 32% of the photo's height.
+    // The stage's wash only covers 32% of the photo's height.
     const content = (await state(window)).outputContentRect;
     const b = await box();
     expect(b.height / content.height).toBeCloseTo(0.32, 1);
     expect(b.width / content.width).toBeCloseTo(1, 1);
   });
 
-  test("coverage + edge edits move the live overlay element", async () => {
+  test("coverage + edge edits move the overlay the stage draws", async () => {
     const scrimId = (await state(window)).layers.find((l) => l.type === "overlay").id;
     await window.evaluate((id) => window.__afterframeTest.selectLayers([id]), scrimId);
     const coverage = async () => (await state(window)).layers.find((l) => l.id === scrimId).coverage;
@@ -394,6 +418,17 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     let b = await box();
     expect(b.height / full.height).toBeCloseTo(0.6, 1);
     expect(b.y + b.height).toBeCloseTo(full.y + full.height, 0);
+    // Drawn: by its edge the photo darker than with the wash hidden, past what it covers
+    // the photo as it was.
+    const points = [{ x: b.x + b.width / 2, y: b.y + b.height - 4 }, { x: b.x + b.width / 2, y: b.y - 6 }];
+    const shown = await pixelAt(points);
+    await window.evaluate((id) => window.__afterframeTest.setLayerFields([id], { visible: false }), scrimId);
+    await expect.poll(async () => (await washes(window)).length).toBe(0);
+    const hidden = await pixelAt(points);
+    await window.evaluate((id) => window.__afterframeTest.setLayerFields([id], { visible: true }), scrimId);
+    await box();
+    expect(sum(shown[0]), `by its edge ${shown[0]} against ${hidden[0]} with it hidden`).toBeLessThan(sum(hidden[0]) - 60);
+    for (let c = 0; c < 3; c++) expect(Math.abs(shown[1][c] - hidden[1][c]), `past what it covers ${shown[1]} against ${hidden[1]}`).toBeLessThanOrEqual(3);
 
     // Switch the edge to "top": the same 60% now hangs from the top.
     await window.getByTitle("From top").click();

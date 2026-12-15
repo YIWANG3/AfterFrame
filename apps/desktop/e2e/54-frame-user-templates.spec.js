@@ -412,7 +412,9 @@ test("a glow and a sticker's shadow keep their proportions on a photo of another
         { ...shared, id: "shadow-sticker", type: "sticker", stickerPath: sticker, naturalWidth: 64, naturalHeight: 64, scale: 0.1, shadow: true, shadowColor: "#0000ff", shadowOpacity: 100, shadowX: 0, shadowY: 96, shadowBlur: 0, glow: false, glowBlur: 24, outlineWidth: 0, x: 0.5, y: 1.3 },
       ]);
     }, stickerPath);
-    await expect(window.locator('[data-editor-layer-wrapper="shadow-sticker"] img')).toBeVisible();
+    // Its hit box, and the layer canvas has drawn it (R5's C4).
+    await expect(window.locator('[data-editor-layer-wrapper="shadow-sticker"] > div').first()).toBeVisible();
+    await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.nodes.some((node) => node.id === "shadow-sticker" && node.drawn) ?? false)).toBe(true);
 
     // The red and the blue down the sticker's middle column, in px.
     const column = async (file) => {
