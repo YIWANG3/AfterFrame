@@ -354,7 +354,8 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
   // Where the canvas is put on its parent so its corner is on a whole px of the screen, and
   // how many of its px a css px is: { key, x, y, density, W, H }.
   const placeRef = useRef(null);
-  // What was last drawn: { width, dpr, view, place (placeRef's key), density, transformed }.
+  // What was last drawn: { width, dpr, view, place (placeRef's key), density, what it showed
+  // (nodes, depth, skip, wholePx), transformed }.
   const drawnRef = useRef(null);
   // The draw once what is held has been still (settle), the next frame's while there are
   // pictures still to make (frame), and until when the output's size is held (zoomUntil).
@@ -450,10 +451,13 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
     const hold = heldNow(view, now);
     const last = drawnRef.current;
     // Risk 1's fallback: while the output's size changes, the last drawing moved and
-    // stretched to where the output is now (about its corner), and nothing drawn. Not when
-    // the stage's size changed too (the window): the canvas's css box is another, and a
-    // drawing stretched to it would be stretched twice; that is drawn held.
-    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density) {
+    // stretched to where the output is now (about its corner), and nothing drawn. Only when
+    // nothing else it shows has changed: not the stage's size (the window: the canvas's css
+    // box is another, and a drawing stretched to it would be stretched twice), nor the nodes,
+    // the depth or the text typed in (a frame's slider, a layer put in as the size settles:
+    // the last drawing has not got them). Those are drawn held.
+    if (hold === true && layerCanvasFallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
+      && last.nodes === nodes && last.depth === depth && last.skip === skip && last.wholePx === wholePx) {
       const k = view.width / last.view.width;
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
       canvas.style.transformOrigin = "0 0";
@@ -488,7 +492,9 @@ export function LayerCanvas({ compositor, nodes, rect, size, depth = null, whole
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
       });
     }
-    drawnRef.current = { width: view.width, dpr, view, place: place.key, density: place.density, transformed: false };
+    drawnRef.current = {
+      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, wholePx, transformed: false,
+    };
     const { queued, waiting } = compositor.stats();
     if (queued > 0) nextFrame();
     for (const path of waiting) {

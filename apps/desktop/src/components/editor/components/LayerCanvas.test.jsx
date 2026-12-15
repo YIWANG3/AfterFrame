@@ -235,6 +235,23 @@ describe("LayerCanvas", () => {
     expect(views().at(-1).hold).toBe(null);
   });
 
+  it("with risk 1's fallback, draws held what changed with the output's size (a layer put in, a frame's slider), not stretched", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+    await show({ nodes, rect: { x: 90, y: 45, width: 620, height: 410 } });
+    expect(views()).toHaveLength(1);
+    const more = [...nodes, { id: "p", layer: plain(0.2) }];
+    await show({ nodes: more, rect: { x: 80, y: 40, width: 640, height: 420 } });
+    expect(views()).toHaveLength(2);
+    expect(views()[1].hold).toBe(true);
+    expect(comp.calls.compose[1].nodes).toBe(more);
+    expect(handle.canvas.style.transform ?? "").toBe("");
+    // The size going on: stretched from that drawing.
+    await show({ nodes: more, rect: { x: 70, y: 35, width: 660, height: 430 } });
+    expect(views()).toHaveLength(2);
+    expect(handle.canvas.style.transform).not.toBe("");
+  });
+
   it("with risk 18's fallback, holds a text while it is resized, and draws it made at its size 150 ms after", async () => {
     await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 40 } }] });
     await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }] });
