@@ -349,7 +349,7 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
 
 // Composite outline + sticker onto an offscreen canvas first, so the glow
 // and the shadow are those of the COMBINED silhouette (not separate halos).
-function rasterSticker(layer, W, { attrs, pictures, press }) {
+function rasterSticker(layer, W, { attrs, pictures, press, scratches }) {
   const img = pictureOf(layer, pictures);
   if (!img) return null;
   const { widthPx, heightPx, outlinePx, rim, offW, offH, at } = stickerGeometry(layer, W, img);
@@ -358,7 +358,11 @@ function rasterSticker(layer, W, { attrs, pictures, press }) {
   drawOutlined(offCtx, img, { x: rim, y: rim, width: widthPx, height: heightPx }, {
     px: outlinePx,
     color: hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100),
-    scratch: (width, height) => scratchCanvasWith(attrs, width, height),
+    scratch: (width, height) => {
+      const canvas = scratchCanvasWith(attrs, width, height);
+      scratches?.push(canvas);
+      return canvas;
+    },
   });
   const shadows = stickerShadows(layer, W / 1920);
   return pressed({ kind: "sticker", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W }, attrs, press);
@@ -372,10 +376,12 @@ function rasterSticker(layer, W, { attrs, pictures, press }) {
  * lot pressed under it (pressShadows): `below`, `pad`, `k`; `box`, layerBox's. Null for a
  * sticker whose picture can't be drawn.
  * @param {object} head  { font, letterSpacing, attrs, measured } (a text's), { attrs };
- *   and `pictures`, path → picture, for a sticker; `press`
+ *   and `pictures`, path → picture, for a sticker; `press`; `scratches`, an array: the
+ *   canvases a sticker's outline was drawn on are put in it, for the caller to let go of
+ *   (the stage's compositor: each as large as the picture, kept till a GC otherwise)
  */
-export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true } = {}) {
-  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press });
+export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null } = {}) {
+  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches });
   return rasterText(layer, W, { font, letterSpacing, attrs, measured, press });
 }
 

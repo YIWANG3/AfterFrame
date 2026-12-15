@@ -30,8 +30,10 @@
 // on) is its picture's box with its background as it has it now, worked out each compose.
 //
 // The stage's (R5's C4, the plan's 4.2): `view.hold` (true, or a Set of ids) makes nothing
-// of what it names that has a picture from before, drawn from that stretched (a wheel zoom,
-// the window, a sticker with an outline or shadows resized: made once that has stopped);
+// of what it names that has a picture from before of what it looks like now but for its size
+// and density, drawn from that stretched (a wheel zoom, the window, a sticker with an
+// outline or shadows resized: made once that has stopped; one whose words, colours or the
+// like changed too is made);
 // `view.skip` (a Set of ids) draws a text's background and not its words (the one typed in,
 // whose words the editor shows until R5's C5). stats().nodes[].box is where a node's block
 // (a text's lines, a sticker's picture; not turned) was put on ctx, a wash's what it covers.
@@ -61,7 +63,8 @@ export const STICKER_KEY = ["type", "stickerPath", "scale", "outlineWidth", "out
 // The density a node is drawn at: the target's width, to 1/64 px.
 const densityOf = (W) => Math.round(W * 64) / 64;
 const bytesOf = (canvas) => (canvas ? canvas.width * canvas.height * 4 : 0);
-// Px about the area seen a node not seen is still made in when there is time: for a pan.
+// Px about the area seen a node not seen is still made in when there is time (for a pan),
+// as long as what is kept has room for it with what is seen.
 const NEAR = 256;
 const near = (v) => Math.round(v * 1e6) / 1e6;
 
@@ -130,6 +133,9 @@ export function createLayerCompositor({
   const occludedOf = new Map(); // node id → its occluded picture last drawn
   const caps = new Map(); // a node's key → the density its picture fits at (maxSide, maxPixels)
   const generations = new Map(); // sticker path → generation
+  // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
+  // data: URL of its PNG, megabytes, written into a key at each compose otherwise.
+  const pathIds = new Map();
   const drafts = new Map(); // node id → the text typed
   const fields = new WeakMap(); // depth field → a number of its own
   let fieldCount = 0;
@@ -176,6 +182,7 @@ export function createLayerCompositor({
     lastOf.clear();
     occludedOf.clear();
     caps.clear();
+    pathIds.clear();
     if (measuring) releaseCanvasImage(measuring.canvas);
     measuring = null;
   }
@@ -187,10 +194,25 @@ export function createLayerCompositor({
 
   // ── Keys ──────────────────────────────────────────────────────────────────
 
-  function keyOf(layer, W) {
+  function pathId(path) {
+    if (path == null) return null;
+    if (!pathIds.has(path)) pathIds.set(path, pathIds.size + 1);
+    return pathIds.get(path);
+  }
+  // A node's content fields, its sticker's path by its number; `but` left out.
+  function contentOf(layer, but = null) {
     const sticker = layer.type === "sticker";
-    const content = (sticker ? STICKER_KEY : TEXT_KEY).map((field) => layer[field] ?? null);
-    return JSON.stringify([content, densityOf(W), sticker ? generations.get(layer.stickerPath) ?? 0 : 0]);
+    const fields = sticker ? STICKER_KEY : TEXT_KEY;
+    return fields.map((field) => (field === but ? 0 : field === "stickerPath" ? pathId(layer.stickerPath) : layer[field] ?? null));
+  }
+  const generationOf = (layer) => (layer.type === "sticker" ? generations.get(layer.stickerPath) ?? 0 : 0);
+  function keyOf(layer, W) {
+    return JSON.stringify([contentOf(layer), densityOf(W), generationOf(layer)]);
+  }
+  // What a node looks like but for its size (a text's font size, a sticker's scale) and the
+  // density: what a picture held is drawn stretched for (a resize, a zoom), and not for more.
+  function lookOf(layer) {
+    return JSON.stringify([contentOf(layer, layer.type === "sticker" ? "scale" : "fontSize"), generationOf(layer)]);
   }
   function fieldId(field) {
     if (!fields.has(field)) fields.set(field, ++fieldCount);
@@ -203,9 +225,9 @@ export function createLayerCompositor({
   // drawn from it, made again never (the plan's 4.5; its 180 #12, e2e 184 here, and 131
   // hold occlusionBuilds over a pan), moved by the pan to a whole px (drawOccluded).
   function occludedKeyOf(of, layer, view) {
-    const { id: _id, ...placed } = layer;
+    const { id: _id, stickerPath, ...placed } = layer;
     const { depth } = view;
-    return JSON.stringify(["occluded", of, placed, view.width, view.height, fieldId(depth.field), depth.feather ?? 0,
+    return JSON.stringify(["occluded", of, placed, pathId(stickerPath), view.width, view.height, fieldId(depth.field), depth.feather ?? 0,
       depth.matrix.slice(0, 6).map(near), depth.clip ?? null, depth.placement?.slice(0, 6).map(near) ?? null]);
   }
 
@@ -250,8 +272,13 @@ export function createLayerCompositor({
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
     const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
     const holds = given.hold === true ? () => true : given.hold ? (id) => given.hold.has(id) : () => false;
-    // Held: one that has a picture from before is drawn from that, none made.
-    const held = (item) => holds(item.id) && !!lastOf.get(item.id) && !lastOf.get(item.id).released;
+    // Held: one that has a picture from before, of what it looks like now but for its size,
+    // is drawn from that, none made.
+    const held = (item) => {
+      if (!holds(item.id)) return false;
+      const had = lastOf.get(item.id);
+      return !!had && !had.released && had.look === lookOf(item.layer);
+    };
     const skip = given.skip ?? null;
     // A draft the document has caught up with is let go of (4.3): drawn from the plan.
     for (const { id, layer } of nodes) if (drafts.has(id) && drafts.get(id) === layer.text) drafts.delete(id);
@@ -288,8 +315,21 @@ export function createLayerCompositor({
       overBudget = true;
     }
 
+    // Those near, nearest the middle first, as long as what is kept has room for them with
+    // what is seen (by the bytes each would take at this density, as it is made or not:
+    // the same each compose). One past that is not made, and what it has may go: made, it
+    // would push out what is wanted and be made again at the next compose (a drag's), and
+    // the next frame's (the queue never empty).
+    let room = maxBytes - wanted;
+    const nearBy = drawable.filter((item) => !item.seen && apart(item.box, area) <= NEAR)
+      .sort((a, b) => apart(a.box, middle) - apart(b.box, middle));
+    for (const item of nearBy) {
+      if (item.estimate > room) continue;
+      room -= item.estimate;
+      item.near = true;
+    }
     // What is not made yet: those seen first, then those near, nearest the middle first.
-    const queue = drawable.filter((item) => !item.entry && (item.seen || apart(item.box, area) <= NEAR) && !held(item))
+    const queue = drawable.filter((item) => !item.entry && (item.seen || item.near) && !held(item))
       .sort((a, b) => (b.seen - a.seen) || (apart(a.box, middle) - apart(b.box, middle)));
     let made = 0;
     for (const item of queue) {
@@ -334,8 +374,9 @@ export function createLayerCompositor({
       if (record.drawn) draws += 1;
     }
     // What was retired and not drawn from now; then, past maxBytes, those used least lately
-    // first, none of those drawn now.
+    // first, none of those drawn now nor those near that it has room for.
     for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
+    for (const item of drawable) if (item.near && item.entry) inUse.add(item.entry);
     for (const [key, entry] of kept) {
       if (bytes <= maxBytes) break;
       if (!inUse.has(entry)) forget(key);
@@ -380,7 +421,8 @@ export function createLayerCompositor({
       const reach = reachOf(layer, W, extent, entry ? entry.measured : head.measured ?? null);
       item.box = onCtxAt(reach, view.width / W, item.at, layer.rotation);
       item.seen = apart(item.box, area) === 0;
-      item.bytes = entry?.bytes ?? Math.ceil(extent.width) * Math.ceil(extent.height) * 4;
+      item.estimate = Math.ceil(extent.width) * Math.ceil(extent.height) * 4;
+      item.bytes = entry?.bytes ?? item.estimate;
     }
   }
 
@@ -389,7 +431,10 @@ export function createLayerCompositor({
   // drawn over them (made smaller, k < 1); without, the picture.
   function make(item, attrs) {
     const { layer, W, head, extent } = item;
-    const raster = rasterLayer(layer, W, { ...head, attrs, pictures, press: true });
+    // A sticker's outline is drawn on a canvas as large as its picture: let go of at once.
+    const scratches = [];
+    const raster = rasterLayer(layer, W, { ...head, attrs, pictures, press: true, scratches });
+    for (const canvas of scratches) releaseCanvasImage(canvas);
     if (raster.below && raster.k === 1) {
       releaseCanvasImage(raster.picture);
       raster.picture = null;
@@ -399,7 +444,7 @@ export function createLayerCompositor({
     const face = layer.type !== "sticker" ? faceOf(layer) : null;
     const provisional = !!face && !loaded(face);
     return keep(item.key, {
-      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional, face: provisional ? face : null,
+      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional, face: provisional ? face : null, look: lookOf(layer),
       bytes: bytesOf(raster.picture) + bytesOf(raster.below), released: false,
       size: sizeOf(layer), block: blockOf(layer, W, head.measured, item.picture),
     });
@@ -502,10 +547,12 @@ export function createLayerCompositor({
   // Where it was made, moved as far as the target has moved on ctx since, to a whole px:
   // after a pan by a part of a px its glyphs are up to 1 px from where a picture made at the
   // new place would put them (an unturned text's whole px is rounded for the place it was
-  // made at), and the depth's edge up to half a px from the photo's: on the stage the
-  // target's place is a whole px (LayerCanvas), and a pan moves it by whole px. The node's
-  // one before, if another, let go of (a node dragged: one each event). Returns where its
-  // block is on ctx (a wash's: {}), null where nothing was drawn.
+  // made at), and the depth's edge up to half a px from the photo's. In a frame the stage
+  // puts the target on whole px (LayerCanvas), so a pan moves it by whole px; with no frame
+  // the target is where the photo is, a part of a px and all, and a pan by the wheel or the
+  // pointer is not rounded: there the half px stands. The node's one before, if another,
+  // let go of (a node dragged: one each event). Returns where its block is on ctx (a wash's:
+  // {}), null where nothing was drawn.
   function drawOccluded(ctx, made, view, id, inUse) {
     if (!made || made.released) return null;
     const [x, y] = [made.x + Math.round(view.x - made.from[0]), made.y + Math.round(view.y - made.from[1])];

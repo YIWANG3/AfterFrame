@@ -330,6 +330,45 @@ describe("layerCompositor", () => {
       expect(comp.stats().bytes).toBe(0);
     });
 
+    it("lets go of the canvas a sticker's outline was drawn on as soon as its picture is made: only what it draws from is kept", () => {
+      const { r, ctx, comp, view } = setup({ maxSide: Infinity, maxPixels: Infinity, maxBytes: Infinity });
+      const from = r.log.length;
+      comp.compose(ctx, [node(sticker({ outlineWidth: 12 }))], view);
+      const log = since(r, from);
+      const made = [...new Set(log.filter(([on, side, v]) => /^c\d+$/.test(on) && on !== "c0" && side === "width" && v > 0).map(([on]) => on))];
+      // The picture and the outline's canvas, as large.
+      expect(made).toHaveLength(2);
+      expect(made.filter((name) => !released(log, name))).toEqual(drawnOnTarget(log));
+    });
+
+    it("writes no sticker's path into its keys: a handwriting's is a data: URL of megabytes", () => {
+      const { r, ctx, pictures, view } = setup();
+      const path = `data:image/png;base64,${"A".repeat(200_000)}`;
+      pictures.set(path, r.picture("handwriting", 64, 48));
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const field = r.document.createElement("canvas");
+      field.width = 4;
+      field.height = 4;
+      const depth = { field: { canvas: field, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
+      const nodes = [node(sticker({ stickerPath: path, outlineWidth: 8 })), node(sticker({ id: "behind", stickerPath: path, x: 0.3, zPosition: 0.5 }))];
+      const stringify = vi.spyOn(JSON, "stringify");
+      try {
+        comp.compose(ctx, nodes, view);
+        comp.compose(ctx, nodes.map(({ layer }) => node({ ...layer, x: layer.x + 0.01 })), { ...view, depth, hold: true });
+        expect(stringify.mock.results.length).toBeGreaterThan(0);
+        expect(stringify.mock.results.filter(({ value }) => typeof value === "string" && value.length > 10_000)).toEqual([]);
+      } finally {
+        stringify.mockRestore();
+      }
+      // Another path, another picture; the same, the same one.
+      const other = `data:image/png;base64,${"B".repeat(200_000)}`;
+      pictures.set(other, r.picture("other handwriting", 64, 48));
+      const { rasters } = comp.stats();
+      comp.compose(ctx, [node(sticker({ stickerPath: other, outlineWidth: 8 }))], view);
+      comp.compose(ctx, [node(sticker({ stickerPath: path, outlineWidth: 8 }))], view);
+      expect(comp.stats().rasters).toBe(rasters + 1);
+    });
+
     it("lets go of a picture made before its face had loaded once the one made after is drawn, its bytes counted till then", () => {
       let late = false;
       const { r, ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late });
@@ -495,6 +534,27 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes.map(({ id, stale, density }) => [id, stale, density])).toEqual([["a", false, 2 * W], ["b", true, W]]);
     });
 
+    it("makes nothing near the area seen that it has no room for with what is seen: a drag of what is seen makes nothing, and it has nothing left to make", () => {
+      const probe = setup();
+      probe.comp.compose(probe.ctx, [node(text({ id: "x" }))], probe.view);
+      const each = probe.comp.stats().bytes;
+      // The left half seen; "near" past its edge, within NEAR px, "nearer" nearer still.
+      const area = { x: 0, y: 0, width: W / 2, height: H };
+      const at = (x) => [node(text({ id: "seen", x })), node(text({ id: "nearer", text: "Hellp", x: 0.58 })), node(text({ id: "near", text: "Hellq", x: 0.62 }))];
+      for (const [room, made] of [[1.5, 1], [2.5, 2]]) {
+        const { ctx, comp } = setup({ maxBytes: room * each, budgetMs: 0 });
+        const view = { width: W, height: H, area };
+        for (let i = 0; i < 4; i++) comp.compose(ctx, at(0.2), view);
+        expect(comp.stats().rasters, `room for ${room}`).toBe(made);
+        expect(comp.stats().queued).toBe(0);
+        expect(comp.stats().bytes).toBeLessThanOrEqual(room * each);
+        // Dragged: nothing made, nothing let go of and made again.
+        for (const x of [0.21, 0.22, 0.23, 0.24, 0.25]) comp.compose(ctx, at(x), view);
+        expect(comp.stats().rasters, `room for ${room}, dragged`).toBe(made);
+        expect(comp.stats().nodes.map(({ id, drawn }) => [id, drawn])).toEqual([["seen", true], ["nearer", false], ["near", false]]);
+      }
+    });
+
     it("says how many it has yet to make, and none once it has", () => {
       let t = 0;
       const { ctx, comp, view } = setup({ budgetMs: 6, now: () => (t += 5) });
@@ -525,6 +585,22 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes.map(({ id, stale, density }) => [id, stale, density])).toEqual([["a", true, W], ["s", true, W]]);
       expect(comp.stats().queued).toBe(0);
       expect(comp.compose(ctx, nodes, { width: 1.5 * W, height: 1.5 * H })).toEqual({ draws: 6, rasters: 4, settled: true });
+    });
+
+    it("holds one only for its size or the density: one whose words, colours or the like changed as well is made (a style pasted, a preset)", () => {
+      const { ctx, comp, view } = setup();
+      comp.compose(ctx, [node(text({ id: "t", fontSize: 60 })), node(sticker({ id: "s", outlineWidth: 16, scale: 0.2 }))], view);
+      const hold = new Set(["t", "s"]);
+      expect(comp.compose(ctx, [node(text({ id: "t", fontSize: 90 })), node(sticker({ id: "s", outlineWidth: 16, scale: 0.3 }))], { ...view, hold }).rasters).toBe(2);
+      expect(comp.stats().nodes.map(({ stale }) => stale)).toEqual([true, true]);
+      expect(comp.compose(ctx, [node(text({ id: "t", fontSize: 100, text: "Goodbye", fillColor: "#ff0000" })),
+        node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { ...view, hold }).rasters).toBe(4);
+      expect(comp.stats().nodes.map(({ stale }) => stale)).toEqual([false, false]);
+      // A zoom (hold: true) the same.
+      expect(comp.compose(ctx, [node(text({ id: "t", fontSize: 100, text: "Goodbye", fillColor: "#ff0000" })),
+        node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { width: 1.5 * W, height: 1.5 * H, hold: true }).rasters).toBe(4);
+      expect(comp.compose(ctx, [node(text({ id: "t", fontSize: 100, text: "Hello again", fillColor: "#ff0000" })),
+        node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { width: 1.6 * W, height: 1.6 * H, hold: true }).rasters).toBe(5);
     });
 
     it("makes one held that it never drew: there is nothing to stretch", () => {
@@ -618,6 +694,20 @@ describe("layerCompositor", () => {
       canvas.height = 4;
       return { field: { canvas, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
     };
+
+    it("keeps what it made near the area seen while what is seen and what it hides are past maxBytes with it: not made again each compose", () => {
+      const probe = setup();
+      probe.comp.compose(probe.ctx, [node(text({ id: "x" }))], probe.view);
+      const each = probe.comp.stats().bytes;
+      const { r, ctx, comp } = setup({ maxBytes: 2.2 * each });
+      const view = { width: W, height: H, area: { x: 0, y: 0, width: W / 2, height: H }, depth: depthOf(r) };
+      const nodes = [node(text({ id: "seen", x: 0.2, zPosition: 0.5 })), node(text({ id: "near", text: "Hellq", x: 0.62 }))];
+      for (let i = 0; i < 3; i++) comp.compose(ctx, nodes, view);
+      expect(comp.stats().nodes.map(({ id, drawn, occluded }) => [id, drawn, occluded])).toEqual([["seen", true, true], ["near", false, false]]);
+      // Its picture, the one near and what is behind: past 2.2 of them.
+      expect(comp.stats().bytes).toBeGreaterThan(2.2 * each);
+      expect(comp.stats().rasters).toBe(2);
+    });
 
     it("takes away what hides it on a canvas the node's size, kept: a pan draws it again, another node's drag does not touch it", () => {
       const { r, ctx, comp } = setup();
