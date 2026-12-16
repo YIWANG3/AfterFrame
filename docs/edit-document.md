@@ -936,7 +936,7 @@ createDerivedStore({ maxEntries, maxBytes, bytesOf }) => {
 - 遮挡量（`buildDepthOcclusion(field, z, feather)`）：在 FIELD 空间里算每个像素遮掉多少，按 (z, feather) 缓存在场对象上，每个场最多留 8 份。
 - 投影（`render/depthProjection.js`）：不先填白，而是用 `destination-out` 把被遮的部分从图层上挖掉，clip（内容矩形）之外不碰，所以保存不需要一张输出大小的遮罩画布。`applyDepthOcclusion` 直接作用在图层画布上；`projectDepthMask` 给 CSS 用，白底上挖同样的部分；`drawDepthField` 画调试图。clip 是整个内容矩形：机模「填满」时相机机身下面、照片圆角外面的部分照样遮挡图层。目标：
   - 渲染计划（R2 起）：附着节点在父图片的图片组栅格里合成（S3 框；子节点超出时按 13.3 第 26 项扩到它们的外接框，6.2），`matrix = M(S1→S3)`（目标尺度）加栅格的偏移，clip 是 S3 的内容框（框外 = 在前）。父图片连同子节点再按放置矩阵画上画板，所以遮罩自动跟着图层在画板上的位置。R4 起（C7）计划的 `masks.depth.matrix` 就是照片自己的 `image.source.matrix`，深度和照片的像素在同一个格子上；R4 之前按裁切框的角放（`depthMatrixForOutput`），保存语料 373 份里 117 份差 0.1 px 以上，没拉直的最多 0.747 px、拉直的 1.159 px，现在都 ≤ 1e-9（`depthProjection.test.js` 守）。`depthMatrixForOutput` 只留给冻结的 `testing/legacySave.js`；`saveDocument.parity.test.js` 记一行 KNOWN `K-depth-lattice`（遮罩那几次调用的数差最多 0.8 px，量到 0.743），`saveCorpus.calls.json` 一个字节没变。
-  - 画布预览（R5 之前由 DOM 画图层）：`depthMaskForView({ matrix, place, s1, view, field, maxEdge })`，`matrix` 和 `place` 是文档自己的计划（EditorOverlay 按 `{ kind: "view", scale: 1 }` 规划这份文档，不是舞台的计划）里照片的 `image.source.matrix` 和框，`onto(place → view.contentRect)` 放到输出视图（`outputView`，不含平移缩放）上，所以和文件同一个格子；`s1` 给场的放置、密度和键。遮罩的键在平移、缩放时不变（131 守）；规划抛错时警告一次、不出遮罩。遮罩长边最多 1024：有留白、比例或机模时就是 1024（留白的边要清楚），没有时每个场像素给 2 px。CSS `mask-size: 100% 100%`，用 `"medium"` 平滑（保存和调试图用 `"high"`）。一张遮罩连编码约 7 ms（24 MP、有留白，实测），所以遮罩 URL 跨几何留最近 `max(16, 2 × 图层数)` 张。
+  - 画布预览（R5 之前由 DOM 画图层）：`depthMaskForView({ matrix, place, s1, view, field, maxEdge })`，`matrix` 和 `place` 是文档自己的计划（EditorOverlay 按 `{ kind: "view", scale: 1 }` 规划这份文档，不是舞台的计划；R5 的 C5b 起有边框时是舞台按宽度规划的那份，`{ kind: "view", width: W }`，和存成 W 宽的文件同一个格子）里照片的 `image.source.matrix` 和框，`onto(place → view.contentRect)` 放到输出视图（`outputView`，不含平移缩放）上，所以和文件同一个格子；`s1` 给场的放置、密度和键。遮罩的键在平移、缩放时不变（131 守）；规划抛错时警告一次、不出遮罩。遮罩长边最多 1024：有留白、比例或机模时就是 1024（留白的边要清楚），没有时每个场像素给 2 px。CSS `mask-size: 100% 100%`，用 `"medium"` 平滑（保存和调试图用 `"high"`）。一张遮罩连编码约 7 ms（24 MP、有留白，实测），所以遮罩 URL 跨几何留最近 `max(16, 2 × 图层数)` 张。
   - 保存（R2 起 `canvas2d` 执行器按计划的 `masks.depth` 调 `applyDepthOcclusion`，R2 之前在 `saveImage` 的 `hideBehindPhoto` 里）：在图层画布上按计划的矩阵加内容矩形挖；场按 `masks.depth.s1 ?? image.s1` 放（`depthPlacement`）。
   - 模板缩略图（R4 起，C7）：`planDocument` 的 `env.depth = { s1, toS1 }`（`doc/thumbnailDoc.js` 的 `thumbnailDepth(doc, small)`，把照片的像素映到小图上）让缩略图的计划也带 `masks.depth`（`{ feather, matrix: source.matrix · toS1, clip, s1 }`），主体后面的图层在缩略图里也被挡住；没给 `env.depth`（没有场、或者没有图层在主体后面）时照旧画在前面。
   - 深度调试图：`components/PlanCanvas.jsx` 里的 `PlanDepthMap`，一张转过的预览那么大的画布，`M(S1→S2)` 按场的像素画，只在换场、转向、镜像时重画；照旧放在照片的裁窗和转角层里（窗口视图是 `data-frame-photo` 那个 `overflow-hidden` 的框，有边框时带照片的圆角；工作区是绕裁剪中心转的层），不画进有边框的 backing（`drawDepthField` 不裁，会漫到留白），相机屏幕上照旧隐藏。
@@ -998,7 +998,7 @@ R4 起（C6）plain 就是计划的 `{ kind: "layer", stage: "plain", tier }` �
 | 改画板、实例、画板上的节点 | layoutKey；不影响位置的字段（纯色底色、不透明度、照片样式等）不进键 | 重排和重画画板，或只重画；图片的 plain 不动 |
 | 换模型 / 升级原生工具 | modelKey / DEPTH_PIPELINE_VERSION | 深度重算（每张一次） |
 | 羽化、遮挡阈值 z | alpha 键 | 重算遮罩和这个图片组 |
-| 视口变化（平移、缩放、改窗口大小、换 DPR） | 无（舞台画布的尺寸键另算，5.1） | 只重算视图矩阵；有边框时舞台的画布先 CSS 拉伸，尺寸停下 150 ms 后按新尺寸画一次（`PlanCanvas` 的尺寸键，`render/artboardBacking.js`），平移不画；没边框时 backing 是档的像素，只走 CSS；贴纸的描边画布同样先拉伸、停 150 ms 再画（6.7） |
+| 视口变化（平移、缩放、改窗口大小、换 DPR） | 无（舞台画布的尺寸键另算，5.1） | 只重算视图矩阵；有边框时舞台的两张画布（底图和图层）先按同一个映射 CSS 拉伸到排版的框上，尺寸停下 150 ms 后舞台换到新宽度的导出格子上（R5 的 C5b：`state/useStageWidth.js` 定宽度，新计划，底图画一次、图层按新密度做一次），平移不画、宽度不变；超过照片原尺寸或格子画不下（长边 4096、16 MP，`latticeWidthOf`）时照旧按原尺寸计划拉伸（`render/artboardBacking.js`）；没边框时 backing 是档的像素，只走 CSS；贴纸的描边画布同样先拉伸、停 150 ms 再画（6.7） |
 
 ## 6. 渲染
 
@@ -1010,6 +1010,7 @@ planDocument(doc, layout, target, env) => DocPlan
 target =
   | { kind: "export", native? }                 // 整张画板，全分辨率；native: true 时不管导出尺寸、按原尺寸（R3：切片、拆图的舞台图）
   | { kind: "view", scale }                     // 画布预览（R4：原尺寸导出 × scale）
+  | { kind: "view", width }                     // 有边框的舞台（R5 的 C5b：W 宽的导出的格子）
   | { kind: "thumbnail", maxEdge }
   | { kind: "layer", id, stage: "geometry" | "before-lut" | "plain" | "finished", region?, maxEdge?, tier? }
       // 单个图片图层：贴纸检测（geometry）、LUT 缩略图底图（before-lut）、取样（plain）、机模屏幕与缩略图（finished，R4 没做）
@@ -1043,7 +1044,8 @@ ResolvedMask = { ref, key, params, matrix /* 蒙版栅格 px → S3 px，派生�
 
 R2 实现的（`render/renderPlan.js`，比上面的草图窄；R4 加了 `view` 和 `layer`）：
 - 目标是 `export`、`thumbnail`（C9，5.7）、`view`、`layer`（R4）；别的（包括原来留给 R3 的 `slice`）抛「there is no target」。组节点在哪儿都抛错（U3）。
-- `{ kind: "view", scale }`（R4）：原尺寸导出（`native`）乘 `scale`：`exportOf(…, { atOwn: true })`，`shrink = (env.shrink ?? 1) × scale`，`encode` 为 null；除 `target`、`encode` 外和 `planDocument(d, l, { kind: "export", native: true }, { ...env, shrink: scale })` 逐字段相等（全部语料 × `scale` ∈ {1, 0.37, 0.05} 的单测）。`behind`、`latticeOf`、`boardNodesOf` 照旧，所以 `view` 计划里有图层 op、有深度遮罩（拆图要画它们）。计划不挑档、不看屏幕：`env.sources[sid]` 永远给 S1，ROI 到了、换了档计划不变，照片不会挪半个像素；`scale` 对一份计划是定的，不跟档、窗口、缩放、DPR 走：有边框的舞台和 `renderPreviewAt` 有边框时按 `scale = 1` 规划、画的时候拉到 backing 的像素（6.6），拆图按舞台的长边定（8.9）。计划代价（全部语料，各取 50 次的平均）：`export` 中位 0.0133 ms、`view` 中位 0.0103 ms，最慢都在 0.06 ms 以内。
+- `{ kind: "view", scale }`（R4）：原尺寸导出（`native`）乘 `scale`：`exportOf(…, { atOwn: true })`，`shrink = (env.shrink ?? 1) × scale`，`encode` 为 null；除 `target`、`encode` 外和 `planDocument(d, l, { kind: "export", native: true }, { ...env, shrink: scale })` 逐字段相等（全部语料 × `scale` ∈ {1, 0.37, 0.05} 的单测）。`behind`、`latticeOf`、`boardNodesOf` 照旧，所以 `view` 计划里有图层 op、有深度遮罩（拆图要画它们）。计划不挑档、不看屏幕：`env.sources[sid]` 永远给 S1，ROI 到了、换了档计划不变，照片不会挪半个像素；`scale` 对一份计划是定的，不跟档、窗口、缩放、DPR 走：`renderPreviewAt(scale)` 有边框时按 `scale = 1` 规划、画的时候拉到 backing 的像素（6.6），拆图按舞台的长边定（8.9）。
+- `{ kind: "view", width: W }`（R5 的 C5b）：存成 W 宽（`export.scale = { mode: "width", px: W }`）的文件的计划，`exportOf` 按传进来的 `asked` 定大小、不读文档的 `export`；除 `target`、`encode` 外和那份导出计划逐字段相等（语料 × 每份约 10 个宽度的单测）。W 到了照片原尺寸就是 `{ kind: "view", scale: 1 }`。`width` 和 `scale` 不能同给，W 要是正整数（否则 `RangeError`）。保存从来不传 `asked` 和 `width`，所以存的文件逐字节不变。有边框的舞台用它（`render/stageLattice.js` 的 `stagePlanOf`、`latticeWidthOf`）：W 是画板在屏幕上的设备像素宽，到了原尺寸、长边过 4096 或过 16 MP 时不按宽度规划（`null`，照旧原尺寸计划拉伸，C6 裁到视口以前）。计划代价（全部语料，各取 50 次的平均）：`export` 中位 0.0133 ms、`view` 中位 0.0103 ms，最慢都在 0.06 ms 以内。
 - 档由画的人挑（R4）：`render/pickPicture.js` 的 `picturesOf`、`pickPicture`、`pickTier`（规则从 `plainPreview` 搬来）：清晰的 ROI 栅格只在它盖住看到的部分、显示 LUT 时它的调色图也到了才用，否则用预览档；一帧里不露没调色、没清晰的图。每种档给 `{ base, graded, toS1, turned, tier, key }`，`turned` 是转过、镜像过的那一份（舞台 photo 模式 1:1 画它）。
 - 没裁的整张照片（R4）：裁剪、贴纸、AI 和没边框的窗口视图显示整张转过的照片，是另一份文档：`doc/photoView.js` 的 `photoViewOf(doc)` → `{ doc, layout, key }`（照片只留转向、镜像和调整，画板贴合、没有留白、比例、相机和节点；按画板、照片、源、转向、镜像、调整、process 记最近 4 份）。舞台不拿它的计划来画（画的是 `turned`），只用它的键和大小；按它的计划在预览上画（`image.source.matrix · toS1`）就是 `transformedPreview`，是整数的 D4，不重采样（单测钉住逐像素相等）。
 - `{ kind: "layer", id, stage, region?, maxEdge?, tier? }`（R4）：只有图片一个 op（`fill.drawn` 为假，`encode` 为 null，除 `plain` 外 `adjust` 为空，带一个 `tooSmall`）。`id` 默认照片的 id（U4 要按选中的图片图层取），给别的 id 抛错（还只有照片能单画）。三档：`geometry`（贴纸检测，`planRegion`，`region` 可选，长边 ≤ 4096，5.4）；`before-lut`（LUT 缩略图底图，不带 `region`，`maxEdge` 必给，不放大、不调色，5.5）；`plain`（`tier: { w, h }` 必给，转过的预览档的像素尺寸；切在 `previewContentRect` 上，由 `previewContent` 切出来、不经矩阵，5.6）。`finished`（机模屏幕与缩略图的图片组渲染）R4 没做，抛「not yet」。`canvas2d.paint` 画 `geometry`、`before-lut` 时不管给的图有没有调色都按强度 0；`plain` 遇到 ROI 档或尺寸不是 `tier` 的图抛 RangeError。
@@ -1128,7 +1130,7 @@ Executor = {
 - 同一份计划：预览是 `view` 目标，导出是 `export` 目标，执行器相同。
 - 历史：R4 之前没有边框时预览底图是一张照片画布（整张转过的预览，ROI 画布 `canvas[data-roi]` 盖在上面）加 CSS；有边框时是 `components/ArtboardCanvas.jsx` 用 `composeArtboard` 画的一张画布，与保存、模板缩略图、`apply_frame` 同一函数（R1-a 合并了后三者，R1-b 换了预览）。
 - R4 起舞台上照片的画只有一张：`components/PlanCanvas.jsx`（换掉了 `ArtboardCanvas.jsx`：改得多，git 认作删一个、加一个，`git log --follow` 只到 9ac8f791，之前的历史在旧路径下；里面有边框的那个组件叫 `FramedCanvas`），画 `state/usePlanView.js` 给的视图（`{ mode, plan, draft, photo, camera, keys, ready, failed }`），两种模式：
-  - `artboard`（有边框，和拆图的占位）：文档自己的 `view` 计划，`scale = 1`，由 `render/drawView.js` 的 `drawFramed` 在 backing 的像素里画（`composeArtboard` 的三个节点函数，6.4），草稿是 `stageDraft`（5.6），色板显式给（`{ key, ready, get }`）。backing 照 `render/artboardBacking.js`：落在整设备像素上，长边 ≤ 4096、≤ 16 MP。照片画在排版的 `contentRect` 上（`backing.content`），不在计划的 `place × k` 上：计划把位置取到文件的整像素，很小的照片上会和命中框、深度调试图、图层差到 13 css px（173-preview-export-parity 第 13 条守着，R5 把它们都挪到计划的数上以后可以去掉）。内容键变了在布局 effect 里同步画（132 逐帧量留白和照片同一帧变）；尺寸键变了先 CSS 拉伸、停 150 ms 再画。`data-frame-background`、`data-frame-mockup`、`data-mockup-ready` 只在 `plan.fill.drawn` 时写。
+  - `artboard`（有边框，和拆图的占位）：文档自己的 `view` 计划，`scale = 1`；R5 的 C5b 起有边框的窗口视图是 W 宽的导出计划（`{ kind: "view", width: W }`，W 是画板在屏幕上的设备像素宽），backing 就是计划的 W × H，画布放在 `stageRect`（角落落在设备像素上，宽高 W/dpr × H/dpr，高度和排版的框可能差一两个设备像素，产品负责人 12-16 拍板）上一比一地画，和存成 W 宽的文件逐像素一样（173 第 14 条、184 第 17 条守）。由 `render/drawView.js` 的 `drawFramed` 在 backing 的像素里画（`composeArtboard` 的三个节点函数，6.4），草稿是 `stageDraft`（5.6），色板显式给（`{ key, ready, get }`）。backing 照 `render/artboardBacking.js`：落在整设备像素上，长边 ≤ 4096、≤ 16 MP。照片画在排版的 `contentRect` 上（`backing.content`），不在计划的 `place × k` 上：计划把位置取到文件的整像素，很小的照片上会和命中框、深度调试图、图层差到 13 css px（173-preview-export-parity 第 13 条守着，R5 把它们都挪到计划的数上以后可以去掉）。内容键变了在布局 effect 里同步画（132 逐帧量留白和照片同一帧变）；尺寸键变了先 CSS 拉伸、停 150 ms 再画。`data-frame-background`、`data-frame-mockup`、`data-mockup-ready` 只在 `plan.fill.drawn` 时写。
   - `photo`（没边框：窗口视图、裁剪的工作区、贴纸和 AI 的浏览）：整张转过、镜像过的照片（`photoViewOf`，6.1），`drawPhotoBacking` 把 `pickPicture` 给的那一档 1:1 画进 backing，有 LUT 时 `mixInto` 混调过的；CSS 框就是这一档在照片里的那一块（预览档是整张，ROI 档是 `roiRectInS2n(frames, roi.box)`），和 backing 在同一个布局 effect 里换，换档不闪。裁窗和转角照旧走 CSS（窗口视图是 `overflow-hidden` 的裁窗里一层 `rotate(freeAngle)`，工作区是绕裁剪中心转的层），只经合成器一次重采样，清晰度和 R4 之前一样（把转角烤进画布再缩是两次重采样，拉直 7° 时细节只剩 64% 到 77%）；平移、缩放、拖裁剪框、拉直都不画。工作区和浏览里它就是拖照片、双击的热区（`hit`：`onPointerDown`、`onDoubleClick`、`cursor`），别处 `pointer-events-none`。
   - `data-plan-canvas`、`data-plan-tier`（`preview` | `roi`）只在舞台的那一张上；`canvas[data-roi]`、`data-artboard-tier` 没了。
   - 每张 `PlanCanvas` 在自己的 ref 里记它画过什么，不共用「画过了」的守卫：从拆图、文字、边框、贴纸回来时新挂的画布在第一个布局 effect 里就画（173-preview-export-parity 第 12 条守，故意让它跳过第一次画时这条会红）。有边框的画布卸下后在下一个任务里放掉 backing，React StrictMode 的卸了再挂留得住画过的。
@@ -1757,7 +1759,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
   - `render/frameBackdrop.js`：`drawCanvasBackground` 可以直接收取好的颜色，`mixedPalette` 按 LUT 强度混两份取样，不再读像素。
 - R1-b 的文件：
   - `render/plainPreview.js`、`state/usePlainPreview.js`：预览用的 plain（裁过、拉直过、调过色），有清晰的 ROI 栅格时从栅格切，否则从预览切；缓存是 64 MB 的裁好的图加一张混好的。裁的框落在整像素、夹在图内、从千分之一像素取整（`src/utils/math.js` 的 `steady`）；`getContentDims` 同样，只有导出的 `contentRect` 还带半像素的浮点误差（R2、N9）。
-  - `components/ArtboardCanvas.jsx`、`render/artboardBacking.js`：一张画布，落在整设备像素上，上限长边 4096、16 MP；滚轮缩放或窗口改大小时先拉伸，停 150 ms 后按新尺寸重画一次（几何键取到约 1/7 万，`LAYOUT_STEPS`）；取代 `FrameBackgroundCanvas.jsx`、`MockupCanvas.jsx`、CSS 的阴影和圆角和 `state/editorView.js` 的 `content`；图层仍由 DOM 的 `TextCanvas` 画在上面。
+  - `components/ArtboardCanvas.jsx`、`render/artboardBacking.js`：一张画布，落在整设备像素上，上限长边 4096、16 MP；滚轮缩放或窗口改大小时先拉伸，停 150 ms 后按新尺寸重画一次（几何键取到约 1/7 万，`LAYOUT_STEPS`；R5 的 C5b 起有边框时停下是换到新宽度的导出格子上，backing 是那份计划的 W × H）；取代 `FrameBackgroundCanvas.jsx`、`MockupCanvas.jsx`、CSS 的阴影和圆角和 `state/editorView.js` 的 `content`；图层仍由 DOM 的 `TextCanvas` 画在上面。
   - `state/useFrameTool.js`：模板缩略图从 plain 画（键 `layoutKey`，等 LUT 调好）；自动配色的明暗取自 plain（`layoutPlain`），只在用到照片像素的地方等。`state/useSettledPalette.js`：面板取色板停 150 ms 后更新。`state/useTurns.js`：要等资源的边框改动按请求的顺序执行，前面一项卡住，后面的跟着等；留白、圆角、阴影的滑杆，机模的曝光、反光、圆角和保存不排队。
 - 测试：单测比较的是画布调用序列和冻结的旧代码（vitest 没有真画布），R1-a 另在浏览器里比过一次像素（1602 张全同）；新 e2e `132-frame-preview-edited`、`e2e-web/06-web-frame-preview`；`128-done-keeps-history` 里圆角和阴影改按画板像素查、LUT 工具显示相机。
 - 行为：边框预览（模糊、取色、机模、模板缩略图、自动配色）看到的是调过色、拉直过的照片，与导出一致；自动配色按调过色的照片算，结果可能和以前不同，贴着照片边或裁剪边的取样只看画框里有的部分；LUT 工具在机模「屏幕」布局下也显示相机；机模显示屏上的小裁剪也用清晰的 ROI 栅格。还在等的边框改动会被撤销、重做、清除、重置、换工具、换照片、关闭丢掉；还在等的模糊强度在撤销重做、清除、重置、换工具时成为单独的一步。等的时候另记了一步不排队的改动（圆角、留白），一次撤销会把模糊强度和它一起退回（D2 的单一历史没有改这一点，照旧）。
@@ -2045,7 +2047,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
   10. `PlanCanvas` 没有把没边框时的照片画进画板：没边框时把转角、小数裁切烤进画布再缩是两次重采样（拉直 7° 细节剩 64% 到 77%）。没边框时它画整张转过的照片（整数的转向、镜像），裁窗和转角照旧走 CSS；只有有边框时画整块画板（6.6）。
 - 和 R4 计划不同的地方（实施时）：
   1. 有边框时照片画在排版的 `contentRect` 上，不在计划的 `place × k`（审阅后；计划把位置取到文件的整像素，很小的照片上和命中框差到 13 css px，173-preview-export-parity 第 13 条）。R5 把命中框、深度调试图、图层都挪到计划的数上以后，`drawFramed` 的 `content` 可以去掉。
-  2. `renderPreviewAt` 有边框时按 `scale = 1` 计划再拉伸，和舞台一样；按 `scale` 计划时每道留白和照片各落在小尺寸的整像素上，相机差约 0.6 px（173-preview-export-parity 第 4 条 3.89 > 2）。
+  2. `renderPreviewAt(scale)` 有边框时按 `scale = 1` 计划再拉伸；按 `scale` 计划时每道留白和照片各落在小尺寸的整像素上，相机差约 0.6 px（173-preview-export-parity 第 4 条 3.89 > 2）。所以按 `scale` 那条路一直是拉伸的（173 第 1 到 5 条按它比文件）。R5 的 C5b 起舞台不再拉伸（有边框时是 W 宽的导出格子），`renderPreviewAt(null, { width: W })` 画同一份 W 宽的计划、不拉伸，173 第 11 条和 184 拿它比舞台；W 到了原尺寸或画不下时照旧走 `scale` 那条路。
   3. C2 的记忆键是 `basisKeyOf` 加裁剪的 `cx`、`cy`、`w`、`h`、`s1`、排版的尺寸和照片框的位置（计划的「`basisKeyOf` 加尺寸和框」在 0° 挪裁剪时不变）；`transition.js` 改了两处小的（`basisOf` 调导出的 `basisKeyOf`、`storedFramesOf`，过渡给出 `s1`），计划第 6 节把它列在「不改」里。面板上的数和按预览换的差约 1e-4（相对），不是计划写的 ≤ 6e-5。
   4. `paint` 比计划多收 `strength`（LUT 的强度，默认计划的）和 `camera`（舞台的机模和它的转向）；`depthMaskForView` 多收 `s1`。
   5. 贴纸描边停下 150 ms 再画、一帧一张，不按「大小变过约 1.25 倍」重画（P4、ST：按倍率重画时每个滚轮事件多 0.7 到 1.1 ms）。
@@ -2105,6 +2107,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 文件：`TextCanvas.jsx` 的 `TextLayerEl`、`StickerLayerEl`、`OverlayLayerEl` 只留命中框；图层像素由执行器画进 `PlanCanvas` 的图层层（底图与图层分层缓存，拖动只重画图层层）；`render/drawLayers.js` 成为唯一的图层画法；删 `TextCanvas` 的 `depthMask`、`getMaskUrl` 与 CSS mask；`editorTestApi.getLayerMask` 改读执行器的遮罩栅格。编辑态按 6.7：画布一直画正在输入的图层，contentEditable 透明，只给光标和选区。
 - 测试：`173-preview-export-parity` 把图层并进 `renderPreviewAt`；新用例「编辑中与失焦后像素相同」「光标落在画布字形之间」；`113-font-kerning`、`115-focus-layers`、`41-text-layer-panel`、`19-editor-layers`；拖动帧时间预算。
 - 行为：预览里的文字、贴纸与导出用同一套画法，编辑中也是。
+- C5b（产品负责人 2026-12-16 拍板「改产品，按导出格子画」）：有边框时舞台画 W 宽的导出的格子（W 是画板在屏幕上的设备像素宽），一比一，和存成 W 宽的文件逐像素一样（`render/stageLattice.js`、`state/useStageWidth.js`，计划见 `{ kind: "view", width }` 一条）。缩放、改窗口大小、开关图层面板时两张画布按同一个映射拉到排版的框上，停 150 ms 后换到新格子，底图画一次、图层按新密度做一次；平移不换格子。画板的高度和排版的框差一两个设备像素（竖幅最多三个），底边每个手势动两次（第一下和停下）。超过照片原尺寸、长边过 4096 或过 16 MP 时照旧拉伸（C6 裁到视口以前）。没边框的舞台不变；存的文件不变。界面缩放不是 100% 时底图画布和图层画布一样落在设备像素上。
 
 ### RC1 recipe 持久化、再次编辑与 MCP（F30、F20 收尾、N7 收尾、N8 收尾、N19）
 - 依赖：R2。
