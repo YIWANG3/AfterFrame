@@ -185,6 +185,7 @@ export default function App() {
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
   const audioPlayer = useRef(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const requestLightboxClose = useRef(null);
   // A phone or a tablet held upright (the web build): one pane at a time.
   const phoneLayout = usePhoneLayout();
   const { compact, touch } = phoneLayout;
@@ -1675,7 +1676,8 @@ export default function App() {
           audioPlayer.current?.audition(itemById.get(workspace.selectedAssetId));
           return true;
         }
-        setLightboxOpen((current) => !current);
+        if (lightboxOpen && !proofMode && requestLightboxClose.current) requestLightboxClose.current();
+        else setLightboxOpen((current) => !current);
         return true;
       case "lightbox.proof":
         setProofMode((current) => !current);
@@ -1747,7 +1749,8 @@ export default function App() {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
         if (!featureViewState.selected) return;
         event.preventDefault();
-        setLightboxOpen((current) => !current);
+        if (lightboxOpen && requestLightboxClose.current) requestLightboxClose.current();
+        else setLightboxOpen((current) => !current);
         return;
       }
       featureViewState.handleKey(event);
@@ -2344,7 +2347,8 @@ export default function App() {
           else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
         } : undefined}
         onClose={closeLightbox}
-        onEscape={() => (proofMode && !featureView ? setProofMode(false) : closeLightbox())}
+        closeRef={requestLightboxClose}
+        onEscape={proofMode && !featureView ? () => setProofMode(false) : undefined}
         onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
         // A feature view (stickers, discover) has a pane of its own kind.
         // What leads out of the lightbox (a tag's photos, the map) closes it.

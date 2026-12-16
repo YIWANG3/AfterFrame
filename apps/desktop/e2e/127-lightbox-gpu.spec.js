@@ -305,6 +305,25 @@ test("a photo outside the library is not opened", async () => {
   await expect.poll(live, { timeout: 10_000 }).toBe(0);
 });
 
+test("a zoomed canvas never shrinks to a sharp patch within the returning preview", async () => {
+  await ctx.window.emulateMedia({ reducedMotion: "no-preference" });
+  const card = ctx.window.locator(byImagePath(photos.full)).first();
+  await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await open("full");
+  await expectOnGpu();
+  await viewport().dblclick({ position: { x: 500, y: 350 } });
+  await expect(ctx.window.locator("[data-lightbox-photo]")).toHaveAttribute("data-lightbox-photo", "zoomed");
+  await expect(layer("gpu")).toHaveCSS("opacity", "1");
+  // Read the very first frame of the exit, before a slow runner can miss it.
+  const result = await layer("gpu").evaluate((canvas) => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    return [canvas.closest("[data-layer]").dataset.photoMotion, getComputedStyle(canvas).opacity,
+      getComputedStyle(document.querySelector('[data-lightbox-layer="preview"]')).visibility];
+  });
+  expect(result).toEqual(["return", "0", "visible"]);
+  await expect(viewport()).toHaveCount(0);
+});
+
 test("when the GPU goes away the photo becomes an <img>", async () => {
   await open("half");
   await expectOnGpu();
