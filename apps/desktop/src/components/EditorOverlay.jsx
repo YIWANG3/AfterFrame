@@ -29,6 +29,7 @@ import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
+import { pinnedShift } from "./editor/doc/boxes";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
@@ -401,21 +402,24 @@ export default function EditorOverlay({
   useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
   // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
   // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
-  // it draws them. A draft not let go of as the document got its text (the compositor's) is
-  // once the text is no longer typed in: drawn from the document again.
+  // it draws them; once the text is no longer typed in, from the document again.
   const [typedLayerId, setTypedLayerId] = useState(null);
   const typedBoxRef = useRef(null);
-  useLayoutEffect(() => () => {
-    if (typedLayerId !== null) layerCompositor.clearDraft(typedLayerId);
-  }, [typedLayerId, layerCompositor]);
-  // The text whose editor draws its words (risk 9's fallback, while an IME composes): the
-  // layer canvas leaves them out.
-  const [opaqueLayerId, setOpaqueLayerId] = useState(null);
   // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
   // while it is (R5's risk 18).
   const [resizedLayerId, setResizedLayerId] = useState(null);
   const layerCanvasRef = useRef(null);
-  const draftTyped = useCallback((id, text, from) => layerCanvasRef.current?.draft(id, text, from), []);
+  // The words typed drawn where the layout will put the text with them: one pinned to its
+  // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
+  // it, by its measure (pinnedShift), so that nothing moves as they go in.
+  const draftTyped = useCallback((id, text) => {
+    const doc = editRef.current.doc;
+    const layout = layoutRef.current;
+    const frame = frameOf(doc);
+    const node = (frame && layout?.resolved?.[frame.id]?.find((part) => part.id === id)) ?? placedOf(doc).find((own) => own.id === id);
+    const shift = node && layout?.size?.w > 0 ? pinnedShift(node, text, { measure: layoutMeasureRef.current }) : 0;
+    layerCanvasRef.current?.draft(id, text, shift ? { dx: shift / layout.size.w } : null);
+  }, [editRef, layoutRef]);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
@@ -1944,7 +1948,6 @@ export default function EditorOverlay({
                   wholePx={framed}
                   typed={typedLayerId}
                   typedBox={typedBoxRef}
-                  skip={opaqueLayerId}
                   resizing={resizedLayerId}
                   pictures={stickerImageCache}
                 />
@@ -1959,7 +1962,6 @@ export default function EditorOverlay({
                   onEditingChange={setTypedLayerId}
                   onDraft={draftTyped}
                   editBoxRef={typedBoxRef}
-                  onOpaqueChange={setOpaqueLayerId}
                   onResizingChange={setResizedLayerId}
                   pinnedSide={pinnedSide}
                   tool={tool}

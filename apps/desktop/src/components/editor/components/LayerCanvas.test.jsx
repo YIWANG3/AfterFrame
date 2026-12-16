@@ -75,7 +75,7 @@ function fakeCompositor() {
     fontsLoaded: () => { calls.fontsLoaded += 1; calls.order.push("fontsLoaded"); },
     pictureLoaded: (path) => { calls.pictureLoaded.push(path); },
     setDraft: (...args) => { calls.drafts.push(["set", ...args]); },
-    clearDraft: (id) => { calls.drafts.push(["clear", id]); },
+    clearDraft: (id) => { calls.drafts.push(["clear", id]); calls.order.push("clearDraft"); },
   };
 }
 
@@ -117,9 +117,9 @@ describe("LayerCanvas", () => {
     // The stage's corner is 0.25 css px (half a screen px) past a whole one: the canvas
     // goes 0.25 css px right of it, to the next.
     expect(r.log.find(([on, side]) => on === "c0" && side === "width")).toBeDefined();
-    const { x, y, width, height, area, hold, skip } = view;
+    const { x, y, width, height, area, hold } = view;
     expect([x, y, width, height]).toEqual([Math.round((100.3 - 0.25) * 2), Math.round(50.2 * 2), Math.round(600.4 * 2), Math.round(400.3 * 2)]);
-    expect([hold, skip]).toEqual([null, null]);
+    expect(hold).toBe(null);
     expect(area).toEqual({ x: 0, y: 0, width: Math.ceil(1000 * 2 + 1), height: Math.ceil(700 * 2 + 1) });
   });
 
@@ -163,8 +163,8 @@ describe("LayerCanvas", () => {
     expect(views()).toHaveLength(1);
     const moved = { x: 120.3, y: 50.2, width: 600.4, height: 400.3 };
     await show({ nodes, rect: moved });
-    await show({ nodes, rect: moved, skip: "t" });
-    expect(views().map(({ x, skip }) => [x, skip ? [...skip] : null])).toEqual([[200, null], [240, null], [240, ["t"]]]);
+    await show({ nodes, rect: moved, typed: "t" });
+    expect(views().map(({ x }) => x)).toEqual([200, 240, 240]);
   });
 
   it("are both on, and cannot be turned off but by a canvas given others", () => {
@@ -181,11 +181,11 @@ describe("LayerCanvas", () => {
     handle.trace(true);
     await show({ nodes, rect: at(120) });
     expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" } }], cut: false });
-    // The words typed in a text (its draft), and none of one left out (risk 9's fallback).
+    // The words typed in a text (its draft), and another's own.
     handle.trace(true);
     comp.answer({ drafts: { t: "Hi there" } });
-    await show({ nodes: [...nodes, { id: "u", layer: { ...text, id: "u", text: "Other" } }, { id: "p", layer: plain(0.2) }], rect: at(125), skip: "u" });
-    expect(handle.trace(false).composes.map(({ texts }) => texts)).toEqual([{ t: "Hi there", u: null }]);
+    await show({ nodes: [...nodes, { id: "u", layer: { ...text, id: "u", text: "Other" } }, { id: "p", layer: plain(0.2) }], rect: at(125) });
+    expect(handle.trace(false).composes.map(({ texts }) => texts)).toEqual([{ t: "Hi there", u: "Other" }]);
     comp.answer({ drafts: {} });
     // Not traced: nothing kept.
     await show({ nodes, rect: at(130) });
@@ -400,8 +400,8 @@ describe("LayerCanvas", () => {
       await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 } });
       expect(views()).toHaveLength(1);
       expect(handle.canvas.style.transform).not.toBe("");
-      await act(async () => handle.draft("t", "Hi!", { pinned: "left", edge: 0.2 }));
-      expect(comp.calls.drafts).toEqual([["set", "t", "Hi!", { pinned: "left", edge: 0.2 }]]);
+      await act(async () => handle.draft("t", "Hi!", { dx: 0.2 }));
+      expect(comp.calls.drafts).toEqual([["set", "t", "Hi!", { dx: 0.2 }]]);
       expect(views()).toHaveLength(2);
       expect(handle.canvas.style.transform).toBe("");
       await act(async () => handle.draft("t", null));
@@ -409,6 +409,15 @@ describe("LayerCanvas", () => {
       expect(views()).toHaveLength(3);
       await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, typed: "t" });
       expect(views()).toHaveLength(4);
+      // No longer typed in (Esc, or the editor taken down): its draft let go of before it is
+      // drawn again; and once the canvas is.
+      await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, typed: null });
+      expect(comp.calls.drafts.at(-1)).toEqual(["clear", "t"]);
+      expect(comp.calls.order.slice(-2)).toEqual(["clearDraft", "compose"]);
+      await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, typed: "u" });
+      const cleared = comp.calls.drafts.length;
+      await act(async () => root.render(null));
+      expect(comp.calls.drafts.slice(cleared)).toEqual([["clear", "u"]]);
     });
 
     it("loads the face of letters typed that has not loaded, and has what was made in the one standing in made again once it has", async () => {
@@ -439,7 +448,7 @@ describe("LayerCanvas", () => {
       const [dx, dy] = translateOf(typedBox.current);
       expect(dx).toBeCloseTo(0.15, 9);
       expect(dy).toBeCloseTo(-0.1, 9);
-      // None typed in, or one drawn behind the subject (no place it was put about): where it is.
+      // None drawn (no place it was put about): where it is.
       comp.answer({ nodes: [{ id: "t", drawn: true, box: { x: 960.3, y: 479.8, width: 80, height: 40 } }] });
       await show({ nodes: [{ id: "t", layer: text }], wholePx: false, typed: "t", typedBox, rect: { x: 100.3, y: 50.2, width: 600.4, height: 400.4 } });
       expect(typedBox.current.style.translate).toBe("");

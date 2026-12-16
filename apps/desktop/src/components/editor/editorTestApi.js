@@ -657,8 +657,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // stage's px (the compositor's occlusionOf), white where the layer shows; also for one
     // none of which fell on the output (wholly past its edge). The same url for the same
     // depth, the photo where it is, the output as large, wherever it is panned to. Null for
-    // a layer the layer canvas did not compose behind the subject (in front, typed in, none
-    // on the stage, the tool not one of the layers').
+    // a layer the layer canvas did not compose behind the subject (in front, none on the
+    // stage, the tool not one of the layers').
     getLayerMask: async (id) => {
       const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
       const hid = shown?.occluded ? h.layerCompositor?.occlusionOf(id) : null;
@@ -944,7 +944,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // size, the bytes of the pictures kept, how many of them were made before their font
     // had loaded (provisional); and of the last compose, each node in the order
     // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
-    // in css px of the page, a wash's what it covers; skipped: the text typed in); and
+    // in css px of the page, a wash's what it covers); and
     // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
     // layers go by the layout). Null while there is none (a tool that does not edit layers).
     getLayerCanvas: () => {

@@ -524,30 +524,37 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes.filter(({ drawn }) => drawn).map(({ id }) => id)).toEqual(["c", "d"]);
     });
 
-    it("grows a draft from the edge its text is pinned to, as wide as its words measure; one turned from its middle", () => {
+    it("draws a draft moved across by as much as it is given (where the layout will put it), else where its text is", () => {
       const { ctx, comp, view } = setup();
-      const words = "Hello there, typed";
-      for (const [pinned, edge] of [["left", 0.3], ["right", 0.7]]) {
-        comp.setDraft("t", words, { pinned, edge });
+      for (const dx of [0.125, -0.25]) {
+        comp.setDraft("t", "Hello there, typed", { dx });
         comp.compose(ctx, [node(text({ text: "Hello", x: 0.5 }))], view);
-        const { box, at } = comp.stats().nodes[0];
-        // The block is put on a whole px: up to half of one off the edge.
-        const side = pinned === "left" ? box.x : box.x + box.width;
-        expect(Math.abs(side - edge * W), pinned).toBeLessThanOrEqual(0.5);
-        expect(box.width, pinned).toBeGreaterThan(300);
-        expect(at[0], pinned).toBeCloseTo(pinned === "left" ? edge * W + box.width / 2 : edge * W - box.width / 2, 6);
+        expect(comp.stats().nodes[0].at[0]).toBeCloseTo((0.5 + dx) * W, 9);
       }
-      comp.setDraft("t", words, { pinned: "left", edge: 0.3 });
-      comp.compose(ctx, [node(text({ text: "Hello", x: 0.5, rotation: 10 }))], view);
+      comp.setDraft("t", "Hello there, typed");
+      comp.compose(ctx, [node(text({ text: "Hello", x: 0.5 }))], view);
       expect(comp.stats().nodes[0].at[0]).toBeCloseTo(0.5 * W, 9);
     });
 
-    it("says about what place each node placed in front was put (at), and none for one skipped", () => {
-      const { ctx, comp, view } = setup();
-      comp.compose(ctx, [node(text({ id: "a", x: 0.25, y: 0.75 })), node(text({ id: "b", text: "b" }))], { ...view, x: 3, y: 4, skip: new Set(["b"]) });
-      const [a, b] = comp.stats().nodes;
-      expect(a.at).toEqual([3 + 0.25 * W, 4 + 0.75 * H]);
-      expect(b.at).toBeUndefined();
+    it("lets go of the picture of a draft another has taken the place of, and of none drawn from", () => {
+      const nodes = [node(text({ id: "t", text: "Hello" })), node(text({ id: "u", text: "Hello t", y: 0.2 }))];
+      const typedIn = (keys) => {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, nodes, view);
+        for (const typed of keys) {
+          comp.setDraft("t", typed);
+          comp.compose(ctx, nodes, view);
+        }
+        return { ctx, comp, view };
+      };
+      // What is kept a key at a time: the document's, u's (which "Hello t" was the same
+      // picture as: kept) and the last draft's, as with that draft alone.
+      const { ctx, comp, view } = typedIn(["Hello t", "Hello ty", "Hello typ", "Hello type"]);
+      expect(comp.stats().bytes).toBe(typedIn(["Hello type"]).comp.stats().bytes);
+      // The document caught up with: drawn from the last draft's picture, none made.
+      const caught = [node(text({ id: "t", text: "Hello type" })), nodes[1]];
+      // (Made so far: the two, and three of the four drafts: "Hello t" was u's.)
+      expect(comp.compose(ctx, caught, view).rasters).toBe(5);
     });
   });
 
@@ -618,7 +625,7 @@ describe("layerCompositor", () => {
   });
 
 
-  describe("held, skipped (the stage's: R5's C4)", () => {
+  describe("held (the stage's: R5's C4)", () => {
     it("makes nothing held that it has a picture of from before, drawn from that stretched; made once it is not held", () => {
       const { r, ctx, comp } = setup();
       const nodes = [node(text({ id: "a", text: "a" })), node(sticker({ id: "s", outlineWidth: 16 }))];
@@ -678,20 +685,6 @@ describe("layerCompositor", () => {
       expect(since(r, from).some(([on, method]) => on === "c0.ctx" && method === "scale")).toBe(false);
     });
 
-    it("draws a skipped text's background on the target, and not its words: nothing made", () => {
-      const { r, ctx, comp, view } = setup();
-      const from = r.log.length;
-      const nodes = [node(text({ id: "bg", bgMode: "solid", bgColor: "#102030" })), node(text({ id: "bare", text: "bare", y: 0.2 }))];
-      expect(comp.compose(ctx, nodes, { ...view, skip: new Set(["bg", "bare"]) })).toEqual({ draws: 0, rasters: 0, settled: true });
-      const log = since(r, from);
-      expect(log.filter(([on, method]) => on === "c0.ctx" && (method === "drawImage" || method === "fillText"))).toEqual([]);
-      expect(log.filter(([on, method]) => on === "c0.ctx" && (method === "fill" || method === "fillRect")).length).toBeGreaterThan(0);
-      expect(comp.stats().nodes).toEqual([{ id: "bg", drawn: false, occluded: false, skipped: true }, { id: "bare", drawn: false, occluded: false, skipped: true }]);
-      // The bare one draws nothing at all.
-      const again = r.log.length;
-      comp.compose(ctx, [nodes[1]], { ...view, skip: new Set(["bare"]) });
-      expect(since(r, again).filter(([on, method]) => on === "c0.ctx" && !["save", "restore", "translate", "font", "textAlign", "textBaseline", "textRendering", "letterSpacing"].includes(method))).toEqual([]);
-    });
   });
 
   describe("where each node's block is (stats' box)", () => {
@@ -976,6 +969,16 @@ describe("layerCompositor", () => {
       expect([after.x - before.x, after.y - before.y, after.width, after.height]).toEqual([40, -15, before.width, before.height]);
     });
 
+    it("says about what place each node was put (at), in front and behind the subject", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(text({ id: "a", x: 0.25, y: 0.75 })), node(text({ id: "b", text: "b", x: 0.5, y: 0.5, zPosition: 0.5 }))];
+      comp.compose(ctx, nodes, { ...view, x: 3, y: 4, depth: depthOf(r) });
+      const [a, b] = comp.stats().nodes;
+      expect(a.at).toEqual([3 + 0.25 * W, 4 + 0.75 * H]);
+      expect(b.occluded).toBe(true);
+      expect(b.at).toEqual([3 + 0.5 * W, 4 + 0.5 * H]);
+    });
+
     it("draws a node behind the subject not made at this density yet from the picture it had, stretched, where the target's would be", () => {
       const depthAt = (r, w, h) => ({ ...depthOf(r), matrix: [w / 4, 0, 0, 0, h / 4, 0, 0, 0, 1] });
       const back = text({ id: "back", text: "Back", x: 0.25, y: 0.25 });
@@ -992,7 +995,7 @@ describe("layerCompositor", () => {
       };
       const behind = lands(true);
       const before = lands(false);
-      expect(behind.stats.nodes[0]).toEqual({ id: "back", drawn: true, occluded: true, density: W, stale: true, box: expect.any(Object) });
+      expect(behind.stats.nodes[0]).toEqual({ id: "back", drawn: true, occluded: true, density: W, stale: true, box: expect.any(Object), at: expect.any(Array) });
       // Its block where the target's is: drawn twice as large about its place.
       for (const side of ["x", "y", "width", "height"]) expect(behind.stats.nodes[0].box[side]).toBeCloseTo(before.stats.nodes[0].box[side], 6);
       // Made once at W (the first compose made the front one only), once stretched at 2W.

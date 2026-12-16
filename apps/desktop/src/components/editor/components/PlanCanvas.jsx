@@ -355,7 +355,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * compositor's draft) drawn at once, made whatever the budget, and the face of letters
  * typed that has not loaded loaded; its editor (`typedBox`, TextCanvas's) moved to where its
  * words are drawn, by the part of a px they were put on a whole px by (4.1), and the
- * output's box in a frame by.
+ * output's box in a frame by. The draft is let go of once the text is no longer typed in
+ * (`typed` another, or null): the document's words drawn.
  *
  * @param {object} p
  *   compositor  createLayerCompositor's
@@ -371,8 +372,6 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *   typed       the id of the text typed in (TextCanvas's editor), or null
  *   typedBox    a ref to the element its editor is placed by, or null: moved (its CSS
  *               `translate`) to where its words are drawn
- *   skip        the id of a text whose words are left out (its editor draws them: risk 9's
- *               fallback, TextCanvas's), or null
  *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
  *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
@@ -382,11 +381,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
  *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts }] (held: true
  *               for all; sizes: a text's fontSize, a sticker's scale, by id; texts: the words
- *               each text was drawn with, its draft's or its own, null for one left out), and
- *               whether more came
+ *               each text was drawn with, its draft's or its own), and whether more came
  */
 export function LayerCanvas({
-  compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, skip = null, resizing = null, pictures,
+  compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, resizing = null, pictures,
   fallbacks = LAYER_CANVAS_FALLBACKS, ref,
 }) {
   const canvasRef = useRef(null);
@@ -395,7 +393,7 @@ export function LayerCanvas({
   // how many of its px a css px is: { key, x, y, density, W, H }.
   const placeRef = useRef(null);
   // What was last drawn: { width, dpr, view, place (placeRef's key), density, what it showed
-  // (nodes, depth, skip, wholePx), transformed: the CSS stretch { tx, ty, k } or null }.
+  // (nodes, depth, typed, wholePx), transformed: the CSS stretch { tx, ty, k } or null }.
   const drawnRef = useRef(null);
   // The draw once what is held has been still (settle), the next frame's while there are
   // pictures still to make (frame), until when the output's size is held (zoomUntil), and
@@ -507,7 +505,7 @@ export function LayerCanvas({
     // the depth, the text typed in or its words (a frame's slider, a layer put in as the size
     // settles, a key: the last drawing has not got them). Those are drawn held.
     if (!fresh && hold === true && fallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
-      && last.nodes === nodes && last.depth === depth && last.skip === skip && last.typed === typed && last.wholePx === wholePx) {
+      && last.nodes === nodes && last.depth === depth && last.typed === typed && last.wholePx === wholePx) {
       const k = view.width / last.view.width;
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
       canvas.style.transformOrigin = "0 0";
@@ -529,7 +527,7 @@ export function LayerCanvas({
       field: depth.field, feather: depth.feather, placement: depth.placement, ...depthOnTarget(depth, depth.planSize, view.width, view.height),
     };
     const { rasters } = compositor.compose(ctx, nodes, {
-      ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
+      ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
       panning: now < timers.current.panUntil,
     });
     const { queued, waiting, nodes: drawn, drafts } = compositor.stats();
@@ -539,11 +537,11 @@ export function LayerCanvas({
       trace.composes.push({
         rasters, held: hold === true ? true : hold ? [...hold] : null,
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
-        texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, id === skip ? null : drafts[id] ?? layer.text])),
+        texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
       });
     }
     drawnRef.current = {
-      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, typed, wholePx, transformed: null,
+      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, typed, wholePx, transformed: null,
     };
     placeTyped(drawn, view, place);
     if (queued > 0) nextFrame();
@@ -617,12 +615,17 @@ export function LayerCanvas({
     fonts.addEventListener("loadingdone", loaded);
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
+  // The draft of a text no longer typed in let go of (one the document did not catch up
+  // with: Esc, or the editor taken down), before it is drawn (the effect below).
+  useLayoutEffect(() => () => {
+    if (typed !== null) compositor.clearDraft(typed);
+  }, [typed, compositor]);
   // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
-  // screen, the depth, the text typed in, one whose words are left out.
+  // screen, the depth, the text typed in.
   const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
   useLayoutEffect(() => {
     latest.current.draw();
-  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, typed, skip]);
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, typed]);
 
   // Its backing let go of once it is unmounted (useBackingReleased), and its timers at once;
   // the compositor's pictures are the editor's, kept.
@@ -670,8 +673,8 @@ export function LayerCanvas({
         settled: stats.settled && !holding,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
         provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
-        nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, skipped }) => ({
-          id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, ...(skipped ? { skipped } : null),
+        nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded }) => ({
+          id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded,
         })),
       };
     },

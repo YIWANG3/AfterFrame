@@ -6,13 +6,13 @@
 // StrictMode too. React renders into a small stand-in of the page: what the editor needs of
 // it (its words written and read, focus, a selection), events are its handlers called.
 
-import { act, StrictMode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { act, StrictMode, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recorder } from "./render/testing/recordingContext";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { LayerCanvas } from "./components/PlanCanvas";
-import TextCanvas, { TEXT_EDIT_FALLBACKS } from "./TextCanvas";
+import TextCanvas from "./TextCanvas";
 
 const HTML = "http://www.w3.org/1999/xhtml";
 const ACCENT = "rgb(210, 160, 90)";
@@ -116,38 +116,33 @@ afterEach(async () => {
 });
 
 // The stage as the editor wires it (EditorOverlay): the layer canvas draws the words typed
-// (the compositor's draft), moves the editor to where it draws them and leaves out the words
-// of one whose editor draws them; a draft is let go of once its text is no longer typed in.
-// `seen` gets what it does: the steps made, the compositor, the editor's box.
-function Stage({ initial, fallbacks = TEXT_EDIT_FALLBACKS, pinned = null, seen }) {
+// (the compositor's draft), moves the editor to where it draws them, and lets the draft go
+// once its text is no longer typed in. `seen` gets what it does: the steps made, the
+// compositor, the editor's box.
+function Stage({ initial, pinned = null, seen }) {
   const [layers, setLayers] = useState(initial);
   const [image, setImage] = useState(IMAGE);
   const [typed, setTyped] = useState(null);
-  const [opaque, setOpaque] = useState(null);
   const compositor = useMemo(() => createLayerCompositor({ isLoaded: () => true, now: () => 0 }), []);
   const canvasRef = useRef(null);
   const boxRef = useRef(null);
-  useLayoutEffect(() => () => {
-    if (typed !== null) compositor.clearDraft(typed);
-  }, [typed, compositor]);
-  Object.assign(seen, { compositor, boxRef, setLayers, setImage, opaque });
+  Object.assign(seen, { compositor, boxRef, setLayers, setImage });
   const nodes = useMemo(() => layers.map((one) => ({ id: one.id, layer: one })), [layers]);
   return (
     <div>
-      <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} skip={opaque} pictures={new Map()} />
+      <LayerCanvas ref={canvasRef} compositor={compositor} nodes={nodes} rect={image} size={STAGE} typed={typed} typedBox={boxRef} pictures={new Map()} />
       <TextCanvas
         tool="text" layers={layers} selectedIds={new Set()} imageRect={image} onSelectionChange={() => {}} pinnedSide={() => pinned}
         onPatch={(patch) => setLayers((was) => was.map((one) => ({ ...one, ...patch[one.id] })))}
         onLayersCommit={() => { seen.steps += 1; }}
-        onEditingChange={setTyped} onDraft={(id, text, from) => canvasRef.current?.draft(id, text, from)} editBoxRef={boxRef}
-        onOpaqueChange={setOpaque} fallbacks={fallbacks}
+        onEditingChange={setTyped} onDraft={(id, text) => canvasRef.current?.draft(id, text)} editBoxRef={boxRef}
       />
     </div>
   );
 }
-async function stage(initial, { strict = false, fallbacks, pinned } = {}) {
+async function stage(initial, { strict = false, pinned } = {}) {
   const seen = { steps: 0 };
-  const tree = <Stage initial={initial} fallbacks={fallbacks} pinned={pinned} seen={seen} />;
+  const tree = <Stage initial={initial} pinned={pinned} seen={seen} />;
   await act(async () => root.render(strict ? <StrictMode>{tree}</StrictMode> : tree));
   return seen;
 }
@@ -157,10 +152,11 @@ async function startTyping(id = "t") {
   await fire(boxOf(id), "onDoubleClick");
   return editorOf();
 }
-// Words typed in the editor: what the page leaves in it, and its input event.
-async function type(editor, words) {
+// Words typed in the editor: what the page leaves in it, and its input event (`composing`:
+// an IME's, not done).
+async function type(editor, words, { composing = false } = {}) {
   editor.childNodes = [Object.assign(new FakeText(words), { parentNode: editor })];
-  await fire(editor, "onInput");
+  await fire(editor, "onInput", { nativeEvent: { isComposing: composing } });
 }
 const drawnWords = (from) => r.log.slice(from).filter(([, method]) => method === "fillText").map(([, , words]) => words);
 
@@ -234,14 +230,17 @@ describe.each([false, true])("typed in on the stage (StrictMode %s)", (strict) =
 
   it("left as it was entered, makes no step", async () => {
     const seen = await stage([layer({ text: "Two\nlines\n" })], { strict });
+    // A last line break is one more on the page (P5), in the box (a line as the canvas draws
+    // it) and in the editor.
+    expect(boxOf("t").childNodes[0].textContent).toBe("Two\nlines\n\n");
     const editor = await startTyping();
-    // A last line break is one more on the page (P5).
     expect(editor.textContent).toBe("Two\nlines\n\n");
     await type(editor, "Two\nlines!\n\n");
     await type(editor, "Two\nlines\n\n");
     await fire(editor, "onBlur");
     expect(editorOf()).toBe(null);
     expect(seen.steps).toBe(0);
+    expect(boxOf("t").childNodes[0].textContent).toBe("Two\nlines\n\n");
   });
 
   it("left with Escape, makes no step and draws the text as it was", async () => {
@@ -267,21 +266,21 @@ describe("an IME composing", () => {
     expect(seen.steps).toBe(0);
   });
 
-  it("changes nothing of the editor's look; with risk 9's fallback, has it draw its words and the canvas leave them out meanwhile", async () => {
-    let seen = await stage([layer()]);
-    let editor = await startTyping();
-    await fire(editor, "onCompositionStart");
-    expect([seen.opaque, editor.style.WebkitTextFillColor]).toEqual([null, "transparent"]);
-    await act(async () => root.render(null));
-
-    seen = await stage([layer({ fillColor: "#ff0000" })], { fallbacks: { ...TEXT_EDIT_FALLBACKS, opaqueWhileComposing: true } });
-    editor = await startTyping();
-    await fire(editor, "onCompositionStart");
-    expect(seen.opaque).toBe("t");
-    expect(editor.style.WebkitTextFillColor).toBe("rgba(255,0,0,1)");
-    expect(seen.compositor.stats().nodes.map(({ id, skipped }) => [id, !!skipped])).toEqual([["t", true]]);
+  it("changes nothing of the editor's look, and has the page shape the line whole at each input but one composing", async () => {
+    await stage([layer()]);
+    const editor = await startTyping();
+    const features = [];
+    const shaped = () => features.push(editor.style.fontFeatureSettings ?? "");
+    await type(editor, "Hello t");
+    shaped();
+    await type(editor, "Hello ty");
+    shaped();
+    await type(editor, "Hello ty\u3042", { composing: true });
+    shaped();
     await fire(editor, "onCompositionEnd");
-    expect([seen.opaque, editor.style.WebkitTextFillColor]).toEqual([null, "transparent"]);
-    expect(seen.compositor.stats().nodes.map(({ id, skipped }) => [id, !!skipped])).toEqual([["t", false]]);
+    shaped();
+    // Set and taken off by turns: each another than before, and never a look.
+    expect(features).toEqual(['"dlig" 0', "", "", '"dlig" 0']);
+    expect([editor.style.color, editor.style.WebkitTextFillColor, editor.style.caretColor]).toEqual([ACCENT, "transparent", ACCENT]);
   });
 });

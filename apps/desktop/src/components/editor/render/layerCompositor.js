@@ -34,8 +34,7 @@
 // and density, drawn from that stretched (a wheel zoom, the window, a sticker with an
 // outline or shadows resized: made once that has stopped; one whose words, colours or the
 // like changed too is made);
-// `view.skip` (a Set of ids) draws a text's background and not its words (the one typed in,
-// while its editor shows them: risk 9's fallback, TextCanvas's). `view.panning`: the target
+// `view.panning`: the target
 // is being moved (a pan), and an occluded picture made where it was at another part of a px
 // is drawn moved by whole px, not made again; without it, it is made again where the target
 // is now. stats().nodes[].box is where a node's block (a text's lines, a sticker's picture;
@@ -43,7 +42,8 @@
 //
 // Drafts (4.3, R5's C5): a text typed and not in the document yet (setDraft) is drawn for the
 // node's words, made in the compose after it is set whatever the budget, and let go of once
-// the document has it.
+// the document has it. The picture of a draft another has taken the place of is let go of
+// once nothing draws from it: one a key, the words typed are not kept a key at a time.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
@@ -148,6 +148,7 @@ export function createLayerCompositor({
   // data: URL of its PNG, megabytes, written into a key at each compose otherwise.
   const pathIds = new Map();
   const drafts = new Map(); // node id → { text, from }: the text typed (setDraft)
+  const draftKeys = new Map(); // node id → the key of the picture last made of its draft
   const fields = new WeakMap(); // depth field → a number of its own
   let fieldCount = 0;
   let measuring = null;
@@ -198,6 +199,7 @@ export function createLayerCompositor({
     hidOf.clear();
     caps.clear();
     pathIds.clear();
+    draftKeys.clear();
     if (measuring) releaseCanvasImage(measuring.canvas);
     measuring = null;
   }
@@ -258,14 +260,12 @@ export function createLayerCompositor({
     const { fontSize, letterSpacing } = setTextHead(ctx, layer, W);
     return { font: ctx.font, letterSpacing, measured: measureText(ctx, layer, fontSize) };
   }
-  // A text with its draft (setDraft) for its words, on a target W px wide: where it is pinned
-  // across (`from`, and not turned), its place moved so that its block keeps that edge as its
-  // width is now (4.3: grown from that edge, as the editor grows), else where it is.
-  function drafted(layer, { text, from }, W) {
+  // A text with its draft (setDraft) for its words: moved across by `from.dx` (a fraction of
+  // the target's width), where the layout will put it with those words (one pinned to an edge
+  // across keeps that edge: 4.3, grown from it as the editor grows), else where it is.
+  function drafted(layer, { text, from }) {
     const typed = { ...layer, text };
-    if (!from || layer.rotation) return typed;
-    const half = headOf(typed, W).measured.tw / (2 * W);
-    return { ...typed, x: from.pinned === "left" ? from.edge + half : from.edge - half };
+    return from?.dx ? { ...typed, x: layer.x + from.dx } : typed;
   }
   // Where a node draws about its place at W: its picture's box, and a text's background as
   // the node has it now (`measured`, its text's at W). The background is not of the picture
@@ -302,7 +302,6 @@ export function createLayerCompositor({
       const had = lastOf.get(item.id);
       return !!had && !had.released && had.look === lookOf(item.layer);
     };
-    const skip = given.skip ?? null;
     // A draft the document has caught up with is let go of (4.3): drawn from the plan.
     for (const { id, layer } of nodes) if (drafts.get(id)?.text === layer.text) drafts.delete(id);
 
@@ -310,10 +309,9 @@ export function createLayerCompositor({
     const items = nodes.map(({ id, layer: given }) => {
       const text = given.type !== "overlay" && given.type !== "sticker";
       const draft = text ? drafts.get(id) : null;
-      const layer = draft ? drafted(given, draft, view.width) : given;
+      const layer = draft ? drafted(given, draft) : given;
       if (layer.type === "overlay") return { id, layer, wash: true };
       const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height], draft: !!draft };
-      if (text && skip?.has(id)) return { ...item, skipped: true };
       if (layer.type === "sticker") {
         item.picture = pictureOf(layer, pictures);
         if (!item.picture) {
@@ -324,7 +322,7 @@ export function createLayerCompositor({
       settle(item, view.width);
       return item;
     });
-    const drawable = items.filter((item) => !item.wash && !item.missing && !item.skipped);
+    const drawable = items.filter((item) => !item.wash && !item.missing);
 
     // Over what may be kept: the nodes seen furthest from the middle at half the density,
     // until what is seen fits.
@@ -372,16 +370,11 @@ export function createLayerCompositor({
     for (const item of items) {
       const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
       report.push(record);
-      if (record.occluded && !item.skipped) hidOf.set(item.id, hiddenBy(item.layer, view));
+      if (record.occluded) hidOf.set(item.id, hiddenBy(item.layer, view));
       if (item.wash) {
         if (!record.occluded) drawWashAt(ctx, item.layer, view);
         record.drawn = !record.occluded || occludedWash(ctx, item, view, inUse);
         if (record.drawn) record.box = washBox(item.layer, view);
-      } else if (item.skipped) {
-        // Its background, as the file draws it (beginLayer), and not its words.
-        Object.assign(record, { occluded: false, skipped: true });
-        beginLayer(ctx, item.layer, view.width, item.at[0], item.at[1]);
-        ctx.restore();
       } else {
         const had = lastOf.get(item.id);
         const entry = item.entry ?? (had && !had.released ? had : null);
@@ -392,7 +385,7 @@ export function createLayerCompositor({
         if (record.occluded) {
           const box = occludedNode(ctx, item, entry, view, inUse);
           record.drawn = !!box;
-          if (box) record.box = box;
+          if (box) Object.assign(record, { box, at: item.at });
         } else {
           record.box = place(ctx, item, entry, view.width, item.at);
           record.at = item.at;
@@ -405,6 +398,14 @@ export function createLayerCompositor({
     // first, none of those drawn now nor those near that it has room for.
     for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
     for (const item of drawable) if (item.near && item.entry) inUse.add(item.entry);
+    // A draft's picture of before (a key before) that nothing draws from now, let go of.
+    for (const item of drawable) {
+      if (!item.draft || !item.entry) continue;
+      const before = kept.get(draftKeys.get(item.id));
+      if (before && before !== item.entry && !inUse.has(before)) forget(draftKeys.get(item.id));
+      draftKeys.set(item.id, item.key);
+    }
+    for (const id of [...draftKeys.keys()]) if (!drafts.has(id)) draftKeys.delete(id);
     for (const [key, entry] of kept) {
       if (bytes <= maxBytes) break;
       if (!inUse.has(entry)) forget(key);
@@ -651,8 +652,8 @@ export function createLayerCompositor({
      *  occluded pictures made, the bytes kept; of the last compose, whether it was settled
      *  and over budget, the stickers it waits for, how many it had yet to make (`queued`:
      *  none held), and each node (whether drawn, at what density, behind the subject, from a
-     *  picture of before, skipped; where its block went on ctx, `box`, and one placed in
-     *  front, about what place, `at`, ctx px); the drafts' texts by id; how many
+     *  picture of before; where its block went on ctx, `box`, and about what place, `at`,
+     *  ctx px); the drafts' texts by id; how many
      *  of the pictures kept were made before their face had loaded (`provisional`). */
     stats: () => ({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
@@ -664,8 +665,7 @@ export function createLayerCompositor({
      *  and the matrix and clip it is put on the target with, in the target's px (its size
      *  `width` × `height`), whatever its place on ctx, and whether or not any of it fell on
      *  the target (a node wholly past the artboard's edge is hidden by the target's edge,
-     *  none of it drawn); null for one composed in front, typed in, or none since it was
-     *  let go of. */
+     *  none of it drawn); null for one composed in front, or none since it was let go of. */
     occlusionOf: (id) => {
       const hid = hidOf.get(id);
       if (!hid) return null;
@@ -674,9 +674,9 @@ export function createLayerCompositor({
     },
     /** A text typed and not in the document yet (4.3, C5): drawn for the node's words, made
      *  in the next compose whatever its budget, until the document has that text (or
-     *  clearDraft). `from` { pinned: "left" | "right", edge }: a text pinned across to that
-     *  edge (a fraction of the target's width, as its x), grown from it; null: where it is,
-     *  grown from its middle. */
+     *  clearDraft). `from` { dx }: how far across the layout will move it with those words
+     *  (a fraction of the target's width; one pinned to its left or right keeps that edge:
+     *  EditorOverlay's, doc/boxes.pinnedShift); null: where it is. */
     setDraft: (id, text, from = null) => { drafts.set(id, { text: String(text), from }); },
     /** The draft let go of (Esc, or the text put in the document): the document's text
      *  drawn again. */
