@@ -380,7 +380,8 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // its own plan; how far that is from a save at the screen's size (on a software canvas a
 // glow a px narrower) is LIMIT's, against the file. A break of the stage's own (its
 // output's corner rounded to a whole px with no frame) read 1.19 for the sticker in CI's
-// window, the texts unmoved (put on whole px either way). In a
+// window, the texts unmoved (put on whole px either way), and 7.37 for the outlined text at
+// 1024 × 684 (its corner's y 0.45 past a whole px, not 0.95). In a
 // frame the case checks that the plan is drawn at the stage's size (`drawnAt`): with 5 %
 // margins the plan drawn at the panel window's width was a row taller than the stage's
 // artboard (FramedCanvas rounds the layout's height, renderPreviewAt the width's scale), and
@@ -994,9 +995,11 @@ const INK_WIDTH = 0.5;
 // held to the plan's glyph for glyph too: the mean difference over the text's box where
 // either has ink (inkApart), to PLAN_LIMIT (3's). Read 0 in every window; that build 77.33
 // (CI's), 82.83 (default), 76.69 (panel); the plan drawn at the scale's (3's, until
-// 2026-12-16) 1.06 with the panel open. It holds only where the stage is composited in
-// sRGB, as the plan is drawn (helpers/app.js's --force-color-profile=srgb): a launch given
-// Display P3 read 11.46 in CI's window, its magenta edges blended paler.
+// 2026-12-16) 1.06 with the panel open. Both checks hold only where the stage is composited
+// in sRGB, as the plan is drawn (helpers/app.js's --force-color-profile=srgb): without it, a
+// worker's last three of four launches here were given Display P3 and read 160 against 162
+// wide and 11.46 apart in CI's window, their magenta edges blended paler and out of
+// isMagenta (its first, in sRGB, 162 and 0).
 // What a text's first drawing was made of: put in, and read from the layer canvas once it
 // is drawn; null if it is not within 5 s. `face` is what document.fonts.check is asked.
 async function firstDrawn(layer, face) {
