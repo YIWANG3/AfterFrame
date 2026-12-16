@@ -195,7 +195,12 @@ test("cancellation, an invalid target and a full volume leave existing files int
   }
 });
 
-async function exportCollection(ctx, row, target, defaultName) {
+async function expectCollectionExport(ctx, row, target, defaultName, expected) {
+  // A filesystem without hard links can expose a file during the exclusive
+  // copy. Wait for this export's completion, even for repeated row counts.
+  const unit = expected.length === 1 ? "item" : "items";
+  const done = ctx.window.getByText(`Exported ${expected.length} ${unit} to CSV`, { exact: true });
+  await expect(done).toHaveCount(0);
   await savePanel(ctx, target);
   await row.click({ button: "right" });
   await ctx.window.locator('[data-menu-item="export-csv"]').click();
@@ -203,8 +208,9 @@ async function exportCollection(ctx, row, target, defaultName) {
     title: "Export Collection as CSV",
     defaultPath: `Selection - ${defaultName}.csv`,
   });
-  await expect.poll(() => fs.existsSync(target)).toBe(true);
-  return fs.readFileSync(target, "utf8").split("\r\n").slice(1, -1);
+  await expect(done).toBeVisible();
+  const lines = fs.readFileSync(target, "utf8").split("\r\n");
+  expect(lines).toEqual(['\uFEFF"File name","Rating","Flag"', ...expected, ""]);
 }
 
 test("sidebar and manager export entire collections and live smart rules without leaving the current view", async () => {
@@ -247,8 +253,8 @@ test("sidebar and manager export entire collections and live smart rules without
     const picked = '"set-204.jpg",5,"Pick"';
     const direct = stems.slice(0, -1).map((stem) => `"${stem}.jpg",0,"No Flag"`);
     const out = (name) => path.join(userDataDir, name + ".csv");
-    expect(await exportCollection(ctx, folder, out("all"), "Tokyo - West")).toEqual([picked, ...direct]);
-    expect(await exportCollection(ctx, smart, out("before"), "Stars")).toEqual([picked]);
+    await expectCollectionExport(ctx, folder, out("all"), "Tokyo - West", [picked, ...direct]);
+    await expectCollectionExport(ctx, smart, out("before"), "Stars", [picked]);
     await expect(search).toHaveValue("001-red");
     await expect(red).toHaveAttribute("data-selected", "true");
 
@@ -257,7 +263,7 @@ test("sidebar and manager export entire collections and live smart rules without
     await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
     await expect(smart.locator("span.tabular-nums")).toHaveText("2");
     const rated = ['"001-red.jpg",4,"No Flag"', picked];
-    expect(await exportCollection(ctx, smart, out("after"), "Stars")).toEqual(rated);
+    await expectCollectionExport(ctx, smart, out("after"), "Stars", rated);
 
     await savePanel(ctx, out("empty"));
     await w.locator('[data-smart-collection="none197"]').click({ button: "right" });
@@ -274,11 +280,11 @@ test("sidebar and manager export entire collections and live smart rules without
     await w.getByTestId("sidebar-more-collections").click();
     await w.getByTestId("sidebar-manage-folders").click();
     const manualCard = w.locator('[data-folder-id="set197"]');
-    expect(await exportCollection(ctx, manualCard, out("direct"), "Tokyo - West")).toEqual(direct);
+    await expectCollectionExport(ctx, manualCard, out("direct"), "Tokyo - West", direct);
     await expect(manualCard).toBeVisible();
     await w.getByTestId("manager-tab-smart").click();
     const smartCard = w.locator('[data-manager-smart="rated197"]');
-    expect(await exportCollection(ctx, smartCard, out("manager"), "Stars")).toEqual(rated);
+    await expectCollectionExport(ctx, smartCard, out("manager"), "Stars", rated);
     await expect(smartCard).toBeVisible();
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);

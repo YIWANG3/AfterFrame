@@ -635,6 +635,7 @@
     "collectionTitle": "Export Collection as CSV",
     "collectionName": "Selection - {{name}}.csv",
     "empty": "This collection has no items to export.",
+    "collectionSaveFailed": "Could not export the collection to CSV",
     "collectionFailed": "Could not load the collection for export.",
     "title": "Export Selection as CSV",
     "defaultName": "Selection.csv",

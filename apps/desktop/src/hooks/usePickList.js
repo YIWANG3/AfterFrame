@@ -14,7 +14,9 @@ export default function usePickList({ workspaceRef, itemById, pushToast }) {
   const fail = (title, message) => pushToast({ title, message, tone: "error", ttl: 5000 });
 
   async function save(items, collectionName) {
-    if (items.some((item) => !item.image_path)) return fail(t("pickList.changed"));
+    if (items.some((item) => !item.image_path)) {
+      return fail(t(collectionName ? "pickList.collectionFailed" : "pickList.changed"));
+    }
     const name = collectionName && suggestedName(collectionName);
     try {
       const result = await api.savePickList({
@@ -31,7 +33,7 @@ export default function usePickList({ workspaceRef, itemById, pushToast }) {
         fail(result === "link" ? t("pickList.link") : t("pickList.invalidTarget"));
       }
     } catch (error) {
-      fail(t("pickList.failed"), error?.spaceError ? error.message : undefined);
+      fail(t(collectionName ? "pickList.collectionSaveFailed" : "pickList.failed"), error?.spaceError ? error.message : undefined);
     }
   }
 
