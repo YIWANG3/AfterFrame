@@ -82,6 +82,28 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
   await expect(page.getByText("ISO 3200")).toBeVisible();
 });
 
+test("the Inspector checks AI gear against EXIF but keeps a camera in the picture", async ({ page }) => {
+  await page.route("https://annotation.invalid/v1/chat/completions", (route) => {
+    const content = JSON.stringify({ caption: "Evening", tags: { gear: ["sonyalpha", "A7R4", "EOS 6D"], subject: ["Nikon Z8"] } });
+    return route.fulfill({ json: { choices: [{ message: { content } }] } });
+  });
+  await page.evaluate(() => {
+    localStorage.setItem("afterframe.annotationSettings", JSON.stringify({
+      providers: [{ id: "gear", type: "openai_compatible", name: "Mock", baseUrl: "https://annotation.invalid/v1", model: "test" }],
+      activeProviderId: "gear",
+    }));
+    window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
+  });
+  await dropFiles(page, [FIXTURE]);
+  await card(page, "IMG_0695-Enhanced-NR-3").click();
+  await expect(page.getByText("Canon EOS 6D")).toBeVisible();
+  await page.getByRole("button", { name: "Annotate with AI", exact: true }).first().click();
+  const tags = page.getByTestId("inspector-tags");
+  await expect(tags.locator("[data-tag-group='subject'] [data-tag='Nikon Z8']")).toBeVisible();
+  await expect(tags.locator("[data-tag-group='gear'] [data-tag='EOS 6D']")).toBeVisible();
+  await expect(tags).toHaveAttribute("data-count", "2");
+});
+
 test("search combines EXIF and filename, keeps phrases together and recovers from no matches", async ({ page }) => {
   const names = ["DSC_0012 Blue Moon.jpg", "DSC00012 Blue Full Moon.jpg"];
   await dropFiles(page, [FIXTURE, FIXTURE2], { names });
