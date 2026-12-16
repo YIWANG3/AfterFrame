@@ -8,8 +8,9 @@
 // holding them for the caret, a selection and an IME, its own words not drawn: what is
 // seen while typing is what is seen once it is done, the caret is between the glyphs the
 // canvas draws, an IME's words are drawn as they are composed, the case is the canvas's,
-// no frame shows the words as they were once it is done, and a text pinned at its right
-// grows to its left. R5's plan numbered this spec 181 (180 to 183 were taken on main since).
+// no frame shows the words as they were once it is done, a text pinned at its right grows
+// to its left, and a text ending in a line break has a box as tall as the canvas draws it.
+// R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -20,7 +21,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDoc
 const { registerPhoto } = require("./helpers/slices");
 const { previewRaw } = require("./helpers/parity");
 const { captureElement } = require("./helpers/screenshot");
-const { readRaw, difference } = require("./helpers/pixels");
+const { readRaw, difference, nearOnTheRight } = require("./helpers/pixels");
 
 sharp.cache(false);
 
@@ -144,10 +145,16 @@ test("2: Escape while typing leaves the text as it was, and no step", async () =
   await ctx.window.keyboard.press("Enter");
   await ctx.window.keyboard.type("this");
   await expect(editBox()).toContainText("not");
+  await backdoor("traceLayerCanvas", true);
   await ctx.window.keyboard.press("Escape");
   await expect(editBox()).toHaveCount(0);
   await backdoor("waitForRender");
   expect(await wordsOf()).toBe("Keep me");
+  // The draft let go of: the canvas draws the document's words again.
+  await expect.poll(async () => (await backdoor("getLayerCanvas")).settled).toBe(true);
+  const composes = await backdoor("traceLayerCanvas", false);
+  expect((await backdoor("getLayerCanvas")).drafts).toEqual({});
+  expect(composes.at(-1)?.texts.words, "drawn as it was").toBe("Keep me");
   expect(await steps()).toEqual(before);
   expect(await backdoor("getDocument"), "the document as it was").toEqual(doc);
   // The editor is still open, on the text tool.
@@ -332,7 +339,8 @@ test("4: what is seen of the words while they are typed is what is seen once it 
 // width on the canvas `W`). Up and down: the line's baseline as the canvas has it
 // (layerRaster's lineBaselines) and the font's box about it, against the caret's top and
 // bottom. A letter's second half (a pair of surrogates) has no place of its own. `layer`:
-// the text's fields, as they were put (getState has not all of them).
+// the text's fields, as they were put (getState has not all of them); in upper or lower
+// case the canvas measures the line and its suffix in that case (title case: not read).
 async function caretsOf(id, layer) {
   const s = await state();
   const lc = await layerCanvas();
@@ -355,7 +363,8 @@ async function caretsOf(id, layer) {
     c.font = `${layer.italic ? "italic" : "normal"} ${layer.fontWeight} ${size}px "${layer.fontFamily}", sans-serif`;
     c.textRendering = "geometricPrecision";
     c.letterSpacing = `${(layer.tracking ?? 0) * size}px`;
-    const measure = (t) => (t ? c.measureText(t).width : 0);
+    const cased = layer.textCase === "upper" ? (t) => t.toUpperCase() : layer.textCase === "lower" ? (t) => t.toLowerCase() : (t) => t;
+    const measure = (t) => (t ? c.measureText(cased(t)).width : 0);
     const lines = words.split("\n");
     const widths = lines.map(measure);
     const tw = Math.max(...widths);
@@ -420,8 +429,9 @@ const CARET_FONTS = [
 // Caveat's are not, without tracking: its contextual alternates (calt) choose a letter's
 // glyph by the letters before it along the line, so a suffix measured alone is drawn in other
 // glyphs than in its line (read at the default window: up to 1.97 css px off, on one line
-// and on three, the caret where the page and the canvas both put it). There the caret is
-// held only at each line's two ends (the whole line measured, as drawn), and read in between.
+// and on three). There the caret is held only at each line's two ends (the whole line
+// measured, as drawn), and read in between; where it is in between is held against the same
+// words put in whole (below: the page then lays the line out as the canvas draws it).
 // With tracking a page and a canvas leave out a font's optional ligatures and contextual
 // alternates (CSS Text's letter-spacing), and every place is held. The letter typed is an
 // "e": Plus Jakarta Sans draws an "x" after a figure as its "×" (calt), 5.59 css px wider
@@ -462,6 +472,62 @@ test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking
   }
   // Caveat with Chinese and an emoji in it: other faces in its line, read and not held.
   await one("Caveat with 中文 and an emoji", { fontFamily: "Caveat", text: "Caveat 你好 😀 mix" }, "none");
+
+  // Typed key by key into an empty text, against the same words put in whole: the page shapes
+  // again only what an edit changed (Chromium), and Caveat's typed line came out otherwise
+  // than put in whole and drawn, up to 1.98 css px at its end (C5's skeptic; the editor has
+  // it shaped whole at each input: TextCanvas's shapeWhole). Each caret against the one put in
+  // whole, and the line's ends against the canvas.
+  const caretXs = async (id) => {
+    const { box } = (await layerCanvas()).nodes.find((n) => n.id === id);
+    return editorOf(id).evaluate((el, x0) => [...Array(el.firstChild.data.length + 1).keys()].map((k) => {
+      const range = document.createRange();
+      range.setStart(el.firstChild, k);
+      range.collapse(true);
+      return (range.getClientRects()[0] ?? range.getBoundingClientRect()).left - x0;
+    }), box.x);
+  };
+  for (const [family, tracking] of [["Caveat", 0], ["Caveat", 0.05], ["Inter", 0]]) {
+    const words = "Lake Tahoe at dusk";
+    const put = { align: "left", fontSize: 96, fontFamily: family, tracking };
+    await putLayers([text("t", { ...put, text: words })]);
+    await typeIn("t");
+    await settled();
+    const whole = await caretXs("t");
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+    const layer = text("t", { ...put, text: "" });
+    await putLayers([layer]);
+    await typeIn("t");
+    await ctx.window.keyboard.type(words);
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const typed = await caretXs("t");
+    const apart = round(Math.max(...typed.map((x, i) => Math.abs(x - whole[i]))), 4);
+    const ends = worstOf((await caretsOf("t", layer)).filter(({ end }) => end));
+    note(`5 ${family}, tracking ${tracking}, typed key by key (dpr ${dpr})`, { apart, ends });
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+    if (limit !== null && apart > limit) problems.push(`${family} typed: ${apart} css px from where it is put in whole`);
+    if (limit !== null && ends.dx > limit) problems.push(`${family} typed: its ends ${ends.dx} css px off the canvas's`);
+  }
+
+  // Behind the subject (C5's skeptics: the editor was not moved to where the canvas put it).
+  await backdoor("loadTestDepth", await nearOnTheRight(64));
+  const behind = text("t", { align: "left", fontSize: 96, text: "Hamburgefonstiv quick", x: 0.2537, y: 0.4313, zPosition: 0.5 });
+  await putLayers([behind]);
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "t")), { timeout: 15_000 }).toBe(true);
+  await typeIn("t");
+  await ctx.window.keyboard.type("e");
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  expect((await layerCanvas()).nodes.find(({ id }) => id === "t").occluded, "composed behind the subject").toBe(true);
+  const worst = worstOf(await caretsOf("t", behind));
+  note(`5 behind the subject (dpr ${dpr})`, worst);
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf("t")).toHaveCount(0);
+  if (limit !== null && worst.dx > limit) problems.push(`behind the subject: along the line ${worst.dx} css px`);
+  if (worst.top > 1 / dpr || worst.bottom > 1 / dpr) problems.push(`behind the subject: up and down ${worst.top}, ${worst.bottom} css px`);
   expect(problems).toEqual([]);
 });
 
@@ -505,8 +571,9 @@ async function zoomAt(at, factor) {
   }
 }
 
-// The size and the font changed as an undo, a redo or an agent (MCP) changes them, the text
-// not losing the focus: the panel's take it.
+// The size by a drag on the panel's number field (which leaves the focus where it is, as 41
+// has it), the font as an undo, a redo or an agent (MCP) changes it, the text not losing the
+// focus (the panel's font menu takes it), and a zoom by the wheel.
 test("7: a size, a font and a zoom while typing move the canvas's words and the editor together", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
@@ -530,10 +597,19 @@ test("7: a size, a font and a zoom while typing move the canvas's words and the 
     return box;
   };
   const first = await check("as typed");
-  layer = { ...layer, fontSize: 160 };
-  await backdoor("setTestLayers", [layer]);
-  const larger = await check("its size 160");
-  expect(larger.width).toBeGreaterThan(first.width * 1.5);
+  const size = ctx.window.locator('[data-editor-section="Font"] input[type="number"]').first();
+  await size.hover(); // clear of the panel's foot in a low window (41's)
+  const field = await size.boundingBox();
+  const from = { x: field.x + field.width / 2, y: field.y + field.height / 2 };
+  await ctx.window.mouse.move(from.x, from.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(from.x + 40, from.y, { steps: 12 });
+  await ctx.window.mouse.up();
+  await ctx.window.mouse.move(2, 2);
+  layer = { ...layer, fontSize: (await state()).layers.find(({ id }) => id === "t").fontSize };
+  expect(layer.fontSize, "scrubbed larger").toBeGreaterThan(110);
+  const larger = await check(`its size scrubbed to ${layer.fontSize}`);
+  expect(larger.width / first.width).toBeCloseTo(layer.fontSize / 96, 1);
   layer = { ...layer, fontFamily: "Playfair Display" };
   await backdoor("setTestLayers", [layer]);
   await check("in Playfair Display");
@@ -550,12 +626,20 @@ test("7: a size, a font and a zoom while typing move the canvas's words and the 
 test("8: the case the editor shows the words in is the canvas's: upper and title", async () => {
   await openEditorOn(ctx.window, photo);
   await openTool(ctx.window, "text");
-  await putLayers([text("t", { text: "straße mixed Case", textCase: "upper" })]);
+  const upper = text("t", { text: "straße mixed Case", textCase: "upper", align: "left", fontSize: 96 });
+  await putLayers([upper]);
   await typeIn("t");
   await ctx.window.keyboard.type(" ǆemal ﬁsh");
+  await ctx.window.mouse.move(2, 2);
   await settled();
   const draft = (await layerCanvas()).drafts.t;
   expect(draft).toBe("straße mixed Case ǆemal ﬁsh");
+  // The caret between the glyphs the canvas draws in upper case (ß two letters there, ﬁ two).
+  const dpr = await dprOf();
+  const worst = worstOf(await caretsOf("t", upper));
+  note(`8 the caret in upper case (dpr ${dpr})`, worst);
+  if (caretLimit(dpr) !== null) expect(worst.dx, "along the line").toBeLessThanOrEqual(caretLimit(dpr));
+  expect(Math.max(worst.top, worst.bottom), "up and down").toBeLessThanOrEqual(1 / dpr);
   expect(await editorOf("t").evaluate((el) => el.innerText), "upper").toBe(draft.toUpperCase());
   await ctx.window.keyboard.press("Escape");
   await expect(editorOf("t")).toHaveCount(0);
@@ -596,27 +680,78 @@ test("9: no frame shows the words as they were once it is done: each compose fro
   expect((await layerCanvas()).drafts).toEqual({});
 });
 
-test("10: a frame's EXIF line, pinned at its right, grows to its left on the canvas as it is typed in: its right edge where it was", async () => {
+test("10: a frame's EXIF line, pinned at its right, grows to its left on the canvas as it is typed in: its right edge where it was, and where it is once done", async () => {
   const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
   await openEditorOn(ctx.window, row, "frame");
   await backdoor("applyFramePreset", "bar-full");
   const id = "frame/exif";
   await expect(wrapper(id)).toBeAttached();
+  const right = (box) => box.x + box.width;
+  const blockOf = async () => (await layerCanvas()).nodes.find((n) => n.id === id).box;
+  // Typed in twice, each time from what the last made: " · Tahoe" was the one C5's skeptic
+  // saw move a screen px as it was done, at 1 a css px (the draft then placed by the
+  // canvas's measure and the edge of the hit box; now by the layout's, EditorOverlay's).
+  for (const words of [" · Tahoe", " · Lake Tahoe"]) {
+    await backdoor("selectLayers", []);
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const shown = await blockOf();
+    await typeIn(id);
+    await ctx.window.keyboard.type(words);
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const lc = await layerCanvas();
+    expect(lc.drafts[id]).toMatch(new RegExp(`${words}$`));
+    const typed = await blockOf();
+    expect(Math.abs(right(typed) - right(shown)), `${words}: its right edge as it is typed in`).toBeLessThanOrEqual(1);
+    expect(typed.x, words).toBeLessThan(shown.x - 10);
+    // Done: where the layout puts it with those words, which is where it was drawn as they
+    // were typed.
+    await doneWith(id);
+    await backdoor("selectLayers", []);
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const done = await blockOf();
+    note(`10 ${JSON.stringify(words)}: its block before, typed and done (css px)`, {
+      shown: [round(shown.x, 4), round(right(shown), 4)], typed: [round(typed.x, 4), round(right(typed), 4)], done: [round(done.x, 4), round(right(done), 4)],
+    });
+    expect(Math.abs(done.x - typed.x), `${words}: not moved as it is done`).toBeLessThan(0.01);
+    expect(Math.abs(done.width - typed.width), words).toBeLessThan(0.01);
+  }
+});
+
+// ── 11: a last line break ─────────────────────────────────────────────────────
+
+// The canvas draws a line for each \n, a last one too; the page none for a last one in a
+// `pre` box: the text's box and its editor have one more (C5's skeptic: done, the box was a
+// line short of the block drawn, its middle half a line off).
+test("11: a text ending in a line break: its box as tall as the canvas's block, typed in and done", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const against = async (what) => {
+    await settled();
+    const hit = await hitBoxOf("t").boundingBox();
+    const { box } = (await layerCanvas()).nodes.find(({ id }) => id === "t");
+    note(`11 ${what}: the box's top and height, the block's`, { hit: [round(hit.y), round(hit.height)], block: [round(box.y), round(box.height)] });
+    expect(Math.abs(hit.height - box.height), `${what}: as tall`).toBeLessThanOrEqual(1);
+    expect(Math.abs(hit.y - box.y), `${what}: as high`).toBeLessThanOrEqual(1);
+  };
+  for (const words of ["Hello\n", "Two\nlines\n\n"]) {
+    await putLayers([text("t", { text: words })]);
+    await against(JSON.stringify(words));
+    await typeIn("t");
+    await ctx.window.mouse.move(2, 2);
+    await against(`${JSON.stringify(words)} typed in`);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  }
+  // A line break typed at the end, then done: the document's words end in it.
+  await putLayers([text("t", { text: "Hello" })]);
+  await typeIn("t");
+  await ctx.window.keyboard.press("Enter");
+  await doneWith("t");
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
-  await settled();
-  const right = (box) => box.x + box.width;
-  const shown = (await layerCanvas()).nodes.find((n) => n.id === id).box;
-  await typeIn(id);
-  await ctx.window.keyboard.type(" · Lake Tahoe");
-  await ctx.window.mouse.move(2, 2);
-  await settled();
-  const lc = await layerCanvas();
-  expect(lc.drafts[id]).toMatch(/ · Lake Tahoe$/);
-  const typed = lc.nodes.find((n) => n.id === id).box;
-  note("10 the EXIF line's block on the canvas (css px)", { shown: [round(shown.x), round(right(shown))], typed: [round(typed.x), round(right(typed))] });
-  expect(Math.abs(right(typed) - right(shown)), "its right edge as it is typed in").toBeLessThanOrEqual(1);
-  expect(typed.x).toBeLessThan(shown.x - 20);
-  await ctx.window.keyboard.press("Escape");
-  await expect(editorOf(id)).toHaveCount(0);
+  expect((await state()).layers.find(({ id }) => id === "t").text).toBe("Hello\n");
+  await against("an Enter typed at its end, done");
 });
