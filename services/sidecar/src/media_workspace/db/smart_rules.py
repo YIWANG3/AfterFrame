@@ -19,7 +19,18 @@ from typing import Any
 
 from .browse import _MAX_BASE_DEPTH as MAX_BASE_DEPTH
 from .browse import _status_clause
-from .facets import ANY_OF_KEY, EXCLUDE_KEY, FACET_KEYS, FACET_MODIFIER_KEYS, FACET_NAMES, FACET_OWN_KEYS, _values
+from .facets import (
+    ANY_OF_KEY,
+    EXCLUDE_KEY,
+    FACET_KEYS,
+    FACET_MODIFIER_KEYS,
+    FACET_NAMES,
+    FACET_OWN_KEYS,
+    _aspect_ratio,
+    _dimensions,
+    _file_size,
+    _values,
+)
 
 LEGACY_VERSION = 1
 TERMS_VERSION = 2
@@ -59,6 +70,11 @@ def _normalize_filters(filters: Any, *, in_group: bool = False) -> dict[str, Any
     if unknown:
         raise ValueError(f"Unknown smart collection filter(s): {', '.join(unknown)}")
     out = _clean_filters({key: value for key, value in filters.items() if key != ANY_OF_KEY})
+    # Reject malformed bounds when saving, before a live count or map
+    # query tries to bind the values.
+    _dimensions(out)
+    _file_size(out)
+    _aspect_ratio(out)
     excluded = [str(name) for name in _values(out.pop(EXCLUDE_KEY, None))]
     unknown = sorted(set(excluded) - _EXCLUDABLE_FACETS)
     if unknown:

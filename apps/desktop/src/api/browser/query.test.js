@@ -26,3 +26,15 @@ it("matches words across web fields and preserves old smart collection phrases",
   expect(matchesRules(photo, { search: "京都 夜景" })).toBe(false);
   expect(matchesRules(photo, { search: "京都 夜景", search_mode: "terms" })).toBe(true);
 });
+
+it("applies displayed size, near aspect ratios and byte bounds to web smart collections", () => {
+  const image = { image_metadata: { width: 4024, height: 6048, file_size: 2097152 } };
+  const filters = { width_max: 4024, height_min: 6048, file_size_min: 2097152, aspect_ratio: ["2:3", "1:1"] };
+  expect(matchesRules(image, { filters })).toBe(true);
+  expect(matchesRules(image, { filters: { ...filters, file_size_max: 2097151 } })).toBe(false);
+  expect(matchesRules(image, { filters: { ...filters, aspect_ratio: "3:2" } })).toBe(false);
+  expect(matchesRules(image, { filters: { ...filters, exclude: "dimensions" } })).toBe(false);
+  expect(matchesRules(image, { filters: { any_of: [{ width_max: 4023 }, { height_max: 6047 }] } })).toBe(false);
+  expect(matchesRules({}, { filters: { file_size_max: 1024 } })).toBe(false);
+  expect(matchesRules({}, { filters: { height_min: 10, exclude: "dimensions" } })).toBe(true);
+});
