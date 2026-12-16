@@ -47,15 +47,37 @@ async function captureElement(app, page, locator) {
 // without its layers);
 // deselect first, or the selection's handles are in the picture too. Returns
 // (fx, fy) => [r, g, b], 0..1 across that picture.
+// In a frame it is read where the stage's canvas paints the artboard (its box on the page),
+// which is the layout's outputRect put on the screen's px: read by the layout's rect, up
+// to half a px from that, a column of samples fell a px over an edge (R5's C4b: 132's
+// camera-screen-stack turned, in GitHub's 1024 × 681 window, outputRect x 230.48 w 167.03
+// painted at 230 w 167, read 30.67 against the file where the screen was the canvas pixel
+// for pixel). That box is held to be the layout's rect on the screen's px: each edge and
+// the size within half a px of it.
 async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
-  const rect = await page.evaluate(() => {
+  const { rect, layout } = await page.evaluate(() => {
     const s = window.__afterframeTest.getState();
     const pad = s.canvasPad || {};
     const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
-    return framed ? s.outputRect : s.outputContentRect;
+    if (!framed) return { rect: s.outputContentRect, layout: null };
+    const viewport = document.querySelector("[data-editor-viewport]");
+    const canvases = viewport.querySelectorAll("canvas[data-plan-canvas]");
+    if (canvases.length !== 1) throw new Error(`captureComposed: ${canvases.length} canvases paint the artboard, not one`);
+    const [box, origin] = [canvases[0].getBoundingClientRect(), viewport.getBoundingClientRect()];
+    return {
+      rect: { x: box.left - origin.left, y: box.top - origin.top, width: box.width, height: box.height },
+      layout: { rect: s.outputRect, dpr: window.devicePixelRatio },
+    };
   });
   if (!rect) throw new Error("captureComposed: the editor shows no picture yet");
+  if (layout) {
+    const near = 0.5 / layout.dpr + 1e-6;
+    const apart = ["x", "y", "width", "height"].filter((side) => !(Math.abs(rect[side] - layout.rect[side]) <= near));
+    if (apart.length) {
+      throw new Error(`captureComposed: the artboard is painted at ${JSON.stringify(rect)}, not the layout's ${JSON.stringify(layout.rect)} on the screen's px (${apart.join(", ")})`);
+    }
+  }
   const box = await view.boundingBox();
   const { data, info } = await sharp(await captureElement(app, page, view))
     .removeAlpha().raw().toBuffer({ resolveWithObject: true });
