@@ -1632,6 +1632,8 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 | | R3 | 拆图变成画板切片（`feat/r3-slices`，已做完） | R2 |
 | | R4 | 预览底图走计划（`feat/r4-plan-canvas`，已做完） | R2 |
 | | R5 | 图层改为画布绘制（必做） | R4 |
+| 审查留下的小步（2026-12-15） | T1 | 测试后门只在 e2e 里装 | R5 |
+| | T2 | 对照与模糊测试的失败种子 | R5 |
 | 4 持久化 | RC1 | recipe 持久化、再次编辑与 MCP | R2 |
 | | RC2 | 粘贴编辑与批量加边框 | RC1 |
 | 5 图层界面 | U1 | 图层面板（`feat/layers-panel`，#527，已合并） | D4 |
@@ -1640,6 +1642,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 | | U4 | 重绘、抠图、存为新版本成为图层动作 | U1、RC1 |
 | | U5 | 拼图存 recipe、能再次编辑（拼图界面不并进编辑器） | R2、RC1 |
 | | U6 | 去掉右侧工具栏 | U2、U4、R3 |
+| 6 收尾 | R6 | 渲染器直接读节点，去掉过渡层 | U3、U4、U5、U6（最后一步） |
 
 上一版的 PR 在本版的去处：
 
@@ -1660,7 +1663,9 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 | PR13 图层改为画布绘制 | R5 |
 | 新的 | U1 到 U4、U6（图层界面），U5（拼图存 recipe） |
 
-建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → RC1 → U3 → U4 → U6 → RC2 → U5。U1 紧跟 D4，是图层界面最早能看到的一步，不提前出只读版（13.3 末尾）。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。到 U2 都已合并（R2 是 #547，U2 是 #553）；R3 也做完了（`feat/r3-slices`），**下一步是 R4**。
+建议的合并顺序（不堆叠，所以是一条线）：PR0a 到 PR0d 随时 → PR1 → PR1b → PR2 → PR3 → R1 → D1 → D2 → D3 → D4 → U1 → R2 → U2 → R3 → R4 → R5 → T1 → T2 → RC1 → U3 → U4 → U6 → RC2 → U5 → R6。D2f、D2g 照 D2 一节是两个小修，不在这条线上。U1 紧跟 D4，是图层界面最早能看到的一步，不提前出只读版（13.3 末尾）。U1 在 R2 之前合并，保存还走旧路径，所以 U1 对排序和隐藏有限制（见 U1）。到 U2 都已合并（R2 是 #547，U2 是 #553）；R3、R4 也合并了（#560、#610），R5 在 #625 上做，**之后是 T1**。
+
+2026-12-15 查了一遍重构里的权宜做法和重复实现（[review/2026-12-15-editor-hacks-and-duplicates.md](review/2026-12-15-editor-hacks-and-duplicates.md)），产品负责人当天定照推荐排进计划：T1、T2、R6 是为它新加的，RC1、U3 各多了几项（见这两步），别的条目落在哪一步、随手还是不改，见那份记录的「去处」表。每一步动手前看一眼落在自己身上的几条。
 
 重构做完以后再做的：内衬边框（#548 的内衬，连同它带的两个预设和用户模板缩略图）在边框图层上重做，#548 搁置、不合并（产品负责人 2026-12-06 定）。
 
@@ -1670,6 +1675,9 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - R1 在 D 阶段之前：F12（边框预览用的是没调色、没拉直的照片）是高严重度问题，修法（一个画板合成函数，预览和导出共用）在 R2 里直接变成节点画法，不是过渡代码。
 - D1 到 D4 在 R2 到 R5 之前：先让数据对，渲染才有东西可走；D1 到 D4 期间今天的界面经适配器照常工作（D2、D3 用过渡形态 `legacyFrame`，D4 起工具经 3.13 末尾的读写吃最终形态的文档）。
 - R5 在 U3 之前：编组、裁切、多选变换要预览和导出用同一套画法才可信。
+- T1、T2 紧跟 R5、在 RC1 之前：R5 往测试后门里又加了不少（`getLayerCanvas`、`renderPreviewAt` 的 `layers`、合成器的计数），在它之后收一次；T2 查的失败种子在 main 和 R5 上是同一批，R5 重写过调用哈希，在它之后查才不白查。两步都小，不拖住 RC1。
+- 裁剪取整、没有窗口的 `add_text`、手写字的形状放进 RC1：RC1 本来就要改 `crop_assets` 和 MCP 的工具；手写字的形状要在 recipe 开始存之前定下来，不然要迁移（见 RC1）。
+- R6 在最后：要等没有工具再经 `doc/transition.js` 读写 v1（U3 去掉写回，U4、U6 换掉工具的入口，U5 让拼图也走文档），过渡层才能整个去掉，渲染器的输入只换一次。
 
 ### PR0a 拆图 Enter 守卫（F16）
 - 文件：`state/useSplitExport.js` 导出 `canExportSplit(ctx)`，条件今天等于按钮的禁用条件（`splitBlockedReason` 为空、有区域、分片数 ≥ 2、不在导出中）；`exportSplit` 入口、`EditorOverlay.jsx` 的 Enter、`components/SplitPanel.jsx` 的按钮都用它。
@@ -2106,12 +2114,37 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 测试：`173-preview-export-parity` 把图层并进 `renderPreviewAt`；新用例「编辑中与失焦后像素相同」「光标落在画布字形之间」；`113-font-kerning`、`115-focus-layers`、`41-text-layer-panel`、`19-editor-layers`；拖动帧时间预算。
 - 行为：预览里的文字、贴纸与导出用同一套画法，编辑中也是。
 
+### T1 测试后门只在 e2e 里装（2026-12-15 审查的 MH-1、MH-2、MD-26、MH-11、MH-14、MD-12、MD-25）
+- 依赖：R5。R5 往后门里又加了 `getLayerCanvas`、`renderPreviewAt` 的 `layers` 和合成器的计数，在它之后收一次。
+- 审查时的样子（main ef094383）：`editorTestApi.js` 重构前 244 行，这时 989 行（R5 分支 1113 行）；`useEditorTestApi` 每次渲染重建整张方法表，打开编辑器就并进 `window.__afterframeTest`，不看环境；`src/App.jsx` 不分环境装 `openEditor`、`failNextDecode`、`setCanvasAreaLimit` 等。产品模块里有只有后门会开的开关：`render/executors/index.js` 的 `testDepthEngine`（`selectExecutor` 里把 `capabilities.depth` 改成真，关编辑器不复位）、`state/useEditorImage.js` 的 `failNextDecode`、`render/canvasLimit.js` 的上限、`state/useFrameResources.js` 让资源晚到或失败的 `holdsRef`、`render/saveDocument.js` 的保存跟踪、`state/useSceneDepth.js` 的 `adoptField`、`EditorOverlay.jsx` 强开拆图的块解码（`BLOCK_DECODE_PLATFORMS` 是空的，只有 `setSplitBlockDecode` 开它）、`render/encodeCanvas.js`、`render/inMemoryCopy.js` 和 `state/useFrameTool.js` 的计数。
+- 文件：
+  - e2e 的启动器（`e2e/helpers/app.js` 的 `launchApp`、`e2e-web/` 的启动）和 `scripts/bench-editor/` 给一个标志；没有标志时 `src/App.jsx` 和编辑器都不装后门。`editorTestApi.js`（连同 `features/lut`、`features/sticker` 交给它的部分）经动态 `import()` 载入，不进生产包。
+  - `useEditorTestApi` 的方法表只建一次，此刻的值经 ref 读，不再每次渲染重建。
+  - 上面那些开关收进一个注入的 test-hooks 对象，只在标志下存在；产品代码拿到的是 null 时什么都不改。深度开关关编辑器时复位。计数按调用方打标签，125、142、162 断言自己那一份（MH-14）。
+  - 只给测试用的产品导出挪进 `testing/`：`frameUserTemplates.js` 的 `layersFromTemplate`、`sizesFromShorts`，`render/depthProjection.js` 的 `depthMatrixForOutput`（`cropExtentForAngle`、`getOutputDimensions` 随 RC1）。
+  - 8.14 和 `docs/developer-setup.md` 讲后门的那一段跟着改。
+- 测试：后门的形状不变，现有 e2e 照旧过；新的：不带标志启动时 `window.__afterframeTest` 上没有编辑器的方法；构建出的 `dist/` 里没有 `editorTestApi` 的块；深度开关关编辑器后复位的单测；bench 带标志照旧能跑。
+- 行为：用户看不到变化，生产包里不再有后门。
+- 做之前要知道的：拆图的块解码开不开仍由产品负责人定（R4 一节），T1 只把强开挪进 test-hooks；`sampleComposedPixel` 在 `e2e/helpers/screenshot.js`，不在后门（PR0d）；地图的后门（`src/components/map/PhotoMap.jsx`）是同一个模式，不在这次审查的范围，可以一起挂到标志下。
+
+### T2 对照与模糊测试的失败种子（2026-12-15 审查的 CR-4、MH-21）
+- 依赖：R5。R5 的 C1 重写过调用哈希，C4b 把 K3 收回 0.5、加了带见证的 K3-text；200 次随机编辑在 main 和 R5 上挂的是同一批。
+- 审查时的样子：`render/saveDocument.parity.test.js` 的随机编辑默认只跑 1 次（`R2_PARITY_RUNS`），跑 200 次挂 14 次（编辑 48、52、61、66、73、125、129、148、153、156、174、181、185、190，都是画布尺寸、调用次数、`roundRect`、`translate` 的差）；历史的随机编辑 `EDIT_FUZZ_RUNS=10` 挂 3 次（`doc/editHistory.sequences.test.js` 编辑 166、种子 17385014、第 119 步 `cropDrag` 的上留白；`state/useEditDocument.test.jsx` 第 7 次和它的 StrictMode 那次）。review 的「随机编辑跑长了」记过，没人查。
+- 文件：单测和查出来要修的代码。每个种子一个去处：修代码；或加一行带见证的 KNOWN（见证是固定语料里一份能复现的文档，同 K3-text）；或在审查记录里开一条有名字的。查完把挂过的种子写成默认跑的固定用例，`npm run check` 每次都跑。KNOWN 的门槛旁写成模型公式加读数（MH-21）；定下冻结的旧代码（`render/testing/legacySave.js`、`doc/testing/todaysFrame.js`、`doc/testing/frozenFrameRender.js`，约 1200 行）换不换成录下的当前代码的调用，定了就换。review 里已有名字的 N32、N38 照旧。
+- 测试：`npm run check`（固定的种子）；`R2_PARITY_RUNS=200`、`EDIT_FUZZ_RUNS=10` 各跑一次，PR 里写读数；修代码改了保存的像素时，照第 12 节最后一条比存图语料。
+- 行为：只有查出来要修的才有，PR 逐条写；没有就没有用户看得到的变化。
+
 ### RC1 recipe 持久化、再次编辑与 MCP（F30、F20 收尾、N7 收尾、N8 收尾、N19）
 - 依赖：R2。
 - 已有的（D2、#473 留下的）：N8 的历史一半做了（历史和文档里只有键，这一步算 sha1、写 edit-assets）；N7 的「覆盖」一条路做了（`refresh-overwritten`），别的覆盖已有输出的路径这一步做；再次编辑的保存接 9.7 的两个按钮。
 - U2 挪过来的：实例的「有新版本」（7.4）。内置模板升了版本时（快照的 `version` 低于应用里的）显示，点了才换快照，不认识的元素键留着、不生效。U2 没做，因为今天走不到：内置模板全是 `version: 1`，快照按 `builtin:<id>@<version>` 存（`doc/components.js`），没有任何地方比版本；用户模板永远是 1，改名不换 id，改内容只能另存成新 id（`state/useFrameTool.js`）；文档 RC1 之前不跨会话存。recipe 存下来以后旧快照才会遇上新模板，在这里做，连同测法（e2e 要能造一个旧版本的快照）。
 - 要定的：「编辑这个文件」里覆盖带 recipe 的输出之后，原来的 recipe 怎么办（9.3）。D1 留下的另两条（MCP 简写里两种图层的先后、非整数的 `quarter_turns`）R2 已定（3.13 末尾）。
-- R2 留下的：`crop_assets` 的越界截短按 4.8 第 5 条和 `overflow` 统一（R2 只换了源）。带方向标签的 WebP：R2 起 `crop_assets` 的 rect、转向模式按编辑器看到的方向切，ratio 模式和无窗口的 `add_text`（sidecar 的 Pillow `ImageOps.exif_transpose`，`services/sidecar/src/media_workspace/derived.py` 的两处）照旧按标签转，两种不一致；要统一就让 sidecar 也把 WebP 当方向 1，连同它的单测。
+- R2 留下的：`crop_assets` 的越界截短按 4.8 第 5 条和 `overflow` 统一（R2 只换了源）。带方向标签的 WebP：R2 起 `crop_assets` 的 rect、转向模式按编辑器看到的方向切，ratio 模式和无窗口的 `add_text`（sidecar 的 Pillow `ImageOps.exif_transpose`，`services/sidecar/src/media_workspace/derived.py` 的两处）照旧按标签转，两种不一致；要统一就让 sidecar 也把 WebP 当方向 1，连同它的单测。`add_text` 那一半随下面「没有窗口的 `add_text`」一起没了，只剩 ratio 模式。
+- 2026-12-15 审查留下的（[review/2026-12-15-editor-hacks-and-duplicates.md](review/2026-12-15-editor-hacks-and-duplicates.md)，产品负责人当天定）：
+  - 裁剪取整收成一处（MD-5、MD-11、MD-13、CR-3）。4.8 第 4 条原定随 R3、R4 收掉，没做，在这一步收。渲染端的裁剪框只从 `latticeOf`、`sharpLattice` 来；`crop_assets` 本来要按 4.8 第 5 条改，一起改成经网格；`render/canvasHelpers.js` 的 `cutRotatedCrop`、`imageMath.js` 的 `getContentDims`、`render/renderContent.js` 的 `previewCutRect` 和 `contentRect` 变成网格上的薄包装或删掉，`getOutputDimensions`、`cropExtentForAngle` 挪进 `testing/`。`electron/ipc/saveFile.js` 的 `buildRegionPipeline` 里「照旧取整」的一支（6.5 的退路）只留作退路：走到就计数，测试里走到就失败。拉直后裁剪框在不在照片里只算一次，`cropFits`、`state/cropGestures.js` 的 `extentOf`、`shared/editDocument.mjs` 的 `leastExtent` 读同一个函数，各自的余量写成它的参数。留白（`effectiveCanvasPad`、`doc/layout.js`、`render/frameRender.js` 的 `geometry`）按同一个尺寸算。测试：裁剪、拉直的单测加网格对不上的用例（应走到计数、测试失败）；`crop_assets` 的越界和 Agent 的 `overflow` 按同一条边判；`06-save`、`107-straighten-save`、`124-flip-crop-save`、`108-mcp-crop-heic`、`28-mcp-render` 照旧过；存图语料逐字节相同，不同的逐份在 PR 里说明。
+  - 没有窗口的 `add_text` 报错（MH-23、MD-8）。没有 app 窗口时 `add_text` 拒绝，同别的靠编辑器出图的工具，sidecar 的 Pillow 文字画法删掉：`derived.py` 的 `render_text_overlay`、`cli.py` 的 `add-text` 和 `_cmd_add_text`、`electron/sidecar/commands.js` 的 `addText`，`tests/test_derived.py` 里它的用例，`electron/mcp/editAssetSource.test.js` 里它的替身。9.5「只有无窗口和 Python CLI 保留 Pillow」、工具描述、`docs/agent-native-mcp.md`、`electron/mcp/skill/SKILL.md` 跟着改。这改了既有行为（今天没有窗口时 `add_text` 出一张 Pillow 画的图），PR 要明说；产品负责人也可以改选两边都留、加一条对照测试。测试：`toolSchemas.test` 或 MCP 的单测里没有窗口时报错；`28-mcp-render` 有窗口照旧。
+  - 手写字的排版形状（MH-22、MD-22、CR-7）。照 R5 一节「R4 留下的」手写字那一条改，最晚和开始写 recipe 在同一个 PR：RC1 之前文档不跨会话存，用户模板也不带手写字（`templateFromLayers` 跳过 `data:` 的贴纸），这时改没有存下来的旧框要迁移；recipe 一开始存，再改就要 `migrateDoc` 加一步。R5 起 `TextCanvas.jsx` 的 `stickerShape` 也用 `pictureShapeOf(decoded ?? natural)` 定命中框，一起看。测试：上面 `NNN-edit-recipe` 里的手写贴纸在解码前后排版框不变；`doc/layout` 的单测。
+  - 小的：默认质量 92 和 MCP 的 `qualityOf`、`recipeError` 放进 `shared/` 的一个 .mjs（`DEFAULT_QUALITY`），`render.js`、`saveFile.js`、`overwrite.js` 等 import（MD-15、MD-18）；编辑器自己能载 recipe 以后，后门的 `loadRecipe` 改调那条路，不再另写（MH-15）；保存结果带上错过期限的贴纸、字体和退回画布的原因，界面给一句不挡路的提示（MH-10、MH-19）；按 `sourcePath` 的重置在同一张照片换渲染件路径时不清历史（N27），载入 recipe 时什么算换照片在这里定；N28 看起来 R2 已修，加一条 e2e 再打勾。
 - R3 留下的：切片（`board.slices`）是文档的一部分，形状里没有过渡字段，可以原样存。打开照片时编辑器把记住的比例（`split.aspect` 偏好）做成切片写进空白文档、基准文档和第一步（`editHistory.setPhoto` 见到 `photo.slices` 这个键才写）；载入 recipe 时以文档里的 `slices` 为准，记住的比例只给新开的照片和 `slices` 为 null 的文档（Agent 造的），在载入的地方判，免得盖掉。切片的改动不进覆盖的文件（`savedOutput.outputOf` 不看它），recipe 里存着就能恢复。
 - 文件：
   - Sidecar：`services/sidecar/src/media_workspace/derived.py`（`register_image_file(edit_recipe=None)`、链接事务、指纹变化强制重生预览、`create_derived_crop` 写只有几何的 recipe）、`services/sidecar/src/media_workspace/cli.py`（`quick-register --edit-recipe-file`、`get-edit-recipe`、`list-edit-outputs`）、db 帮助函数、`services/sidecar/src/media_workspace/db/maintenance.py`（edit-assets GC）。
@@ -2286,6 +2319,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
   - 多选的共同透明度（8.3）U2 推后了，在这里和多选变换一起做；属性的多选面板今天只有对齐条（`inspect/InspectPanel.jsx`，`sectionsOf("multi")`）。
   - 照片上绑定 EXIF 的附着文字，工具读存着的字、排版和文件按此刻的 EXIF（review 的 N43）；分离出来的照片上的字会碰到它，改附着、分离的时候一起修。
 - 做之前要知道的（R4 留下的）：`composeArtboard` 已经拆成三个节点函数（`render/composeArtboard.js` 的 `drawFill`、`drawCamera`、`drawImageNode`，原函数按旧次序调它们，调用记录 `composeArtboard.calls.json` 守着），多图画板、组按节点画可以直接用。计划抛错时舞台留上一份好的计划（`usePlanView`，`getPlanCanvas().failed`），组进计划以后这条退路还在，但组节点本身要在 `planDocument` 里画出来。
+- 做之前要知道的（R5 留下的，R5 的计划乙2，2026-12-15 审查的 MD-2）：舞台上的手势今天仍按 v1 的显示单位写回：`EditorOverlay.jsx` 的 `toDisplay`、`displayBasisRef`、`patchLayers` 经 `doc/shownBasis.js` 换算，再由 `doc/transition.js` 的 `writeLayers` 写进文档，连拖进留白的换父节点（`boardTransition.parentsOf`）一起。R5 的 C3 已经把命中框、照片窗口、描边挪到计划的数上，写回是剩下的一半。U3 本来要改手势（多选变换、换父节点），就在这里退役 `transition.writeLayers`：画布手势按节点单位写（`doc/commands.js` 已有 `setNodeFields`），换父节点走 `reparent`；`shownBasis.js` 的写回一半删掉，剩下给工具读的部分最晚 R6 去掉。测试：手势写的值和命令写的一样（单测）；R5 的 `184-layer-canvas` 第 9、14 条照旧过；下面的新 spec 里多选拖动、拖进留白后 `getDocument()` 的节点值和保存的像素对得上。
 - 测试：新 e2e `NNN-groups-and-reparent.spec.js`（编组、取消编组；多选拖动是一步撤销；文字拖出照片成为画板节点并失去遮挡，拖回照片恢复附着；保存像素）。
 - 行为：新增编组、多选变换、附着与分离。
 
@@ -2320,6 +2354,19 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 测试：所有点工具栏的 e2e 跟着改（意图不变，只换入口，PR 里列出）；新 e2e `NNN-no-rail.spec.js`：不点工具栏就能裁剪、套 LUT、生成深度、加字、套模板、进拆图、AI 重绘；`91-ui-scale`、`103-focus-rings`、`115-focus-layers`（焦点顺序）。
 - 行为：右侧工具栏去掉，所有工具从插入栏和属性面板进；改了既有行为，PR 里明说。
 
+### R6 渲染器直接读节点，去掉过渡层（2026-12-15 审查的 MD-3、MD-4、MD-19、MH-12、MD-17、MD-23、CR-1）
+- 依赖：U3、U4、U5、U6，是最后一步。U3 去掉手势的写回（`transition.writeLayers`、`shownBasis` 的写回一半），U4、U6 换掉工具读写 v1 的入口，U5 让拼图也走文档；这以后没有产品代码再经 v1 读写，过渡层才能整个去掉。第 12 节「范围」那一条说的「`getState()` 的推导字段保留到最后」，最后就是这一步。
+- 审查时的样子（main ef094383）：R2 的渲染计划把文档节点换回 v1 图层再画：`render/drawables.js` 的 `drawablesOf` 用 `legacyFromAttached`、`legacyFromNode` 拼出 v1 图层，再用 `projectAttached`、`projectPlaced` 盖掉位置；`render/renderPlan.js` 的 `legacyFromGeometry`、`fillToLegacy`；`render/saveDocument.js`、`state/useSplitPicture.js` 的 `lutToLegacy`。`drawLayers`、`composeArtboard`、LUT 的调色器（R5 起还有 `render/layerCompositor.js` 和 `render/layerRaster.js`）的输入约定是 v1 的字段形状。建文档也还经过渡层：`doc/editHistory.js` 的 `blankOf` 经 `docFromLegacy`，`src/agent/editRecipe.js` 的 `createTransition`，`src/agent/frameOptions.js` 的 `canvasToLegacy`。后门的 `getState()` 为老 spec 留着 v1 推出来的字段（`rolesIn` 补的 `fromPreset`、`presetId`、`presetKey`，`canvasPad`、`canvasMockup`），`setTestLayers` 写时去掉这些（`asWritten`），还把 spec 没写的图层放回去（`withUnseen`）。
+- 文件：
+  - 渲染：`drawLayers`、`composeArtboard`（R4 已拆成 `drawFill`、`drawCamera`、`drawImageNode`）、LUT 的调色器、R5 的合成器和 `layerRaster` 改读文档节点加计划给的放置，`render/` 里不再 import `legacy*`、`*ToLegacy`；`render/drawables.js` 的 v1 适配和 `scaledSizes` 跟着去掉（MD-23）。调色器的输入既然要改，保存时的 LUT 读回也在这里挪出主线程（R4 一节说的「后续在 main 上另开」，如果那时还没做）。
+  - 过渡层：`doc/transition.js`、`doc/boardTransition.js`、`doc/shownBasis.js` 剩下的部分、`state/editorStateModel.js` 删掉，`padEquals` 只留 `imageMath.js` 那个（MD-17）；`doc/legacy.js`、`doc/legacyLayers.js`、`doc/legacyFrame.js` 只留读旧数据和存用户模板要用的部分。
+  - 建文档：`blankOf` 直接建节点文档；`src/agent/frameOptions.js` 读画板和照片节点；`src/agent/editRecipe.js` 不再 `createTransition`。
+  - 后门：`getState()` 的推导字段和 `rolesIn`、`asWritten`、`withUnseen` 删掉；还读写它们的 spec 改读 `getDocument()`、`artboardLayers`，写改用按命令的后门（意图不变，PR 里列出）。
+  - 调用记录：画法的输入换了，冻结的调用记录（`composeArtboard.calls.json` 等）在同一个提交里重录，并比存图语料逐字节相同。顺手只留一种压阴影的次序：`layerRaster` 的 `rasterLayer` 的 `press` 和 `drawLayers` 的 `finishLayer` 的第三支只为让调用记录次序不变而分开，像素一样（CR-1）。
+  - 用户模板的格式不动：「存为模板」经 `legacyFromDoc` 走 `templateFromLayers` 是 7.4 定的，`doc/userTemplate.js` 照旧，除非那时模板格式本身也换。
+- 测试：存图语料逐字节相同（第 12 节最后一条的做法），不同的逐份在 PR 里说明；`render/saveDocument.parity.test.js` 照旧过，不加 KNOWN 行；`doc/transitionCost.test.js` 随过渡层删掉，文档读写的费用改成按命令守；没有产品模块再 import `doc/transition.js`（加一条检查）；改读 `getDocument()` 的 spec 和全部编辑器 e2e。
+- 行为：用户看不到变化。
+
 ## 12. 风险
 
 - **范围**：这是一次编辑器重写，25 个顺序 PR，几乎每个都动近 1600 行的 `EditorOverlay.jsx` 和几十个 e2e。缓解：D 阶段由文档读出今天的 `editorState` 和图层数组（`doc/transition.js`），让今天的界面照常工作，`getState()` 的推导字段保留到最后，每步都能单独发布。
@@ -2339,6 +2386,9 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - **去掉工具栏（U6）**：几十个 e2e 经 `tool-<label>` 进工具，入口全部换位置。缓解：`editorTestApi.openTool` 在 U2 就加上，spec 逐步改用它，到 U6 只剩删工具栏。
 - **R5 必做的代价**：文字输入、选中、拖动都要在画布图层上重做命中和光标，`113-font-kerning` 这类 spec 最容易回归；而 U3 依赖它，R5 拖延会拖住编组和多选变换。
 - **行为变化多**：第 13 节的每一项都要写进发布说明；MCP 的变化写进 `docs/agent-native-mcp.md`。
+- **测试后门的分量**（2026-12-15 审查）：后门从 244 行长到约 1000 行，打进生产包，产品模块里有十来处只有它会开的开关，开了会改产品行为（深度引擎、解码失败、画布上限、资源晚到）。每加一个后门方法就多一处产品代码要分辨「这是测试」。缓解：T1 把后门挪到 e2e 的标志后面、开关收进一个 test-hooks 对象；之后新的后门方法只进那个对象，产品代码不再读模块全局的测试开关。
+- **裁剪取整过期没收**（2026-12-15 审查）：4.8 第 4 条原定随 R3、R4 收掉的几处取整都还在，sharp 路径「照旧取整」的一支会悄悄接住网格对不上的情况，存出来的边差一个像素也没人知道。缓解：RC1 收成一处，退路走到就计数、测试里失败；在那之前改裁剪、拉直的 PR 照旧比存图语料。
+- **对照测试默认只跑通过的**（2026-12-15 审查）：保存对照的随机编辑默认只跑 1 次，跑 200 次挂 14 次；历史的随机编辑在 `EDIT_FUZZ_RUNS=10` 下挂 3 次；挂的种子没人查；KNOWN 行的门槛是量到的最大值取整。缓解：T2 给每个挂过的种子一个去处、写成默认跑的固定用例，门槛旁写模型公式；之后放宽 KNOWN 行要有见证（同 R5 的 K3-text）。
 - **语料对照的基线跟机器走**（R2）：前后对照的基线（r2-baseline 上 C0 的 `dist/` 存出来的 302 个文件）不提交，只在做 R2 的那台机器上；合了碰渲染（`src/components/editor/`、`shared/edit*.mjs`、`electron/ipc/saveFile.js`、`overwrite.js`、`imageMetadata.js`、字体、MCP 的渲染）的 main 以后要在「那个 main 加 C0」上重建，跑两遍差为 0 再比。提交了的是单测里的对照（`render/saveDocument.parity.test.js`：冻结的旧保存加调用哈希，CI 上跑），它不看像素。字的栅格跟着会话走，带字的差 1 级要两边各跑两遍才算数（review 的「R2 的记录」）。
 
 ## 13. 决定
