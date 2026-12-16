@@ -39,16 +39,18 @@ const wants = (name) => ONLY.some((o) => name === o || name.startsWith(`${o} `))
 const api = (window, name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = (window) => api(window, "getState");
 // The layer canvas's counters, null each until there is one (R5's C4); from C4b (audit
-// R5H-12) whether the last compose was over the cache's cap, how many nodes it made at half
-// the density for it (a node's density is the width its picture was made for: the
-// output's, or half that), and the backing's bytes (width × height × 4).
+// R5H-12) whether the last compose was over the cache's cap (overBudget, when the nodes
+// furthest from the middle are made at half the density), how many nodes are drawn below
+// the densest one's density by more than a quarter (belowFull: at half for the cache's cap,
+// or at what fits a picture's size cap, 4096 px or 16 MP), and the backing's bytes
+// (width × height × 4).
 const layerCounts = (window) => window.evaluate(() => {
   const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
   const widths = (c?.nodes ?? []).map((node) => node.density).filter((w) => w != null);
   const most = widths.length ? Math.max(...widths) : null;
   return {
     rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null,
-    overBudget: c ? !!c.overBudget : null, halved: c ? widths.filter((w) => w < most * 0.75).length : null,
+    overBudget: c ? !!c.overBudget : null, belowFull: c ? widths.filter((w) => w < most * 0.75).length : null,
     backingBytes: c ? c.width * c.height * 4 : null,
   };
 });
