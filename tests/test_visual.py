@@ -3,6 +3,7 @@ visual job that stores both, and the similar / duplicate lookups."""
 from __future__ import annotations
 
 import base64
+import json
 import math
 import os
 import sqlite3
@@ -12,7 +13,7 @@ import tempfile
 import textwrap
 import tracemalloc
 import unittest
-from io import BytesIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import patch
 
@@ -274,6 +275,26 @@ class VisualJobTest(unittest.TestCase):
             self.assertNotIn(274, thumbnail.getexif())
         self.assertEqual(self.connection.total_changes, before)
         self.assertEqual(set(self.root.rglob("*")), files)
+
+    def test_external_reference_cli_does_not_initialize_or_repair_the_catalog(self):
+        from media_workspace.cli import main
+
+        def compare(path):
+            raw = (self.root / "one.jpg").read_bytes()
+            with patch("sys.stdin", TextIOWrapper(BytesIO(raw))), patch("sys.stdout", StringIO()) as output:
+                self.assertEqual(main(["--catalog", str(path), "search-reference"]), 0)
+                return json.loads(output.getvalue())
+
+        with patch("media_workspace.reference_image.helper_path_from_env", return_value=None):
+            self.render_previews()
+            self.catalog.settings_path.unlink()
+            version = self.connection.execute("PRAGMA data_version").fetchone()[0]
+            self.assertIn("image_one", compare(self.catalog.root)["ids"])
+            self.assertFalse(self.catalog.settings_path.exists())
+            self.assertEqual(self.connection.execute("PRAGMA data_version").fetchone()[0], version)
+            missing = self.root / "missing #1.afcatalog"
+            self.assertEqual(compare(missing), {"error": "noIndex"})
+            self.assertFalse(missing.exists())
 
     def test_external_reference_filters_and_locates_only_the_ranked_subset(self):
         base = {"visual_ids": ["image_two", "image_one_again", "image_one"]}

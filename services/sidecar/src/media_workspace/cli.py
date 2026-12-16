@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import formats
 from .ai_repaint import list_provider_models
-from .catalog import ensure_catalog
+from .catalog import ensure_catalog, resolve_catalog
 from .config import Thresholds
 from .db import (
     add_collection_items,
@@ -1017,7 +1017,7 @@ def _cmd_read_image_metadata(args) -> int:
 
 # The commands that need no catalog (no DB connection): they run before
 # ensure_catalog(), so providers can be configured and files decoded with
-# no catalog open. Everything else goes through COMMAND_HANDLERS.
+# no catalog open. Normal catalog commands go through COMMAND_HANDLERS.
 CATALOG_FREE_HANDLERS = {
     "serve": _serve_loop,
     "decode-raw": _cmd_decode_raw,
@@ -1058,6 +1058,14 @@ def main(argv: list[str] | None = None) -> int:
     catalog_free = CATALOG_FREE_HANDLERS.get(args.command)
     if catalog_free is not None:
         return catalog_free(args)
+
+    # A reference must never initialize, upgrade or repair a catalog. Use
+    # only the existing visual index, even if the volume just disconnected.
+    if args.command == "search-reference":
+        from .reference_image import search_catalog_reference
+
+        print(json.dumps(search_catalog_reference(resolve_catalog(args.catalog).db_path, sys.stdin.buffer)))
+        return 0
 
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
@@ -1707,13 +1715,6 @@ def _cmd_visual_status(args, connection, catalog, parser):
     helper = helper_path_from_env(args.helper_path)
     model = HELPERS.model(helper) if helper else None
     print(json.dumps(visual_status(connection, embedding_model=model)))
-    return 0
-
-
-def _cmd_search_reference(args, connection, catalog, parser):
-    from .reference_image import search_reference
-
-    print(json.dumps(search_reference(connection, sys.stdin.buffer)))
     return 0
 
 
@@ -2589,7 +2590,6 @@ COMMAND_HANDLERS = {
     "clear-local-text": _cmd_clear_local_text,
     "run-visual-job": _cmd_run_visual_job,
     "visual-status": _cmd_visual_status,
-    "search-reference": _cmd_search_reference,
     "find-similar": _cmd_find_similar,
     "list-lookalikes": _cmd_list_lookalikes,
     "generate-previews": _cmd_generate_previews,

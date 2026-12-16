@@ -7,8 +7,11 @@ import base64
 import json
 import sqlite3
 import subprocess
+from contextlib import closing
 from io import BytesIO
+from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import quote
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -39,6 +42,19 @@ def _print(preview: bytes) -> tuple[bytes | None, str | None]:
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
             pass
     return None, None
+
+
+def search_catalog_reference(db_path: Path, source: BinaryIO) -> dict:
+    if not db_path.is_file():
+        return {"error": "noIndex"}
+    # Use an empty URI authority even for a Windows network share. Keep
+    # normal SQLite locking so recently indexed rows in the WAL are visible.
+    path = quote(db_path.as_posix(), safe="/:")
+    if not path.startswith("/"):
+        path = "/" + path
+    with closing(sqlite3.connect(f"file://{path}?mode=ro", uri=True)) as connection:
+        connection.row_factory = sqlite3.Row
+        return search_reference(connection, source)
 
 
 def search_reference(connection: sqlite3.Connection, source: BinaryIO) -> dict:
