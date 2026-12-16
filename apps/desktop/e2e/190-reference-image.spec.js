@@ -108,6 +108,10 @@ test("empty clipboard, corrupt input and Escape leave the gallery unchanged", as
   await expect(modal().getByRole("alert")).toContainText("Copy an image");
   await w.getByTestId("reference-file").setInputFiles({ name: "bad.jpg", mimeType: "image/jpeg", buffer: Buffer.from("bad") });
   await expect(modal().getByRole("alert")).toContainText("JPEG or PNG", { timeout: 15_000 });
+  // After a failed comparison, focus must stay in the dialog so a
+  // keyboard paste retries there, never in the gallery behind it.
+  await w.keyboard.press("ControlOrMeta+v");
+  await expect(modal().getByRole("alert")).toContainText("Copy an image");
   // Hold the file read until after Escape so even a fast machine exercises
   // the in-flight cancel. The pending bytes must not start a new search.
   await w.evaluate(() => {

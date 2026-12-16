@@ -7,6 +7,7 @@ import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
 export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "reference" });
+  const dialog = useRef(null);
   const picker = useRef(null);
   const active = useRef(null);
   const [over, setOver] = useState(false);
@@ -28,6 +29,9 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
   // through to it after an empty drop, cancelled picker or unreadable file.
   async function search(files) {
     if (active.current) return;
+    // Disabling the focused picker or paste button would leave focus on
+    // document.body. Keep keyboard retries in this dialog even on errors.
+    dialog.current?.focus({ preventScroll: true });
     if (files && files.length !== 1) return setError("oneImage");
     const file = files?.[0];
     if (file?.size > 32 * 1024 * 1024) return setError("tooLarge");
@@ -56,7 +60,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
   return (
     <Modal
       size="w-full max-w-[408px]" onClose={close}
-      cardProps={{ role: "dialog", "aria-label": t("title"), "data-testid": "reference-dialog", [TOP_LAYER_ATTR]: "true" }}
+      cardProps={{ ref: dialog, tabIndex: -1, role: "dialog", "aria-label": t("title"), "data-testid": "reference-dialog", [TOP_LAYER_ATTR]: "true" }}
       onDragOver={(event) => {
         event.preventDefault();
         event.stopPropagation();

@@ -412,7 +412,7 @@ export default function Toolbar({
       </div>
 
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <label className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
+      {searchShown ? <div className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
         {onSearchReference ? (
           <button
             type="button"
@@ -435,6 +435,7 @@ export default function Toolbar({
           onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
           // ⌘F (src/shortcuts) focuses this box.
           data-toolbar-search="true"
+          aria-label={t("toolbar.search")}
           placeholder={t("toolbar.search")}
           title={t("toolbar.searchHint")}
           className={cx(
@@ -476,7 +477,7 @@ export default function Toolbar({
             ))}
           </div>
         )}
-      </label> : (
+      </div> : (
         <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
           <Search className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
