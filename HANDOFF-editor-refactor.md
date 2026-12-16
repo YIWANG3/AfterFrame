@@ -32,12 +32,12 @@
 - 不轮询 CI（不写循环、不挂监视、不反复 `gh` 查、不定时唤醒）。负责人问时查一次可以。
 - 按路径提交，不 `git add -A`。绝不提交 `node_modules`、`native/bin`、`native/exiftool`、`native/.cache`、`*.mlpackage`、`plans.local/`。
 - 提交信息走 `-F` 文件（zsh 会吃掉双引号里的反引号）。PR 已有冲突时把 base 合进来，不 rebase、不 force-push。绝不 `git stash`。
-- e2e 一次只跑一个 Playwright，经锁 `mkdir /private/tmp/claude-501/s/096336037907/scratchpad/wire/e2e.lock.d` 拿锁，跑完一定 `rmdir`；trap 写在脚本顶层，不能写在 zsh 函数里（C3 出过事：函数里的 trap 当场放锁，几次测试重叠）。`--repeat-each` 最多 4。重跑前告诉负责人（风扇会狂转）。
+- e2e 一次只跑一个 Playwright，经锁 `mkdir /Users/yiwang/Desktop/workspace/media-resource-management/.claude/edit-doc-state/plans.local/wire/e2e.lock.d` 拿锁，跑完一定 `rmdir`；trap 写在脚本顶层，不能写在 zsh 函数里（C3 出过事：函数里的 trap 当场放锁，几次测试重叠）。`--repeat-each` 最多 4。重跑前告诉负责人（风扇会狂转）。
 - 不放宽 spec；按读数定的门槛要把原因写在旁边；新加或改的守卫要证明咬得住（改坏产品代码一次看它挂，再改回）。
 - dev 不指向负责人自己的图库（仓库外的那个 `.afcatalog`）；不调用 afterframe、afterframe-dev、afterframe-prod 三个 MCP。
 - 负责人的 dev app 可能在主检出的 5173 端口上跑：不用、不杀、不碰。不读不改主检出的 `apps/`（那是别的会话的分支），只有软链接过去的 `node_modules` 和 `exiftool` 例外。
 - 共享的 `node_modules/.vite` 不删、不 `--force`；冷启动的 vite 用临时 `cacheDir`。
-- `npm run check` 要把 `/private/tmp/claude-501/s/096336037907/scratchpad/wire/r4/c1/pybin` 放在 PATH 最前（Homebrew 的 python3.15 没有 ruff）。不装、不升级、不链接任何 Python。
+- `npm run check` 要把 `/Users/yiwang/Desktop/workspace/media-resource-management/.claude/edit-doc-state/plans.local/bin/pybin` 放在 PATH 最前（Homebrew 的 python3.15 没有 ruff）。不装、不升级、不链接任何 Python。
 - 下载任何文件（含 CI 产物、Playwright 的 Chromium）先问负责人。网页版 e2e 用本机 Google Chrome：`plans.local/r4/web-chrome.config.js`。
 - 不做完整的 Instruments / xctrace 录制（磁盘快满）。
 - 发版、官网部署、COS 上传都是公开或花钱的：先问。外部 PR 和 GitHub 评论的原文要负责人同意。
@@ -54,7 +54,7 @@ D1 到 D4、U1（#527）、R2（#547）、U2（#553）、R3（#560）、R4（#61
 
 ### R5：草稿 PR #625（分支 `feat/r5-layer-canvas`，工作树 `.claude/worktrees/r5-layer-canvas`）
 
-- 已推：`f2c7eaab`（C0 到 C4）。PR 说明 = 一行草稿说明 + `pr-body.md` 去掉 `Title:` 行，上次推的文件是 `/private/tmp/claude-501/s/096336037907/scratchpad/wire/r5/draft/body-c4.md`。
+- 已推：`f2c7eaab`（C0 到 C4）。PR 说明 = 一行草稿说明 + `pr-body.md` 去掉 `Title:` 行，上次推的文件是 `.claude/edit-doc-state/plans.local/r5/body-c4-pushed.md`。
 - `f2c7eaab` 的 CI：除 Mac e2e 第 1 片外全过（含 Windows）。挂的是 `132-frame-preview-edited.spec.js:307`「the whole artboard is on screen as it is in the file: turned, mirrored and straightened」，`camera-screen-stack, on screen: how far off at most`，读到 30.67，门槛 < 24。本机缺省、CI、展开面板三个窗口都过。已经 `gh run rerun 49661136696 --failed`。**第一件事**：看 rerun 的结果；再在本机 CI 窗口用 `--repeat-each=4` 跑 132:307，C3 的 dist（3e79e35f）和 C4 的各跑一遍，确认是不是 C4 带来的（C4 起舞台的字和贴纸由图层画布画，机模叠放模板上的字可能在 CI 的软件合成下画得不同）。是就修代码，不放宽门槛。
 - 本地、没推、**上一个会话还没亲自核对**：C4b 写代码那段的 19 个提交，`b4245f0a` 到 `d3494889`（`git log f2c7eaab..HEAD`）。内容是审查里属于 R5 的各条（见 `r5/audit-2026-12-15.md` 的勾和 `c4-notes.md` 的 C4b 段），加 bench 的活画布内存读法。它的完整报告在 `r5/c4b-build-report.md`。工作流在它结束、性能那段刚开始时停掉的：工作树干净、锁已释放、没有 Playwright 在跑。
   - 它自己报的：`npm run check` 通过；184、80、19、131、141、173、128 在缺省和 CI 窗口全过（各 166），展开面板窗口只挂 131:513、128:1012、128:1199（main 上本来就挂）；C4 那一行其余 21 个 spec 缺省窗口 291 过；07-depth 6 过；网页版 42 过；存图语料 f2c7eaab 对它的 A B B A 没有一个文件变；新内存读法下 G2、G13 都过；G5 的 zoom-20x 还差 0.25。
