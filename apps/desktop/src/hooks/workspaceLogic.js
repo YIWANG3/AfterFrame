@@ -142,7 +142,8 @@ export function rulesFromScope(scope, { hasSubfolders = false } = {}) {
   if (!scope) return null;
   // A folder on disk is not a condition a smart collection keeps (§6 of
   // docs/collections-and-folders-design.md): nothing to save from inside one.
-  if (scope.folderPath) return null;
+  // Reference rankings are a one-time snapshot, never a saved rule.
+  if (scope.folderPath || scope.base?.visual_ids) return null;
   const search = (scope.query || "").trim();
   const text = needsSearchMode(search) && !usesOldSearch(scope, search) ? { search, search_mode: "terms" } : { search };
   const filters = savableFilters(scope.filters);

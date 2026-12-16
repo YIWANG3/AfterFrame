@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import formats
 from .ai_repaint import list_provider_models
-from .catalog import ensure_catalog
+from .catalog import ensure_catalog, resolve_catalog
 from .config import Thresholds
 from .db import (
     add_collection_items,
@@ -702,6 +702,7 @@ def build_parser() -> argparse.ArgumentParser:
     visual_status_parser = subparsers.add_parser("visual-status", parents=[common])
     visual_status_parser.add_argument("--helper-path", type=Path)
 
+    subparsers.add_parser("search-reference", parents=[common], help="Compare an image on stdin with the visual index")
     find_similar_parser = subparsers.add_parser("find-similar", parents=[common])
     find_similar_parser.add_argument("--asset-id", required=True)
     find_similar_parser.add_argument("--limit", type=int, default=24)
@@ -1016,7 +1017,7 @@ def _cmd_read_image_metadata(args) -> int:
 
 # The commands that need no catalog (no DB connection): they run before
 # ensure_catalog(), so providers can be configured and files decoded with
-# no catalog open. Everything else goes through COMMAND_HANDLERS.
+# no catalog open. Normal catalog commands go through COMMAND_HANDLERS.
 CATALOG_FREE_HANDLERS = {
     "serve": _serve_loop,
     "decode-raw": _cmd_decode_raw,
@@ -1057,6 +1058,14 @@ def main(argv: list[str] | None = None) -> int:
     catalog_free = CATALOG_FREE_HANDLERS.get(args.command)
     if catalog_free is not None:
         return catalog_free(args)
+
+    # A reference must never initialize, upgrade or repair a catalog. Use
+    # only the existing visual index, even if the volume just disconnected.
+    if args.command == "search-reference":
+        from .reference_image import search_catalog_reference
+
+        print(json.dumps(search_catalog_reference(resolve_catalog(args.catalog).db_path, sys.stdin.buffer)))
+        return 0
 
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()

@@ -99,7 +99,7 @@ def _stretch_to_eight_bit(image: Image.Image) -> Image.Image:
 
 def render_pillow_preview(
     source: Path | BinaryIO,
-    target: Path,
+    target: Path | BinaryIO,
     size: int,
     orientation: int | None = None,
     icc_profile: bytes | None = None,

@@ -292,6 +292,7 @@ const sample = createSampleCatalog({
 });
 
 async function switchCatalogTo(nextCatalogPath) {
+  browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
     catalog.set(null);
@@ -375,7 +376,7 @@ services.set("pipeline", createImportPipeline({
   importFailed: () => agentBridge.broadcastCatalogChanged("jobs", { reason: "import", importFailed: true }),
 }));
 sidecarTransport.onJobExit(() => services.pipeline.jobExited());
-browseIpc.register(host);
+const browse = browseIpc.register(host);
 assetsIpc.register(host);
 services.set("renditionInfo", renditionInfoIpc.register(host));
 
@@ -540,6 +541,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  browse.cancelReferences();
   removeUnfinished();
   heldOriginals.releaseAll();
   stopResidentSidecar();

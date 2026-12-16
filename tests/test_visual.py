@@ -2,6 +2,8 @@
 visual job that stores both, and the similar / duplicate lookups."""
 from __future__ import annotations
 
+import base64
+import json
 import math
 import os
 import sqlite3
@@ -11,6 +13,7 @@ import tempfile
 import textwrap
 import tracemalloc
 import unittest
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +23,7 @@ from PIL import Image, ImageDraw
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, list_image_assets, summary, upsert_image_asset, upsert_registry
 from media_workspace.db import visual as db_visual
+from media_workspace.db.browse import count_image_assets, locate_image_asset
 from media_workspace.db.visual import (
     VisualIndex,
     _similar_in_chunks,
@@ -33,6 +37,7 @@ from media_workspace.db.visual import (
 from media_workspace.job_runner import run_visual_job
 from media_workspace.models import ImageCandidate, MatchDecision
 from media_workspace.preview_service import PreviewService
+from media_workspace.reference_image import search_reference
 from media_workspace.schema import SCHEMA_VERSION
 from media_workspace.visual import (
     FeatureHelper,
@@ -249,6 +254,101 @@ class VisualJobTest(unittest.TestCase):
         # A second pass has nothing left to do.
         self.queue("job-2")
         self.assertEqual(run_visual_job(self.connection, self.catalog.root, "job-2", helper_path=None)["total"], 0)
+
+    def test_external_reference_uses_the_index_without_inserting_a_query_asset(self):
+        self.render_previews(analyze_visual=False)
+        self.queue("ref")
+        run_visual_job(self.connection, self.catalog.root, "ref", helper_path=None)
+        before = self.connection.total_changes
+        files = set(self.root.rglob("*"))
+        rotated = BytesIO()
+        exif = Image.Exif()
+        exif[274] = 6
+        with Image.open(self.root / "one.jpg") as original:
+            original.transpose(Image.Transpose.ROTATE_90).save(rotated, "JPEG", quality=90, exif=exif)
+        with patch("media_workspace.reference_image.helper_path_from_env", return_value=None):
+            result = search_reference(self.connection, BytesIO(rotated.getvalue()))
+        self.assertFalse(result["vision"])
+        self.assertEqual(set(result["ids"][:2]), {"image_one", "image_one_again"})
+        with Image.open(BytesIO(base64.b64decode(result["thumbnail"]))) as thumbnail:
+            self.assertEqual(thumbnail.size, (120, 90))
+            self.assertNotIn(274, thumbnail.getexif())
+        self.assertEqual(self.connection.total_changes, before)
+        self.assertEqual(set(self.root.rglob("*")), files)
+
+    def test_external_reference_cli_does_not_initialize_or_repair_the_catalog(self):
+        from media_workspace.cli import main
+
+        def compare(path):
+            raw = (self.root / "one.jpg").read_bytes()
+            with patch("sys.stdin", TextIOWrapper(BytesIO(raw))), patch("sys.stdout", StringIO()) as output:
+                self.assertEqual(main(["--catalog", str(path), "search-reference"]), 0)
+                return json.loads(output.getvalue())
+
+        with patch("media_workspace.reference_image.helper_path_from_env", return_value=None):
+            self.render_previews()
+            self.catalog.settings_path.unlink()
+            version = self.connection.execute("PRAGMA data_version").fetchone()[0]
+            self.assertIn("image_one", compare(self.catalog.root)["ids"])
+            self.assertFalse(self.catalog.settings_path.exists())
+            self.assertEqual(self.connection.execute("PRAGMA data_version").fetchone()[0], version)
+            missing = self.root / "missing #1.afcatalog"
+            self.assertEqual(compare(missing), {"error": "noIndex"})
+            self.assertFalse(missing.exists())
+
+    def test_external_reference_finds_visible_raw_files_before_limiting_results(self):
+        self.render_previews()
+        self.connection.execute("UPDATE assets SET asset_type='raw' WHERE asset_id != 'image_two'")
+        self.connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES ('image_two', 'image_one')")
+        self.connection.execute("DELETE FROM image_lookup_registry WHERE image_asset_id='image_three'")
+        raw = (self.root / "one.jpg").read_bytes()
+        with patch("media_workspace.reference_image._print") as helper:
+            matches = search_reference(self.connection, BytesIO(raw))
+            self.assertEqual(matches["ids"], ["image_one_again", "image_two"])
+            self.connection.execute("DELETE FROM asset_visual WHERE asset_id='image_two'")
+            self.assertEqual(search_reference(self.connection, BytesIO(raw))["ids"], ["image_one_again"])
+            helper.assert_not_called()
+
+    def test_external_reference_filters_and_locates_only_the_ranked_subset(self):
+        base = {"visual_ids": ["image_two", "image_one_again", "image_one"]}
+        rows = list_image_assets(self.connection, "all", base=base, search="one", limit=1, offset=1)
+        self.assertEqual([r["asset_id"] for r in rows], ["image_one"])
+        self.assertEqual(count_image_assets(self.connection, "all", base=base), 3)
+        self.assertEqual(locate_image_asset(self.connection, "image_one", base=base, search="one"), 1)
+        self.assertIsNone(locate_image_asset(self.connection, "image_three", base=base))
+        self.assertEqual(list_image_assets(self.connection, "all", base={"visual_ids": []}), [])
+        self.connection.execute("UPDATE assets SET app_rating=4 WHERE asset_id='image_two'")
+        rows = list_image_assets(self.connection, "all", base=base, filters={"rating_min": 3}, gallery_index=True)
+        self.assertEqual([r["asset_id"] for r in rows], ["image_two"])
+
+    def test_external_reference_rejects_bad_input_and_an_empty_index(self):
+        with patch("media_workspace.reference_image._print", return_value=(None, None)):
+            good = (self.root / "one.jpg").read_bytes()
+            self.assertEqual(search_reference(self.connection, BytesIO(good)), {"error": "noIndex"})
+            self.assertEqual(search_reference(self.connection, BytesIO(b"garbage")), {"error": "invalid"})
+            with patch("media_workspace.reference_image.MAX_BYTES", 1024):
+                self.assertEqual(search_reference(self.connection, BytesIO(good)), {"error": "tooLarge"})
+            with patch("media_workspace.reference_image.MAX_PIXELS", 100):
+                self.assertEqual(search_reference(self.connection, BytesIO(good)), {"error": "tooLarge"})
+
+    def test_external_reference_ranks_compatible_feature_prints_only(self):
+        reference = np.array([0.0, 1.0], dtype=np.float32)
+        for asset_id, point in [("image_one", [0.7, 0.7]), ("image_two", [0.0, 1.0])]:
+            replace_asset_visual(self.connection, asset_id, phash=0, embedding=np.array(point), embedding_model="sample")
+        raw = (self.root / "three.jpg").read_bytes()
+        with patch("media_workspace.reference_image._print", return_value=(pack_embedding(reference), "sample")):
+            result = search_reference(self.connection, BytesIO(raw))
+        self.assertTrue(result["vision"])
+        self.assertEqual(result["ids"], ["image_two", "image_one"])
+        with patch("media_workspace.reference_image._print", return_value=(pack_embedding(reference), "other")):
+            result = search_reference(self.connection, BytesIO(raw))
+        self.assertFalse(result["vision"])
+        self.assertEqual(set(result["ids"]), {"image_one", "image_two"})
+        self.connection.execute("UPDATE asset_visual SET embedding_model='older' WHERE asset_id='image_one'")
+        with patch("media_workspace.reference_image._print", return_value=(pack_embedding(reference), "sample")):
+            mixed = search_reference(self.connection, BytesIO(raw))
+        self.assertTrue(mixed["vision"])
+        self.assertEqual(mixed["ids"], ["image_two", "image_one"])
 
     def test_the_helper_adds_feature_prints_and_ranks_by_them(self):
         self.render_previews(analyze_visual=False)

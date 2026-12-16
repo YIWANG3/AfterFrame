@@ -68,6 +68,7 @@ import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
+import ReferenceSearch from "./components/ReferenceSearch";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
@@ -214,6 +215,8 @@ export default function App() {
   const jumpOrigin = useRef(null);
   if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   const [findListOpen, setFindListOpen] = useState(false);
+  const [referenceCatalog, setReferenceCatalog] = useState(null);
+  if (referenceCatalog && referenceCatalog !== workspace.info?.catalogPath) setReferenceCatalog(null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
   // The lightbox's details pane: left as it was, in or out.
@@ -1519,6 +1522,7 @@ export default function App() {
   const galleryTitle = workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
+    : workspace.reference ? tNav("reference.results")
     : (activeSmartCollection?.name
       || (workspace.similarTo ? tNav("browse.similar")
         : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))));
@@ -1874,7 +1878,7 @@ export default function App() {
           collections={workspace.collections}
           activeCollectionId={workspace.activeCollectionId}
           activeSmartCollectionId={workspace.activeSmartCollectionId}
-          similarTo={workspace.similarTo}
+          similarTo={workspace.similarTo || !!workspace.reference}
           onOpenSmartCollection={(collection) => {
             goToGallery();
             workspace.openSmartCollection(collection);
@@ -2051,6 +2055,9 @@ export default function App() {
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
+                reference={workspace.reference}
+                onSearchReference={api.has("searchReference") && workspace.info?.catalogPath && !workspace.editingSmartCollection
+                  ? () => setReferenceCatalog(workspace.info.catalogPath) : null}
                 onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
@@ -2390,6 +2397,20 @@ export default function App() {
           }}
         />
       )}
+      {referenceCatalog && (
+        <ReferenceSearch
+          catalogPath={referenceCatalog}
+          onClose={() => setReferenceCatalog(null)}
+          onFound={(result) => {
+            if (workspaceRef.current.info?.catalogPath !== referenceCatalog) return;
+            setReferenceCatalog(null);
+            goToGallery();
+            setSelectedIds([]);
+            setSelectionAnchorId(null);
+            workspace.showReference(result, peopleGroup);
+          }}
+        />
+      )}
       {findListOpen && (
         <FindByListDialog
           // The place alone: the search box and the filter bar do not narrow a list lookup.
@@ -2399,7 +2420,7 @@ export default function App() {
             includeDescendants: workspace.activeCollectionId ? workspace.includeDescendants : undefined,
             base: workspace.activeBase || undefined,
           }}
-          placeName={workspace.activeCollectionId
+          placeName={workspace.reference ? galleryTitle : workspace.activeCollectionId
             ? (pathOf(workspace.collections, workspace.activeCollectionId) || "")
             : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
             : (activeSmartCollection?.name || tNav(`browse.${workspace.status}`, filterTitle(workspace.status)))}

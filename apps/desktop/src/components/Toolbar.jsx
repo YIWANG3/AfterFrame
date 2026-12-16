@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCw,
   Search,
+  ScanSearch,
   X,
   ArrowUpDown,
   ListChecks,
@@ -206,6 +207,8 @@ export default function Toolbar({
   setQuery,
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
   onFindByList,
+  onSearchReference,
+  reference,
   sort,
   setSort,
   inFolder = false,
@@ -331,6 +334,12 @@ export default function Toolbar({
       )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
+        {reference && (
+          <button type="button" className="mr-2 shrink-0 overflow-hidden rounded-md border border-border hover:border-accent"
+            data-testid="reference-thumbnail" onClick={onSearchReference} title={t("reference.replace")} aria-label={t("reference.replace")}>
+            <img className="h-7 w-7 object-cover" src={"data:image/jpeg;base64," + reference.thumbnail} alt="" />
+          </button>
+        )}
         <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
@@ -403,8 +412,21 @@ export default function Toolbar({
       </div>
 
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <label className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
+        {onSearchReference ? (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
+            title={t("reference.title")}
+            aria-label={t("reference.title")}
+            data-testid="reference-open"
+            className="absolute left-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
+          >
+            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
+          </button>
+        ) : (
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        )}
         <input
           value={query}
           autoFocus={compact}
@@ -413,6 +435,7 @@ export default function Toolbar({
           onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
           // ⌘F (src/shortcuts) focuses this box.
           data-toolbar-search="true"
+          aria-label={t("toolbar.search")}
           placeholder={t("toolbar.search")}
           title={t("toolbar.searchHint")}
           className={cx(
@@ -454,7 +477,7 @@ export default function Toolbar({
             ))}
           </div>
         )}
-      </label> : (
+      </div> : (
         <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
           <Search className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
@@ -481,7 +504,12 @@ export default function Toolbar({
           <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       )}
-      <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />
+      {reference ? (
+        <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
+          title={t(reference.vision ? "reference.vision" : "reference.hash")}>
+          {t("reference.order")}
+        </span>
+      ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 
       <div className="relative">
         <IconButton
