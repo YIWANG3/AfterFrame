@@ -68,6 +68,36 @@ test("conflicts include T, rating advance, reserved keys, other tags and app reb
   }
 });
 
+test("restoring an app key leaves the catalog binding visible but inactive", async () => {
+  const { app, window: w, userDataDir } = await launchApp({ testName: "tag-shortcut-restore" });
+  try {
+    await expect(photos(w).first()).toBeVisible();
+    await settings(w);
+    const pick = w.locator('[data-shortcut-row="flag.pick"]');
+    await pick.locator('[data-shortcut-key="KeyP"]').click();
+    await w.keyboard.press("k");
+    await expect(pick.locator('[data-shortcut-key="KeyK"]')).toBeVisible();
+    await choose(w, "seeded-tag");
+    await w.keyboard.press("p");
+    const tag = row(w, "seeded-tag");
+    await expect(tag.locator('[data-shortcut-key="KeyP"]')).toBeVisible();
+    await w.getByRole("button", { name: "Restore Defaults" }).click();
+    await w.getByRole("button", { name: "Restore Defaults" }).last().click();
+    await expect(pick.locator('[data-shortcut-key="KeyP"]')).toBeVisible();
+    await expect(tag.getByRole("alert")).toContainText("Flag as Pick");
+    await w.keyboard.press("Escape");
+    const card = photos(w).first();
+    const id = await card.getAttribute("data-asset-id");
+    await w.evaluate((assetId) => window.mediaWorkspace.removeAssetTags([assetId], ["seeded-tag"]), id);
+    await card.click();
+    await w.keyboard.press("p");
+    await expect(card).toHaveAttribute("data-flag", "pick");
+    expect(await tagsOf(w, id)).not.toContain("seeded-tag");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("batch Undo leaves pre-existing tags alone and the lightbox tags only the displayed photo", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "tag-shortcut-selection" });
   try {

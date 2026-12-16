@@ -599,7 +599,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     applyTagShortcut({ assetIds, tag, binding, undoAt }) {
       const argv = ["apply-tag-shortcut", `--tag=${tag}`, `--binding=${binding}`];
-      for (const id of new Set(assetIds)) argv.push(`--asset-id=${id}`);
+      for (const id of assetIds) argv.push(`--asset-id=${id}`);
       if (undoAt != null) argv.push(`--undo-at=${undoAt}`);
       return callJson(argv);
     },

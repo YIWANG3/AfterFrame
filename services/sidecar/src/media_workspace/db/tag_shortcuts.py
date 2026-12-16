@@ -32,6 +32,8 @@ def _write(connection: sqlite3.Connection, keys: dict[str, str]) -> None:
 
 def retarget(connection: sqlite3.Connection, source: str, target: str | None) -> None:
     """Inside the tag edit's transaction. An existing target keeps its own key."""
+    if source == target:
+        return
     keys = bindings(connection)
     key = next((key for key, tag in keys.items() if tag == source), None)
     if key is not None:

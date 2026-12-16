@@ -175,6 +175,8 @@ class RawPairsTest(unittest.TestCase):
         both = self.run_cli(*args)
         self.assertEqual(both["count"], 1)
         self.assertEqual(set(both["asset_ids"]), {image_id, raw_id})
+        self.run_cli(*args, "--asset-id", raw_id, "--undo-at", both["created_at"])
+        self.assertIsNone(self.connection.execute("SELECT 1 FROM asset_tags WHERE tag = 'trip'").fetchone())
 
     def test_a_folder_holds_only_the_jpg(self) -> None:
         image_id, raw_id = self.pair()

@@ -75,9 +75,11 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
   const [picking, setPicking] = useState(false);
   const [recording, setRecording] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [pending, setPending] = useState(null);
   const { keys, assign } = shortcuts;
   const assigned = new Map(Array.from(keys, ([binding, tag]) => [tag, binding]));
   if (recording && !assigned.has(recording)) assigned.set(recording, null);
+  if (pending?.binding) assigned.set(pending.tag, pending.binding);
   const labelOf = (tag) => tagLabel(tag, i18n.language);
 
   function problem(binding, tag) {
@@ -86,6 +88,13 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
     if (conflict?.action) return t("shortcuts.conflict", { keys: formatKeys(binding), actions: actionName(t, conflict.action) });
     const other = keys.get(binding);
     return other && other !== tag ? t("shortcuts.tagConflict", { tag: labelOf(other) }) : null;
+  }
+
+  async function save(tag, binding) {
+    setRecording(null);
+    setNotice(null);
+    setPending({ tag, binding });
+    try { await assign(tag, binding); } finally { setPending(null); }
   }
 
   function start(tag) {
@@ -103,21 +112,22 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
             <div className="flex min-h-7 items-center gap-2.5">
               <Tag className="h-3.5 w-3.5 shrink-0 text-muted2" />
               <span className="min-w-0 flex-1 truncate text-[12px] text-text" title={tag}>{labelOf(tag)}</span>
-              {recording === tag ? (
+              {pending?.tag === tag ? (
+                <KeyCaps binding={binding} muted />
+              ) : recording === tag ? (
                 <KeyRecorder onCancel={() => setRecording(null)} onRecord={(key) => {
                   const message = problem(key, tag);
                   if (message) { setNotice(message); return; }
-                  setRecording(null);
-                  setNotice(null);
-                  void assign(tag, key);
+                  void save(tag, key);
                 }} />
               ) : (
                 <>
-                  <button type="button" title={t("shortcuts.change")} data-shortcut-key={binding} onClick={() => start(tag)}>
+                  <button type="button" disabled={!!pending} title={t("shortcuts.change")} data-shortcut-key={binding} onClick={() => start(tag)}>
                     <KeyCaps binding={binding} muted={!!warning} />
                   </button>
                   <button type="button" aria-label={t("shortcuts.removeKey", { keys: formatKeys(binding) })}
-                    onClick={() => { setNotice(null); void assign(tag, null); }}
+                    disabled={!!pending}
+                    onClick={() => void save(tag, null)}
                     className="rounded p-1 text-muted2 hover:bg-hover hover:text-text">
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -133,7 +143,7 @@ export default function TagShortcutGroup({ shortcuts, actionName }) {
       {picking ? (
         <PickTag assigned={assigned} onPick={start} onCancel={() => setPicking(false)} />
       ) : (
-        <button type="button" data-testid="add-tag-shortcut" onClick={() => setPicking(true)}
+        <button type="button" disabled={!!pending} data-testid="add-tag-shortcut" onClick={() => setPicking(true)}
           className="inline-flex items-center gap-1.5 py-3 text-[12px] text-accent hover:underline">
           <Plus className="h-3.5 w-3.5" />{t("shortcuts.chooseTag")}
         </button>

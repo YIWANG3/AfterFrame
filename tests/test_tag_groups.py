@@ -153,6 +153,8 @@ class TagGroupsTest(unittest.TestCase):
             tag_shortcuts.assign(db, "album", "KeyJ")
         with self.assertRaises(ValueError):
             tag_shortcuts.assign(db, "missing", "KeyK")
+        tag_shortcuts.retarget(db, "trip", "trip")
+        self.assertEqual(tag_shortcuts.bindings(db), {"KeyJ": "trip"})
         tag_entities.rename_tag(db, "trip", "远足")
         self.assertEqual(tag_shortcuts.bindings(db), {"KeyJ": "远足"})
         tag_entities.merge_tags(db, ["远足"], "album")

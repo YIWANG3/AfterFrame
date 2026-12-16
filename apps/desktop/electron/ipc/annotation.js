@@ -279,10 +279,11 @@ function register({
   ipcMain.handle("workspace:tag-shortcuts", guarded(null, (_event, options) =>
     options?.catalogPath && options.catalogPath === getCatalogState().currentCatalogPath
       ? commands.tagShortcuts(options) : null));
-  ipcMain.handle("workspace:apply-tag-shortcut", guarded(null, (_event, options) =>
-    options?.catalogPath && options.catalogPath === getCatalogState().currentCatalogPath
-      && options.tag && options.binding && options.assetIds?.length
-      ? commands.applyTagShortcut(options) : null));
+  ipcMain.handle("workspace:apply-tag-shortcut", guarded(null, (_event, options) => {
+    if (options?.catalogPath !== getCatalogState().currentCatalogPath || !options.tag || !options.binding) return null;
+    const assetIds = Array.isArray(options.assetIds) ? [...new Set(options.assetIds.filter(Boolean))] : [];
+    return assetIds.length ? commands.applyTagShortcut({ ...options, assetIds }) : null;
+  }));
 
   ipcMain.handle("workspace:list-tags", guarded({ count: 0, groups: [], ungrouped: [] }, (_event, options) =>
     commands.listTags(options || {})));

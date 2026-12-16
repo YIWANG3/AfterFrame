@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
 import { eventBinding, normalizeBinding } from "../../shared/shortcuts.mjs";
 import { shortcutOverrides, shortcutPlatform } from "../shortcuts/store";
 import { tagKeyConflict } from "../shortcuts/tagBindings";
-import { tagLabel, useTagEdits } from "../components/annotation/tagStore";
+import { invalidateTagGroups, tagLabel, useTagEdits } from "../components/annotation/tagStore";
 
 const EMPTY = new Map();
 function readKeys(raw) {
@@ -17,28 +17,31 @@ export default function useTagShortcuts(catalogPath, apply, pushToast) {
   const enabled = catalogPath && api.has("tagShortcuts");
   const edits = useTagEdits();
   const [saved, setSaved] = useState(null);
-  const request = useRef(0);
+  // A refresh caused by a catalog edit must see an in-flight assignment.
+  const queue = useRef(Promise.resolve());
+  const request = useCallback((change) => {
+    const next = queue.current.then(() => api.tagShortcuts({ catalogPath, ...change }));
+    queue.current = next.catch(() => {});
+    return next;
+  }, [catalogPath]);
+  const loadFailed = useEffectEvent(() => pushToast({ title: t("tagShortcut.loadFailed"), tone: "error" }));
   const keys = saved && saved.catalogPath === catalogPath && saved.edits === edits ? saved.keys : EMPTY;
 
   useEffect(() => {
     if (!enabled) return undefined;
-    const id = ++request.current;
     let active = true;
-    api.tagShortcuts({ catalogPath }).then((raw) => {
-      if (active && id === request.current) setSaved({ catalogPath, edits, keys: readKeys(raw) });
-    }).catch(() => {
-      if (active && id === request.current) pushToast({ title: t("tagShortcut.loadFailed"), tone: "error" });
-    });
+    request().then((raw) => {
+      if (active && raw) setSaved({ catalogPath, edits, keys: readKeys(raw) });
+    }).catch(() => { if (active) loadFailed(); });
     return () => { active = false; };
-  }, [enabled, catalogPath, edits, pushToast, t]);
+  }, [enabled, catalogPath, edits, request]);
 
   async function assign(tag, binding) {
-    const id = ++request.current;
     try {
-      const raw = await api.tagShortcuts({ catalogPath, tag, binding });
-      if (id === request.current && raw) setSaved({ catalogPath, edits, keys: readKeys(raw) });
+      const raw = await request({ tag, binding });
+      if (raw) setSaved({ catalogPath, edits, keys: readKeys(raw) });
     } catch {
-      if (id === request.current) pushToast({ title: t("tagShortcut.saveFailed"), tone: "error" });
+      pushToast({ title: t("tagShortcut.saveFailed"), tone: "error" });
     }
   }
 
@@ -47,6 +50,7 @@ export default function useTagShortcuts(catalogPath, apply, pushToast) {
       const result = await apply({ catalogPath, tag, binding, assetIds: ids, undoAt });
       if (!result) return; // another catalog
       if (result.stale) {
+        invalidateTagGroups();
         pushToast({ title: t("tagShortcut.changed"), ttl: 3500 });
         return;
       }
