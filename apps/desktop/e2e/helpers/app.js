@@ -198,6 +198,16 @@ const E2E_DPR = (() => {
   return Number(value);
 })();
 const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
+// Every launch composites in sRGB, the colours of the files and the pictures the specs
+// compare a screenshot with. Without it Chromium takes the screen's profile, and on a Mac
+// with a wide-gamut screen not the same one each launch (2026-12-16, this Mac with two
+// screens: sRGB in a Playwright worker's first launch, Display P3 in its later ones). What
+// is drawn over the photo (the layer canvas's anti-aliased edges) is blended in that space
+// and capturePage gives it back as sRGB, so an edge's colour on a screenshot was the
+// launch's: R5's e2e 184 "11 with no frame" read the stage's magenta ink 160 css px wide on
+// P3 and 162 on sRGB in CI's window (DPR 1), the layer canvas's own pixels 162 in both.
+const COLOR_ARGS = ["--force-color-profile=srgb"];
+const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS];
 
 async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
@@ -291,8 +301,8 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     // Exercise the actual .app / ASAR when requested, including packaged
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
-      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...DENSITY_ARGS] }
-      : { args: [...DENSITY_ARGS, REPO_DESKTOP_DIR] }),
+      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...LAUNCH_ARGS] }
+      : { args: [...LAUNCH_ARGS, REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });
