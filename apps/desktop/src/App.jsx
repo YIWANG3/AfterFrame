@@ -24,6 +24,7 @@ import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
+import usePickList from "./hooks/usePickList";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
 import Sidebar from "./components/Sidebar";
@@ -603,7 +604,8 @@ export default function App() {
       pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
     }
   }
-  const { deleteAssets, deleteFromDisk, copyAssetField, exportPickList, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
+  const { exportPickList, exportCollectionList } = usePickList({ workspaceRef, itemById, pushToast });
+  const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
   // webContents.startDrag only starts the OS drag; its IPC response is not a
   // drag-finished signal. Keep the self-drag markers alive until an actual
@@ -1953,6 +1955,7 @@ export default function App() {
           onReadCollectionText={canReadText ? (collectionId) => recognizeText({ collectionId, includeDescendants: workspace.readIncludeDescendants() }) : undefined}
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
+          onExportPickList={exportCollectionList}
           onAddToCollection={workspace.addToCollection}
           onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
@@ -2060,6 +2063,7 @@ export default function App() {
               onRename={workspace.renameCollection}
               onDelete={(id) => deleteFolders([id], { quiet: true })}
               onSnapshot={snapshotSmartCollection}
+              onExportPickList={exportCollectionList}
               onNew={newSmartCollection}
             />
           ) : viewMode === "folders" && managerTab === "folders" ? (
@@ -2085,6 +2089,7 @@ export default function App() {
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
               onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
+              onExportPickList={exportCollectionList}
             />
           ) : (
             <>
@@ -2294,7 +2299,7 @@ export default function App() {
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
                   onExport={api.can("fileSystem") ? openPhotoExport : undefined}
-                  onExportPickList={api.can("fileSystem") ? exportPickList : undefined}
+                  onExportPickList={exportPickList}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}

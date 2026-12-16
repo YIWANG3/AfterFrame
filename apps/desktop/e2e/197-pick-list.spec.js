@@ -7,7 +7,7 @@ const { launchApp, closeApp, galleryCards, importAndWait } = require("./helpers/
 const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 
-async function exportFrom(ctx, card, target, { chinese = false, cancel = false } = {}) {
+async function savePanel(ctx, target, cancel = false) {
   await ctx.app.evaluate(({ dialog }, { target, cancel }) => {
     globalThis.pickListDialog = null;
     dialog.showSaveDialog = async (...args) => {
@@ -15,6 +15,10 @@ async function exportFrom(ctx, card, target, { chinese = false, cancel = false }
       return { canceled: cancel, filePath: target };
     };
   }, { target, cancel });
+}
+
+async function exportFrom(ctx, card, target, { chinese = false, cancel = false } = {}) {
+  await savePanel(ctx, target, cancel);
   await card.click({ button: "right" });
   const menu = ctx.window.getByTestId("gallery-context-menu");
   await menu.getByText(chinese ? "文件操作" : "File Actions", { exact: true }).hover();
@@ -186,6 +190,96 @@ test("cancellation, an invalid target and a full volume leave existing files int
     await expect(w.getByText(/Not enough disk space/)).toBeVisible();
     expect(fs.readdirSync(dir).sort()).toEqual(["keep.csv", "original.jpg"]);
     expect(fs.readFileSync(file, "utf8")).toBe("original");
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+async function exportCollection(ctx, row, target, defaultName) {
+  await savePanel(ctx, target);
+  await row.click({ button: "right" });
+  await ctx.window.locator('[data-menu-item="export-csv"]').click();
+  await expect.poll(() => ctx.app.evaluate(() => globalThis.pickListDialog)).toMatchObject({
+    title: "Export Collection as CSV",
+    defaultPath: `Selection - ${defaultName}.csv`,
+  });
+  await expect.poll(() => fs.existsSync(target)).toBe(true);
+  return fs.readFileSync(target, "utf8").split("\r\n").slice(1, -1);
+}
+
+test("sidebar and manager export entire collections and live smart rules without leaving the current view", async () => {
+  const stems = Array.from({ length: 205 }, (_, i) => "set-" + String(i).padStart(3, "0"));
+  const ctx = await launchApp({
+    testName: "collection-csv",
+    prepareCatalog(dir) {
+      cloneAssets(dir, stems);
+      sqlite(path.join(dir, "catalog.sqlite3"), `
+        INSERT INTO collections (collection_id, name, kind) VALUES ('set197', 'Tokyo / West', 'manual');
+        INSERT INTO collections (collection_id, name, kind, parent_collection_id)
+          VALUES ('child197', 'Evening', 'manual', 'set197');
+        INSERT INTO collection_items (collection_id, asset_id)
+          SELECT 'set197', asset_id FROM assets WHERE stem LIKE 'set-%' AND stem <> 'set-204';
+        INSERT INTO collection_items (collection_id, asset_id)
+          SELECT 'child197', asset_id FROM assets WHERE stem IN ('set-203', 'set-204');
+        UPDATE assets SET app_rating=0, app_flag=0;
+        UPDATE assets SET created_at='2026-04-01' WHERE stem LIKE 'set-%';
+        UPDATE assets SET app_rating=5, app_flag=1, created_at='2026-04-02' WHERE stem='set-204';
+        UPDATE assets SET created_at='2026-04-03' WHERE stem='001-red';
+        INSERT INTO collections (collection_id,name,kind,rules_json)
+          VALUES ('rated197','Stars','smart','{"version":1,"status":"rated"}'),
+                 ('none197','Nothing','smart','{"version":1,"search":"no-such-filename197"}');`);
+    },
+  });
+  try {
+    const { window: w, userDataDir } = ctx;
+    const folder = w.locator('[data-collection-id="set197"]');
+    const smart = w.locator('[data-smart-collection="rated197"]');
+    const search = w.locator("[data-toolbar-search]");
+    await expect(folder).toBeVisible({ timeout: 15_000 });
+    await search.fill("001-red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    const red = galleryCards(w).first();
+    await expect(red).toHaveAttribute("data-image-path", /001-red/);
+    await red.click();
+
+    // The visible photo is outside the collection. A photo belonging
+    // directly and through a child appears once. More than one browse page.
+    const picked = '"set-204.jpg",5,"Pick"';
+    const direct = stems.slice(0, -1).map((stem) => `"${stem}.jpg",0,"No Flag"`);
+    const out = (name) => path.join(userDataDir, name + ".csv");
+    expect(await exportCollection(ctx, folder, out("all"), "Tokyo - West")).toEqual([picked, ...direct]);
+    expect(await exportCollection(ctx, smart, out("before"), "Stars")).toEqual([picked]);
+    await expect(search).toHaveValue("001-red");
+    await expect(red).toHaveAttribute("data-selected", "true");
+
+    await red.click();
+    await w.keyboard.press("4");
+    await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
+    await expect(smart.locator("span.tabular-nums")).toHaveText("2");
+    const rated = ['"001-red.jpg",4,"No Flag"', picked];
+    expect(await exportCollection(ctx, smart, out("after"), "Stars")).toEqual(rated);
+
+    await savePanel(ctx, out("empty"));
+    await w.locator('[data-smart-collection="none197"]').click({ button: "right" });
+    await w.locator('[data-menu-item="export-csv"]').click();
+    await expect(w.getByText("This collection has no items to export.")).toBeVisible();
+    expect(await ctx.app.evaluate(() => globalThis.pickListDialog)).toBeNull();
+    expect(fs.existsSync(out("empty"))).toBe(false);
+
+    await folder.click();
+    const descendants = w.getByTestId("toolbar-subfolders");
+    await expect(descendants).toHaveAttribute("aria-pressed", "true");
+    await descendants.click();
+    await expect(descendants).toHaveAttribute("aria-pressed", "false");
+    await w.getByTestId("sidebar-more-collections").click();
+    await w.getByTestId("sidebar-manage-folders").click();
+    const manualCard = w.locator('[data-folder-id="set197"]');
+    expect(await exportCollection(ctx, manualCard, out("direct"), "Tokyo - West")).toEqual(direct);
+    await expect(manualCard).toBeVisible();
+    await w.getByTestId("manager-tab-smart").click();
+    const smartCard = w.locator('[data-manager-smart="rated197"]');
+    expect(await exportCollection(ctx, smartCard, out("manager"), "Stars")).toEqual(rated);
+    await expect(smartCard).toBeVisible();
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);
   }

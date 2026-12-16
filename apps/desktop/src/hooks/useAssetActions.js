@@ -1,5 +1,5 @@
 // The gallery's asset actions, extracted from App.jsx (review S2): the two
-// deletes (each behind a confirm), copy path / name, CSV export and the two disk
+// deletes (each behind a confirm), copy path / name, and the two disk
 // refreshes the cards ask for. Each resolves ids to the loaded records
 // through `itemById` and reports through toasts; the catalog writes
 // themselves are useWorkspace's (reached through `workspaceRef`, so a
@@ -17,7 +17,6 @@ const THUMBNAIL_PASS = 100;
 
 export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
   const { t } = useTranslation("app");
-  const { t: nav } = useTranslation("nav");
   const pathsOf = (ids) => [...new Set((ids || []).map((id) => itemById.get(id)?.image_path).filter(Boolean))];
 
   const deleteAssets = async (ids) => {
@@ -72,41 +71,6 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
       title: t(field === "name" ? "copiedName" : "copiedPath", { count: texts.length }),
       ttl: 2000,
     });
-  };
-
-  const exportPickList = async (ids) => {
-    // The map follows the current gallery order. Even compact index rows
-    // include these three fields, so an offline original needs no disk read.
-    const selected = new Set((ids || []).filter(Boolean));
-    if (!selected.size) return;
-    const rows = [];
-    for (const [id, item] of itemById) {
-      if (selected.has(id) && item.image_path) {
-        rows.push({ file: item.image_path, rating: item.app_rating, flag: item.app_flag });
-      }
-    }
-    if (rows.length !== selected.size) {
-      pushToast({ title: nav("pickList.changed"), tone: "error", ttl: 5000 });
-      return;
-    }
-    try {
-      const result = await api.savePickList({
-        title: nav("pickList.title"),
-        defaultName: nav("pickList.defaultName"),
-        headings: [nav("pickList.filename"), nav("filter.rating"), nav("filter.flag")],
-        flags: { pick: nav("flag.pick"), reject: nav("flag.reject"), none: nav("flag.unflagged") },
-        rows,
-      });
-      if (result === "cancelled") return;
-      if (result === "saved") {
-        pushToast({ title: nav("pickList.saved", { count: rows.length }), ttl: 3000 });
-      } else {
-        const title = result === "link" ? nav("pickList.link") : nav("pickList.invalidTarget");
-        pushToast({ title, tone: "error", ttl: 5000 });
-      }
-    } catch (error) {
-      pushToast({ title: nav("pickList.failed"), message: error?.spaceError ? error.message : undefined, tone: "error", ttl: 6000 });
-    }
   };
 
   // Thumbnails the gallery is missing, made in the background where missing,
@@ -166,5 +130,5 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
     }
   };
 
-  return { deleteAssets, deleteFromDisk, copyAssetField, exportPickList, ensureThumbnails, refreshAssetsFromDisk };
+  return { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk };
 }

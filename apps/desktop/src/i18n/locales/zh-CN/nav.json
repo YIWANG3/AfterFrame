@@ -596,6 +596,11 @@
     }
   },
   "pickList": {
+    "collectionAction": "导出选片清单（CSV）…",
+    "collectionTitle": "导出合集清单",
+    "collectionName": "选片清单 - {{name}}.csv",
+    "empty": "合集中没有可导出的素材。",
+    "collectionFailed": "无法读取合集，请重试。",
     "title": "导出选片清单",
     "defaultName": "选片清单.csv",
     "filename": "文件名",
