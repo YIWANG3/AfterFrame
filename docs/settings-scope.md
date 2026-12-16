@@ -89,6 +89,19 @@ exports panels in Split. In a collage it exports the current page or batch.
 
 [Preset settings, dark](assets/cn/export-presets.png) · [Light](assets/cn/light/export-presets.png)
 
+### Export a selection as CSV
+
+In the desktop gallery, select the photos, right-click a selected card and
+choose **File Actions → Export Selection as CSV…**. Choose a .csv file in
+the save dialog. This command always asks where to save, independently of
+photo export presets.
+
+Each selected card gets a row in gallery order, including offline photos and
+files with identical names. The three columns contain the filename, rating
+(0 for unrated) and flag. The column headings and flags use the app language.
+Folder paths stay private. The UTF-8 file includes a byte order mark, and
+names that could start a spreadsheet formula get a leading apostrophe.
+
 ## Remembered choices
 
 A tool opens on what it was last set to rather than on its built-in default.

@@ -1,0 +1,151 @@
+// A gallery selection exports in view order, independent of click order.
+// The list only needs catalog data. Even missing originals can be listed.
+const fs = require("node:fs");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
+const { cloneAssets } = require("./helpers/clone-assets");
+
+async function exportFrom(ctx, card, target, { chinese = false, cancel = false } = {}) {
+  await ctx.app.evaluate(({ dialog }, { target, cancel }) => {
+    globalThis.pickListDialog = null;
+    dialog.showSaveDialog = async (...args) => {
+      globalThis.pickListDialog = args.at(-1);
+      return { canceled: cancel, filePath: target };
+    };
+  }, { target, cancel });
+  await card.click({ button: "right" });
+  const menu = ctx.window.getByTestId("gallery-context-menu");
+  await menu.getByText(chinese ? "文件操作" : "File Actions", { exact: true }).hover();
+  await menu.getByText(chinese ? "导出选片清单（CSV）…" : "Export Selection as CSV…", { exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => ctx.app.evaluate(() => globalThis.pickListDialog)).toMatchObject({
+    defaultPath: chinese ? "选片清单.csv" : "Selection.csv",
+    filters: [{ extensions: ["csv"] }],
+  });
+}
+
+test("selected rows keep their displayed order, including duplicate filenames and a formula prefix", async () => {
+  const ctx = await launchApp({
+    testName: "selection-csv",
+    prepareCatalog(dir) {
+      const db = path.join(dir, "catalog.sqlite3");
+      for (const [stem, name, stars, flag] of [
+        ["001-red", "京都, 雨.jpg", 5, 1],
+        ["002-orange", "=1+1.jpg", 2, -1],
+        ["003-yellow", "京都, 雨.jpg", 0, 0],
+      ]) {
+        const file = path.join(dir, "csv-private-449", stem, name).replaceAll("'", "''");
+        sqlite(db, `
+          UPDATE image_lookup_registry SET image_path = '${file}'
+            WHERE image_asset_id IN (SELECT asset_id FROM assets WHERE stem = '${stem}');
+          UPDATE assets SET canonical_path = '${file}', exists_on_disk = 0, app_rating = ${stars}, app_flag = ${flag}
+            WHERE stem = '${stem}';`);
+      }
+    },
+  });
+  try {
+    const w = ctx.window;
+    const cards = galleryCards(w).and(w.locator('[data-image-path*="csv-private-449"]'));
+    await expect(cards).toHaveCount(3);
+    const rows = {
+      "001-red": '"京都, 雨.jpg",5,"Pick"',
+      "002-orange": `"'=1+1.jpg",2,"Rejected"`,
+      "003-yellow": '"京都, 雨.jpg",0,"No Flag"',
+    };
+    const order = await cards.evaluateAll((els) => els.map((el) => el.dataset.imagePath.split(/[\\/]/).at(-2)));
+    expect([...order].sort()).toEqual(Object.keys(rows));
+    await cards.last().click();
+    await cards.nth(1).click({ modifiers: ["ControlOrMeta"] });
+    await cards.first().click({ modifiers: ["ControlOrMeta"] });
+    await expect(w.locator('[data-gallery-item][data-selected="true"]')).toHaveCount(3);
+    const file = path.join(ctx.userDataDir, "selected.csv");
+    await exportFrom(ctx, cards.last(), file);
+    await expect(w.getByText("Exported 3 items to CSV")).toBeVisible();
+    const lines = ['\uFEFF"File name","Rating","Flag"', ...order.map((key) => rows[key]), ""];
+    expect(fs.readFileSync(file, "utf8")).toBe(lines.join("\r\n"));
+    await expect(w.locator('[data-gallery-item][data-selected="true"]')).toHaveCount(3);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("right-clicking outside the selection exports only that card, with translated columns and current edits", async () => {
+  const ctx = await launchApp({ testName: "selection-csv-zh" });
+  try {
+    const w = ctx.window;
+    const cards = galleryCards(w);
+    await expect(cards.first()).toBeVisible();
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    const photo = cards.first();
+    const name = path.basename(await photo.getAttribute("data-image-path"));
+    await photo.click();
+    await w.keyboard.press("4");
+    await w.keyboard.press("p");
+    await expect(photo).toHaveAttribute("data-flag", "pick");
+    await cards.nth(1).click();
+    await cards.nth(2).click({ modifiers: ["Shift"] });
+    await expect(photo).toHaveAttribute("data-selected", "false");
+    const file = path.join(ctx.userDataDir, "选片.csv");
+    await exportFrom(ctx, photo, file, { chinese: true });
+    await expect(w.getByText("已导出选片清单，共 1 项")).toBeVisible();
+    expect(fs.readFileSync(file, "utf8")).toBe(`\uFEFF"文件名","评分","旗标"\r\n"${name}",4,"留用"\r\n`);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("Select All exports the filtered view, including selected cards outside the viewport", async () => {
+  const stems = Array.from({ length: 64 }, (_, i) => "csv-pick-" + String(i).padStart(2, "0"));
+  const ctx = await launchApp({
+    testName: "selection-csv-filter",
+    prepareCatalog(dir) {
+      cloneAssets(dir, stems);
+      sqlite(path.join(dir, "catalog.sqlite3"), "UPDATE assets SET app_rating = CASE WHEN stem LIKE 'csv-pick-%' THEN 3 ELSE 0 END");
+    },
+  });
+  try {
+    const w = ctx.window;
+    await w.getByRole("button", { name: /^Rated\s*64$/ }).click();
+    const first = galleryCards(w).first();
+    await expect(first).toHaveAttribute("data-image-path", /csv-pick-/);
+    await first.click();
+    await w.keyboard.press("ControlOrMeta+a");
+    const file = path.join(ctx.userDataDir, "rated.csv");
+    await exportFrom(ctx, first, file);
+    await expect(w.getByText("Exported 64 items to CSV")).toBeVisible();
+    const lines = fs.readFileSync(file, "utf8").split("\r\n").slice(1, -1);
+    expect(lines.sort()).toEqual(stems.map((stem) => `"${stem}.jpg",3,"No Flag"`));
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("cancellation and a full volume leave an existing list intact", async () => {
+  const ctx = await launchApp({ testName: "selection-csv-space" });
+  try {
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(ctx.userDataDir), "csv-"));
+    const file = path.join(dir, "keep.csv");
+    fs.writeFileSync(file, "original");
+    const w = ctx.window;
+    const photo = galleryCards(w).first();
+    await expect(photo).toBeVisible();
+    await exportFrom(ctx, photo, file, { cancel: true });
+    await expect(w.getByText(/Exported .* to CSV|Could not export the selection/)).toHaveCount(0);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+    await ctx.app.evaluate((_, folder) => {
+      const io = process.getBuiltinModule("node:fs").promises;
+      const path = process.getBuiltinModule("node:path");
+      const statfs = io.statfs.bind(io);
+      io.statfs = async (dir, ...args) => path.relative(folder, dir) === ""
+        ? { blocks: 1e8, bsize: 4096, bavail: 0 } : statfs(dir, ...args);
+    }, dir);
+    await exportFrom(ctx, photo, file);
+    await expect(w.getByText(/Not enough disk space/)).toBeVisible();
+    expect(fs.readdirSync(dir)).toEqual(["keep.csv"]);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});

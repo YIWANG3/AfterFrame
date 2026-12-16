@@ -57,6 +57,7 @@ export default function Gallery({
   // (assetIds, "copy" | "move"): Copy Files To… / Move Files To… (hooks/useCollectionTransfer.js).
   onTransferFiles,
   onExport,
+  onExportPickList,
   // (assetIds): Reveal in Finder.
   onReveal,
   onRefreshFromDisk,
@@ -650,6 +651,7 @@ export default function Gallery({
           onCopyName={() => onCopyName?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onTransferFiles={onTransferFiles ? (mode) => void onTransferFiles(contextMenu.assetIds || [contextMenu.item.asset_id], mode) : undefined}
           onExport={onExport}
+          onExportPickList={onExportPickList}
           onRefreshFromDisk={refreshFromDisk}
           onReveal={() => onReveal?.(contextMenu.assetIds || [contextMenu.item.asset_id])}
           onShowInAllAssets={onShowInAllAssets}

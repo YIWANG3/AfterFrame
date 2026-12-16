@@ -595,6 +595,15 @@
       "verify": "校验文件"
     }
   },
+  "pickList": {
+    "title": "导出选片清单",
+    "defaultName": "选片清单.csv",
+    "filename": "文件名",
+    "saved_other": "已导出选片清单，共 {{count}} 项",
+    "changed": "选片已变化，请重新选择。",
+    "invalidTarget": "请选择 .csv 文件保存选片清单。",
+    "failed": "选片清单导出失败"
+  },
   "slideshow": {
     "name": "幻灯片",
     "start": "播放幻灯片",
@@ -682,6 +691,7 @@
       "flagsAndTags": "旗标与标签",
       "fileActions": "文件操作",
       "export": "导出…",
+      "exportPickList": "导出选片清单（CSV）…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"

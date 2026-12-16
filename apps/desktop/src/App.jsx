@@ -603,7 +603,7 @@ export default function App() {
       pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
     }
   }
-  const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
+  const { deleteAssets, deleteFromDisk, copyAssetField, exportPickList, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
   // webContents.startDrag only starts the OS drag; its IPC response is not a
   // drag-finished signal. Keep the self-drag markers alive until an actual
@@ -2294,6 +2294,7 @@ export default function App() {
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
                   onExport={api.can("fileSystem") ? openPhotoExport : undefined}
+                  onExportPickList={api.can("fileSystem") ? exportPickList : undefined}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
