@@ -345,6 +345,9 @@ async function caretsOf(id, layer) {
   const s = await state();
   const lc = await layerCanvas();
   const node = lc.nodes.find((n) => n.id === id);
+  // The output's width in the canvas's px: in a frame on the export's lattice (R5's C5b), its
+  // plan's, W.
+  const W = s.stageLattice?.exact ? s.stageLattice.W : s.outputRect.width * lc.density;
   return ctx.window.evaluate(({ id, layer, words, box, d, W }) => {
     const el = document.querySelector(`[data-editor-layer-wrapper="${id}"] [data-text-editor]`);
     const texts = [];
@@ -397,7 +400,7 @@ async function caretsOf(id, layer) {
       index += line.length + 1;
     });
     return out;
-  }, { id, layer, words: lc.drafts[id] ?? layer.text, box: node.box, d: lc.density, W: s.outputRect.width * lc.density });
+  }, { id, layer, words: lc.drafts[id] ?? layer.text, box: node.box, d: lc.density, W });
 }
 // The largest of each, over the readings, and the letters the caret was furthest between.
 const worstOf = (carets) => ({

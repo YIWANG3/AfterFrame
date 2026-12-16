@@ -424,8 +424,13 @@ for (const framed of [false, true]) {
     const planLimit = limitOf(`${name} plan`, PLAN_LIMIT);
     await settle();
     const shot = await viewShot();
-    const { outputRect: rect, outputContentRect: content } = await state();
-    const at = { x: Math.round(rect.x * shot.k), y: Math.round(rect.y * shot.k), w: Math.round(rect.width * shot.k), h: Math.round(rect.height * shot.k) };
+    const { outputRect: rect, outputContentRect: content, stageRect, stageLattice } = await state();
+    // In a frame the stage is the export's lattice at its width (R5's C5b): W × H where
+    // stageRect has it.
+    if (framed) expect(stageLattice?.exact, "the stage on the export's lattice").toBe(true);
+    const at = framed
+      ? { x: Math.round(stageRect.x * shot.k), y: Math.round(stageRect.y * shot.k), w: stageLattice.W, h: stageLattice.H }
+      : { x: Math.round(rect.x * shot.k), y: Math.round(rect.y * shot.k), w: Math.round(rect.width * shot.k), h: Math.round(rect.height * shot.k) };
     // The photo's box in the output's px: all of it with no frame.
     const photo = framed
       ? { x: Math.round((content.x - rect.x) * shot.k), y: Math.round((content.y - rect.y) * shot.k), w: Math.round(content.width * shot.k), h: Math.round(content.height * shot.k) }
@@ -454,17 +459,21 @@ for (const framed of [false, true]) {
       photo, output: [at.w, at.h], file: [saved.width, saved.height], plan: [plan.raw.width, plan.raw.height], drawnAt: plan.drawnAt ?? null, corner: plan.corner ?? null,
     });
     expect(saved.width, "the file at the output's width on the screen").toBe(at.w);
-    expect(Math.abs(saved.height - at.h), "and its height within a px").toBeLessThanOrEqual(1);
-    // In a frame the stage puts the artboard on whole px at the size the layout gives it, each
-    // side rounded (FramedCanvas's backing, the layer canvas's output); renderPreviewAt
-    // draws the plan at the width's scale, its height rounded from that. Where the two
-    // heights round apart (FRAMED_PAD is chosen so that they don't, in all three windows),
-    // the stage is the plan a row shorter, and comparing them is comparing a picture with
-    // itself resampled.
+    // In a frame the stage is the file's lattice (R5's C5b): as high. Without one, within a px.
+    if (framed) expect(saved.height, "and as high").toBe(at.h);
+    else expect(Math.abs(saved.height - at.h), "and its height within a px").toBeLessThanOrEqual(1);
+    // In a frame the stage draws the plan at its width one to one (the lattice), as
+    // renderPreviewAt at that width does.
     if (framed) expect(plan.drawnAt, "the plan drawn at the stage's size, not resampled").toEqual([at.w, at.h]);
-    // Where the photo's edges are past the output's corner, on the stage and on the file: the
-    // file's own lattice's place of it (FRAMED_LIMIT's cause).
-    if (framed) note(`${name}: the photo's edges (left, top, right, bottom) on the stage and on the file`, { stage: edgesOf(screen, photo), file: edgesOf(saved, photo) });
+    // Where the photo's edges are past the output's corner, on the stage and on the file: in a
+    // frame the same lattice, so the same place (before R5's C5b FRAMED_LIMIT's cause).
+    if (framed) {
+      const edges = { stage: edgesOf(screen, photo), file: edgesOf(saved, photo) };
+      note(`${name}: the photo's edges (left, top, right, bottom) on the stage and on the file`, edges);
+      for (const [i, side] of ["left", "top", "right", "bottom"].entries()) {
+        expect(Math.abs(edges.stage[i] - edges.file[i]), `the photo's ${side} edge on the stage and on the file`).toBeLessThanOrEqual(0.1);
+      }
+    }
     for (const layer of layers) {
       // The mean difference of two pictures over the layer's third of the photo, INSET px
       // in, where either has ink (helpers/pixels.js's inkApart).
@@ -1207,10 +1216,16 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
 // The output as renderPreviewAt draws it with its layers (the save's plan and layers, which
 // 173's 9b holds to the file's), on the output's box on the screen at its density, as the
 // stage stretches the plan's artboard over that box and viewShot gives the stage: its raw
-// picture, its px per css px, and the page rect of the output.
+// picture, its px per css px, and the page rect of the output. On the export's lattice (R5's
+// C5b) the stage's own plan at its width, W × H where stageRect has it, not resized.
 async function drawnOnScreen() {
   const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
-  const out = (await state()).outputRect;
+  const { outputRect: out, stageRect, stageLattice } = await state();
+  if (stageLattice?.exact) {
+    const board = { x: view.x + stageRect.x, y: view.y + stageRect.y, width: stageRect.width, height: stageRect.height };
+    const raw = await previewRaw(ctx.window, null, { width: stageLattice.W, layers: true });
+    return { raw, k: stageLattice.W / board.width, box: board, drawnAt: [raw.width, raw.height] };
+  }
   const board = { x: view.x + out.x, y: view.y + out.y, width: out.width, height: out.height };
   const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
   const [W, H] = [Math.round(board.width * dpr), Math.round(board.height * dpr)];

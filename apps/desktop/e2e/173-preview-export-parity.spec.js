@@ -520,13 +520,16 @@ async function barIdSaved() {
   await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
   await settled();
   // The file at the artboard's width on screen, in the screen's px (Export size, a width):
-  // the words drawn at one size on both, neither resampled.
+  // the words drawn at one size on both, neither resampled. The stage draws the artboard on
+  // the export's lattice at that width (R5's C5b): the save's plan, W × H of the screen's px
+  // where stageRect has it.
   const view = ctx.window.locator("[data-editor-viewport]");
   const viewBox = await view.boundingBox();
   const shot = sharp(await captureElement(ctx.app, ctx.window, view));
   const kx = (await shot.metadata()).width / viewBox.width;
-  const rect = (await state()).outputRect;
-  const area = { left: Math.round(rect.x * kx), top: Math.round(rect.y * kx), width: Math.round(rect.width * kx), height: Math.round(rect.height * kx) };
+  const { stageRect, stageLattice } = await state();
+  expect(stageLattice?.exact, "the stage on the export's lattice").toBe(true);
+  const area = { left: Math.round(stageRect.x * kx), top: Math.round(stageRect.y * kx), width: stageLattice.W, height: stageLattice.H };
   const doc = await backdoor("getDocument");
   doc.artboards[0].export.scale = { mode: "width", px: area.width };
   await backdoor("loadDocument", doc);
@@ -548,14 +551,14 @@ async function barIdWords() {
   if (barIdInk) return barIdInk;
   const { layout, file, area, screen, k } = await barIdSaved();
   // The file at its own pixels, not resized to the screen's. It is saved at the artboard's
-  // width on screen, and its height follows from that width, where the stage puts the
-  // artboard's corner and size each on whole screen px: the two heights can be a px apart
-  // (R5's C4, a window 894 css px high: 1335 on screen, 1334 in the file at 1805 wide).
-  // Resized 1334 to 1335 the file's words were resampled, and read 29.63 against the stage's
-  // where unresized they read 4.55 (as a window of 893, where both are 1333, reads 6.65).
+  // width on screen, and the stage draws that file's lattice (R5's C5b): the two as high.
+  // Before C5b the stage put the artboard's corner and size each on whole screen px and the
+  // two heights could be a px apart (R5's C4, a window 894 css px high: 1335 on screen, 1334
+  // in the file at 1805 wide); resized 1334 to 1335 the file's words were resampled, and read
+  // 29.63 against the stage's where unresized they read 4.55.
   const saved = await toRaw(sharp(file));
   expect(saved.width, "the file as wide as the artboard on screen").toBe(area.width);
-  expect(Math.abs(saved.height - area.height), "the file as high as the artboard on screen, to a px").toBeLessThanOrEqual(1);
+  expect(saved.height, "the file as high as the artboard on screen").toBe(area.height);
   const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
   const band = { x: 0, y: photoBottom, w: area.width, h: Math.min(area.height, saved.height) - photoBottom };
   const paper = pixelAt(saved, 2, saved.height - 3).slice(0, 3);
@@ -698,17 +701,19 @@ function inkHeight(raw, band, paper) {
 
 // The stage's picture of the photo as a screenshot, at the screen's pixels: what is
 // composed (in a frame the artboard, else the content), with a border of 2 px left out.
+// On the export's lattice (R5's C5b) the artboard is drawn where stageRect has it, W × H.
 async function stageShot() {
   const s = await state();
   const pad = s.canvasPad || {};
   const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
-  const rect = framed ? s.outputRect : s.outputContentRect;
+  const lattice = framed && s.stageLattice?.exact ? s.stageLattice : null;
+  const rect = lattice ? s.stageRect : framed ? s.outputRect : s.outputContentRect;
   const view = ctx.window.locator("[data-editor-viewport]");
   const box = await view.boundingBox();
   const shot = sharp(await captureElement(ctx.app, ctx.window, view));
   const k = (await shot.metadata()).width / box.width;
   const area = { left: Math.ceil(rect.x * k), top: Math.ceil(rect.y * k), width: Math.floor(rect.width * k) - 1, height: Math.floor(rect.height * k) - 1 };
-  return { raw: await toRaw(shot.extract(area)), area, k, rect, stage: s.stageBounds };
+  return { raw: await toRaw(shot.extract(area)), area, k, rect, stage: s.stageBounds, lattice };
 }
 
 // The screenshot against renderPreviewAt drawn at the screen's size, cell by cell; and
@@ -716,18 +721,22 @@ async function stageShot() {
 // renderPreviewAt is drawn at the size the stage has on the screen and cut where the
 // screenshot is: not the whole of it stretched onto the cut, which is a pixel narrower
 // and starts up to a pixel in, and would put the photo's edge a pixel off against the
-// margin (at a density of 1, CI's, 25 in a last column of cells 7 px wide).
+// margin (at a density of 1, CI's, 25 in a last column of cells 7 px wide). In a frame on the
+// export's lattice (R5's C5b) it is the stage's own plan at its width (renderPreviewAt's
+// `width`), W × H, the stage's px one to one: cut, never resized.
 async function expectStageIsPreview(label, { quarter = null } = {}) {
   await settled();
-  const { raw, area, k, rect, stage } = await stageShot();
+  const { raw, area, k, rect, stage, lattice } = await stageShot();
   // Not a sliver: at least a twentieth of the stage, in its own pixels.
   expect(area.width * area.height, label).toBeGreaterThan(0.05 * stage.width * stage.height * k * k);
   const { width: boardW } = await previewRaw(ctx.window, 1);
-  const full = await previewRaw(ctx.window, (rect.width * k) / boardW);
+  const full = lattice ? await previewRaw(ctx.window, null, { width: lattice.W }) : await previewRaw(ctx.window, (rect.width * k) / boardW);
+  if (lattice) expect([full.width, full.height], `${label}: the stage's plan at its width`).toEqual([lattice.W, lattice.H]);
   const at = { x: area.left - Math.round(rect.x * k), y: area.top - Math.round(rect.y * k) };
   let drawn = cropOf(full, {
     x: Math.max(0, at.x), y: Math.max(0, at.y), w: Math.min(raw.width, full.width - at.x), h: Math.min(raw.height, full.height - at.y),
   });
+  if (lattice) expect([drawn.width, drawn.height], `${label}: cut, not resized`).toEqual([raw.width, raw.height]);
   if (drawn.width !== raw.width || drawn.height !== raw.height) drawn = await resizedRaw(drawn, raw.width, raw.height);
   const inner = { x: 2, y: 2, w: raw.width - 4, h: raw.height - 4 };
   const grid = gridDiff(cropOf(raw, inner), cropOf(drawn, inner));
