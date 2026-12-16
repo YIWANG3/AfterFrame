@@ -512,8 +512,9 @@ export default function App() {
     setRelatedPrimaryId: workspace.revealAsset,
   });
   const selectedAssetIds = selectedIds;
+  const canPlaySlideshow = viewMode === "assets" && !featureView;
   const { start: startSlideshow, show } = useSlideshow({
-    open: lightboxOpen && viewMode === "assets",
+    open: lightboxOpen && canPlaySlideshow,
     suspended: Boolean(editorItem || settingsOpen || proofMode),
     catalog: activeCatalogPath,
     rows: currentItems,
@@ -2298,7 +2299,7 @@ export default function App() {
                   editors={externalEditors}
                   onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
-                  onSlideshow={startSlideshow}
+                  onSlideshow={canPlaySlideshow ? startSlideshow : undefined}
                   onCollage={handleCollage}
                   onReadText={canReadText ? recognizeText : undefined}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
@@ -2378,7 +2379,7 @@ export default function App() {
         items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
         currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
         slideshow={show}
-        onStartSlideshow={viewMode === "assets" ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
+        onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
         catalogKey={activeCatalogPath}
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}

@@ -359,7 +359,6 @@ export default function Lightbox({
     open, enabled: isPicture && !proofMode && !touch && !!currentItem,
     assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
   });
-  // The native video surface sits above the DOM and needs its reserved space.
   // A failed thumbnail can still be replaced by a RAW preview or
   // the complete gallery row. Give those the same time as a slow load.
   const waitingForSource = currentItem?.indexed || (needsOnDemandHd(currentItem) && onDemandHd === undefined);
@@ -371,6 +370,7 @@ export default function Lightbox({
     layer: lightboxLayer,
     root: motion.root,
   });
+  // The native video surface sits above the DOM and needs its reserved space.
   const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
   const canGoNext = clampedIndex < (items?.length || 0) - 1;
@@ -878,6 +878,9 @@ export default function Lightbox({
     event.currentTarget.style.visibility = "hidden";
   }
 
+  const slideshowControls = onStartSlideshow && (
+    <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
+  );
   return (
     <LayerScope layer={lightboxLayer}>
     <div
@@ -1096,7 +1099,7 @@ export default function Lightbox({
           >
             {imagePath ? (
               <img
-                key={slideshow ? `${currentItem.asset_id}:${imageUrl}` : imageUrl}
+                key={`${currentItem.asset_id}:${imageUrl}`}
                 data-lightbox-layer="preview"
                 src={imageUrl}
                 alt={currentItem.stem || ""}
@@ -1173,6 +1176,7 @@ export default function Lightbox({
             data-testid="lightbox-pass-on"
             onClick={onPassOn}
           />
+          {slideshowControls}
         </div>
       ) : null}
       {isPicture && !onPassOn && (
@@ -1201,7 +1205,7 @@ export default function Lightbox({
             defaultValue={Math.log(1)}
             onChange={handleSliderChange}
             ref={sliderRef}
-            className="lightbox-slider pointer-events-auto w-32"
+            className="lightbox-slider pointer-events-auto w-32 min-w-12"
             aria-label={t("lightbox.zoomLevel")}
           />
           <button
@@ -1222,9 +1226,7 @@ export default function Lightbox({
           >
             {formatPercent(viewRef.current?.scale || 1)}
           </button>
-          {onStartSlideshow && (
-            <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
-          )}
+          {slideshowControls}
         </div>
       )}
       <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} />

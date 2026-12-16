@@ -21,6 +21,14 @@ export function slideshowOrder(rows, selection, currentId) {
   return { ids, first: !picked && ids.includes(currentId) ? currentId : ids[0], skipped };
 }
 
+// If there is no next photo, keep the last usable one on screen
+// with Replay available. A failed fallback can be retired in turn.
+export function afterSlideFailure(items, index) {
+  const next = items[index + 1];
+  const target = next ?? items[index - 1];
+  return target ? { id: target.asset_id, state: next ? "playing" : "ended" } : null;
+}
+
 export default function useSlideshow({ open, suspended, catalog, rows, itemById, currentId, select, onStart, onEmpty, onSkip }) {
   const [session, setSession] = useState(null);
   const ids = session?.ids;
@@ -47,7 +55,7 @@ export default function useSlideshow({ open, suspended, catalog, rows, itemById,
   if (suspended && state === "playing") setSession({ ...session, state: "paused" });
 
   function goTo(next) {
-    if (!items[next]) return;
+    if (!items[next] || next === index) return;
     if (state === "ended") setSession({ ...session, state: "paused" });
     select(items[next].asset_id);
   }
@@ -55,28 +63,30 @@ export default function useSlideshow({ open, suspended, catalog, rows, itemById,
     if (state === "playing") setSession({ ...session, state: "paused" });
   }
   function toggle() {
+    if (suspended) return;
     if (state === "playing") return pause();
     if (state === "ended") select(items[0].asset_id);
     setSession({ ...session, state: "playing" });
   }
   function advance(failed) {
-    if (state !== "playing") return;
-    const next = items[index + 1];
+    if (state === "paused" || (state === "ended" && !failed)) return;
     if (!failed) {
+      const next = items[index + 1];
       if (next) select(next.asset_id);
       else setSession({ ...session, state: "ended" });
       return;
     }
     // Retire failed sources even from replay. A sequence of unreadable
     // photos must eventually stop, including when the last one fails.
-    if (items.length === 1) {
+    const fallback = afterSlideFailure(items, index);
+    if (!fallback) {
       setSession(null);
       onEmpty();
       return;
     }
     onSkip();
-    setSession({ ...session, ids: ids.filter((id) => id !== currentId) });
-    select((next || items[index - 1]).asset_id);
+    setSession({ ...session, state: fallback.state, ids: ids.filter((id) => id !== currentId) });
+    select(fallback.id);
   }
 
   return { start, show: { items, index, state, goTo, toggle, pause, advance } };

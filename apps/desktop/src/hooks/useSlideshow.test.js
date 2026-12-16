@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slideshowOrder } from "./useSlideshow";
+import { afterSlideFailure, slideshowOrder } from "./useSlideshow";
 
 const row = (asset_id, asset_type = "image", fields = {}) => ({ asset_id, asset_type, ...fields });
 
@@ -25,5 +25,17 @@ describe("slideshow order", () => {
       row("pending", "image", { ...offline, indexed: true }),
     ];
     expect(slideshowOrder(rows, ["lost"], "lost")).toEqual({ ids: ["cached", "hd", "pending"], first: "cached", skipped: 1 });
+  });
+});
+
+describe("retiring failed slides", () => {
+  const photos = [row("a"), row("b"), row("c")];
+  it("continues forwards when possible", () => {
+    expect(afterSlideFailure(photos, 1)).toEqual({ id: "c", state: "playing" });
+  });
+
+  it("ends immediately on the preceding photo if the last slide fails", () => {
+    expect(afterSlideFailure(photos, 2)).toEqual({ id: "b", state: "ended" });
+    expect(afterSlideFailure(photos.slice(0, 1), 0)).toBeNull();
   });
 });

@@ -9,16 +9,17 @@ const LOAD_TIMEOUT_MS = 15000;
 // Start counting once the picture is visible. Another slide, an image
 // retry or a pause cancels the previous deadline.
 export function useSlideTimer({ show, assetId, loadState, layer, root }) {
-  const playing = show?.state === "playing";
+  // Even the last fallback has to load successfully before we can stop.
+  const watching = show?.state === "playing" || (show?.state === "ended" && loadState !== "ready");
   const expire = useEffectEvent((id, state) => {
-    if (!playing || id !== assetId || state !== loadState || root.current?.inert) return;
+    if (!watching || id !== assetId || state !== loadState || root.current?.inert) return;
     if (!ownsKeys(layer) || document.hidden) show.pause();
     else show.advance(state !== "ready");
   });
   const pause = useEffectEvent(() => show?.pause());
 
   useEffect(() => {
-    if (!playing) return;
+    if (!watching) return;
     const delay = loadState === "ready" ? DISPLAY_MS : loadState === "error" ? 600 : LOAD_TIMEOUT_MS;
     const timer = setTimeout(() => expire(assetId, loadState), delay);
     const onVisibilityChange = () => { if (document.hidden) pause(); };
@@ -27,7 +28,7 @@ export function useSlideTimer({ show, assetId, loadState, layer, root }) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [playing, assetId, loadState]);
+  }, [watching, assetId, loadState]);
 }
 
 export default function Slideshow({ show, onStart, onClose }) {
@@ -41,7 +42,7 @@ export default function Slideshow({ show, onStart, onClose }) {
     <div
       role="group"
       aria-label={t("slideshow.name")}
-      className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/15 bg-black/40 p-0.5 text-white"
+      className="pointer-events-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-black/40 p-0.5 text-white"
       onClick={(event) => event.stopPropagation()}
     >
       <button
@@ -52,7 +53,7 @@ export default function Slideshow({ show, onStart, onClose }) {
         onClick={show ? show.toggle : onStart}
       >
         <Icon className="h-3.5 w-3.5" />
-        {show ? label : t("slideshow.name")}
+        <span className="max-[360px]:sr-only">{show ? label : t("slideshow.name")}</span>
       </button>
       {show && (
         <button

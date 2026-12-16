@@ -41,6 +41,13 @@ test("a noncontiguous selection plays in order, pauses, ends and replays", async
     await clickLightboxControl(w, action(w, "Resume"));
     await expect(title(w)).toHaveText(last, { timeout: 10_000 });
     await expect(action(w, "Replay")).toHaveCount(1, { timeout: 10_000 });
+    await clickLightboxControl(w, strip(w).last());
+    await expect(action(w, "Replay")).toHaveCount(1);
+    await w.keyboard.press("ControlOrMeta+p");
+    await expect(lightbox(w)).toHaveAttribute("data-lightbox-proof", "true");
+    await w.keyboard.press("Space");
+    await w.keyboard.press("Escape");
+    await expect(action(w, "Replay")).toHaveCount(1);
     await expect(title(w)).toHaveText(last);
     await w.keyboard.press("Space");
     await expect(title(w)).toHaveText(first);
@@ -79,8 +86,10 @@ test("starting in the lightbox stays inside the collection, skips video and stop
     const last = await cardName(photos.last());
     await photos.nth(1).dblclick();
     await expect(strip(w)).toHaveCount(4);
+    const preview = await lightbox(w).locator('[data-lightbox-layer="preview"]').elementHandle();
     await clickLightboxControl(w, action(w, "Play slideshow"));
     await expect(strip(w)).toHaveCount(3);
+    expect(await preview.evaluate((el) => el.isConnected)).toBe(true);
     await expect(title(w)).toHaveText(middle);
     await w.keyboard.press("ControlOrMeta+p");
     await expect(lightbox(w)).toHaveAttribute("data-lightbox-proof", "true");
@@ -100,12 +109,21 @@ test("starting in the lightbox stays inside the collection, skips video and stop
   }
 });
 
-test("typing in Details pauses playback, and exiting cancels the next advance", async () => {
-  const { app, window: w, userDataDir } = await launchApp({ testName: "slideshow-focus" });
+test("a filtered slideshow pauses for typing in Details and cancels the next advance on exit", async () => {
+  const { app, window: w, userDataDir } = await launchApp({
+    testName: "slideshow-focus",
+    prepareCatalog(dir) {
+      sqlite(path.join(dir, "catalog.sqlite3"),
+        "UPDATE assets SET app_rating = CASE WHEN stem IN ('001-red','002-orange') THEN 5 ELSE 0 END");
+    },
+  });
   try {
-    const first = galleryCards(w).and(w.locator('[data-asset-type="image"]')).first();
+    await w.getByRole("button", { name: /^Rated\s*2$/ }).click();
+    await expect(galleryCards(w)).toHaveCount(2);
+    const first = galleryCards(w).first();
     await fromMenu(w, first);
     await expect(action(w, "Pause")).toHaveCount(1);
+    await expect(strip(w)).toHaveCount(2);
     await w.keyboard.press("i");
     const info = w.getByTestId("lightbox-info");
     await info.getByTestId("tag-add").click();
@@ -139,6 +157,8 @@ function offlineCollection(dir, corrupt) {
     else fs.unlinkSync(file);
   }
   sqlite(db, `
+    UPDATE assets SET created_at = CASE WHEN stem='002-orange' THEN '2026-10-01' ELSE '2026-09-01' END
+      WHERE stem IN ('001-red','002-orange','004-green');
     UPDATE assets SET exists_on_disk=0, canonical_path=canonical_path || '.missing'
       WHERE stem IN ('001-red','002-orange','004-green');
     UPDATE asset_files SET path=path || '.missing'
@@ -161,6 +181,7 @@ test("offline photos with previews remain playable and a fully unavailable selec
     await expect(card("002-orange")).toHaveAttribute("data-image-path", /\.missing$/);
     await expect(card("001-red")).toContainText("Missing");
     await fromMenu(w, card("002-orange"));
+    await expect(w.getByText("Skipped unavailable photos")).toBeVisible();
     await expect(strip(w)).toHaveCount(1);
     await expect(lightbox(w).locator('[data-lightbox-layer="preview"]')).toBeVisible();
     await expect(title(w)).toHaveText(/002-orange/);
@@ -171,6 +192,32 @@ test("offline photos with previews remain playable and a fully unavailable selec
     await fromMenu(w, card("001-red"));
     await expect(w.getByText("No photos available for this slideshow")).toBeVisible();
     await expect(lightbox(w)).toHaveCount(0);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a failed last preview leaves Replay on the last usable photo", async () => {
+  const { app, window: w, userDataDir } = await launchApp({
+    testName: "slideshow-broken-last",
+    prepareCatalog: (dir) => offlineCollection(dir, true),
+  });
+  try {
+    await w.locator('[data-collection-id="show195"]').click();
+    await expect(galleryCards(w)).toHaveCount(4);
+    const orange = galleryCards(w).and(w.locator('[data-image-path*="002-orange"]'));
+    const red = galleryCards(w).and(w.locator('[data-image-path*="001-red"]'));
+    await orange.click();
+    await red.click({ modifiers: ["ControlOrMeta"] });
+    await fromMenu(w, orange);
+    await expect(title(w)).toHaveText(/002-orange/);
+    await expect(strip(w)).toHaveCount(2);
+    await w.keyboard.press("ArrowRight");
+    await expect(w.getByText("Skipped unavailable photos")).toBeVisible();
+    await expect(strip(w)).toHaveCount(1);
+    await expect(action(w, "Replay")).toHaveCount(1);
+    await expect(title(w)).toHaveText(/002-orange/);
+    await expect(lightbox(w).locator('[data-lightbox-layer="preview"]')).toBeVisible();
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -189,7 +236,6 @@ test("a selection of unreadable previews ends after each source fails", async ()
     await red.click();
     await green.click({ modifiers: ["ControlOrMeta"] });
     await fromMenu(w, green);
-    await expect(w.getByText("Skipped unavailable photos")).toBeVisible();
     await expect(w.getByText("No photos available for this slideshow")).toBeVisible();
     await expect(lightbox(w)).toHaveCount(0);
   } finally {

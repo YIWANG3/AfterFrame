@@ -133,6 +133,19 @@ test.describe("a phone", () => {
     await expect(cards(page).first()).toBeVisible();
   });
 
+  test("the phone can play, pause and end a slideshow from the bottom bar", async ({ page }) => {
+    await openSamples(page);
+    await openPhoto(page);
+    const action = (name) => lightbox(page).getByRole("button", { name, exact: true });
+    await action("Play slideshow").tap();
+    await action("Pause").tap();
+    await expect(action("Resume")).toBeInViewport();
+    await expect(page.getByTestId("lightbox-pass-on")).toBeInViewport();
+    await action("End slideshow").tap();
+    await expect(lightbox(page)).toHaveCount(0);
+    await expect(cards(page).first()).toBeVisible();
+  });
+
   test("a swipe goes to the next photo and back, and down closes it", async ({ page }) => {
     await openSamples(page);
     await openPhoto(page);
