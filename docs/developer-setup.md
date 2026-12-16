@@ -283,6 +283,14 @@ the sidecar (`npm run lint:python`). The Python tools come from the sidecar's
 python3 -m pip install -e "services/sidecar[dev]"
 ```
 
+For optional local semantic search, use CPython 3.12 and install
+`python3 -m pip install -e "services/sidecar[dev,semantic]"`. Standard Mac
+and Windows packages include the runtime. Legacy macOS 12 builds omit it.
+Weights are optional and never fetched by setup, launch or CI. See the
+[model source and offline folder layout](review/2026-12-15-semantic-search.md).
+To exercise real inference, set `AFTERFRAME_TEST_SEMANTIC` to the absolute
+path of that folder before running `e2e/192-semantic-search.spec.js`.
+
 The sidecar reads photo metadata with ExifTool, which isn't committed:
 `npm run dev` fetches it into `apps/desktop/native/exiftool`, and the Python
 tests need it there too:

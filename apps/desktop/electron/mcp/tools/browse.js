@@ -41,6 +41,7 @@ module.exports = (ctx) => {
       inputSchema: {
         type: "object",
         properties: {
+          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Filters and query narrow the 100 nearest images. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
           query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
@@ -109,8 +110,19 @@ module.exports = (ctx) => {
         },
       },
       async handler(args) {
-        requireCatalog();
+        const catalog = requireCatalog();
         const filters = facetFiltersFrom(args);
+        let base;
+        if (args.semantic !== undefined) {
+          if (args.similar_to) throw new Error("Choose semantic or similar_to");
+          const model = await commands.semanticStatus();
+          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Library first");
+          if (requireCatalog() !== catalog) throw new Error("Catalog changed");
+          const { ids } = await commands.semanticSearch(args.semantic);
+          if (requireCatalog() !== catalog) throw new Error("Catalog changed");
+          if (!ids.length) throw new Error("Index images in Settings > Library first");
+          base = { visual_ids: ids };
+        }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
         if (args.folder) {
@@ -135,10 +147,12 @@ module.exports = (ctx) => {
           search: args.query ? String(args.query) : undefined,
           sort: args.sort ? String(args.sort) : undefined,
           filters,
+          ...(base ? { base } : {}),
           similarTo: args.similar_to ? String(args.similar_to) : undefined,
         }));
         for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
         return {
+          ...(base ? { approximate: true } : {}),
           count: rows.length,
           assets: rows.map((row) => compactAsset(row, port)),
         };

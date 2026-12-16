@@ -1,0 +1,127 @@
+// The CI cases require no network or weights. Set AFTERFRAME_TEST_SEMANTIC
+// to a pinned upstream folder to exercise the real runtime on this machine.
+const { test, expect } = require("@playwright/test");
+const fs = require("node:fs");
+const path = require("node:path");
+const { launchApp, closeApp, galleryCards, callToolOk } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
+const { directory } = require("../electron/semanticModel");
+
+const weights = process.env.AFTERFRAME_TEST_SEMANTIC;
+const shot = process.env.AF_SEMANTIC_SHOTS;
+
+async function settings(w) {
+  await w.evaluate(() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "library" } })));
+  await expect(w.getByTestId("semantic-model")).toBeVisible();
+}
+
+async function pick(app, w, folder) {
+  await app.evaluate(({ dialog }, selected) => {
+    dialog.showOpenDialog = async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] });
+  }, folder);
+  await w.getByTestId("semantic-model").getByRole("button", { name: "Import folder…", exact: true }).click();
+}
+
+test("keyword search still works with no model and a failed or cancelled offline import leaves no weights", async () => {
+  const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "semantic-absent" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    const status = await w.evaluate(() => window.mediaWorkspace.semanticStatus(true));
+    expect(status).toMatchObject({ installed: false, present: false, indexed: 0, total: 13 });
+    if (status.available) {
+      await pick(app, w, null);
+      await expect(w.getByRole("button", { name: "Download model" })).toBeEnabled();
+      await expect(w.getByRole("alert")).toHaveCount(0);
+      await pick(app, w, catalogDir);
+      await expect(w.getByRole("alert")).toContainText("Installation failed");
+    } else {
+      await expect(w.getByTestId("semantic-model")).toContainText("runtime");
+      await expect(w.getByRole("button", { name: "Download model" })).toHaveCount(0);
+    }
+    expect(fs.existsSync(directory(userDataDir))).toBe(false);
+    await w.keyboard.press("Escape");
+    await expect(w.getByTestId("semantic-open")).toHaveCount(0);
+    await w.locator("[data-toolbar-search]").fill("B0016108");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    expect(sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT count(*) FROM jobs WHERE job_type='semantic'")).toBe("0");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("local indexing, ranked Chinese and English search, return, incremental refresh and removal", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-offline" });
+  const { app, window: w, catalogDir, userDataDir } = ctx;
+  const db = path.join(catalogDir, "catalog.sqlite3");
+  const open = w.getByTestId("semantic-open");
+  const dialog = w.getByTestId("semantic-dialog");
+  const button = (name) => w.getByRole("button", { name, exact: true });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await expect(w.getByTestId("semantic-model")).toContainText("Installed");
+    await w.keyboard.press("Escape");
+    await open.click();
+    await dialog.getByRole("textbox").fill("海狮");
+    await dialog.getByRole("textbox").press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos", { timeout: 30_000 });
+    await w.keyboard.press("Escape");
+    await settings(w);
+    await button("Build index").click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await expect(button("Update index")).toBeDisabled();
+    if (shot) await w.screenshot({ path: path.join(shot, "semantic-settings.png") });
+    await w.keyboard.press("Escape");
+    const keyword = w.locator("[data-toolbar-search]");
+    await keyword.fill("red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await open.click();
+    const input = dialog.getByRole("textbox");
+    await input.fill("蓝色夜空下的铁塔");
+    await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await expect(dialog.getByRole("button", { name: "Search" })).toBeEnabled();
+    if (shot) await w.screenshot({ path: path.join(shot, "semantic-search.png") });
+    await input.press("Enter");
+    await expect(w.getByTestId("gallery-title")).toHaveText("“蓝色夜空下的铁塔”", { timeout: 30_000 });
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning");
+    await expect(galleryCards(w).first()).toContainText("IMG_0695");
+    await expect(w.getByTestId("reference-thumbnail")).toHaveCount(0);
+    if (shot) {
+      for (const theme of ["dark", "light"]) {
+        await w.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        await w.screenshot({ path: path.join(shot, "semantic-" + theme + ".png") });
+      }
+    }
+    await button("Back to previous search").click();
+    await expect(keyword).toHaveValue("red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    const result = await callToolOk(ctx.mcpPort, "search_assets", { semantic: "a framed painted portrait", limit: 1 });
+    expect(result.approximate).toBe(true);
+    expect(result.assets.map((asset) => asset.stem)).toEqual(["B0016108"]);
+    sqlite(db, "UPDATE asset_semantic SET model='obsolete' WHERE asset_id='image_1f9dab80c352819829ab31a8'");
+    await settings(w);
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 12 of 13");
+    await button("Update index").click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 30_000 });
+    expect(sqlite(db, "SELECT json_extract(result_json,'$.indexed') FROM jobs WHERE job_type='semantic' ORDER BY rowid DESC LIMIT 1")).toBe("1");
+    await button("Remove model").click();
+    await button("Confirm").click();
+    await expect(button("Download model")).toBeVisible();
+    expect(fs.existsSync(directory(userDataDir))).toBe(false);
+    expect(sqlite(db, "SELECT COUNT(*) FROM asset_semantic")).toBe("13");
+    await button("Clear index").click();
+    await button("Confirm").click();
+    await expect(w.getByTestId("semantic-index")).toHaveCount(0);
+    expect(sqlite(db, "SELECT count(*) FROM asset_semantic")).toBe("0");
+    await w.keyboard.press("Escape");
+    await expect(open).toHaveCount(0);
+    await expect(keyword).toHaveValue("red");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

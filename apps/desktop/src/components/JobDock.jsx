@@ -24,7 +24,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
         const Icon = meta.icon;
         const cancelling = !!job.cancel_requested;
         const isImport = job.jobType === "import";
-        const pausable = ["people_index", "local_ocr"].includes(job.jobType) && !cancelling;
+        const pausable = ["people_index", "local_ocr", "semantic"].includes(job.jobType) && !cancelling;
         const paused = job.status === "paused";
         return (
           <div

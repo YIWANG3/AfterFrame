@@ -25,7 +25,7 @@ function devPython(platform, env = process.env) {
   return env.AFTERFRAME_PYTHON || (platform === "win32" ? "python" : "python3");
 }
 
-function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
+function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
   const pausedCatalogs = new Set();
   const catalogGenerations = new Map();
@@ -426,6 +426,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
     ? path.join(resourcesPath, "native", "ffmpeg")
     : path.join(rootDir, "apps", "desktop", "native", "ffmpeg");
   const toolEnv = {
+    ...(semanticDir ? { AFTERFRAME_SEMANTIC_DIR: semanticDir } : {}),
     VIDEO_TOOL_PATH: videoToolPath, PEOPLE_WORKER_PATH: peopleWorkerPath, IMAGE_FEATURES_PATH: imageFeaturesPath,
     EXIFTOOL_PATH: exifToolPath, FFMPEG_PATH: ffmpegPath,
   };

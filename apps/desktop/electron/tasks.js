@@ -138,7 +138,7 @@ function createTaskStarters({
     }));
   }
 
-  // People and OCR jobs checkpoint and exit on pause. Relaunch their
+  // People, semantic and OCR jobs checkpoint and exit on pause. Relaunch their
   // workers on resume. This is the common routing for the
   // Activity Center button and the MCP resume_job tool.
   async function resumeJob(jobId) {
@@ -149,9 +149,10 @@ function createTaskStarters({
       onJobResumed(jobId);
       if (resumed != null) return resumed;
     }
-    if (job?.job_type === "local_ocr" && job.status === "paused") {
+    if (["local_ocr", "semantic"].includes(job?.job_type) && job.status === "paused") {
+      const build = job.job_type === "semantic" ? jobArgv.semanticJob : jobArgv.localOcrJob;
       const resumed = await commands.resumeJob(jobId);
-      if (resumed?.status === "queued") launchSidecarJob(jobArgv.localOcrJob({ jobId }));
+      if (resumed?.status === "queued") launchSidecarJob(build({ jobId }));
       return resumed;
     }
     return await commands.resumeJob(jobId);
@@ -263,6 +264,15 @@ function createTaskStarters({
 
   // Manual requests only. Reject a second request explicitly, rather than
   // pretending its selection was added to the running (or paused) job.
+  async function startSemanticTask(checkCatalog) {
+    if ((await latestJobStatus("semantic")).active) return { busy: true };
+    checkCatalog();
+    const job = await createJob("semantic", {});
+    checkCatalog();
+    launchSidecarJob(jobArgv.semanticJob({ jobId: job.job_id }));
+    return formatJobStatus(job);
+  }
+
   let startingOcr = false;
   async function startLocalOcrTask({ assetIds, collectionId, includeDescendants, force } = {}, checkCatalog = () => {}) {
     if (startingOcr) return { busy: true };
@@ -571,7 +581,7 @@ function createTaskStarters({
     startImportTask,
     startPreviewTask,
     startAiRepaintTask,
-    startColorsTask, startVisualTask, startLocalOcrTask,
+    startColorsTask, startVisualTask, startLocalOcrTask, startSemanticTask,
     startOrientationTask,
     startWatchedScanTask,
     startVerifyTask,

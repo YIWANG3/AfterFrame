@@ -68,6 +68,8 @@ import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
+import SemanticSearch from "./components/SemanticSearch";
+import useSemanticStatus from "./hooks/useSemanticStatus";
 import ReferenceSearch from "./components/ReferenceSearch";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
@@ -217,6 +219,9 @@ export default function App() {
   if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   const [findListOpen, setFindListOpen] = useState(false);
   const [referenceCatalog, setReferenceCatalog] = useState(null);
+  const [semanticCatalog, setSemanticCatalog] = useState(null);
+  const semantic = useSemanticStatus(workspace.info?.catalogPath);
+  if (semanticCatalog && semanticCatalog !== workspace.info?.catalogPath) setSemanticCatalog(null);
   if (referenceCatalog && referenceCatalog !== workspace.info?.catalogPath) setReferenceCatalog(null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
@@ -1523,6 +1528,7 @@ export default function App() {
   const galleryTitle = workspace.activeCollectionId
     ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
     : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
+    : workspace.reference?.description ? tNav("semantic.results", { query: workspace.reference.description })
     : workspace.reference ? tNav("reference.results")
     : (activeSmartCollection?.name
       || (workspace.similarTo ? tNav("browse.similar")
@@ -2059,6 +2065,8 @@ export default function App() {
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
                 reference={workspace.reference}
+                onSemanticSearch={semantic?.available && semantic.installed && workspace.info?.catalogPath && !workspace.editingSmartCollection
+                  ? () => setSemanticCatalog(workspace.info.catalogPath) : null}
                 onSearchReference={api.has("searchReference") && workspace.info?.catalogPath && !workspace.editingSmartCollection
                   ? () => setReferenceCatalog(workspace.info.catalogPath) : null}
                 onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
@@ -2398,6 +2406,21 @@ export default function App() {
           onClose={() => {
             setJumpCatalog(null);
             jumpOrigin.current?.focus?.({ preventScroll: true });
+          }}
+        />
+      )}
+      {semanticCatalog && (
+        <SemanticSearch
+          catalogPath={semanticCatalog}
+          initial={workspace.reference?.description || ""}
+          onClose={() => setSemanticCatalog(null)}
+          onFound={(result) => {
+            if (workspaceRef.current.info?.catalogPath !== semanticCatalog) return;
+            setSemanticCatalog(null);
+            goToGallery();
+            setSelectedIds([]);
+            setSelectionAnchorId(null);
+            workspace.showReference(result, peopleGroup);
           }}
         />
       )}

@@ -250,9 +250,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const job = event.detail;
       pokeJobs(job?.jobId ? { jobId: job.jobId, jobType: "colors" } : undefined);
     };
+    const onSemanticStarted = ({ detail }) => {
+      pokeJobs({ jobId: detail.jobId, jobType: "semantic" });
+    };
+    window.addEventListener("semantic:started", onSemanticStarted);
     window.addEventListener("people-index:started", onPeopleIndexStarted);
     window.addEventListener("colors:started", onColorsStarted);
     return () => {
+      window.removeEventListener("semantic:started", onSemanticStarted);
       window.removeEventListener("people-index:started", onPeopleIndexStarted);
       window.removeEventListener("colors:started", onColorsStarted);
     };
@@ -1030,9 +1035,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A reference is a temporary view. Keep only its small thumbnail and the
   // ordered result IDs, never the original bytes. Replacing the reference
   // keeps the same way back instead of building a stack of thumbnails.
-  function showReference({ ids, thumbnail, vision }, personGroup) {
+  function showReference({ ids, thumbnail, vision, description }, personGroup) {
     const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: typedQuery }, personGroup };
-    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision }, searchOrigin });
+    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description }, searchOrigin });
   }
 
   // Open the gallery as a fresh destination: collection, status, query and

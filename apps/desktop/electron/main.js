@@ -197,7 +197,9 @@ const mediaHttp = createMediaHttpServer({ allowlist: media });
 
 // Sidecar transport lives in ./sidecar/transport.js — resident process,
 // one-shot fallback, secret handoff, detached jobs.
+const semanticModel = require("./semanticModel");
 const sidecarTransport = createSidecarTransport({
+  semanticDir: semanticModel.directory(app.getPath("userData")),
   rootDir,
   sidecarSrc,
   isPackaged,
@@ -358,6 +360,7 @@ dialogsIpc.register(host);
 editorsIpc.register(host);
 services.set("watcher", watcherModule.register(host));
 jobsIpc.register(host);
+require("./ipc/semantic").register(host);
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
 services.set("people", peopleIpc.register(host));

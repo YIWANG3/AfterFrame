@@ -16,11 +16,8 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from .db.browse import browse_collection
-from .db.jobs import get_job, is_cancel_requested, is_pause_requested, update_job
-from .disk_space import JobSpace
 from .file_types import is_raw_file
-from .imaging import register_heif
-from .job_runner import JobCancelled, _check_cancel, _lower_priority, _ProgressGate
+from .local_image_job import run_local_image_job
 from .metadata import iso_mtime, quick_fingerprint
 from .processes import no_window
 from .visual import helper_path_from_env
@@ -141,69 +138,6 @@ def _targets(connection: sqlite3.Connection, payload: dict) -> list[str]:
 
 
 def run_local_ocr_job(connection: sqlite3.Connection, job_id: str) -> dict[str, Any]:
-    # A fast pause/resume can leave two launches in flight. Only one can
-    # claim a queued row, and a queued pause stays paused.
-    with connection:
-        claimed = connection.execute("""
-            UPDATE jobs SET status='running', updated_at=CURRENT_TIMESTAMP
-            WHERE job_id=? AND job_type='local_ocr' AND status='queued'
-        """, (job_id,)).rowcount
-    if not claimed:
-        return {}
-    _lower_priority()
-    job: dict[str, Any] = get_job(connection, job_id) or {}
-    payload = dict(job["payload"])
-    result = dict(job["result"])
-    space = JobSpace(connection, job_id, lambda: _check_cancel(connection, job_id))
-    progress = float(job["progress"])
-    try:
-        space.check_catalog()
-        # Snapshot the scope once. Resuming must not silently add photos
-        # newly placed in a folder or skip any of the previous selection.
-        ids = _targets(connection, payload)
-        force = bool(payload.get("force"))
-        # Don't serialize the entire selection with each progress poll.
-        # It only needs to be persisted again if we pause and exit.
-        payload = {"phase": "local_ocr", "phase_count": 1, "phase_index": 1}
-        result["total"] = len(ids)
-        update_job(connection, job_id, payload=payload, result=result)
-        register_heif()
-        gate = _ProgressGate()
-        get_reader = cache(_reader)
-        for index in range(result.get("processed", 0), len(ids)):
-            if is_cancel_requested(connection, job_id):
-                raise JobCancelled(job_id)
-            if is_pause_requested(connection, job_id):
-                with connection:
-                    connection.execute("BEGIN IMMEDIATE")
-                    _check_cancel(connection, job_id)
-                    update_job(connection, job_id, status="paused", payload={**payload, "asset_ids": ids, "force": force},
-                               result=result, progress=progress, commit=False)
-                return result
-            space.check_catalog()
-            outcome = _one(connection, ids[index], get_reader, force)
-            result[outcome] = result.get(outcome, 0) + 1
-            result["processed"] = index + 1
-            progress = (index + 1) / len(ids)
-            result["current_phase"] = {"key": "local_ocr", "result": {"total": len(ids), "processed": index + 1}}
-            if gate.due(result):
-                update_job(connection, job_id, result=result, progress=progress)
-        _check_cancel(connection, job_id)
-        status = "succeeded"
-        progress = 1.0
-    except JobCancelled:
-        status = "cancelled"
-    except Exception as exc:
-        connection.rollback()
-        # Expose missing modules and native loader error codes without
-        # recording image paths or the text of an exception.
-        error = type(exc).__name__
-        if isinstance(exc, ImportError) and exc.name:
-            error += f": {exc.name}"
-        if code := getattr(exc, "winerror", None):
-            error += f" (WinError {code})"
-        update_job(connection, job_id, status="failed", payload={}, result=result, error_text=error)
-        raise
-    result.pop("current_phase", None)
-    update_job(connection, job_id, status=status, payload={}, result=result, progress=progress)
-    return result
+    get_reader = cache(_reader)
+    return run_local_image_job(connection, job_id, "local_ocr", _targets,
+                               lambda asset_id, force: _one(connection, asset_id, get_reader, force))

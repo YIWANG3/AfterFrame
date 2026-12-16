@@ -779,6 +779,17 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
+    semanticStatus(counts = false) {
+      return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
+    },
+    clearSemanticIndex() {
+      return callJson(["clear-semantic-index"]);
+    },
+    semanticSearch(query) {
+      if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
+      return callJsonOneShot(["semantic-search"], 45_000, { input: Buffer.from(query.trim(), "utf8"), background: true });
+    },
+
     visualStatus() {
       return callJson(["visual-status"]);
     },

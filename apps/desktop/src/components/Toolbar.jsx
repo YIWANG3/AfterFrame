@@ -15,6 +15,7 @@ import {
   RotateCw,
   Search,
   ScanSearch,
+  TextSearch,
   X,
   ArrowUpDown,
   ListChecks,
@@ -208,6 +209,7 @@ export default function Toolbar({
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
   onFindByList,
   onSearchReference,
+  onSemanticSearch,
   reference,
   sort,
   setSort,
@@ -334,13 +336,13 @@ export default function Toolbar({
       )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
-        {reference && (
+        {reference?.thumbnail && (
           <button type="button" className="mr-2 shrink-0 overflow-hidden rounded-md border border-border hover:border-accent"
             data-testid="reference-thumbnail" onClick={onSearchReference} title={t("reference.replace")} aria-label={t("reference.replace")}>
             <img className="h-7 w-7 object-cover" src={"data:image/jpeg;base64," + reference.thumbnail} alt="" />
           </button>
         )}
-        <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+        <div data-testid="gallery-title" title={reference?.description} className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
               <span key={step.id}>
@@ -411,6 +413,12 @@ export default function Toolbar({
         ) : null}
       </div>
 
+      {onSemanticSearch && (
+        <IconButton data-testid="semantic-open" title={t("semantic.title")} aria-label={t("semantic.title")}
+          onClick={onSemanticSearch} className={reference?.description ? "bg-selected text-accent" : ""}>
+          <TextSearch className="h-4 w-4 stroke-[1.7]" />
+        </IconButton>
+      )}
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
       {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
         {onSearchReference ? (
@@ -506,8 +514,8 @@ export default function Toolbar({
       )}
       {reference ? (
         <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
-          title={t(reference.vision ? "reference.vision" : "reference.hash")}>
-          {t("reference.order")}
+          title={t(reference.description ? "semantic.hint" : reference.vision ? "reference.vision" : "reference.hash")}>
+          {t(reference.description ? "semantic.order" : "reference.order")}
         </span>
       ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 

@@ -1,0 +1,141 @@
+"""Exercise the semantic job and real ranking without downloading any weights."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+from media_workspace import semantic
+from media_workspace.db import connect, init_db, list_image_assets
+from media_workspace.db.jobs import create_job, get_job, request_job_cancel, request_job_pause, request_job_resume
+from media_workspace.metadata import iso_mtime, quick_fingerprint
+
+
+def vector(x, y):
+    result = np.zeros(512, dtype="<f2")
+    result[:2] = (x, y)
+    return result.tobytes()
+
+
+class SemanticTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, AFTERFRAME_SEMANTIC_DIR=folder))
+        self.enterContext(patch("media_workspace.local_image_job._lower_priority"))
+        self.factory = self.enterContext(patch.object(semantic, "Encoder"))
+        self.encoder = self.factory.return_value
+        self.encoder.image.return_value = vector(1, 0)
+        self.encoder.text.return_value = np.frombuffer(vector(1, 0), dtype="<f2").astype(np.float32)
+        self.root = Path(folder)
+        self.db = connect(self.root / "catalog.sqlite3")
+        self.addCleanup(self.db.close)
+        init_db(self.db)
+        for key in ("a", "b", "c"):
+            path = self.root / f"{key}.png"
+            Image.new("RGB", (40, 24), "orange").save(path)
+            self.db.execute("""
+                INSERT INTO assets (asset_id,asset_type,canonical_path,stem,normalized_stem,stem_key,extension,
+                                    fingerprint,file_size,modified_time)
+                VALUES (?, 'image', ?, ?, ?, ?, '.png', ?, ?, ?)
+            """, (key, str(path), key, key, key, quick_fingerprint(path), path.stat().st_size, iso_mtime(path)))
+            self.db.execute("""
+                INSERT INTO image_lookup_registry (image_path,image_asset_id,match_status,resolver_version)
+                VALUES (?,?,'unmatched','test')
+            """, (str(path), key))
+        self.db.commit()
+
+    def start(self):
+        return create_job(self.db, "semantic")["job_id"]
+
+    def index(self):
+        return semantic.run_job(self.db, self.start())
+
+    def test_upgrade_then_incremental_refresh_invalidates_stale_vectors_only(self):
+        self.db.executescript("DROP TABLE asset_semantic; PRAGMA user_version=0;")
+        init_db(self.db)
+        self.assertEqual(self.index()["indexed"], 3)
+        self.factory.assert_called_once()
+        self.assertEqual(self.encoder.image.call_count, 3)
+        self.factory.reset_mock()
+        self.assertEqual(self.index(), {"total": 0})
+        self.factory.assert_not_called()
+        self.db.execute("UPDATE asset_semantic SET model='old' WHERE asset_id='a'")
+        self.db.execute("UPDATE assets SET modified_time='new' WHERE asset_id='b'")
+        self.assertEqual(semantic.search(self.db, "orange"), ["c"])
+        self.assertEqual(semantic.status(self.db, True)["indexed"], 1)
+        self.assertEqual(self.index()["indexed"], 2)
+        self.assertEqual(self.encoder.image.call_count, 2)
+        self.assertEqual(semantic.search(self.db, "橙色"), ["a", "b", "c"])
+        self.assertFalse(list_image_assets(self.db, "all", search="橙色"))
+        self.assertEqual(semantic.clear(self.db), {"deleted": 3})
+        self.assertEqual(len(list_image_assets(self.db, "all")), 3)
+
+    def test_cosine_rank_invalid_rows_and_reference_order(self):
+        self.index()
+        self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
+                            [(vector(3, 4), "a"), (vector(0, 1), "b"), (vector(1, 0), "c")])
+        ids = semantic.search(self.db, "橙色")
+        self.assertEqual(ids, ["c", "a", "b"])
+        self.assertEqual([r["asset_id"] for r in list_image_assets(self.db, "all", base={"visual_ids": ids})], ids)
+        self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
+                            [(vector(0, 0), "b"), (vector(np.nan, 0), "c")])
+        self.assertEqual(semantic.search(self.db, "橙色"), ["a"])
+        for query in (" ", "a" * 513):
+            with self.assertRaises(ValueError):
+                semantic.search(self.db, query)
+
+    def test_pause_resume_and_cancel_keep_completed_rows(self):
+        job = self.start()
+
+        def pause(_):
+            request_job_pause(self.db, job)
+            return vector(1, 0)
+
+        self.encoder.image.side_effect = pause
+        self.assertEqual(semantic.run_job(self.db, job)["indexed"], 1)
+        self.assertEqual(get_job(self.db, job)["status"], "paused")
+        with self.assertRaises(RuntimeError):
+            semantic.clear(self.db)
+        request_job_resume(self.db, job)
+
+        def cancel(_):
+            request_job_cancel(self.db, job)
+            return vector(1, 0)
+
+        self.encoder.image.side_effect = cancel
+        self.assertEqual(semantic.run_job(self.db, job)["indexed"], 2)
+        self.assertEqual(get_job(self.db, job)["status"], "cancelled")
+        self.assertEqual(semantic.run_job(self.db, job), {})
+        self.encoder.image.side_effect = None
+        self.assertEqual(self.index()["total"], 1)
+
+    def test_changed_during_inference_offline_and_raw_are_excluded(self):
+        (self.root / "a.png").unlink()
+        self.db.execute("UPDATE assets SET extension='.DNG' WHERE asset_id='b'")
+
+        def change(_):
+            self.db.execute("UPDATE assets SET fingerprint='changed' WHERE asset_id='c'")
+            self.db.commit()
+            return vector(1, 0)
+
+        self.encoder.image.side_effect = change
+        result = self.index()
+        self.assertEqual([result[k] for k in ("total", "unavailable", "changed")], [2, 1, 1])
+        self.assertEqual(semantic.search(self.db, "orange"), [])
+
+    def test_runtime_error_fails_the_job_without_private_text(self):
+        job = self.start()
+        self.factory.side_effect = ImportError("private path", name="onnxruntime")
+        with self.assertRaises(ImportError):
+            semantic.run_job(self.db, job)
+        self.assertEqual(get_job(self.db, job)["status"], "failed")
+        self.assertEqual(get_job(self.db, job)["error"], "ImportError: onnxruntime")
+
+    def test_bad_model_of_expected_size_is_rejected_before_initializing_the_runtime(self):
+        files = [("model", 3, "0" * 64)]
+        (self.root / "model").write_bytes(b"bad")
+        with patch.object(semantic, "FILES", files), self.assertRaises(ValueError):
+            semantic._verified_files()

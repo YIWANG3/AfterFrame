@@ -1,4 +1,15 @@
 {
+  "semantic": {
+    "title": "Search by meaning",
+    "placeholder": "Try “sea lions on a buoy”",
+    "hint": "Search indexed photos on this device in Chinese or English. The closest 100 images can include unrelated photos.",
+    "results": "“{{query}}”",
+    "order": "By meaning",
+    "close": "Close",
+    "submit": "Search",
+    "empty": "No indexed photos yet. Build the index in Settings → Library.",
+    "error": "Couldn’t search. Check the model and index in Settings → Library."
+  },
   "zoom": {
     "back": "Back to gallery",
     "undated": "Undated",
@@ -582,6 +593,7 @@
       "cancelled": "cancelled"
     },
     "phases": {
+      "semantic": "Semantic indexing",
       "local_ocr": "Local text recognition",
       "scan_sources": "Index Sources",
       "index_processed_media": "Index Images",
@@ -603,6 +615,7 @@
       "verify_files": "Check files"
     },
     "jobs": {
+      "semantic": "Semantic indexing",
       "local_ocr": "Local text recognition",
       "import": "Import",
       "preview": "Previews",
