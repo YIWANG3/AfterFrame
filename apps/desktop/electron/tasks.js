@@ -283,7 +283,11 @@ function createTaskStarters({
         const child = launchSidecarJob(jobArgv.semanticJob({ jobId: job.job_id }));
         if (child) {
           semanticWorkers.add(child);
-          child.once("close", () => semanticWorkers.delete(child));
+          const release = () => semanticWorkers.delete(child);
+          child.once("close", release);
+          // Failure to spawn has no pid. A later error (e.g. failure to
+          // signal a live worker) must keep the model protected until close.
+          child.once("error", () => { if (!child.pid) release(); });
         }
       }
       return job;

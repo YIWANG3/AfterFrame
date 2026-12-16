@@ -140,6 +140,14 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(get_job(self.db, job)["status"], "failed")
         self.assertEqual(get_job(self.db, job)["error"], "ImportError: onnxruntime")
 
+    def test_junction_does_not_count_as_an_installed_model(self):
+        with patch.object(Path, "is_junction", return_value=True, create=True), patch.object(semantic, "FILES", []):
+            info = semantic.status(self.db, False)
+            self.assertTrue(info["present"])
+            self.assertFalse(info["installed"])
+            with self.assertRaisesRegex(ValueError, "Invalid model directory"):
+                semantic._verified_files()
+
     def test_bad_model_of_expected_size_is_rejected_before_initializing_the_runtime(self):
         files = [("model", 3, "0" * 64)]
         (self.root / "model").write_bytes(b"bad")

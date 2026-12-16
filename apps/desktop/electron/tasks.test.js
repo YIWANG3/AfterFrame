@@ -234,8 +234,12 @@ test("semantic launch covers the queued handoff, then tracks workers after a cat
     ["A", ["run-semantic-job", "--job-id", "one"]],
     ["C", ["run-semantic-job", "--job-id", "three"]],
   ]);
-  workers[0].worker.emit("close");
+  workers[0].worker.emit("error", new Error("spawn failed"));
+  workers[1].worker.pid = 123;
+  workers[1].worker.emit("error", new Error("signal failed"));
   assert.equal(tasks.semanticInUse(), true);
   workers[1].worker.emit("close");
+  assert.equal(tasks.semanticInUse(), false);
+  workers[0].worker.emit("close");
   assert.equal(tasks.semanticInUse(), false);
 });

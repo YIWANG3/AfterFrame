@@ -45,6 +45,11 @@ def _directory() -> Path:
     return Path(os.environ["AFTERFRAME_SEMANTIC_DIR"])
 
 
+def _linked(directory: Path) -> bool:
+    # Windows junctions, including dangling ones, are not symlinks.
+    return directory.is_symlink() or (hasattr(directory, "is_junction") and directory.is_junction())
+
+
 def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) -> dict[str, Any]:
     available = all(find_spec(module) for module in ("onnxruntime", "tokenizers"))
     if probe:
@@ -55,10 +60,10 @@ def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) ->
         available = bool(Tokenizer and "CPUExecutionProvider" in onnxruntime.get_available_providers())
     directory = _directory()
     try:
-        installed = not directory.is_symlink() and all((directory / Path(name).name).stat().st_size == size for name, size, _ in FILES)
+        installed = not _linked(directory) and all((directory / Path(name).name).stat().st_size == size for name, size, _ in FILES)
     except OSError:
         installed = False
-    info = {"available": available, "installed": installed, "present": directory.exists() or directory.is_symlink(),
+    info = {"available": available, "installed": installed, "present": os.path.lexists(directory),
             "revision": REVISION, "files": FILES}
     if counts:
         row = connection.execute("SELECT count(*) AS total, count(s.asset_id) AS indexed " + _SCOPE, _PARAMS).fetchone()
@@ -76,7 +81,7 @@ def clear(connection: sqlite3.Connection) -> dict:
 
 
 def _verified_files() -> tuple[Path, Path]:
-    if _directory().is_symlink():
+    if _linked(_directory()):
         raise ValueError("Invalid model directory")
     paths = []
     for name, size, digest in FILES:
