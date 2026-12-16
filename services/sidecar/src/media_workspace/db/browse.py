@@ -14,7 +14,7 @@ from collections import Counter
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
 from .collection_scope import members_join, members_subquery, scope_collection_ids
-from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
+from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCAL_TEXT_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
 from .tags import list_tag_groups, literal_like
@@ -95,6 +95,7 @@ _BROWSE_SELECT_COLUMNS = f"""\
             anno.tags_json AS anno_tags_json,
             anno.location_json AS anno_location_json,
             anno.detected_text AS anno_detected_text,
+            {LOCAL_TEXT_SQL} AS local_text,
             anno.created_at AS anno_created_at,
             anno.updated_at AS anno_updated_at,
             EXISTS (SELECT 1 FROM asset_faces AS face WHERE face.asset_id = assets.asset_id AND face.subject = 'person') AS has_face"""
@@ -279,7 +280,7 @@ def _matches_term(pattern: str, alias: str) -> str:
         f"OR assets.user_description LIKE {pattern} "
         f"OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE {pattern} "
         f"OR json_extract(assets.metadata_json, '$.artist') LIKE {pattern})) "
-        f"OR anno.caption LIKE {pattern} OR anno.detected_text LIKE {pattern} "
+        f"OR anno.caption LIKE {pattern} OR anno.detected_text LIKE {pattern} OR {LOCAL_TEXT_SQL} LIKE {pattern} "
         f"OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE {pattern}) "
         # Aliases are stored in lower case, including non-ASCII letters.
         "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
@@ -293,7 +294,7 @@ def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, li
     if not search:
         return "", []
     if legacy:
-        params: list[object] = [f"%{search}%"] * 10
+        params: list[object] = [f"%{search}%"] * 11
         params.append(f"%{search.lower()}%")
         return "AND " + _matches_term("?", "?"), params
 
@@ -306,14 +307,14 @@ def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, li
     if not patterns:
         return "", []
     # Simple ANDs avoid parsing JSON once per candidate for ordinary
-    # searches. Cap the expansion at 44 binds per layer (four nested
+    # searches. Cap the expansion at 48 binds per layer (four nested
     # collections plus a refinement can all contribute search conditions).
     if len(patterns) <= 4:
         like = "? ESCAPE '!'"
         hit = _matches_term(like, like)
         params = []
         for pattern, alias in patterns.items():
-            params.extend([pattern] * 10)
+            params.extend([pattern] * 11)
             params.append(alias)
         return "AND " + " AND ".join([hit] * len(patterns)), params
 

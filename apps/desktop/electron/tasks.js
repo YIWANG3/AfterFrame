@@ -138,8 +138,8 @@ function createTaskStarters({
     }));
   }
 
-  // people_index needs its worker process relaunched, not just a status
-  // flip; every other type resumes in the sidecar. One routing for the
+  // People and OCR jobs checkpoint and exit on pause. Relaunch their
+  // workers on resume. This is the common routing for the
   // Activity Center button and the MCP resume_job tool.
   async function resumeJob(jobId) {
     const job = await commands.getJob(jobId);
@@ -148,6 +148,11 @@ function createTaskStarters({
       // Asked for: an import running now doesn't pause it again.
       onJobResumed(jobId);
       if (resumed != null) return resumed;
+    }
+    if (job?.job_type === "local_ocr" && job.status === "paused") {
+      const resumed = await commands.resumeJob(jobId);
+      if (resumed?.status === "queued") launchSidecarJob(jobArgv.localOcrJob({ jobId }));
+      return resumed;
     }
     return await commands.resumeJob(jobId);
   }
@@ -254,6 +259,28 @@ function createTaskStarters({
     const job = await createJob("colors", { count, force }, { priority: auto ? PRIORITY.auto : PRIORITY.user });
     launchSidecarJob(jobArgv.colorsJob({ jobId: job.job_id, force }));
     return { ...formatJobStatus(job), missing: status?.missing || 0 };
+  }
+
+  // Manual requests only. Reject a second request explicitly, rather than
+  // pretending its selection was added to the running (or paused) job.
+  let startingOcr = false;
+  async function startLocalOcrTask({ assetIds, collectionId, includeDescendants, force } = {}, checkCatalog = () => {}) {
+    if (startingOcr) return { busy: true };
+    const ids = Array.isArray(assetIds) ? assetIds.filter((id) => typeof id === "string" && id) : [];
+    const folder = typeof collectionId === "string" && collectionId;
+    if (!folder && !ids.length) throw new Error("Choose images or a collection");
+    startingOcr = true;
+    try {
+      if ((await latestJobStatus("local_ocr")).active) return { busy: true };
+      checkCatalog();
+      const scope = folder ? { collection_id: folder, include_descendants: !!includeDescendants } : { asset_ids: ids };
+      const job = await createJob("local_ocr", { ...scope, force: force === true });
+      checkCatalog();
+      launchSidecarJob(jobArgv.localOcrJob({ jobId: job.job_id }));
+      return formatJobStatus(job);
+    } finally {
+      startingOcr = false;
+    }
   }
 
   // The look-alike index (hash and, on a Mac, feature print) for photos
@@ -544,7 +571,7 @@ function createTaskStarters({
     startImportTask,
     startPreviewTask,
     startAiRepaintTask,
-    startColorsTask, startVisualTask,
+    startColorsTask, startVisualTask, startLocalOcrTask,
     startOrientationTask,
     startWatchedScanTask,
     startVerifyTask,

@@ -492,6 +492,37 @@
     "anyInGroup": "有这组里任意一个标签",
     "clearFileNames": "移除这份清单"
   },
+  "ocr": {
+    "title": "图片文字",
+    "read": "本地识别文字",
+    "again": "重新识别",
+    "copy": "复制文字",
+    "copied": "文字已复制",
+    "copyFailed": "未能复制文字",
+    "clear": "移除文字",
+    "clearTitle": "移除识别出的文字？",
+    "clearMessage": "只移除本地识别结果，保留原图、描述和 AI 标注。",
+    "clearFailed": "未能移除识别结果",
+    "hint": "在本机识别中英文，之后可在图库中搜索照片里的文字。",
+    "empty": "未识别到文字。",
+    "stale": "照片已更新，请重新识别文字以更新搜索结果。",
+    "source": "保存在当前图库",
+    "collection": "本地识别尚未处理的图片文字",
+    "busy": "已有文字识别任务",
+    "cancelled": "已停止识别，完成的结果已保留。",
+    "failed": "本机未能完成文字识别",
+    "done": "本地文字识别完成",
+    "noPhotos": "没有可处理的照片",
+    "result": {
+      "recognized": "{{count}} 张识别到文字",
+      "empty": "{{count}} 张无文字",
+      "cached": "{{count}} 张已识别",
+      "changed": "{{count}} 张原图已更新，请先从磁盘刷新",
+      "unavailable": "{{count}} 张原图不可用",
+      "skipped": "{{count}} 项不支持",
+      "failed": "{{count}} 张失败"
+    }
+  },
   "activity": {
     "title": "后台活动",
     "tip": "后台活动",
@@ -515,6 +546,7 @@
       "cancelled": "已取消"
     },
     "phases": {
+      "local_ocr": "本地文字识别",
       "scan_sources": "索引 RAW 源",
       "index_processed_media": "索引图片",
       "match_processed_media": "匹配 RAW",
@@ -535,6 +567,7 @@
       "verify_files": "检查文件"
     },
     "jobs": {
+      "local_ocr": "本地文字识别",
       "import": "导入",
       "preview": "预览",
       "enrichment": "元数据补全",

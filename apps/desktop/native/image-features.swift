@@ -12,6 +12,7 @@
 //
 // Usage:
 //   image-features --serve            one JSON request per stdin line
+//   image-features --ocr              recognize one upright image from stdin
 //   image-features --model            the model name this Mac's prints carry
 //   image-features --thumb-protocol   1: this build renders previews
 //   image-features <image> [<image>…] one response line per argument
@@ -216,6 +217,22 @@ if arguments.first == "--serve" {
         } else {
             respond(id: (object["id"] as? String) ?? path, path: path)
         }
+    }
+} else if arguments.first == "--ocr" {
+    // The sidecar sends only upright image pixels. There is no model
+    // download and the helper never needs to open the user's path.
+    do {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        let image = FileHandle.standardInput.readDataToEndOfFile()
+        try VNImageRequestHandler(data: image, options: [:]).perform([request])
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let result: [String: Any] = ["lines": lines, "revision": request.revision]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: result))
+    } catch {
+        FileHandle.standardError.write(Data("Vision could not read this image.\n".utf8))
+        exit(1)
     }
 } else if arguments.first == "--model" {
     print(modelName)

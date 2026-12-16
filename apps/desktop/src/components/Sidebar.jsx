@@ -72,6 +72,7 @@ export default function Sidebar({
   onRenameCollection,
   onDeleteCollection,
   onAnnotateCollection,
+  onReadCollectionText,
   onTransferCollection,
   onAddToCollection,
   // (fromId, toId, assetIds): photos dragged from the collection on screen
@@ -384,6 +385,7 @@ export default function Sidebar({
         setCreatingUnder(col.collection_id);
       },
     },
+    onReadCollectionText && { key: "local-text", icon: SearchCode, label: t("ocr.collection"), onClick: () => onReadCollectionText(col.collection_id) },
     onAnnotateCollection && { key: "annotate", icon: Sparkles, label: t("sidebar.annotateFolder"), onClick: () => onAnnotateCollection(col.collection_id) },
     // The files of its photos, to a folder on disk (electron/fileTransfer.js).
     onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },

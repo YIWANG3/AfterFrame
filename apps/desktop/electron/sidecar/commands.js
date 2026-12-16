@@ -812,6 +812,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv);
     },
 
+    clearLocalText(assetId) {
+      return callJson(["clear-local-text", "--asset-id", String(assetId)]);
+    },
+
     getJob(jobId) {
       return callJson(["get-job", "--job-id", String(jobId)]);
     },

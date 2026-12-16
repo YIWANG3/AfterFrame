@@ -527,6 +527,37 @@
     "anyInGroup": "Any tag of this group",
     "clearFileNames": "Remove this list"
   },
+  "ocr": {
+    "title": "Text in photo",
+    "read": "Recognize text locally",
+    "again": "Recognize again",
+    "copy": "Copy text",
+    "copied": "Text copied",
+    "copyFailed": "Couldn’t copy the text",
+    "clear": "Remove text",
+    "clearTitle": "Remove recognized text?",
+    "clearMessage": "Only the text read on this device will be removed. The photo, description and AI annotation will stay.",
+    "clearFailed": "Couldn’t remove recognized text",
+    "hint": "Reads Chinese and English on this device. Search for words in the photo from the gallery.",
+    "empty": "No text found in this photo.",
+    "stale": "The photo changed. Recognize the text again to update search.",
+    "source": "Saved in this catalog",
+    "collection": "Recognize missing text locally",
+    "busy": "A text recognition task is already active",
+    "cancelled": "Text recognition stopped. Completed results are saved.",
+    "failed": "Couldn’t recognize text on this device",
+    "done": "Local text recognition finished",
+    "noPhotos": "No photos to process",
+    "result": {
+      "recognized": "{{count}} with text",
+      "empty": "{{count}} without text",
+      "cached": "{{count}} already indexed",
+      "changed": "{{count}} changed, refresh from disk first",
+      "unavailable": "{{count}} unavailable",
+      "skipped": "{{count}} unsupported",
+      "failed": "{{count}} failed"
+    }
+  },
   "activity": {
     "title": "Background Activity",
     "tip": "Background activity",
@@ -550,6 +581,7 @@
       "cancelled": "cancelled"
     },
     "phases": {
+      "local_ocr": "Local text recognition",
       "scan_sources": "Index Sources",
       "index_processed_media": "Index Images",
       "match_processed_media": "Match with RAW",
@@ -570,6 +602,7 @@
       "verify_files": "Check files"
     },
     "jobs": {
+      "local_ocr": "Local text recognition",
       "import": "Import",
       "preview": "Previews",
       "enrichment": "Enrichment",

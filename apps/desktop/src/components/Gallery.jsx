@@ -76,6 +76,7 @@ export default function Gallery({
   onCompare,
   onCollage,
   onAnnotate,
+  onReadText,
   onFlag,
   onAddTags,
   onRemoveTags,
@@ -654,6 +655,7 @@ export default function Gallery({
           onEdit={onEdit}
           onCompare={onCompare}
           onCollage={onCollage}
+          onReadText={onReadText}
           onAnnotate={(ids, opts) => onAnnotate?.(ids, opts)}
           onFlag={onFlag ? (flag) => onFlag(flag, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onAddTags={onAddTags ? () => onAddTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}

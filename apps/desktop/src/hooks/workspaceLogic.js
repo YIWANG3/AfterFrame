@@ -315,6 +315,7 @@ export function searchableFields(item) {
     ...(item.asset_type === "audio" ? [item.image_metadata?.title, item.image_metadata?.artist] : []),
     item.annotation?.caption,
     item.annotation?.detected_text,
+    item.local_text,
     ...(item.tags || item.annotation?.tags || []),
   ];
 }
