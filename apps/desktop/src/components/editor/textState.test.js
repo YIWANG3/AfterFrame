@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyPreset, createDefaultLayer, createOverlayLayer, fontWeightOf, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
+import { applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
 
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
@@ -54,5 +54,42 @@ describe("an overlay layer", () => {
 describe("fontWeightOf", () => {
   it("is the text's own weight, or bold's 700 and else 400 where it says none", () => {
     expect([{ fontWeight: 300, bold: true }, { bold: true }, { bold: false }, {}].map(fontWeightOf)).toEqual([300, 700, 400, 400]);
+  });
+});
+
+// The string the canvas draws is the one the editor shows with CSS's text-transform (R5's
+// C5, its probe T1): each line here is what Electron 43's `capitalize`, `uppercase` and
+// `lowercase` made of the string (innerText of a span with it, document lang "en"), a word
+// or a letter of each (the single letters from its scan of the BMP, T1b). Where
+// words split is the engine's ICU's: "a.b" is two words to Chromium's (CSS's and its
+// Intl.Segmenter's alike, "A.B") and one to Node's, and "😀ok" one to Chromium's and two to
+// Node's: no such string is here (185's 8th case has them, in the app).
+describe("applyTextCase", () => {
+  it("puts in title case the first letter of each word as CSS's capitalize splits them", () => {
+    for (const [given, css] of [
+      ["hello world", "Hello World"], ["well-known co-op", "Well-Known Co-Op"], ["(hello) [world]", "(Hello) [World]"],
+      ["c,d", "C,D"], ["e-mail #tag @user", "E-Mail #Tag @User"], ["x_y foo/bar", "X_y Foo/Bar"],
+      ["\"quoted\" ¿qué? ¡sí!", "\"Quoted\" ¿Qué? ¡Sí!"], ["don't o'neil", "Don't O'neil"], ["123abc 4you", "123abc 4you"],
+      ["hello\nworld", "Hello\nWorld"], ["hello\u00a0world", "Hello\u00a0World"], ["日本語 text", "日本語 Text"], ["MIXED Case", "MIXED Case"],
+      ["Canon EOS R5 · 1/250 s", "Canon EOS R5 · 1/250 S"], ["iPhone mcDonald", "IPhone McDonald"], ["1st 2nd", "1st 2nd"],
+      ["élan über", "Élan Über"], ["αβγ ΆΈ", "Αβγ ΆΈ"], ["ΟΔΟΣ οδος", "ΟΔΟΣ Οδος"], ["İstanbul", "İstanbul"], ["𝒶bc", "𝒶bc"],
+    ]) expect(applyTextCase(given, "title"), given).toBe(css);
+  });
+
+  it("in title case, not upper: a digraph's title form, Georgian as it is, a Greek iota below as one beside", () => {
+    expect(applyTextCase("ǆemal ǅ Ǆ", "title")).toBe("ǅemal ǅ ǅ");
+    expect(applyTextCase("აბ", "title")).toBe("აბ");
+    expect(applyTextCase("ᾳ ᾀ ᾷ", "title")).toBe("ᾼ ᾈ ᾷ");
+  });
+
+  it("leaves a first letter whose upper case is two letters as it is in title case (ß, ﬁ, ŉ)", () => {
+    expect(applyTextCase("ßa ﬁsh ŉ ǰa ﬃ", "title")).toBe("ßa ﬁsh ŉ ǰa ﬃ");
+  });
+
+  it("is toUpperCase and toLowerCase in upper and lower case, and the text as it is otherwise", () => {
+    expect(applyTextCase("straße ﬁsh", "upper")).toBe("STRASSE FISH");
+    expect(applyTextCase("ΟΔΟΣ İstanbul", "lower")).toBe("ΟΔΟΣ İstanbul".toLowerCase());
+    expect(applyTextCase("Keep me", "none")).toBe("Keep me");
+    expect(applyTextCase(undefined, "title")).toBe("");
   });
 });

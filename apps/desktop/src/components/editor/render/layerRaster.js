@@ -164,6 +164,22 @@ export function textBackgroundBox(layer, fontSize, { tw, th }) {
 }
 
 /**
+ * A text's head on `ctx`, as it is drawn on a target `W` px wide: its font, alignment,
+ * baseline, text rendering and letter spacing, in that order. beginLayer's on the target;
+ * the stage's compositor measures a text on a canvas of its own set by it (audit R5D-5: one
+ * setting of the two). Returns textFont's { fontSize, font, letterSpacing }.
+ */
+export function setTextHead(ctx, layer, W) {
+  const head = textFont(layer, W);
+  ctx.font = head.font;
+  ctx.textAlign = layer.align;
+  ctx.textBaseline = "alphabetic";
+  if ("textRendering" in ctx) ctx.textRendering = TEXT_RENDERING;
+  if ("letterSpacing" in ctx) ctx.letterSpacing = head.letterSpacing;
+  return head;
+}
+
+/**
  * The first step, on the target: save, the layer's place (`px`, `py`, target px) and turn;
  * a sticker's opacity; a text's font, alignment, baseline, text rendering and letter
  * spacing, its lines measured (unless `measured` is given: a picture kept has its own),
@@ -180,12 +196,7 @@ export function beginLayer(ctx, layer, W, px, py, { measured = null } = {}) {
     ctx.globalAlpha = (layer.opacity ?? 100) / 100;
     return { attrs };
   }
-  const { fontSize, font, letterSpacing } = textFont(layer, W);
-  ctx.font = font;
-  ctx.textAlign = layer.align;
-  ctx.textBaseline = "alphabetic";
-  if ("textRendering" in ctx) ctx.textRendering = TEXT_RENDERING;
-  if ("letterSpacing" in ctx) ctx.letterSpacing = letterSpacing;
+  const { fontSize, letterSpacing } = setTextHead(ctx, layer, W);
   const text = measured ?? measureText(ctx, layer, fontSize);
   drawTextBackground(ctx, layer, fontSize, text);
   return { attrs, font: ctx.font, letterSpacing, measured: text };

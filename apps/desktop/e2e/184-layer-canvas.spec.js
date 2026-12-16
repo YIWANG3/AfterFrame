@@ -1422,12 +1422,18 @@ test("15: a text on the photo bound to the camera, the EXIF late: the hit box an
   const editor = ctx.window.locator('[data-editor-layer-wrapper="bound"] [contenteditable]');
   await expect(editor).toHaveCount(1);
   expect((await editor.innerText()).trim()).toBe(words);
-  // The layer canvas leaves its words to the editor while it is typed in (until R5's C5),
-  // and draws them again once it is not.
-  expect(nodesOf(await layerCanvas(), "bound").map((n) => !!n.skipped), "its words left to the editor").toEqual([true]);
+  // The layer canvas draws its words while it is typed in (R5's C5: the editor is
+  // transparent), those typed as they are (its draft), and the document's again once Escape
+  // has left it as it was. Until C5 it left them to the editor (`skipped`).
+  expect(nodesOf(await layerCanvas(), "bound").map((n) => [!!n.skipped, n.drawn]), "its words drawn while typed in").toEqual([[false, true]]);
+  await ctx.window.keyboard.press("End");
+  await ctx.window.keyboard.type("!");
+  await expect.poll(async () => (await layerCanvas()).drafts, { message: "the words typed, drawn" }).toEqual({ bound: `${words}!` });
+  expect(nodesOf(await layerCanvas(), "bound").map((n) => [!!n.skipped, n.drawn])).toEqual([[false, true]]);
   await ctx.window.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await expect.poll(async () => nodesOf(await layerCanvas(), "bound").map((n) => [!!n.skipped, n.drawn])).toEqual([[false, true]]);
+  expect((await layerCanvas()).drafts, "no words typed drawn once it is left").toEqual({});
 });
 
 // R5's C3 (乙7): the rest of what goes where the plan puts the photo. A photo 41 px wide in a

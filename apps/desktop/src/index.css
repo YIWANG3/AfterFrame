@@ -1084,3 +1084,6 @@ html[data-touch] .fixed.inset-0[data-layer="lightbox"]::before { height: 112px; 
 }
 .lightbox-sheet-grip { position: absolute; inset: 0 0 auto; height: 28px; touch-action: none; }
 .lightbox-sheet-grip::before { content: ""; position: absolute; left: 50%; top: 9px; width: 40px; height: 5px; margin-left: -20px; border-radius: 99px; background: rgb(255 255 255 / .34); }
+
+/* 编辑器里正在打的字:字由图层画布画(R5 的 C5),编辑框里的字透明,只留光标、选区和输入法;选区是半透明的强调色(乙4),选中的字也透明 */
+[data-text-editor]::selection { background-color: rgb(210 160 90 / 0.35); color: transparent; -webkit-text-fill-color: transparent; }

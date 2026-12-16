@@ -506,6 +506,49 @@ describe("layerCompositor", () => {
       expect(comp.compose(ctx, [node(text({ text: "Hello there" }))], view)).toEqual({ draws: 3, rasters: 2, settled: true });
       expect(comp.stats().drafts).toEqual({});
     });
+
+    // A key's picture is made in the compose after it (C5): whatever the budget, before any
+    // other picture waiting to be made.
+    it("makes a draft first, and whatever the budget", () => {
+      let t = 0;
+      // Each reading of the clock 10 ms on: past the budget after the first picture made.
+      const { r, ctx, comp, view } = setup({ budgetMs: 6, now: () => (t += 10) });
+      // The two typed in furthest from the middle, made last otherwise.
+      const nodes = [["a", 0.5], ["b", 0.6], ["c", 0.1], ["d", 0.9]].map(([id, y]) => node(text({ id, text: id, x: 0.5, y })));
+      comp.setDraft("c", "typed c");
+      comp.setDraft("d", "typed d");
+      const from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      const typed = since(r, from).filter(([, method, words]) => method === "fillText" && /^typed/.test(words)).map(([, , words]) => words);
+      expect(typed).toEqual(["typed c", "typed d"]);
+      expect(comp.stats().nodes.filter(({ drawn }) => drawn).map(({ id }) => id)).toEqual(["c", "d"]);
+    });
+
+    it("grows a draft from the edge its text is pinned to, as wide as its words measure; one turned from its middle", () => {
+      const { ctx, comp, view } = setup();
+      const words = "Hello there, typed";
+      for (const [pinned, edge] of [["left", 0.3], ["right", 0.7]]) {
+        comp.setDraft("t", words, { pinned, edge });
+        comp.compose(ctx, [node(text({ text: "Hello", x: 0.5 }))], view);
+        const { box, at } = comp.stats().nodes[0];
+        // The block is put on a whole px: up to half of one off the edge.
+        const side = pinned === "left" ? box.x : box.x + box.width;
+        expect(Math.abs(side - edge * W), pinned).toBeLessThanOrEqual(0.5);
+        expect(box.width, pinned).toBeGreaterThan(300);
+        expect(at[0], pinned).toBeCloseTo(pinned === "left" ? edge * W + box.width / 2 : edge * W - box.width / 2, 6);
+      }
+      comp.setDraft("t", words, { pinned: "left", edge: 0.3 });
+      comp.compose(ctx, [node(text({ text: "Hello", x: 0.5, rotation: 10 }))], view);
+      expect(comp.stats().nodes[0].at[0]).toBeCloseTo(0.5 * W, 9);
+    });
+
+    it("says about what place each node placed in front was put (at), and none for one skipped", () => {
+      const { ctx, comp, view } = setup();
+      comp.compose(ctx, [node(text({ id: "a", x: 0.25, y: 0.75 })), node(text({ id: "b", text: "b" }))], { ...view, x: 3, y: 4, skip: new Set(["b"]) });
+      const [a, b] = comp.stats().nodes;
+      expect(a.at).toEqual([3 + 0.25 * W, 4 + 0.75 * H]);
+      expect(b.at).toBeUndefined();
+    });
   });
 
   describe("the queue (4.2)", () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionHandles from "./components/SelectionHandles";
-import TextCanvas, { editBoxPlace } from "./TextCanvas";
+import TextCanvas, { editBoxPlace, typedText } from "./TextCanvas";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
 
@@ -63,7 +63,7 @@ describe("what a gesture changes", () => {
     expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
   });
 
-  // The inline editor is not rendered again: it ends with the handler it began with.
+  // What the inline editor's losing the focus writes is its words, whatever else changed.
   it("is the text alone, though the layer was changed while it was typed", () => {
     const onPatch = vi.fn();
     const { canvas, props } = host([text], onPatch);
@@ -77,7 +77,9 @@ describe("what a gesture changes", () => {
 describe("the box of a text that is edited", () => {
   const layerEl = (canvas) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t").props;
 
-  it("goes by the edge the layer is pinned to, and its width, as editing began", () => {
+  // The edge as a fraction of the output's width, as a layer's x (R5's C5): where it is on the
+  // stage at any zoom, and where the layer canvas grows the words typed from.
+  it("goes by the edge the layer is pinned to, where it was as editing began", () => {
     const pinnedSide = vi.fn(() => "right");
     const canvas = hookHost(TextCanvas, {
       tool: "frame", layers: [text], selectedIds: new Set(), imageRect, onSelectionChange() {}, onPatch() {}, pinnedSide,
@@ -86,19 +88,30 @@ describe("the box of a text that is edited", () => {
     layerEl(canvas).onDoubleClick(240);
     canvas.render();
     expect(pinnedSide.mock.calls).toEqual([["t"]]);
-    expect([layerEl(canvas).isEditing, layerEl(canvas).editFrom]).toEqual([true, { pinned: "right", width: 240 }]);
+    expect([layerEl(canvas).isEditing, layerEl(canvas).editFrom]).toEqual([true, { pinned: "right", edge: 0.3 + 240 / (2 * 1920) }]);
     // Asked once: what it is pinned to now is no matter while it is edited.
     canvas.render({ layers: [{ ...text, text: "Kyoto" }] });
     expect(pinnedSide).toHaveBeenCalledTimes(1);
   });
 
   it("grows from that edge, and from its middle where it is pinned to its middle or turned", () => {
-    expect(editBoxPlace({ px: 500, pinned: "left", width: 240 })).toEqual({ left: 380, transform: "translate(0, -50%)", transformOrigin: "left center" });
-    expect(editBoxPlace({ px: 500, pinned: "right", width: 240 })).toEqual({ left: 620, transform: "translate(-100%, -50%)", transformOrigin: "right center" });
+    expect(editBoxPlace({ px: 500, pinned: "left", edgePx: 380 })).toEqual({ left: 380, transform: "translate(0, -50%)", transformOrigin: "left center" });
+    expect(editBoxPlace({ px: 500, pinned: "right", edgePx: 620 })).toEqual({ left: 620, transform: "translate(-100%, -50%)", transformOrigin: "right center" });
     const middle = { left: 500, transform: "translate(-50%, -50%) rotate(0deg)", transformOrigin: undefined };
-    for (const pinned of ["center", null]) expect(editBoxPlace({ px: 500, pinned, width: 240 })).toEqual(middle);
+    for (const pinned of ["center", null]) expect(editBoxPlace({ px: 500, pinned, edgePx: 380 })).toEqual(middle);
     expect(editBoxPlace({ px: 500 })).toEqual(middle);
-    expect(editBoxPlace({ px: 500, rotation: 12, pinned: "left", width: 240 })).toEqual({ ...middle, transform: "translate(-50%, -50%) rotate(12deg)" });
+    expect(editBoxPlace({ px: 500, pinned: "left", edgePx: null })).toEqual(middle);
+    expect(editBoxPlace({ px: 500, rotation: 12, pinned: "left", edgePx: 380 })).toEqual({ ...middle, transform: "translate(-50%, -50%) rotate(12deg)" });
+  });
+
+  it("keeps that edge where it is on the output as the stage is zoomed", () => {
+    const canvas = hookHost(TextCanvas, {
+      tool: "frame", layers: [text], selectedIds: new Set(), imageRect, onSelectionChange() {}, onPatch() {}, pinnedSide: () => "left",
+    });
+    layerEl(canvas).onDoubleClick(240);
+    canvas.render({ imageRect: { ...imageRect, width: 3840, height: 2160 } });
+    const { editFrom, imageWidth } = layerEl(canvas);
+    expect(editFrom.edge * imageWidth).toBeCloseTo(2 * (0.3 * 1920 - 120), 9);
   });
 });
 
@@ -395,5 +408,43 @@ describe("a layer placed by the plan", () => {
     listeners.pointermove(pointer([960, 486 + 100]));
     listeners.pointerup(pointer([960, 586]));
     expect(patches).toEqual([{ t: { rotation: 90 } }]);
+  });
+});
+
+// The words read back from the editor as it is typed in: its draft, and what losing the focus
+// writes. The structures are those Chromium's plaintext-only editing made in R5's C5 probe P5
+// (Enter, Backspace, Home and Enter, an insertText of "cd\n"), each with the number of lines
+// the page showed it on: the words have as many.
+describe("typedText", () => {
+  const t = (data) => ({ nodeType: 3, data });
+  const br = () => ({ nodeType: 1, nodeName: "BR", childNodes: [] });
+  const div = (...childNodes) => ({ nodeType: 1, nodeName: "DIV", childNodes });
+  const editor = (...childNodes) => ({ childNodes });
+  const lines = (text) => text.split("\n").length;
+
+  it("has the lines the page shows: a last line break makes none, nor a <br> after one", () => {
+    for (const [el, shown] of [
+      [editor(t("Hello")), 1],
+      [editor(t("Hello"), t("\n"), t("\n")), 2],
+      [editor(t("Hello"), t("\n"), t("\n"), t("\n")), 3],
+      [editor(t("Hello"), t("\n"), t("\n"), t("x")), 3],
+      [editor(t("Hello"), t("\n"), t("\n"), br()), 3],
+      [editor(t("Hello"), t("\n"), br()), 2],
+      [editor(t("Hello"), br()), 1],
+      [editor(t("\n"), t("Hello"), br()), 2],
+      [editor(t("\n"), t("Hello"), t("\n"), br()), 3],
+      [editor(t("Abcd"), div(br())), 2],
+      [editor(t("Line\n")), 1],
+      [editor(t("Line\n\n")), 2],
+    ]) expect(lines(typedText(el)), JSON.stringify(el)).toBe(shown);
+    expect(typedText(editor(t("Hello"), t("\n"), t("\n"), t("x")))).toBe("Hello\n\nx");
+    expect(typedText(editor(t("Hello"), t("\n"), t("\n")))).toBe("Hello\n");
+  });
+
+  it("puts a line break between blocks, and none before the first or after the last", () => {
+    expect(typedText(editor(t("a"), div(t("b")), t("c")))).toBe("a\nb\nc");
+    expect(typedText(editor(div(t("x")), div(t("y"))))).toBe("x\ny");
+    expect(typedText(editor(div(t("x"))))).toBe("x");
+    expect(typedText(editor())).toBe("");
   });
 });

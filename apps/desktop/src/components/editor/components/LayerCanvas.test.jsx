@@ -39,6 +39,9 @@ function stubDocument() {
     removeEventListener: (name) => listeners.delete(name),
     fire: (name) => listeners.get(name)?.(),
     listening: (name) => listeners.has(name),
+    // The page's faces (fontFaces' fontLoaded reads them): none but a case's.
+    faces: [],
+    forEach: (fn) => fonts.faces.forEach(fn),
   };
   const document = { nodeType: 9, ...inert, fonts };
   const parentElement = { getBoundingClientRect: () => ({ left: parentAt.x, top: parentAt.y }) };
@@ -55,7 +58,7 @@ function stubDocument() {
 
 // A compositor that writes down each compose's view and says what it is told to.
 function fakeCompositor() {
-  const calls = { compose: [], fontsLoaded: 0, pictureLoaded: [], order: [] };
+  const calls = { compose: [], fontsLoaded: 0, pictureLoaded: [], order: [], drafts: [] };
   let next = { waiting: [], queued: 0, nodes: [] };
   return {
     calls,
@@ -71,6 +74,8 @@ function fakeCompositor() {
     stats: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, bytes: 0, settled: true, overBudget: false, drafts: {}, ...calls.last }),
     fontsLoaded: () => { calls.fontsLoaded += 1; calls.order.push("fontsLoaded"); },
     pictureLoaded: (path) => { calls.pictureLoaded.push(path); },
+    setDraft: (...args) => { calls.drafts.push(["set", ...args]); },
+    clearDraft: (id) => { calls.drafts.push(["clear", id]); },
   };
 }
 
@@ -378,5 +383,72 @@ describe("LayerCanvas", () => {
     expect([width, height, dpr]).toEqual([2001, 1401, 2]);
     // The canvas's corner: the stage's (0.25, 10) moved to the next whole screen px (0.5, 10).
     expect(nodes).toEqual([{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 200.5, y: 160, width: 40, height: 20 } }]);
+  });
+  // R5's C5: the text typed in.
+  describe("the text typed in", () => {
+    const translateOf = (el) => el.style.translate.split(" ").map((v) => Number.parseFloat(v));
+
+    it("draws the words typed at once, a zoom's CSS stretch or not, and a draft let go of; and draws again when the text typed in changes", async () => {
+      const nodes = [{ id: "t", layer: text }];
+      await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+      await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 } });
+      expect(views()).toHaveLength(1);
+      expect(handle.canvas.style.transform).not.toBe("");
+      await act(async () => handle.draft("t", "Hi!", { pinned: "left", edge: 0.2 }));
+      expect(comp.calls.drafts).toEqual([["set", "t", "Hi!", { pinned: "left", edge: 0.2 }]]);
+      expect(views()).toHaveLength(2);
+      expect(handle.canvas.style.transform).toBe("");
+      await act(async () => handle.draft("t", null));
+      expect(comp.calls.drafts.at(-1)).toEqual(["clear", "t"]);
+      expect(views()).toHaveLength(3);
+      await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, typed: "t" });
+      expect(views()).toHaveLength(4);
+    });
+
+    it("loads the face of letters typed that has not loaded, and has what was made in the one standing in made again once it has", async () => {
+      fonts.faces = [{ family: "Late", style: "normal", weight: "400", unicodeRange: "U+0-10FFFF", status: "unloaded" }];
+      const loaded = [];
+      fonts.load = (font, words) => {
+        loaded.push([font, words]);
+        fonts.faces[0].status = "loaded";
+        return Promise.resolve([]);
+      };
+      const nodes = [{ id: "t", layer: { ...text, fontFamily: "Late" } }];
+      await show({ nodes });
+      await act(async () => handle.draft("t", "Hi there"));
+      expect(loaded).toEqual([['normal 400 16px "Late", sans-serif', "Hi there"]]);
+      expect(comp.calls.order.slice(-3)).toEqual(["compose", "fontsLoaded", "compose"]);
+      // Loaded: drawn, and nothing more.
+      const before = comp.calls.order.length;
+      await act(async () => handle.draft("t", "Hi there!"));
+      expect(loaded).toHaveLength(1);
+      expect(comp.calls.order.slice(before)).toEqual(["compose"]);
+    });
+
+    it("moves the editor by the part of a px the words were put on a whole px by", async () => {
+      const typedBox = { current: { style: { translate: "" } } };
+      // The block drawn 0.3 px right of its place and 0.2 px up (ctx px, 2 a css px).
+      comp.answer({ nodes: [{ id: "t", drawn: true, box: { x: 960.3, y: 479.8, width: 80, height: 40 }, at: [1000, 500] }] });
+      await show({ nodes: [{ id: "t", layer: text }], wholePx: false, typed: "t", typedBox });
+      const [dx, dy] = translateOf(typedBox.current);
+      expect(dx).toBeCloseTo(0.15, 9);
+      expect(dy).toBeCloseTo(-0.1, 9);
+      // None typed in, or one drawn behind the subject (no place it was put about): where it is.
+      comp.answer({ nodes: [{ id: "t", drawn: true, box: { x: 960.3, y: 479.8, width: 80, height: 40 } }] });
+      await show({ nodes: [{ id: "t", layer: text }], wholePx: false, typed: "t", typedBox, rect: { x: 100.3, y: 50.2, width: 600.4, height: 400.4 } });
+      expect(typedBox.current.style.translate).toBe("");
+    });
+
+    it("moves it by as much as the output's box was put on whole px by, in a frame", async () => {
+      const typedBox = { current: { style: { translate: "" } } };
+      // The output's box (100.3, 50.2) 600.4 × 400.3 on the canvas (its corner 0.25 css px on)
+      // at (200, 100) 1201 × 801. A node a quarter across and half down, drawn on its place:
+      // 250.375 css px across and 250.25 down, the layout's 250.4 and 250.35.
+      comp.answer({ nodes: [{ id: "t", drawn: true, box: { x: 460.25, y: 480.5, width: 80, height: 40 }, at: [500.25, 500.5] }] });
+      await show({ nodes: [{ id: "t", layer: text }], typed: "t", typedBox });
+      const [dx, dy] = translateOf(typedBox.current);
+      expect(dx).toBeCloseTo(-0.025, 9);
+      expect(dy).toBeCloseTo(-0.1, 9);
+    });
   });
 });

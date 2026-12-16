@@ -2,9 +2,11 @@
 // typed in. What the layers look like is drawn on the stage's layer canvas (R5's C4:
 // PlanCanvas's LayerCanvas), under this: a text's box holds its words laid out, and
 // transparent (the canvas's lines are laid out the same way, R5's 甲1); a sticker's box is
-// its picture's shape. Nothing here draws a layer: no picture, canvas, filter or mask.
+// its picture's shape. Nothing here draws a layer: no picture, canvas, filter or mask. The
+// words typed in a text are drawn by the canvas too (its draft, R5's C5 and 定2): the editor
+// is transparent, there for the caret, the selection, the IME and assistive technology.
 
-import { useRef, useCallback, useState, memo, useEffect, useLayoutEffect } from "react";
+import { useRef, useCallback, useState, useEffect, useLayoutEffect } from "react";
 import { fontWeightOf, measureTextWidthDOM, getDisplayText } from "./textState";
 import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
@@ -52,18 +54,62 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
   return { hw: (wPx / 2) / imageRect.width, hh: (lineH * lineCount / 2) / imageRect.height };
 }
 
-/* Fully uncontrolled contentEditable — React.memo(() => true) prevents any
-   re-render so React never touches the DOM text. Initial content is set via
-   useEffect on mount; final text is read from the DOM on blur. */
-const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCancel }) {
+const BLOCKS = new Set(["DIV", "P"]);
+const BREAK = {};
+/**
+ * The words in a text's editor as they are typed, the lines the page shows them on: what
+ * innerText gives (text, a line break for each <br>, one between blocks), without the case
+ * text-transform shows them in (innerText's are transformed), and without a last line break,
+ * which makes no line of its own in a `pre` box (one the editor puts there for the caret to
+ * go to a new line, or <br> after one). As a text's lines are drawn, a line for each \n.
+ */
+export function typedText(el) {
+  const parts = [];
+  (function walk(node) {
+    for (const child of node.childNodes ?? []) {
+      if (child.nodeType === 3) parts.push(child.data);
+      else if (child.nodeName === "BR") parts.push("\n");
+      else if (child.nodeType === 1) {
+        const block = BLOCKS.has(child.nodeName);
+        if (block) parts.push(BREAK);
+        walk(child);
+        if (block) parts.push(BREAK);
+      }
+    }
+  })(el);
+  // A block's line breaks: none at either end, one where several meet (innerText's).
+  let out = "";
+  let pending = false;
+  for (const part of parts) {
+    if (part === BREAK) pending = out.length > 0;
+    else if (part) {
+      out += (pending ? "\n" : "") + part;
+      pending = false;
+    }
+  }
+  return out.replace(/\n$/, "");
+}
+
+/* The editor a text is typed in: a contentEditable React renders with its style (the text's
+   layout, as it changes while it is typed: a size dragged, a font chosen, a zoom) and never
+   its words. They are written in once, as it is put up (all of them selected), and read
+   back from it (typedText): at each input, its draft (the layer canvas draws it), and as it
+   loses the focus. Its handlers are the latest it is rendered with. */
+function EditableDiv({ initialText, style, onDraft, onDone, onCancel, onComposing }) {
   const ref = useRef(null);
-  const enteredRef = useRef(null); // the text on entry, as it reads back from the DOM
+  const enteredRef = useRef(null); // the text on entry
+  const handlers = useRef(null);
+  useLayoutEffect(() => {
+    handlers.current = { onDraft, onDone, onCancel, onComposing };
+  });
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.textContent = initialText;
-    enteredRef.current = el.innerText;
+    enteredRef.current = initialText;
+    // A last line break is a line of the canvas's and none of the page's: one more puts it
+    // on the page (typedText takes it off).
+    el.textContent = initialText.endsWith("\n") ? `${initialText}\n` : initialText;
     el.focus();
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -77,32 +123,52 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
     <div
       ref={ref}
       // plaintext-only: Enter inserts a line break as plain text (no rich
-      // markup on paste either). innerText preserves those breaks as \n;
-      // textContent would drop them.
+      // markup on paste either).
       contentEditable="plaintext-only"
       suppressContentEditableWarning
+      data-text-editor="true"
       style={style}
+      // Typing, a paste, a delete, the editor's own undo and an IME's composing each fire it.
+      onInput={(e) => handlers.current.onDraft?.(typedText(e.currentTarget))}
+      onCompositionStart={() => handlers.current.onComposing?.(true)}
+      onCompositionEnd={() => handlers.current.onComposing?.(false)}
       onBlur={(e) => {
-        const text = e.currentTarget.innerText || "";
-        // Left as it was entered: not an edit (and a last line break stays).
-        if (text === enteredRef.current) onCancel();
-        else onDone(text.replace(/\n$/, ""));
+        const text = typedText(e.currentTarget);
+        // Left as it was entered: not an edit.
+        if (text === enteredRef.current) handlers.current.onCancel();
+        else handlers.current.onDone(text);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           e.currentTarget.blur();
         }
-        if (e.key === "Escape") {
+        // Escape while an IME composes is the IME's (it takes back what is composed).
+        if (e.key === "Escape" && !e.nativeEvent?.isComposing) {
           e.preventDefault();
-          onCancel();
+          handlers.current.onCancel();
         }
       }}
     />
   );
-}, () => true);
+}
 
 const ACCENT = "rgb(210, 160, 90)";
+// How the editor a text is typed in looks (R5's C5): its words not drawn (the layer canvas
+// under it draws them), its caret and an IME's underline (drawn in `color`) in the accent, its
+// selection a see-through accent (index.css). No stroke, shadow, glow, background, gradient or
+// line: those are the canvas's. Never visibility: hidden or display: none: it has the focus,
+// and the IME's candidate window goes by its caret.
+const EDITOR_LOOK = Object.freeze({ color: ACCENT, WebkitTextFillColor: "transparent", caretColor: ACCENT, outline: "none" });
+// The case the editor shows its words in, by CSS (the text in it is as typed): the string
+// applyTextCase gives the canvas (R5's C5, T1).
+const TEXT_TRANSFORM = { upper: "uppercase", lower: "lowercase", title: "capitalize" };
+
+/** What the editor falls back to (R5's plan, risk 9), off: `opaqueWhileComposing`, where an
+ *  IME's underline is not seen on the transparent editor, has it draw its words in the text's
+ *  fill while an IME composes, and the layer canvas leave the text's words out meanwhile
+ *  (onOpaqueChange). Only a unit test gives TextCanvas others (its `fallbacks`). */
+export const TEXT_EDIT_FALLBACKS = Object.freeze({ opaqueWhileComposing: false });
 // A layer the pointer is over, here or on its row in the layers panel: a hint, not a
 // control, so it takes no pointer.
 const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
@@ -110,21 +176,21 @@ const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
 /**
  * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
  * that edge stays where it is as the words get longer or shorter, and where the layout
- * puts the box once they are in. One turned at an angle, or pinned to its middle, grows
- * from its middle.
+ * puts the box once they are in (the layer canvas draws the draft so: its compositor's
+ * setDraft). One turned at an angle, or pinned to its middle, grows from its middle.
  * @param {object} of
- *   px: the middle of the box as editing began
+ *   px: the middle of the box
  *   rotation: its angle
  *   pinned: "left" | "right" | "center" | null, the edge
- *   width: the box's, as editing began
+ *   edgePx: where that edge was as editing began (the box's own px, as px), or null
  * @returns {{ left: number, transform: string, transformOrigin?: string }} all three
  *   together: the translate alone would move the box by half its width
  */
-export function editBoxPlace({ px, rotation = 0, pinned = null, width = 0 }) {
-  if ((pinned === "left" || pinned === "right") && !rotation && width > 0) {
+export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null }) {
+  if ((pinned === "left" || pinned === "right") && !rotation && edgePx != null) {
     const fromLeft = pinned === "left";
     return {
-      left: fromLeft ? px - width / 2 : px + width / 2,
+      left: edgePx,
       transform: `translate(${fromLeft ? "0" : "-100%"}, -50%)`,
       transformOrigin: `${pinned} center`,
     };
@@ -141,9 +207,19 @@ export default function TextCanvas({
   onPatch,
   onLayersCommit = null,
   tool,
-  // Told the id of the text typed in, null once none is (the layer canvas draws its
-  // background only: its words are the editor's).
+  // Told the id of the text typed in, null once none is.
   onEditingChange = null,
+  // (id, text, from) the words typed in that text, as they are typed (its draft: the layer
+  // canvas draws them); `from` { pinned, edge } for one that grows from the edge it is pinned
+  // to across (edge: a fraction of imageRect's width, as its x), else null.
+  onDraft = null,
+  // A ref this puts the element the typed text's editor is placed by in (null once none is
+  // typed in): the layer canvas moves it to where it draws the words (LayerCanvas's typedBox).
+  editBoxRef = null,
+  // Told the id of the text whose editor draws its words, null once none does (risk 9's
+  // fallback, while an IME composes): the layer canvas leaves them out meanwhile.
+  onOpaqueChange = null,
+  fallbacks = TEXT_EDIT_FALLBACKS,
   // Told the id of the layer its handle resizes as that begins, null once it ends (the
   // layer canvas holds a text with effects resized: R5's risk 18).
   onResizingChange = null,
@@ -172,17 +248,26 @@ export default function TextCanvas({
   const dragRef = useRef(null);
   const containerRef = useRef(null);
   const [editingId, setEditingId] = useState(null);
-  // The edited box's edge and width as editing began: { pinned, width }.
+  // The edge the edited box grows from, as editing began: { pinned, edge } (edge: a fraction
+  // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
+  // The text whose editor draws its words while an IME composes (risk 9's fallback), or null.
+  const [opaqueId, setOpaqueId] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
 
-  // The layer canvas leaves out the words of the text typed in, in the commit it is.
+  // The text typed in, in the commit it is.
   useLayoutEffect(() => {
     onEditingChange?.(editingId);
   }, [editingId, onEditingChange]);
   useLayoutEffect(() => () => onEditingChange?.(null), [onEditingChange]);
+  // The layer canvas leaves out the words of one whose editor draws them, in the commit it does.
+  const opaque = opaqueId !== null && opaqueId === editingId ? opaqueId : null;
+  useLayoutEffect(() => {
+    onOpaqueChange?.(opaque);
+  }, [opaque, onOpaqueChange]);
+  useLayoutEffect(() => () => onOpaqueChange?.(null), [onOpaqueChange]);
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
@@ -322,20 +407,35 @@ export default function TextCanvas({
   }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, onResizingChange, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
-  // editor of their own.
+  // editor of their own: where its edge is, against where it is drawn (`placed`).
   const handleDoubleClick = useCallback((layerId, width = 0) => {
+    const pinned = pinnedSide?.(layerId) ?? null;
+    const own = layers.find((l) => l.id === layerId);
+    const half = own && imageRect?.width > 0 && width > 0 ? width / (2 * imageRect.width) : null;
+    const x = own ? shownOf(own).x : 0;
+    const edge = half === null ? null : pinned === "left" ? x - half : pinned === "right" ? x + half : null;
     setEditingId(layerId);
-    setEditFrom({ pinned: pinnedSide?.(layerId) ?? null, width });
+    setEditFrom({ pinned, edge });
+    setOpaqueId(null);
     onSelectionChange(new Set([layerId]));
-  }, [onSelectionChange, pinnedSide]);
+  }, [onSelectionChange, pinnedSide, layers, shownOf, imageRect]);
 
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
+    setOpaqueId(null);
     if (newText !== undefined) {
       onPatch({ [layerId]: { text: newText } });
       onLayersCommit?.(); // text edit is one undoable step
     }
   }, [onPatch, onLayersCommit]);
+
+  // The words typed, the edited text's draft: grown from the edge it is pinned to.
+  const draftFrom = editFrom && (editFrom.pinned === "left" || editFrom.pinned === "right") && editFrom.edge !== null
+    ? { pinned: editFrom.pinned, edge: editFrom.edge } : null;
+  const handleDraft = (layerId, text) => onDraft?.(layerId, text, draftFrom);
+  const handleComposing = (layerId, on) => {
+    if (fallbacks.opaqueWhileComposing) setOpaqueId(on ? layerId : null);
+  };
 
   // The tools that edit layers on the canvas: Properties, Text and Frame.
   if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
@@ -433,7 +533,7 @@ export default function TextCanvas({
               <TextLayerEl
                 layer={layer}
                 fontSize={layer.fontSize * scale}
-                scale={scale}
+                imageWidth={imageRect.width}
                 px={px}
                 py={py}
                 isSelected={isSelected}
@@ -442,8 +542,12 @@ export default function TextCanvas({
                 hover={hover}
                 isEditing={editingId === layer.id}
                 editFrom={editingId === layer.id ? editFrom : null}
+                opaque={opaque === layer.id}
+                editBoxRef={editBoxRef}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
                 onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
+                onDraft={(text) => handleDraft(layer.id, text)}
+                onComposing={(on) => handleComposing(layer.id, on)}
                 onEditBlur={(text) => handleEditBlur(layer.id, text)}
                 onSelect={onSelect}
               />
@@ -478,82 +582,33 @@ function textLayout(layer, fontSize) {
   };
 }
 
-// How the words typed in look in the editor, as they did on the stage before R5 drew them
-// on a canvas: the editor is opaque until R5's C5 (the layer canvas leaves out the words
-// of the text typed in; it draws its background).
-function typedLook(layer, fontSize, scale) {
-  let color = hexToRgba(layer.fillColor, (layer.fillOpacity ?? 100) / 100);
-  let backgroundImage = "none";
-  let webkitBackgroundClip = "unset";
-  let webkitTextFillColor = "unset";
-
-  if (layer.fillMode === "gradient") {
-    const angle = layer.gradientAngle;
-    const fromAlpha = (layer.gradientFromOpacity ?? 100) / 100;
-    const toAlpha = (layer.gradientToOpacity ?? 100) / 100;
-    backgroundImage = `linear-gradient(${angle}deg, ${hexToRgba(layer.gradientFrom, fromAlpha)}, ${hexToRgba(layer.gradientTo, toAlpha)})`;
-    webkitBackgroundClip = "text";
-    webkitTextFillColor = "transparent";
-    color = "transparent";
-  }
-
-  const shadowParts = layer.shadow
-    ? `${layer.shadowX * scale}px ${layer.shadowY * scale}px ${layer.shadowBlur * scale}px ${hexToRgba(layer.shadowColor, layer.shadowOpacity / 100)}`
-    : null;
-  // CSS text-shadow paints UNDER the foreground glyph fill, but with
-  // background-clip: text + transparent foreground (gradient fill) the shadow
-  // can show through the transparent areas. drop-shadow operates on the actual
-  // rendered output, so it always paints behind the gradient text.
-  const useDropShadow = layer.fillMode === "gradient" && shadowParts;
-  // Outer glow — stacked zero-offset drop-shadows on the glyph silhouette
-  // (works for solid and gradient fills alike).
-  const glowFilter = layer.glow
-    ? Array.from({ length: layer.glowIntensity ?? 2 }, () =>
-        `drop-shadow(0px 0px ${(layer.glowBlur ?? 24) * scale}px ${hexToRgba(layer.glowColor || "#ffd76a", (layer.glowOpacity ?? 80) / 100)})`
-      ).join(" ")
-    : null;
-
-  const strokeWidth = layer.strokeEnabled && layer.strokeWidth > 0
-    ? layer.strokeWidth * scale : 0;
-
-  const decorations = [layer.underline && "underline", layer.strikethrough && "line-through"].filter(Boolean);
-  const hasDecoration = decorations.length > 0;
-
-  return {
-    ...textLayout(layer, fontSize),
-    color,
-    backgroundImage,
-    WebkitBackgroundClip: webkitBackgroundClip,
-    WebkitTextFillColor: webkitTextFillColor,
-    textShadow: !useDropShadow && shadowParts ? shadowParts : "none",
-    filter: [glowFilter, useDropShadow ? `drop-shadow(${shadowParts})` : null].filter(Boolean).join(" ") || undefined,
-    opacity: layer.opacity / 100,
-    textDecorationLine: hasDecoration ? decorations.join(" ") : "none",
-    // Always set an explicit color: in gradient mode `color` becomes "transparent",
-    // which would also make text-decoration invisible if it inherits from color.
-    textDecorationColor: hasDecoration
-      ? (layer.fillMode === "gradient"
-          ? (layer.gradientFrom || "#ffffff")
-          : layer.fillColor)
-      : undefined,
-    textDecorationThickness: hasDecoration ? `${Math.max(2, fontSize * 0.04)}px` : undefined,
-    textUnderlineOffset: layer.underline ? `${Math.max(2, fontSize * 0.06)}px` : undefined,
-    paintOrder: strokeWidth > 0 ? "stroke fill" : undefined,
-    WebkitTextStrokeWidth: strokeWidth > 0 ? `${strokeWidth * 2}px` : undefined,
-    // A gradient's stroke is the layer canvas's alone (CSS has none); the editor's in its
-    // colour, transparent.
-    WebkitTextStrokeColor: strokeWidth > 0
-      ? (layer.strokeMode === "gradient" ? "transparent" : layer.strokeColor)
-      : undefined,
-  };
+// Risk 9's fallback (TEXT_EDIT_FALLBACKS): the editor's words drawn by the page while an IME
+// composes, in the text's fill (a gradient's first colour), and nothing else of its look.
+function opaqueLook(layer) {
+  const fill = layer.fillMode === "gradient"
+    ? hexToRgba(layer.gradientFrom, (layer.gradientFromOpacity ?? 100) / 100)
+    : hexToRgba(layer.fillColor, (layer.fillOpacity ?? 100) / 100);
+  return { color: fill, WebkitTextFillColor: fill, caretColor: ACCENT, outline: "none" };
 }
 
 function TextLayerEl({
-  layer, fontSize, scale, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
-  onDragStart, onDoubleClick, onEditBlur, onSelect,
+  layer, fontSize, imageWidth, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
+  opaque = false, editBoxRef = null, onDragStart, onDoubleClick, onDraft, onComposing, onEditBlur, onSelect,
 }) {
   const boxRef = useRef(null);
-  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...(isEditing ? editFrom : null) });
+  const from = isEditing && editFrom ? { pinned: editFrom.pinned, edgePx: editFrom.edge === null ? null : editFrom.edge * imageWidth } : null;
+  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...from });
+  // While it is edited, the box the layer canvas moves to where it draws the words (its
+  // `translate`, LayerCanvas's typedBox): back where the layout has it once it is not.
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!isEditing || !editBoxRef || !el) return undefined;
+    editBoxRef.current = el;
+    return () => {
+      if (editBoxRef.current === el) editBoxRef.current = null;
+      el.style.translate = "";
+    };
+  }, [isEditing, editBoxRef]);
 
   return (
     <div
@@ -580,7 +635,8 @@ function TextLayerEl({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onDoubleClick(boxRef.current?.offsetWidth ?? 0);
+        // To a part of a px (offsetWidth's is whole): where its edge is.
+        onDoubleClick(boxRef.current?.getBoundingClientRect().width ?? 0);
       }}
     >
       {isEditing ? (
@@ -588,14 +644,16 @@ function TextLayerEl({
           key={layer.id}
           initialText={layer.text || ""}
           style={{
-            ...typedLook(layer, fontSize, scale),
-            outline: "none",
+            ...textLayout(layer, fontSize),
+            textTransform: TEXT_TRANSFORM[layer.textCase] ?? "none",
+            ...(opaque ? opaqueLook(layer) : EDITOR_LOOK),
             minWidth: "1em",
             pointerEvents: "auto",
-            caretColor: ACCENT,
             position: "relative",
             zIndex: 1,
           }}
+          onDraft={onDraft}
+          onComposing={onComposing}
           onDone={(text) => onEditBlur(text)}
           onCancel={() => onEditBlur(undefined)}
         />

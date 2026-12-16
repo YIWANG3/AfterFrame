@@ -24,6 +24,9 @@ import { depthPlacement, drawDepthField } from "../render/depthProjection";
 import { drawFramed, drawPhotoBacking } from "../render/drawView";
 import { depthOnTarget } from "../render/planOnTarget";
 import { loadStickers } from "../render/stickerPictures";
+import { loadLayerFonts } from "../render/drawLayers";
+import { textFace } from "../render/layerCompositor";
+import { fontLoaded } from "../fontFaces";
 
 const RESIZE_SETTLE_MS = 150;
 
@@ -348,6 +351,12 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * picture has not come is loaded (loadStickers, into `pictures`, the stage's own) and drawn
  * when it has; the fonts' coming makes again what was made before its face had loaded.
  *
+ * The text typed in (R5's C5, 4.3): its words as they are typed (the handle's draft(), the
+ * compositor's draft) drawn at once, made whatever the budget, and the face of letters
+ * typed that has not loaded loaded; its editor (`typedBox`, TextCanvas's) moved to where its
+ * words are drawn, by the part of a px they were put on a whole px by (4.1), and the
+ * output's box in a frame by.
+ *
  * @param {object} p
  *   compositor  createLayerCompositor's
  *   nodes       [{ id, layer }], in the order they are drawn (drawablesOf's, and what is
@@ -359,17 +368,24 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               placement, matrix, clip, planSize } (the plan's masks.depth: its matrix and
  *               clip in the plan's px)
  *   wholePx     the output's box put on whole px of the screen (in a frame), or not
- *   skip        the id of the text being typed in (its words are the editor's), or null
+ *   typed       the id of the text typed in (TextCanvas's editor), or null
+ *   typedBox    a ref to the element its editor is placed by, or null: moved (its CSS
+ *               `translate`) to where its words are drawn
+ *   skip        the id of a text whose words are left out (its editor draws them: risk 9's
+ *               fallback, TextCanvas's), or null
  *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
  *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
- *   ref         gets { canvas, stats(), trace(on) }: stats() is getLayerCanvas's; trace(true)
+ *   ref         gets { canvas, stats(), trace(on), draft(id, text, from) }: stats() is
+ *               getLayerCanvas's; draft() the words typed in text `id` drawn now (null: the
+ *               document's again; `from` as the compositor's setDraft has it); trace(true)
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
  *               stops and returns { composes, cut }: [{ rasters, held, sizes }] (held: true for
  *               all; sizes: a text's fontSize, a sticker's scale, by id), and whether more came
  */
 export function LayerCanvas({
-  compositor, nodes, rect, size, depth = null, wholePx = false, skip = null, resizing = null, pictures, fallbacks = LAYER_CANVAS_FALLBACKS, ref,
+  compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, skip = null, resizing = null, pictures,
+  fallbacks = LAYER_CANVAS_FALLBACKS, ref,
 }) {
   const canvasRef = useRef(null);
   const dpr = useDevicePixelRatio();
@@ -473,7 +489,8 @@ export function LayerCanvas({
     return all ? true : held.size ? held : null;
   }
 
-  function draw() {
+  // `fresh`: what it shows has changed in a way none of its props says (a draft).
+  function draw({ fresh = false } = {}) {
     const canvas = canvasRef.current;
     if (!canvas || !rect || !(size?.width > 0 && size.height > 0)) return;
     const place = placeOf();
@@ -485,10 +502,10 @@ export function LayerCanvas({
     // stretched to where the output is now (about its corner), and nothing drawn. Only when
     // nothing else it shows has changed: not the stage's size (the window: the canvas's css
     // box is another, and a drawing stretched to it would be stretched twice), nor the nodes,
-    // the depth or the text typed in (a frame's slider, a layer put in as the size settles:
-    // the last drawing has not got them). Those are drawn held.
-    if (hold === true && fallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
-      && last.nodes === nodes && last.depth === depth && last.skip === skip && last.wholePx === wholePx) {
+    // the depth, the text typed in or its words (a frame's slider, a layer put in as the size
+    // settles, a key: the last drawing has not got them). Those are drawn held.
+    if (!fresh && hold === true && fallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
+      && last.nodes === nodes && last.depth === depth && last.skip === skip && last.typed === typed && last.wholePx === wholePx) {
       const k = view.width / last.view.width;
       const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
       canvas.style.transformOrigin = "0 0";
@@ -522,9 +539,10 @@ export function LayerCanvas({
       });
     }
     drawnRef.current = {
-      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, wholePx, transformed: null,
+      width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, typed, wholePx, transformed: null,
     };
-    const { queued, waiting } = compositor.stats();
+    const { queued, waiting, nodes: drawn } = compositor.stats();
+    placeTyped(drawn, view, place);
     if (queued > 0) nextFrame();
     for (const path of waiting) {
       if (!path || loading.current.has(path)) continue;
@@ -538,9 +556,46 @@ export function LayerCanvas({
     }
   }
 
+  // The editor of the text typed in (typedBox's element) moved by as much as where its words
+  // were drawn is from where the layout has them (the output's box at `rect`, the node's
+  // place, its block about that): the part of a px an unturned text's block is put on a whole
+  // px of the canvas by, and the output's box on whole px in a frame (R5's plan 4.1). Css px.
+  function placeTyped(drawn, view, place) {
+    const el = typedBox?.current;
+    if (!el) return;
+    const node = typed !== null ? drawn?.find(({ id }) => id === typed) : null;
+    if (!node?.box || !node.at) {
+      el.style.translate = "";
+      return;
+    }
+    const d = place.density;
+    const { box, at } = node;
+    const dx = place.x + (box.x + box.width / 2) / d - (rect.x + ((at[0] - view.x) / view.width) * rect.width);
+    const dy = place.y + (box.y + box.height / 2) / d - (rect.y + ((at[1] - view.y) / view.height) * rect.height);
+    el.style.translate = `${dx}px ${dy}px`;
+  }
+
+  // The words typed in text `id` drawn now (null: its document's), and the face of their
+  // letters loaded where it has not: the picture made in the face standing in made again
+  // once it has (the compositor's fontsLoaded), as at loadingdone, which comes later.
+  function draft(id, text, from) {
+    if (text === null) compositor.clearDraft(id);
+    else compositor.setDraft(id, text, from);
+    draw({ fresh: true });
+    const node = text !== null ? nodes.find((n) => n.id === id) : null;
+    if (!node) return;
+    const typedLayer = { ...node.layer, text };
+    const face = textFace(typedLayer);
+    if (fontLoaded(face.text, face.options)) return;
+    loadLayerFonts([typedLayer]).then(() => {
+      compositor.fontsLoaded();
+      latest.current?.draw();
+    });
+  }
+
   const latest = useRef(null);
   useLayoutEffect(() => {
-    latest.current = { draw };
+    latest.current = { draw, draft };
   });
   // What was made before its face had loaded and whose face has come while it was not
   // shown (another tool): let go of before it is first drawn, so that it is made again.
@@ -560,11 +615,11 @@ export function LayerCanvas({
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
   // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
-  // screen, the depth, the text typed in.
+  // screen, the depth, the text typed in, one whose words are left out.
   const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
   useLayoutEffect(() => {
     latest.current.draw();
-  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, skip]);
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, typed, skip]);
 
   // Its backing let go of once it is unmounted (useBackingReleased), and its timers at once;
   // the compositor's pictures are the editor's, kept.
@@ -583,6 +638,9 @@ export function LayerCanvas({
 
   useImperativeHandle(ref, () => ({
     get canvas() { return canvasRef.current; },
+    draft(id, text, from = null) {
+      latest.current?.draft(id, text, from);
+    },
     trace(on) {
       const was = traceRef.current;
       traceRef.current = on ? { composes: [], cut: false } : null;

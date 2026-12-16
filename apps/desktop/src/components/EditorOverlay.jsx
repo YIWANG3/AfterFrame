@@ -399,13 +399,23 @@ export default function EditorOverlay({
     if (!open) layerCompositor.release();
   }, [open, layerCompositor]);
   useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
-  // The text typed in on the stage (TextCanvas's editor): its words are the editor's until
-  // R5's C5, the layer canvas draws its background only.
+  // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
+  // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
+  // it draws them. A draft not let go of as the document got its text (the compositor's) is
+  // once the text is no longer typed in: drawn from the document again.
   const [typedLayerId, setTypedLayerId] = useState(null);
+  const typedBoxRef = useRef(null);
+  useLayoutEffect(() => () => {
+    if (typedLayerId !== null) layerCompositor.clearDraft(typedLayerId);
+  }, [typedLayerId, layerCompositor]);
+  // The text whose editor draws its words (risk 9's fallback, while an IME composes): the
+  // layer canvas leaves them out.
+  const [opaqueLayerId, setOpaqueLayerId] = useState(null);
   // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
   // while it is (R5's risk 18).
   const [resizedLayerId, setResizedLayerId] = useState(null);
   const layerCanvasRef = useRef(null);
+  const draftTyped = useCallback((id, text, from) => layerCanvasRef.current?.draft(id, text, from), []);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
@@ -1932,7 +1942,9 @@ export default function EditorOverlay({
                   size={viewportSize}
                   depth={layerDepth}
                   wholePx={framed}
-                  skip={typedLayerId}
+                  typed={typedLayerId}
+                  typedBox={typedBoxRef}
+                  skip={opaqueLayerId}
                   resizing={resizedLayerId}
                   pictures={stickerImageCache}
                 />
@@ -1945,6 +1957,9 @@ export default function EditorOverlay({
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
                   onEditingChange={setTypedLayerId}
+                  onDraft={draftTyped}
+                  editBoxRef={typedBoxRef}
+                  onOpaqueChange={setOpaqueLayerId}
                   onResizingChange={setResizedLayerId}
                   pinnedSide={pinnedSide}
                   tool={tool}

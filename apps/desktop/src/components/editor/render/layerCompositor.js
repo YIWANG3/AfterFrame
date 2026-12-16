@@ -35,10 +35,15 @@
 // outline or shadows resized: made once that has stopped; one whose words, colours or the
 // like changed too is made);
 // `view.skip` (a Set of ids) draws a text's background and not its words (the one typed in,
-// whose words the editor shows until R5's C5). `view.panning`: the target is being moved (a
-// pan), and an occluded picture made where it was at another part of a px is drawn moved by
-// whole px, not made again; without it, it is made again where the target is now. stats().nodes[].box is where a node's block
-// (a text's lines, a sticker's picture; not turned) was put on ctx, a wash's what it covers.
+// while its editor shows them: risk 9's fallback, TextCanvas's). `view.panning`: the target
+// is being moved (a pan), and an occluded picture made where it was at another part of a px
+// is drawn moved by whole px, not made again; without it, it is made again where the target
+// is now. stats().nodes[].box is where a node's block (a text's lines, a sticker's picture;
+// not turned) was put on ctx, a wash's what it covers.
+//
+// Drafts (4.3, R5's C5): a text typed and not in the document yet (setDraft) is drawn for the
+// node's words, made in the compose after it is set whatever the budget, and let go of once
+// the document has it.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
@@ -46,7 +51,7 @@ import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { fontLoaded } from "../fontFaces";
 import { applyTextCase, fontWeightOf } from "../textState";
 import {
-  TEXT_RENDERING, beginLayer, drawWash, finishLayer, layerBox, measureText, pictureOf, rasterLayer, textBackgroundBox, textFont,
+  beginLayer, drawWash, finishLayer, layerBox, measureText, pictureOf, rasterLayer, setTextHead, textBackgroundBox,
 } from "./layerRaster";
 
 const SHADOW = ["shadow", "shadowX", "shadowY", "shadowBlur", "shadowColor", "shadowOpacity"];
@@ -100,8 +105,9 @@ function stretchFor(entry, layer, width) {
 }
 // A box moved by (dx, dy).
 const moved = (box, dx, dy) => box && { x: box.x + dx, y: box.y + dy, width: box.width, height: box.height };
-// What a text's face is checked by (isLoaded's arguments).
-function faceOf(layer) {
+/** What a text's face is checked by (isLoaded's, fontFaces' fontLoaded's arguments): the
+ *  string drawn, and its weight, style and family. */
+export function textFace(layer) {
   const weight = fontWeightOf(layer);
   return { text: applyTextCase(layer.text, layer.textCase) || " ", options: { weight, italic: !!layer.italic, family: layer.fontFamily } };
 }
@@ -141,7 +147,7 @@ export function createLayerCompositor({
   // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
   // data: URL of its PNG, megabytes, written into a key at each compose otherwise.
   const pathIds = new Map();
-  const drafts = new Map(); // node id → the text typed
+  const drafts = new Map(); // node id → { text, from }: the text typed (setDraft)
   const fields = new WeakMap(); // depth field → a number of its own
   let fieldCount = 0;
   let measuring = null;
@@ -247,13 +253,19 @@ export function createLayerCompositor({
   // of the compositor's, set as beginLayer sets the target.
   function headOf(layer, W) {
     if (layer.type === "sticker") return {};
-    measuring ??= { canvas: document.createElement("canvas"), font: null, spacing: null };
+    measuring ??= { canvas: document.createElement("canvas") };
     const ctx = measuring.canvas.getContext("2d");
-    const { fontSize, font, letterSpacing } = textFont(layer, W);
-    if (measuring.font !== font) ctx.font = measuring.font = font;
-    if ("textRendering" in ctx && ctx.textRendering !== TEXT_RENDERING) ctx.textRendering = TEXT_RENDERING;
-    if ("letterSpacing" in ctx && measuring.spacing !== letterSpacing) ctx.letterSpacing = measuring.spacing = letterSpacing;
+    const { fontSize, letterSpacing } = setTextHead(ctx, layer, W);
     return { font: ctx.font, letterSpacing, measured: measureText(ctx, layer, fontSize) };
+  }
+  // A text with its draft (setDraft) for its words, on a target W px wide: where it is pinned
+  // across (`from`, and not turned), its place moved so that its block keeps that edge as its
+  // width is now (4.3: grown from that edge, as the editor grows), else where it is.
+  function drafted(layer, { text, from }, W) {
+    const typed = { ...layer, text };
+    if (!from || layer.rotation) return typed;
+    const half = headOf(typed, W).measured.tw / (2 * W);
+    return { ...typed, x: from.pinned === "left" ? from.edge + half : from.edge - half };
   }
   // Where a node draws about its place at W: its picture's box, and a text's background as
   // the node has it now (`measured`, its text's at W). The background is not of the picture
@@ -292,14 +304,15 @@ export function createLayerCompositor({
     };
     const skip = given.skip ?? null;
     // A draft the document has caught up with is let go of (4.3): drawn from the plan.
-    for (const { id, layer } of nodes) if (drafts.has(id) && drafts.get(id) === layer.text) drafts.delete(id);
+    for (const { id, layer } of nodes) if (drafts.get(id)?.text === layer.text) drafts.delete(id);
 
     const waiting = [];
     const items = nodes.map(({ id, layer: given }) => {
       const text = given.type !== "overlay" && given.type !== "sticker";
-      const layer = text && drafts.has(id) ? { ...given, text: drafts.get(id) } : given;
+      const draft = text ? drafts.get(id) : null;
+      const layer = draft ? drafted(given, draft, view.width) : given;
       if (layer.type === "overlay") return { id, layer, wash: true };
-      const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height] };
+      const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height], draft: !!draft };
       if (text && skip?.has(id)) return { ...item, skipped: true };
       if (layer.type === "sticker") {
         item.picture = pictureOf(layer, pictures);
@@ -339,12 +352,13 @@ export function createLayerCompositor({
       room -= item.estimate;
       item.near = true;
     }
-    // What is not made yet: those seen first, then those near, nearest the middle first.
+    // What is not made yet: a draft first (the text typed: made in this compose, whatever the
+    // budget, 4.3), then those seen, then those near, nearest the middle first.
     const queue = drawable.filter((item) => !item.entry && (item.seen || item.near) && !held(item))
-      .sort((a, b) => (b.seen - a.seen) || (apart(a.box, middle) - apart(b.box, middle)));
+      .sort((a, b) => (b.draft - a.draft) || (b.seen - a.seen) || (apart(a.box, middle) - apart(b.box, middle)));
     let made = 0;
     for (const item of queue) {
-      if (made > 0 && now() - start >= budgetMs) break;
+      if (made > 0 && !item.draft && now() - start >= budgetMs) break;
       // Two nodes of the same content: one picture.
       item.entry = touch(item.key) ?? make(item, view.attrs);
       made += 1;
@@ -381,6 +395,7 @@ export function createLayerCompositor({
           if (box) record.box = box;
         } else {
           record.box = place(ctx, item, entry, view.width, item.at);
+          record.at = item.at;
           record.drawn = true;
         }
       }
@@ -454,7 +469,7 @@ export function createLayerCompositor({
     }
     rasters += 1;
     // A text made before its face had loaded: made again at fontsLoaded once it has.
-    const face = layer.type !== "sticker" ? faceOf(layer) : null;
+    const face = layer.type !== "sticker" ? textFace(layer) : null;
     const provisional = !!face && !loaded(face);
     return keep(item.key, {
       serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional, face: provisional ? face : null, look: lookOf(layer),
@@ -636,11 +651,12 @@ export function createLayerCompositor({
      *  occluded pictures made, the bytes kept; of the last compose, whether it was settled
      *  and over budget, the stickers it waits for, how many it had yet to make (`queued`:
      *  none held), and each node (whether drawn, at what density, behind the subject, from a
-     *  picture of before, skipped; where its block went on ctx, `box`); the drafts; how many
+     *  picture of before, skipped; where its block went on ctx, `box`, and one placed in
+     *  front, about what place, `at`, ctx px); the drafts' texts by id; how many
      *  of the pictures kept were made before their face had loaded (`provisional`). */
     stats: () => ({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
-      queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries(drafts),
+      queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries([...drafts].map(([id, { text }]) => [id, text])),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
     }),
     /** What hid the node `id` behind the subject at the last compose: { occlusion,
@@ -656,8 +672,12 @@ export function createLayerCompositor({
       const { field, z, feather, ...on } = hid;
       return { occlusion: buildDepthOcclusion(field, z, feather), ...on };
     },
-    /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
-    setDraft: (id, text) => { drafts.set(id, String(text)); },
+    /** A text typed and not in the document yet (4.3, C5): drawn for the node's words, made
+     *  in the next compose whatever its budget, until the document has that text (or
+     *  clearDraft). `from` { pinned: "left" | "right", edge }: a text pinned across to that
+     *  edge (a fraction of the target's width, as its x), grown from it; null: where it is,
+     *  grown from its middle. */
+    setDraft: (id, text, from = null) => { drafts.set(id, { text: String(text), from }); },
     /** The draft let go of (Esc, or the text put in the document): the document's text
      *  drawn again. */
     clearDraft: (id) => { drafts.delete(id); },
