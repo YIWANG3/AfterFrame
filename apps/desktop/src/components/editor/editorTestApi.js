@@ -301,7 +301,12 @@ async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.
 // screen's px (R5's C4b, audit R5H-1): its corner a part of a px past the canvas's, x and y
 // in [0, 1), its size of the screen's px. The canvas is as large as reaches its far edge, the
 // photo stretched over that box, and the layers drawn for a target there, as the stage's
-// layer canvas draws them for its output; `scale` is the plan's, width over the photo's own.
+// layer canvas draws them for its output; `scale` is the photo's plan's, width over the
+// photo's own. The layers are the stage's own nodes, the view plan's at the photo's own size
+// (usePlanView's, scale 1), their sizes fractions of the target's width: the plan at `scale`
+// sizes them for a target of round(at.width) px, at.width / round(at.width) apart from the
+// stage's, and a CPU canvas's blur (Skia's box blur, its width a whole px) turns that into a
+// glow one px narrower (184 #3 on CI's Windows: 1.19 against the stage).
 async function previewAt(h, scale, { tier, raw, layers = false, at = null }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
   if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
@@ -334,7 +339,7 @@ async function previewAt(h, scale, { tier, raw, layers = false, at = null }) {
   }
   if (!layers) return canvas;
   try {
-    await drawLayersAt(h, plan, canvas, at ?? undefined);
+    await drawLayersAt(h, at ? planAt(1) : plan, canvas, at ?? undefined);
   } catch (error) {
     releaseCanvasImage(canvas);
     throw error;

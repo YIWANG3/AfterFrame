@@ -1085,11 +1085,13 @@ describe("the stage's picture of the photo", () => {
 
     // R5's C4b (audit R5H-1): where the stage has the output with no frame, a part of a px
     // past a whole one: the photo stretched over that box, and the layers drawn for a target
-    // there, at its size.
+    // there, at its size. The layers are the stage's nodes (the view plan at the photo's own
+    // size), not the plan at the scale's: that one sizes them for a target round(310.4) px
+    // wide, 310.4 / 310 apart (184 #3 on CI's Windows).
     it("with `at`, draws the photo and the layers where the stage has the output, a part of a px and all", async () => {
       const { api, doc, layout } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
       const at = { x: 0.52, y: 0.45, width: 310.4, height: 248.3 };
-      const plan = viewOf(doc, layout, at.width / 300);
+      const plan = viewOf(doc, layout, 1);
       rec.log.length = 0;
       const got = await api.renderPreviewAt(at.width / 300, { layers: true, at });
       expect([got.width, got.height]).toEqual([311, 249]);
@@ -1100,6 +1102,8 @@ describe("the stage's picture of the photo", () => {
       const save = savesDrawing(plan, at.width, at.height);
       expect(save.words.join()).toMatch(/"Near".*"Far away"|"Far away".*"Near"/);
       expect(target.words).toEqual(save.words);
+      // The plan at the scale's nodes, drawn there, are not the stage's.
+      expect(savesDrawing(viewOf(doc, layout, at.width / 300), at.width, at.height).words).not.toEqual(save.words);
     });
 
     it("says what `at` is where it is given in a frame or out of its range", async () => {

@@ -356,6 +356,7 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 //   Where the corner's part and a layer's own add past a half the two round a px apart. The
 //   corner [0, 0.5] (default) read 0.03, 0.06, 0.33; [0.52, 0.45] (CI's, DPR 1, a px twice
 //   the default's) 7.41, 4.06, 1.96; [0.2, 0] (panel) 0.32, 0.20, 0.37: 11.2, 6.1, 3.0.
+//   GitHub's macOS VM gives CI's window 681 css px, not 684: [0.52, 0.95], 0.18, 2.18, 1.22.
 // - FRAMED_LIMIT, in a frame (margins of FRAMED_PAD): the stage has the artboard on whole px
 //   at the size the layout gives it, each side rounded; the file's own lattice at that width
 //   has it a row taller where the layout's height rounds apart, its photo too (edges on the
@@ -366,8 +367,13 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // Against the save's plan and layers drawn at the screen's density where the stage has the
 // output (renderPreviewAt; with no frame at the stage's own corner, a part of a px and all,
 // drawnAtStage: R5's C4b, audit R5H-1), what the stage is drawn as, held to PLAN_LIMIT (as
-// R5's plan has 181's case 4: a mean of 1 at most) in every window, framed or not: read 0.03
-// to 0.39 (no frame), 0.02 to 0.06 and 0.16 to 0.18 for the sticker (in a frame). In a
+// R5's plan has 181's case 4: a mean of 1 at most) in every window, framed or not: read 0.02
+// to 0.18 (no frame), 0.02 to 0.06 and 0.16 to 0.18 for the sticker (in a frame). With no
+// frame the layers drawn are the stage's own nodes (the view plan at the photo's own size):
+// until 2026-12-16 they were the plan's at the scale's, sized for a target round(width) px
+// wide, which read 0.03 to 0.39 here, and on a software canvas (CI's windows-latest; this
+// Mac with --disable-gpu --disable-gpu-compositing) 1.19 for the gradient's glow, a CPU
+// blur's window being a whole px (editorTestApi's previewAt). In a
 // frame the case checks that the plan is drawn at the stage's size (`drawnAt`): with 5 %
 // margins the plan drawn at the panel window's width was a row taller than the stage's
 // artboard (FramedCanvas rounds the layout's height, renderPreviewAt the width's scale), and
