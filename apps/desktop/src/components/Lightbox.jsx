@@ -19,6 +19,7 @@ import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
+import usePhotoMotion from "./lightbox/usePhotoMotion";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
@@ -212,7 +213,8 @@ export default function Lightbox({
   onAudition,
   onEdit,
   onClose,
-  // What Escape does (App: leave proof first); onClose without it.
+  closeRef,
+  // Escape leaves proof mode first.
   onEscape,
   onIndexChange,
   // The photo's details, docked on the right: the pane (a node the caller
@@ -238,7 +240,7 @@ export default function Lightbox({
     name: "lightbox",
     z: Z.lightbox,
     escapeFromFields: false,
-    onEscape: () => (onEscape ?? onClose)?.(),
+    onEscape: () => (onEscape ?? motion.close)(),
   });
   // The pills show the keys, which the user may have rebound.
   useShortcuts();
@@ -348,6 +350,10 @@ export default function Lightbox({
   const shownSize = displaySize(currentItem);
   const showInfo = Boolean(infoOpen && info && !proofMode);
   const showSheet = showInfo && sheet;
+  const motion = usePhotoMotion({
+    open, enabled: isPicture && !proofMode && !touch && !!currentItem,
+    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
+  });
   // The native video surface sits above the DOM and needs its reserved space.
   const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
@@ -711,6 +717,7 @@ export default function Lightbox({
     event.currentTarget.style.height = `${logicalHeight}px`;
     setNaturalSize(logicalSize);
     applyInitialFit(logicalWidth, logicalHeight);
+    motion.fitted();
     if (detailImageRef.current) {
       detailImageRef.current.style.width = `${logicalWidth}px`;
       detailImageRef.current.style.height = `${logicalHeight}px`;
@@ -858,6 +865,7 @@ export default function Lightbox({
     <LayerScope layer={lightboxLayer}>
     <div
       style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo && !showSheet ? "var(--inspector-width)" : "0px" }}
+      ref={motion.root}
       data-layer="lightbox"
       data-lightbox-touch={touch || undefined}
       data-lightbox-sheet={showSheet || undefined}
@@ -869,7 +877,7 @@ export default function Lightbox({
         proofMode ? "bg-white" : "bg-black/90 backdrop-blur-sm",
       ].join(" ")}
       data-lightbox-proof={proofMode ? "true" : "false"}
-      onClick={onClose}
+      onClick={motion.close}
       onPointerEnter={floatingControls && !touch ? handleControlsPointerMove : undefined}
       onPointerMove={floatingControls && !touch ? handleControlsPointerMove : undefined}
       onPointerLeave={floatingControls && !touch ? hideControls : undefined}
@@ -972,7 +980,7 @@ export default function Lightbox({
             </Button>
           )}
           {touch ? null : (
-            <OverlayButton onClick={onClose}>
+            <OverlayButton onClick={motion.close}>
               <X className="h-4 w-4" />
             </OverlayButton>
           )}
@@ -1045,62 +1053,66 @@ export default function Lightbox({
               </div>
             ) : null}
           </>
-        ) : imagePath ? (
-          <img
-            key={imageUrl}
-            data-lightbox-layer="preview"
-            src={imageUrl}
-            alt={currentItem.stem || ""}
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            draggable={false}
-            decoding="async"
-            className="absolute left-0 top-0 max-w-none select-none"
-            style={{
-              transformOrigin: "0 0",
-              transform: "translate3d(0, 0, 0) scale(1)",
-              visibility: "hidden",
-              willChange: "transform",
-            }}
-            ref={imageRef}
-          />
-        ) : null}
+        ) : (
+          <div ref={motion.stack} data-lightbox-photo="" className="absolute inset-0 origin-top-left">
+            {imagePath ? (
+              <img
+                key={imageUrl}
+                data-lightbox-layer="preview"
+                src={imageUrl}
+                alt={currentItem.stem || ""}
+                onLoad={handleImageLoad}
+                onError={handleImageError}
+                draggable={false}
+                decoding="async"
+                className="absolute left-0 top-0 max-w-none select-none"
+                style={{
+                  transformOrigin: "0 0",
+                  transform: "translate3d(0, 0, 0) scale(1)",
+                  visibility: "hidden",
+                  willChange: "transform",
+                }}
+                ref={imageRef}
+              />
+            ) : null}
 
-        {isPicture && gpuDetail ? (
-          <LargeImageLayer
-            ref={gpuLayerRef}
-            layerKey={detailUrl}
-            path={detailPath}
-            viewportRef={viewportRef}
-            getView={() => viewRef.current}
-            getSize={() => logicalSizeRef.current}
-            onFail={setGpuFailedUrl}
-          />
-        ) : null}
+            {isPicture && gpuDetail ? (
+              <LargeImageLayer
+                ref={gpuLayerRef}
+                layerKey={detailUrl}
+                path={detailPath}
+                viewportRef={viewportRef}
+                getView={() => viewRef.current}
+                getSize={() => logicalSizeRef.current}
+                onFail={setGpuFailedUrl}
+              />
+            ) : null}
 
-        {isPicture && canUseDetail ? (
-          <img
-            key={detailUrl}
-            data-lightbox-layer="detail"
-            src={detailUrl}
-            alt=""
-            aria-hidden="true"
-            onLoad={handleDetailLoad}
-            onError={handleDetailError}
-            draggable={false}
-            decoding="async"
-            className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
-            style={{
-              width: naturalSize ? `${naturalSize.width}px` : undefined,
-              height: naturalSize ? `${naturalSize.height}px` : undefined,
-              transformOrigin: "0 0",
-              transform: "translate3d(0, 0, 0) scale(1)",
-              visibility: "hidden",
-              willChange: "transform",
-            }}
-            ref={detailImageRef}
-          />
-        ) : null}
+            {isPicture && canUseDetail ? (
+              <img
+                key={detailUrl}
+                data-lightbox-layer="detail"
+                src={detailUrl}
+                alt=""
+                aria-hidden="true"
+                onLoad={handleDetailLoad}
+                onError={handleDetailError}
+                draggable={false}
+                decoding="async"
+                className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
+                style={{
+                  width: naturalSize ? `${naturalSize.width}px` : undefined,
+                  height: naturalSize ? `${naturalSize.height}px` : undefined,
+                  transformOrigin: "0 0",
+                  transform: "translate3d(0, 0, 0) scale(1)",
+                  visibility: "hidden",
+                  willChange: "transform",
+                }}
+                ref={detailImageRef}
+              />
+            ) : null}
+          </div>
+        )}
 
         {isPicture && loadState === "loading" && showLoadingText ? (
           <div className="absolute inset-0 grid place-items-center text-[14px] text-white/70">

@@ -65,6 +65,10 @@ async function openLightbox() {
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
   await galleryCards(w()).first().dblclick();
   await expect(photo()).toBeVisible({ timeout: 10_000 });
+  // Measure the fitted photo after its move from the gallery, including
+  // on restart. Pinning must leave that exact rectangle unchanged.
+  await w().locator("[data-lightbox-photo]").evaluate((el) =>
+    Promise.all(el.getAnimations().map((a) => a.finished)));
   await toCenter();
 }
 

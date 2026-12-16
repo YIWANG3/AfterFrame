@@ -149,7 +149,7 @@ function Tile({ cover, title, subtitle, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="relative h-[180px] w-[180px] shrink-0 overflow-hidden rounded-[14px] bg-[var(--fill-2)] text-left"
+      className="continuous-card relative h-[180px] w-[180px] shrink-0 overflow-hidden rounded-[14px] bg-[var(--fill-2)] text-left"
     >
       <img src={cover} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover" />
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0)_55%,rgba(0,0,0,.55)_100%)]" />
@@ -167,7 +167,7 @@ function MemoryCard({ cover, title, subtitle, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="group relative h-[300px] w-[300px] shrink-0 overflow-hidden rounded-[18px] bg-[var(--fill)] text-left"
+      className="continuous-card group relative h-[300px] w-[300px] shrink-0 overflow-hidden rounded-[18px] bg-[var(--fill)] text-left"
     >
       <img src={cover} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0)_45%,rgba(0,0,0,.6)_100%)]" />

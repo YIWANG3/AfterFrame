@@ -393,11 +393,23 @@ select {
   .people-scan-label { display: none; }
 }
 
-/* ───────── 0 · 连续曲率圆角:已关(用户:「先关闭超椭圆,感觉乱了」)。
-   曾试 `* { corner-shape: squircle }`(Chromium 139+,Electron 43 = Chromium 150 可用),记录两个坑以备再开:
-   ① 胶囊(999px)与 rounded-full 必须保持 round,否则两端变方;
-   ② 带 overflow hidden + 圆角的祖先(内容区面板)不能是超椭圆,里面 mask + backdrop-filter 的渐进模糊会退化成硬边;
-   ③ 5px 一档的小圆角上超椭圆看起来反而生硬 ───────── */
+/* Continuous corners only on larger cards. Preserve round pills, small
+   controls and the panel clips: changing the ancestors of the masked
+   backdrop blur turns the gallery's feathered edge into a hard line. */
+@supports (corner-shape: squircle) {
+  .continuous-card,
+  .floating-status-card,
+  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-chrome,
+  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-panel,
+  [data-gallery-item] > .rounded-md,
+  [data-gallery-item] > .rounded-md > .overflow-hidden,
+  [data-gallery-item] > .rounded-md > .overflow-hidden > img,
+  [data-gallery-item][data-selected="true"]::after { corner-shape: squircle; }
+  /* The longer tangent preserves the familiar visual weight of the old
+     circular corner. Tiles and their selection rings stay square. */
+  [data-gallery-item] > .rounded-md { border-radius: 16px; }
+  [data-testid="gallery-scroll"]:not(.px-0) [data-gallery-item][data-selected="true"]::after { border-radius: 16px; }
+}
 
 /* ═══════════ Tahoe 皮肤 · 组件层(只改样式,不动结构;段号对应 docs 二十一)═══════════ */
 
@@ -871,7 +883,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-center.justify-center.gap-3 { position: absolute; bottom: 76px; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .h-16 { position: absolute; bottom: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 /* 进灯箱时胶片条从窗口底边滑上来;12px 是它离底边的距离。只在打开时放一次。 */
-.lightbox-filmstrip { animation: lightbox-filmstrip-in 240ms cubic-bezier(.3, .7, .2, 1) backwards; }
+.lightbox-filmstrip { animation: lightbox-filmstrip-in 200ms cubic-bezier(.3, .7, .2, 1) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
 @media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
