@@ -74,7 +74,7 @@ D1 到 D4、U1（#527）、R2（#547）、U2（#553）、R3（#560）、R4（#61
 ### 文档 PR：审查落进计划（分支 `docs/editor-audit`，工作树 `.claude/worktrees/docs-editor-audit`）
 
 - 负责人 12-15 同意按推荐排进计划。内容：`docs/review/2026-12-15-editor-hacks-and-duplicates.md`（整份审查，一条一个勾，每条标去处），以及 `docs/edit-document.md` 第 11 节加 R6、T1、T2，RC1、U3 补内容（详见第 4 节）。
-- 状态见 `wire/STATE.md` 最后几行。如果分支上还没有提交，照 `r5/audit-into-plan-workflow.js` 里的任务说明重做（写、挑错、修）。有提交就核对：审查 JSON 里每个 id 在文件里恰好一次、去处都在；第 11 节的表、依赖、合并顺序互相一致；设计稿别的地方没动；没有「——」；不提 `plans.local`。然后推、开 PR（纯文档 PR 只跑 core）、过了就自动合并。
+- 已做完并核对：PR #634（`d242b56d`），已开自动合并（squash），纯文档只跑 core。合并前若和 main 冲突，把 main 合进来。和下面第 4 节的推荐比，有一处收窄：U3 只接手画布手势的写回和换父节点；面板的写回、`writeLayers` 本身和 `shownBasis.js` 放到 R6（面板按显示单位写，只能和它们读 v1 的地方一起搬）。T1 里留了一个要问负责人的：发布版里要不要彻底不带测试后门（要另做 e2e 专用构建，改 AGENTS.md 和打包版 e2e 的路子）。R5 的 C7 不要再往 U3 加「退役 `transition.writeLayers`」，#634 已经写了。
 
 ## 4. R5 之后的顺序（审查落进计划后）
 
