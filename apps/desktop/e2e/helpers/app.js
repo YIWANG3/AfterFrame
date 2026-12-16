@@ -200,12 +200,15 @@ const E2E_DPR = (() => {
 const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
 // Every launch composites in sRGB, the colours of the files and the pictures the specs
 // compare a screenshot with. Without it Chromium takes the screen's profile, and on a Mac
-// with a wide-gamut screen not the same one each launch (2026-12-16, this Mac with two
-// screens: sRGB in a Playwright worker's first launch, Display P3 in its later ones). What
-// is drawn over the photo (the layer canvas's anti-aliased edges) is blended in that space
-// and capturePage gives it back as sRGB, so an edge's colour on a screenshot was the
-// launch's: R5's e2e 184 "11 with no frame" read the stage's magenta ink 160 css px wide on
-// P3 and 162 on sRGB in CI's window (DPR 1), the layer canvas's own pixels 162 in both.
+// with a wide-gamut screen not the same one each launch (2026-12-16, a Mac with two
+// screens: often sRGB in a Playwright worker's first launch and Display P3 in its later
+// ones, but not always so). What is drawn over the photo (the layer canvas's anti-aliased
+// edges) is blended in that space and capturePage gives it back as sRGB, so an edge's
+// colour on a screenshot was the launch's: R5's e2e 184 "11 with no frame" read the stage's
+// magenta ink 160 css px wide on P3 and 162 on sRGB in CI's window (DPR 1), the layer
+// canvas's own pixels 162 in both. Every spec launches so; 127's Display P3 photo is inside
+// sRGB's gamut (#c040c0 in P3 is sRGB-linear 0.634, 0.031, 0.564), so nothing it compares
+// is clipped.
 const COLOR_ARGS = ["--force-color-profile=srgb"];
 const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS];
 

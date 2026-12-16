@@ -53,7 +53,12 @@ async function captureElement(app, page, locator) {
 // camera-screen-stack turned, in GitHub's 1024 × 681 window, outputRect x 230.48 w 167.03
 // painted at 230 w 167, read 30.67 against the file where the screen was the canvas pixel
 // for pixel). That box is held to be the layout's rect on the screen's px: each edge and
-// the size within half a px of it.
+// the size within half a px of it. Read so, what is on screen is what the canvas drew
+// (132's "as drawn"), so a spec reading both learns from this one only that the canvas is
+// put there and shown as drawn. The old reading of that cell was C0's 20.56 (passing) plus
+// what R5's C3 changed there: the stack's photo drawn where the plan has it on that canvas's
+// px, its left and right edge columns the background (C0 blended them, as the file made
+// smaller does), "as drawn" 0.65 to 10.63 in that cell.
 async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
   const { rect, layout } = await page.evaluate(() => {
