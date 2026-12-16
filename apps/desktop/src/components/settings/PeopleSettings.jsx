@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Check, Cpu, FolderPlus, LoaderCircle, PawPrint, Play, Trash2, UsersRound } from "lucide-react";
 import api from "../../api";
-import { AdvancedOptions } from "../../ui";
-import { Callout, FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
+import { FieldRow, Group, PrimaryButton, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 function emptySettings() {
   return { activeModelKey: null, activeModel: null, models: [], autoIndexOnImport: false };
 }
 
-function formatSize(bytes) {
+export function formatSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "—";
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(bytes >= 1024 * 1024 * 1024 ? 1 : 0)} MB`;
@@ -17,9 +16,9 @@ function formatSize(bytes) {
 
 // Shown inside the group whose action failed, so it's in view next to the
 // button that was clicked.
-function ErrorNote({ message }) {
+export function ErrorNote({ message }) {
   return (
-    <div role="alert" className="mb-3 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
+    <div role="alert" className="mb-3 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-rose-500">
       <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{message}
     </div>
   );
@@ -52,7 +51,7 @@ function ModelRow({ model, active, busy, onActivate, onRemove, t }) {
       {!active && model.available && (
         <SecondaryButton disabled={busy} onClick={() => onActivate(model.key)}>{t("people.useModel")}</SecondaryButton>
       )}
-      {!active && !builtIn && (
+      {!active && !builtIn && model.source !== "download" && (
         <button
           type="button"
           disabled={busy}
@@ -75,7 +74,7 @@ function ModelStatus({ settings, pet = false }) {
       <div className="py-3 text-[11px] text-muted2">
         {builtInNeedsMacOS
           ? t(pet ? "people.petBuiltInNeedsMacOS" : "people.builtInNeedsMacOS", { version: builtInNeedsMacOS })
-          : t(pet ? "people.petNoModel" : "people.noModel")}
+          : t(pet ? (settings.enabled ? "models.restorePets" : "people.petNoModel") : "people.noModel")}
       </div>
     );
   }
@@ -84,18 +83,18 @@ function ModelStatus({ settings, pet = false }) {
     <div className="flex items-center gap-2 py-3">
       <Icon className="h-4 w-4 shrink-0 text-muted" />
       <span className="flex-1 text-[11px] text-muted">
-        {t(activeModel.source === "bundled" ? "people.builtInModelHint" : "people.activeModelHint", { size: formatSize(activeModel.sizeBytes) })}
+        {t(activeModel.source === "bundled" ? "people.builtInModelHint" : activeModel.source === "download" ? "models.downloaded" : "people.activeModelHint", { size: formatSize(activeModel.sizeBytes) })}
       </span>
       <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-medium text-accent">{t("people.ready")}</span>
     </div>
   );
 }
 
-function ModelOptions({ settings, busy, perform, pet = false }) {
+export function ModelOptions({ settings, busy, perform, pet = false }) {
   const { t } = useTranslation("settings");
   const install = pet ? "petInstall" : "install";
   return (
-    <AdvancedOptions label={t(pet ? "people.advancedPet" : "people.advancedFace")}>
+    <>
       <FieldRow label={t("people.installModel")} hint={t(pet ? "people.petInstallModelHint" : "people.installModelHint")}>
         <SecondaryButton disabled={!!busy} onClick={() => perform(install, () => pet ? api.pickPetModel() : api.pickPeopleModel())}>
           <span className="inline-flex items-center gap-1.5">
@@ -120,31 +119,39 @@ function ModelOptions({ settings, busy, perform, pet = false }) {
           ))}
         </>
       )}
-    </AdvancedOptions>
+    </>
   );
 }
 
-export default function PeopleSettings() {
-  const { t } = useTranslation("settings");
+export function usePeopleSettings(enabled = true) {
   const [settings, setSettings] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
 
+  const generation = useRef(0);
   const refresh = useCallback(async () => {
+    const request = ++generation.current;
     const [nextSettings, nextJob] = await Promise.all([
       api.getPeopleSettings(),
       api.getPeopleIndexStatus(),
     ]);
+    if (request !== generation.current) return;
     setSettings(nextSettings || emptySettings());
     setJob(nextJob || null);
   }, []);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     let cancelled = false;
     refresh().catch((reason) => { if (!cancelled) setError({ scope: "model", message: reason?.message || String(reason) }); });
-    return () => { cancelled = true; };
-  }, [refresh]);
+    const changed = () => { void refresh().catch(() => {}); };
+    window.addEventListener("pet-model:changed", changed);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pet-model:changed", changed);
+    };
+  }, [enabled, refresh]);
 
   useEffect(() => {
     if (!job?.active) return undefined;
@@ -168,7 +175,13 @@ export default function PeopleSettings() {
     }
   }, [busy, refresh]);
 
-  if (!settings) return <div className="text-[12px] text-muted">{t("people.loading")}</div>;
+  return { settings, job, error, busy, perform, refresh };
+}
+
+export default function PeopleSettings({ onModels }) {
+  const { t } = useTranslation("settings");
+  const { settings, job, error, busy, perform } = usePeopleSettings();
+  if (!settings) return error ? <ErrorNote message={error.message} /> : <div className="text-[12px] text-muted">{t("people.loading")}</div>;
 
   const model = settings.activeModel;
   const pets = settings.pets || null;
@@ -177,22 +190,24 @@ export default function PeopleSettings() {
 
   return (
     <div>
-      <Group title={t("people.modelTitle")} subtitle={t("people.modelSubtitle")} badge={t("people.local")}>
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <span className="text-[11px] text-muted">{t("people.privacy")}</span>
+        <SecondaryButton className="shrink-0" onClick={onModels}>{t("models.manage")}</SecondaryButton>
+      </div>
+      <Group title={t("people.modelTitle")}>
         <ModelStatus settings={settings} />
         <FieldRow label={t("people.autoIndexOnImport")} hint={t("people.autoIndexOnImportHint")}>
           <Toggle on={settings.autoIndexOnImport} disabled={!model?.available} onChange={(value) => perform("autoIndex", () => api.setPeopleAutoIndexOnImport(value))} />
         </FieldRow>
-        <ModelOptions settings={settings} busy={busy} perform={perform} />
         {error?.scope === "model" && <ErrorNote message={error.message} />}
       </Group>
 
       {pets && (
-        <Group title={t("people.petsTitle")} subtitle={t("people.petsSubtitle")} badge={t("people.local")}>
+        <Group title={t("people.petsTitle")}>
           <FieldRow label={t("people.petsEnabled")} hint={t("people.petsEnabledHint")}>
-            <Toggle on={pets.enabled} disabled={!!busy} onChange={(value) => perform("petsEnabled", () => api.setPetsEnabled(value))} />
+            <Toggle on={pets.enabled} disabled={!!busy || (!pets.enabled && !pets.activeModel)} onChange={(value) => perform("petsEnabled", () => api.setPetsEnabled(value))} />
           </FieldRow>
           <ModelStatus settings={pets} pet />
-          <ModelOptions settings={pets} busy={busy} perform={perform} pet />
           {error?.scope === "pets" && <ErrorNote message={error.message} />}
         </Group>
       )}
@@ -220,8 +235,6 @@ export default function PeopleSettings() {
         )}
         {error?.scope === "index" && <ErrorNote message={error.message} />}
       </Group>
-
-      <Callout>{t("people.privacy")}</Callout>
     </div>
   );
 }

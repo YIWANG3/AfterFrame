@@ -258,6 +258,7 @@ function register({
     const isCustom = !!(userPath && fs.existsSync(userPath));
     const activePath = isCustom ? userPath : bundledDepthModelPath;
     return {
+      available: fs.existsSync(activePath),
       path: activePath,
       name: path.basename(activePath),
       isCustom,
@@ -278,6 +279,7 @@ function register({
     }
     await updateAppSettings((s) => ({ ...s, depthModelPath: picked }));
     return {
+      available: true,
       path: picked,
       name: path.basename(picked),
       isCustom: true,
@@ -291,6 +293,7 @@ function register({
       return rest;
     });
     return {
+      available: fs.existsSync(bundledDepthModelPath),
       path: bundledDepthModelPath,
       name: path.basename(bundledDepthModelPath),
       isCustom: false,

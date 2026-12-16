@@ -204,8 +204,13 @@ test("Recognize pets is off by default with the built-in pet model ready, and st
   await expect(ctx.window.getByText("Pet model", { exact: true })).toBeVisible();
   await expect(toggle()).toBeVisible();
   await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeHidden();
-  await ctx.window.getByText("Advanced pet model settings").click();
-  await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeVisible();
+  await ctx.window.getByRole("button", { name: "Manage models" }).click();
+  const pet = ctx.window.getByTestId("pet-model");
+  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeHidden();
+  await pet.getByRole("button", { name: /Pet recognition/ }).click();
+  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeVisible();
+  await expect(pet.getByRole("button", { name: /download|remove/i })).toHaveCount(0);
+  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
   await expect(toggle()).toHaveAttribute("aria-checked", "false");
   await toggle().click();
   await expect(toggle()).toHaveAttribute("aria-checked", "true");

@@ -14,7 +14,7 @@ export default function useSemanticStatus(catalogPath, counts = false) {
       const request = ++generation;
       const info = await api.semanticStatus(counts).catch(() => null);
       if (request !== generation) return;
-      setStatus(info?.catalogPath === catalogPath ? info : null);
+      setStatus(info?.catalogPath === catalogPath ? info : counts ? { catalogPath, failed: true } : null);
       if (counts && (info?.job?.active || info?.progress != null)) timer = setTimeout(refresh, 1500);
     }
     window.addEventListener("semantic:changed", refresh);

@@ -3,6 +3,10 @@
 > **状态（2026-10-14）**：A 的第一步已实现（分支 feat/similar-images）：pHash 和 Mac 的 Vision feature print 随预览生成写入 `asset_visual`，近似重复分组、侧栏「近似重复」、右键「查找相似照片」、Inspector「相似」条、MCP 的 find_similar / list_lookalikes / index_lookalikes 和 search_assets 的 similar_to。与下文设计的出入见 A 节末尾。连拍分组、Windows 的 DINOv2 向量未做。来源是一轮对"开源模型能为 AfterFrame 所用"的梳理，按下面的边界筛过一遍。
 > 每项的现状对照代码核实过（只读代码，未运行）。模型体积是按参数量估的 fp16 / int8 值，开工前的 spike 要实测。
 
+## 2026-12-16 分发方案更新
+
+[本地模型管理](review/2026-12-16-local-models.md) 记录现在的分发规则和升级行为。系统能力优先复用，基础功能随包，宠物识别和自然语言找图在设置中按需安装。以下体积阈值和多源设想保留为早期设计记录。
+
 ## 边界
 
 三条硬规则，来自 2026-10-14 的决定：

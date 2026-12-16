@@ -299,10 +299,9 @@ tests need it there too:
 npm --prefix apps/desktop run fetch:exiftool
 ```
 
-The Core ML models the Mac app ships (the ArcFace face model, DINOv2 Small for
-pets and Depth Anything V2 Small for scene depth) aren't committed either.
-`npm run dev` fetches them into `apps/desktop/native/` the first time (about
-200 MB), and the `dist:mac` scripts do the same. They come from the repository's own
+The Mac app bundles ArcFace for faces and Depth Anything V2 Small for scene
+depth. Neither is committed. `npm run dev` fetches them into
+`apps/desktop/native/` the first time (about 156 MB), and the `dist:mac` scripts do the same. They come from the repository's own
 [`models` release](https://github.com/YIWANG3/AfterFrame/releases/tag/models),
 listed with their hashes in `apps/desktop/scripts/bundled-models.mjs`; a
 download is kept in `native/.cache/`. To fetch them yourself, or just one:
@@ -311,6 +310,11 @@ download is kept in `native/.cache/`. To fetch them yourself, or just one:
 npm --prefix apps/desktop run fetch:models
 npm --prefix apps/desktop run fetch:models -- depth
 ```
+
+DINOv2 Small for pets is available in Settings → Local Models, like Chinese-CLIP.
+For the native pet tests run `npm --prefix apps/desktop run fetch:models -- pet`.
+That puts the package in native/ for tests only. Packaging excludes it even in a
+checkout with a cached copy.
 
 A new model goes on that release as a new file (files there are never replaced
 or deleted, and the release stays a pre-release so it never becomes "latest")

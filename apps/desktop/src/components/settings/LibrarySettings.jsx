@@ -7,7 +7,6 @@ import { baseName, fileName } from "../../utils/format";
 import { Group, FieldRow, Toggle, SecondaryButton, IconActionButton } from "./SettingsPrimitives";
 import { settingsGroups } from "../../../features/index.js";
 import { FORMATS } from "../../../shared/formats.mjs";
-import SemanticSettings from "./SemanticSettings";
 import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 
 // What the import takes, from the format registry (the sidecar's
@@ -115,7 +114,7 @@ function OpenFolderButton({ kind, label }) {
   return <FinderButton onClick={() => void api.openCacheDir(kind)} label={label} />;
 }
 
-export default function LibrarySettings({ info, summary, onSwitchCatalog, onClose }) {
+export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose }) {
   const { t } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(false);
   const [analyzeColors, setAnalyzeColors] = useState(true);
@@ -257,9 +256,13 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
             <Toggle on={analyzeColors} onChange={setColors} />
           </FieldRow>
           <ColorAnalysisRow />
+          {catalogPath && api.has("semanticStatus") && (
+            <FieldRow label={t("semantic.title")}>
+              <SecondaryButton onClick={onModels}>{t("models.manage")}</SecondaryButton>
+            </FieldRow>
+          )}
         </Group>
       )}
-      {catalogPath && api.has("semanticStatus") && <SemanticSettings key={catalogPath} catalogPath={catalogPath} />}
       {/* The feature modules' groups on this tab (today: the LUT library), each
           shown only where its feature is available. */}
       {settingsGroups("library").map(({ id, capability, SettingsGroup }) => (api.can(capability) ? <SettingsGroup key={id} /> : null))}

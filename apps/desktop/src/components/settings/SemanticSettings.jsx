@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ScanSearch } from "lucide-react";
 import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
-import { FieldRow, Group, SecondaryButton } from "./SettingsPrimitives";
+import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
+import { ErrorNote } from "./PeopleSettings";
+import { FieldRow, SecondaryButton } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
 
@@ -12,7 +15,11 @@ export default function SemanticSettings({ catalogPath }) {
   const [pending, setPending] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState("");
-  if (!info) return null;
+  if (!info) return <ModelItem id="semantic-loading" icon={ScanSearch} title={t("title")} hint={t(catalogPath ? "loading" : "openCatalog")} />;
+  if (info.failed) return (
+    <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("statusError")}
+      action={<SecondaryButton onClick={refresh}>{t("retry")}</SecondaryButton>} />
+  );
   const { installed, available, present, progress, indexed, total, stored, job } = info;
   const busy = pending || progress != null;
 
@@ -39,31 +46,30 @@ export default function SemanticSettings({ catalogPath }) {
     }
   }
   return (
-    <Group title={t("title")} subtitle={t("subtitle")}>
-      <FieldRow stack data-testid="semantic-model" label={t(installed ? "installed" : "model")}
-        hint={t(!available ? "unavailable" : present ? (installed ? "installedHint" : "incomplete") : "sourceHint")}>
-        <div className="flex flex-wrap items-center gap-2">
-          {progress != null ? (
-            <>
-              <progress className="h-1.5 w-40 accent-current" max={1} value={progress} aria-label={t("download")} />
-              <span className="text-xs tabular-nums text-muted">{Math.floor(progress * 100)}%</span>
-              <SecondaryButton onClick={() => api.semanticAction({ action: "cancel", catalogPath })
-                .then(refresh).catch(() => setError(t("error")))}>{t("cancel")}</SecondaryButton>
-            </>
-          ) : present ? (
-            <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("remove")}>{t("remove")}</SecondaryButton>
-          ) : available ? (
-            <>
-              <SecondaryButton disabled={!!busy} onClick={() => run("download")}>{t("download")}</SecondaryButton>
-              <SecondaryButton disabled={!!busy} onClick={() => run("import")}>{t("import")}</SecondaryButton>
-            </>
-          ) : null}
-          {available && <button type="button" className="text-[11px] text-accent hover:underline" disabled={!!busy}
-            onClick={() => run("source")}>{t("source")}</button>}
-        </div>
-      </FieldRow>
+    <div className="border-b border-border/50 last:border-b-0">
+      <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
+        hint={t(!available ? "unavailable" : present ? (installed ? "installed" : "incomplete") : "model")}
+        action={(present || available) && (
+          <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
+            onAction={(action) => {
+              if (action !== "cancel") return run(action);
+              api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
+            }} />
+        )}>
+        <p className="text-[11px] text-muted">{t(installed ? "installedHint" : "subtitle")}</p>
+        {available && (
+          <div className="flex items-center gap-3 py-2">
+            <div className="flex-1 text-[11px] text-muted2">
+              {!installed && <p>{t("sourceHint")}</p>}
+              <button type="button" className="text-accent hover:underline" disabled={!!busy}
+                onClick={() => run("source")}>{t("source")}</button>
+            </div>
+            {!present && <SecondaryButton disabled={!!busy} onClick={() => run("import")}>{t("import")}</SecondaryButton>}
+          </div>
+        )}
+      </ModelItem>
       {(stored > 0 || installed) && (
-        <FieldRow stack data-testid="semantic-index" label={t("count", { indexed, total })}
+        <FieldRow data-testid="semantic-index" label={t("count", { indexed, total })}
           hint={t(job?.active ? "running" : job?.status === "failed" ? "failed" : "indexHint")}>
           <div className="flex flex-wrap items-center gap-2">
             {available && installed && <SecondaryButton disabled={!!busy || job?.active || indexed >= total} onClick={() => run("index")}>
@@ -74,14 +80,10 @@ export default function SemanticSettings({ catalogPath }) {
         </FieldRow>
       )}
       {confirm && (
-        <FieldRow stack label={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}>
-          <div className="flex gap-2">
-            <SecondaryButton onClick={() => setConfirm(null)}>{t("cancel")}</SecondaryButton>
-            <SecondaryButton disabled={!!busy || job?.active} onClick={() => run(confirm)}>{t("confirm")}</SecondaryButton>
-          </div>
-        </FieldRow>
+        <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
+          disabled={!!busy || job?.active} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
       )}
-      {error && <p role="alert" className="py-2 text-xs text-rose-500">{error}</p>}
-    </Group>
+      {error && <ErrorNote message={error} />}
+    </div>
   );
 }

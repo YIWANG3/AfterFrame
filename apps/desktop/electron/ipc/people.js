@@ -6,11 +6,8 @@
 // validated locally, copied into Application Support and recorded in
 // settings. It also asks the sidecar to launch resumable indexing jobs.
 //
-// Pets ride along (docs/pet-recognition-design.md): the DINOv2 pet model built
-// into the app (petModel.js), or one the user chooses the same way, runs in
-// the same job and worker as the faces while "recognize pets" is on. It is
-// off by default: the model ships either way, and the user turns pets on in
-// Settings. Its settings live beside the people ones, under petRecognition.
+// Pets ride along with faces when enabled. Keep the original DINOv2 key
+// whether the model came from an older bundle or from Local Models.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -38,6 +35,8 @@ const {
   bundledPetRecord,
   isBundledPetModel,
 } = require("../petModel");
+
+const petDownload = require("../petDownload");
 
 const MODEL_EXTENSIONS = new Set([".mlpackage", ".mlmodelc"]);
 const MAX_MANIFEST_BYTES = 128 * 1024;
@@ -149,7 +148,8 @@ function register({
   commands,
   platform = process.platform,
   osRelease,
-}) {
+  shell,
+}, fetchFile = fetch) {
   const workerPath = isPackaged
     ? path.join(resourcesPath, "native", "bin", "people-worker")
     : path.join(__dirname, "..", "..", "native", "bin", "people-worker");
@@ -158,6 +158,13 @@ function register({
   const desktopDir = path.join(__dirname, "..", "..");
   const bundledPath = bundledModelPath({ isPackaged, resourcesPath, desktopDir });
   const bundledPetPath = bundledPetModelPath({ isPackaged, resourcesPath, desktopDir });
+  const downloadPath = petDownload.directory(app.getPath("userData"));
+  let transfer = null;
+  let changing = false;
+  // A worker can still be finishing after a catalog switch. Guard its
+  // resources as well as the job currently visible in Settings.
+  const petWorkers = new Set();
+  let launching = 0;
   const bundledLoadable = canLoadBundledModel({ platform, ...(osRelease ? { osRelease } : {}) });
   // Where the workers of a scan keep the face and pet models compiled. They
   // used to compile them into the temporary directory each time one started
@@ -203,19 +210,27 @@ function register({
     return bundledLoadable && fs.existsSync(bundledPetPath);
   }
 
+  function officialPetPath() {
+    if (hasBundledPetModel()) return bundledPetPath;
+    return bundledLoadable && petDownload.complete(downloadPath) ? downloadPath : null;
+  }
+
   function petRecords() {
     const configured = getPetSettings().models;
     const stored = configured && typeof configured === "object" && !Array.isArray(configured) ? configured : {};
-    if (!hasBundledPetModel()) return stored;
+    const official = officialPetPath();
+    if (!official) return stored;
     const { [BUNDLED_PET_MODEL_KEY]: _same, ...chosen } = stored;
-    return { [BUNDLED_PET_MODEL_KEY]: bundledPetRecord(bundledPetPath), ...chosen };
+    const record = bundledPetRecord(official);
+    if (official === downloadPath) record.source = "download";
+    return { [BUNDLED_PET_MODEL_KEY]: record, ...chosen };
   }
 
   function petActiveKey() {
     const all = petRecords();
     const chosen = getPetSettings().activeModelKey;
     if (chosen && all[chosen]?.modelPath && fs.existsSync(all[chosen].modelPath)) return chosen;
-    return hasBundledPetModel() ? BUNDLED_PET_MODEL_KEY : null;
+    return officialPetPath() ? BUNDLED_PET_MODEL_KEY : null;
   }
 
   // The pet model a new job should run, or null (pets off, or no model).
@@ -275,6 +290,14 @@ function register({
     const key = petActiveKey();
     return {
       enabled: petsEnabled(),
+      download: bundledLoadable && !hasBundledPetModel() && fs.existsSync(workerPath) ? {
+        key: BUNDLED_PET_MODEL_KEY,
+        bytes: BUNDLED_DINOV2_SMALL.archive_bytes,
+        present: !!fs.lstatSync(downloadPath, { throwIfNoEntry: false }),
+        installed: petDownload.complete(downloadPath),
+        inUse: !!launching || petWorkers.size > 0,
+        progress: transfer?.progress ?? null,
+      } : null,
       activeModelKey: key,
       activeModel: key ? models.find((model) => model.key === key) : null,
       models,
@@ -420,9 +443,8 @@ function register({
     const modelVersion = String(payload.pet_model_version || "");
     const manifestHash = String(payload.pet_manifest_hash || "");
     if (!modelId || !modelVersion || !manifestHash) return null;
-    const modelPath = isBundledPetModel({ modelId, modelVersion, manifestHash }) && hasBundledPetModel()
-      ? bundledPetPath
-      : String(payload.pet_model_path || "");
+    const official = isBundledPetModel({ modelId, modelVersion, manifestHash }) && officialPetPath();
+    const modelPath = official || String(payload.pet_model_path || "");
     if (!modelPath || !fs.existsSync(modelPath)) {
       console.warn("[people] the pet model of this task is gone; continuing with faces only");
       return null;
@@ -432,7 +454,13 @@ function register({
   }
 
   function launchPeopleJob(job) {
-    launchSidecarJob(commandForPeopleJob(job));
+    const child = launchSidecarJob(commandForPeopleJob(job));
+    if (job.payload?.pet_model_id && child?.once) {
+      petWorkers.add(child);
+      const release = () => petWorkers.delete(child);
+      child.once("close", release);
+      child.once("error", () => { if (!child.pid) release(); });
+    }
   }
 
   void removeDownloadedCopy().catch((error) => {
@@ -478,6 +506,52 @@ function register({
     return state();
   });
 
+  ipcMain.handle("workspace:pet-model-action", async (_event, action) => {
+    if (action === "cancel") {
+      transfer?.controller.abort();
+      return;
+    }
+    const { download } = petState();
+    if (!download) throw new Error("Unavailable");
+    if (action === "source") return shell.openExternal(BUNDLED_DINOV2_SMALL.archive_url);
+    if (changing) throw new Error("Unavailable");
+    changing = true;
+    try {
+      if (action === "remove" && download.present) {
+        const { currentCatalogPath, catalogHasDb } = getCatalogState();
+        if (currentCatalogPath && catalogHasDb() && (await latestJobStatus("people_index")).active) throw new Error("Model in use");
+        if (launching || petWorkers.size || getCatalogState().currentCatalogPath !== currentCatalogPath
+          || (petsEnabled() && petActiveKey() === download.key)) {
+          throw new Error("Model in use");
+        }
+        const compiled = download.installed ? compiledModels.pathFor(downloadPath) : null;
+        await petDownload.remove(downloadPath);
+        if (compiled) await fs.promises.rm(compiled, { recursive: true, force: true });
+        return;
+      }
+      if (download.present || !["download", "import"].includes(action)) throw new Error("Unavailable");
+      let archive;
+      if (action === "import") {
+        const picked = await dialog.showOpenDialog({ properties: ["openFile"], filters: [{ name: "tar.gz", extensions: ["gz"] }] });
+        if (picked.canceled || !picked.filePaths[0]) return;
+        archive = picked.filePaths[0];
+      }
+      const controller = new AbortController();
+      transfer = { controller, progress: 0 };
+      try {
+        await petDownload.install({
+          target: downloadPath, archive, fetchFile, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30 * 60_000)]),
+          progress: (value) => { transfer.progress = value; },
+        });
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      }
+    } finally {
+      changing = false;
+      transfer = null;
+    }
+  });
+
   ipcMain.handle("workspace:pick-pet-model", async () => {
     if (platform !== "darwin") throw new Error("Pet recognition currently requires macOS.");
     if (!fs.existsSync(workerPath)) throw new Error("People Worker is missing. Reinstall AfterFrame and try again.");
@@ -505,7 +579,7 @@ function register({
 
   ipcMain.handle("workspace:remove-pet-model", async (_event, key) => {
     if (petActiveKey() === key) throw new Error("Select another model before removing the active model.");
-    if (key === BUNDLED_PET_MODEL_KEY && hasBundledPetModel()) throw new Error("The built-in model can't be removed.");
+    if (key === BUNDLED_PET_MODEL_KEY && officialPetPath()) throw new Error("The built-in model can't be removed.");
     const record = petRecords()[String(key || "")];
     if (!record) return state();
     if (record.modelPath && inside(petModelStore, record.modelPath)) {
@@ -549,6 +623,15 @@ function register({
   });
 
   const startPeopleIndex = withCatalog(getCatalogState, catalogRequired("Open a catalog before recognizing people."), async (options) => {
+    launching++;
+    try {
+      return await startIndex(options);
+    } finally {
+      launching--;
+    }
+  });
+
+  async function startIndex(options) {
     const active = activeInternalRecord();
     if (!active) throw new Error("Install and select a compatible local face model first.");
     const current = await latestJobStatus("people_index");
@@ -584,7 +667,7 @@ function register({
     }
     launchPeopleJob(job);
     return formatJobStatus(job);
-  });
+  }
 
   // Whether a scan could start now: a compatible model installed and chosen.
   function canIndex() {
@@ -618,7 +701,7 @@ function register({
   ipcMain.handle("workspace:people-index-start", (_event, options) => startPeopleIndex(options));
   ipcMain.handle("workspace:people-index-status", jobStatusHandler({ getCatalogState, latestJobStatus, formatJobStatus }, "people_index"));
 
-  return { startPeopleIndex, resumePeopleIndexJob, recoverQueuedPeopleJobs, canIndex };
+  return { cancelTransfer: () => transfer?.controller.abort(), startPeopleIndex, resumePeopleIndexJob, recoverQueuedPeopleJobs, canIndex };
 }
 
 module.exports = { register };

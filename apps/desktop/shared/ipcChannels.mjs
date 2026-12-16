@@ -227,6 +227,7 @@ export const CORE_IPC_METHODS = [
   ["setActivePeopleModel", "workspace:set-active-people-model", 1],
   ["removePeopleModel", "workspace:remove-people-model", 1],
   ["setPetsEnabled", "workspace:set-pets-enabled", 1],
+  ["petModelAction", "workspace:pet-model-action", 1],
   ["pickPetModel", "workspace:pick-pet-model", 0],
   ["setActivePetModel", "workspace:set-active-pet-model", 1],
   ["removePetModel", "workspace:remove-pet-model", 1],

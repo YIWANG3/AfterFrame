@@ -5,7 +5,7 @@
 // the depth model. Like every bundled model it isn't committed: at build time
 // scripts/fetch-models.mjs downloads it from AfterFrame's own `models` release
 // on GitHub (scripts/bundled-models.mjs), checks it and puts it in native/,
-// and electron-builder copies native/*.mlpackage into the app. The archive on
+// and electron-builder copies the allowlisted packages into the app. The archive on
 // the release is byte for byte the one on Hugging Face (now the fallback), so
 // archive_sha256 and manifest_hash, and with them BUNDLED_MODEL_KEY and every
 // face index built so far, are the same as before.

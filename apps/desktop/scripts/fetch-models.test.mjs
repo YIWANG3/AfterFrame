@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { MODELS, MODELS_RELEASE, archiveName } from "./bundled-models.mjs";
 import { installModel } from "./fetch-models.mjs";
@@ -42,6 +43,20 @@ test("every bundled model is pinned and comes from the models release first", ()
   assert.equal(pet.dirHash, BUNDLED_DINOV2_SMALL.manifest_hash);
   assert.equal(pet.target, BUNDLED_DINOV2_SMALL.model_path);
   assert.equal(archiveName(pet), "PetEmbedding-dinov2-small-846f00a0.mlpackage.tar.gz");
+});
+
+test("only basic Core ML models enter macOS packages even after fetching test models", () => {
+  const filters = require("../package.json").build.mac.extraResources.find((entry) => entry.to === "native").filter;
+  const basics = MODELS.filter((model) => !model.onDemand);
+  assert.deepEqual(basics.map((model) => model.id), ["face", "depth"]);
+  assert.deepEqual(filters, ["bin/**/*", ...basics.map((model) => model.target + "/**/*")]);
+});
+
+test("release verification rejects stray optional weights", (t) => {
+  const dir = scratch(t);
+  fs.mkdirSync(path.join(dir, BUNDLED_DINOV2_SMALL.model_path));
+  const script = fileURLToPath(new URL("./fetch-models.mjs", import.meta.url));
+  assert.throws(() => execFileSync(process.execPath, [script, "--verify", dir], { stdio: "pipe" }), /Unexpected optional model/);
 });
 
 // A tiny model package and its archive, as the release would hold them.

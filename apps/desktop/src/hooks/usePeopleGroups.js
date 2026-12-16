@@ -226,6 +226,7 @@ export default function usePeopleGroups({ pushToast, enabled, catalogKey, settin
     // The macOS the built-in model needs, when this Mac is older; else null.
     modelNeedsMacOS: modelState?.builtInNeedsMacOS || null,
     // Pets will be found by the next scan: on, with a model to run.
+    petModelMissing: !!modelState?.pets?.enabled && !modelState.pets.activeModelKey,
     petsReady: !!modelState?.pets?.enabled && !!modelState?.pets?.activeModelKey,
   };
 }

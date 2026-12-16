@@ -378,7 +378,11 @@ export default function EditorOverlay({
   }, [stickerImageCache]);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
-    useDepthModel({ onComputeDepth: handleComputeDepth, onError: setDepthError });
+    useDepthModel({
+      onComputeDepth: handleComputeDepth,
+      onError: setDepthError,
+      onExternalChange: () => { if (open && (depthField || depthGenerating)) void handleComputeDepth({ force: true }); },
+    });
 
   // A RAW is edited from a picture made of it (its HD preview, a render in a
   // cache); the title names the RAW, not that file.

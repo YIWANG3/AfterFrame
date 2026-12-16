@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { X, Brain, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
+import { X, Brain, Cpu, Download, FolderOpen, Info, Languages, Plug, Stamp, UsersRound, Keyboard } from "lucide-react";
 import api from "../api";
 import { DesktopOnlyPane, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
@@ -12,6 +12,7 @@ import { settingsTabs } from "../../features/index.js";
 import LibrarySettings from "./settings/LibrarySettings";
 import IntegrationsSettings from "./settings/IntegrationsSettings";
 import AboutSettings from "./settings/AboutSettings";
+import ModelSettings from "./settings/ModelSettings";
 import PeopleSettings from "./settings/PeopleSettings";
 import WatermarkSettings from "./settings/WatermarkSettings";
 import ShortcutsSettings from "./settings/ShortcutsSettings";
@@ -33,6 +34,7 @@ const CORE_TABS = [
   { id: "export", key: "export", icon: Download, cap: "fileSystem" },
   { id: "shortcuts", key: "shortcuts", icon: Keyboard },
   { id: "ai", key: "ai", icon: Brain, cap: "annotation" },
+  { id: "models", key: "models", icon: Cpu, cap: "libraryManagement" },
   { id: "people", key: "people", icon: UsersRound, cap: "people" },
   { id: "watermark", key: "watermark", icon: Stamp },
   { id: "library", key: "library", icon: FolderOpen, cap: "libraryManagement" },
@@ -42,7 +44,7 @@ const CORE_TABS = [
 
 // Top to bottom. Every tab, core or feature, has its place here: a new
 // feature adds its id, or Settings refuses to open.
-const TAB_ORDER = ["general", "export", "shortcuts", "ai", "repaint", "people", "watermark", "library", "integrations", "about"];
+const TAB_ORDER = ["general", "export", "shortcuts", "ai", "repaint", "models", "people", "watermark", "library", "integrations", "about"];
 
 const tabById = new Map([...CORE_TABS, ...settingsTabs].map((entry) => [entry.id, entry]));
 const unplacedTabs = [...tabById.keys()].filter((id) => !TAB_ORDER.includes(id));
@@ -86,6 +88,11 @@ export default function SettingsOverlay({
     if (open && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
   }, [open]);
 
+  function selectTab(id) {
+    setTab(id);
+    writePref(TAB_PREF, id);
+  }
+
   if (!open) return null;
 
   return (
@@ -111,7 +118,7 @@ export default function SettingsOverlay({
       <div className="flex min-h-0 flex-1">
         {/* aria-label distinguishes this tab list from the sidebar navigation
             (both are <nav>; "People" exists in each). */}
-        <nav aria-label={t("title")} className="w-40 shrink-0 border-r border-border px-2 py-2">
+        <nav aria-label={t("title")} className="w-40 shrink-0 overflow-y-auto border-r border-border px-2 py-2">
           {TABS.map((entry) => {
             const Icon = entry.icon;
             const active = tab === entry.id;
@@ -120,7 +127,7 @@ export default function SettingsOverlay({
               <button
                 key={entry.id}
                 type="button"
-                onClick={() => { setTab(entry.id); writePref(TAB_PREF, entry.id); }}
+                onClick={() => selectTab(entry.id)}
                 title={locked ? t(LOCKED_HINT_KEY, { ns: "common" }) : undefined}
                 className={cx(
                   "mb-0.5 flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors",
@@ -136,7 +143,7 @@ export default function SettingsOverlay({
             );
           })}
         </nav>
-        <div className="min-h-0 flex-1 overflow-y-auto bg-chrome px-7 py-6">
+        <div key={tab} className="min-h-0 flex-1 overflow-y-auto bg-chrome px-7 py-6">
           {(() => {
             const pane = (
               <>
@@ -145,10 +152,11 @@ export default function SettingsOverlay({
                 {tab === "shortcuts" && <ShortcutsSettings />}
                 {tab === "ai" && <AnnotationSettings />}
                 {settingsTabs.map(({ id, Pane }) => (tab === id ? <Pane key={id} /> : null))}
-                {tab === "people" && <PeopleSettings />}
+                {tab === "models" && <ModelSettings catalogPath={info?.catalogPath} onPeople={() => selectTab("people")} />}
+                {tab === "people" && <PeopleSettings onModels={() => selectTab("models")} />}
                 {tab === "watermark" && <WatermarkSettings />}
                 {tab === "library" && (
-                  <LibrarySettings info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} />
+                  <LibrarySettings onModels={() => selectTab("models")} info={info} summary={summary} onSwitchCatalog={onSwitchCatalog} onClose={onClose} />
                 )}
                 {tab === "integrations" && <IntegrationsSettings editors={editors} onEditorsChange={onEditorsChange} />}
                 {tab === "about" && <AboutSettings />}
