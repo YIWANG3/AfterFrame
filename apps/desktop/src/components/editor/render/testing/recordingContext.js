@@ -9,7 +9,7 @@ const METHODS = new Set([
 // What a context has before anything is set on it, as Chromium's: code asks
 // whether there is one ("letterSpacing" in ctx, "textRendering" in ctx) and reads
 // a value before it sets its own (drawPressed's globalAlpha).
-const DEFAULTS = { globalAlpha: 1, letterSpacing: "0px", font: "10px sans-serif", textRendering: "auto" };
+const DEFAULTS = { globalAlpha: 1, letterSpacing: "0px", font: "10px sans-serif", textRendering: "auto", imageSmoothingEnabled: true };
 
 /** A fresh log and what writes to it: a `document` to stub the global with,
  *  and named pictures to draw from. Canvases are named c0, c1, … as they are

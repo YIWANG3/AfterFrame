@@ -39,6 +39,15 @@
 // pan), and an occluded picture made where it was at another part of a px is drawn moved by
 // whole px, not made again; without it, it is made again where the target is now. stats().nodes[].box is where a node's block
 // (a text's lines, a sticker's picture; not turned) was put on ctx, a wash's what it covers.
+// `view.cacheStill` (R5's C4b, G3 and G15): while one node changes from compose to compose
+// (dragged, resized, turned, retyped in a panel) and nothing else does (no other node, view,
+// depth, hold or skip; no pan, draft, font or picture come), the nodes under it are drawn on
+// a canvas of their own and those over it on another, once, and each compose after draws
+// those two and the node: three pictures, not one a node. Only from a compose that drew each
+// of those nodes from its own picture (none stretched, none over budget). Source-over in
+// two steps is not always the same 8-bit level as in one where nodes of a part overlap
+// see-through, so the stage composes all of it again once the gesture is still (LayerCanvas,
+// RESIZE_SETTLE_MS); the file and renderPreviewAt never ask for it.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
@@ -100,6 +109,28 @@ function stretchFor(entry, layer, width) {
 }
 // A box moved by (dx, dy).
 const moved = (box, dx, dy) => box && { x: box.x + dx, y: box.y + dy, width: box.width, height: box.height };
+// The one node of `next` that changed since `prev` (moved, resized, turned, anything), every
+// other the same layer (the same object: usePlacedLayers keeps those whose value did not
+// change) in the same order; -1 where there is not exactly one.
+function movingOf(prev, next) {
+  if (!prev || prev.length !== next.length) return -1;
+  let found = -1;
+  for (let i = 0; i < next.length; i += 1) {
+    if (prev[i].id !== next[i].id) return -1;
+    if (prev[i].layer === next[i].layer) continue;
+    if (found >= 0) return -1;
+    found = i;
+  }
+  return found;
+}
+// A part kept (under or over a node moving) drawn on ctx where it was cut from, pixel for
+// pixel: on a whole px, not resampled.
+function drawPart(ctx, part) {
+  const smoothing = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(part.canvas, part.x, part.y);
+  ctx.imageSmoothingEnabled = smoothing;
+}
 // What a text's face is checked by (isLoaded's arguments).
 function faceOf(layer) {
   const weight = fontWeightOf(layer);
@@ -151,6 +182,19 @@ export function createLayerCompositor({
   // of a px (a pan going on): not settled.
   let offPhase = false;
   let releasing = null;
+  // A gesture on the stage (view.cacheStill; R5's C4b, G3, G15): the last compose's nodes and
+  // what it drew them on (key); while one node changes (dragged, resized, turned), the nodes
+  // under it and over it drawn on a canvas each (`still`: { moving, key, under, over,
+  // records, drawn }), from which a compose where only it changed again draws them, three
+  // pictures and not one a node. Let go of at any other change.
+  let lastStill = { key: null, nodes: null };
+  let still = null;
+  let stillBuilds = 0, stillUses = 0;
+  function letGoOfStill() {
+    if (!still) return;
+    for (const part of [still.under, still.over]) if (part) releaseCanvasImage(part.canvas);
+    still = null;
+  }
 
   // ── What is kept ──────────────────────────────────────────────────────────
 
@@ -185,6 +229,8 @@ export function createLayerCompositor({
     return entry;
   }
   function releaseAll() {
+    letGoOfStill();
+    lastStill = { key: null, nodes: null };
     for (const key of [...kept.keys()]) forget(key);
     for (const entry of [...retired]) drop(entry);
     lastOf.clear();
@@ -226,6 +272,15 @@ export function createLayerCompositor({
   function fieldId(field) {
     if (!fields.has(field)) fields.set(field, ++fieldCount);
     return fields.get(field);
+  }
+  // What the nodes are drawn on, for the parts kept while one changes (still): the target's
+  // place and size, the area on ctx, the kind of canvas, the depth, the text typed in and
+  // the nodes held.
+  function stillKeyOf(view, area, skip, hold) {
+    const { depth } = view;
+    return JSON.stringify([view.x, view.y, view.width, view.height, area.x, area.y, area.width, area.height, !!view.attrs?.willReadFrequently,
+      depth ? [fieldId(depth.field), depth.feather ?? 0, depth.matrix.slice(0, 6).map(near), depth.clip ?? null, depth.placement?.slice(0, 6).map(near) ?? null] : null,
+      skip ? [...skip] : null, hold ? [...hold].sort() : null]);
   }
   // An occluded picture's (4.5): what it is a picture of (the node's picture, by the number
   // it was made with: one made again, or one of before drawn stretched, is another; or a
@@ -295,22 +350,16 @@ export function createLayerCompositor({
     for (const { id, layer } of nodes) if (drafts.has(id) && drafts.get(id) === layer.text) drafts.delete(id);
 
     const waiting = [];
-    const items = nodes.map(({ id, layer: given }) => {
-      const text = given.type !== "overlay" && given.type !== "sticker";
-      const layer = text && drafts.has(id) ? { ...given, text: drafts.get(id) } : given;
-      if (layer.type === "overlay") return { id, layer, wash: true };
-      const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height] };
-      if (text && skip?.has(id)) return { ...item, skipped: true };
-      if (layer.type === "sticker") {
-        item.picture = pictureOf(layer, pictures);
-        if (!item.picture) {
-          if (layer.stickerPath && !pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
-          return { ...item, missing: true };
-        }
-      }
-      settle(item, view.width);
-      return item;
-    });
+    // One node changed since the last compose, and nothing else did (view.cacheStill): the
+    // others drawn from the pictures of them kept (still), once there are. Not while all is
+    // held (a zoom), panned, or typed in on the canvas (a draft).
+    const stillKey = given.cacheStill && given.hold !== true && !given.panning && !drafts.size ? stillKeyOf(view, area, skip, given.hold) : null;
+    const moving = stillKey && stillKey === lastStill.key ? movingOf(lastStill.nodes, nodes) : -1;
+    lastStill = { key: stillKey, nodes: stillKey ? nodes : null };
+    if (moving >= 0 && still?.moving === moving && still.key === stillKey) return drawStill(moving);
+    letGoOfStill();
+
+    const items = nodes.map(itemOf);
     const drawable = items.filter((item) => !item.wash && !item.missing && !item.skipped);
 
     // Over what may be kept: the nodes seen furthest from the middle at half the density,
@@ -351,41 +400,21 @@ export function createLayerCompositor({
     }
 
     // Drawn in order: a wash whole; a node from its picture, or from the one it had,
-    // stretched; one behind the subject through its occluded picture.
+    // stretched; one behind the subject through its occluded picture. Where one node moved
+    // (`moving`), those under it are drawn on a canvas of their own and those over it on
+    // another, kept for the next compose of the same move (drawStill).
     const inUse = new Set();
     const report = [];
     hidOf.clear();
-    for (const item of items) {
-      const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
+    const parts = moving >= 0 ? { under: partOf(items.slice(0, moving)), over: partOf(items.slice(moving + 1)) } : null;
+    for (const [i, item] of items.entries()) {
+      if (parts && i === moving && parts.under) drawPart(ctx, parts.under);
+      const on = !parts || i === moving ? ctx : (i < moving ? parts.under : parts.over)?.ctx ?? ctx;
+      const record = drawItem(on, item, inUse);
       report.push(record);
-      if (record.occluded && !item.skipped) hidOf.set(item.id, hiddenBy(item.layer, view));
-      if (item.wash) {
-        if (!record.occluded) drawWashAt(ctx, item.layer, view);
-        record.drawn = !record.occluded || occludedWash(ctx, item, view, inUse);
-        if (record.drawn) record.box = washBox(item.layer, view);
-      } else if (item.skipped) {
-        // Its background, as the file draws it (beginLayer), and not its words.
-        Object.assign(record, { occluded: false, skipped: true });
-        beginLayer(ctx, item.layer, view.width, item.at[0], item.at[1]);
-        ctx.restore();
-      } else {
-        const had = lastOf.get(item.id);
-        const entry = item.entry ?? (had && !had.released ? had : null);
-        Object.assign(record, { density: entry?.W ?? null, stale: !item.entry });
-        if (!entry || item.missing || !item.seen) continue;
-        inUse.add(entry);
-        if (item.entry) lastOf.set(item.id, item.entry);
-        if (record.occluded) {
-          const box = occludedNode(ctx, item, entry, view, inUse);
-          record.drawn = !!box;
-          if (box) record.box = box;
-        } else {
-          record.box = place(ctx, item, entry, view.width, item.at);
-          record.drawn = true;
-        }
-      }
       if (record.drawn) draws += 1;
     }
+    if (parts?.over) drawPart(ctx, parts.over);
     // What was retired and not drawn from now; then, past maxBytes, those used least lately
     // first, none of those drawn now nor those near that it has room for.
     for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
@@ -398,7 +427,119 @@ export function createLayerCompositor({
     // own, half that over budget, or the cap's), and no sticker waited for.
     const settled = !waiting.length && seen.every((item) => item.entry) && !offPhase;
     last = { settled, overBudget, nodes: report, waiting, queued: queue.length - made };
+    // The parts kept where each node in them was drawn from its own picture (none held, none
+    // stretched from one of before, none left to make, nothing over budget): the node that
+    // changed may be held, or wait to be made.
+    const exact = parts && !waiting.length && !offPhase && !overBudget
+      && items.every((item, i) => i === moving || !item.seen || item.missing || item.wash || item.skipped || !!item.entry);
+    if (exact) {
+      still = { moving, key: stillKey, ...parts, records: report, drawn: report.filter((record, i) => i !== moving && record.drawn).length };
+      stillBuilds += 1;
+    } else if (parts) {
+      for (const part of [parts.under, parts.over]) if (part) releaseCanvasImage(part.canvas);
+    }
     return { draws, rasters, settled };
+
+    // A node of `nodes` as compose draws it: where it is on the target, its picture (settle),
+    // or a wash, a text typed in (skipped), a sticker whose picture has not come (missing).
+    function itemOf({ id, layer: of }) {
+      const text = of.type !== "overlay" && of.type !== "sticker";
+      const layer = text && drafts.has(id) ? { ...of, text: drafts.get(id) } : of;
+      if (layer.type === "overlay") return { id, layer, wash: true };
+      const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height] };
+      if (text && skip?.has(id)) return { ...item, skipped: true };
+      if (layer.type === "sticker") {
+        item.picture = pictureOf(layer, pictures);
+        if (!item.picture) {
+          if (layer.stickerPath && !pictures.get(layer.stickerPath)?.complete) waiting.push(layer.stickerPath);
+          return { ...item, missing: true };
+        }
+      }
+      settle(item, view.width);
+      return item;
+    }
+
+    // An item drawn on `on` (the target, or a part of it: drawn in the target's px); what
+    // stats() says of it.
+    function drawItem(on, item, inUse) {
+      const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
+      if (record.occluded && !item.skipped) hidOf.set(item.id, hiddenBy(item.layer, view));
+      if (item.wash) {
+        if (!record.occluded) drawWashAt(on, item.layer, view);
+        record.drawn = !record.occluded || occludedWash(on, item, view, inUse);
+        if (record.drawn) record.box = washBox(item.layer, view);
+      } else if (item.skipped) {
+        // Its background, as the file draws it (beginLayer), and not its words.
+        Object.assign(record, { occluded: false, skipped: true });
+        beginLayer(on, item.layer, view.width, item.at[0], item.at[1]);
+        on.restore();
+      } else {
+        const had = lastOf.get(item.id);
+        const entry = item.entry ?? (had && !had.released ? had : null);
+        Object.assign(record, { density: entry?.W ?? null, stale: !item.entry });
+        if (!entry || item.missing || !item.seen) return record;
+        inUse.add(entry);
+        if (item.entry) lastOf.set(item.id, item.entry);
+        if (record.occluded) {
+          const box = occludedNode(on, item, entry, view, inUse);
+          record.drawn = !!box;
+          if (box) record.box = box;
+        } else {
+          record.box = place(on, item, entry, view.width, item.at);
+          record.drawn = true;
+        }
+      }
+      return record;
+    }
+
+    // A canvas for `range` (items under or over the one moving), as much of the target's
+    // area as they may draw on: a node's box on ctx (its picture's, effects and background
+    // with it, the occluded picture's within a px of it), a wash's target, all the area for a
+    // text typed in or one drawn from a picture of before (stretched); null where none draws.
+    function partOf(range) {
+      let box = null;
+      for (const item of range) {
+        let reach;
+        if (item.wash) reach = { x: view.x, y: view.y, width: view.width, height: view.height };
+        else if (item.skipped || (!item.entry && item.seen)) reach = area;
+        else if (item.missing || !item.seen) continue;
+        else reach = item.box;
+        box = box ? union(box, reach) : reach;
+      }
+      if (!box) return null;
+      const [x0, y0, x1, y1] = meet(pxAbout(box, 2), pxAbout(area, 0));
+      if (x1 <= x0 || y1 <= y0) return null;
+      const canvas = scratchCanvasWith(view.attrs, x1 - x0, y1 - y0);
+      const on = canvas.getContext("2d");
+      on.translate(-x0, -y0);
+      return { canvas, ctx: on, x: x0, y: y0 };
+    }
+
+    // The target drawn from the parts kept (still) and the node `moving` alone, as a full
+    // compose draws it: from its picture, made now if it has none and is not held (one is
+    // made whatever the budget), or from the one it had, stretched, while held. Past
+    // maxBytes, what was used least lately goes, not the picture drawn now.
+    function drawStill(at) {
+      const item = itemOf(nodes[at]);
+      const drawable = !item.wash && !item.missing && !item.skipped;
+      if (drawable && item.seen && !item.entry && !held(item)) item.entry = touch(item.key) ?? make(item, view.attrs);
+      const inUse = new Set();
+      if (still.under) drawPart(ctx, still.under);
+      const record = drawItem(ctx, item, inUse);
+      if (still.over) drawPart(ctx, still.over);
+      if (!record.occluded || item.skipped) hidOf.delete(item.id);
+      for (const [key, entry] of kept) {
+        if (bytes <= maxBytes) break;
+        if (!inUse.has(entry)) forget(key);
+      }
+      const report = still.records.slice();
+      report[at] = record;
+      draws += still.drawn + (record.drawn ? 1 : 0);
+      stillUses += 1;
+      const settled = !offPhase && !waiting.length && (!drawable || !item.seen || !!item.entry);
+      last = { settled, overBudget: false, nodes: report, waiting, queued: 0 };
+      return { draws, rasters, settled, still: true };
+    }
 
     // The density an item is made at (`W`, or the cap's where its picture would be past
     // it), its key, its picture if kept, where it draws on ctx, its bytes, whether seen.
@@ -639,7 +780,7 @@ export function createLayerCompositor({
      *  picture of before, skipped; where its block went on ctx, `box`); the drafts; how many
      *  of the pictures kept were made before their face had loaded (`provisional`). */
     stats: () => ({
-      draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
+      draws, rasters, occlusionBuilds, bytes, stillBuilds, stillUses, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries(drafts),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
     }),
@@ -657,16 +798,17 @@ export function createLayerCompositor({
       return { occlusion: buildDepthOcclusion(field, z, feather), ...on };
     },
     /** A text typed and not in the document yet (4.3, C5): drawn in the node's place. */
-    setDraft: (id, text) => { drafts.set(id, String(text)); },
+    setDraft: (id, text) => { letGoOfStill(); drafts.set(id, String(text)); },
     /** The draft let go of (Esc, or the text put in the document): the document's text
      *  drawn again. */
-    clearDraft: (id) => { drafts.delete(id); },
+    clearDraft: (id) => { letGoOfStill(); drafts.delete(id); },
     /** A sticker's picture has come (decoded): what was drawn of it is made again. */
-    pictureLoaded: (path) => { generations.set(path, (generations.get(path) ?? 0) + 1); },
+    pictureLoaded: (path) => { letGoOfStill(); generations.set(path, (generations.get(path) ?? 0) + 1); },
     /** Fonts have loaded (document.fonts' loadingdone): the pictures made before their face
      *  had, whose face has now, are made again, and no other (a font menu loading its
      *  previews, a face that never loads); drawn from until they are. */
     fontsLoaded: () => {
+      letGoOfStill();
       for (const [key, entry] of [...kept]) {
         if (!entry.provisional || !loaded(entry.face)) continue;
         kept.delete(key);

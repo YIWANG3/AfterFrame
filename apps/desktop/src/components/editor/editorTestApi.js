@@ -934,7 +934,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The stage's canvas of the layers (R5's C4, PlanCanvas's LayerCanvas): { draws,
     // rasters, occlusionBuilds, settled, width, height, dpr, density, bytes, overBudget,
     // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
-    // made, occlusionBuilds: pictures behind the subject made), whether what is seen is
+    // made, occlusionBuilds: pictures behind the subject made; stillBuilds, stillUses: the
+    // parts under and over a node dragged, resized or turned drawn, and the composes drawn
+    // from them, R5's C4b), whether what is seen is
     // drawn from pictures of its density and content and nothing is held, the canvas's
     // size, the bytes of the pictures kept, how many of them were made before their font
     // had loaded (provisional); and of the last compose, each node in the order

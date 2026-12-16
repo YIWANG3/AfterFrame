@@ -63,9 +63,9 @@ function fakeCompositor() {
       calls.compose.push({ nodes, view });
       calls.order.push("compose");
       const answer = next;
-      next = { ...next, waiting: [], queued: 0 };
+      next = { ...next, waiting: [], queued: 0, still: false };
       Object.assign(calls, { last: answer });
-      return { draws: 0, rasters: 0, settled: true };
+      return { draws: 0, rasters: 0, settled: true, ...(answer.still ? { still: true } : {}) };
     },
     stats: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, bytes: 0, settled: true, overBudget: false, drafts: {}, ...calls.last }),
     fontsLoaded: () => { calls.fontsLoaded += 1; calls.order.push("fontsLoaded"); },
@@ -159,6 +159,29 @@ describe("LayerCanvas", () => {
     await show({ nodes, rect: moved });
     await show({ nodes, rect: moved, skip: "t" });
     expect(views().map(({ x, skip }) => [x, skip ? [...skip] : null])).toEqual([[200, null], [240, null], [240, ["t"]]]);
+  });
+
+  it("asks for the parts of a gesture kept (cacheStill), and draws all of it again once one drawn from them has been still 150 ms", async () => {
+    const at = (x) => [{ id: "t", layer: { ...text, x } }];
+    await show({ nodes: at(0.5) });
+    expect(views().map(({ cacheStill }) => cacheStill)).toEqual([true]);
+    comp.answer({ still: true });
+    await show({ nodes: at(0.52) });
+    expect(handle.stats().settled).toBe(false);
+    await wait(100);
+    comp.answer({ still: true });
+    await show({ nodes: at(0.54) });
+    await wait(149);
+    expect(views()).toHaveLength(3);
+    expect(handle.stats().settled).toBe(false);
+    await wait(1);
+    expect(comp.calls.compose).toHaveLength(4);
+    expect(comp.calls.compose[3].nodes).toBe(comp.calls.compose[2].nodes);
+    expect(handle.stats().settled).toBe(true);
+    // One not drawn from them: nothing more.
+    await show({ nodes: at(0.56) });
+    await wait(500);
+    expect(views()).toHaveLength(5);
   });
 
   it("are both on, and cannot be turned off but by a canvas given others", () => {
