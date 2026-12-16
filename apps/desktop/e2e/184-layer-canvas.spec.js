@@ -995,9 +995,37 @@ const LATE_UNFRAMED = { fontFamily: "Inter", fontWeight: 200 };
 // How far the ink of a text on the stage may be from as wide as the plan draws it (11, 15:
 // measured with 15).
 const INK_WIDTH = 0.5;
+// As wide is not in its face, with no frame (2026-12-16): "Late face" in the face that
+// stands in for Inter here (sans-serif: Helvetica on macOS) has its ink 162 px wide at CI's
+// 40 px, as Inter's 200 has. A build that never made it again in its face (layerCompositor's
+// `provisional` always false) read 162 and 162 there and passed; the default window caught
+// it (277.5 against 275.5), the panel's did not (88.5 against 88). So the stage's words are
+// held to the plan's glyph for glyph too: the mean difference over the text's box where
+// either has ink, to PLAN_LIMIT (3's). Read 0 in every window; that build 77.33 (CI's),
+// 82.83 (default), 76.69 (panel); the plan drawn at the scale's (3's, until 2026-12-16)
+// 1.06 with the panel open.
+function wordsApart(shot, drawn, area) {
+  let sum = 0, inked = 0;
+  for (let y = area.y; y < area.y + area.h; y++) {
+    for (let x = area.x; x < area.x + area.w; x++) {
+      const [px, py] = [x - drawn.at.x, y - drawn.at.y];
+      if (px < 0 || py < 0 || px >= drawn.raw.width || py >= drawn.raw.height) continue;
+      const [i, j] = [(y * shot.raw.width + x) * 4, (py * drawn.raw.width + px) * 4];
+      let diff = 0, ink = 0;
+      for (let c = 0; c < 3; c++) {
+        diff = Math.max(diff, Math.abs(shot.raw.data[i + c] - drawn.raw.data[j + c]));
+        ink = Math.max(ink, Math.abs(shot.raw.data[i + c] - PAPER), Math.abs(drawn.raw.data[j + c] - PAPER));
+      }
+      if (ink <= 4) continue;
+      inked += 1;
+      sum += diff;
+    }
+  }
+  return inked ? sum / inked : Infinity;
+}
 
 // The first half of 11 with no frame: the face come late drawn as wide as the plan draws it
-// where the stage has the output.
+// where the stage has the output, and glyph for glyph.
 test("11 with no frame: a text whose font comes late is drawn again when it comes, as wide as the plan draws it", async () => {
   test.setTimeout(90_000);
   await open(photos.paper);
@@ -1013,10 +1041,12 @@ test("11 with no frame: a text whose font comes late is drawn again when it come
   const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
   const drawn = await drawnAtStage(shot);
   const inPlan = inkBox(drawn, onShot(drawn, hit, HANG + 4), isMagenta);
-  note("11 with no frame: its ink wide on the stage and as the plan draws it where the stage has the output (css px), and the output's corner past a whole px", {
-    stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width), corner: drawn.corner,
+  const apart = wordsApart(shot, drawn, onShot(shot, hit, HANG + 4));
+  note("11 with no frame: its ink wide on the stage and as the plan draws it where the stage has the output (css px), the output's corner past a whole px, and the mean difference of the two where either has ink", {
+    stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width), corner: drawn.corner, apart: round(apart),
   });
   expect(Math.abs(onStage.width - inPlan.width), "drawn in its face").toBeLessThanOrEqual(INK_WIDTH);
+  expect(apart, "drawn in its face, glyph for glyph").toBeLessThanOrEqual(limitOf("11 with no frame", PLAN_LIMIT));
   await backdoor("setTestLayers", []);
 });
 
