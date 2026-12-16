@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
+import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import SmartCollections from "./SmartCollections";
@@ -75,6 +75,7 @@ export default function Sidebar({
   onReadCollectionText,
   onTransferCollection,
   onExportPickList,
+  onExportTree,
   onAddToCollection,
   // (fromId, toId, assetIds): photos dragged from the collection on screen
   // with ⌘ held (Shift on Windows) move instead of being added.
@@ -389,6 +390,7 @@ export default function Sidebar({
     onReadCollectionText && { key: "local-text", icon: SearchCode, label: t("ocr.collection"), onClick: () => onReadCollectionText(col.collection_id) },
     onAnnotateCollection && { key: "annotate", icon: Sparkles, label: t("sidebar.annotateFolder"), onClick: () => onAnnotateCollection(col.collection_id) },
     onExportPickList && { key: "export-csv", icon: FileSpreadsheet, label: t("pickList.collectionAction"), onClick: () => onExportPickList(col.collection_id) },
+    onExportTree && { key: "export-tree", icon: Download, label: t("exportTree"), onClick: () => onExportTree(col) },
     // The files of its photos, to a folder on disk (electron/fileTransfer.js).
     onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },
     onTransferCollection && { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "move") },
@@ -551,6 +553,7 @@ export default function Sidebar({
           onDelete={onDeleteCollection}
           onSnapshot={onSnapshotSmartCollection}
           onExportPickList={onExportPickList}
+          onExportTree={onExportTree}
           onNew={onNewSmartCollection}
           onToggleView={toggleFolderView}
           onOpenManager={onOpenFolders ? () => onOpenFolders("smart") : undefined}

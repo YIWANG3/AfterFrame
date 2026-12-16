@@ -15,7 +15,7 @@ function spaceError(code, directory) {
   return Object.assign(new Error(`${code} (${directory})`), { code });
 }
 
-async function requireSpace(directory, bytes = 0, { background = false } = {}) {
+async function spaceBudget(directory, { background = false } = {}) {
   let stat;
   try {
     stat = await fs.promises.statfs(directory);
@@ -33,6 +33,11 @@ async function requireSpace(directory, bytes = 0, { background = false } = {}) {
   // An explicit export should still fit on a small removable drive. Allow
   // for filesystem overhead and keep the larger reserve for automatic writes.
   const reserve = background ? backgroundReserve(total) : Math.min(16 * 1024 ** 2, Math.ceil(total / 100));
+  return { available, reserve };
+}
+
+async function requireSpace(directory, bytes = 0, options) {
+  const { available, reserve } = await spaceBudget(directory, options);
   if (available < bytes + reserve) throw spaceError("ENOSPC", directory);
 }
 
@@ -50,4 +55,4 @@ function isSpaceError(error) {
     || /\b(?:ENOSPC|EDQUOT)\b|no space left on device|disk quota exceeded|not enough space on the disk/i.test(error?.message);
 }
 
-module.exports = { backgroundReserve, requireSpace, canCache, isSpaceError };
+module.exports = { backgroundReserve, spaceBudget, requireSpace, canCache, isSpaceError };

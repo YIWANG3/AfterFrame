@@ -532,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     # (db/transfer.py): the files to copy or move, and the records following a move.
     col_files_p = subparsers.add_parser("collection-files", parents=[common])
     col_files_p.add_argument("--collection-id", required=True)
+    col_files_p.add_argument("--tree", action="store_true")
     asset_files_p = subparsers.add_parser("asset-files", parents=[common])
     asset_files_p.add_argument("--asset-id", action="append", required=True)
     relink_moved_p = subparsers.add_parser("relink-moved", parents=[common])
@@ -2327,8 +2328,9 @@ def _cmd_relink_asset(args, connection, catalog, parser):
 
 
 def _cmd_collection_files(args, connection, catalog, parser):
-    from .db.transfer import collection_files
-    print(json.dumps(collection_files(connection, args.collection_id), ensure_ascii=False))
+    from .db.transfer import collection_files, collection_tree
+    read = collection_tree if args.tree else collection_files
+    print(json.dumps(read(connection, args.collection_id), ensure_ascii=False))
     return 0
 
 

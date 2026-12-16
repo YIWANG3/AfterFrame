@@ -595,6 +595,7 @@
       "verify": "校验文件"
     }
   },
+  "exportTree": "按合集结构导出…",
   "pickList": {
     "collectionAction": "导出选片清单（CSV）…",
     "collectionTitle": "导出合集清单",
