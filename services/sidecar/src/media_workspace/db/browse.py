@@ -226,6 +226,10 @@ def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
     `registry`, `assets` and `anno` aliases, like _search_clause."""
     if not base:
         return "", []
+    if "visual_ids" in base:
+        # Snapshot of an external-image search, shared by gallery, map and
+        # facet counts. Empty matches must never broaden to All Assets.
+        return "AND assets.asset_id IN (SELECT value FROM json_each(?))", [json.dumps(base["visual_ids"])]
     if depth >= _MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
     search_clause, params = _search_clause(base.get("search") or None, legacy=base.get("search_mode") != "terms")
@@ -341,6 +345,11 @@ def _view_where(
     return where, [*base_params, *search_params, *facet_params]
 
 
+# Only the nearest 200 IDs travel with the view. Filtering preserves their
+# relative ranks. This same order places a revealed asset in the grid.
+_REFERENCE_ORDER = "(SELECT key FROM json_each(?) WHERE value = assets.asset_id)"
+
+
 def list_image_assets(
     connection: sqlite3.Connection,
     status: str,
@@ -367,7 +376,10 @@ def list_image_assets(
     where += f" {only_clause}"
     params.extend(only_params)
     order = _browse_order_clause(sort)
-    if similar_to:
+    if base and "visual_ids" in base:
+        order = _REFERENCE_ORDER
+        params.append(json.dumps(base["visual_ids"]))
+    elif similar_to:
         from .visual import SIMILAR_VIEW_MAX, find_similar
 
         ranked = [similar_to, *(entry["asset_id"] for entry in find_similar(connection, similar_to, limit=SIMILAR_VIEW_MAX))]
@@ -497,6 +509,9 @@ def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
         joins = "LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
         where, params = _view_where(status, search, filters, base)
         order = _browse_order_clause(sort)
+        if base and "visual_ids" in base:
+            order = _REFERENCE_ORDER
+            params.insert(0, json.dumps(base["visual_ids"]))  # window precedes WHERE
     row = connection.execute(f"""
         SELECT position FROM (
             SELECT assets.asset_id, ROW_NUMBER() OVER (ORDER BY {order}) - 1 AS position

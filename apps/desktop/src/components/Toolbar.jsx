@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCw,
   Search,
+  ScanSearch,
   X,
   ArrowUpDown,
   ListChecks,
@@ -206,6 +207,8 @@ export default function Toolbar({
   setQuery,
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
   onFindByList,
+  onSearchReference,
+  reference,
   sort,
   setSort,
   inFolder = false,
@@ -331,6 +334,12 @@ export default function Toolbar({
       )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
+        {reference && (
+          <button type="button" className="mr-2 shrink-0 overflow-hidden rounded-md border border-border hover:border-accent"
+            data-testid="reference-thumbnail" onClick={onSearchReference} title={t("reference.replace")} aria-label={t("reference.replace")}>
+            <img className="h-7 w-7 object-cover" src={"data:image/jpeg;base64," + reference.thumbnail} alt="" />
+          </button>
+        )}
         <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
@@ -417,9 +426,21 @@ export default function Toolbar({
           title={t("toolbar.searchHint")}
           className={cx(
             "h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50",
-            onFindByList ? "pr-7" : "pr-2",
+            onSearchReference ? "pr-[54px]" : onFindByList ? "pr-7" : "pr-2",
           )}
         />
+        {onSearchReference && (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
+            title={t("reference.title")}
+            aria-label={t("reference.title")}
+            data-testid="reference-open"
+            className="absolute right-7 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
+          >
+            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
+          </button>
+        )}
         {/* A whole list of names at once, where one name is typed. */}
         {onFindByList && (
           <button
@@ -481,7 +502,12 @@ export default function Toolbar({
           <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       )}
-      <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />
+      {reference ? (
+        <span data-testid="reference-ranking" className="shrink-0 px-1.5 text-[11px] text-muted"
+          title={t(reference.vision ? "reference.vision" : "reference.hash")}>
+          {t("reference.order")}
+        </span>
+      ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 
       <div className="relative">
         <IconButton

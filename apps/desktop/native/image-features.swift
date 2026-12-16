@@ -12,6 +12,7 @@
 //
 // Usage:
 //   image-features --serve            one JSON request per stdin line
+//   image-features --reference        feature print of a preview from stdin
 //   image-features --ocr              recognize one upright image from stdin
 //   image-features --model            the model name this Mac's prints carry
 //   image-features --thumb-protocol   1: this build renders previews
@@ -57,19 +58,22 @@ private var modelName: String {
     return "vision-fp-r1"
 }
 
-private func featurePrint(_ path: String) throws -> VNFeaturePrintObservation {
-    let handler = VNImageRequestHandler(url: URL(fileURLWithPath: path), options: [:])
+private func featurePrint(_ handler: VNImageRequestHandler) throws -> VNFeaturePrintObservation {
     try handler.perform([request])
     guard let observation = request.results?.first else {
-        throw NSError(domain: "image-features", code: 1, userInfo: [NSLocalizedDescriptionKey: "no feature print for \(path)"])
+        throw NSError(domain: "image-features", code: 1, userInfo: [NSLocalizedDescriptionKey: "no feature print"])
     }
     return observation
 }
 
 private func respond(id: String, path: String) {
+    respond(id: id, handler: VNImageRequestHandler(url: URL(fileURLWithPath: path), options: [:]))
+}
+
+private func respond(id: String, handler: VNImageRequestHandler) {
     var response: [String: Any] = ["id": id]
     do {
-        let observation = try featurePrint(path)
+        let observation = try featurePrint(handler)
         guard observation.elementType == .float else {
             throw NSError(domain: "image-features", code: 2, userInfo: [NSLocalizedDescriptionKey: "unexpected element type"])
         }
@@ -218,6 +222,9 @@ if arguments.first == "--serve" {
             respond(id: (object["id"] as? String) ?? path, path: path)
         }
     }
+} else if arguments.first == "--reference" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    respond(id: "reference", handler: VNImageRequestHandler(data: data, options: [:]))
 } else if arguments.first == "--ocr" {
     // The sidecar sends only upright image pixels. There is no model
     // download and the helper never needs to open the user's path.

@@ -27,3 +27,46 @@ test("refresh-assets leaves a photo that is being overwritten to that overwrite,
   assert.deepEqual(await refresh(["/a.jpg", "/a.jpg"]), { requested: 1, refreshed: 1, deferred: 0, failed: 0 });
   assert.deepEqual(refreshed, [["/a.jpg"], ["/a.jpg"]]);
 });
+
+test("reference searches use only bytes, ignore stale windows and cancel only the matching request", async () => {
+  const { EventEmitter } = require("node:events");
+  const handlers = new Map();
+  const calls = [];
+  const sender = new EventEmitter();
+  let currentCatalogPath = "/test";
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    catalog: { state: () => ({ currentCatalogPath, catalogHasDb: () => true }) },
+    commands: {
+      searchReference: (bytes, signal) => new Promise((resolve) => calls.push({ bytes, signal, resolve })),
+    },
+  });
+  const search = (request) => handlers.get("workspace:search-reference")({ sender }, { catalogPath: "/test", ...request });
+  const cancel = (id) => handlers.get("workspace:cancel-reference")({ sender }, id);
+  assert.deepEqual(await search({ id: "path", bytes: "/not-an-image" }), { error: "invalid" });
+  const bytes = Uint8Array.of(1, 2, 3);
+  const a = search({ id: "a", bytes });
+  const b = search({ id: "b", bytes });
+  assert.equal(calls[0].signal.aborted, true);
+  cancel("a");
+  assert.equal(calls[1].signal.aborted, false);
+  calls[0].resolve({ ids: ["old"] });
+  assert.deepEqual(await a, { error: "cancelled" });
+  cancel("b");
+  assert.equal(calls[1].signal.aborted, true);
+  calls[1].resolve({ ids: ["stale"] });
+  assert.deepEqual(await b, { error: "cancelled" });
+  const c = search({ id: "c", bytes });
+  currentCatalogPath = "/another";
+  calls[2].resolve({ ids: ["wrong-library"] });
+  assert.deepEqual(await c, { error: "cancelled" });
+  assert.deepEqual(await search({ id: "d", bytes }), { error: "cancelled" });
+  assert.equal(calls.length, 3);
+  currentCatalogPath = "/test";
+  const last = search({ id: "e", bytes });
+  sender.emit("destroyed");
+  assert.equal(calls[3].signal.aborted, true);
+  calls[3].resolve({ ids: [] });
+  assert.deepEqual(await last, { error: "cancelled" });
+  assert.equal(sender.listenerCount("destroyed"), 0);
+});

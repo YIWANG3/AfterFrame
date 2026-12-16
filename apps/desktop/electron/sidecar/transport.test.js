@@ -372,3 +372,19 @@ test("a one-shot fallback of a background command runs below normal priority", a
   assert.equal(await pending, "{}");
   transport.stopResident();
 });
+
+test("reference image bytes travel only on the short-lived worker's stdin", async () => {
+  const { transport, calls } = recordingTransport();
+  const input = Buffer.from("private-image-bytes");
+  const controller = new AbortController();
+  const pending = transport.callJsonOneShot(["search-reference"], 1000, { input, signal: controller.signal });
+  const { child, args, opts } = calls[0];
+  assert.equal(args.at(-1), "search-reference");
+  assert.equal(args.join(" ").includes("private-image-bytes"), false);
+  assert.equal(opts.signal, controller.signal);
+  assert.deepEqual(child.stdin.read(), input);
+  assert.equal(child.stdin.writableEnded, true);
+  child.stdout.end(JSON.stringify({ ids: ["a"] }));
+  child.emit("close", 0);
+  assert.deepEqual(await pending, { ids: ["a"] });
+});

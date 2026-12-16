@@ -921,6 +921,27 @@
       "missing": "Missing from disk"
     }
   },
+  "reference": {
+    "title": "Search by image",
+    "choose": "Drop one photo here or click to choose",
+    "private": "Compared locally without adding the photo to your catalog.",
+    "paste": "Paste image",
+    "macKey": "⌘V",
+    "winKey": "Ctrl+V",
+    "busy": "Finding similar photos…",
+    "cancel": "Cancel",
+    "vision": "Compares visual details with Apple Vision when available, plus image hashes.",
+    "hash": "Uses image hashes to find similar shapes and tones.",
+    "order": "Similarity",
+    "results": "Matches",
+    "replace": "Search with another image",
+    "oneImage": "Choose one image at a time.",
+    "tooLarge": "Choose an image up to 32 MB and 64 megapixels.",
+    "emptyClipboard": "Copy an image to the clipboard first.",
+    "invalid": "Couldn’t read this image. Try a JPEG or PNG.",
+    "noIndex": "No indexed photos are available yet. Try again after the visual index finishes.",
+    "failed": "Couldn’t compare this photo. Try again."
+  },
   "findList": {
     "title": "Find by List",
     "placeholder": "Paste a list of numbers or file names\n1723, 1746 1754",

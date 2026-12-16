@@ -568,3 +568,11 @@ describe("smart collections v2: exclude, rating, any-of groups", () => {
     });
   });
 });
+
+it("reference rankings stay in memory, narrow facets and are never saved as a smart collection", () => {
+  const base = { visual_ids: ["photo-b", "photo-a"] };
+  const scope = { ...DEFAULT_SCOPE, base, query: "station" };
+  expect(facetScopeOf(scope).base).toBe(base);
+  expect(rulesFromScope(scope)).toBeNull();
+  expect(browseScopeKey(scope)).not.toBe(browseScopeKey({ ...scope, base: { visual_ids: ["photo-a", "photo-b"] } }));
+});

@@ -321,7 +321,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
 
   // `background`: work nobody is waiting on. It runs below normal priority,
   // as a job does, so the window and the resident sidecar get the CPU first.
-  function callSidecarOneShot(command, timeoutMs = 30000, { background = false } = {}) {
+  function callSidecarOneShot(command, timeoutMs = 30000, { background = false, input, signal } = {}) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       const errChunks = [];
@@ -329,7 +329,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       const { cmd, args, env } = sidecarCommand(sanitized);
       console.log("[sidecar:async]", cmd, args.join(" "));
       const t0 = Date.now();
-      const child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env: { ...env, ...secretEnv }, ...HIDDEN }), getCatalogPath());
+      const child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env: { ...env, ...secretEnv }, signal, ...HIDDEN }), getCatalogPath());
       if (background && child.pid) {
         try { setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it has already exited */ }
       }
@@ -355,9 +355,17 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       });
       child.on("error", (err) => {
         clearTimeout(timer);
-        console.error("[sidecar:async] spawn error:", err.message);
+        if (err.name !== "AbortError") console.error("[sidecar:async] spawn error:", err.message);
         reject(err);
       });
+      // Image bytes never enter argv, logs or a temporary file. A cancelled
+      // worker can close its pipe while the parent's write is still pending.
+      if (input != null) {
+        child.stdin.on("error", (err) => {
+          if (!signal?.aborted) reject(err);
+        });
+        child.stdin.end(input);
+      }
     });
   }
 

@@ -872,6 +872,27 @@
       "missing": "磁盘上缺失"
     }
   },
+  "reference": {
+    "title": "以图搜图",
+    "choose": "拖一张图片到这里，或点此选择",
+    "private": "只在本机比对，参考图不会加入图库。",
+    "paste": "粘贴图片",
+    "macKey": "⌘V",
+    "winKey": "Ctrl+V",
+    "busy": "正在查找相似照片…",
+    "cancel": "取消",
+    "vision": "优先用 Apple Vision 比对画面细节，同时匹配图像指纹。",
+    "hash": "通过图像指纹比对形状和明暗。",
+    "order": "最相似的在前",
+    "results": "以图搜图",
+    "replace": "换一张参考图",
+    "oneImage": "请一次选择一张图片。",
+    "tooLarge": "请选择不超过 32 MB、6400 万像素的图片。",
+    "emptyClipboard": "请先将图片复制到剪贴板。",
+    "invalid": "无法读取这张图片，请尝试 JPEG 或 PNG 图片。",
+    "noIndex": "还没有能比对的照片，请等图库的相似照片索引建立后重试。",
+    "failed": "未能完成比对，请重试。"
+  },
   "findList": {
     "title": "按清单找图",
     "placeholder": "粘贴一组编号或文件名\n1723、1746 1754",

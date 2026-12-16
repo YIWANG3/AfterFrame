@@ -152,6 +152,8 @@ export const CORE_IPC_METHODS = [
   ["getVisualStatus", "workspace:visual-status", 0],
   ["startVisualAnalysis", "workspace:visual-start", 1],
   ["findSimilar", "workspace:find-similar", 1],
+  ["searchReference", "workspace:search-reference", 1],
+  ["cancelReference", "workspace:cancel-reference", 1],
   ["listLookalikes", "workspace:list-lookalikes", 1],
   ["getOrientationStatus", "workspace:orientation-status", 0],
   ["startOrientationScan", "workspace:orientation-start", 0],

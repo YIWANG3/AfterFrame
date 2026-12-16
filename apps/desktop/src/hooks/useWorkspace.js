@@ -1027,6 +1027,14 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     goTo({ similarTo: assetId });
   }
 
+  // A reference is a temporary view. Keep only its small thumbnail and the
+  // ordered result IDs, never the original bytes. Replacing the reference
+  // keeps the same way back instead of building a stack of thumbnails.
+  function showReference({ ids, thumbnail, vision }, personGroup) {
+    const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: typedQuery }, personGroup };
+    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision }, searchOrigin });
+  }
+
   // Open the gallery as a fresh destination: collection, status, query and
   // facets are all replaced, never intersected with whatever the previous
   // gallery had (the Discover page's entries would otherwise inherit a stale
@@ -1046,7 +1054,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     setTypedQuery(text);
     if (!text.trim()) {
       clearTimeout(searchTimerRef.current);
-      updateScope({ query: "", searchOrigin: null });
+      updateScope({ query: "", searchOrigin: scopeRef.current.reference ? scopeRef.current.searchOrigin : null });
     }
   }, [updateScope]);
 
@@ -1059,7 +1067,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function clearRefinement() {
     clearTimeout(searchTimerRef.current);
     setTypedQuery("");
-    updateScope({ filters: {}, query: "", searchOrigin: null });
+    updateScope({ filters: {}, query: "", searchOrigin: scopeRef.current.reference ? scopeRef.current.searchOrigin : null });
   }
 
   // Status/summary/roots/collections, then the gallery. `scope` is
@@ -1260,7 +1268,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     status: scope.status,
     similarTo: scope.similarTo,
     // Keep labels in the order of the displayed rows while the next sort loads.
-    gallerySort: (indexedScope ?? scope).similarTo ? "similar" : (indexedScope ?? scope).sort,
+    reference: scope.reference,
+    showReference,
+    gallerySort: ((indexedScope ?? scope).similarTo || (indexedScope ?? scope).reference) ? "similar" : (indexedScope ?? scope).sort,
     findSimilarTo,
     sort: scope.sort,
     setSort: (sort) => {

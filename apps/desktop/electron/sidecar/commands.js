@@ -785,6 +785,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // The photos most like one, nearest first (the look-alike index);
     // `closeOnly`: only the ones that look close, possibly none.
+    searchReference(input, signal) {
+      return callJsonOneShot(["search-reference"], 45000, { input, signal, background: true });
+    },
+
     findSimilar({ assetId, limit, closeOnly } = {}) {
       const argv = ["find-similar", "--asset-id", String(assetId)];
       if (limit) argv.push("--limit", String(limit));

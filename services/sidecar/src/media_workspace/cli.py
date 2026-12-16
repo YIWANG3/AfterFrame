@@ -702,6 +702,7 @@ def build_parser() -> argparse.ArgumentParser:
     visual_status_parser = subparsers.add_parser("visual-status", parents=[common])
     visual_status_parser.add_argument("--helper-path", type=Path)
 
+    subparsers.add_parser("search-reference", parents=[common], help="Compare an image on stdin with the visual index")
     find_similar_parser = subparsers.add_parser("find-similar", parents=[common])
     find_similar_parser.add_argument("--asset-id", required=True)
     find_similar_parser.add_argument("--limit", type=int, default=24)
@@ -1709,6 +1710,13 @@ def _cmd_visual_status(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_search_reference(args, connection, catalog, parser):
+    from .reference_image import search_reference
+
+    print(json.dumps(search_reference(connection, sys.stdin.buffer)))
+    return 0
+
+
 def _cmd_find_similar(args, connection, catalog, parser):
     from .db.visual import similar_assets
 
@@ -2581,6 +2589,7 @@ COMMAND_HANDLERS = {
     "clear-local-text": _cmd_clear_local_text,
     "run-visual-job": _cmd_run_visual_job,
     "visual-status": _cmd_visual_status,
+    "search-reference": _cmd_search_reference,
     "find-similar": _cmd_find_similar,
     "list-lookalikes": _cmd_list_lookalikes,
     "generate-previews": _cmd_generate_previews,

@@ -281,7 +281,19 @@ def _similar_in_chunks(connection: sqlite3.Connection, asset_id: str, asset_type
     ).fetchone()
     if own is None:
         return []
-    own_hash = from_signed(own["phash"])
+    return rank_by_features(
+        connection, asset_type, [from_signed(own["phash"])], own["embedding"], own["embedding_model"],
+        limit=limit, exclude=asset_id, close_only=close_only,
+    )
+
+
+def rank_by_features(
+    connection: sqlite3.Connection, asset_type: str, reference_hashes: list[int],
+    embedding: bytes | None, embedding_model: str | None, *, limit: int = SIMILAR_VIEW_MAX,
+    exclude: str | None = None, close_only: bool = False,
+) -> list[dict]:
+    """Shared ranking for catalog photos and a transient reference. Multiple
+    hashes let a reference match quarter turns without duplicating the index."""
     model = None  # as in VisualIndex: the first print met decides which compare
     query = None  # the photo's own print, when it is by that model
     ids: list[str] = []
@@ -293,19 +305,22 @@ def _similar_in_chunks(connection: sqlite3.Connection, asset_id: str, asset_type
     while rows := cursor.fetchmany(SIMILAR_CHUNK_ROWS):
         start = len(ids)
         hashes = np.fromiter((from_signed(row["phash"]) for row in rows), dtype=np.uint64, count=len(rows))
-        hamming_parts.append(hamming_to_all(hashes, own_hash))
+        nearest = hamming_to_all(hashes, reference_hashes[0])
+        for rotated in reference_hashes[1:]:
+            np.minimum(nearest, hamming_to_all(hashes, rotated), out=nearest)
+        hamming_parts.append(nearest)
         blobs: list[bytes] = []
         at: list[int] = []
         for offset, row in enumerate(rows):
             ids.append(row["asset_id"])
-            if row["asset_id"] == asset_id:
+            if row["asset_id"] == exclude:
                 own_position = start + offset
             if row["embedding"] is None:
                 continue
             if model is None:
                 model = row["embedding_model"]
-                if own["embedding"] is not None and own["embedding_model"] == model:
-                    query = unpack_embedding(own["embedding"])
+                if embedding is not None and embedding_model == model:
+                    query = unpack_embedding(embedding)
             if row["embedding_model"] == model:
                 blobs.append(row["embedding"])
                 at.append(offset)
