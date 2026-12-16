@@ -106,7 +106,7 @@ def _one(connection: sqlite3.Connection, asset_id: str, read: Reader, force: boo
             ON CONFLICT(asset_id) DO UPDATE SET text=excluded.text, engine=excluded.engine,
                 languages=excluded.languages, fingerprint=excluded.fingerprint,
                 file_size=excluded.file_size, modified_time=excluded.modified_time, recognized_at=CURRENT_TIMESTAMP
-        """, (text, engine, asset_id, str(path), row["fingerprint"], row["file_size"], row["modified_time"]))
+        """, (text, engine, asset_id, row["canonical_path"], row["fingerprint"], row["file_size"], row["modified_time"]))
     if not saved.rowcount:
         return "changed"
     return "recognized" if text else "empty"

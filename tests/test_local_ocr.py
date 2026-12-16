@@ -115,6 +115,15 @@ class LocalTextTests(unittest.TestCase):
         self.assertTrue(detail["local_ocr"]["stale"])
         self.assertIsNone(detail["local_ocr"]["text"])
 
+    def test_normalizing_the_input_path_does_not_change_the_catalog_key(self):
+        # Windows Path normalizes "/" to a backslash. A redundant segment
+        # exercises the same distinction on every platform.
+        stored = self.root.as_posix() + "/./a.png"
+        self.db.execute("UPDATE assets SET canonical_path=? WHERE asset_id='a'", (stored,))
+        result = self.process(self.start(asset_ids=["a"]), lambda _: ("station", "test"))
+        self.assertEqual(result["recognized"], 1)
+        self.assertEqual(self.query(search="station"), ["a"])
+
     def test_catalog_refresh_during_recognition_discards_the_result(self):
         def refresh(_):
             self.db.execute("UPDATE assets SET modified_time='new' WHERE asset_id='c'")

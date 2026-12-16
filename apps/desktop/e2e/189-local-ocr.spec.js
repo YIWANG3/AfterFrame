@@ -117,3 +117,38 @@ test("a collection request reuses results, reads only its missing photo and leav
     await expect(galleryCards(w).first()).toContainText("001-red");
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });
+
+test("resuming from the dock after reopening a catalog continues at the next photo", async () => {
+  test.setTimeout(150_000);
+  const ctx = await launchApp({
+    testName: "ocr-resume",
+    prepareCatalog(dir) {
+      // A checkpoint after the first photo. Force makes an accidental
+      // restart at zero observable even if that photo has a cached result.
+      sqlite(path.join(dir, "catalog.sqlite3"), `
+        INSERT INTO jobs (job_id, job_type, status, progress, pause_requested, payload_json, result_json)
+        SELECT 'resume189', 'local_ocr', 'paused', 0.5, 1,
+               json_object('asset_ids', json_array(a.asset_id, b.asset_id), 'force', 1),
+               '{"total":2,"processed":1,"recognized":1}'
+        FROM assets a, assets b WHERE a.stem='001-red' AND b.stem='002-orange';
+      `);
+    },
+  });
+  try {
+    const db = path.join(ctx.catalogDir, "catalog.sqlite3");
+    const dock = ctx.window.getByTestId("job-dock-card").filter({ hasText: "Local text recognition" });
+    await expect(dock).toContainText("50%", { timeout: 15_000 });
+    sqlite(db, `
+      INSERT INTO asset_local_text (asset_id, text, engine, languages, fingerprint, file_size, modified_time)
+        SELECT asset_id, 'first photo', 'prior', 'en', fingerprint, file_size, modified_time
+        FROM assets WHERE stem = '001-red';
+    `);
+    await dock.getByTitle("Resume", { exact: true }).click();
+    await expect.poll(() => sqlite(db, "SELECT status FROM jobs WHERE job_id='resume189'"),
+      { timeout: 105_000 }).toBe("succeeded");
+    await expect(dock).toHaveCount(0);
+    expect(sqlite(db, "SELECT json_extract(result_json, '$.processed') FROM jobs WHERE job_id='resume189'")).toBe("2");
+    expect(sqlite(db, "SELECT text FROM asset_local_text WHERE engine='prior'")).toBe("first photo");
+    expect(sqlite(db, "SELECT stem FROM asset_local_text JOIN assets USING(asset_id) WHERE engine!='prior'")).toBe("002-orange");
+  } finally { await closeApp(ctx.app, ctx.userDataDir); }
+});
