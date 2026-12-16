@@ -1093,6 +1093,54 @@ describe("the stage's picture of the photo", () => {
       expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
     });
 
+    // R5's C5b: at a width (`width`), the framed stage's own plan there, the export's lattice
+    // at W, drawn one to one; at or past the photo's own width the scale path at W / own.
+    const viewAtWidth = (doc, layout, W) => planDocument(doc, layout, { kind: "view", width: W }, { sources: { [photoOf(doc).source.sid]: S1 } });
+
+    it("in a frame at a width draws the stage's own plan there, one to one, not stretched", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id" });
+      const own = viewOf(doc, layout, 1).size.w;
+      const W = Math.floor(own * 0.6);
+      const plan = viewAtWidth(doc, layout, W);
+      const got = await api.renderPreviewAt(null, { width: W });
+      expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
+      expect(plan.size.w).toBe(W);
+      // The photo where the width's plan puts it, in its own px: no scale between.
+      const { place } = imageOf(plan);
+      expect(drawn().find(([what]) => what === "plain")).toEqual(["plain", 0, 0, 300, 240, place.x, place.y, place.w, place.h]);
+      expect(drawn().filter(([what]) => what === "plain")).toHaveLength(1);
+    });
+
+    it("at a width draws its layers on the width's plan, as a save at that width draws them", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id", layers: WORDS });
+      const W = Math.floor(viewOf(doc, layout, 1).size.w * 0.6);
+      const plan = viewAtWidth(doc, layout, W);
+      const got = await api.renderPreviewAt(null, { width: W, layers: true });
+      expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
+      const save = savesDrawing(plan, plan.size.w, plan.size.h);
+      expect(save.words.join()).toMatch(/"Near"/);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
+    });
+
+    it("at or past the photo's own width draws the scale path at W / own, and a width asks for a frame, whole px and no scale", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id" });
+      const own = viewOf(doc, layout, 1).size.w;
+      const W = own + 40;
+      const got = await api.renderPreviewAt(null, { width: W });
+      const atWidth = rec.log.slice();
+      rec.log.length = 0;
+      const scaled = await api.renderPreviewAt(W / own);
+      expect(got).toEqual(scaled);
+      const draws = (log) => log.filter(([, method]) => method === "drawImage").map(([, , ...call]) => call);
+      expect(draws(atWidth)).toEqual(draws(rec.log));
+      await expect(stage().api.renderPreviewAt(null, { width: 300 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(0.5, { width: 300 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(null, { width: 300.5 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(null, { width: 0 })).rejects.toThrow(/a width is whole px/);
+    });
+
     // R5's C4b (audit R5H-1): where the stage has the output with no frame, a part of a px
     // past a whole one: the photo stretched over that box, and the layers drawn for a target
     // there, at its size. The layers are the stage's nodes (the view plan at the photo's own
