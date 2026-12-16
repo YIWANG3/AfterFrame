@@ -215,7 +215,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
           )}
         </MenuItem>
       )}
-      {onReadText && (item.asset_type === "image" || assetIds?.length > 1) && (
+      {onReadText && (
         <MenuItem icon={ScanText} label={t("ocr.read")}
           onClick={() => { onReadText({ assetIds: assetIds?.length ? assetIds : [item.asset_id] }); onClose(); }} />
       )}

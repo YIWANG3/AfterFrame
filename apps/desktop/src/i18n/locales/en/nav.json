@@ -528,6 +528,7 @@
     "clearFileNames": "Remove this list"
   },
   "ocr": {
+    "locked": "Finish or cancel the current recognition task before starting another one or removing text.",
     "title": "Text in photo",
     "read": "Recognize text locally",
     "again": "Recognize again",

@@ -528,7 +528,14 @@ export default function App() {
   const [dropActive, setDropActive] = useState(false);
   const { annotate: runAnnotation } = useAnnotationJob(pushToast, workspace.pokeJobs);
   const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
-  const readingText = workspace.jobs.some((job) => job.jobType === "local_ocr");
+  const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
+  const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
+  useEffect(() => {
+    // Completed rows are already searchable while the worker is paused.
+    if (!pausedTextJob) return;
+    void workspaceRef.current.reloadDetail();
+    void workspaceRef.current.refreshAll({ preserveView: true });
+  }, [pausedTextJob]);
 
   async function recognizeText(options) {
     const catalog = workspace.info?.catalogPath;
@@ -538,6 +545,7 @@ export default function App() {
       if (started?.busy) pushToast({ title: tNav("ocr.busy"), ttl: 4000 });
       else followJob("local_ocr")(started);
     } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
       pushToast({ title: tNav("ocr.failed"), tone: "error", ttl: 6000 });
     }
   }
@@ -553,8 +561,9 @@ export default function App() {
       await api.clearLocalText(assetId);
       if (workspaceRef.current.info?.catalogPath !== catalog) return;
       await workspaceRef.current.refreshAll({ preserveView: true });
-      await workspaceRef.current.reloadDetail();
+      if (workspaceRef.current.info?.catalogPath === catalog) await workspaceRef.current.reloadDetail();
     } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
       pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
     }
   }
@@ -1825,7 +1834,7 @@ export default function App() {
     onAnnotated: () => workspace.reloadDetail?.(),
     onReadText: canReadText ? recognizeText : undefined,
     onRemoveText: removeLocalText,
-    readingText,
+    readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
     onRawSourceChanged: () => workspace.refreshAll(),
@@ -1888,7 +1897,7 @@ export default function App() {
           reorderingCollections={workspace.reorderingCollections}
           onRenameCollection={workspace.renameCollection}
           onDeleteCollection={(id) => deleteFolders([id], { quiet: true })}
-          onReadCollectionText={canReadText ? (collectionId) => recognizeText({ collectionId, includeDescendants: workspace.includeDescendants }) : undefined}
+          onReadCollectionText={canReadText ? (collectionId) => recognizeText({ collectionId, includeDescendants: workspace.readIncludeDescendants() }) : undefined}
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
           onAddToCollection={workspace.addToCollection}

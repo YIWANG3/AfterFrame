@@ -253,7 +253,9 @@ export default function Gallery({
     onContextSelect?.(item.asset_id);
     const hasAudio = item.asset_type === "audio" || (contextAssetIds.length > 1
       && items.some((entry) => entry.asset_type === "audio" && selectedIdSet.has(entry.asset_id)));
-    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio });
+    const hasImage = item.asset_type === "image" || (contextAssetIds.length > 1
+      && items.some((entry) => entry.asset_type === "image" && selectedIdSet.has(entry.asset_id)));
+    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio, hasImage });
   }
 
   useEffect(() => {
@@ -655,7 +657,7 @@ export default function Gallery({
           onEdit={onEdit}
           onCompare={onCompare}
           onCollage={onCollage}
-          onReadText={onReadText}
+          onReadText={contextMenu.hasImage ? onReadText : undefined}
           onAnnotate={(ids, opts) => onAnnotate?.(ids, opts)}
           onFlag={onFlag ? (flag) => onFlag(flag, contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}
           onAddTags={onAddTags ? () => onAddTags(contextMenu.assetIds || [contextMenu.item.asset_id]) : undefined}

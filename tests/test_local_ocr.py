@@ -124,6 +124,36 @@ class LocalTextTests(unittest.TestCase):
         self.assertEqual(result["recognized"], 1)
         self.assertEqual(self.query(search="station"), ["a"])
 
+    def test_transparency_and_missing_unknown_extension_do_not_hide_text(self):
+        path = self.root / "a.png"
+        image = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+        image.putpixel((10, 10), (0, 0, 0, 255))
+        image.save(path)
+        self.db.execute("UPDATE assets SET fingerprint=?, file_size=?, modified_time=? WHERE asset_id='a'",
+                        (quick_fingerprint(path), path.stat().st_size, iso_mtime(path)))
+        self.db.execute("UPDATE assets SET canonical_path=? WHERE asset_id='b'", (str(self.root / "missing"),))
+        reader = Mock(return_value=("station", "test"))
+        result = self.process(self.start(asset_ids=["b", "a"]), reader)
+        self.assertEqual((result["unavailable"], result["recognized"]), (1, 1))
+        pixels = reader.call_args.args[0]
+        self.assertEqual(pixels.getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(pixels.getpixel((10, 10)), (0, 0, 0))
+
+    def test_load_reader_only_when_needed_and_report_missing_backend(self):
+        with patch("media_workspace.local_ocr._reader", return_value=lambda _: ("", "test")) as factory:
+            run_local_ocr_job(self.db, self.start(asset_ids=["a", "b"]))
+            factory.assert_called_once()
+            factory.reset_mock()
+            run_local_ocr_job(self.db, self.start(collection_id="album"))
+            run_local_ocr_job(self.db, self.start(collection_id="missing"))
+            factory.assert_not_called()
+        job = self.start(asset_ids=["c"])
+        with patch("media_workspace.local_ocr._reader", side_effect=ImportError("private", name="onnxruntime")):
+            with self.assertRaises(ImportError):
+                run_local_ocr_job(self.db, job)
+        self.assertEqual(get_job(self.db, job)["error"], "ImportError: onnxruntime")
+        self.assertEqual(get_job(self.db, job)["status"], "failed")
+
     def test_catalog_refresh_during_recognition_discards_the_result(self):
         def refresh(_):
             self.db.execute("UPDATE assets SET modified_time='new' WHERE asset_id='c'")

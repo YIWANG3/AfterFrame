@@ -42,6 +42,7 @@ export default function LocalTextSection({ detail, onRead, onClear, busy, pushTo
           {record && <button type="button" aria-label={t("clear")} title={t("clear")} disabled={busy}
             className={action + " ml-auto text-muted"} onClick={() => onClear(detail.asset_id)}><Trash2 size={13} /></button>}
         </div>
+        {busy && <p className="text-[11px] leading-relaxed text-muted">{t("locked")}</p>}
         {record && <div className="text-[10px] leading-normal text-muted2">
           {[t("source"), record.engine, formatBytes(record.bytes)].filter(Boolean).join(" · ")}
         </div>}

@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,7 @@ def _reader() -> Reader:
     raise RuntimeError("Local text recognition unavailable")
 
 
-def _one(connection: sqlite3.Connection, asset_id: str, read: Reader, force: bool) -> str:
+def _one(connection: sqlite3.Connection, asset_id: str, get_reader: Callable[[], Reader], force: bool) -> str:
     row = connection.execute("""
         SELECT a.canonical_path, a.fingerprint, a.file_size, a.modified_time,
                EXISTS (SELECT 1 FROM asset_local_text t WHERE t.asset_id = a.asset_id
@@ -67,12 +68,14 @@ def _one(connection: sqlite3.Connection, asset_id: str, read: Reader, force: boo
                    AND t.modified_time = a.modified_time) AS current
         FROM assets a WHERE a.asset_id = ? AND a.asset_type = 'image'
     """, (asset_id,)).fetchone()
-    if not row or is_raw_file(Path(row["canonical_path"])):
+    if not row:
         return "skipped"
     if row["current"] and not force:
         return "cached"
     path = Path(row["canonical_path"])
     try:
+        if is_raw_file(path):
+            return "skipped"
         before = path.stat()
         if before.st_size != row["file_size"]:
             return "changed"
@@ -83,13 +86,30 @@ def _one(connection: sqlite3.Connection, asset_id: str, read: Reader, force: boo
             return "changed"
         with Image.open(path) as source:
             source.thumbnail((2400, 2400))
-            image = ImageOps.exif_transpose(source).convert("RGB")
+            upright = ImageOps.exif_transpose(source)
+            if upright.has_transparency_data:
+                # Dropping alpha from black letters on transparent black
+                # produces a solid black rectangle. Read them on paper.
+                rgba = upright.convert("RGBA")
+                image = Image.new("RGB", rgba.size, "white")
+                image.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                image = upright.convert("RGB")
+    except (FileNotFoundError, PermissionError, NotADirectoryError):
+        return "unavailable"
+    except Exception:
+        return "failed"
+
+    # A missing engine is a job failure, not a bad photo. Only load it
+    # after finding the first uncached, readable image in this batch.
+    read = get_reader()
+    try:
         text, engine = read(image)
         after = path.stat()
     except (FileNotFoundError, PermissionError, NotADirectoryError):
         return "unavailable"
     except Exception:
-        # Decoders and both native backends have their own exception types.
+        # Both native backends have their own exception types.
         # Isolate a bad image, but never swallow a database write failure.
         return "failed"
     if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
@@ -149,7 +169,7 @@ def run_local_ocr_job(connection: sqlite3.Connection, job_id: str) -> dict[str, 
         update_job(connection, job_id, payload=payload, result=result)
         register_heif()
         gate = _ProgressGate()
-        read = _reader()
+        get_reader = cache(_reader)
         for index in range(result.get("processed", 0), len(ids)):
             if is_cancel_requested(connection, job_id):
                 raise JobCancelled(job_id)
@@ -161,7 +181,7 @@ def run_local_ocr_job(connection: sqlite3.Connection, job_id: str) -> dict[str, 
                                result=result, progress=progress, commit=False)
                 return result
             space.check_catalog()
-            outcome = _one(connection, ids[index], read, force)
+            outcome = _one(connection, ids[index], get_reader, force)
             result[outcome] = result.get(outcome, 0) + 1
             result["processed"] = index + 1
             progress = (index + 1) / len(ids)
@@ -175,7 +195,14 @@ def run_local_ocr_job(connection: sqlite3.Connection, job_id: str) -> dict[str, 
         status = "cancelled"
     except Exception as exc:
         connection.rollback()
-        update_job(connection, job_id, status="failed", payload={}, result=result, error_text=type(exc).__name__)
+        # Expose missing modules and native loader error codes without
+        # recording image paths or the text of an exception.
+        error = type(exc).__name__
+        if isinstance(exc, ImportError) and exc.name:
+            error += f": {exc.name}"
+        if code := getattr(exc, "winerror", None):
+            error += f" (WinError {code})"
+        update_job(connection, job_id, status="failed", payload={}, result=result, error_text=error)
         raise
     result.pop("current_phase", None)
     update_job(connection, job_id, status=status, payload={}, result=result, progress=progress)
