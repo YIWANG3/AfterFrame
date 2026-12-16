@@ -18,6 +18,7 @@ app settings are the default and do not need a repeated label:
 | General | Language | Global | app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
 | Keyboard Shortcuts | Rebound keys (overrides of `shared/shortcuts.mjs`'s defaults; the native menu's accelerators follow) | Global | `shortcuts` in app `settings.json` (web: `afterframe.shortcuts` in `localStorage`); in `.afsettings` under General |
+| Keyboard Shortcuts | Tag shortcuts for selected photos and the lightbox (desktop) | Current Catalog | `tag_shortcuts` in `app_settings` in `.afcatalog/catalog.sqlite3` |
 | AI Annotation | Provider list, active provider, behavior | Global | app `settings.json` |
 | AI Annotation | Provider credentials | Global | encrypted app `settings.json` |
 | AI Repaint | Providers, models, credentials | Global | app `settings.json` |
@@ -26,6 +27,19 @@ app settings are the default and do not need a repeated label:
 | Library | Depth, sticker, and video-proxy caches | Global | app support directories |
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |
 | Integrations | Detected external editors | Global | detected at runtime |
+
+## Tag shortcuts
+
+In **Settings → Shortcuts → Tag shortcuts**, choose an existing tag and press
+an unused key. The shortcut adds the tag to the selection, or just the photo
+in the lightbox. Undo in the notification removes only the newly added tags.
+The original T and Shift+T dialogs are unchanged.
+
+A rename keeps the shortcut. A merge keeps the target's key if it has one,
+otherwise it takes the first available source key. Deleting a tag clears its
+shortcut. Restoring app shortcuts leaves catalog bindings in place. Where a
+restored key or a different computer's app shortcut conflicts, the app shortcut
+wins and Settings marks the tag binding until you choose a new key.
 
 ## Export presets
 

@@ -506,6 +506,14 @@
     "followBrand": "Brand's"
   },
   "shortcuts": {
+    "tagTitle": "Tag shortcuts",
+    "tagHint": "Press a key to add a tag to selected photos or the photo in the lightbox.",
+    "chooseTag": "Choose a tag",
+    "searchTag": "Search tags",
+    "noMatchingTags": "No available tags match.",
+    "noTags": "Add a tag to a photo first.",
+    "tagConflict": "This key already adds “{{tag}}”. Choose another key or remove that shortcut.",
+    "resetExceptTags": "App shortcuts will return to their defaults. Tag shortcuts stay with this catalog.",
     "intro": "Click a key to change it, then press the new keys; Esc cancels. Keys in grey belong to the system or are fixed, and can't be changed.",
     "resetAll": "Restore Defaults",
     "resetAllTitle": "Restore all shortcuts?",

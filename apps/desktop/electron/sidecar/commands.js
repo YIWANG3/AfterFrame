@@ -590,6 +590,20 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["remove-asset-tag", "--asset-id", String(assetId), "--tag", String(tag)]);
     },
 
+    tagShortcuts({ tag, binding } = {}) {
+      const argv = ["tag-shortcuts"];
+      if (tag) argv.push(`--tag=${tag}`);
+      if (binding) argv.push(`--binding=${binding}`);
+      return callJson(argv);
+    },
+
+    applyTagShortcut({ assetIds, tag, binding, undoAt }) {
+      const argv = ["apply-tag-shortcut", `--tag=${tag}`, `--binding=${binding}`];
+      for (const id of assetIds) argv.push(`--asset-id=${id}`);
+      if (undoAt != null) argv.push(`--undo-at=${undoAt}`);
+      return callJson(argv);
+    },
+
     // The library's tags by group with use counts (db/tags.py list_tags_grouped):
     // { count, groups: [{group_id, name, kind, ai_fill, tags: [{tag, count, pinned, aliases}]}], ungrouped: [...] }.
     // `limit` caps each group's list; `query` narrows; `group` is one id or "ungrouped".

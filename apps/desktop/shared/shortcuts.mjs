@@ -384,7 +384,7 @@ export function findConflicts(binding, actionId, overrides, platform) {
 }
 
 // "KeyP" → "Shift+KeyP"; null when the binding already holds Shift.
-function shiftedBinding(binding) {
+export function shiftedBinding(binding) {
   const parsed = parseBinding(binding);
   if (!parsed?.code || parsed.modifiers.includes("Shift")) return null;
   return normalizeBinding([...parsed.modifiers, "Shift", parsed.code].join("+"));

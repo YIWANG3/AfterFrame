@@ -175,6 +175,14 @@
   },
   "smartCollectionRulesLost": "筛选条件没有存进去。请完全退出并重新打开 AfterFrame,再保存一次。",
   "flagFailed": "旗标保存失败",
+  "tagShortcut": {
+    "added_one": "已给 1 张照片添加「{{tag}}」",
+    "added_other": "已给 {{count}} 张照片添加「{{tag}}」",
+    "already": "所选照片已有「{{tag}}」标签",
+    "changed": "标签或快捷键已更改",
+    "loadFailed": "无法读取标签快捷键",
+    "saveFailed": "无法保存标签快捷键"
+  },
   "batchTags": {
     "added_one": "已给 {{count}} 张照片添加标签",
     "added_other": "已给 {{count}} 张照片添加标签",

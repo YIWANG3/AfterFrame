@@ -97,9 +97,17 @@ let groupsInflight = null;
 let tagIndex = null; // Map(tag → {group_id, pinned, aliases}); null = not known
 let indexInflight = null;
 
+let tagEdits = 0;
+
+// Changes to tag names and membership, not every Inspector cache fill.
+export function useTagEdits() {
+  return useSyncExternalStore(subscribe, () => tagEdits, () => tagEdits);
+}
+
 // Groups changed, or tags were edited at the library level (moved, merged,
 // renamed, pinned): both lists are fetched again on the next look.
 export function invalidateTagGroups() {
+  tagEdits++;
   groups = null;
   tagIndex = null;
   notify();

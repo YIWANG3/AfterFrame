@@ -132,6 +132,12 @@ export default function useAssetMutations(bridgeRef) {
     return result;
   }
 
+  async function applyTagShortcut(options) {
+    const result = await api.applyTagShortcut(options);
+    if (result?.asset_ids?.length) afterTagWrite(bridgeRef.current, result.asset_ids);
+    return result;
+  }
+
   function afterTagWrite(bridge, targetIds) {
     invalidateTags(targetIds);
     bridge.loadFacetValues();
@@ -245,6 +251,7 @@ export default function useAssetMutations(bridgeRef) {
     setAssetRating,
     setAssetFlag,
     setAssetDescription,
+    applyTagShortcut,
     addTagsToAssets,
     removeTagsFromAssets,
     dropLoadedItems,

@@ -841,6 +841,16 @@ def build_parser() -> argparse.ArgumentParser:
     remove_tag_p.add_argument("--asset-id", required=True)
     remove_tag_p.add_argument("--tag", required=True)
 
+    keys_p = subparsers.add_parser("tag-shortcuts", parents=[common])
+    keys_p.add_argument("--tag")
+    keys_p.add_argument("--binding", help="Omit to clear the given tag's shortcut")
+
+    apply_key_p = subparsers.add_parser("apply-tag-shortcut", parents=[common])
+    apply_key_p.add_argument("--asset-id", action="append", required=True)
+    apply_key_p.add_argument("--tag", required=True)
+    apply_key_p.add_argument("--binding", required=True)
+    apply_key_p.add_argument("--undo-at")
+
     # The library's tags by group with use counts (db/tags.py): the Tags
     # page and MCP list_tags. --limit caps each group's list.
     list_tags_p = subparsers.add_parser("list-tags", parents=[common])
@@ -1429,6 +1439,21 @@ def _cmd_pin_tag(args, connection, catalog, parser):
 def _cmd_regroup_tags(args, connection, catalog, parser):
     from .db import tags as _tags
     print(json.dumps(_tags.regroup_by_vocabulary(connection), ensure_ascii=False))
+    return 0
+
+
+def _cmd_tag_shortcuts(args, connection, catalog, parser):
+    from .db import tag_shortcuts
+    keys = (tag_shortcuts.bindings(connection) if args.tag is None
+            else tag_shortcuts.assign(connection, args.tag, args.binding))
+    print(json.dumps(keys, ensure_ascii=False))
+    return 0
+
+
+def _cmd_apply_tag_shortcut(args, connection, catalog, parser):
+    from .db import tag_shortcuts
+    result = tag_shortcuts.apply(connection, args.asset_id, args.tag, args.binding, args.undo_at)
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 
@@ -2568,6 +2593,8 @@ COMMAND_HANDLERS = {
     "remove-asset-tag": _cmd_remove_asset_tag,
     "remove-asset-tags": _cmd_remove_asset_tags,
     "list-selection-tags": _cmd_list_selection_tags,
+    "tag-shortcuts": _cmd_tag_shortcuts,
+    "apply-tag-shortcut": _cmd_apply_tag_shortcut,
     "list-tags": _cmd_list_tags,
     "list-tag-groups": _cmd_list_tag_groups,
     "manage-tag-groups": _cmd_manage_tag_groups,
