@@ -758,3 +758,71 @@ test("11: a text ending in a line break: its box as tall as the canvas's block, 
   expect((await state()).layers.find(({ id }) => id === "t").text).toBe("Hello\n");
   await against("an Enter typed at its end, done");
 });
+
+// ── 12: in a frame, the caret ─────────────────────────────────────────────────
+
+// In a frame the stage is the export's lattice at its width (R5's C5b): the canvas draws the
+// words on the file's W, and the editor is put where it draws them (LayerCanvas's
+// placeTyped), the output's box then whole screen px wide with no part of a px left at its
+// far edge. Bar-id's model line on a camera's photo larger than the stage, and a text on
+// solid margins, each typed into: the caret between the glyphs as near as 5's (caretLimit),
+// up and down a screen px.
+test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's model line, and a text on solid margins", async () => {
+  test.setTimeout(120_000);
+  const camera = path.join(tmp, "camera-large.jpg");
+  await sharp({ create: { width: 3600, height: 2400, channels: 3, background: { r: GREY, g: GREY, b: GREY } } })
+    .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } })
+    .jpeg({ quality: 95 }).toFile(camera);
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), camera);
+  await expect.poll(async () => !!(await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), camera))?.image_metadata?.camera_model, { timeout: 20_000 }).toBe(true);
+  const dpr = await dprOf();
+  const limit = caretLimit(dpr);
+  const problems = [];
+  // The text's size as the canvas has it on the output (traceLayerCanvas's sizes: the plan's
+  // node, its size against the photo's width put on the artboard's), which caretsOf measures
+  // the line at; the rest of its fields as put, a template's weight and line height its
+  // drawing's (layerRaster's) own where it leaves them.
+  const asDrawn = async (id, layer) => {
+    const { sizes } = await backdoor("traceLayerCanvas", true);
+    await backdoor("traceLayerCanvas", false);
+    return { ...layer, fontSize: sizes[id], fontWeight: layer.fontWeight ?? (layer.bold ? 700 : 400), lineHeight: layer.lineHeight ?? 1.2 };
+  };
+  const read = async (what, id, put) => {
+    const layer = await asDrawn(id, put);
+    await typeIn(id);
+    await ctx.window.keyboard.type("e");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const { stageLattice } = await state();
+    if (!stageLattice?.exact) problems.push(`${what}: not on the export's lattice`);
+    const worst = worstOf(await caretsOf(id, layer));
+    note(`12 ${what} (dpr ${dpr}, W ${stageLattice?.W})`, worst);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf(id)).toHaveCount(0);
+    if (limit !== null && worst.dx > limit) problems.push(`${what}: along the line ${worst.dx} css px`);
+    if (worst.top > 1 / dpr || worst.bottom > 1 / dpr) problems.push(`${what}: up and down ${worst.top}, ${worst.bottom} css px`);
+  };
+
+  const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), camera);
+  await openEditorOn(ctx.window, row, "frame");
+  await backdoor("applyFramePreset", "bar-id");
+  const model = "frame/model";
+  await expect(wrapper(model)).toBeAttached();
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  const layer = (await backdoor("getFrameLayers")).find(({ id }) => id === model);
+  await read("bar-id's model line", model, layer);
+  await closeEditor(ctx.window);
+
+  await openEditorOn(ctx.window, camera, "frame");
+  await backdoor("setPad", { top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 });
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
+  await openTool(ctx.window, "text");
+  const words = text("t", { align: "left", fontSize: 96, text: "Hamburgefonstiv quick", x: 0.4, y: 0.4 });
+  await putLayers([words]);
+  await settled();
+  await read("a text on solid margins", "t", words);
+  expect(problems).toEqual([]);
+});

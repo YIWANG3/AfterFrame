@@ -31,7 +31,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
-const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, sizeWindow } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
@@ -96,6 +96,9 @@ test.beforeAll(async () => {
     // A camera's (14, 15): one of a few px, of the paper's shape (R5's 乙7), and one as large.
     tinyCamera: ["tiny-camera.jpg", { width: 41, height: 26, grey: MID, camera: true }],
     camera: ["camera.jpg", { width: 1600, height: 1000, grey: PAPER, camera: true }],
+    // A camera's, larger than the artboard is on any stage here (17): the stage's lattice
+    // is below the photo's own width.
+    largeCamera: ["large-camera.jpg", { width: 1600 * LARGE, height: 1000 * LARGE, grey: PAPER, camera: true }],
     // One of a few px in a frame (16), of the shape of 173's case 13's.
     tiny: ["tiny.png", { width: 41, height: 27, grey: MID }],
     // Mid's, LARGE times as large (3): wider than the output on any stage here, so that a
@@ -109,7 +112,7 @@ test.beforeAll(async () => {
     await registerPhoto(ctx.window, photos[key]);
   }
   // A template and a bound text read the camera off the catalog's record.
-  for (const key of ["tinyCamera", "camera"]) {
+  for (const key of ["tinyCamera", "camera", "largeCamera"]) {
     await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[key]))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
   }
   compositing = (await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus())).gpu_compositing;
@@ -1550,5 +1553,307 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
   expect(cut.drawn, "the layer drawn, red").not.toBe(null);
   hold("the depth's cut", { across: round(cut.stage - cut.drawn) });
   await backdoor("setTestLayers", []);
+  expect(problems).toEqual([]);
+});
+
+// ── 17: in a frame, the stage on the file's lattice ───────────────────────────
+
+// R5's C5b (the owner's decision, 2026-12-16): in a frame the stage draws the artboard as a
+// file saved at its width on the screen is drawn, the save's plan at that width one to one
+// (stageLattice): W × H of the screen's px where stageRect has it, the frame's canvas so large
+// and there, the layer canvas's view the same box. It settles on that lattice 150 ms after a
+// zoom, a window resize or the layers panel moved the artboard (useStageWidth); while the
+// gesture goes on both canvases are stretched onto the layout's box by one map and nothing is
+// made. A pan keeps W. Past the photo's own width, or past 4096 px a side or 16 MP, the stage
+// is today's stretch (owner's Q4, until C6). Read here, in css px of the page, by a reader
+// put on the page once: the frame's canvas's box and backing, the layer canvas's view and
+// counts, the stage's lattice, and `c`, where the viewport's corner is off the screen's px
+// (0 in the windows the specs run in; at a UI zoom it need not be).
+async function installStageReader() {
+  await ctx.window.evaluate(() => {
+    window.__stageNow = async () => {
+      const t = window.__afterframeTest;
+      const s = await t.getState();
+      const viewport = document.querySelector("[data-editor-viewport]");
+      const origin = viewport.getBoundingClientRect();
+      const canvases = viewport.querySelectorAll("canvas[data-plan-canvas]");
+      const r = canvases[0]?.getBoundingClientRect() ?? null;
+      const dpr = window.devicePixelRatio;
+      const lc = t.getLayerCanvas();
+      const hit = document.querySelector('[data-editor-layer-wrapper="words"] > div')?.getBoundingClientRect() ?? null;
+      const box = (b) => b && { x: b.x, y: b.y, width: b.width, height: b.height };
+      return {
+        dpr, canvases: canvases.length, view: { x: origin.left, y: origin.top },
+        c: { x: (Math.round(origin.left * dpr) - origin.left * dpr) / dpr, y: (Math.round(origin.top * dpr) - origin.top * dpr) / dpr },
+        lattice: s.stageLattice, stageRect: s.stageRect, outputRect: s.outputRect, scale: s.viewTransform?.scale ?? 1,
+        painted: box(r), backing: canvases[0] ? [canvases[0].width, canvases[0].height] : null,
+        layers: lc && {
+          view: lc.view, rasters: lc.rasters, draws: lc.draws, transformed: lc.transformed, settled: lc.settled,
+          words: lc.nodes.find((n) => n.id === "words")?.box ?? null, nodes: lc.nodes.length,
+        },
+        hit: box(hit), plan: t.getPlanCanvas(),
+      };
+    };
+  });
+}
+const stageNow = () => ctx.window.evaluate(() => window.__stageNow());
+const pageBox = (now) => now.lattice.exact
+  ? { x: now.view.x + now.stageRect.x + now.c.x, y: now.view.y + now.stageRect.y + now.c.y, width: now.lattice.W / now.dpr, height: now.lattice.H / now.dpr }
+  : null;
+// What a frame's canvas is given past the lattice (render/artboardBacking.js): the box on the
+// screen's px, made smaller to 4096 px a side and 16 MP.
+function backingPast(rect, dpr) {
+  const [w, h] = [rect.width * dpr, rect.height * dpr];
+  const k = Math.min(1, 4096 / Math.max(w, h), Math.sqrt(16e6 / (w * h)));
+  return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+}
+// Settled: the stage's width (stageLattice.settled), the layer canvas and the frame's picture.
+async function stageSettled() {
+  await settle();
+  await expect.poll(async () => (await backdoor("getPlanCanvas")).settled, { timeout: 10_000 }).toBe(true);
+  await expect.poll(async () => (await state()).stageLattice?.settled ?? true, { timeout: 10_000 }).toBe(true);
+  await settle();
+}
+// `count` wheel events at the artboard's middle, 8 ms apart (as wheelZoom and the bench's go),
+// read two frames after the last: well inside the 150 ms the stage settles after.
+function wheelGesture(at, count, deltaY) {
+  return ctx.window.evaluate(async ({ p, n, d }) => {
+    for (let i = 0; i < n; i++) {
+      document.elementFromPoint(p.x, p.y).dispatchEvent(new WheelEvent("wheel", {
+        deltaY: d, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, composed: true,
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 8));
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.__stageNow();
+  }, { p: at, n: count, d: deltaY });
+}
+const middleOfStage = async () => {
+  const now = await stageNow();
+  return { x: now.view.x + now.outputRect.x + now.outputRect.width / 2, y: now.view.y + now.outputRect.y + now.outputRect.height / 2 };
+};
+
+test("17: in a frame, the stage is drawn on the file's lattice at the width it has: after a zoom, a pan, the layers panel and a window resize", async () => {
+  test.setTimeout(300_000);
+  await open(photos.largeCamera, "frame", { record: true });
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", "bar-id");
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await openTool(ctx.window, "text");
+  const framed = (await state()).layers.filter((l) => l.fromPreset);
+  await putLayers([
+    ...framed,
+    {
+      id: "glowing", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.7, y: 0.4,
+      rotation: 0, opacity: 100, zPosition: 1, ...glowOf(16, 2),
+    },
+    text("words", { text: "Lattice", fontSize: 120, x: 0.3, y: 0.4 }),
+  ]);
+  await installStageReader();
+  await stageSettled();
+  const problems = [];
+  const readings = {};
+  // Settled on the lattice: W the artboard's width on the screen's px, the canvas W × H where
+  // stageRect has it, the layer canvas's view that box.
+  const onLattice = (what, now) => {
+    const { lattice: L } = now;
+    if (!L?.exact) return problems.push(`${what}: not on the export's lattice (${JSON.stringify(L)})`);
+    const W = Math.round(now.outputRect.width * now.dpr);
+    if (L.W !== W) problems.push(`${what}: W ${L.W}, the artboard ${W} screen px wide`);
+    if (now.canvases !== 1) problems.push(`${what}: ${now.canvases} canvases paint the artboard`);
+    if (now.backing[0] !== L.W || now.backing[1] !== L.H) problems.push(`${what}: the frame's canvas ${now.backing.join(" × ")}, not ${L.W} × ${L.H}`);
+    const box = pageBox(now);
+    for (const side of ["x", "y", "width", "height"]) {
+      if (!(Math.abs(now.painted[side] - box[side]) <= 1e-3)) problems.push(`${what}: the frame's canvas ${side} ${now.painted[side]}, stageRect's ${box[side]}`);
+      if (!(Math.abs(now.layers.view[side] - box[side]) <= 1e-3)) problems.push(`${what}: the layer canvas's view ${side} ${now.layers.view[side]}, stageRect's ${box[side]}`);
+    }
+    return null;
+  };
+  const r = (b) => b && Object.fromEntries(Object.entries(b).map(([k, v]) => [k, round(v, 4)]));
+
+  // At the fit: H the file's at W, saved once.
+  let now = await stageNow();
+  onLattice("at the fit", now);
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].export.scale = { mode: "width", px: now.lattice.W };
+  await backdoor("loadDocument", doc);
+  await stageSettled();
+  const file = path.join(tmp, "lattice.png");
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  const saved = await sharp(file).metadata();
+  readings.fit = { W: now.lattice.W, H: now.lattice.H, file: [saved.width, saved.height], dpr: now.dpr, c: now.c };
+  if (saved.width !== now.lattice.W || saved.height !== now.lattice.H) problems.push(`at the fit: the file ${saved.width} × ${saved.height}, the stage ${now.lattice.W} × ${now.lattice.H}`);
+  await stageSettled();
+
+  // A zoom: three wheel events, read two frames after (the stage not settled yet), then settled.
+  // In the gesture nothing is made and the frame's picture is not drawn; the two canvases are
+  // on the layout's box by one map, the words' node where their hit box is. Settled: one draw
+  // of the frame's picture, each node's picture made once at its new density, one compose.
+  let mid = null;
+  for (let tries = 0; tries < 3 && !mid; tries++) {
+    const before = await stageNow();
+    const at = await middleOfStage();
+    const during = await wheelGesture(at, 3, tries % 2 ? 30 : -30);
+    await stageSettled();
+    const after = await stageNow();
+    if (during.lattice?.settled !== false) continue;
+    mid = { before, during, after };
+  }
+  expect(mid, "a gesture read before the stage settled, in three tries").not.toBe(null);
+  {
+    const { before, during, after } = mid;
+    const d = during.dpr;
+    const layout = { x: during.view.x + during.outputRect.x + during.c.x, y: during.view.y + during.outputRect.y + during.c.y, width: during.outputRect.width, height: during.outputRect.height };
+    readings.gesture = {
+      W: [before.lattice.W, during.lattice.W, after.lattice.W], painted: r(during.painted), layout: r(layout), layerView: r(during.layers.view),
+      words: { node: r(during.layers.words), hit: r(during.hit) },
+      draws: [before.plan.draws, during.plan.draws, after.plan.draws], rasters: [before.layers.rasters, during.layers.rasters, after.layers.rasters],
+      layerDraws: [before.layers.draws, during.layers.draws, after.layers.draws], nodes: after.layers.nodes,
+    };
+    if (during.plan.draws !== before.plan.draws) problems.push(`in the gesture: the frame's picture drawn ${during.plan.draws - before.plan.draws} times`);
+    if (during.layers.rasters !== before.layers.rasters) problems.push(`in the gesture: ${during.layers.rasters - before.layers.rasters} pictures made`);
+    for (const side of ["x", "y", "width", "height"]) {
+      if (!(Math.abs(during.painted[side] - layout[side]) <= 0.5 / d + 1e-6)) problems.push(`in the gesture: the frame's canvas ${side} ${during.painted[side]}, the layout's ${layout[side]}`);
+    }
+    const [a, b] = [sides(during.layers.view), sides(during.painted)];
+    for (const side of Object.keys(a)) {
+      if (!(Math.abs(a[side] - b[side]) <= 0.5 / d + 1e-6)) problems.push(`in the gesture: the layer canvas's ${side} ${a[side]}, the frame's ${b[side]}`);
+    }
+    if (during.layers.transformed !== true) problems.push("in the gesture: the layer canvas not stretched");
+    const centre = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+    const [n, h] = [centre(during.layers.words), centre(during.hit)];
+    if (Math.hypot(n[0] - h[0], n[1] - h[1]) > 1) problems.push(`in the gesture: the words' node ${n} from their hit box ${h}`);
+    if (after.lattice.W === before.lattice.W) problems.push("the zoom did not change W");
+    if (after.plan.draws - before.plan.draws !== 1) problems.push(`settled: the frame's picture drawn ${after.plan.draws - before.plan.draws} times, not once`);
+    if (after.layers.rasters - before.layers.rasters !== after.layers.nodes) problems.push(`settled: ${after.layers.rasters - before.layers.rasters} pictures made for ${after.layers.nodes} nodes`);
+    // Composed once, as the stage settles on its new lattice (LayerCanvas's `settled`): not
+    // once when its own hold of the zoom ends and again when the plan at the new W comes.
+    if (after.layers.draws - before.layers.draws !== after.layers.nodes) problems.push(`settled: ${after.layers.draws - before.layers.draws} nodes drawn, not one compose of ${after.layers.nodes}`);
+    onLattice("after a zoom", after);
+  }
+
+  // A pan: W kept, nothing drawn or made, the canvas moved by whole screen px.
+  {
+    const before = await stageNow();
+    const at = await middleOfStage();
+    await ctx.window.mouse.move(at.x, at.y);
+    await ctx.window.mouse.wheel(41, 0);
+    await stageSettled();
+    const after = await stageNow();
+    const moved = { x: (after.painted.x - before.painted.x) * after.dpr, y: (after.painted.y - before.painted.y) * after.dpr };
+    readings.pan = { W: [before.lattice.W, after.lattice.W], moved: r(moved), draws: after.plan.draws - before.plan.draws, rasters: after.layers.rasters - before.layers.rasters };
+    if (!moved.x && !moved.y) problems.push("the pan did not move the stage");
+    if (after.lattice.W !== before.lattice.W || after.lattice.H !== before.lattice.H) problems.push("a pan changed W × H");
+    if (after.plan.draws !== before.plan.draws) problems.push("a pan drew the frame's picture");
+    if (after.layers.rasters !== before.layers.rasters) problems.push("a pan made pictures");
+    for (const axis of ["x", "y"]) if (Math.abs(moved[axis] - Math.round(moved[axis])) > 1e-3) problems.push(`a pan moved the canvas ${moved[axis]} screen px along ${axis}`);
+    onLattice("after a pan", after);
+  }
+
+  // The layers panel the other way.
+  const panelWas = (await state()).layersPanel.open;
+  try {
+    await backdoor("setLayersPanel", !panelWas);
+    await expect.poll(async () => (await state()).layersPanel.shown).toBe(!panelWas);
+    await stageSettled();
+    now = await stageNow();
+    readings.panel = { open: !panelWas, W: now.lattice?.W, H: now.lattice?.H };
+    onLattice(`the layers panel ${panelWas ? "closed" : "open"}`, now);
+  } finally {
+    await backdoor("setLayersPanel", panelWas);
+  }
+  await stageSettled();
+
+  // The window made smaller.
+  const win = await ctx.app.browserWindow(ctx.window);
+  const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+  try {
+    await sizeWindow(ctx.app, ctx.window, [was.size[0] - 80, was.size[1] - 50]);
+    await stageSettled();
+    now = await stageNow();
+    readings.resized = { window: [was.size[0] - 80, was.size[1] - 50], W: now.lattice?.W, H: now.lattice?.H };
+    onLattice("the window made smaller", now);
+  } finally {
+    await sizeWindow(ctx.app, ctx.window, was.size, was.minimum);
+  }
+  await stageSettled();
+
+  // At a UI zoom (127's interfaceScale): the screen's px a part of a css px off the page's.
+  const interfaceScale = (factor) => ctx.app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f), factor);
+  try {
+    await interfaceScale(1.1);
+    await expect.poll(() => ctx.window.evaluate(() => window.devicePixelRatio)).not.toBe(readings.fit.dpr);
+    await stageSettled();
+    now = await stageNow();
+    const d = now.dpr;
+    const corners = { frame: [now.painted.x * d, now.painted.y * d], layers: [now.layers.view.x * d, now.layers.view.y * d] };
+    readings.uiZoom = { dpr: d, c: r(now.c), corners: Object.fromEntries(Object.entries(corners).map(([k, v]) => [k, v.map((x) => round(x, 4))])), W: now.lattice?.W, backing: now.backing };
+    for (const [what, xy] of Object.entries(corners)) {
+      for (const v of xy) if (Math.abs(v - Math.round(v)) > 1e-3) problems.push(`at a UI zoom of 1.1: the ${what} canvas's corner at ${v} screen px`);
+    }
+    for (const i of [0, 1]) if (Math.abs(corners.frame[i] - corners.layers[i]) > 0.5) problems.push(`at a UI zoom of 1.1: the two canvases' corners ${corners.frame[i]} and ${corners.layers[i]}`);
+    if (!now.lattice?.exact) problems.push("at a UI zoom of 1.1: not on the export's lattice");
+    else if (now.backing[0] !== now.lattice.W || now.backing[1] !== now.lattice.H) problems.push(`at a UI zoom of 1.1: the frame's canvas ${now.backing.join(" × ")}, not ${now.lattice.W} × ${now.lattice.H}`);
+  } finally {
+    await interfaceScale(1);
+  }
+  await expect.poll(() => ctx.window.evaluate(() => window.devicePixelRatio)).toBe(readings.fit.dpr);
+  await stageSettled();
+
+  // Past the photo's own width: today's stretch, the native plan on a canvas of the box.
+  {
+    const at = await middleOfStage();
+    let past = null;
+    for (let i = 0; i < 16 && !past; i++) {
+      await zoomAt(at, (await stageNow()).scale * 1.15);
+      await stageSettled();
+      const step = await stageNow();
+      if (!step.lattice?.exact) past = step;
+    }
+    expect(past, "zoomed past the photo's own width").not.toBe(null);
+    const box = backingPast(past.outputRect, past.dpr);
+    readings.pastOwn = { W: past.lattice?.W, onScreen: Math.round(past.outputRect.width * past.dpr), backing: past.backing, box };
+    if (past.lattice.W > Math.round(past.outputRect.width * past.dpr)) problems.push(`past its own width: W ${past.lattice.W} is wider than the artboard on the screen`);
+    if (past.backing[0] !== box[0] || past.backing[1] !== box[1]) problems.push(`past its own width: the frame's canvas ${past.backing.join(" × ")}, not ${box.join(" × ")}`);
+  }
+
+  // Past the caps (4096 px a side, 16 MP) below the photo's own width: 6000 × 4000 in a solid
+  // margin. Zoomed to 70 % of its width, then in steps to 99 %: the native plan each time (W
+  // its own), not on a lattice, and the frame's picture not drawn again (its canvas at the cap).
+  {
+    const big = path.join(tmp, "big.png");
+    await sharp({ create: { width: 6000, height: 4000, channels: 3, background: { r: MID, g: MID, b: MID } } }).png().toFile(big);
+    await registerPhoto(ctx.window, big);
+    await open(big, "frame");
+    await backdoor("setPad", { top: FRAMED_PAD, right: FRAMED_PAD, bottom: FRAMED_PAD, left: FRAMED_PAD });
+    await expect.poll(async () => (await state()).canvasPad?.bottom).toBe(FRAMED_PAD);
+    await openTool(ctx.window, "text");
+    await stageSettled();
+    const at = await middleOfStage();
+    const toWidth = async (W) => {
+      const s = await stageNow();
+      await zoomAt(at, s.scale * (W / (s.outputRect.width * s.dpr)));
+      await stageSettled();
+      return stageNow();
+    };
+    const first = await toWidth(4400);
+    const own = first.lattice?.W;
+    const steps = [{ at: 4400, W: own, exact: first.lattice?.exact, backing: first.backing, draws: first.plan.draws }];
+    if (first.lattice?.exact !== false) problems.push(`past the caps: on a lattice at ${first.lattice?.W}`);
+    for (const share of [0.7, 0.8, 0.9, 0.99]) {
+      const step = await toWidth(own * share);
+      steps.push({ at: Math.round(step.outputRect.width * step.dpr), W: step.lattice?.W, exact: step.lattice?.exact, backing: step.backing, draws: step.plan.draws });
+      if (step.lattice?.exact !== false) problems.push(`past the caps at ${share}: on a lattice`);
+      if (step.lattice?.W !== own) problems.push(`past the caps at ${share}: a plan ${step.lattice?.W} wide, not the native ${own}`);
+      if (step.plan.draws !== first.plan.draws) problems.push(`past the caps at ${share}: the frame's picture drawn ${step.plan.draws - first.plan.draws} times`);
+    }
+    readings.pastCaps = { own, steps };
+  }
+  note("17: the stage's lattice at each step (screen px; boxes in css px of the page)", readings);
   expect(problems).toEqual([]);
 });

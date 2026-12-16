@@ -15,7 +15,7 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, lacks,
+  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, sizeWindow, lacks,
 } = require("./helpers/app");
 const { captureElement, captureComposed } = require("./helpers/screenshot");
 const { readRaw, pixelAt, nearOnTheRight } = require("./helpers/pixels");
@@ -1060,4 +1060,103 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     for (const side of Object.keys(outlineOff)) expect(Math.abs(outlineOff[side]), `${label}, the outline's ${side}`).toBeLessThan(1.5);
     await backdoor("selectLayers", []);
   }
+});
+
+// ── 14: in a frame, the stage is the file at its width ───────────────────────
+
+// R5's C5b (the owner's decision, 2026-12-16): in a frame the stage draws the artboard on the
+// export's lattice at its width on the screen, W = stageLattice.W: the plan a save at W
+// makes, one to one on the screen's px. So the screenshot of the stage's W × H screen px
+// where stageRect has it is the file saved at W, not resized, cell by cell. Four documents:
+// bar-id's words, a solid 3 % margin, 4:5 margins, and margins with the photo's corners
+// rounded and a shadow. At least one of them in the run is laid out a screen px taller or
+// shorter than the lattice's H (`round(outputRect.height × dpr) !== H`), where the stage
+// before C5b stretched the plan onto the layout's box; if none is in this window, the window
+// is made shorter a css px at a time until one is. Limits: 11's (renderPreviewAt against the
+// stage, mean < 1, max < 8) until readings set them.
+const LATTICE_FILE = { mean: 1, max: 8 };
+
+test("14: in a frame, the stage is the file at its width", async () => {
+  test.setTimeout(240_000);
+  const readings = {};
+  let apart = 0;
+  const against = async (label) => {
+    await settled();
+    const s = await state();
+    const L = s.stageLattice;
+    expect(L?.exact, `${label}: on the export's lattice`).toBe(true);
+    const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+    const view = ctx.window.locator("[data-editor-viewport]");
+    const box = await view.boundingBox();
+    const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+    const k = (await shot.metadata()).width / box.width;
+    const area = { left: Math.round(s.stageRect.x * k), top: Math.round(s.stageRect.y * k), width: L.W, height: L.H };
+    const screen = await toRaw(shot.extract(area));
+    const doc = await backdoor("getDocument");
+    doc.artboards[0].export.scale = { mode: "width", px: L.W };
+    await backdoor("loadDocument", doc);
+    await settled();
+    const saved = await toRaw(sharp(await save(`lattice ${label}`)));
+    expect([saved.width, saved.height], `${label}: the file at the stage's width, as high`).toEqual([L.W, L.H]);
+    const inner = { x: 2, y: 2, w: L.W - 4, h: L.H - 4 };
+    const grid = gridDiff(cropOf(screen, inner), cropOf(saved, inner));
+    const laidOut = Math.round(s.outputRect.height * dpr);
+    if (laidOut !== L.H) apart += 1;
+    readings[label] = { mean: round(grid.mean, 2), max: round(grid.max, 2), W: L.W, H: L.H, laidOut, dpr };
+    note(`14 ${label}: the screenshot against the file at W, 24 px cells; the lattice and the layout's height`, readings[label]);
+    expect(grid.mean, `${label}: mean`).toBeLessThan(LATTICE_FILE.mean);
+    expect(grid.max, `${label}: max`).toBeLessThan(LATTICE_FILE.max);
+  };
+
+  await open(photos.camera, "text", { record: true });
+  await templateOf("bar-id");
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await backdoor("selectLayers", []);
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await openTool(ctx.window, "text");
+  await against("bar-id");
+
+  await open(photos.big, "frame");
+  await backdoor("setPad", { top: 0.03, right: 0.03, bottom: 0.03, left: 0.03 });
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
+  await openTool(ctx.window, "text");
+  await against("a solid 3 % margin");
+
+  await open(photos.big);
+  await marginsOf("solid");
+  await openTool(ctx.window, "text");
+  await against("4:5 margins");
+
+  await open(photos.big);
+  await marginsOf("solid");
+  for (const [name, value] of [["radius", 30], ["shadow", 60]]) {
+    const input = ctx.window.getByTestId(`frame-photo-${name}`);
+    await input.fill(String(value));
+    await input.dispatchEvent("pointerup");
+    await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+  }
+  await openTool(ctx.window, "text");
+  await against("margins, the photo's corners rounded, a shadow");
+
+  // Not passed by today's stretch: a document laid out a screen px off the lattice's height.
+  if (!apart) {
+    const win = await ctx.app.browserWindow(ctx.window);
+    const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+    try {
+      for (let less = 1; less <= 12 && !apart; less++) {
+        await sizeWindow(ctx.app, ctx.window, [was.size[0], was.size[1] - less]);
+        await settled();
+        const s = await state();
+        const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+        if (s.stageLattice?.exact && Math.round(s.outputRect.height * dpr) !== s.stageLattice.H) {
+          await against(`margins, rounded, a shadow, the window ${less} css px shorter`);
+        }
+      }
+    } finally {
+      await sizeWindow(ctx.app, ctx.window, was.size, was.minimum);
+    }
+  }
+  note("14: the documents laid out a screen px off the lattice's height", apart);
+  expect(apart, "a document laid out a screen px off the lattice's height").toBeGreaterThan(0);
 });
