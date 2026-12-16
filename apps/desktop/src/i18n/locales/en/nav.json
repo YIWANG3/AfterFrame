@@ -630,6 +630,16 @@
       "verify": "Verify Files"
     }
   },
+  "slideshow": {
+    "name": "Slideshow",
+    "start": "Play slideshow",
+    "pause": "Pause",
+    "resume": "Resume",
+    "replay": "Replay",
+    "stop": "End slideshow",
+    "empty": "No photos available for this slideshow",
+    "skipped": "Skipped unavailable photos"
+  },
   "lightbox": {
     "back": "Back to the gallery",
     "editOnComputer": "Edit on a computer",

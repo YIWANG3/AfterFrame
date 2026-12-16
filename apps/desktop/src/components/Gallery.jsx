@@ -74,6 +74,7 @@ export default function Gallery({
   onManageEditors,
   editors,
   onCompare,
+  onSlideshow,
   onCollage,
   onAnnotate,
   onReadText,
@@ -255,7 +256,9 @@ export default function Gallery({
       && items.some((entry) => entry.asset_type === "audio" && selectedIdSet.has(entry.asset_id)));
     const hasImage = item.asset_type === "image" || (contextAssetIds.length > 1
       && items.some((entry) => entry.asset_type === "image" && selectedIdSet.has(entry.asset_id)));
-    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio, hasImage });
+    const hasPhoto = hasImage || item.asset_type === "raw" || (contextAssetIds.length > 1
+      && items.some((entry) => entry.asset_type === "raw" && selectedIdSet.has(entry.asset_id)));
+    setContextMenu({ x: event.clientX, y: event.clientY, item, assetIds: contextAssetIds, hasAudio, hasImage, hasPhoto });
   }
 
   useEffect(() => {
@@ -656,6 +659,7 @@ export default function Gallery({
           onOpenWith={(appPath) => onOpenWith?.(contextMenu.assetIds || [contextMenu.item.asset_id], appPath)}
           onEdit={onEdit}
           onCompare={onCompare}
+          onSlideshow={contextMenu.hasPhoto ? onSlideshow : undefined}
           onCollage={onCollage}
           onReadText={contextMenu.hasImage ? onReadText : undefined}
           onAnnotate={(ids, opts) => onAnnotate?.(ids, opts)}

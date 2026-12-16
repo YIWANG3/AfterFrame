@@ -33,6 +33,7 @@ import Inspector from "./components/Inspector";
 import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
+import useSlideshow from "./hooks/useSlideshow";
 import EditorOverlay from "./components/EditorOverlay";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
@@ -511,13 +512,37 @@ export default function App() {
     setRelatedPrimaryId: workspace.revealAsset,
   });
   const selectedAssetIds = selectedIds;
+  const canPlaySlideshow = viewMode === "assets" && !featureView;
+  const { start: startSlideshow, show } = useSlideshow({
+    open: lightboxOpen && canPlaySlideshow,
+    suspended: Boolean(editorItem || settingsOpen || proofMode),
+    catalog: activeCatalogPath,
+    rows: currentItems,
+    itemById,
+    currentId: workspace.selectedAssetId,
+    select: selectSingle,
+    onStart() {
+      setProofMode(false);
+      setLightboxOpen(true);
+    },
+    onEmpty() {
+      setLightboxOpen(false);
+      pushToast({ key: "slideshow", title: tNav("slideshow.empty"), ttl: 4000 });
+    },
+    onSkip: () => pushToast({ key: "slideshow", title: tNav("slideshow.skipped"), ttl: 3000 }),
+  });
+
   // The normal filmstrip and card grid share the same rows, even beyond
   // the first page. Only the visible window needs the extra metadata.
   const showFilmstrip = useEffectEvent(() => {
     if (!lightboxOpen || selectedIndex < 0 || featureView) return;
-    void workspace.noteShown(orderedIds.slice(Math.max(0, selectedIndex - 16), selectedIndex + 17));
+    const index = show?.index ?? selectedIndex;
+    const start = Math.max(0, index - 16);
+    void workspace.noteShown(show
+      ? show.items.slice(start, index + 17).map((item) => item.asset_id)
+      : orderedIds.slice(start, index + 17));
   });
-  useEffect(() => { showFilmstrip(); }, [lightboxOpen, selectedIndex, workspace.browserLoading]);
+  useEffect(() => { showFilmstrip(); }, [lightboxOpen, selectedIndex, workspace.browserLoading, show?.index]);
 
   // Gallery menu "Show in All Assets": just this photo stays selected, so the
   // next action doesn't pick up the rest of what was selected in the search.
@@ -1125,6 +1150,7 @@ export default function App() {
   // (Lightroom's "set and advance"). One photo at a time only.
   function advanceAfter(targetIds) {
     if (targetIds.length !== 1) return;
+    if (show) return show.goTo(show.index + 1);
     if (selectedIndex >= 0 && selectedIndex < currentItems.length - 1) selectByIndex(selectedIndex + 1);
   }
 
@@ -1769,6 +1795,12 @@ export default function App() {
       if (!event.repeat) openPhotoExport(shownTargetIds());
       return;
     }
+    if (show && (event.isComposing || event.keyCode === 229)) return;
+    if (show && event.code === "Space" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) show.toggle();
+      return;
+    }
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
       if (event.repeat && (hit.id === "photo.openExternal" ||
@@ -1811,10 +1843,12 @@ export default function App() {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
-      selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      if (show) show.goTo(show.index - 1);
+      else selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
     } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       event.preventDefault();
-      selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      if (show) show.goTo(show.index + 1);
+      else selectByDirection(event.key === "ArrowRight" ? "right" : "down");
     }
   });
   useEffect(() => {
@@ -2265,6 +2299,7 @@ export default function App() {
                   editors={externalEditors}
                   onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
+                  onSlideshow={canPlaySlideshow ? startSlideshow : undefined}
                   onCollage={handleCollage}
                   onReadText={canReadText ? recognizeText : undefined}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
@@ -2341,8 +2376,10 @@ export default function App() {
       <Lightbox
         onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}
-        items={featureView ? featureViewState.lightboxItems : currentItems}
-        currentIndex={featureView ? featureViewState.lightboxIndex : Math.max(selectedIndex, 0)}
+        items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
+        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
+        slideshow={show}
+        onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
         catalogKey={activeCatalogPath}
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
@@ -2357,7 +2394,7 @@ export default function App() {
         onClose={closeLightbox}
         closeRef={requestLightboxClose}
         onEscape={proofMode && !featureView ? () => setProofMode(false) : undefined}
-        onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
+        onIndexChange={featureView ? featureViewState.onLightboxIndexChange : show?.goTo ?? selectByIndex}
         // A feature view (stickers, discover) has a pane of its own kind.
         // What leads out of the lightbox (a tag's photos, the map) closes it.
         info={featureView ? null : (
