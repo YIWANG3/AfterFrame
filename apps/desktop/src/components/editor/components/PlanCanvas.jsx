@@ -380,8 +380,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               getLayerCanvas's; draft() the words typed in text `id` drawn now (null: the
  *               document's again; `from` as the compositor's setDraft has it); trace(true)
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
- *               stops and returns { composes, cut }: [{ rasters, held, sizes }] (held: true for
- *               all; sizes: a text's fontSize, a sticker's scale, by id), and whether more came
+ *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts }] (held: true
+ *               for all; sizes: a text's fontSize, a sticker's scale, by id; texts: the words
+ *               each text was drawn with, its draft's or its own, null for one left out), and
+ *               whether more came
  */
 export function LayerCanvas({
   compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, skip = null, resizing = null, pictures,
@@ -530,18 +532,19 @@ export function LayerCanvas({
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
       panning: now < timers.current.panUntil,
     });
+    const { queued, waiting, nodes: drawn, drafts } = compositor.stats();
     const trace = traceRef.current;
     if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;
     else if (trace) {
       trace.composes.push({
         rasters, held: hold === true ? true : hold ? [...hold] : null,
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+        texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, id === skip ? null : drafts[id] ?? layer.text])),
       });
     }
     drawnRef.current = {
       width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, skip, typed, wholePx, transformed: null,
     };
-    const { queued, waiting, nodes: drawn } = compositor.stats();
     placeTyped(drawn, view, place);
     if (queued > 0) nextFrame();
     for (const path of waiting) {

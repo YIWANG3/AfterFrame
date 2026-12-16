@@ -3,8 +3,13 @@
 // canvas's draft (R5's C5): what is typed is the edit box's own until it loses the focus,
 // so ⌘Z there takes back the typing and no step of the edit, words typed and taken back
 // make no step as it loses the focus, words typed make one, and Escape leaves the text as
-// it was. From R5's C1, the save's drawing lays a line out as wide as the page does. R5's
-// plan numbered this spec 181 (180 to 183 were taken on main since).
+// it was. From R5's C1, the save's drawing lays a line out as wide as the page does. From
+// R5's C5 (4 to 10) the layer canvas draws the words as they are typed, the editor over it
+// holding them for the caret, a selection and an IME, its own words not drawn: what is
+// seen while typing is what is seen once it is done, the caret is between the glyphs the
+// canvas draws, an IME's words are drawn as they are composed, the case is the canvas's,
+// no frame shows the words as they were once it is done, and a text pinned at its right
+// grows to its left. R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -14,12 +19,15 @@ const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument } = require("./helpers/app");
 const { registerPhoto } = require("./helpers/slices");
 const { previewRaw } = require("./helpers/parity");
+const { captureElement } = require("./helpers/screenshot");
+const { readRaw, difference, crop } = require("./helpers/pixels");
 
 sharp.cache(false);
 
 let ctx;
 let tmp;
 let photo;
+let framedPhoto; // a JPEG with a camera's EXIF: a frame's EXIF line has words (case 10)
 const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => backdoor("getState");
 const editBox = () => ctx.window.locator("[data-editor-layer-wrapper] [contenteditable]");
@@ -37,6 +45,18 @@ test.beforeAll(async () => {
   photo = path.join(tmp, "grey.png");
   await sharp({ create: { width: 1600, height: 1000, channels: 3, background: { r: GREY, g: GREY, b: GREY } } }).png().toFile(photo);
   await registerPhoto(ctx.window, photo);
+  framedPhoto = path.join(tmp, "framed.jpg");
+  await sharp({ create: { width: 1800, height: 1200, channels: 3, background: { r: GREY, g: GREY, b: GREY } } })
+    .withExif({
+      IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
+      IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", FocalLength: "35/1", LensModel: "RF24-70mm F2.8 L IS USM" },
+    })
+    .jpeg({ quality: 95 }).toFile(framedPhoto);
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), framedPhoto);
+  await expect.poll(async () => {
+    const meta = (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto))?.image_metadata;
+    return !!meta?.camera_model && !!meta.lens_model;
+  }, { timeout: 20_000 }).toBe(true);
 });
 
 test.afterAll(async () => {
@@ -191,4 +211,410 @@ test("3: Playfair, Caveat and Outfit: the drawing's width of a line is the page'
     if (Math.abs(css - page) > 0.1) problems.push(`${family} "${words}": ${round(css - page)} css px`);
   }
   expect(problems).toEqual([]);
+});
+
+// ── 4 to 10: the words typed drawn by the layer canvas (R5's C5, its plan 4.3) ──
+
+const layerCanvas = () => backdoor("getLayerCanvas");
+const wrapper = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"]`);
+const hitBoxOf = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
+const editorOf = (id) => wrapper(id).locator("[data-text-editor]");
+const dprOf = () => ctx.window.evaluate(() => window.devicePixelRatio);
+
+// Drawn as the stage has it now: rendered, nothing held, nothing left to make, and two
+// frames put on the screen after.
+async function settled() {
+  await backdoor("waitForRender");
+  await expect.poll(async () => (await layerCanvas())?.settled ?? null, { timeout: 10_000 }).toBe(true);
+  await ctx.window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+// Text `id` double-clicked to type into, the caret put after its words.
+async function typeIn(id) {
+  await hitBoxOf(id).dblclick();
+  await expect(editorOf(id)).toBeFocused();
+  await ctx.window.keyboard.press("End");
+}
+async function doneWith(id) {
+  await ctx.window.keyboard.press("ControlOrMeta+Enter");
+  await expect(editorOf(id)).toHaveCount(0);
+}
+// The caret drawn clear (a hook of this spec's, not the app's): nothing of the editor is
+// then seen but what the canvas draws.
+async function caretHidden(hide) {
+  await ctx.window.evaluate((on) => {
+    document.querySelector("style[data-e2e-caret]")?.remove();
+    if (!on) return;
+    const style = document.createElement("style");
+    style.dataset.e2eCaret = "";
+    style.textContent = "[data-text-editor] { caret-color: transparent !important; }";
+    document.head.append(style);
+  }, hide);
+}
+
+// What the window shows of `area` (css px of the page), its own px: read off the stage's
+// box, whose corner captureElement puts on the screen px before it.
+async function shot(area) {
+  const stage = ctx.window.locator("[data-layer-canvas]").locator("..");
+  const box = await stage.boundingBox();
+  const raw = await readRaw(await captureElement(ctx.app, ctx.window, stage));
+  const k = await dprOf();
+  const [left, top] = [Math.floor(box.x * k), Math.floor(box.y * k)];
+  const x = Math.max(0, Math.floor(area.x * k) - left);
+  const y = Math.max(0, Math.floor(area.y * k) - top);
+  return crop(raw, {
+    x, y, w: Math.min(raw.width, Math.ceil((area.x + area.width) * k) - left) - x, h: Math.min(raw.height, Math.ceil((area.y + area.height) * k) - top) - y,
+  });
+}
+const around = (a, b, pad) => {
+  const [x0, y0] = [Math.min(a.x, b.x) - pad, Math.min(a.y, b.y) - pad];
+  return { x: x0, y: y0, width: Math.max(a.x + a.width, b.x + b.width) + pad - x0, height: Math.max(a.y + a.height, b.y + b.height) + pad - y0 };
+};
+
+// 4.3's looks: Inter in the middle, the Typewriter preset (textState's PRESETS), all caps, two
+// lines to the right, turned, Playfair Display, Caveat. Each: [what, its fields, typed].
+const LOOKS = [
+  ["Inter, centred", { text: "Hello", fontFamily: "Inter" }, " world"],
+  ["Typewriter", {
+    text: "Typed On A Machine", fontFamily: "Space Mono", fontSize: 48, textCase: "lower", tracking: 0.02, lineHeight: 1.7,
+    fillColor: "#f5efe4", opacity: 88, align: "left",
+  }, " Again"],
+  ["all caps", { text: "Shout", textCase: "upper" }, " louder"],
+  ["two lines to the right", { text: "First line\nSecond", align: "right" }, " two"],
+  ["turned 30°", { text: "Turned", rotation: 30 }, " round"],
+  ["Playfair Display", { text: "Hamburgefonstiv", fontFamily: "Playfair Display" }, " quick"],
+  ["Caveat", { text: "The quick brown", fontFamily: "Caveat" }, " fox"],
+];
+
+test("4: what is seen of the words while they are typed is what is seen once it is done, in seven looks", async () => {
+  test.setTimeout(120_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const problems = [];
+  try {
+    for (const [what, fields, typed] of LOOKS) {
+      await putLayers([text("t", fields)]);
+      await typeIn("t");
+      await ctx.window.keyboard.type(typed);
+      await ctx.window.mouse.move(2, 2);
+      await caretHidden(true);
+      await settled();
+      expect((await layerCanvas()).drafts, what).toEqual({ t: fields.text + typed });
+      // The text's box (the hit box, about the words as the page lays them out), and 6 css
+      // px round it: a glyph's ink past its advance (Caveat's, Playfair's italic-like hang).
+      const typing = await hitBoxOf("t").boundingBox();
+      const area = around(typing, typing, 6);
+      const seenTyping = await shot(area);
+      await doneWith("t");
+      await backdoor("selectLayers", []);
+      await ctx.window.mouse.move(2, 2);
+      await settled();
+      const done = await hitBoxOf("t").boundingBox();
+      const seenDone = await shot(area);
+      const apart = difference(seenTyping, seenDone);
+      note(`4 ${what}: the box typed in and done (css px)`, { typing: [round(typing.x), round(typing.width)], done: [round(done.x), round(done.width)] });
+      note(`4 ${what}: seen typed in against done (RGB, 0 to 255)`, { mean: round(apart.mean), max: apart.max, px: apart.pixels });
+      if (!(apart.mean <= 1 && apart.max <= 8)) problems.push(`${what}: mean ${round(apart.mean)}, max ${apart.max}`);
+    }
+  } finally {
+    await caretHidden(false);
+  }
+  expect(problems).toEqual([]);
+});
+
+// Where the caret is put before each letter of the words typed in text `id`, against where
+// the canvas draws that letter, both in css px of the page: the caret's, a collapsed range's
+// (the editor's words one text node of the page's, or more); the canvas's, the node's box
+// (its lines' block, where the compositor put it) and, along a line, the width the canvas
+// measures the line at less its suffix's (a letter's place with the kerning before it), the
+// canvas set as the compositor's is (layerRaster's setTextHead and textFont, the output's
+// width on the canvas `W`). Up and down: the line's baseline as the canvas has it
+// (layerRaster's lineBaselines) and the font's box about it, against the caret's top and
+// bottom. A letter's second half (a pair of surrogates) has no place of its own. `layer`:
+// the text's fields, as they were put (getState has not all of them).
+async function caretsOf(id, layer) {
+  const s = await state();
+  const lc = await layerCanvas();
+  const node = lc.nodes.find((n) => n.id === id);
+  return ctx.window.evaluate(({ id, layer, words, box, d, W }) => {
+    const el = document.querySelector(`[data-editor-layer-wrapper="${id}"] [data-text-editor]`);
+    const texts = [];
+    const walk = (n) => (n.nodeType === 3 ? texts.push(n) : n.childNodes.forEach(walk));
+    walk(el);
+    const placeOf = (index) => {
+      let i = index;
+      for (const t of texts) {
+        if (i <= t.data.length) return [t, i];
+        i -= t.data.length;
+      }
+      return null;
+    };
+    const size = layer.fontSize * (W / 1920);
+    const c = document.createElement("canvas").getContext("2d");
+    c.font = `${layer.italic ? "italic" : "normal"} ${layer.fontWeight} ${size}px "${layer.fontFamily}", sans-serif`;
+    c.textRendering = "geometricPrecision";
+    c.letterSpacing = `${(layer.tracking ?? 0) * size}px`;
+    const measure = (t) => (t ? c.measureText(t).width : 0);
+    const lines = words.split("\n");
+    const widths = lines.map(measure);
+    const tw = Math.max(...widths);
+    const font = c.measureText(lines.find(Boolean) ?? " ");
+    const [ascent, descent] = [font.fontBoundingBoxAscent, font.fontBoundingBoxDescent];
+    const lineH = size * layer.lineHeight;
+    const half = Math.floor((lineH - (ascent + descent)) / 2);
+    const out = [];
+    let index = 0;
+    lines.forEach((line, i) => {
+      const start = layer.align === "left" ? 0 : layer.align === "right" ? tw - widths[i] : (tw - widths[i]) / 2;
+      const baseline = box.y + Math.round(i * lineH + half + ascent) / d;
+      // Before a line's first letter the caret is the line before's end too: from its second.
+      for (let k = i ? 1 : 0; k <= line.length; k += 1) {
+        const code = line.charCodeAt(k - 1);
+        if (code >= 0xd800 && code <= 0xdbff) continue;
+        const [t, off] = placeOf(index + k);
+        const range = document.createRange();
+        range.setStart(t, off);
+        range.collapse(true);
+        const r = range.getClientRects()[0] ?? range.getBoundingClientRect();
+        const x = box.x + (start + widths[i] - measure(line.slice(k))) / d;
+        out.push({
+          line: i, k, end: k === 0 || k === line.length, between: line.slice(Math.max(0, k - 1), k + 1), dx: r.left - x, top: r.top - (baseline - ascent / d), bottom: r.bottom - (baseline + descent / d),
+          // The two letters measured together less each alone: a kern, or a glyph one of them
+          // is given by the other (a font's contextual alternates).
+          joint: k > 0 && k < line.length ? (measure(line.slice(k - 1, k + 1)) - measure(line[k - 1]) - measure(line[k])) / d : 0,
+        });
+      }
+      index += line.length + 1;
+    });
+    return out;
+  }, { id, layer, words: lc.drafts[id] ?? layer.text, box: node.box, d: lc.density, W: s.outputRect.width * lc.density });
+}
+// The largest of each, over the readings, and the letters the caret was furthest between.
+const worstOf = (carets) => ({
+  dx: round(Math.max(...carets.map(({ dx }) => Math.abs(dx))), 4),
+  at: (({ between, joint }) => [between, round(joint, 3)])(carets.reduce((a, b) => (Math.abs(b.dx) > Math.abs(a.dx) ? b : a))),
+  top: round(Math.max(...carets.map(({ top }) => Math.abs(top))), 3),
+  bottom: round(Math.max(...carets.map(({ bottom }) => Math.abs(bottom))), 3),
+});
+// How far a caret may be from its letter along the line, css px: at 2 screen px a css px
+// 0.05, at 1 0.1 (R5's plan 4.1: the editor put on the canvas's rounded place; the page and
+// the canvas measure a line within about 0.015 px). Another density: read and not held.
+// Read at the default window: up to 0.012 css px; without the editor moved to the canvas's
+// place (LayerCanvas's typedBox), up to 0.24. Up and down the plan's 1 screen px: the
+// canvas puts a line's baseline on a whole px of its own and the page on a whole css px of
+// the font's ascent, 0.5 css px apart at the default window in 7's size 160.
+const caretLimit = (dpr) => (dpr === 2 ? 0.05 : dpr === 1 ? 0.1 : null);
+
+const CARET_FONTS = [
+  ["Plus Jakarta Sans", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+  ["Inter", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+  ["Noto Sans SC", ["图层画布 Layers", "图层画布\n你好，世界 Hello\n快门 1/250 秒"]],
+  ["Playfair Display", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+  ["Space Mono", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+  ["Caveat", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+  ["Outfit", ["Hamburgefonstiv quick", "Hamburgefonstiv\nThe quick brown\nfox jumps 1/250"]],
+];
+
+// The suffix method holds where a letter's glyph is its own, whatever the letters about it.
+// Caveat's are not, without tracking: its contextual alternates (calt) choose a letter's
+// glyph by the letters before it along the line, so a suffix measured alone is drawn in other
+// glyphs than in its line (read at the default window: up to 1.97 css px off, on one line
+// and on three, the caret where the page and the canvas both put it). There the caret is
+// held only at each line's two ends (the whole line measured, as drawn), and read in between.
+// With tracking a page and a canvas leave out a font's optional ligatures and contextual
+// alternates (CSS Text's letter-spacing), and every place is held. The letter typed is an
+// "e": Plus Jakarta Sans draws an "x" after a figure as its "×" (calt), 5.59 css px wider
+// here than the "x" the suffix measures alone.
+const CONTEXTUAL = new Set(["Caveat"]);
+
+test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking 0 and 0.55 em, one line and three", async () => {
+  test.setTimeout(240_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const dpr = await dprOf();
+  const limit = caretLimit(dpr);
+  const problems = [];
+  // `held`: "all" the readings, the line's "ends", or "none" (read only).
+  const one = async (what, fields, held) => {
+    const layer = text("t", { align: "left", fontSize: 96, ...fields });
+    await putLayers([layer]);
+    await typeIn("t");
+    await ctx.window.keyboard.type("e");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const carets = await caretsOf("t", layer);
+    const worst = worstOf(held === "ends" ? carets.filter(({ end }) => end) : carets);
+    note(`5 ${what} (dpr ${dpr}, held: ${held})`, held === "ends" ? { held: worst, all: worstOf(carets) } : worst);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+    if (held === "none") return;
+    if (limit !== null && worst.dx > limit) problems.push(`${what}: along the line ${worst.dx} css px`);
+    if (worst.top > 1 / dpr || worst.bottom > 1 / dpr) problems.push(`${what}: up and down ${worst.top}, ${worst.bottom} css px`);
+  };
+  for (const [family, words] of CARET_FONTS) {
+    for (const tracking of [0, 0.55]) {
+      for (const [i, w] of words.entries()) {
+        const held = tracking === 0 && CONTEXTUAL.has(family) ? "ends" : "all";
+        await one(`${family}, tracking ${tracking}, ${i ? 3 : 1} line${i ? "s" : ""}`, { fontFamily: family, tracking, text: w }, held);
+      }
+    }
+  }
+  // Caveat with Chinese and an emoji in it: other faces in its line, read and not held.
+  await one("Caveat with 中文 and an emoji", { fontFamily: "Caveat", text: "Caveat 你好 😀 mix" }, "none");
+  expect(problems).toEqual([]);
+});
+
+test("6: an IME's words are drawn as they are composed; once it is done the document has what was put in, one step", async () => {
+  const before = await withText("Hello");
+  await startTyping();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  try {
+    await settled();
+    const { rasters } = await layerCanvas();
+    await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
+    await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("nihao");
+    expect((await layerCanvas()).rasters, "the words composed made into a picture").toBeGreaterThan(rasters);
+    expect(await wordsOf(), "not in the document while composed").toBe("Hello");
+    await cdp.send("Input.insertText", { text: "你好" });
+    await expect(editBox()).toHaveText("Hello你好");
+    await expect.poll(async () => (await layerCanvas()).drafts.words).toBe("Hello你好");
+  } finally {
+    await cdp.detach();
+  }
+  await ctx.window.keyboard.press("ControlOrMeta+Enter");
+  await expect(editBox()).toHaveCount(0);
+  await expect.poll(wordsOf).toBe("Hello你好");
+  expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
+  expect((await layerCanvas()).drafts).toEqual({});
+});
+
+// The view zoomed by the wheel about `at` (page px) until it is `factor` of the fit, as 184's
+// zoomAt (173's wheelZoom): ×e^(0.003 px) a wheel event.
+async function zoomAt(at, factor) {
+  for (let i = 0; i < 80; i++) {
+    const now = (await state()).viewTransform?.scale ?? 1;
+    if (Math.abs(Math.log(now / factor)) < 0.02) break;
+    const deltaY = Math.max(-80, Math.min(80, -Math.log(factor / now) / 0.003));
+    await ctx.window.evaluate(({ p, d }) => {
+      document.elementFromPoint(p.x, p.y).dispatchEvent(new WheelEvent("wheel", {
+        deltaY: d, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true, composed: true,
+      }));
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { p: at, d: deltaY });
+  }
+}
+
+// The size and the font changed as an undo, a redo or an agent (MCP) changes them, the text
+// not losing the focus: the panel's take it.
+test("7: a size, a font and a zoom while typing move the canvas's words and the editor together", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  let layer = text("t", { text: "Hamburgefonstiv", align: "left", fontSize: 96 });
+  await putLayers([layer]);
+  await typeIn("t");
+  await ctx.window.keyboard.type(" typed");
+  await ctx.window.mouse.move(2, 2);
+  const dpr = await dprOf();
+  const limit = caretLimit(dpr) ?? Infinity;
+  const problems = [];
+  const check = async (what) => {
+    await settled();
+    await expect(editorOf("t"), what).toBeFocused();
+    expect((await layerCanvas()).drafts, what).toEqual({ t: "Hamburgefonstiv typed" });
+    const { box } = (await layerCanvas()).nodes.find(({ id }) => id === "t");
+    const worst = worstOf(await caretsOf("t", layer));
+    note(`7 ${what} (dpr ${dpr})`, { ...worst, box: [round(box.x), round(box.width)] });
+    if (worst.dx > limit || worst.top > 1 / dpr || worst.bottom > 1 / dpr) problems.push(`${what}: ${JSON.stringify(worst)}`);
+    return box;
+  };
+  const first = await check("as typed");
+  layer = { ...layer, fontSize: 160 };
+  await backdoor("setTestLayers", [layer]);
+  const larger = await check("its size 160");
+  expect(larger.width).toBeGreaterThan(first.width * 1.5);
+  layer = { ...layer, fontFamily: "Playfair Display" };
+  await backdoor("setTestLayers", [layer]);
+  await check("in Playfair Display");
+  const was = await hitBoxOf("t").boundingBox();
+  await zoomAt({ x: was.x + was.width / 2, y: was.y + was.height / 2 }, 1.6);
+  const zoomed = await check("zoomed in");
+  expect(zoomed.width).toBeGreaterThan(larger.width * 1.2);
+  await expect(editorOf("t")).toHaveText("Hamburgefonstiv typed");
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf("t")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("8: the case the editor shows the words in is the canvas's: upper and title", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await putLayers([text("t", { text: "straße mixed Case", textCase: "upper" })]);
+  await typeIn("t");
+  await ctx.window.keyboard.type(" ǆemal ﬁsh");
+  await settled();
+  const draft = (await layerCanvas()).drafts.t;
+  expect(draft).toBe("straße mixed Case ǆemal ﬁsh");
+  expect(await editorOf("t").evaluate((el) => el.innerText), "upper").toBe(draft.toUpperCase());
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf("t")).toHaveCount(0);
+
+  // Title case: CSS's capitalize, which the canvas's string follows (textState's
+  // applyTextCase), the hit box's words once it is done.
+  await putLayers([text("t", { text: "well-known e-mail (hello) a.b x_y", textCase: "title" })]);
+  await typeIn("t");
+  await ctx.window.keyboard.type(" ǆemal ßa 😀ok ᾳ iPhone 1/250 s");
+  await settled();
+  const shown = await editorOf("t").evaluate((el) => el.innerText);
+  await doneWith("t");
+  await backdoor("selectLayers", []);
+  await settled();
+  const drawn = await hitBoxOf("t").evaluate((el) => el.innerText);
+  note("8 title case: the editor's, the canvas's", { shown, drawn });
+  expect(shown).toBe(drawn);
+});
+
+test("9: no frame shows the words as they were once it is done: each compose from the blur on draws what was typed", async () => {
+  await withText("Hello");
+  await startTyping();
+  await backdoor("traceLayerCanvas", true);
+  await ctx.window.keyboard.type(" world");
+  await settled();
+  const typing = await backdoor("traceLayerCanvas", false);
+  expect(typing.length).toBeGreaterThan(0);
+  expect(typing.at(-1).texts.words).toBe("Hello world");
+  await backdoor("traceLayerCanvas", true);
+  await ctx.window.keyboard.press("ControlOrMeta+Enter");
+  await expect(editBox()).toHaveCount(0);
+  await expect.poll(wordsOf).toBe("Hello world");
+  await settled();
+  const blurred = await backdoor("traceLayerCanvas", false);
+  note("9 the words of each compose from the blur on", blurred.map(({ texts, rasters }) => [texts.words, rasters]));
+  expect(blurred.length, "drawn as it is done").toBeGreaterThan(0);
+  expect(blurred.map(({ texts }) => texts.words)).toEqual(blurred.map(() => "Hello world"));
+  expect((await layerCanvas()).drafts).toEqual({});
+});
+
+test("10: a frame's EXIF line, pinned at its right, grows to its left on the canvas as it is typed in: its right edge where it was", async () => {
+  const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
+  await openEditorOn(ctx.window, row, "frame");
+  await backdoor("applyFramePreset", "bar-full");
+  const id = "frame/exif";
+  await expect(wrapper(id)).toBeAttached();
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  const right = (box) => box.x + box.width;
+  const shown = (await layerCanvas()).nodes.find((n) => n.id === id).box;
+  await typeIn(id);
+  await ctx.window.keyboard.type(" · Lake Tahoe");
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  const lc = await layerCanvas();
+  expect(lc.drafts[id]).toMatch(/ · Lake Tahoe$/);
+  const typed = lc.nodes.find((n) => n.id === id).box;
+  note("10 the EXIF line's block on the canvas (css px)", { shown: [round(shown.x), round(right(shown))], typed: [round(typed.x), round(right(typed))] });
+  expect(Math.abs(right(typed) - right(shown)), "its right edge as it is typed in").toBeLessThanOrEqual(1);
+  expect(typed.x).toBeLessThan(shown.x - 20);
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf(id)).toHaveCount(0);
 });

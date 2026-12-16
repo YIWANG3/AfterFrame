@@ -180,7 +180,13 @@ describe("LayerCanvas", () => {
     const at = (x) => ({ x, y: 50.2, width: 600.4, height: 400.3 });
     handle.trace(true);
     await show({ nodes, rect: at(120) });
-    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 } }], cut: false });
+    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" } }], cut: false });
+    // The words typed in a text (its draft), and none of one left out (risk 9's fallback).
+    handle.trace(true);
+    comp.answer({ drafts: { t: "Hi there" } });
+    await show({ nodes: [...nodes, { id: "u", layer: { ...text, id: "u", text: "Other" } }, { id: "p", layer: plain(0.2) }], rect: at(125), skip: "u" });
+    expect(handle.trace(false).composes.map(({ texts }) => texts)).toEqual([{ t: "Hi there", u: null }]);
+    comp.answer({ drafts: {} });
     // Not traced: nothing kept.
     await show({ nodes, rect: at(130) });
     expect(handle.trace(false).composes).toEqual([]);
