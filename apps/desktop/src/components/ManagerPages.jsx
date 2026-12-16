@@ -6,7 +6,7 @@
 import { coverImagePath } from "./galleryRepair";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FileSpreadsheet, FolderInput, ListFilter, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, ListFilter, MoreHorizontal, Pencil, SlidersHorizontal, Trash2 } from "lucide-react";
 import { ManagerEmptyState, ManagerToolbar } from "./managerChrome";
 import api from "../api";
 import { usePref } from "../hooks/usePref";
@@ -60,7 +60,7 @@ const byName = (locale) => (a, b) => String(a.name || "").localeCompare(String(b
 
 const SMART_SORTS = ["name", "count"];
 
-export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onNew }) {
+export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onExportTree, onNew }) {
   const { t, i18n } = useTranslation("nav");
   const [query, setQuery] = useState("");
   const [sort, setSort] = usePref("manager.smartSort", "name", oneOf(SMART_SORTS));
@@ -80,6 +80,7 @@ export function SmartCollectionsPage({ collections, tab, onTab, counts, onOpen, 
     c.rules && { key: "edit-rules", icon: SlidersHorizontal, label: t("sidebar.editSmartRules"), onClick: () => onEditRules?.(c) },
     c.rules && { key: "snapshot", icon: FolderInput, label: t("sidebar.snapshotToFolder"), onClick: () => onSnapshot?.(c) },
     c.rules && onExportPickList && { key: "export-csv", icon: FileSpreadsheet, label: t("pickList.collectionAction"), onClick: () => onExportPickList(c.collection_id) },
+    c.rules && onExportTree && { key: "export-tree", icon: Download, label: t("exportTree"), onClick: () => onExportTree(c) },
     { key: "rename", icon: Pencil, label: t("sidebar.rename"), onClick: () => setEditingId(c.collection_id) },
     { key: "delete", icon: Trash2, label: t("sidebar.delete"), danger: true, onClick: () => onDelete?.(c.collection_id) },
   ].filter(Boolean);

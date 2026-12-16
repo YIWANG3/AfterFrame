@@ -630,6 +630,7 @@
       "verify": "Verify Files"
     }
   },
+  "exportTree": "Export Collection as Folders…",
   "pickList": {
     "collectionAction": "Export Collection as CSV…",
     "collectionTitle": "Export Collection as CSV",

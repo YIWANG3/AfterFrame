@@ -96,6 +96,8 @@ export const CORE_IPC_METHODS = [
   // encodes is written at (a WebP, a PNG for a JPEG).
   ["saveImage", "workspace:save-image", 4],
   ["savePickList", "workspace:save-pick-list", 1],
+  ["planCollectionExport", "workspace:plan-collection-export", 1],
+  ["exportCollectionItem", "workspace:export-collection-item", 2],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],
   ["exportSetTargets", "workspace:export-set-targets", 1],

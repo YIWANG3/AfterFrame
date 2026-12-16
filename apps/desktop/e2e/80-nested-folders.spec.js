@@ -113,11 +113,12 @@ test("a subfolder is made from a row; the tree opens and closes", async () => {
   // A row's actions are in its right-click menu, and nowhere on the row.
   await expect(row("Kyoto").locator("button")).toHaveCount(0);
   await row("Kyoto").click({ button: "right" });
-  // New Subcollection, Export CSV, Copy Files To…, Move Files To…, Annotate, Rename,
+  // New Subcollection, Export CSV, Export as Folders, Copy Files To…, Move Files To…, Annotate, Rename,
   // Move to… (e2e/119), Delete, and local OCR where supported.
   const menu = w().getByTestId("sidebar-folder-menu");
   const withOcr = ["darwin", "win32"].includes(process.platform);
-  await expect(menu.locator("[data-menu-item]")).toHaveCount(withOcr ? 9 : 8);
+  await expect(menu.locator("[data-menu-item]")).toHaveCount(withOcr ? 10 : 9);
+  await expect(menu.locator("[data-menu-item='export-tree']")).toHaveText("Export Collection as Folders…");
   await expect(menu.locator("[data-menu-item='export-csv']")).toHaveText("Export Collection as CSV…");
   await expect(menu.locator("[data-menu-item='local-text']")).toHaveCount(withOcr ? 1 : 0);
   await w().keyboard.press("Escape");

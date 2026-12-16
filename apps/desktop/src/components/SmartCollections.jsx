@@ -6,7 +6,7 @@
 import { coverImagePath } from "./galleryRepair";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { EyeOff, FolderCog, FileSpreadsheet, FolderInput, Image as ImageIcon, List, ListFilter, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { EyeOff, FolderCog, Download, FileSpreadsheet, FolderInput, Image as ImageIcon, List, ListFilter, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import api from "../api";
 import { localFileUrl } from "../utils/format";
 import FaceMenu from "./FaceMenu";
@@ -23,7 +23,7 @@ import { setSidebarHidden } from "./sidebarLayout";
 // `onNew` starts a new one (the filter bar, whose conditions it saves);
 // `onToggleView` flips the list / covers switch; `onOpenManager` opens the
 // manager on its Smart Collections tab.
-export default function SmartCollections({ collections, activeId, view = "list", onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onNew, onToggleView, onOpenManager, headingProps = {}, rootProps = {} }) {
+export default function SmartCollections({ collections, activeId, view = "list", onOpen, onEditRules, onRename, onDelete, onSnapshot, onExportPickList, onExportTree, onNew, onToggleView, onOpenManager, headingProps = {}, rootProps = {} }) {
   const { t } = useTranslation("nav");
   const [editingId, setEditingId] = useState(null);
   // The row right-clicked: { col, x, y }. Its actions are in that menu.
@@ -32,6 +32,7 @@ export default function SmartCollections({ collections, activeId, view = "list",
     col.rules && { key: "edit-rules", icon: SlidersHorizontal, label: t("sidebar.editSmartRules"), onClick: () => onEditRules?.(col) },
     col.rules && { key: "snapshot", icon: FolderInput, label: t("sidebar.snapshotToFolder"), onClick: () => onSnapshot?.(col) },
     col.rules && onExportPickList && { key: "export-csv", icon: FileSpreadsheet, label: t("pickList.collectionAction"), onClick: () => onExportPickList(col.collection_id) },
+    col.rules && onExportTree && { key: "export-tree", icon: Download, label: t("exportTree"), onClick: () => onExportTree(col) },
     { key: "rename", icon: Pencil, label: t("sidebar.rename"), onClick: () => setEditingId(col.collection_id) },
     { key: "delete", icon: Trash2, label: t("sidebar.delete"), danger: true, onClick: () => onDelete?.(col.collection_id) },
   ].filter(Boolean);

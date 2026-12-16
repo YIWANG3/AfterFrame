@@ -283,6 +283,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
     // the files of a collection's photos, or of the photos selected.
+    collectionTree(collectionId) {
+      return callJson(["collection-files", "--tree", "--collection-id", String(collectionId)]);
+    },
     collectionFiles(collectionId) {
       return callJson(["collection-files", "--collection-id", String(collectionId)]);
     },

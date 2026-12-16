@@ -69,6 +69,7 @@ import ToastStack, { useToasts } from "./components/Toast";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
+import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
 import SemanticSearch from "./components/SemanticSearch";
@@ -214,6 +215,8 @@ export default function App() {
   // The tab Settings opens on when something asks for one (⌘/ → shortcuts);
   // null opens the tab it was left on.
   const [settingsTab, setSettingsTab] = useState(null);
+  const [exportCollection, setExportCollection] = useState(null);
+  const onExportTree = api.has("planCollectionExport") ? setExportCollection : null;
   const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
@@ -1956,6 +1959,7 @@ export default function App() {
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
           onExportPickList={exportCollectionList}
+          onExportTree={onExportTree}
           onAddToCollection={workspace.addToCollection}
           onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
@@ -2064,6 +2068,7 @@ export default function App() {
               onDelete={(id) => deleteFolders([id], { quiet: true })}
               onSnapshot={snapshotSmartCollection}
               onExportPickList={exportCollectionList}
+              onExportTree={onExportTree}
               onNew={newSmartCollection}
             />
           ) : viewMode === "folders" && managerTab === "folders" ? (
@@ -2090,6 +2095,7 @@ export default function App() {
               onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
               onExportPickList={exportCollectionList}
+              onExportTree={onExportTree}
             />
           ) : (
             <>
@@ -2434,6 +2440,9 @@ export default function App() {
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
       />
+      {exportCollection && (
+        <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />
+      )}
       {exportItems && (
         <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
       )}

@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FolderCog, FileSpreadsheet, FolderInput, FolderOpen, FolderPlus, FolderTree, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
+  Check, ChevronDown, ChevronRight, Copy, CornerDownRight, FolderCog, Download, FileSpreadsheet, FolderInput, FolderOpen, FolderPlus, FolderTree, LayoutGrid, List, MoreHorizontal, Pencil, Plus, Search, SlidersHorizontal, Sparkles, Trash2, X, Album,
 } from "lucide-react";
 import api from "../api";
 import { Button, cx } from "../ui";
@@ -90,6 +90,7 @@ export default function FoldersView({
   // (hooks/useCollectionTransfer.js). Absent where there is no file system.
   onTransferFolder,
   onExportPickList,
+  onExportTree,
   // ({ paths, parentId }): import what was dragged in from Finder and file it
   // (App.jsx importIntoFolders). Absent where there is no file system.
   onImportInto,
@@ -224,6 +225,9 @@ export default function FoldersView({
       ...(onMoveFolders ? [{ key: "move", icon: CornerDownRight, label: t("folders.moveTo"), onClick: () => setMoveMenu({ sourceIds: targets, x: menu?.x || 0, y: menu?.y || 0 }) }] : []),
       ...(single && onExportPickList ? [
         { key: "export-csv", icon: FileSpreadsheet, label: t("pickList.collectionAction"), onClick: () => onExportPickList(folder.collection_id) },
+      ] : []),
+      ...(single && onExportTree ? [
+        { key: "export-tree", icon: Download, label: t("exportTree"), onClick: () => onExportTree(folder) },
       ] : []),
       ...(single && onTransferFolder ? [
         { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferFolder(folder.collection_id, "copy") },

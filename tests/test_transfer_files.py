@@ -72,6 +72,26 @@ class TransferFilesTest(unittest.TestCase):
         # The collection under it alone has only its own photo.
         self.assertEqual([Path(entry["path"]).name for entry in collection_files(self.connection, picks["collection_id"])], ["solo.jpg"])
 
+    def test_tree_keeps_direct_membership_and_empty_folders_and_resolves_smart_rules(self) -> None:
+        shoot = create_collection(self.connection, "shoot")["collection_id"]
+        picks = create_collection(self.connection, "picks", parent_id=shoot)["collection_id"]
+        create_collection(self.connection, "empty", parent_id=picks)
+        photo, raw = self.asset_id("DSC_0001.JPG"), self.asset_id("DSC_0001.dng")
+        add_collection_items(self.connection, shoot, [photo, raw])
+        add_collection_items(self.connection, picks, [photo])
+        root, child, empty = self.run_cli("collection-files", "--tree", "--collection-id", shoot)
+        self.assertIsNone(root["parent"])
+        self.assertEqual(child["parent"], shoot)
+        self.assertEqual(empty["parent"], picks)
+        self.assertEqual(empty["photos"], [])
+        self.assertEqual(root["photos"], child["photos"])
+        [pair] = child["photos"]
+        self.assertEqual(Path(pair["raw"]).name, "DSC_0001.dng")
+        self.assertEqual(Path(pair["path"]).name, "DSC_0001.JPG")
+        smart = create_collection(self.connection, "Smart", "smart", json.dumps({"version": 1, "search": "solo"}))
+        [node] = self.run_cli("collection-files", "--tree", "--collection-id", smart["collection_id"])
+        self.assertEqual([Path(p["path"]).name for p in node["photos"]], ["solo.jpg"])
+
     def test_a_missing_original_is_listed_as_missing(self) -> None:
         shoot = create_collection(self.connection, "shoot")
         add_collection_items(self.connection, shoot["collection_id"], [self.asset_id("solo.jpg")])
