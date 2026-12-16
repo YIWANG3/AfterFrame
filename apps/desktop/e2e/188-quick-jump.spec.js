@@ -181,12 +181,17 @@ test("a library page search keeps its text and focus when Quick Jump is cancelle
   const ctx = await launchApp({ testName: "jump-tags" });
   try {
     const w = ctx.window;
+    async function checkSearch(toolbar) {
+      await toolbar.fill("blue");
+      await find(w, "settings");
+      await w.keyboard.press("Escape");
+      await expect(toolbar).toBeFocused();
+      await expect(toolbar).toHaveValue("blue");
+    }
     await w.getByTestId("sidebar-tags").click();
-    const toolbar = w.getByTestId("tags-view").getByRole("textbox").first();
-    await toolbar.fill("blue");
-    await find(w, "settings");
-    await w.keyboard.press("Escape");
-    await expect(toolbar).toBeFocused();
-    await expect(toolbar).toHaveValue("blue");
+    await checkSearch(w.getByTestId("tags-view").getByRole("textbox").first());
+    await w.getByTestId("sidebar-more-folders").click();
+    await w.locator("[data-section-more-menu] [data-menu-item='manage']").click();
+    await checkSearch(w.getByTestId("manager-search"));
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });
