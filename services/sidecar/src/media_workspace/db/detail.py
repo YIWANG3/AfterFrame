@@ -64,6 +64,12 @@ def asset_detail(
         return None
     asset_id = str(row["asset_id"])
     set_id = row["resource_set_id"]
+    local = connection.execute("""
+        SELECT lt.engine, lt.languages, lt.recognized_at, length(CAST(lt.text AS BLOB)) AS bytes,
+            lt.text, (lt.fingerprint != a.fingerprint OR lt.file_size != a.file_size
+                      OR lt.modified_time != a.modified_time) AS stale
+        FROM asset_local_text lt JOIN assets a USING(asset_id) WHERE lt.asset_id = ?
+    """, (asset_id,)).fetchone()
     # Read-only live stat of the one photo shown (browse leaves this to the
     # grid's check-sources, for the cards in view) — no write-back here. On a
     # drive that isn't connected it is offline, not missing (#518); with no
@@ -84,6 +90,7 @@ def asset_detail(
         "display_shape": row["display_shape"] or None,
         "tags": row_tags(row),
         **description_fields(row),
+        "local_ocr": {**dict(local), "text": None if local["stale"] else local["text"]} if local else None,
         "exists_on_disk": present,
         "source_local": bool(path) and is_local_path(path),
         "source_offline": state == "offline",

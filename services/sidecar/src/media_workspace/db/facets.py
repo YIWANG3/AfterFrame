@@ -513,7 +513,14 @@ def _place_facet(name: str, column: str, *, upper: bool = False) -> Facet:
     return Facet(name, (name,), clauses)
 
 
-def _contains_facet(name: str, expr: str) -> Facet:
+# Keep OCR independent of external annotations. Only text read from the
+# current source belongs to a search, even after an in-place replacement.
+LOCAL_TEXT_SQL = """(SELECT lt.text FROM asset_local_text lt
+    WHERE lt.asset_id = assets.asset_id AND lt.fingerprint = assets.fingerprint
+      AND lt.file_size = assets.file_size AND lt.modified_time = assets.modified_time)"""
+
+
+def _contains_facet(name: str, *expressions: str) -> Facet:
     """Case-insensitive "contains" on one text field. The search box matches
     seven fields at once (a camera name hits as readily as a caption); these
     match exactly one, and can be saved into a smart collection as such."""
@@ -522,7 +529,8 @@ def _contains_facet(name: str, expr: str) -> Facet:
         if not text:
             return []
         escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return [(f"{expr} LIKE ? ESCAPE '\\'", [f"%{escaped}%"])]
+        match = " OR ".join(f"{expr} LIKE ? ESCAPE '\\'" for expr in expressions)
+        return [(f"({match})", [f"%{escaped}%"] * len(expressions))]
     return Facet(name, (name,), clauses)
 
 
@@ -586,7 +594,7 @@ FACETS: tuple[Facet, ...] = (
     Facet("color", ("color", "color_tolerance"), _color, modifiers=("color_tolerance",)),
     # The description as shown: the user's, else the AI's caption.
     _contains_facet("caption_contains", "CASE WHEN assets.user_description IS NOT NULL THEN assets.user_description ELSE (SELECT ann.caption FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id) END"),
-    _contains_facet("ocr_contains", "(SELECT ann.detected_text FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id)"),
+    _contains_facet("ocr_contains", "(SELECT ann.detected_text FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id)", LOCAL_TEXT_SQL),
     _contains_facet("path_contains", "(SELECT reg.image_path FROM image_lookup_registry reg WHERE reg.image_asset_id = assets.asset_id LIMIT 1)"),
     Facet("name_contains", ("name_contains",), _name_contains),
     Facet("geo", ("geo",), _geo),

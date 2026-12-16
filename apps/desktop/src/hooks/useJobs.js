@@ -40,6 +40,7 @@ export default function useJobs(bridgeRef) {
       else if (meta.jobType === "ai_repaint") final = await api.getAiRepaintStatus();
       else if (meta.jobType === "people_index") final = await api.getPeopleIndexStatus();
       else if (meta.jobType === "colors") final = await api.getColorsStatus();
+      else if (meta.jobType === "local_ocr") final = await api.getLocalOcrStatus(meta.jobId);
       else if (meta.jobType === "visual") final = await api.getVisualStatus();
       else if (meta.jobType === "orientation") final = await api.getOrientationStatus();
       else if (meta.jobType === "watched_scan") final = await api.getWatchedScanStatus();
@@ -63,6 +64,10 @@ export default function useJobs(bridgeRef) {
       }
     } else if (meta.jobType === "colors") {
       if (!cancelled) bridge.colorsReady?.();
+    } else if (meta.jobType === "local_ocr") {
+      // Cancellation keeps completed rows. Both ordinary searches and
+      // smart collections may have gained or lost matches.
+      await bridge.refreshAll({ preserveView: true });
     } else if (meta.jobType === "visual") {
       if (!cancelled) bridge.visualReady?.();
     } else if (meta.jobType === "verify") {

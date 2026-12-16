@@ -56,7 +56,11 @@ jobs:
       - name: Cache ExifTool
         uses: actions/cache@v4
         with:
-          path: apps/desktop/native/.cache/exiftool-13.59_64.zip
+          # Match Quality's path list as well as its key. The set of paths
+          # is part of the cache version. fetch-exiftool still checks SHA-256.
+          path: |
+            apps/desktop/native/.cache/Image-ExifTool-13.59.tar.gz
+            apps/desktop/native/.cache/exiftool-13.59_64.zip
           key: exiftool-13.59-${{ runner.os }}
       - name: Fetch ExifTool
         run: node apps/desktop/scripts/fetch-exiftool.mjs
@@ -117,6 +121,33 @@ jobs:
           if (-not (Select-String -Path latest.yml -Pattern "^version: $([regex]::Escape($want))$" -Quiet)) { throw "latest.yml is not for $want" }
           $exe = (Select-String -Path latest.yml -Pattern "^path: (.+)$").Matches[0].Groups[1].Value
           if (-not (Test-Path $exe) -or -not (Test-Path "$exe.blockmap")) { throw "latest.yml names $exe, which is not here with its blockmap" }
+      # Exercise the frozen package. A dev install can find models and
+      # native DLLs even when PyInstaller has left them out.
+      - name: Find a bilingual sign with the packaged offline OCR engine
+        shell: python
+        working-directory: apps/desktop/release
+        run: |
+          import json, shutil, subprocess, tempfile
+          from pathlib import Path
+
+          exe = Path("win-unpacked/resources/sidecar/media-workspace/media-workspace.exe").resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              catalog = Path(tmp) / "test.afcatalog"
+              def run(*args):
+                  return json.loads(subprocess.check_output([exe, "--catalog", catalog, *args], timeout=120))
+
+              images = Path(tmp) / "photos"
+              images.mkdir()
+              shutil.copyfile("../e2e/fixtures/ocr-sign.png", images / "sign.png")
+              scan = run("create-job", "--job-type", "import")
+              run("run-import-job", "--job-id", scan["job_id"], "--mode", "processed_only", "--image-dir", images)
+              [photo] = run("browse-images", "--status", "all")
+              payload = json.dumps({"asset_ids": [photo["asset_id"]]})
+              ocr = run("create-job", "--job-type", "local_ocr", "--payload-json", payload)
+              result = run("run-local-ocr-job", "--job-id", ocr["job_id"])
+              if result.get("recognized") != 1 or not run("browse-images", "--status", "all", "--search", "杭州 STATION"):
+                  raise SystemExit(f"Packaged OCR did not find the sign: {result}")
+              print("Found the bilingual sign by its text in the packaged sidecar.")
       - name: Check that the packaged app starts
         shell: pwsh
         working-directory: apps/desktop/release

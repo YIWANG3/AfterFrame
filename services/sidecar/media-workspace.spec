@@ -40,6 +40,15 @@ except ImportError:
 hiddenimports.append("rawpy")
 datas += copy_metadata("rawpy")
 
+# The Windows offline recognizer reads these ONNX files and config.yaml
+# relative to its package. A missing wheel must fail the release build.
+if sys.platform == "win32":
+    ocr_data = collect_data_files("rapidocr_onnxruntime")
+    if len([file for file, _ in ocr_data if file.endswith(".onnx")]) < 3:
+        raise SystemExit("Missing Windows OCR models. Install the sidecar with Python 3.12.")
+    datas += ocr_data
+    datas += copy_metadata("rapidocr-onnxruntime")
+
 a = Analysis(
     ["entry.py"],
     pathex=["src"],

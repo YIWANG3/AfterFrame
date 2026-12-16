@@ -2,7 +2,7 @@
 // Each pair: a *-status query that returns the latest job snapshot,
 // and a *-start handler that kicks off a new run via the sidecar.
 
-const { withCatalog, jobStatusHandler } = require("./guard");
+const { withCatalog, jobStatusHandler, requireCatalogPath, catalogRequired } = require("./guard");
 
 function register({
   ipcMain,
@@ -11,7 +11,7 @@ function register({
   services,
   tasks: {
     formatJobStatus, latestJobStatus,
-    startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startOrientationTask, startWatchedScanTask, startVerifyTask,
+    startEnrichmentTask, startPreviewTask, startColorsTask, startVisualTask, startLocalOcrTask, startOrientationTask, startWatchedScanTask, startVerifyTask,
     listActiveJobsFormatted, resumeJob,
   },
 }) {
@@ -42,6 +42,18 @@ function register({
     } catch { return formatJobStatus(null); }
   }));
   ipcMain.handle("workspace:colors-start", (_event, options) => startColorsTask(options || {}));
+
+  ipcMain.handle("workspace:local-ocr-start", (_event, options) => {
+    const catalog = requireCatalogPath(getCatalogState);
+    return startLocalOcrTask(options, () => {
+      if (requireCatalogPath(getCatalogState) !== catalog) throw new Error("Catalog changed");
+    });
+  });
+  ipcMain.handle("workspace:local-ocr-status", guarded(null, async (_event, id) => {
+    const job = await commands.getJob(id);
+    return job?.job_type === "local_ocr" ? formatJobStatus(job) : null;
+  }));
+  ipcMain.handle("workspace:clear-local-text", guarded(catalogRequired(), (_event, assetId) => commands.clearLocalText(assetId)));
 
   // The look-alike index: the latest job plus how many photos have their
   // hash and how many still need one.

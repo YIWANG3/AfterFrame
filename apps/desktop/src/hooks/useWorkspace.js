@@ -1288,6 +1288,8 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     openFolder,
     includeDescendants: scope.includeDescendants !== false,
     setIncludeDescendants,
+    // A sidebar action can target a folder while All Assets is open.
+    readIncludeDescendants,
     facetScope: facetScopeOf(scope),
     // Only photos whose original is missing: the relink / remove bar's views.
     showsMissingOnly: scopeShowsMissingOnly(scope),

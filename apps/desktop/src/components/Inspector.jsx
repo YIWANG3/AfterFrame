@@ -8,6 +8,7 @@ import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
+import LocalTextSection from "./inspector/LocalTextSection";
 import DescriptionSection from "./DescriptionSection";
 import FaceCrop from "./FaceCrop";
 import FaceMenu from "./FaceMenu";
@@ -171,7 +172,7 @@ function SimilarStrip({ assetId, onSelect }) {
 // The directory a file is in, either separator.
 const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -671,6 +672,9 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               {propertiesSection}
               {descriptionSection}
               {tagsSection}
+              {detail.asset_type === "image" && (onReadText || detail.local_ocr) && (
+                <LocalTextSection detail={detail} onRead={onReadText} onClear={onRemoveText} busy={readingText} pushToast={pushToast} />
+              )}
               {!isAudio && annotationsSection}
               {sourceSection}
               {cameraSection}

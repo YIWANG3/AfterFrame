@@ -548,7 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
-    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"], required=True)
+    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "local_ocr", "watched_scan", "verify"], required=True)
     create_job_parser.add_argument("--payload-json", default="{}")
     create_job_parser.add_argument("--priority", type=int, default=50)
 
@@ -556,7 +556,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_job_parser.add_argument("--job-id", required=True)
 
     latest_job_parser = subparsers.add_parser("latest-job", parents=[common])
-    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"])
+    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "local_ocr", "watched_scan", "verify"])
 
     cancel_job_parser = subparsers.add_parser("cancel-job", parents=[common])
     cancel_job_parser.add_argument("--job-id", required=True)
@@ -687,6 +687,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_people_index_parser.add_argument("--pet-compiled-model-path", type=Path)
     run_people_index_parser.add_argument("--pet-manifest-hash")
     run_people_index_parser.add_argument("--pet-threshold", type=float)
+
+    ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
+    ocr.add_argument("--job-id", required=True)
+    clear_text = subparsers.add_parser("clear-local-text", parents=[common])
+    clear_text.add_argument("--asset-id", required=True)
 
     run_visual_job_parser = subparsers.add_parser("run-visual-job", parents=[common])
     run_visual_job_parser.add_argument("--job-id", required=True)
@@ -1672,6 +1677,20 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_run_local_ocr_job(args, connection, catalog, parser):
+    from .local_ocr import run_local_ocr_job
+
+    print(json.dumps(run_local_ocr_job(connection, args.job_id)))
+    return 0
+
+
+def _cmd_clear_local_text(args, connection, catalog, parser):
+    with connection:
+        connection.execute("DELETE FROM asset_local_text WHERE asset_id = ?", (args.asset_id,))
+    print(json.dumps({"asset_id": args.asset_id}))
+    return 0
+
+
 def _cmd_run_visual_job(args, connection, catalog, parser):
     print(json.dumps(run_visual_job(connection, catalog.root, args.job_id, helper_path=args.helper_path, limit=args.limit, force=args.force), indent=2))
     return 0
@@ -1970,6 +1989,7 @@ def _browse_row_payload(row, catalog) -> dict:
         "set_item_count": row["set_item_count"],
         "has_face": bool(row["has_face"]),
         "annotation": _annotation_from_row(row),
+        "local_text": row["local_text"],
     }
 
 
@@ -2557,6 +2577,8 @@ COMMAND_HANDLERS = {
     "orientation-status": _cmd_orientation_status,
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
+    "run-local-ocr-job": _cmd_run_local_ocr_job,
+    "clear-local-text": _cmd_clear_local_text,
     "run-visual-job": _cmd_run_visual_job,
     "visual-status": _cmd_visual_status,
     "find-similar": _cmd_find_similar,

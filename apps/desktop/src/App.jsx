@@ -527,6 +527,46 @@ export default function App() {
 
   const [dropActive, setDropActive] = useState(false);
   const { annotate: runAnnotation } = useAnnotationJob(pushToast, workspace.pokeJobs);
+  const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
+  const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
+  const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
+  useEffect(() => {
+    // Completed rows are already searchable while the worker is paused.
+    if (!pausedTextJob) return;
+    void workspaceRef.current.reloadDetail();
+    void workspaceRef.current.refreshAll({ preserveView: true });
+  }, [pausedTextJob]);
+
+  async function recognizeText(options) {
+    const catalog = workspace.info?.catalogPath;
+    try {
+      const started = await api.startLocalOcr(options);
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      if (started?.busy) pushToast({ title: tNav("ocr.busy"), ttl: 4000 });
+      else followJob("local_ocr")(started);
+    } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      pushToast({ title: tNav("ocr.failed"), tone: "error", ttl: 6000 });
+    }
+  }
+
+  async function removeLocalText(assetId) {
+    const catalog = workspace.info?.catalogPath;
+    const approved = await confirm({
+      title: tNav("ocr.clearTitle"), message: tNav("ocr.clearMessage"),
+      confirmLabel: tNav("ocr.clear"), danger: true,
+    });
+    if (!approved || workspaceRef.current.info?.catalogPath !== catalog) return;
+    try {
+      await api.clearLocalText(assetId);
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      await workspaceRef.current.refreshAll({ preserveView: true });
+      if (workspaceRef.current.info?.catalogPath === catalog) await workspaceRef.current.reloadDetail();
+    } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
+    }
+  }
   const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
   // webContents.startDrag only starts the OS drag; its IPC response is not a
@@ -696,7 +736,19 @@ export default function App() {
   // Effect event: fires once per finish event, with the current toast/i18n/
   // annotation closures rather than the ones from that render.
   const onJobFinished = useEffectEvent((fin) => {
-    if (fin.jobType === "annotation") {
+    if (fin.jobType === "local_ocr") {
+      void workspaceRef.current.reloadDetail();
+      const r = fin.result || {};
+      if (fin.status === "cancelled") {
+        pushToast({ title: tNav("ocr.cancelled"), ttl: 4000 });
+      } else if (fin.status === "succeeded") {
+        const message = ["recognized", "empty", "cached", "changed", "unavailable", "skipped", "failed"]
+          .filter((key) => r[key]).map((key) => tNav("ocr.result." + key, { count: r[key] })).join(" · ");
+        pushToast({ title: tNav("ocr.done"), message: message || tNav("ocr.noPhotos"), ttl: 6000 });
+      } else {
+        pushToast({ title: tNav("ocr.failed"), tone: "error", ttl: 6000 });
+      }
+    } else if (fin.jobType === "annotation") {
       invalidateAnnotations();
       // The run's tags joined the photos' own, and its captions show where
       // the user wrote no description.
@@ -1780,6 +1832,9 @@ export default function App() {
     onFlagChange: (flag) => applyFlag(flag),
     onDescriptionChange: (text) => workspace.setAssetDescription([workspace.detail?.asset_id], text),
     onAnnotated: () => workspace.reloadDetail?.(),
+    onReadText: canReadText ? recognizeText : undefined,
+    onRemoveText: removeLocalText,
+    readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
     onRawSourceChanged: () => workspace.refreshAll(),
@@ -1842,6 +1897,7 @@ export default function App() {
           reorderingCollections={workspace.reorderingCollections}
           onRenameCollection={workspace.renameCollection}
           onDeleteCollection={(id) => deleteFolders([id], { quiet: true })}
+          onReadCollectionText={canReadText ? (collectionId) => recognizeText({ collectionId, includeDescendants: workspace.readIncludeDescendants() }) : undefined}
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
           onAddToCollection={workspace.addToCollection}
@@ -2192,6 +2248,7 @@ export default function App() {
                   onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
                   onCollage={handleCollage}
+                  onReadText={canReadText ? recognizeText : undefined}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
                   onFlag={(flag, ids) => applyFlag(flag, { ids })}
                   onAddTags={openTagDialog}

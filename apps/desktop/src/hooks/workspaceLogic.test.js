@@ -52,6 +52,12 @@ describe("filterItemsByQuery", () => {
     item("e", { image_metadata: { lens_model: "RF 24-70mm F2.8" } }),
   ];
 
+  it("matches local text and AI text independently on the same photo", () => {
+    const photo = item("sign", { local_text: "杭州东站", annotation: { detected_text: "PLATFORM 27" } });
+    expect(filterItemsByQuery([photo], "杭州 platform")).toEqual([photo]);
+    expect(filterItemsByQuery([photo], "杭州 airport")).toEqual([]);
+  });
+
   it("returns the same array for an empty query", () => {
     expect(filterItemsByQuery(items, "")).toBe(items);
     expect(filterItemsByQuery(items, "   ")).toBe(items);

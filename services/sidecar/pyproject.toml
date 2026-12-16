@@ -18,6 +18,9 @@ dependencies = [
     # decodes (raw_decode.py). Pinned to a minor release: LibRaw's camera list
     # and colour handling change between them.
     "rawpy>=0.27.1,<0.28",
+    # Offline PP-OCRv4 models ship in the wheel. Windows builds use CPython
+    # 3.12. macOS uses Vision and needs none of these model dependencies.
+    "rapidocr-onnxruntime==1.4.4; sys_platform == 'win32' and python_version < '3.13'",
 ]
 
 [project.optional-dependencies]
