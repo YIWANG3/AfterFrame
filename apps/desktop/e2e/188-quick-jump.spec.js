@@ -45,6 +45,28 @@ test.describe("Jump within an isolated catalog", () => {
   });
   test.afterAll(async () => { if (ctx) await closeApp(ctx.app, ctx.userDataDir); });
 
+  test("the overlay stays inside the window and a pointer click leaves Space to the lightbox", async () => {
+    const w = ctx.window;
+    await galleryCards(w).first().click();
+    const button = w.getByRole("button", { name: "Quick Jump", exact: true });
+    await button.click();
+    await expect(field(w)).toBeFocused();
+    // The transparent Mac window clips overlays at #root, outside of which
+    // the backdrop would leave dark square corners.
+    expect.soft(await palette(w).evaluate((el) => !!el.closest("#root"))).toBe(true);
+    await w.keyboard.press("Escape");
+    await expect(palette(w)).toHaveCount(0);
+    await w.keyboard.press("Space");
+    await expect(w.locator("[data-layer='lightbox']")).toBeVisible();
+    await w.keyboard.press("Escape");
+
+    await button.focus();
+    await w.keyboard.press("Space");
+    await expect(field(w)).toBeFocused();
+    await w.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+  });
+
   test("initials show both parent paths, arrows choose one and full pinyin finds it again", async () => {
     const w = ctx.window;
     await find(w, "grzp");
@@ -152,5 +174,19 @@ test("a named person opens their photos from Quick Jump", async () => {
     await field(w).press("Enter");
     await expect(galleryCards(w)).toHaveCount(5);
     await expect(w.getByTestId("gallery-title")).toContainText("Lin Xi");
+  } finally { await closeApp(ctx.app, ctx.userDataDir); }
+});
+
+test("a library page search keeps its text and focus when Quick Jump is cancelled", async () => {
+  const ctx = await launchApp({ testName: "jump-tags" });
+  try {
+    const w = ctx.window;
+    await w.getByTestId("sidebar-tags").click();
+    const toolbar = w.getByTestId("tags-view").getByRole("textbox").first();
+    await toolbar.fill("blue");
+    await find(w, "settings");
+    await w.keyboard.press("Escape");
+    await expect(toolbar).toBeFocused();
+    await expect(toolbar).toHaveValue("blue");
   } finally { await closeApp(ctx.app, ctx.userDataDir); }
 });

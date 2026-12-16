@@ -78,6 +78,7 @@ import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
 import { failNextDecode } from "./components/editor/state/useEditorImage";
+import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
@@ -282,6 +283,7 @@ export default function App() {
     setViewMode(mode);
     setPeopleGroup(null);
     workspace.clearCollection();
+    featureViewStates[mode]?.refresh?.();
   }
 
   const clearPeopleGroupFilter = () => {
@@ -1102,7 +1104,10 @@ export default function App() {
   }
 
   function openQuickJump() {
-    jumpOrigin.current = document.activeElement;
+    // Restore a keyboard user's focus, never a button the pointer just
+    // activated. Space should still open the selected photo after Escape.
+    const origin = document.activeElement;
+    jumpOrigin.current = origin?.hasAttribute(POINTER_FOCUS_ATTR) && origin.matches(BUTTON_LIKE) ? null : origin;
     setJumpCatalog(workspace.info?.catalogPath || null);
   }
 
@@ -1667,6 +1672,8 @@ export default function App() {
     // Settings, a dialog, a menu. The people view has keys of its own.
     const owner = keyOwner();
     if (owner && owner.options.name !== "lightbox") return;
+    // A keyboard-focused button still owns Space or Return after rebinding.
+    if (keyPressesControl(event)) return;
     // Available across library pages, including from the toolbar search.
     // Leave text editing, composition and every overlay to their own keys.
     if (!owner && !lightboxOpen && workspace.info?.catalogPath && !event.defaultPrevented &&
@@ -1679,8 +1686,6 @@ export default function App() {
     }
     if (viewMode === "people") return;
     if (event.defaultPrevented || typing) return;
-    // Space or Return on a button the keyboard focused presses that button.
-    if (keyPressesControl(event)) return;
 
     if (featureView) {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
@@ -1862,10 +1867,7 @@ export default function App() {
           statsMode={viewMode === "stats"}
           onOpenStats={api.has("catalogStats") ? () => openView("stats") : undefined}
           onOpenDiscover={() => openView("discover")}
-          onOpenView={(id) => {
-            openView(id);
-            featureViewStates[id]?.refresh?.();
-          }}
+          onOpenView={openView}
           onOpenPeople={() => openView("people")}
           onOpenFolders={(tab) => { setManagerTab(tab || "collections"); openView("folders"); }}
         />

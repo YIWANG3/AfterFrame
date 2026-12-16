@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { useTranslation } from "react-i18next";
 import { Album, ArrowDown, ArrowUp, Compass, CornerDownLeft, Folder, Images, Search, Settings, Sparkles, Tag, UserRound, Zap } from "lucide-react";
 import api from "../api";
+import { sidebarViews } from "../../features/index.js";
+import { matchShortcut } from "../shortcuts/store";
 import { Modal, cx } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 import { navItems } from "../utils/format";
@@ -17,19 +19,23 @@ const keyOf = (row) => row.kind + ":" + row.id;
 function useDestinations({ collections, folders, summary, gallery }) {
   const { t, i18n } = useTranslation("nav");
   const [extra, setExtra] = useState(null);
+  const [dictionary, setDictionary] = useState(null);
 
   useEffect(() => {
     let closed = false;
     // Only the open dialog needs these. No per-key IPC, no scans or writes.
+    // A busy sidecar must not hold up pinyin for already available rows.
+    import("pinyin-pro").then(
+      (module) => { if (!closed) setDictionary(module); },
+      () => { if (!closed) setDictionary(false); },
+    );
     Promise.allSettled([
-      import("pinyin-pro"),
       api.listTags({}),
       api.can("people") ? api.listPeopleGroups() : [],
-    ]).then(([dictionary, tags, people]) => {
+    ]).then(([tags, people]) => {
       if (closed) return;
       const listed = tags.value || {};
       setExtra({
-        pinyin: dictionary.value?.pinyin,
         tags: [...(listed.groups || []).flatMap((group) => group.tags || []), ...(listed.ungrouped || [])],
         people: people.value || [],
         partial: tags.status === "rejected" || people.status === "rejected",
@@ -45,6 +51,9 @@ function useDestinations({ collections, folders, summary, gallery }) {
       if (id === "stats" && !api.has("catalogStats")) continue;
       rows.push({ kind: "view", id, name: t(`sidebar.${id}`) });
     }
+    for (const { id, labelKey, cap } of sidebarViews) {
+      if (api.can(cap)) rows.push({ kind: "view", id, name: t(labelKey) });
+    }
     if (gallery) rows.push({ kind: "action", id: "findList", name: t("toolbar.findList") });
     rows.push({ kind: "action", id: "newSmart", name: t("sidebar.newSmart") });
     rows.push({ kind: "settings", id: "home", name: t("settings:title") });
@@ -59,9 +68,10 @@ function useDestinations({ collections, folders, summary, gallery }) {
     for (const { tag, aliases } of extra?.tags || []) {
       rows.push({ kind: "tag", id: tag, name: tagLabel(tag, i18n.language), aliases: [tag, ...(aliases || [])] });
     }
-    return quickJumpSearch(rows, extra?.pinyin);
-  }, [collections, folders, summary, gallery, extra, i18n.language, t]);
-  return { search, loading: !extra, warning: extra && (!extra.pinyin ? t("quickJump.pinyinError") : extra.partial && t("quickJump.unavailable")) };
+    return quickJumpSearch(rows, dictionary?.pinyin);
+  }, [collections, folders, summary, gallery, extra, dictionary, i18n.language, t]);
+  const warning = dictionary === false ? t("quickJump.pinyinError") : extra?.partial && t("quickJump.unavailable");
+  return { search, loading: !extra || dictionary === null, warning };
 }
 
 export default function QuickJump({ onChoose, onClose, ...sources }) {
@@ -75,6 +85,8 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
   const listId = useId();
   const results = useMemo(() => search(query), [search, query]);
   const index = selection ? Math.max(0, results.findIndex((row) => keyOf(row) === selection)) : 0;
+  // A late tag or pronunciation match can push the selected row past a page.
+  const visibleCount = Math.max(limit, index + 1);
   const title = t("settings:shortcuts.actions.view.quickJump");
   const categories = {
     status: t("quickJump.library"), view: t("quickJump.library"), manual: t("sidebar.collections"),
@@ -92,6 +104,11 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
       event.stopPropagation();
       return;
     }
+    // Keep a second Ctrl+K here instead of focusing the browser address bar.
+    if ((event.ctrlKey || event.metaKey) && matchShortcut(event.nativeEvent, ["gallery"])?.id === "view.quickJump") {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Tab") event.preventDefault();
     if (!results.length) return;
     if (event.key === "Enter") {
@@ -102,12 +119,12 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
       const next = index + (event.key === "ArrowDown" ? 1 : -1);
       if (next < 0 || next >= results.length) return;
       setSelection(keyOf(results[next]));
-      if (next >= limit) setLimit(next + PAGE);
+      if (next >= visibleCount) setLimit(next + PAGE);
     }
   }
 
   return (
-    <Modal portal z="overlayTop" onClose={onClose} {...{ [TOP_LAYER_ATTR]: "" }}
+    <Modal z="overlayTop" onClose={onClose} {...{ [TOP_LAYER_ATTR]: "" }}
       size="w-full max-w-[560px]" className="flex max-h-[78dvh] flex-col"
       rootClassName="!items-start pt-[14dvh]"
       cardProps={{ role: "dialog", "aria-modal": true, "aria-label": title, "data-testid": "quick-jump" }}>
@@ -129,9 +146,9 @@ export default function QuickJump({ onChoose, onClose, ...sources }) {
       <div role="listbox" id={listId} aria-label={title} ref={list} aria-busy={loading}
         className="min-h-0 max-h-[368px] overflow-y-auto overscroll-contain p-1.5"
         onScroll={({ currentTarget: el }) => {
-          if (limit < results.length && el.scrollHeight - el.clientHeight - el.scrollTop < 100) setLimit(limit + PAGE);
+          if (visibleCount < results.length && el.scrollHeight - el.clientHeight - el.scrollTop < 100) setLimit(visibleCount + PAGE);
         }}>
-        {results.slice(0, limit).map((row, i) => {
+        {results.slice(0, visibleCount).map((row, i) => {
           const Icon = ICONS[row.kind];
           return (
             <div role="option" key={keyOf(row)} id={`${listId}-${i}`} aria-selected={index === i}

@@ -10,6 +10,9 @@ it("matches full pinyin, initials, mixed scripts and paths while preserving exac
   const index = quickJumpSearch(rows, pinyin);
   expect(index("grzp")).toEqual([rows[2], rows[1], rows[0]]);
   expect(index("Ge Ren Zuo Pin")).toEqual([rows[1], rows[0]]);
+  expect(index("ge'ren'zuo'pin")).toEqual([rows[1], rows[0]]);
+  expect(index("gr’zp")).toEqual([rows[1], rows[0]]);
+  expect(index("'")).toEqual([]);
   expect(index("个人作品")).toEqual([rows[1], rows[0]]);
   expect(index("RAWcq2026")).toEqual([rows[3]]);
   expect(index("chongqing")).toEqual([rows[3]]);

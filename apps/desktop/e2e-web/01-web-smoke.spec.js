@@ -82,8 +82,18 @@ test("Quick Jump on the web omits desktop destinations and can open shortcut set
   await page.getByRole("button", { name: "Quick Jump", exact: true }).click();
   const dialog = page.getByTestId("quick-jump");
   await expect(dialog.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.getByRole("option").filter({ hasText: /People & Pets|Statistics|Integrations/ })).toHaveCount(0);
+  await expect(dialog.getByRole("option").filter({ hasText: /People & Pets|Statistics|Integrations|Stickers/ })).toHaveCount(0);
   await dialog.getByRole("combobox").fill("shortcuts");
+  // Browser shortcuts must not move focus to the address bar on a repeat.
+  await page.evaluate(() => window.addEventListener("keydown", function onKey(event) {
+    if (event.code !== "KeyK") return;
+    window.removeEventListener("keydown", onKey, true);
+    window.jumpKeyEvent = event;
+  }, true));
+  await page.keyboard.press("ControlOrMeta+k");
+  expect(await page.evaluate(() => window.jumpKeyEvent.defaultPrevented)).toBe(true);
+  await expect(dialog.getByRole("combobox")).toBeFocused();
+  await expect(dialog.getByRole("combobox")).toHaveValue("shortcuts");
   await dialog.getByRole("combobox").press("Enter");
   await expect(page.getByTestId("shortcuts-settings")).toBeVisible();
 });

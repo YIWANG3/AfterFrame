@@ -15,24 +15,28 @@ function spellings(value, pinyin) {
 // beats substring. Keep source order for ties, including namesakes.
 export function quickJumpSearch(rows, pinyin) {
   const cache = new Map();
-  function rank(text, query) {
+  function rank(text, query, phonetic) {
     if (!cache.has(text)) cache.set(text, spellings(text, pinyin));
     let best = Infinity;
     cache.get(text).forEach((key, i) => {
-      const at = key.indexOf(query);
-      if (at >= 0) best = Math.min(best, (key === query ? 0 : at === 0 ? 3 : 6) + i);
+      const needle = i === 0 ? query : phonetic;
+      if (!needle) return;
+      const at = key.indexOf(needle);
+      if (at >= 0) best = Math.min(best, (key === needle ? 0 : at === 0 ? 3 : 6) + i);
     });
     return best;
   }
   return (input) => {
     const query = compact(input);
     if (!query) return rows;
+    // An IME can separate syllables with apostrophes. Keep literal names intact.
+    const phonetic = query.replace(/['’]/g, "");
     const matches = [];
     for (const row of rows) {
-      let score = rank(row.name, query);
+      let score = rank(row.name, query, phonetic);
       if (score === Infinity) {
-        for (const alias of row.aliases || []) score = Math.min(score, 9 + rank(alias, query));
-        if (row.path) score = Math.min(score, 18 + rank(row.path, query));
+        for (const alias of row.aliases || []) score = Math.min(score, 9 + rank(alias, query, phonetic));
+        if (row.path) score = Math.min(score, 18 + rank(row.path, query, phonetic));
       }
       if (score < Infinity) matches.push({ row, score });
     }

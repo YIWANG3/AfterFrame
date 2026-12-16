@@ -376,7 +376,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
     function onKey(event) {
       // Not while anything is open over the wall: a menu, the namer, Settings,
       // a confirm (ui/layers.js).
-      if (naming || !ownsKeys(null)) return;
+      if (event.defaultPrevented || naming || !ownsKeys(null)) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
       if (!visible.length) return;
