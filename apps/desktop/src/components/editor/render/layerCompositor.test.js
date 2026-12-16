@@ -778,6 +778,77 @@ describe("layerCompositor", () => {
       expect(comp.occlusionOf("past")).toBe(null);
     });
 
+    // The owner's 甲2 (R5's C4b): a part dragged off the artboard is seen on the stage; one
+    // behind the subject too, past the target, where nothing hides it.
+    it("draws a node behind the subject past the target where ctx has room: partly past, and wholly", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const area = { x: -W / 2, y: 0, width: 2 * W, height: H };
+      for (const [x, partly] of [[1, true], [1.2, false]]) {
+        const from = r.log.length;
+        comp.compose(ctx, [node(text({ id: "behind", x, zPosition: 0.5 }))], { width: W, height: H, area, depth });
+        expect(comp.stats().nodes).toEqual([expect.objectContaining({ id: "behind", occluded: true, drawn: true })]);
+        const log = since(r, from);
+        const [, , canvas, cx] = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+        const [width] = sizeOf(log, canvas);
+        expect(cx + width, `x ${x}: past the target's right`).toBeGreaterThan(W + 20);
+        if (partly) expect(cx, `x ${x}: and on it`).toBeLessThan(W - 20);
+        else expect(cx, `x ${x}: wholly past it`).toBeGreaterThan(W);
+      }
+      expect(comp.stats().occlusionBuilds).toBe(2);
+    });
+
+    it("cuts a node behind the subject too large to make whole to what is on ctx, and makes it again where the target has moved", () => {
+      const { r, ctx, comp } = setup({ maxSide: 100 });
+      const depth = depthOf(r);
+      const area = { x: 0, y: 0, width: W, height: H };
+      const nodes = [node(text({ id: "behind", x: 1, fontSize: 96, zPosition: 0.5 }))];
+      const drawn = (view) => {
+        const from = r.log.length;
+        comp.compose(ctx, nodes, { width: W, height: H, area, depth, ...view });
+        const log = since(r, from);
+        const at = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+        return at && [at[3], at[3] + sizeOf(r.log, at[2])[0]];
+      };
+      const [left, right] = drawn({});
+      // Its box past maxSide, about the target's right edge: cut there, at what is on ctx.
+      expect(right - left, "past maxSide").toBeGreaterThan(100);
+      expect(right, "cut at the edge of what is on ctx").toBe(W);
+      expect(comp.stats().occlusionBuilds).toBe(1);
+      // Moved by whole px: made again, cut where ctx is now; not moved, kept.
+      drawn({ x: -40 });
+      expect(comp.stats().occlusionBuilds).toBe(2);
+      drawn({ x: -40 });
+      expect(comp.stats().occlusionBuilds).toBe(2);
+      // Panning: drawn from the one it had, not settled; made again once over.
+      drawn({ x: -80, panning: true });
+      expect(comp.stats().occlusionBuilds).toBe(2);
+      expect(comp.stats().settled).toBe(false);
+      drawn({ x: -80 });
+      expect(comp.stats().occlusionBuilds).toBe(3);
+    });
+
+    it("cuts a node behind the subject too large to make whole to what is on ctx and NEAR px about it: a pan within that draws it again", () => {
+      const { r, ctx, comp } = setup();
+      const depth = depthOf(r);
+      const area = { x: 0, y: 0, width: W, height: H };
+      const nodes = [node(text({ id: "behind", text: "MMMMMMMMMM", fontSize: 900, x: 0.5, zPosition: 0.5 }))];
+      const drawn = (view) => {
+        const from = r.log.length;
+        comp.compose(ctx, nodes, { width: W, height: H, area, depth, ...view });
+        const at = since(r, from).find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+        return at && [at[3], at[3] + sizeOf(r.log, at[2])[0]];
+      };
+      const [left, right] = drawn({});
+      // Wider than maxSide whole (4096): cut 256 px past each side of what is on ctx.
+      expect([left, right]).toEqual([-256, W + 256]);
+      drawn({ x: 200 });
+      drawn({ x: -200, y: 30 });
+      expect(comp.stats().occlusionBuilds).toBe(1);
+      drawn({ x: 300 });
+      expect(comp.stats().occlusionBuilds).toBe(2);
+    });
+
     it("takes away on a node's canvas what the target would: the depth's matrix moved to the canvas's corner, a whole px", () => {
       const { r, ctx, comp } = setup();
       const depth = depthOf(r);

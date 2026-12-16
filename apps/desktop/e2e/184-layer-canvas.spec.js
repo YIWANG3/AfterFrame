@@ -559,6 +559,72 @@ for (const how of ["attached to the photo", "on the artboard"]) {
   });
 }
 
+// The same of a text behind the subject (R5's C4b; the owner's 甲2): the photo's right half
+// near, the text on it, hidden there. Dragged half off the artboard its part off it is seen,
+// and dragged wholly off, all of it: nothing hides it off the photo. Up to C4b's fix the
+// layer canvas cut it at the artboard's edge (none of it seen past it).
+test("4b: a text behind the subject dragged half off the artboard, then wholly, is seen off it on the stage and is in no file", async () => {
+  test.setTimeout(90_000);
+  await open(photos.tall);
+  await backdoor("loadTestDepth", await nearOnTheRight(FIELD));
+  await putLayers([text("behind-off", { text: "Away", fontSize: 80, fontWeight: 800, fillColor: MAGENTA, x: 0.7, y: 0.4, zPosition: 0.5 })]);
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "behind-off")), { timeout: 15_000 }).toBe(true);
+  const view = await ctx.window.locator("[data-editor-viewport='true']").boundingBox();
+  let s, board, room, side, width;
+  for (let zoom = 1; ; zoom *= 0.7) {
+    if (zoom < 1) await zoomAt({ x: board.x + board.w / 2, y: board.y + board.h / 2 }, zoom);
+    s = await state();
+    board = { x: view.x + s.outputRect.x, y: view.y + s.outputRect.y, w: s.outputRect.width, h: s.outputRect.height };
+    const stage = { left: view.x + s.stageBounds.left, right: view.x + s.stageBounds.left + s.stageBounds.width };
+    room = { right: stage.right - (board.x + board.w), left: board.x - stage.left };
+    side = room.right >= room.left ? "right" : "left";
+    ({ width } = await hitBox("behind-off"));
+    if (room[side] > width + 2 * CLEAR_OF_SNAP_PX || zoom < 0.3) break;
+  }
+  expect(room[side], `room ${side} of the artboard for the text`).toBeGreaterThan(width + 2 * CLEAR_OF_SNAP_PX);
+  const edge = side === "right" ? board.x + board.w : board.x;
+  const behindDrawn = async (how) => {
+    const [node] = nodesOf(await layerCanvas(), "behind-off");
+    expect(node, `${how}: composed behind the subject and drawn`).toEqual(expect.objectContaining({ occluded: true, drawn: true }));
+  };
+
+  // Half off: its middle on the artboard's edge.
+  await dragTo("behind-off", { x: edge, y: board.y + board.h * 0.4 });
+  await settle();
+  let box = await hitBox("behind-off");
+  expect(box.x < edge && box.x + box.width > edge, `${JSON.stringify(box)} across the artboard's ${side} at ${edge}`).toBe(true);
+  await behindDrawn("half off");
+  let shot = await viewShot();
+  // Off the artboard, a css px clear of its edge.
+  const off = side === "right"
+    ? { x: edge + 1, y: box.y, width: box.x + box.width - edge - 1, height: box.height }
+    : { x: box.x, y: box.y, width: edge - 1 - box.x, height: box.height };
+  const offInk = inkBox(shot, onShot(shot, off), isMagenta);
+  note("4b half off: its ink off the artboard, and the part of its hit box there", { ink: offInk, off });
+  // 4's text's ink fills about 28 % of its hit box: a tenth of the part off at least.
+  expect(offInk?.count ?? 0, "its part off the artboard seen").toBeGreaterThan(0.1 * off.width * off.height * shot.k ** 2);
+
+  // Wholly off, as 4.
+  const to = side === "right" ? edge + CLEAR_OF_SNAP_PX + width / 2 : edge - CLEAR_OF_SNAP_PX - width / 2;
+  await dragTo("behind-off", { x: to, y: board.y + board.h * 0.4 });
+  await settle();
+  box = await hitBox("behind-off");
+  if (side === "right") expect(box.x, `${JSON.stringify(box)} right of the artboard's right at ${edge}`).toBeGreaterThan(edge);
+  else expect(box.x + box.width, `${JSON.stringify(box)} left of the artboard's left at ${edge}`).toBeLessThan(edge);
+  await behindDrawn("wholly off");
+  shot = await viewShot();
+  const ink = inkBox(shot, onShot(shot, box, 4), isMagenta);
+  note("4b wholly off: on the stage, its ink and its hit box", { ink, box });
+  expect(ink?.count ?? 0, "seen on the stage").toBeGreaterThan(0.2 * box.width * box.height * shot.k ** 2);
+  const inside = sides(box);
+  expect(ink.x, "where its hit box is").toBeGreaterThanOrEqual(inside.left - HANG);
+  expect(ink.x + ink.width, "where its hit box is").toBeLessThanOrEqual(inside.right + HANG);
+  const saved = await savedMagenta("behind-off");
+  note("4b: magenta pixels in the file", saved);
+  expect(saved.count, "in no file").toBe(0);
+  await backdoor("setTestLayers", []);
+});
+
 // ── 5: a hidden layer ────────────────────────────────────────────────────────
 
 test("5: a hidden layer has no pixels on the stage", async () => {

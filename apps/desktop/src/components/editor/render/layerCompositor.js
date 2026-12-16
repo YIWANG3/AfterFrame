@@ -509,7 +509,7 @@ export function createLayerCompositor({
 
   // ── Behind the subject (4.5) ──────────────────────────────────────────────
 
-  // A node behind the subject, on a canvas the size of its box on ctx (within the target),
+  // A node behind the subject, on a canvas the size of its box on ctx (past the target too),
   // what the depth hides of it taken away there as paintLayers does on one the target's
   // size; kept, and drawn on ctx on a whole px. From its own picture, or from the one it
   // had, stretched (a zoom, its content changed): placed there as on the target, the
@@ -519,7 +519,7 @@ export function createLayerCompositor({
     const box = entry === item.entry ? item.box
       : union(item.box, onCtxAt(entry.extent, stretchFor(entry, layer, view.width), item.at, layer.rotation));
     const okey = occludedKeyOf(entry.serial, layer, view);
-    const made = occludedAt(okey, view) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => (
+    const made = occludedAt(okey, view, box) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => (
       place(c, item, entry, view.width, [ox + layer.x * view.width, oy + layer.y * view.height])
     ));
     return drawOccluded(ctx, made, view, item.id, inUse);
@@ -531,7 +531,7 @@ export function createLayerCompositor({
     const centre = [view.x + r.x * view.width + w / 2, view.y + r.y * view.height + h / 2];
     const box = onCtx({ x: -w / 2 - 1, y: -h / 2 - 1, width: w + 2, height: h + 2 }, centre, layer.rotation);
     const okey = occludedKeyOf("wash", layer, view);
-    const made = occludedAt(okey, view) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
+    const made = occludedAt(okey, view, box) ?? buildOccluded(box, view, layer, okey, (c, ox, oy) => {
       c.save();
       c.translate(ox, oy);
       drawWash(c, layer, view.width, view.height);
@@ -543,16 +543,17 @@ export function createLayerCompositor({
   // The occluded picture kept for `okey`, if it can be drawn where the target is now: made
   // where the target was at the same part of a px (to 1/64), so that the pan moves it by
   // whole px, its glyphs and the depth's edge where a picture made now would have them; or
-  // at another while a pan goes on (`view.panning`, which then is not settled). Else none,
-  // the one kept let go of, to be made again.
-  function occludedAt(okey, view) {
+  // at another while a pan goes on (`view.panning`, which then is not settled). One cut
+  // (buildOccluded) only while it still has what of `box` (the node's on ctx now) is on ctx.
+  // Else none, the one kept let go of, to be made again.
+  function occludedAt(okey, view, box) {
     const made = touch(okey);
     if (!made) return null;
     const part = (v) => {
       const f = ((v % 1) + 1) % 1;
       return Math.min(f, 1 - f);
     };
-    if (part(view.x - made.from[0]) <= 1 / 64 && part(view.y - made.from[1]) <= 1 / 64) return made;
+    if (covers(made, view, box) && part(view.x - made.from[0]) <= 1 / 64 && part(view.y - made.from[1]) <= 1 / 64) return made;
     if (view.panning) {
       offPhase = true;
       return made;
@@ -569,10 +570,35 @@ export function createLayerCompositor({
       clip: depth.clip ?? null, width, height,
     };
   }
+  // What is on ctx: `view.area`, or the target.
+  const areaOf = (view) => view.area ?? { x: view.x, y: view.y, width: view.width, height: view.height };
+  // A box and `by` px about it, on whole px: [x0, y0, x1, y1].
+  const pxAbout = (r, by) => [Math.floor(r.x - by), Math.floor(r.y - by), Math.ceil(r.x + r.width + by), Math.ceil(r.y + r.height + by)];
+  const meet = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  // Whether an occluded picture, drawn where the target is now (drawOccluded's place), has
+  // what of `box` is on ctx: one not cut has all of it.
+  function covers(made, view, box) {
+    if (!made.cut) return true;
+    const [x, y] = [made.x + Math.round(view.x - made.from[0]), made.y + Math.round(view.y - made.from[1])];
+    const [x0, y0, x1, y1] = meet(pxAbout(box, 1), pxAbout(areaOf(view), 0));
+    return x1 <= x0 || y1 <= y0 || (x0 >= x && y0 >= y && x1 <= x + made.width && y1 <= y + made.height);
+  }
+  // On a canvas of its box and a px about it, past the target too: a part dragged off the
+  // artboard is seen (the owner's 甲2), and nothing hides it there (the depth is the photo's).
+  // A box too large to make whole (past maxSide or maxPixels, as a node's picture) is cut to
+  // what is on ctx (`view.area`) and NEAR px about it, or to what is on ctx where that is too
+  // large still (ctx is as large); such a picture is drawn again while what of the node is on ctx is in it
+  // (occludedAt: a pan of less than NEAR px), and made again once it is not.
   function buildOccluded(box, view, layer, okey, drawOn) {
-    const x0 = Math.floor(Math.max(box.x - 1, view.x)), y0 = Math.floor(Math.max(box.y - 1, view.y));
-    const x1 = Math.ceil(Math.min(box.x + box.width + 1, view.x + view.width));
-    const y1 = Math.ceil(Math.min(box.y + box.height + 1, view.y + view.height));
+    const whole = pxAbout(box, 1);
+    const large = ([x0, y0, x1, y1]) => x1 - x0 > maxSide || y1 - y0 > maxSide || (x1 - x0) * (y1 - y0) > maxPixels;
+    const cut = large(whole);
+    let [x0, y0, x1, y1] = whole;
+    if (cut) {
+      const area = areaOf(view);
+      const aboutArea = meet(whole, pxAbout(area, NEAR));
+      [x0, y0, x1, y1] = large(aboutArea) ? meet(whole, pxAbout(area, 0)) : aboutArea;
+    }
     if (x1 <= x0 || y1 <= y0) return null;
     const canvas = scratchCanvasWith(view.attrs, x1 - x0, y1 - y0);
     const c = canvas.getContext("2d");
@@ -582,7 +608,9 @@ export function createLayerCompositor({
     const hid = hiddenBy(layer, view);
     occludeOn(c, hid, ox, oy);
     occlusionBuilds += 1;
-    return keep(okey, { occluded: true, key: okey, canvas, x: x0, y: y0, from: [view.x, view.y], block, bytes: bytesOf(canvas), released: false });
+    return keep(okey, {
+      occluded: true, key: okey, canvas, x: x0, y: y0, width: x1 - x0, height: y1 - y0, from: [view.x, view.y], cut, block, bytes: bytesOf(canvas), released: false,
+    });
   }
   // Where it was made, moved as far as the target has moved on ctx since, to a whole px: by
   // whole px but while a pan by a part of one goes on (occludedAt), when its glyphs are up
