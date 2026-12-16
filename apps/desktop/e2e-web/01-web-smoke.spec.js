@@ -47,6 +47,31 @@ test("boots into a browser welcome page with locked desktop entries", async ({ p
   await expect(page.getByRole("button", { name: /Try the desktop app/ })).toBeVisible();
 });
 
+test("the lightbox returns to the card at the browser's CSS zoom", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => localStorage.setItem("afterframe.uiScale", "1.25"));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("zoom", "1.25");
+  await dropFiles(page, [FIXTURE]);
+  const first = page.locator("[data-gallery-item]").first();
+  await expect(first.locator("img").first()).toBeVisible({ timeout: 15_000 });
+  await first.dblclick();
+  await expect(page.locator('[data-lightbox-layer="preview"]')).toBeVisible();
+  const delta = await page.locator("[data-lightbox-photo]").evaluate(async (stack) => {
+    await Promise.allSettled(stack.getAnimations().map((a) => a.finished));
+    const target = document.querySelector("[data-gallery-item]").firstElementChild.getBoundingClientRect();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const [move] = stack.getAnimations();
+    move.currentTime = move.effect.getTiming().duration;
+    const photo = stack.querySelector("img").getBoundingClientRect();
+    return Math.hypot(photo.x + photo.width / 2 - target.x - target.width / 2,
+      photo.y + photo.height / 2 - target.y - target.height / 2);
+  });
+  expect(delta).toBeLessThan(1);
+  await expect(page.locator("[data-lightbox-photo]")).toHaveCount(0);
+});
+
 test("imports via drag-drop and reads EXIF into the Inspector", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   const c = card(page, "IMG_0695-Enhanced-NR-3");

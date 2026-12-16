@@ -458,9 +458,11 @@ html.electron.fs .noise-overlay > .grid > aside.border-r { padding-top: 12px; }
 html.electron, html.electron body { background: transparent; }
 html.electron #root { clip-path: inset(0 round 26px); will-change: transform; background: rgb(var(--app-bg)); }
 html.electron.fs #root { clip-path: none; }
+/* Keep the gallery background during motion. Only the steady state needs
+   the black backing along the clipped rim. */
 /* 灯箱打开时根节点底色跟着变黑:灯箱是 90% 黑的浮层,clip-path 圆角边缘的抗锯齿像素会透出根节点的浅色底,浅色主题下顶边就漏出一条白线 */
-html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]),
-html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]) .noise-overlay { background: #000; }   /* 灯箱底下那层 bg-app 也要黑:合成层与普通层各自沿 clip-path 抗锯齿,边缘会错开 1px 露出下层浅色 */
+html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]:not([data-photo-motion])),
+html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]:not([data-photo-motion])) .noise-overlay { background: #000; }   /* 灯箱底下那层 bg-app 也要黑:合成层与普通层各自沿 clip-path 抗锯齿,边缘会错开 1px 露出下层浅色 */
 /* 灯箱底改实色黑、去掉 backdrop-blur:在透明窗里,贴着 clip-path 边缘的 backdrop-filter 会在窗口顶边渲染出一条浅色线 */
 html.electron .fixed.inset-0[data-layer="lightbox"][class*="bg-black"] { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
 html.electron .noise-overlay > .grid { -webkit-app-region: drag; }
@@ -882,6 +884,9 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { position: absolute; top: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-center.justify-center.gap-3 { position: absolute; bottom: 76px; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .h-16 { position: absolute; bottom: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
+/* Zoomed GPU canvases cover only the viewport. During the return to the
+   card the full preview can shrink without a rectangle of sharper pixels. */
+[data-photo-motion="return"] [data-lightbox-photo="zoomed"] [data-lightbox-layer="gpu"] { opacity: 0; }
 /* 进灯箱时胶片条从窗口底边滑上来;12px 是它离底边的距离。只在打开时放一次。 */
 .lightbox-filmstrip { animation: lightbox-filmstrip-in 200ms cubic-bezier(.3, .7, .2, 1) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }

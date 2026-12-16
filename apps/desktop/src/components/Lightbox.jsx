@@ -980,7 +980,7 @@ export default function Lightbox({
             </Button>
           )}
           {touch ? null : (
-            <OverlayButton onClick={motion.close}>
+            <OverlayButton data-lightbox-dismiss onClick={motion.close}>
               <X className="h-4 w-4" />
             </OverlayButton>
           )}
@@ -1054,7 +1054,7 @@ export default function Lightbox({
             ) : null}
           </>
         ) : (
-          <div ref={motion.stack} data-lightbox-photo="" className="absolute inset-0 origin-top-left">
+          <div ref={motion.stack} data-lightbox-photo={isZoomed ? "zoomed" : ""} className="absolute inset-0 origin-top-left">
             {imagePath ? (
               <img
                 key={imageUrl}

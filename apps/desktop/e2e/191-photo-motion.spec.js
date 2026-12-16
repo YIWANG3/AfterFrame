@@ -55,6 +55,10 @@ test.beforeAll(async () => {
           record.y = img.top + img.height / 2;
           animation.currentTime = time;
         }
+        if (!moves && window.trackBacking) {
+          window.trackBacking.push(["#root", ".noise-overlay"].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor));
+          if (this.inert) animation.pause();
+        }
         window.photoAnimations.push(record);
       }
       return animation;
@@ -169,6 +173,31 @@ test("the next keyboard shortcut works even before the exit finishes", async () 
   await expect(w.getByTestId("quick-jump").getByRole("combobox")).toBeFocused();
   await expect(lightbox(w)).toHaveCount(0);
   await w.keyboard.press("Escape");
+});
+
+test("light mode keeps the gallery background and the next click reaches the gallery during dismissal", async () => {
+  const original = await w.evaluate(() => {
+    document.documentElement.dataset.theme = "light";
+    window.trackBacking = [];
+    return ["#root", ".noise-overlay"].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor);
+  });
+  try {
+    expect(original).not.toContain("rgb(0, 0, 0)");
+    await open();
+    await expect(w.locator("#root")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await w.keyboard.press("Escape");
+    await expect(lightbox(w)).toHaveAttribute("inert", "");
+    expect(await w.evaluate(() => window.trackBacking)).toEqual([original, original]);
+    await cards().nth(1).click({ timeout: 2000 });
+    await expect(lightbox(w)).toHaveCount(0);
+    await expect(cards().nth(1)).toHaveAttribute("data-selected", "true");
+  } finally {
+    await w.evaluate(() => {
+      delete window.trackBacking;
+      document.documentElement.dataset.theme = "dark";
+      document.getAnimations().filter((a) => a.playState === "paused").forEach((a) => a.play());
+    });
+  }
 });
 
 test("reduced motion opens and closes directly", async () => {

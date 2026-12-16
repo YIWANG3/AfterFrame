@@ -1749,7 +1749,8 @@ export default function App() {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
         if (!featureViewState.selected) return;
         event.preventDefault();
-        setLightboxOpen((current) => !current);
+        if (lightboxOpen && requestLightboxClose.current) requestLightboxClose.current();
+        else setLightboxOpen((current) => !current);
         return;
       }
       featureViewState.handleKey(event);

@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { galleryFrames } from "./photoMotion";
 
@@ -13,38 +13,59 @@ export default function usePhotoMotion({ open, enabled, assetId, catalogKey, sho
   const stack = useRef(null);
   const wasOpen = useRef(false);
   const active = useRef(null);
+  const finishDismissal = useEffectEvent(onClose);
 
   useLayoutEffect(() => {
     const entering = open && !wasOpen.current;
     wasOpen.current = open;
-    if (!open || !enabled || !root.current?.animate) return undefined;
+    // A background refresh can replace the selected asset during dismissal.
+    // Finish the dismissal, but never carry it into another catalog.
+    const previous = active.current;
+    active.current = null;
+    if (open && previous?.closing && previous.catalogKey === catalogKey) {
+      finishDismissal();
+      return undefined;
+    }
+    const container = root.current;
+    if (!open || !enabled || !container?.animate) return undefined;
 
-    const run = { entering, closing: false, started: performance.now() };
+    const run = { entering, catalogKey, closing: false, started: performance.now() };
     active.current = run;
     if (entering && !reduce()) {
       // Dim the room behind the photo. Only the first frames cross-fade
       // the photo itself, so the gallery does not show through it.
-      run.fade = root.current.animate([
+      container.dataset.photoMotion = "enter";
+      run.fade = container.animate([
         { opacity: 0, backgroundColor: "transparent" },
         { opacity: 1, offset: 0.25 },
         { opacity: 1, backgroundColor: getComputedStyle(root.current).backgroundColor },
       ], { duration: ENTER_MS, easing: "ease-out" });
+      run.fade.onfinish = () => {
+        if (!run.closing) delete container.dataset.photoMotion;
+      };
     }
     // Interaction takes over immediately. An old animation must never move
     // a new photo or close the next library's lightbox.
-    const interrupt = () => {
+    const interrupt = (event) => {
       if (run.closing) return;
+      // The click handler will reverse the move from the painted frame.
+      if (event.type === "pointerdown" && (event.target === container || event.target.closest("[data-lightbox-dismiss]"))) return;
+      delete container.dataset.photoMotion;
       run.entering = false;
       run.move?.cancel();
       run.fade?.cancel();
     };
     window.addEventListener("resize", interrupt);
-    const container = root.current;
     container.addEventListener("wheel", interrupt, { capture: true, passive: true });
     container.addEventListener("pointerdown", interrupt, true);
     return () => {
-      active.current = null;
-      if (run.finish) window.removeEventListener("keydown", run.finish, true);
+      if (run.finish) {
+        window.removeEventListener("keydown", run.finish, true);
+        window.removeEventListener("pointerdown", run.finish, true);
+      }
+      container.inert = false;
+      delete container.dataset.photoMotion;
+      if (run.fade) run.fade.onfinish = null;
       run.move?.cancel();
       run.fade?.cancel();
       container.removeEventListener("pointerdown", interrupt, true);
@@ -88,15 +109,18 @@ export default function usePhotoMotion({ open, enabled, assetId, catalogKey, sho
         duration, easing: "cubic-bezier(.4,0,.3,1)", fill: "forwards",
       });
     }
-    // A second shortcut (Space to reopen, ⌘K to jump) belongs to the
-    // gallery. Release the layer before that same key reaches its handler.
+    // Let the next click hit the gallery. Release the keyboard layer
+    // before that same event reaches the gallery's handler.
+    root.current.dataset.photoMotion = frames ? "return" : "fade";
+    root.current.inert = true;
     run.finish = () => flushSync(onClose);
     window.addEventListener("keydown", run.finish, { capture: true, once: true });
+    window.addEventListener("pointerdown", run.finish, { capture: true, once: true });
     const fade = frames ? [
       { opacity, backgroundColor },
       { opacity, offset: 0.75 },
       { opacity: 0, backgroundColor: "transparent" },
-    ] : { opacity: [opacity, 0] };
+    ] : { opacity: [opacity, 0], backgroundColor: [backgroundColor, backgroundColor] };
     run.fade = root.current.animate(fade, { duration, easing: "ease-in", fill: "forwards" });
     run.fade.onfinish = () => { if (active.current === run) onClose(); };
   }
