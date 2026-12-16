@@ -301,15 +301,21 @@ KEYS.splice(40, 0, "Backspace");
 // (asked for in the input's task, before this listener's) at that rAF too; a draw later
 // than that at the first rAF of a loop that sees `draws` changed, that rAF's own time.
 // `frames` are the rAF intervals while it runs (firstFrame: keyClockResult). Installed fresh
-// each time; `keyClockResult()` reads it.
+// each time; `keyClockResult()` reads it. A rAF's time is when its frame began, which can be
+// before the key's task ran (a key drawn in that frame's own task: C5's skeptic): `nowLat`
+// is each from keydown to when that rAF ran (performance.now() in it), which never is.
 async function installKeyClock(window, { on, id }) {
   await window.evaluate(({ on: what, id: layerId }) => {
-    const clock = { pending: [], lat: [], frames: [], stop: null };
+    const clock = { pending: [], lat: [], nowLat: [], frames: [], stop: null };
     window.__keyClock = clock;
+    const push = (t, ts) => {
+      clock.lat.push(t - ts);
+      clock.nowLat.push(performance.now() - ts);
+    };
     const landed = () => {
       const ts = clock.pending.shift();
       if (ts == null) return;
-      requestAnimationFrame((t) => clock.lat.push(t - ts));
+      requestAnimationFrame((t) => push(t, ts));
     };
     const onKey = (e) => { if (!e.repeat) clock.pending.push(e.timeStamp); };
     document.addEventListener("keydown", onKey, true);
@@ -333,11 +339,11 @@ async function installKeyClock(window, { on, id }) {
         draws = now;
         return true;
       };
-      const landAt = (t) => { for (const ts of clock.pending.splice(0)) clock.lat.push(t - ts); };
+      const landAt = (t) => { for (const ts of clock.pending.splice(0)) push(t, ts); };
       const onInput = () => {
         if (drew()) {
           const keys = clock.pending.splice(0);
-          requestAnimationFrame((t) => { for (const ts of keys) clock.lat.push(t - ts); });
+          requestAnimationFrame((t) => { for (const ts of keys) push(t, ts); });
         } else {
           requestAnimationFrame((t) => { if (drew()) landAt(t); });
         }
@@ -369,7 +375,8 @@ async function installKeyClock(window, { on, id }) {
     clock.stop = () => { framing = false; document.removeEventListener("keydown", onKey, true); stopWatch(); };
   }, { on, id });
 }
-// The key clock's numbers: the latencies' p50, p95 and most (ms), and `firstFrame`, the share
+// The key clock's numbers: the latencies' p50, p95 and most (ms), the same to when the rAF ran
+// (keyNowP50, keyNowP95), and `firstFrame`, the share
 // of keys shown in the first frame after their keydown (a latency of at most one frame
 // interval, `frameMs`, the rAFs' median interval while typing, + 0.5 ms). Where in a frame a
 // key lands moves p50 by up to a frame between sessions; firstFrame says "the same frame".
@@ -378,12 +385,15 @@ async function keyClockResult(window) {
     const clock = window.__keyClock;
     clock.stop();
     const lat = clock.lat.slice().sort((a, b) => a - b);
-    const q = (p) => (lat.length ? +lat[Math.min(lat.length - 1, Math.floor(p * lat.length))].toFixed(1) : null);
+    const nowLat = clock.nowLat.slice().sort((a, b) => a - b);
+    const at = (list, p) => (list.length ? +list[Math.min(list.length - 1, Math.floor(p * list.length))].toFixed(1) : null);
+    const q = (p) => at(lat, p);
     const frames = clock.frames.slice().sort((a, b) => a - b);
     const frameMs = frames.length ? frames[Math.floor(frames.length / 2)] : null;
     const first = frameMs == null ? null : lat.filter((x) => x <= frameMs + 0.5).length;
     return {
       keys: lat.length, keyP50: q(0.5), keyP95: q(0.95), keyMax: lat.length ? +lat.at(-1).toFixed(1) : null,
+      keyNowP50: at(nowLat, 0.5), keyNowP95: at(nowLat, 0.95),
       firstFrame: first == null || !lat.length ? null : +(first / lat.length).toFixed(3), frameMs: frameMs && +frameMs.toFixed(2),
       unlanded: clock.pending.length,
     };
