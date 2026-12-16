@@ -35,7 +35,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDoc
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
-const { crop, nearOnTheRight } = require("./helpers/pixels");
+const { crop, inkApart, nearOnTheRight } = require("./helpers/pixels");
 
 // libvips keeps a file it has read open: on Windows the app then cannot write that name.
 sharp.cache(false);
@@ -358,11 +358,14 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 //   the default's) 7.41, 4.06, 1.96; [0.2, 0] (panel) 0.32, 0.20, 0.37: 11.2, 6.1, 3.0.
 //   GitHub's macOS VM gives CI's window 681 css px, not 684: [0.52, 0.95], 0.18, 2.18, 1.22.
 // - FRAMED_LIMIT, in a frame (margins of FRAMED_PAD): the stage has the artboard on whole px
-//   at the size the layout gives it, each side rounded; the file's own lattice at that width
-//   has it a row taller where the layout's height rounds apart, its photo too (edges on the
-//   stage and on the file, noted: bottom 1166 against 1167 in the default window, 373
-//   against 374 with the panel open, the same in CI's), and the layers on the photo half a
-//   px lower: a px once put on whole px. Read 2.29, 1.17, 0.39 (default), 0.02, 0.05, 0.25
+//   at the size the layout gives it, each side rounded, and draws the plan of the photo's
+//   own size stretched to it; the file draws the plan at its width, on that width's own
+//   lattice. That has the artboard a row taller where the layout's height rounds apart, its
+//   photo too (edges on the stage and on the file, noted: bottom 1166 against 1167 in the
+//   default window, 373 against 374 with the panel open, the same in CI's), and the layers
+//   on the photo half a px lower: a px once put on whole px. Not only where the heights
+//   round apart: 173's bar-id at 1440 × 892, DPR 2, has the two artboards the same size
+//   and the model's words a row apart. Read 2.29, 1.17, 0.39 (default), 0.02, 0.05, 0.25
 //   (CI's: the same rows), 0.03, 0.05, 1.13 (panel): 3.5, 1.8, 1.7.
 // Against the save's plan and layers drawn at the screen's density where the stage has the
 // output (renderPreviewAt; with no frame at the stage's own corner, a part of a px and all,
@@ -373,7 +376,11 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 // until 2026-12-16 they were the plan's at the scale's, sized for a target round(width) px
 // wide, which read 0.03 to 0.39 here, and on a software canvas (CI's windows-latest; this
 // Mac with --disable-gpu --disable-gpu-compositing) 1.19 for the gradient's glow, a CPU
-// blur's window being a whole px (editorTestApi's previewAt). In a
+// blur's window being a whole px (editorTestApi's previewAt). So this holds the stage to
+// its own plan; how far that is from a save at the screen's size (on a software canvas a
+// glow a px narrower) is LIMIT's, against the file. A break of the stage's own (its
+// output's corner rounded to a whole px with no frame) read 1.19 for the sticker in CI's
+// window, the texts unmoved (put on whole px either way). In a
 // frame the case checks that the plan is drawn at the stage's size (`drawnAt`): with 5 %
 // margins the plan drawn at the panel window's width was a row taller than the stage's
 // artboard (FramedCanvas rounds the layout's height, renderPreviewAt the width's scale), and
@@ -458,27 +465,11 @@ for (const framed of [false, true]) {
     // file's own lattice's place of it (FRAMED_LIMIT's cause).
     if (framed) note(`${name}: the photo's edges (left, top, right, bottom) on the stage and on the file`, { stage: edgesOf(screen, photo), file: edgesOf(saved, photo) });
     for (const layer of layers) {
-      // The mean difference of two pictures of `width` px over the layer's third of the
-      // photo, INSET px in, where either has ink.
-      const apart = (one, other) => {
-        const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
-        let sum = 0, drawn = 0;
-        for (let y = photo.y + INSET; y < photo.y + photo.h - INSET; y++) {
-          for (let x = x0; x < x1; x++) {
-            const [i, j] = [(y * one.width + x) * 4, (y * other.width + x) * 4];
-            let diff = 0, ink = 0;
-            for (let c = 0; c < 3; c++) {
-              diff = Math.max(diff, Math.abs(one.data[i + c] - other.data[j + c]));
-              ink = Math.max(ink, Math.abs(one.data[i + c] - MID), Math.abs(other.data[j + c] - MID));
-            }
-            if (ink <= 4) continue;
-            drawn += 1;
-            sum += diff;
-          }
-        }
-        return drawn ? sum / drawn : Infinity;
-      };
-      const [mean, fromPlan] = [apart(screen, saved), apart(atPlan, planned)];
+      // The mean difference of two pictures over the layer's third of the photo, INSET px
+      // in, where either has ink (helpers/pixels.js's inkApart).
+      const x0 = photo.x + Math.round((layer.x - 1 / 6) * photo.w) + INSET, x1 = photo.x + Math.round((layer.x + 1 / 6) * photo.w) - INSET;
+      const third = { area: { x: x0, y: photo.y + INSET, w: x1 - x0, h: photo.h - 2 * INSET }, ground: MID };
+      const [mean, fromPlan] = [inkApart(screen, saved, third), inkApart(atPlan, planned, third)];
       note(`${name} ${layer.id}: mean difference where there is ink, unmoved, from the file at the output's width and from the plan drawn where the stage has the output`, {
         mean: round(mean), plan: round(fromPlan), size: [at.w, at.h],
       });
@@ -1001,47 +992,51 @@ const INK_WIDTH = 0.5;
 // `provisional` always false) read 162 and 162 there and passed; the default window caught
 // it (277.5 against 275.5), the panel's did not (88.5 against 88). So the stage's words are
 // held to the plan's glyph for glyph too: the mean difference over the text's box where
-// either has ink, to PLAN_LIMIT (3's). Read 0 in every window; that build 77.33 (CI's),
-// 82.83 (default), 76.69 (panel); the plan drawn at the scale's (3's, until 2026-12-16)
-// 1.06 with the panel open.
-function wordsApart(shot, drawn, area) {
-  let sum = 0, inked = 0;
-  for (let y = area.y; y < area.y + area.h; y++) {
-    for (let x = area.x; x < area.x + area.w; x++) {
-      const [px, py] = [x - drawn.at.x, y - drawn.at.y];
-      if (px < 0 || py < 0 || px >= drawn.raw.width || py >= drawn.raw.height) continue;
-      const [i, j] = [(y * shot.raw.width + x) * 4, (py * drawn.raw.width + px) * 4];
-      let diff = 0, ink = 0;
-      for (let c = 0; c < 3; c++) {
-        diff = Math.max(diff, Math.abs(shot.raw.data[i + c] - drawn.raw.data[j + c]));
-        ink = Math.max(ink, Math.abs(shot.raw.data[i + c] - PAPER), Math.abs(drawn.raw.data[j + c] - PAPER));
+// either has ink (inkApart), to PLAN_LIMIT (3's). Read 0 in every window; that build 77.33
+// (CI's), 82.83 (default), 76.69 (panel); the plan drawn at the scale's (3's, until
+// 2026-12-16) 1.06 with the panel open. It holds only where the stage is composited in
+// sRGB, as the plan is drawn (helpers/app.js's --force-color-profile=srgb): a launch given
+// Display P3 read 11.46 in CI's window, its magenta edges blended paler.
+// What a text's first drawing was made of: put in, and read from the layer canvas once it
+// is drawn; null if it is not within 5 s. `face` is what document.fonts.check is asked.
+async function firstDrawn(layer, face) {
+  return ctx.window.evaluate(async ([given, font]) => {
+    const t = window.__afterframeTest;
+    t.setTestLayers([given]);
+    const start = performance.now();
+    while (performance.now() - start < 5_000) {
+      const stats = t.getLayerCanvas();
+      if (stats?.nodes.some((n) => n.id === given.id && n.drawn)) {
+        return { provisional: stats.provisional, rasters: stats.rasters, loaded: document.fonts.check(font) };
       }
-      if (ink <= 4) continue;
-      inked += 1;
-      sum += diff;
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-  }
-  return inked ? sum / inked : Infinity;
+    return null;
+  }, [layer, face]);
 }
 
-// The first half of 11 with no frame: the face come late drawn as wide as the plan draws it
-// where the stage has the output, and glyph for glyph.
+// The first half of 11 with no frame: first drawn in the face standing in (as in a frame),
+// then the face come late drawn as wide as the plan draws it where the stage has the
+// output, and glyph for glyph.
 test("11 with no frame: a text whose font comes late is drawn again when it comes, as wide as the plan draws it", async () => {
   test.setTimeout(90_000);
   await open(photos.paper);
   const face = `${LATE_UNFRAMED.fontWeight} 90px "${LATE_UNFRAMED.fontFamily}"`;
   expect(await ctx.window.evaluate((f) => document.fonts.check(f), face), "the face not loaded yet").toBe(false);
-  await putLayers([text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_UNFRAMED })]);
+  const first = await firstDrawn(text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_UNFRAMED }), face);
   await expect.poll(() => ctx.window.evaluate((f) => document.fonts.check(f), face), { timeout: 10_000 }).toBe(true);
   await backdoor("selectLayers", []);
   await settle();
+  note("11 with no frame: first drawn (pictures kept made in the face standing in, whether the face had loaded when that was read)", first && { provisional: first.provisional, loaded: first.loaded });
+  expect(first, "drawn").not.toBe(null);
+  expect(first.provisional, "first made in the face standing in").toBeGreaterThan(0);
   expect((await layerCanvas()).provisional, "none kept of the face that stood in").toBe(0);
   const hit = await hitBox("late");
   const shot = await viewShot();
   const onStage = inkBox(shot, onShot(shot, hit, HANG + 4), isMagenta);
   const drawn = await drawnAtStage(shot);
   const inPlan = inkBox(drawn, onShot(drawn, hit, HANG + 4), isMagenta);
-  const apart = wordsApart(shot, drawn, onShot(shot, hit, HANG + 4));
+  const apart = inkApart(shot.raw, drawn.raw, { area: onShot(shot, hit, HANG + 4), ground: PAPER, dx: -drawn.at.x, dy: -drawn.at.y });
   note("11 with no frame: its ink wide on the stage and as the plan draws it where the stage has the output (css px), the output's corner past a whole px, and the mean difference of the two where either has ink", {
     stage: onStage && round(onStage.width), drawn: inPlan && round(inPlan.width), corner: drawn.corner, apart: round(apart),
   });
@@ -1059,19 +1054,7 @@ test("11: a text whose font comes late is drawn again when it comes; a font menu
   expect(await ctx.window.evaluate(() => document.fonts.check('100 90px "Inter"')), "the face not loaded yet").toBe(false);
   const before = (await layerCanvas())?.rasters ?? 0;
   const layer = text("late", { text: "Late face", fontSize: 140, fillColor: MAGENTA, x: 0.5, y: 0.4, ...LATE_FONT });
-  const first = await ctx.window.evaluate(async (given) => {
-    const t = window.__afterframeTest;
-    t.setTestLayers([given]);
-    const start = performance.now();
-    while (performance.now() - start < 5_000) {
-      const stats = t.getLayerCanvas();
-      if (stats?.nodes.some((n) => n.id === given.id && n.drawn)) {
-        return { provisional: stats.provisional, rasters: stats.rasters, loaded: document.fonts.check('100 90px "Inter"') };
-      }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    return null;
-  }, layer);
+  const first = await firstDrawn(layer, '100 90px "Inter"');
   await backdoor("selectLayers", []);
   await settle();
   const now = await layerCanvas();
