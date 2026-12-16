@@ -12,6 +12,7 @@ from pathlib import Path
 
 from media_workspace import annotation as ann
 from media_workspace import cli
+from media_workspace.annotation_gear import GearCheck
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import (
     connect,
@@ -191,6 +192,39 @@ class TagGroupsTest(unittest.TestCase):
         self.assertEqual(self.run_cli("tag-shortcuts", "--tag", "journey"), {})
 
     # ── the annotation run ──
+    def test_only_conflicting_gear_is_discarded(self):
+        cases = json.loads(Path(__file__).with_name("annotation_gear_cases.json").read_text(encoding="utf-8"))
+        for case in cases:
+            check = GearCheck(case["metadata"])
+            for action in ("keep", "drop"):
+                for tag in case[action]:
+                    with self.subTest(metadata=case["metadata"], tag=tag):
+                        self.assertEqual(check.conflicts(tag, tag, "gear"), action == "drop")
+                        self.assertFalse(check.conflicts(tag, tag, "subject"))
+
+    def test_check_before_writing_tags_preserves_user_tags_and_aliases(self):
+        db = self.connection
+        ann.add_asset_tag(db, "image_a", "sonyalpha")
+        ann.add_asset_tag(db, "image_b", "A7R4", group_id="gear")
+        tag_entities.rename_tag(db, "A7R4", "alpha body")
+        db.execute("UPDATE assets SET metadata_json = ? WHERE asset_id = 'image_a'",
+                   (json.dumps({"camera_make": "FUJIFILM", "camera_model": "X-T50"}),))
+        tags, groups = ann.parse_tags({"gear": ["sonyalpha", "A7R4", "索尼", "Canon", "tripod"],
+                                      "subject": ["Canon", "Nikon"]}, 10)
+        saved = ann.save_annotation(db, "image_a", result(*tags, groups=groups))
+        self.assertEqual(saved["ai_tags"], ["Canon", "tripod", "Nikon"])
+        self.assertCountEqual(self.tags_of("a"), ["sonyalpha", "Canon", "tripod", "Nikon"])
+        self.assertEqual(self.group_of("Canon"), "subject")
+        self.assertIsNone(self.group_of("sonyalpha"))
+        self.assertIsNone(db.execute("SELECT 1 FROM tags WHERE tag = '索尼'").fetchone())
+        self.assertEqual(self.tags_of("b"), ["alpha body"])
+        # A flat response can still resolve to a known gear tag or explicitly
+        # claim a camera. A bare ungrouped model could be in the picture.
+        next_run = ann.save_annotation(db, "image_a", result("A7R4", "shot on Sony", "Z8", "拍摄设备：佳能"))
+        self.assertEqual(next_run["ai_tags"], ["Z8"])
+        self.assertCountEqual(self.tags_of("a"), ["sonyalpha", "Z8"])
+        self.assertEqual(self.tags_of("b"), ["alpha body"])
+
     def test_grouped_model_output_places_new_tags_but_never_moves_known_ones(self):
         tag_entities.create_group(self.connection, "Pets")
         pets = next(g for g in tag_entities.list_tag_groups(self.connection) if g["name"] == "Pets")["group_id"]

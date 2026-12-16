@@ -36,7 +36,8 @@ from typing import Any
 
 from . import raw_decode, video
 from .ai_repaint import fetch_openai_model_ids
-from .annotation_location import asset_gps_location, effective_location
+from .annotation_gear import GearCheck
+from .annotation_location import asset_gps_location, effective_location, gps_location
 from .db.tags import (  # noqa: F401 — the tag writes live in db/tags.py; re-exported for callers and tests
     TagResolver,
     add_asset_tag,
@@ -546,6 +547,8 @@ def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:
 
     def take(value: Any, group: str | None) -> None:
         text = str(value).strip() if value is not None else ""
+        if group == "subject" and groups_of.get(text) == "gear":
+            groups_of[text] = group  # Also pictured, regardless of group order.
         if not text or text in tags or len(tags) >= max_tags:
             return
         tags.append(text)
@@ -679,6 +682,14 @@ def annotate(
 def save_annotation(connection: sqlite3.Connection, asset_id: str, result: AnnotationResult) -> dict[str, Any]:
     """Write annotation + tags. Replaces any existing annotation for the asset."""
     now = datetime.now(UTC).isoformat()
+    # Use the catalog record at write time, even when the actual model input
+    # was a downscaled preview without metadata.
+    row = connection.execute("SELECT metadata_json FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+    try:
+        metadata = json.loads(row[0]) if row and row[0] else None
+    except (ValueError, TypeError):
+        metadata = None
+    gear = GearCheck(metadata if isinstance(metadata, dict) else {})
     # Each tag in the library's spelling, with a `tags` row. The model's
     # group only places a tag that has none yet, and only into a group the
     # model may fill (ai_fill); a vocabulary tag takes the vocabulary's group.
@@ -690,11 +701,13 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
         if resolved is None or resolved.tag in merged_tags:
             continue
         suggested = result.tag_groups.get(raw)
+        if gear.conflicts(raw, resolved.tag, suggested or resolved.group_id):
+            continue
         if resolved.is_new and resolved.group_id not in fillable:
             resolved.group_id = None  # a vocabulary concept of a group the model may not fill lands ungrouped
         ensure_tag(connection, resolved, group_id=suggested if suggested in fillable else None, resolver=resolver)
         merged_tags.append(resolved.tag)
-    location = asset_gps_location(connection, asset_id) or result.location
+    location = gps_location(metadata) or result.location
 
     connection.execute(
         """

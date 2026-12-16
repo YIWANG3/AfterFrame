@@ -98,6 +98,7 @@ export function parseTags(raw, maxTags) {
   const groupsOf = {};
   const take = (value, group) => {
     const text = value == null ? "" : String(typeof value === "string" ? value : value?.tag ?? "").trim();
+    if (group === "subject" && groupsOf[text] === "gear") groupsOf[text] = group;
     if (!text || tags.includes(text) || tags.length >= maxTags) return;
     tags.push(text);
     if (group && group !== "other") groupsOf[text] = group;
