@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
 import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
-import { useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
+import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
 import { bool } from "../utils/prefs";
 import VideoPlayer from "./VideoPlayer";
@@ -17,6 +17,7 @@ import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
 import usePhotoMotion from "./lightbox/usePhotoMotion";
@@ -218,6 +219,8 @@ export default function Lightbox({
   // Escape leaves proof mode first.
   onEscape,
   onIndexChange,
+  slideshow,
+  onStartSlideshow,
   // The photo's details, docked on the right: the pane (a node the caller
   // builds), whether it is out, and the toggle. Without a pane there is no
   // button. The pane reserves space beside the preview.
@@ -293,7 +296,7 @@ export default function Lightbox({
     prefetch: [items?.[clampedIndex + 1], items?.[clampedIndex - 1]],
     enabled: open,
     catalogKey,
-  }) || null;
+  });
   const { baseSources: sources, detailPath } = useMemo(
     () => buildLightboxSources(currentItem, { onDemandHd }),
     [currentItem, onDemandHd],
@@ -357,6 +360,17 @@ export default function Lightbox({
     assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
   });
   // The native video surface sits above the DOM and needs its reserved space.
+  // A failed thumbnail can still be replaced by a RAW preview or
+  // the complete gallery row. Give those the same time as a slow load.
+  const waitingForSource = currentItem?.indexed || (needsOnDemandHd(currentItem) && onDemandHd === undefined);
+  const unavailable = loadState === "error" || !imagePath;
+  useSlideTimer({
+    show: slideshow,
+    assetId: currentItem?.asset_id,
+    loadState: unavailable ? (waitingForSource ? "loading" : "error") : loadState,
+    layer: lightboxLayer,
+    root: motion.root,
+  });
   const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
   const canGoNext = clampedIndex < (items?.length || 0) - 1;
@@ -1082,7 +1096,7 @@ export default function Lightbox({
           >
             {imagePath ? (
               <img
-                key={imageUrl}
+                key={slideshow ? `${currentItem.asset_id}:${imageUrl}` : imageUrl}
                 data-lightbox-layer="preview"
                 src={imageUrl}
                 alt={currentItem.stem || ""}
@@ -1208,6 +1222,9 @@ export default function Lightbox({
           >
             {formatPercent(viewRef.current?.scale || 1)}
           </button>
+          {onStartSlideshow && (
+            <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
+          )}
         </div>
       )}
       <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} />
@@ -1218,6 +1235,7 @@ export default function Lightbox({
       {showInfo ? (
         <div
           data-testid="lightbox-info"
+          onFocusCapture={() => slideshow?.pause()}
           className="lightbox-info-pane theme-dark absolute bottom-2 right-2 top-2 z-30 overflow-hidden rounded-[18px] text-text"
           data-sheet={showSheet || undefined}
           style={showSheet ? undefined : { width: "calc(var(--inspector-width) - 8px)" }}

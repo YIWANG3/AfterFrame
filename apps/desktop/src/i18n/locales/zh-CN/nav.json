@@ -595,6 +595,16 @@
       "verify": "校验文件"
     }
   },
+  "slideshow": {
+    "name": "幻灯片",
+    "start": "播放幻灯片",
+    "pause": "暂停",
+    "resume": "继续",
+    "replay": "重新播放",
+    "stop": "结束幻灯片",
+    "empty": "没有可播放的照片",
+    "skipped": "已跳过无法显示的照片"
+  },
   "lightbox": {
     "back": "返回图库",
     "editOnComputer": "在电脑上编辑",
