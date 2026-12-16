@@ -599,6 +599,8 @@
     "back": "返回图库",
     "editOnComputer": "在电脑上编辑",
     "closeInfo": "收起详情",
+    "monochrome": "黑白预览",
+    "showColor": "恢复彩色预览",
     "pinControls": "固定上下栏",
     "unpinControls": "取消固定上下栏",
     "previous": "上一项",

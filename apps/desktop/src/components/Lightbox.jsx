@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -49,12 +49,13 @@ function ActionPill({ icon: Icon, label, shortcut, active = false, className = "
     <button
       type="button"
       className={[
-        "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[12px] font-medium transition-colors",
+        "lightbox-action inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[12px] font-medium transition-colors",
         active
           ? "border-white/30 bg-white/20 text-white"
           : "border-white/12 bg-black/26 text-white/80 hover:border-white/18 hover:bg-black/36 hover:text-white",
         className,
       ].join(" ")}
+      title={shortcut ? [label, shortcut].join(" ") : label}
       onClick={(event) => {
         event.stopPropagation();
         onClick?.(event);
@@ -246,6 +247,7 @@ export default function Lightbox({
   useShortcuts();
   const [controlsPinned, setControlsPinned] = usePref("lightbox.controlsPinned", false, bool);
   const [controlsRevealed, setControlsRevealed] = useState(false);
+  const [monochrome, setMonochrome] = useState(false);
   const controlsHideTimerRef = useRef(null);
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
@@ -577,6 +579,7 @@ export default function Lightbox({
   // Reset image load state when current item changes
   useEffect(() => {
     if (!open) {
+      setMonochrome(false);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -898,14 +901,15 @@ export default function Lightbox({
       <div
         data-lightbox-control
         className={[
-          "pointer-events-none flex shrink-0 items-start justify-between px-6 py-5",
+          "pointer-events-none flex shrink-0 items-start justify-between gap-3 px-6 py-5",
+          touch ? "" : "lightbox-header",
           proofMode ? "invisible" : "",
         ].join(" ")}
         onClick={floatingControls ? (event) => event.stopPropagation() : undefined}
       >
         <div className="pointer-events-auto min-w-0">
           <div className="truncate text-[15px] font-medium text-white" data-lightbox-title>{title}</div>
-          <div className="mt-1 text-[12px] text-white/60">
+          <div className="mt-1 truncate text-[12px] text-white/60">
             {items.length > 0 ? `${clampedIndex + 1} / ${items.length}` : ""}
             {(shownSize.width > 0 && shownSize.height > 0) ? ` · ${shownSize.width} × ${shownSize.height}` : ""}
           </div>
@@ -962,6 +966,22 @@ export default function Lightbox({
               onClick={onToggleInfo}
             />
           ) : null}
+          {isPicture && (
+            <Button
+              variant="icon"
+              pill
+              aria-label={t("lightbox.monochrome")}
+              aria-pressed={monochrome}
+              title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+              className="theme-dark !h-9 !w-9 aria-pressed:bg-white aria-pressed:text-black"
+              onClick={(event) => {
+                event.stopPropagation();
+                setMonochrome((active) => !active);
+              }}
+            >
+              <Contrast className="h-4 w-4" />
+            </Button>
+          )}
           {isPicture && !touch && (
             <Button
               variant="icon"
@@ -1054,7 +1074,12 @@ export default function Lightbox({
             ) : null}
           </>
         ) : (
-          <div ref={motion.stack} data-lightbox-photo={isZoomed ? "zoomed" : ""} className="absolute inset-0 origin-top-left">
+          <div
+            ref={motion.stack}
+            data-lightbox-photo={isZoomed ? "zoomed" : ""}
+            className="absolute inset-0 origin-top-left"
+            style={{ filter: isPicture && monochrome ? "grayscale(1)" : undefined }}
+          >
             {imagePath ? (
               <img
                 key={imageUrl}

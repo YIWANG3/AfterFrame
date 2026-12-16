@@ -932,6 +932,13 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   background: linear-gradient(0deg, rgba(0,0,0,.6), rgba(0,0,0,.45) 55%, rgba(0,0,0,0));
   -webkit-mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); }
 .fixed.inset-0[data-layer="lightbox"].bg-white::before, .fixed.inset-0[data-layer="lightbox"].bg-white::after { display: none; }
+/* With Details open at a large interface scale, keep room for the filename
+   and rating. The buttons retain their accessible names and hover hints. */
+.lightbox-header { container: lightbox-header / inline-size; }
+@container lightbox-header (max-width: 560px) {
+  .lightbox-action { @apply w-9 justify-center px-0; }
+  .lightbox-action > span { @apply sr-only; }
+}
 /* 灯箱详情栏使用独立的深色模糊底。 */
 .lightbox-info-pane { background: rgba(14, 14, 16, 0.82); backdrop-filter: blur(28px) saturate(1.2); -webkit-backdrop-filter: blur(28px) saturate(1.2); }
 

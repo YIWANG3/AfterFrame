@@ -223,12 +223,17 @@ test("filter a mixed shoot, seek on the waveform and audition music while viewin
     const stripPhoto = page.locator('button[title="Morning.jpg"]');
     const first = await stripPhoto.evaluate((el) => !el.previousElementSibling);
     const pausedAt = await seek.inputValue();
+    const monochrome = page.getByRole("button", { name: "Black and white preview", includeHidden: true });
+    await clickLightboxControl(page, monochrome);
     await page.keyboard.press(first ? "ArrowRight" : "ArrowLeft");
     await expect(page.locator("[data-lightbox-viewport] [data-audio-artwork]")).toBeVisible();
+    await expect(monochrome).toHaveCount(0);
+    await expect(page.locator("[data-lightbox-photo]")).toHaveCount(0);
     await expect(play).toBeVisible();
     await expect(player).toContainText("Morning.WAV");
     await page.keyboard.press(first ? "ArrowLeft" : "ArrowRight");
     await expect(stripPhoto).toHaveAttribute("data-on", "true");
+    await expect(monochrome).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('[data-lightbox-layer="preview"]')).toBeVisible();
     await expect(play).toBeVisible();
     await expect(seek).toHaveValue(pausedAt);

@@ -634,6 +634,8 @@
     "back": "Back to the gallery",
     "editOnComputer": "Edit on a computer",
     "closeInfo": "Close info",
+    "monochrome": "Black and white preview",
+    "showColor": "Show in color",
     "pinControls": "Pin preview controls",
     "unpinControls": "Unpin preview controls",
     "previous": "Previous item",
