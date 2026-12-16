@@ -108,7 +108,8 @@ async function annotateOne(opts) {
   for (const raw of rawTags) {
     const resolved = resolveTag(raw);
     if (!resolved || aiTags.includes(resolved.tag)) continue;
-    const group = groupsOf[raw] || tagEntry(resolved.tag)?.group_id || resolved.groupId;
+    const known = tagEntry(resolved.tag);
+    const group = groupsOf[raw] || (known ? known.group_id : resolved.groupId);
     if (conflicts(raw, resolved.tag, group)) continue;
     ensureTag(resolved, fillable.has(groupsOf[raw]) ? groupsOf[raw] : null, { fillable });
     aiTags.push(resolved.tag);

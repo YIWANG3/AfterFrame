@@ -19,11 +19,21 @@ function camera(key) {
   return null;
 }
 
+function recordedCamera(metadata) {
+  const maker = keyOf(metadata?.camera_make);
+  const make = makes.get(maker);
+  const model = keyOf(metadata?.camera_model);
+  if (maker && !make) return null;
+  const body = camera(model);
+  if (!body) return make ? { make } : null;
+  if (make) return make === body.make ? body : null;
+  const prefixes = [...rules.makes[body.make], ...rules.modelPrefixes];
+  return prefixes.some((prefix) => model.startsWith(prefix)) ? body : null;
+}
+
 export function gearCheck(metadata) {
   const lens = makes.get(keyOf(metadata?.lens_make));
-  const make = makes.get(keyOf(metadata?.camera_make));
-  const model = camera(keyOf(metadata?.camera_model));
-  const actual = make && model && make !== model.make ? null : model || (make && { make });
+  const actual = recordedCamera(metadata);
   return (raw, tag, group) => {
     if (group && group !== "gear") return false;
     for (const spelling of new Set([raw, tag])) {
@@ -42,7 +52,10 @@ export function gearCheck(metadata) {
       if (!proposed.body && !claim && body === key) {
         if (proposed.make === lens || rules.lensBrands.includes(proposed.make)) continue;
       }
-      if (proposed.make !== actual.make) return true;
+      if (proposed.make !== actual.make) {
+        if (rules.coBrands.some((pair) => pair.includes(proposed.make) && pair.includes(actual.make))) continue;
+        return true;
+      }
       if (proposed.body && actual.body && proposed.body !== actual.body) return true;
       if (proposed.version && actual.version && proposed.version !== actual.version) return true;
     }

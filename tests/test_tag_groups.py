@@ -211,6 +211,8 @@ class TagGroupsTest(unittest.TestCase):
                    (json.dumps({"camera_make": "FUJIFILM", "camera_model": "X-T50"}),))
         tags, groups = ann.parse_tags({"gear": ["sonyalpha", "A7R4", "索尼", "Canon", "tripod"],
                                       "subject": ["Canon", "Nikon"]}, 10)
+        self.assertEqual(ann.parse_tags({"gear": ["Sony"], "subject": ["sony"]}, 1),
+                         (["Sony"], {"Sony": "subject"}))
         saved = ann.save_annotation(db, "image_a", result(*tags, groups=groups))
         self.assertEqual(saved["ai_tags"], ["Canon", "tripod", "Nikon"])
         self.assertCountEqual(self.tags_of("a"), ["sonyalpha", "Canon", "tripod", "Nikon"])

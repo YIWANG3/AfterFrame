@@ -42,15 +42,27 @@ def _camera(key: str) -> _Camera | None:
     return None
 
 
+def _recorded_camera(metadata: dict) -> _Camera | None:
+    maker = _key(metadata.get("camera_make"))
+    make = _MAKES.get(maker)
+    model = _key(metadata.get("camera_model"))
+    # A short code like R7 can also be a phone. Never infer a brand over
+    # an unrecognized manufacturer or from an ambiguous model alone.
+    if maker and not make:
+        return None
+    camera = _camera(model)
+    if not camera:
+        return _Camera(make) if make else None
+    if make:
+        return camera if make == camera.make else None
+    prefixes = _RULES["makes"][camera.make] + _RULES["modelPrefixes"]
+    return camera if model.startswith(tuple(prefixes)) else None
+
+
 class GearCheck:
     def __init__(self, metadata: dict):
         self.lens = _MAKES.get(_key(metadata.get("lens_make")))
-        make = _MAKES.get(_key(metadata.get("camera_make")))
-        self.camera = _camera(_key(metadata.get("camera_model")))
-        if not self.camera:
-            self.camera = _Camera(make) if make else None
-        elif make and make != self.camera.make:
-            self.camera = None  # Inconsistent EXIF cannot disprove a tag.
+        self.camera = _recorded_camera(metadata)
 
     def conflicts(self, raw: str, tag: str, group: str | None) -> bool:
         # A camera in the subject group can be in front of a different
@@ -78,9 +90,13 @@ class GearCheck:
                 if proposed.make == self.lens or proposed.make in _RULES["lensBrands"]:
                     continue
             if proposed.make != actual.make:
+                # A product and its manufacturer can carry different names.
+                if any(proposed.make in pair and actual.make in pair for pair in _RULES["coBrands"]):
+                    continue
                 return True
             if proposed.body and actual.body and proposed.body != actual.body:
                 return True
+            # A missing generation can be an abbreviated name.
             if proposed.version and actual.version and proposed.version != actual.version:
                 return True
         return False

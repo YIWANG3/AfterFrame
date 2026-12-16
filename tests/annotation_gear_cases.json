@@ -1,8 +1,8 @@
 [
   {
     "metadata": {"camera_make":"FUJIFILM","camera_model":"X-T50"},
-    "drop": ["sonyalpha", "#A7R4", "ＳＯＮＹ　α７Ｒ ＩＶ", "索尼相机", "NIKON CORPORATION", "富士 X-T5", "camera:Sony", "EOS R6", "iPhone 16 Pro", "X-T30 II"],
-    "keep": ["fujifilm", "富士 X-T50", "XT50", "微距", "无人机", "phone", "a Sony camera on display", "索尼相机展", "Sony FE 50mm F1.8", "Canon lens", "35mm", "telephoto", "Sony look", "flash", "Leica style", "Sigma", "腾龙"]
+    "drop": ["sonyalpha", "#A7R4", "Sony A7R Mark IV", "Nikon Z6 Mk II", "ＳＯＮＹ　α７Ｒ ＩＶ", "索尼相机", "NIKON CORPORATION", "富士 X-T5", "camera:Sony", "EOS R6", "iPhone 16 Pro", "X-T30 II"],
+    "keep": ["fujifilm", "富士 X-T50", "XT50", "微距", "无人机", "phone", "a Sony camera on display", "索尼相机展", "Sony FE 50mm F1.8", "Canon lens", "35mm", "3D", "2D", "4D", "telephoto", "Sony look", "flash", "Leica style", "Sigma", "腾龙"]
   },
   {
     "metadata": {"camera_make":"SONY","camera_model":"ILCE-7RM4","lens_make":"Canon"},
@@ -33,6 +33,31 @@
     "metadata": {"camera_model":"unlisted","camera_make":"unknown","lens_make":"Sigma"},
     "drop": ["Canon lens"],
     "keep": ["Canon", "Sigma lens", "适马镜头", "X-T50", "a7r4"]
+  },
+  {
+    "metadata": {"camera_make":"RICOH IMAGING COMPANY, LTD.","camera_model":"PENTAX K-1"},
+    "drop": ["A7R4"],
+    "keep": ["宾得", "Pentax", "Ricoh"]
+  },
+  {
+    "metadata": {"camera_make":"Hasselblad","camera_model":"L2D-20c"},
+    "drop": ["A7R4"],
+    "keep": ["Hasselblad", "DJI", "大疆"]
+  },
+  {
+    "metadata": {"camera_make":"OPPO","camera_model":"R7"},
+    "drop": [],
+    "keep": ["Sony", "Nikon", "Canon", "R5"]
+  },
+  {
+    "metadata": {"camera_make":"SONY","camera_model":"ILCE-7RM4A"},
+    "drop": ["A7R Mark V", "A7R III"],
+    "keep": ["Sony A7R IV", "Sony A7R4"]
+  },
+  {
+    "metadata": {"camera_model":"R7"},
+    "drop": [],
+    "keep": ["Sony", "Nikon", "Canon", "R5"]
   },
   {
     "metadata": {},

@@ -12,6 +12,7 @@ describe("capture gear in browser annotations", () => {
   });
 
   it("keeps pictured gear even if the model also named it as the capturing camera", () => {
+    expect(parseTags({ gear: ["Sony"], subject: ["sony"] }, 1)).toEqual({ tags: ["Sony"], groupsOf: { Sony: "subject" } });
     for (const raw of [{ subject: ["Sony"], gear: ["Sony"] }, { gear: ["Sony"], subject: ["Sony"] }]) {
       expect(parseTags(raw, 1)).toEqual({ tags: ["Sony"], groupsOf: { Sony: "subject" } });
     }

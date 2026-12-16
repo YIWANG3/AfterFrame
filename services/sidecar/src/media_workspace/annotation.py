@@ -547,8 +547,12 @@ def parse_tags(raw: Any, max_tags: int) -> tuple[list[str], dict[str, str]]:
 
     def take(value: Any, group: str | None) -> None:
         text = str(value).strip() if value is not None else ""
-        if group == "subject" and groups_of.get(text) == "gear":
-            groups_of[text] = group  # Also pictured, regardless of group order.
+        if group == "subject":
+            # A subject also listed as gear stays a subject, even at the tag cap.
+            for previous in tags:
+                if groups_of.get(previous) == "gear" and normalize_tag(previous) == normalize_tag(text):
+                    groups_of[previous] = group
+                    return
         if not text or text in tags or len(tags) >= max_tags:
             return
         tags.append(text)
@@ -689,7 +693,9 @@ def save_annotation(connection: sqlite3.Connection, asset_id: str, result: Annot
         metadata = json.loads(row[0]) if row and row[0] else None
     except (ValueError, TypeError):
         metadata = None
-    gear = GearCheck(metadata if isinstance(metadata, dict) else {})
+    if not isinstance(metadata, dict):
+        metadata = {}
+    gear = GearCheck(metadata)
     # Each tag in the library's spelling, with a `tags` row. The model's
     # group only places a tag that has none yet, and only into a group the
     # model may fill (ai_fill); a vocabulary tag takes the vocabulary's group.
