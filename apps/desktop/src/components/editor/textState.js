@@ -21,7 +21,14 @@ export const fontWeightOf = (layer) => layer.fontWeight ?? (layer.bold ? 700 : 4
 // 0.015 css px) but are two measures (audit R5D-5): while a web font loads, the page lays the
 // words out in the face standing in, as the canvas draws them until it has loaded (the
 // compositor's provisional pictures).
+//
+// The words go into the element's one text node, never a new one (textContent would take the
+// old one out of the page): the browser ends the typing its ⌘Z takes back whole when any node
+// is taken out of the page (Chromium's FrameSelection::NodeWillBeRemoved), and this is asked
+// while a text is typed in: at each key for one pinned to its left or right (EditorOverlay's
+// draftTyped), and for any text measured before its font had loaded once one does.
 let _measureEl = null;
+let _measureText = null;
 export function measureTextWidthDOM(text, { fontPx, weight = 400, italic = false, family = "sans-serif", tracking = 0 } = {}) {
   if (typeof document === "undefined" || !document.body) return 0;
   if (!_measureEl) {
@@ -31,11 +38,13 @@ export function measureTextWidthDOM(text, { fontPx, weight = 400, italic = false
     // widest line (the block width), matching the rendered <div>.
     _measureEl.style.cssText =
       "position:absolute;left:-99999px;top:-99999px;visibility:hidden;pointer-events:none;white-space:pre;line-height:1.2;margin:0;padding:0;";
+    _measureText = document.createTextNode(" ");
+    _measureEl.appendChild(_measureText);
     document.body.appendChild(_measureEl);
   }
   _measureEl.style.font = `${italic ? "italic " : ""}${weight} ${fontPx}px "${family}", sans-serif`;
   _measureEl.style.letterSpacing = `${(tracking || 0) * fontPx}px`;
-  _measureEl.textContent = text || " ";
+  _measureText.data = text || " ";
   return _measureEl.getBoundingClientRect().width;
 }
 

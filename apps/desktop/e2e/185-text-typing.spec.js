@@ -10,6 +10,7 @@
 // canvas draws, an IME's words are drawn as they are composed, the case is the canvas's,
 // no frame shows the words as they were once it is done, a text pinned at its right grows
 // to its left, and a text ending in a line break has a box as tall as the canvas draws it.
+// ⌘Z takes back the typing whole also where the page measures the words at each key (13).
 // R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
@@ -830,4 +831,37 @@ test("12: in a frame the caret is between the glyphs the canvas draws: bar-id's 
   await settled();
   await read("a text on solid margins", "t", words);
   expect(problems).toEqual([]);
+});
+
+// ── 13: ⌘Z while typing, the words measured at each key ───────────────────────
+
+// A frame's EXIF line is pinned at its right: the words typed in it are drawn where the
+// layout's measure of them puts it (EditorOverlay's draftTyped), which asks the page's DOM
+// measure at each key (textState's measureTextWidthDOM). The browser ends the typing its ⌘Z
+// takes back whole when a node is taken out of the page, as a measure did, putting the words
+// in a new text node of its own: ⌘Z took back the last letter only (R5's C5 refix), and
+// in any text, now and then, when a font loaded while it was typed in (1's flake, from
+// before C5). Words no other case types: the layout keeps a width once measured.
+test("13: ⌘Z while typing in a frame's EXIF line, measured at each key, takes back the typing, not a letter", async () => {
+  const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
+  await openEditorOn(ctx.window, row, "frame");
+  await backdoor("applyFramePreset", "bar-full");
+  const id = "frame/exif";
+  await expect(wrapper(id)).toBeAttached();
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  const before = await steps();
+  await typeIn(id);
+  const words = () => editorOf(id).evaluate((el) => el.textContent);
+  const entered = await words();
+  await ctx.window.keyboard.type(" Yreka");
+  expect(await words()).toBe(`${entered} Yreka`);
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(words, { message: "the typing taken back whole" }).toBe(entered);
+  await expect(editorOf(id)).toBeFocused();
+  expect(await steps(), "no step of the edit taken back").toEqual(before);
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf(id)).toHaveCount(0);
+  expect(await steps()).toEqual(before);
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
 
@@ -91,5 +91,50 @@ describe("applyTextCase", () => {
     expect(applyTextCase("ΟΔΟΣ İstanbul", "lower")).toBe("ΟΔΟΣ İstanbul".toLowerCase());
     expect(applyTextCase("Keep me", "none")).toBe("Keep me");
     expect(applyTextCase(undefined, "title")).toBe("");
+  });
+});
+
+describe("measureTextWidthDOM", () => {
+  // A page of one <body>, as the DOM has it: an element's textContent takes its children out
+  // of the page and puts a new text node in.
+  function fakePage() {
+    const removed = [];
+    const textNode = (data) => ({ nodeType: 3, data });
+    const element = () => {
+      const el = {
+        nodeType: 1, childNodes: [], style: {}, attributes: {},
+        setAttribute(name, value) { el.attributes[name] = value; },
+        appendChild(child) { el.childNodes.push(child); return child; },
+        get textContent() { return el.childNodes.map((child) => child.data).join(""); },
+        set textContent(value) { removed.push(...el.childNodes); el.childNodes = value ? [textNode(value)] : []; },
+        // Half the font's size a letter.
+        getBoundingClientRect: () => ({ width: (el.textContent.length * Number(/(\d+)px/.exec(el.style.font)[1])) / 2 }),
+      };
+      return el;
+    };
+    const body = element();
+    return { removed, body, document: { body, createElement: element, createTextNode: textNode } };
+  }
+
+  // The browser ends the typing its ⌘Z takes back whole when a node is taken out of the
+  // page, and the words are measured while a text is typed in (e2e 185's 13).
+  it("puts the words in its one text node: no node is taken out of the page", async () => {
+    const page = fakePage();
+    vi.stubGlobal("document", page.document);
+    vi.resetModules();
+    try {
+      const { measureTextWidthDOM } = await import("./textState");
+      expect(measureTextWidthDOM("Hello", { fontPx: 10 })).toBe(25);
+      expect(measureTextWidthDOM("Hello w", { fontPx: 10 })).toBe(35);
+      expect(measureTextWidthDOM("", { fontPx: 10 })).toBe(5);
+      expect(page.body.childNodes).toHaveLength(1);
+      const [measurer] = page.body.childNodes;
+      expect(measurer.attributes["aria-hidden"]).toBe("true");
+      expect(measurer.childNodes).toEqual([{ nodeType: 3, data: " " }]);
+      expect(page.removed).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
