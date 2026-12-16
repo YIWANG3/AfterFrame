@@ -329,13 +329,27 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       const { cmd, args, env } = sidecarCommand(sanitized);
       console.log("[sidecar:async]", cmd, args.join(" "));
       const t0 = Date.now();
-      const child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env: { ...env, ...secretEnv }, signal, ...HIDDEN }), getCatalogPath());
+      // The Mac worker can own a Vision helper. Give it a private group so
+      // abort and timeout reach the helper as well as Python.
+      const detached = input != null && platform === "darwin";
+      const child = trackProcess(startProcess(cmd, args, {
+        cwd: rootDir, env: { ...env, ...secretEnv }, signal, detached, ...HIDDEN,
+      }), getCatalogPath(), detached);
+      const killGroup = () => {
+        if (!detached || !child.pid) return;
+        try { process.kill(-child.pid, "SIGKILL"); } catch { /* group already gone */ }
+      };
+      if (detached && signal) {
+        signal.addEventListener("abort", killGroup, { once: true });
+        child.once("close", () => signal.removeEventListener("abort", killGroup));
+      }
       if (background && child.pid) {
         try { setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it has already exited */ }
       }
 
       const timer = setTimeout(() => {
         console.error("[sidecar:async] TIMEOUT after", timeoutMs, "ms — killing child");
+        killGroup();
         child.kill("SIGKILL");
         reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${command.join(" ")}`));
       }, timeoutMs);

@@ -296,6 +296,19 @@ class VisualJobTest(unittest.TestCase):
             self.assertEqual(compare(missing), {"error": "noIndex"})
             self.assertFalse(missing.exists())
 
+    def test_external_reference_finds_visible_raw_files_before_limiting_results(self):
+        self.render_previews()
+        self.connection.execute("UPDATE assets SET asset_type='raw' WHERE asset_id != 'image_two'")
+        self.connection.execute("INSERT INTO raw_pairs (image_asset_id, raw_asset_id) VALUES ('image_two', 'image_one')")
+        self.connection.execute("DELETE FROM image_lookup_registry WHERE image_asset_id='image_three'")
+        raw = (self.root / "one.jpg").read_bytes()
+        with patch("media_workspace.reference_image._print") as helper:
+            matches = search_reference(self.connection, BytesIO(raw))
+            self.assertEqual(matches["ids"], ["image_one_again", "image_two"])
+            self.connection.execute("DELETE FROM asset_visual WHERE asset_id='image_two'")
+            self.assertEqual(search_reference(self.connection, BytesIO(raw))["ids"], ["image_one_again"])
+            helper.assert_not_called()
+
     def test_external_reference_filters_and_locates_only_the_ranked_subset(self):
         base = {"visual_ids": ["image_two", "image_one_again", "image_one"]}
         rows = list_image_assets(self.connection, "all", base=base, search="one", limit=1, offset=1)
@@ -331,6 +344,11 @@ class VisualJobTest(unittest.TestCase):
             result = search_reference(self.connection, BytesIO(raw))
         self.assertFalse(result["vision"])
         self.assertEqual(set(result["ids"]), {"image_one", "image_two"})
+        self.connection.execute("UPDATE asset_visual SET embedding_model='older' WHERE asset_id='image_one'")
+        with patch("media_workspace.reference_image._print", return_value=(pack_embedding(reference), "sample")):
+            mixed = search_reference(self.connection, BytesIO(raw))
+        self.assertTrue(mixed["vision"])
+        self.assertEqual(mixed["ids"], ["image_two", "image_one"])
 
     def test_the_helper_adds_feature_prints_and_ranks_by_them(self):
         self.render_previews(analyze_visual=False)

@@ -588,14 +588,14 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar > .toolbar-modes,
 .app-toolbar > .toolbar-group,
 .app-toolbar > .toolbar-thumbsize,
-.app-toolbar > label,
+.app-toolbar > :is(label, .toolbar-search),
 .app-toolbar > .relative:not(.min-w-0) {
   border-radius: 999px; background: var(--glass);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   height: 34px; padding: 0 3px; align-items: center;
 }
 /* Keep display on the layout groups under the container queries' control. */
-.app-toolbar > label, .app-toolbar > .relative:not(.min-w-0) { display: flex; }
+.app-toolbar > :is(label, .toolbar-search), .app-toolbar > .relative:not(.min-w-0) { display: flex; }
 .app-toolbar { height: 52px; }
 .app-toolbar button.rounded-md, .app-toolbar button.h-8 { height: 28px; min-width: 28px; border-radius: 999px; }
 .app-toolbar button.w-8 { width: 28px; }
@@ -609,7 +609,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar [role="tablist"] button { height: auto; min-width: 0; border-radius: 0; background: transparent; }
 /* 单按钮的胶囊(排序 / 筛选 / 后台活动 / 加号):外壳不留内边距,按钮撑满,发丝边与填充重合 */
 .app-toolbar > .relative:not(.min-w-0) { padding: 0 3px; }
-.app-toolbar > .relative:not(.min-w-0) > button { height: 28px; min-width: 28px; border-radius: 999px; margin: 0; }
+.app-toolbar > .relative:not(.min-w-0, .toolbar-search) > button { height: 28px; min-width: 28px; border-radius: 999px; margin: 0; }
 .app-toolbar .toolbar-sort { padding: 0 14px; }
 /* Leave room for the parent collection link beside Delete and Fit. */
 @container toolbar (max-width: 540px) {
@@ -618,12 +618,12 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
   .toolbar-sort > svg { display: block; }
 }
 .app-toolbar > .relative.ml-1 { margin-left: 0; }
-/* 搜索胶囊:label 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
-   输入框撑满胶囊,focus 环画在胶囊(label)自身上,与外壳同心,四边等距 */
-.app-toolbar > label.relative:not(.min-w-0) { padding: 0; }
-.app-toolbar > label input { background: transparent; border-color: transparent; border-radius: 999px; height: 34px; }
-.app-toolbar > label input:focus { border-color: transparent; box-shadow: none; }
-.app-toolbar > label:focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
+/* 搜索胶囊:搜索容器 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
+   输入框撑满胶囊,focus 环画在胶囊自身上,与外壳同心,四边等距 */
+.app-toolbar > :is(label, .toolbar-search).relative:not(.min-w-0) { padding: 0; }
+.app-toolbar > :is(label, .toolbar-search) input { background: transparent; border-color: transparent; border-radius: 999px; height: 34px; }
+.app-toolbar > :is(label, .toolbar-search) input:focus { border-color: transparent; box-shadow: none; }
+.app-toolbar > :is(label, .toolbar-search):focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
 .app-toolbar button[class*="border-border"] { background: transparent; border-color: transparent; border-radius: 999px; }
 .app-toolbar .bg-selected { background: var(--fill-3); }
 /* 单独的图标钮(刷新等)也上胶囊玻璃 */
@@ -1063,7 +1063,7 @@ html[data-compact] [data-testid="workspace-split"], html[data-compact] [data-tes
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 html[data-compact] .app-toolbar { padding: 0 10px 0 48px; }
-html[data-compact] .app-toolbar > .relative:not(.min-w-0) > button { min-width: 30px; }
+html[data-compact] .app-toolbar > .relative:not(.min-w-0, .toolbar-search) > button { min-width: 30px; }
 html[data-compact] .app-toolbar > .toolbar-modes, html[data-compact] .app-toolbar[data-search-open] > :is(.compact-sort, .compact-add) { display: none; }
 html[data-compact] .discover-navigation { left: 54px; max-width: calc(100% - 64px); }
 html[data-compact] .floating-status-card { max-width: calc(100vw - 32px); }

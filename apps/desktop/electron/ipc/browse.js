@@ -73,7 +73,12 @@ function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogSt
       if (image.isEmpty()) return { error: "emptyClipboard" };
       const { width, height } = image.getSize();
       if (width * height > 64_000_000) return { error: "tooLarge" };
-      bytes = image.toPNG();
+      // A full-size camera bitmap can be tens of MB even after PNG
+      // compression. The worker only uses a 512px preview.
+      const preview = Math.max(width, height) > 1536
+        ? image.resize(width > height ? { width: 1536 } : { height: 1536 })
+        : image;
+      bytes = preview.toPNG();
     }
     if (!(bytes instanceof Uint8Array) || !bytes.length) return { error: "invalid" };
     if (bytes.length > 32 * 1024 * 1024) return { error: "tooLarge" };
@@ -156,6 +161,12 @@ function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogSt
       throw err;
     }
   }));
+
+  return {
+    cancelReferences() {
+      for (const { controller } of comparisons.values()) controller.abort();
+    },
+  };
 }
 
 module.exports = { register, SIDECAR_QUERIES, PEOPLE_WRITES };

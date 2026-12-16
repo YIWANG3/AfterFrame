@@ -59,7 +59,7 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
 
   return (
     <Modal
-      size="w-full max-w-[408px]" onClose={close}
+      size="w-full max-w-[408px]" className="focus:outline-none" onClose={close}
       cardProps={{ ref: dialog, tabIndex: -1, role: "dialog", "aria-label": t("title"), "data-testid": "reference-dialog", [TOP_LAYER_ATTR]: "true" }}
       onDragOver={(event) => {
         event.preventDefault();
@@ -76,14 +76,11 @@ export default function ReferenceSearch({ catalogPath, onClose, onFound }) {
       }}
       onPaste={(event) => {
         event.preventDefault();
+        // Let Chromium deliver the actual file from Finder or Explorer.
+        // A native bitmap read can return only the file icon in that case.
+        event.stopPropagation();
         const files = event.clipboardData.files;
         void search(files.length ? files : null);
-      }}
-      onKeyDown={(event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && !event.altKey && !event.shiftKey) {
-          event.preventDefault();
-          void search(null);
-        }
       }}
     >
       <div className="p-4">

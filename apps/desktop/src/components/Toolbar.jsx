@@ -412,7 +412,7 @@ export default function Toolbar({
       </div>
 
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <div className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
+      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
         {onSearchReference ? (
           <button
             type="button"
@@ -505,7 +505,7 @@ export default function Toolbar({
         </IconButton>
       )}
       {reference ? (
-        <span data-testid="reference-ranking" className="shrink-0 px-1.5 text-[11px] text-muted"
+        <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
           title={t(reference.vision ? "reference.vision" : "reference.hash")}>
           {t("reference.order")}
         </span>

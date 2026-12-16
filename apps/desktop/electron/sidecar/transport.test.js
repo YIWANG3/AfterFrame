@@ -382,6 +382,7 @@ test("reference image bytes travel only on the short-lived worker's stdin", asyn
   assert.equal(args.at(-1), "search-reference");
   assert.equal(args.join(" ").includes("private-image-bytes"), false);
   assert.equal(opts.signal, controller.signal);
+  assert.equal(opts.detached, process.platform === "darwin");
   assert.deepEqual(child.stdin.read(), input);
   assert.equal(child.stdin.writableEnded, true);
   child.stdout.end(JSON.stringify({ ids: ["a"] }));

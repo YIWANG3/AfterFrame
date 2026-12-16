@@ -16,7 +16,7 @@ from urllib.parse import quote
 import numpy as np
 from PIL import Image, ImageOps
 
-from .db.visual import rank_by_features
+from .db.visual import has_reference_prints, rank_by_features
 from .imaging import register_heif
 from .preview_service import KIND_SIZES, render_pillow_preview
 from .processes import no_window
@@ -85,8 +85,8 @@ def search_reference(connection: sqlite3.Connection, source: BinaryIO) -> dict:
         # Decoders can reject malformed images with format-specific errors.
         return {"error": "invalid"}
 
-    embedding, model = _print(preview.getvalue())
-    matches = rank_by_features(connection, "image", hashes, embedding, model)
+    embedding, model = _print(preview.getvalue()) if has_reference_prints(connection) else (None, None)
+    matches = rank_by_features(connection, None, hashes, embedding, model)
     if not matches:
         return {"error": "noIndex"}
     return {
