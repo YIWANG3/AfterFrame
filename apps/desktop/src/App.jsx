@@ -34,6 +34,7 @@ import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import EditorOverlay from "./components/EditorOverlay";
+import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
 import WelcomeOverlay from "./components/WelcomeOverlay";
@@ -77,6 +78,7 @@ import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
 import { failNextDecode } from "./components/editor/state/useEditorImage";
+import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
@@ -208,6 +210,9 @@ export default function App() {
   const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
+  const [jumpCatalog, setJumpCatalog] = useState(null);
+  const jumpOrigin = useRef(null);
+  if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   const [findListOpen, setFindListOpen] = useState(false);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
@@ -278,6 +283,7 @@ export default function App() {
     setViewMode(mode);
     setPeopleGroup(null);
     workspace.clearCollection();
+    featureViewStates[mode]?.refresh?.();
   }
 
   const clearPeopleGroupFilter = () => {
@@ -1097,7 +1103,35 @@ export default function App() {
     }
   }
 
+  function openQuickJump() {
+    // Restore a keyboard user's focus, never a button the pointer just
+    // activated. Space should still open the selected photo after Escape.
+    const origin = document.activeElement;
+    jumpOrigin.current = origin?.hasAttribute(POINTER_FOCUS_ATTR) && origin.matches(BUTTON_LIKE) ? null : origin;
+    setJumpCatalog(workspace.info?.catalogPath || null);
+  }
+
+  function chooseJump(row) {
+    setJumpCatalog(null);
+    closeDrawer();
+    switch (row.kind) {
+      case "settings": openSettings(row.id === "home" ? null : row.id); break;
+      case "view": openView(row.id); break;
+      case "status": goToGallery(); workspace.setStatusFilter(row.id); break;
+      case "manual": goToGallery(); workspace.selectCollection(row.id); break;
+      case "smart": goToGallery(); workspace.openSmartCollection(row.collection); break;
+      case "folder": goToGallery(); workspace.openFolder(row.id); break;
+      case "person": openPersonGroup(row.group); break;
+      case "tag": openDiscoverTarget({ filters: { tag: row.id } }); break;
+      case "action":
+        if (row.id === "findList") setFindListOpen(true);
+        if (row.id === "newSmart") newSmartCollection();
+        break;
+    }
+  }
+
   function openSettings(tab = null) {
+    setJumpCatalog(null);
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1638,10 +1672,20 @@ export default function App() {
     // Settings, a dialog, a menu. The people view has keys of its own.
     const owner = keyOwner();
     if (owner && owner.options.name !== "lightbox") return;
+    // A keyboard-focused button still owns Space or Return after rebinding.
+    if (keyPressesControl(event)) return;
+    // Available across library pages, including from the toolbar search.
+    // Leave text editing, composition and every overlay to their own keys.
+    if (!owner && !lightboxOpen && workspace.info?.catalogPath && !event.defaultPrevented &&
+      !event.isComposing && event.keyCode !== 229 &&
+      (!typing || ((event.metaKey || event.ctrlKey) && event.target?.hasAttribute?.("data-toolbar-search"))) &&
+      matchShortcut(event, ["gallery"])?.id === "view.quickJump") {
+      event.preventDefault();
+      if (!event.repeat) openQuickJump();
+      return;
+    }
     if (viewMode === "people") return;
     if (event.defaultPrevented || typing) return;
-    // Space or Return on a button the keyboard focused presses that button.
-    if (keyPressesControl(event)) return;
 
     if (featureView) {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
@@ -1764,6 +1808,7 @@ export default function App() {
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
         <Sidebar
+          onQuickJump={workspace.info?.catalogPath ? openQuickJump : undefined}
           info={workspace.info}
           summary={workspace.summary}
           status={workspace.status}
@@ -1822,10 +1867,7 @@ export default function App() {
           statsMode={viewMode === "stats"}
           onOpenStats={api.has("catalogStats") ? () => openView("stats") : undefined}
           onOpenDiscover={() => openView("discover")}
-          onOpenView={(id) => {
-            openView(id);
-            featureViewStates[id]?.refresh?.();
-          }}
+          onOpenView={openView}
           onOpenPeople={() => openView("people")}
           onOpenFolders={(tab) => { setManagerTab(tab || "collections"); openView("folders"); }}
         />
@@ -2276,6 +2318,19 @@ export default function App() {
           mode={tagDialog.mode}
           onApply={applyBatchTags}
           onClose={() => setTagDialog(null)}
+        />
+      )}
+      {jumpCatalog && (
+        <QuickJump
+          collections={workspace.collections}
+          folders={diskFolders.folders}
+          summary={workspace.summary}
+          gallery={viewMode === "assets"}
+          onChoose={chooseJump}
+          onClose={() => {
+            setJumpCatalog(null);
+            jumpOrigin.current?.focus?.({ preventScroll: true });
+          }}
         />
       )}
       {findListOpen && (

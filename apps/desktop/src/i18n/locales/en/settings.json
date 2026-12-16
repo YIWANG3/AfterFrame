@@ -519,6 +519,7 @@
         "proof": "Proof Mode"
       },
       "view": {
+        "quickJump": "Quick Jump",
         "search": "Search",
         "filters": "Show / Hide Filters",
         "map": "Show / Hide Map",

@@ -11,6 +11,19 @@
   "window": {
     "menu": "菜单"
   },
+  "quickJump": {
+    "escape": "Esc",
+    "placeholder": "输入名称、全拼或首字母，查找位置或操作",
+    "empty": "没有匹配的位置或操作",
+    "action": "操作",
+    "library": "图库",
+    "move": "选择",
+    "open": "打开",
+    "close": "关闭",
+    "loading": "正在加载跳转位置…",
+    "unavailable": "部分跳转位置加载失败",
+    "pinyinError": "暂时无法使用拼音，请输入原名。"
+  },
   "browse": {
     "all": "全部素材",
     "recent": "最近添加",
@@ -488,6 +501,8 @@
     "pause": "暂停",
     "resume": "继续",
     "paused": "已暂停",
+    "lowSpace": "磁盘空间不足，腾出空间后将自动继续。",
+    "spaceUnknown": "无法检查剩余空间，请检查磁盘连接。正在自动重试。",
     "waitingForImport": "等导入结束",
     "queued": "排队中",
     "working": "处理中…",

@@ -148,6 +148,17 @@ describe("shortcut bindings", () => {
     }
   });
 
+  it("Quick Jump uses the platform modifier and yields to a saved shortcut", () => {
+    for (const platform of ["darwin", "win32"]) {
+      const binding = eventBinding(key("KeyK", platform === "darwin" ? { metaKey: true } : { ctrlKey: true }), platform);
+      expect(matchBinding(binding, ["gallery"], {}, platform)?.id).toBe("view.quickJump");
+      expect(matchBinding(binding, ["lightbox", "library"], {}, platform)).toBeNull();
+      const saved = { "flag.pick": [binding] };
+      expect(bindingsFor("view.quickJump", saved, platform)).toEqual([]);
+      expect(matchBinding(binding, ["gallery", "library"], saved, platform)?.id).toBe("flag.pick");
+    }
+  });
+
   it("external editing follows the library selection and yields to older bindings", () => {
     const expected = { id: "photo.openExternal", advance: false };
     expect(matchBinding("Mod+KeyE", ["library", "gallery"], {}, "darwin")).toEqual(expected);

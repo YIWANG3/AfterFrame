@@ -12,6 +12,19 @@
   "window": {
     "menu": "Menu"
   },
+  "quickJump": {
+    "escape": "Esc",
+    "placeholder": "Find a place or action by name, pinyin or initials",
+    "empty": "No matching places or actions",
+    "action": "Action",
+    "library": "Library",
+    "move": "Move",
+    "open": "Open",
+    "close": "Close",
+    "loading": "Loading destinations…",
+    "unavailable": "Some destinations could not be loaded",
+    "pinyinError": "Pinyin is unavailable. Try the original name."
+  },
   "browse": {
     "all": "All Assets",
     "recent": "Recently Added",
@@ -523,6 +536,8 @@
     "pause": "Pause",
     "resume": "Resume",
     "paused": "Paused",
+    "lowSpace": "Low disk space. Free up space to resume automatically.",
+    "spaceUnknown": "Can’t check disk space. Check the drive connection. Retrying automatically.",
     "waitingForImport": "Waits for the import",
     "queued": "Queued",
     "working": "Working…",

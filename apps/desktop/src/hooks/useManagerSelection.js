@@ -49,7 +49,7 @@ export default function useManagerSelection({ order, known, busy = false, keys =
   latest.current = { order, selected, busy, keys, clear };
   useEffect(() => {
     function onKey(event) {
-      if (!ownsKeys(null)) return;
+      if (event.defaultPrevented || !ownsKeys(null)) return;
       const { order: ids, selected: chosen, busy: editing, keys: handlers, clear: clearAll } = latest.current;
       const target = event.target;
       const typing = target instanceof HTMLElement && !!target.closest("input, textarea, [contenteditable]");
