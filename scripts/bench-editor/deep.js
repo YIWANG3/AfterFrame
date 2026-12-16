@@ -293,13 +293,12 @@ async function main() {
 // each, untimed (what puts back what the next one starts from).
 // The layer canvas's counters (getLayerCanvas; null each until R5's C4): the pictures made,
 // the composes and the occluded pictures made so far, the bytes its pictures keep and its
-// backing's (width × height × 4); from C4b's perf round, the parts kept while one node
-// changes (stillBuilds) and the composes drawn from them (stillUses).
+// backing's (width × height × 4).
 const layerCounts = (window) => window.evaluate(() => {
   const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
   return {
     rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null,
-    bytes: c?.bytes ?? null, backingBytes: c ? c.width * c.height * 4 : null, stillBuilds: c?.stillBuilds ?? null, stillUses: c?.stillUses ?? null,
+    bytes: c?.bytes ?? null, backingBytes: c ? c.width * c.height * 4 : null,
   };
 });
 const since = (a, b) => (a == null || b == null ? null : a - b);

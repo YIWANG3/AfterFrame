@@ -509,15 +509,10 @@ export function LayerCanvas({
     const depthOn = depth && {
       field: depth.field, feather: depth.feather, placement: depth.placement, ...depthOnTarget(depth, depth.planSize, view.width, view.height),
     };
-    const { rasters, still } = compositor.compose(ctx, nodes, {
+    const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold, skip: skip ? new Set([skip]) : null,
-      panning: now < timers.current.panUntil, cacheStill: true,
+      panning: now < timers.current.panUntil,
     });
-    // Drawn from the parts kept while a node is dragged (the compositor's `still`): drawn
-    // whole once the drag has been still RESIZE_SETTLE_MS, as each node on its own (the part
-    // over the one dragged, drawn as one picture, can be a level off where two of its nodes
-    // overlap see-through), and the parts let go of.
-    if (still) later(RESIZE_SETTLE_MS);
     const trace = traceRef.current;
     if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;
     else if (trace) {
@@ -611,7 +606,7 @@ export function LayerCanvas({
       const stats = compositor.stats();
       const holding = timers.current.settle !== null || !!drawn.transformed;
       return {
-        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds, stillBuilds: stats.stillBuilds, stillUses: stats.stillUses,
+        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
         settled: stats.settled && !holding,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
         provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
