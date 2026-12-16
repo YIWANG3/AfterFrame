@@ -292,11 +292,56 @@ describe("LayerCanvas", () => {
     const canvas = handle.canvas;
     // From (200, 100) 1200 wide to (160, 80) 1320 wide: 1.1 as large, moved.
     const k = 1320 / 1200;
-    expect(canvas.style.transform).toBe(`translate(${(160 - 200 * k) / 2}px, ${(80 - 100 * k) / 2}px) scale(${k})`);
+    expect(canvas.style.transform).toBe(`translate(${(160 - 200 * k) / 2}px, ${(80 - 100 * k) / 2}px) scale(${k}, ${k})`);
     expect(handle.stats().settled).toBe(false);
     await wait(150);
     expect(views()).toHaveLength(2);
     expect(canvas.style.transform).toBe("");
+  });
+
+  // R5's C5b: in a frame the box is on whole px, each side rounded; the framed canvas's
+  // backing is stretched over that box, and the layers' drawing is stretched onto it too.
+  it("with risk 1's fallback, in a frame stretches each side by its own, onto the box the framed canvas is on", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });
+    // The output's box as it is drawn, on the page: the stage's corner (0.25, 10), the
+    // canvas 0.25 css px right of it, the box at (200, 100) of its px.
+    expect(handle.stats().view).toEqual({ x: 100.5, y: 60, width: 600, height: 400 });
+    await show({ nodes, rect: { x: 80.3, y: 40.2, width: 660.2, height: 441.3 } });
+    expect(views()).toHaveLength(1);
+    // (160, 80) 1320 × 883 of its px: 1.1 as wide, 1.10375 as high.
+    const [kx, ky] = [1320 / 1200, 883 / 800];
+    expect(handle.canvas.style.transform).toBe(`translate(${(160 - 200 * kx) / 2}px, ${(80 - 100 * ky) / 2}px) scale(${kx}, ${ky})`);
+    // Where FramedCanvas puts that rect: 0.25 + 0.25 + round((80.3 - 0.25) × 2) / 2, 10 +
+    // round(40.2 × 2) / 2, round(660.2 × 2) / 2, round(441.3 × 2) / 2.
+    const { view } = handle.stats();
+    for (const [side, want] of Object.entries({ x: 80.5, y: 50, width: 660, height: 441.5 })) expect(view[side], side).toBeCloseTo(want, 9);
+  });
+
+  it("while the stage's width is not settled, holds all of it, stretched, made however long after; settled, made at once", async () => {
+    const nodes = [{ id: "t", layer: text }];
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 }, settled: true });
+    await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, settled: false });
+    expect(views()).toHaveLength(1);
+    expect(handle.canvas.style.transform).not.toBe("");
+    expect(handle.stats().settled).toBe(false);
+    await wait(1000);
+    expect(views()).toHaveLength(1);
+    // A layer put in meanwhile: drawn, held.
+    const more = [...nodes, { id: "p", layer: plain(0.2) }];
+    await show({ nodes: more, rect: { x: 80, y: 40, width: 660, height: 440 }, settled: false });
+    expect(views()).toHaveLength(2);
+    expect(views()[1].hold).toBe(true);
+    await wait(1000);
+    expect(views()).toHaveLength(2);
+    // Settled (the stage's lattice: its own box, another width): made at once, not 150 ms on.
+    await show({ nodes: more, rect: { x: 80, y: 40, width: 660.5, height: 440 }, settled: true });
+    expect(views()).toHaveLength(3);
+    expect(views()[2]).toMatchObject({ width: 1321, hold: null });
+    expect(handle.canvas.style.transform).toBe("");
+    expect(handle.stats().settled).toBe(true);
+    await wait(1000);
+    expect(views()).toHaveLength(3);
   });
 
   it("with risk 1's fallback, does not stretch by CSS what the stage's own size changed with (the window): draws it held", async () => {

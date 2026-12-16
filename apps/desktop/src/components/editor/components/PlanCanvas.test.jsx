@@ -7,6 +7,7 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { affine } from "../../../../shared/editGeometry.mjs";
+import { stageBoxOf } from "../render/stageLattice";
 import { framedViewOf, photoKeyOf } from "../state/usePlanView";
 import PlanCanvas, { PlanDepthMap } from "./PlanCanvas";
 
@@ -33,9 +34,12 @@ const load = (id) => act(async () => {
 });
 
 // Just enough of a document for react-dom to build a canvas in; `canvas` is it, and
-// `sizes` the ones it was given.
+// `sizes` the ones it was given. `parentAt`, the page corner of the canvas's parent, or null
+// for none; `parentReads`, how often it was read.
 let canvas;
 let sizes;
+let parentAt;
+let parentReads;
 // The screen's pixel density, as matchMedia says when it changes; `queries` are the ones
 // listened to.
 let queries;
@@ -77,6 +81,9 @@ function fakeCanvas(document) {
     drawImage(picture) { node.drawn.push([picture.of, ctx.globalAlpha, ctx.globalCompositeOperation]); },
   };
   node.getContext = () => ctx;
+  if (parentAt) {
+    node.parentElement = { getBoundingClientRect: () => { parentReads += 1; return { left: parentAt.x, top: parentAt.y }; } };
+  }
   canvas = node;
   return node;
 }
@@ -151,6 +158,8 @@ beforeEach(() => {
   composed.length = 0;
   sizes = [];
   queries = [];
+  parentAt = null;
+  parentReads = 0;
   strict = false;
   paletteAsked = 0;
   handle = { current: null };
@@ -404,6 +413,85 @@ describe("when it is drawn again", () => {
     await show({ plain: { ...plainOf("photo"), get: () => ({ width: 1000, height: 600, of: "again" }) } });
     await wait(50);
     expect(last().photo.of).toBe("again");
+  });
+});
+
+// The framed stage on the export's lattice (R5's C5b): the width the stage is planned at
+// applied once a zoom has been still (useStageWidth), and the canvas drawn on its plan's px.
+describe("on the stage's lattice", () => {
+  beforeEach(() => show({ settled: true }));
+
+  it("while it is not settled, is not drawn at a new size however long; settled, at once, once", async () => {
+    await show({ ...view(1.1), settled: false });
+    await wait(1000);
+    expect(composed).toHaveLength(1);
+    expect(handle.current.drawn().settled).toBe(false);
+    // Stretched over the box meanwhile.
+    expect([canvas.width, canvas.height]).toEqual([1200, 1000]);
+    expect(canvas.style).toMatchObject({ width: "660px", height: "550px" });
+    await show({ settled: true });
+    expect(composed).toHaveLength(2);
+    expect([canvas.width, canvas.height]).toEqual([1320, 1100]);
+    expect(handle.current.drawn().settled).toBe(true);
+    await wait(1000);
+    expect(composed).toHaveLength(2);
+  });
+
+  // A settle that brings a new plan (the width's) draws it with its size: not twice.
+  it("drawn once where what it shows and its size change together, settled", async () => {
+    await show({ ...view(1.2), photoStyle: { radius: 4 } });
+    expect(composed).toHaveLength(2);
+    expect(last()).toMatchObject({ W: 1440, H: 1200 });
+    await wait(1000);
+    expect(composed).toHaveLength(2);
+  });
+
+  it("on an exact box, is its plan's px one to one, where the box is", async () => {
+    const layout = { x: 10.3, y: 20.2, width: 600.1, height: 500.4 };
+    const exact = stageBoxOf(layout, { size: { w: 1200, h: 999 } }, 2, { on: true });
+    expect(exact).toMatchObject({ x: 10.5, y: 20, width: 600, height: 499.5, exact: true });
+    await show({ rect: exact, contentRect: { x: 60.5, y: 70, width: 500, height: 299.5 } });
+    // Not the layout's box at the screen's density, 1200 × 1001.
+    expect([canvas.width, canvas.height]).toEqual([1200, 999]);
+    expect(last()).toMatchObject({ W: 1200, H: 999 });
+    expect(canvas.style).toMatchObject({ left: "10.5px", top: "20px", width: "600px", height: "499.5px" });
+  });
+});
+
+describe("its corner", () => {
+  // The layer canvas's rule (LayerCanvas: its canvas at the parent's corner from the screen's
+  // px before it, the output's box rounded from there): the two on the same px.
+  it("is where the page has it rounded to the screen's px, from its parent's corner, exact or not", async () => {
+    parentAt = { x: 37.3, y: 12.2 };
+    await density(1.25);
+    await show({ ...view(1, 13.37, -8.1), size: { width: 1000, height: 700 } });
+    const page = (side, v) => (parentAt[side] + parseFloat(v)) * 1.25;
+    expect(page("x", canvas.style.left)).toBeCloseTo(Math.round((37.3 + 13.37) * 1.25), 9);
+    expect(page("y", canvas.style.top)).toBeCloseTo(Math.round((12.2 - 8.1) * 1.25), 9);
+    // The parent's corner 0.3 and -0.2 css px from the screen's px: 63 and 5, not 37.3 × 1.25
+    // + round(13.37 × 1.25) = 63.625.
+    expect(parseFloat(canvas.style.left)).toBeCloseTo(13.1, 9);
+    expect(parseFloat(canvas.style.top)).toBeCloseTo(-8.2, 9);
+    // Exact: the box's corner, on the parent's grid, from the parent's.
+    const exact = stageBoxOf({ x: 13.37, y: -8.1, width: 600, height: 500 }, { size: { w: 750, h: 625 } }, 1.25, { on: true });
+    await show({ rect: exact });
+    expect(page("x", canvas.style.left)).toBeCloseTo(47 + 17, 9);
+    expect(page("y", canvas.style.top)).toBeCloseTo(15 - 10, 9);
+    expect([canvas.width, canvas.height]).toEqual([750, 625]);
+  });
+
+  it("reads its parent's corner again only for another size of the stage or density", async () => {
+    parentAt = { x: 0.25, y: 10 };
+    await show({ size: { width: 1000, height: 700 } });
+    expect(parentReads).toBe(1);
+    expect(parseFloat(canvas.style.left)).toBe(0.25);
+    for (const scale of [1.1, 1.2]) await show(view(scale, 3.3, 4.4));
+    await show({ plain: plainOf("graded") });
+    expect(parentReads).toBe(1);
+    await show({ size: { width: 1000, height: 690 } });
+    expect(parentReads).toBe(2);
+    await density(1);
+    expect(parentReads).toBe(3);
   });
 });
 

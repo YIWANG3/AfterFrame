@@ -16,7 +16,7 @@
 // Each is drawn in a layout effect of its own, keyed by what it shows: a canvas mounted
 // anew (back from another tool) is drawn before it is seen. Panning moves the element.
 
-import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { loadMockupImage, mockupImageIfLoaded } from "../mockups";
 import { artboardBacking } from "../render/artboardBacking";
@@ -27,6 +27,7 @@ import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
 import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
+import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
 import { fontLoaded } from "../fontFaces";
 
 // The camera's picture, null until it has loaded; never another camera's.
@@ -39,20 +40,6 @@ function useMockupImage(id) {
     return () => { alive = false; };
   }, [id]);
   return loaded && loaded.id === id ? loaded.image : mockupImageIfLoaded(id);
-}
-
-// The screen's pixels per CSS pixel. Another display, or a zoom of the page, changes
-// them, and with the window left as large as it was nothing else says so.
-function useDevicePixelRatio() {
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-  const [, again] = useReducer((n) => n + 1, 0); // not the density: another render may have seen it first
-  useEffect(() => {
-    const query = window.matchMedia?.(`(resolution: ${dpr}dppx)`);
-    if (!query) return undefined;
-    query.addEventListener("change", again);
-    return () => query.removeEventListener("change", again);
-  }, [dpr]);
-  return dpr;
 }
 
 // A canvas's backing let go of once it is unmounted, not when it is collected, in the next
@@ -79,7 +66,10 @@ function useBackingReleased(canvasRef) {
  *   mode         "artboard" | "photo" (usePlanView's)
  *   rect         artboard: the artboard on screen; photo: the whole photo as it is turned,
  *                in the parent's px. In a frame the photo is where the plan puts it on the
- *                artboard (its place), as the stage's hit zone, depth map and layers are
+ *                artboard (its place), as the stage's hit zone, depth map and layers are.
+ *                An artboard's box on the export's lattice (stageBoxOf's, R5's C5b), W/dpr
+ *                × H/dpr on the parent's px grid, is drawn W × H by the same rule: its
+ *                plan's px, one to one on the screen's
  *   contentRect  artboard: the photo on screen, as the layout has it, where a plan of the
  *                photo alone is drawn (usePlanView's `alone`)
  *   view         usePlanView's { plan, draft, photo, camera, keys }
@@ -92,17 +82,24 @@ function useBackingReleased(canvasRef) {
  *                through
  *   stage        it is the stage's picture (data-plan-canvas, data-plan-tier), not the split
  *                tool's stand-in, nor the one hidden in it
+ *   size         artboard: the stage's size (the parent's css px), with the density what the
+ *                parent's corner is read again by (as LayerCanvas's): the canvas is put at it
+ *                from the screen's px before it, as LayerCanvas is (parentCornerOf)
+ *   settled      artboard, R5's C5b: undefined, drawn at a new size once it has been still
+ *                RESIZE_SETTLE_MS; false (a zoom, the stage's width not yet applied), not
+ *                drawn at a new size, stretched; true, drawn at it at once
  *   onDraw(ms)   told of each draw and how long it took
  *   ref          gets { canvas, mode, drawn() }, what is on the canvas, for the test api:
  *     drawn()  null before anything is; { mode, key, tier, lutId, width, height, settled }
  *              and in a frame `content` (the photo's rect on the canvas), without one `box`
- *              (the picture's part of the photo, fractions of it as it is turned)
+ *              (the picture's part of the photo, fractions of it as it is turned); not
+ *              settled while the prop `settled` is false
  */
 export default function PlanCanvas({ mode = "artboard", ref, ...props }) {
   return mode === "photo" ? <PhotoCanvas ref={ref} {...props} /> : <FramedCanvas ref={ref} {...props} />;
 }
 
-function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = null, stage = false, onDraw, ref }) {
+function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = null, stage = false, size = null, settled, onDraw, ref }) {
   const canvasRef = useRef(null);
   const { plan, draft, camera } = view;
   const asset = camera?.asset ?? null;
@@ -145,25 +142,43 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     onDraw?.(performance.now() - began);
   }
 
+  // The parent's corner from the screen's px before it (css px), read again only when the
+  // stage's size or the density changes, as LayerCanvas's: not at each draw.
+  const cornerKey = `${size?.width}x${size?.height}@${dpr}`;
+  const [corner, setCorner] = useState({ x: 0, y: 0 });
+
   // Its backing let go of once it is unmounted, not when it is collected: the split tool's
   // soft picture takes the stand-in's place on the stage just before the photo is drawn
   // whole, the largest draw there is (R4 plan 9).
   useBackingReleased(canvasRef);
   const latest = useRef(null);
   useLayoutEffect(() => {
-    latest.current = { draw, keys };
+    latest.current = { draw, keys, settled };
   });
+  useLayoutEffect(() => {
+    const parent = canvasRef.current?.parentElement?.getBoundingClientRect();
+    const c = parent ? parentCornerOf(parent, dpr) : { x: 0, y: 0 };
+    setCorner((was) => (was.x === c.x && was.y === c.y ? was : c));
+  }, [cornerKey, dpr]);
   useLayoutEffect(() => {
     const drawn = drawnRef.current;
     if (drawn?.keys.content === keys.content && drawn.image === image) return;
     latest.current.draw();
   }, [keys.content, image]);
+  // At a new size: once it has been still, or as `settled` says. Not twice: a settle that
+  // brings a new plan has been drawn by the effect above, with its size.
   useLayoutEffect(() => {
-    const timer = setTimeout(() => {
+    if (settled === false) return undefined;
+    const atSize = () => {
       if (drawnRef.current?.keys.size !== latest.current.keys.size) latest.current.draw();
-    }, RESIZE_SETTLE_MS);
+    };
+    if (settled === true) {
+      atSize();
+      return undefined;
+    }
+    const timer = setTimeout(atSize, RESIZE_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [keys.size]);
+  }, [keys.size, settled]);
 
   useImperativeHandle(ref, () => ({
     get canvas() { return canvasRef.current; },
@@ -172,19 +187,22 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
       const drawn = drawnRef.current;
       const canvas = canvasRef.current;
       if (!drawn || !canvas) return null;
-      const { keys: now } = latest.current;
+      const { keys: now, settled: stage } = latest.current;
       return {
         mode: "artboard", key: drawn.key, tier: drawn.tier, lutId: drawn.lutId,
         width: canvas.width, height: canvas.height, content: drawn.content,
-        settled: drawn.keys.content === now.content && drawn.keys.size === now.size,
+        settled: drawn.keys.content === now.content && drawn.keys.size === now.size && stage !== false,
       };
     },
   }), []);
 
   // By the screen's pixels, so that the canvas's lie on them one to one. A box between
   // them is moved to them edge by edge, one wider or narrower than the canvas more often
-  // than not, and what is on it would be drawn a second time, softer.
+  // than not, and what is on it would be drawn a second time, softer. The corner where the
+  // page has it, rounded to the screen's px (from the parent's corner, put on one by
+  // `corner`), as LayerCanvas puts the output's box.
   const snap = (v) => Math.round(v * dpr) / dpr;
+  const at = (v, c) => c + snap(v - c);
   // What is around the photo is said only where there is any (a frame): the split tool's
   // stand-in of a photo without one has none.
   const fill = plan?.fill.drawn ? plan.fill : null;
@@ -199,7 +217,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
       data-plan-tier={stage ? draft?.tier ?? undefined : undefined}
       className="pointer-events-none absolute block"
       style={{
-        left: `${snap(rect.x)}px`, top: `${snap(rect.y)}px`,
+        left: `${at(rect.x, corner.x)}px`, top: `${at(rect.y, corner.y)}px`,
         width: `${snap(rect.width)}px`, height: `${snap(rect.height)}px`,
       }}
     />
@@ -368,10 +386,16 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               `translate`) to where its words are drawn
  *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
  *   pictures    the stickers' pictures, path → image (the stage's stickerImageCache)
+ *   settled     R5's C5b, the framed stage on the export's lattice: undefined, the output's
+ *               size held while it changes and RESIZE_SETTLE_MS after; false (the stage's
+ *               width not yet applied: a zoom), all of it held, nothing made; turned true,
+ *               made at its size at once
  *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
  *   ref         gets { canvas, stats(), trace(on), draft(id, text, from) }: stats() is
- *               getLayerCanvas's; draft() the words typed in text `id` drawn now (null: the
- *               document's again; `from` as the compositor's setDraft has it); trace(true)
+ *               getLayerCanvas's (`view`: the output's box as it is drawn, on the page, css
+ *               px; not settled while `settled` is false); draft() the words typed in text
+ *               `id` drawn now (null: the document's again; `from` as the compositor's
+ *               setDraft has it); trace(true)
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
  *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts }] (held: true
  *               for all; sizes: a text's fontSize, a sticker's scale, by id; texts: the words
@@ -379,7 +403,7 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  */
 export function LayerCanvas({
   compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, resizing = null, pictures,
-  fallbacks = LAYER_CANVAS_FALLBACKS, ref,
+  settled, fallbacks = LAYER_CANVAS_FALLBACKS, ref,
 }) {
   const canvasRef = useRef(null);
   const dpr = useDevicePixelRatio();
@@ -387,8 +411,10 @@ export function LayerCanvas({
   // how many of its px a css px is: { key, x, y, density, W, H }.
   const placeRef = useRef(null);
   // What was last drawn: { width, dpr, view, place (placeRef's key), density, what it showed
-  // (nodes, depth, typed, wholePx), transformed: the CSS stretch { tx, ty, k } or null }.
+  // (nodes, depth, typed, wholePx), transformed: the CSS stretch { tx, ty, kx, ky } or null }.
   const drawnRef = useRef(null);
+  // `settled` as the last draw had it: its turning true is the zoom's end (R5's C5b).
+  const settledRef = useRef(settled);
   // The draw once what is held has been still (settle), the next frame's while there are
   // pictures still to make (frame), until when the output's size is held (zoomUntil), and
   // until when it is panned (panUntil: the compositor's `panning`).
@@ -450,9 +476,15 @@ export function LayerCanvas({
   // its handle, as risk 18 has it). With no frame, while the output moves (a pan: its corner
   // has a part of a px), what is behind the subject is drawn moved by whole px, and drawn
   // made where it is RESIZE_SETTLE_MS after (R5's C4b).
+  // While the stage's width is not yet applied (`settled` false) all of it is held and nothing
+  // waited for: its turning true makes it at its size at once.
   function heldNow(view, now) {
     const last = drawnRef.current;
-    if (last && last.dpr === dpr && last.width !== view.width) timers.current.zoomUntil = now + RESIZE_SETTLE_MS;
+    const settles = settledRef.current === false && settled !== false;
+    settledRef.current = settled;
+    if (settled === false) return true;
+    if (settles) timers.current.zoomUntil = 0;
+    else if (last && last.dpr === dpr && last.width !== view.width) timers.current.zoomUntil = now + RESIZE_SETTLE_MS;
     const moved = last?.view && last.dpr === dpr && last.view.width === view.width && (last.view.x !== view.x || last.view.y !== view.y);
     if (!wholePx && moved) timers.current.panUntil = now + RESIZE_SETTLE_MS;
     const all = now < timers.current.zoomUntil;
@@ -499,11 +531,14 @@ export function LayerCanvas({
     // settles, a key: the last drawing has not got them). Those are drawn held.
     if (!fresh && hold === true && fallbacks.zoomTransform && last?.view && last.place === place.key && last.density === place.density
       && last.nodes === nodes && last.depth === depth && last.typed === typed && last.wholePx === wholePx) {
-      const k = view.width / last.view.width;
-      const [tx, ty] = [(view.x - last.view.x * k) / place.density, (view.y - last.view.y * k) / place.density];
+      // Each side by its own: in a frame the box is on whole px, its sides rounded each, as
+      // the framed canvas's backing is stretched over it (R5's C5b: the two the same box).
+      const kx = view.width / last.view.width;
+      const ky = view.height / last.view.height;
+      const [tx, ty] = [(view.x - last.view.x * kx) / place.density, (view.y - last.view.y * ky) / place.density];
       canvas.style.transformOrigin = "0 0";
-      canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${k})`;
-      drawnRef.current = { ...last, width: view.width, dpr, transformed: { tx, ty, k } };
+      canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${kx}, ${ky})`;
+      drawnRef.current = { ...last, width: view.width, dpr, transformed: { tx, ty, kx, ky } };
       return;
     }
     if (canvas.style.transform) canvas.style.transform = "";
@@ -589,7 +624,7 @@ export function LayerCanvas({
 
   const latest = useRef(null);
   useLayoutEffect(() => {
-    latest.current = { draw, draft };
+    latest.current = { draw, draft, settled };
   });
   // What was made before its face had loaded and whose face has come while it was not
   // shown (another tool): let go of before it is first drawn, so that it is made again.
@@ -618,7 +653,7 @@ export function LayerCanvas({
   const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
   useLayoutEffect(() => {
     latest.current.draw();
-  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, typed]);
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, typed, settled]);
 
   // Its backing let go of once it is unmounted (useBackingReleased), and its timers at once;
   // the compositor's pictures are the editor's, kept.
@@ -654,16 +689,17 @@ export function LayerCanvas({
       const d = place.density;
       // A box on the canvas as css px of the page: where the canvas is now, stretched by CSS
       // or not.
-      const { tx = 0, ty = 0, k = 1 } = drawn.transformed ?? {};
+      const { tx = 0, ty = 0, kx = 1, ky = 1 } = drawn.transformed ?? {};
       const onPage = (box) => box && box.width !== undefined && {
-        x: parent.left + place.x + tx + (k * box.x) / d, y: parent.top + place.y + ty + (k * box.y) / d,
-        width: (k * box.width) / d, height: (k * box.height) / d,
+        x: parent.left + place.x + tx + (kx * box.x) / d, y: parent.top + place.y + ty + (ky * box.y) / d,
+        width: (kx * box.width) / d, height: (ky * box.height) / d,
       };
       const stats = compositor.stats();
       const holding = timers.current.settle !== null || !!drawn.transformed;
       return {
         draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
-        settled: stats.settled && !holding,
+        settled: stats.settled && !holding && latest.current?.settled !== false,
+        view: onPage(drawn.view) || null,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
         provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
         nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded }) => ({
