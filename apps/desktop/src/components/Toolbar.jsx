@@ -413,7 +413,20 @@ export default function Toolbar({
 
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
       {searchShown ? <label className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        {onSearchReference ? (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
+            title={t("reference.title")}
+            aria-label={t("reference.title")}
+            data-testid="reference-open"
+            className="absolute left-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
+          >
+            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
+          </button>
+        ) : (
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        )}
         <input
           value={query}
           autoFocus={compact}
@@ -426,21 +439,9 @@ export default function Toolbar({
           title={t("toolbar.searchHint")}
           className={cx(
             "h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50",
-            onSearchReference ? "pr-[54px]" : onFindByList ? "pr-7" : "pr-2",
+            onFindByList ? "pr-7" : "pr-2",
           )}
         />
-        {onSearchReference && (
-          <button
-            type="button"
-            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
-            title={t("reference.title")}
-            aria-label={t("reference.title")}
-            data-testid="reference-open"
-            className="absolute right-7 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text"
-          >
-            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
-          </button>
-        )}
         {/* A whole list of names at once, where one name is typed. */}
         {onFindByList && (
           <button
