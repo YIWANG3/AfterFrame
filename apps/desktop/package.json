@@ -133,7 +133,8 @@
           "to": "native",
           "filter": [
             "bin/**/*",
-            "*.mlpackage/**/*"
+            "FaceEmbedding.mlpackage/**/*",
+            "DepthAnythingV2SmallF16.mlpackage/**/*"
           ]
         }
       ],

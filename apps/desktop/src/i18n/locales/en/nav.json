@@ -7,8 +7,8 @@
     "order": "By meaning",
     "close": "Close",
     "submit": "Search",
-    "empty": "No indexed photos yet. Build the index in Settings → Library.",
-    "error": "Couldn’t search. Check the model and index in Settings → Library."
+    "empty": "No indexed photos yet. Build the index in Settings → Local Models.",
+    "error": "Couldn’t search. Check the model and index in Settings → Local Models."
   },
   "zoom": {
     "back": "Back to gallery",

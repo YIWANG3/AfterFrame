@@ -11,7 +11,7 @@ const weights = process.env.AFTERFRAME_TEST_SEMANTIC;
 const shot = process.env.AF_SEMANTIC_SHOTS;
 
 async function settings(w) {
-  await w.evaluate(() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "library" } })));
+  await w.evaluate(() => window.dispatchEvent(new CustomEvent("afterframe:open-settings", { detail: { tab: "models" } })));
   await expect(w.getByTestId("semantic-model")).toBeVisible();
 }
 
@@ -19,7 +19,10 @@ async function pick(app, w, folder) {
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: !selected, filePaths: selected ? [selected] : [] });
   }, folder);
-  await w.getByTestId("semantic-model").getByRole("button", { name: "Import folder…", exact: true }).click();
+  const model = w.getByTestId("semantic-model");
+  const toggle = model.getByRole("button", { name: /Search by description/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await model.getByRole("button", { name: "Import folder…", exact: true }).click();
 }
 
 test("keyword search still works with no model and a failed or cancelled offline import leaves no weights", async () => {
@@ -31,13 +34,13 @@ test("keyword search still works with no model and a failed or cancelled offline
     expect(status).toMatchObject({ installed: false, present: false, indexed: 0, total: 13 });
     if (status.available) {
       await pick(app, w, null);
-      await expect(w.getByRole("button", { name: "Download model" })).toBeEnabled();
+      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toBeEnabled();
       await expect(w.getByRole("alert")).toHaveCount(0);
       await pick(app, w, catalogDir);
       await expect(w.getByRole("alert")).toContainText("Installation failed");
     } else {
       await expect(w.getByTestId("semantic-model")).toContainText("runtime");
-      await expect(w.getByRole("button", { name: "Download model" })).toHaveCount(0);
+      await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toHaveCount(0);
     }
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     await w.keyboard.press("Escape");
@@ -111,7 +114,7 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     expect(sqlite(db, "SELECT json_extract(result_json,'$.indexed') FROM jobs WHERE job_type='semantic' ORDER BY rowid DESC LIMIT 1")).toBe("1");
     await button("Remove model").click();
     await button("Confirm").click();
-    await expect(button("Download model")).toBeVisible();
+    await expect(w.getByTestId("semantic-model").getByRole("button", { name: "Download model" })).toBeVisible();
     expect(fs.existsSync(directory(userDataDir))).toBe(false);
     expect(sqlite(db, "SELECT COUNT(*) FROM asset_semantic")).toBe("13");
     await button("Clear index").click();

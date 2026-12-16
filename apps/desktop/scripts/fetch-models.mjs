@@ -8,7 +8,7 @@
 // run its self-test if the native helper is built. A model already in place
 // with the right hash is left alone.
 //
-//   node scripts/fetch-models.mjs                 # every model; fail if one can't be fetched (release builds)
+//   node scripts/fetch-models.mjs                 # bundled models; fail if one can't be fetched (release builds)
 //   node scripts/fetch-models.mjs --optional      # warn and carry on (dev)
 //   node scripts/fetch-models.mjs depth           # only the models named (the PR E2E job needs depth only)
 //   node scripts/fetch-models.mjs --verify <dir>  # check the models in a packaged app's Resources/native (release.sh)
@@ -114,13 +114,18 @@ function parseArgs(argv) {
   if (options.verify === "") throw new Error("--verify needs a directory");
   const unknown = options.ids.filter((id) => !MODELS.some((model) => model.id === id));
   if (unknown.length) throw new Error(`no model called ${unknown.join(", ")}; one of: ${MODELS.map((model) => model.id).join(", ")}`);
-  options.models = options.ids.length ? MODELS.filter((model) => options.ids.includes(model.id)) : MODELS;
+  options.models = options.ids.length ? MODELS.filter((model) => options.ids.includes(model.id)) : MODELS.filter((model) => !model.onDemand);
   return options;
 }
 
 async function main() {
-  const { optional, verify, models } = parseArgs(process.argv.slice(2));
+  const { optional, verify, models, ids } = parseArgs(process.argv.slice(2));
   if (verify) {
+    if (!ids.length) {
+      for (const model of MODELS) {
+        if (model.onDemand && fs.existsSync(path.join(verify, model.target))) throw new Error("Unexpected optional model: " + model.target);
+      }
+    }
     const missing = [];
     for (const model of models) if (!(await inPlace(verify, model))) missing.push(model.target);
     if (missing.length) throw new Error(`missing or altered in ${verify}: ${missing.join(", ")}`);

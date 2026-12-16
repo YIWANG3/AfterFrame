@@ -1982,7 +1982,7 @@ export default function App() {
             <PeopleView
               people={peopleGroups}
               onOpenGroup={openPersonGroup}
-              onOpenSettings={() => openSettings()}
+              onOpenSettings={openSettings}
               catalogKey={workspace.info?.catalogPath || null}
             />
           ) : viewMode === "discover" ? (

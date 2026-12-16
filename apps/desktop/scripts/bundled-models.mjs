@@ -1,9 +1,9 @@
-// The Core ML models that ship inside the Mac app, in Resources/native/ next
+// Pinned Core ML packages. Only the basics ship in Resources/native/ next
 // to the helpers that run them. None is committed: scripts/fetch-models.mjs
 // downloads each archive from AfterFrame's own `models` release on GitHub,
 // checks it, unpacks it into native/, and electron-builder copies
-// native/*.mlpackage into the app (build.mac.extraResources in package.json,
-// electron-builder.mac.cjs). Users never download a model.
+// only the allowlisted packages into the app (package.json). Fetch pets
+// explicitly for native tests. End users can install it from Local Models.
 //
 // The release is a pre-release, so it never becomes "latest" (the site's
 // download button points at releases/latest). Files on it are only ever
@@ -73,6 +73,7 @@ export const MODELS = Object.freeze([
   // them. Only on the models release: there is no other copy to fall back to.
   {
     id: "pet",
+    onDemand: true,
     url: PET.archive_url,
     sha256: PET.archive_sha256,
     bytes: PET.archive_bytes,

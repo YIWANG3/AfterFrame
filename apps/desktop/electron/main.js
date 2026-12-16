@@ -366,7 +366,7 @@ jobsIpc.register(host);
 const semantic = require("./ipc/semantic").register(host, net.fetch.bind(net));
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
-services.set("people", peopleIpc.register(host));
+services.set("people", peopleIpc.register(host, net.fetch.bind(net)));
 // The import queue, follow-ups and analysis making way (./pipeline.js).
 services.set("pipeline", createImportPipeline({
   commands: sidecarCommands,
@@ -548,6 +548,7 @@ app.on("window-all-closed", () => {
 
 app.on("will-quit", () => {
   semantic.cancelTransfer();
+  services.people.cancelTransfer();
   sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   removeUnfinished();

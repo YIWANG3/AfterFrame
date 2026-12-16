@@ -128,7 +128,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
   const { t } = useTranslation("nav");
   const {
     groups: allGroups, loading, failed, load, selectedId, select, rename, merge, mergeMany, deleteGroups, scan,
-    requestScan, modelMissing, modelNeedsMacOS, petsReady,
+    requestScan, modelMissing, modelNeedsMacOS, petsReady, petModelMissing,
   } = people;
   const [show, setShow] = useState("all");
   const hasPets = useMemo(() => allGroups.some(isPet), [allGroups]);
@@ -520,6 +520,15 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
           if (!event.currentTarget.contains(event.relatedTarget)) dragScrollSpeed.current = 0;
         }}
       >
+        {petModelMissing && (
+          <div data-testid="pet-model-needed" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-xs text-muted">
+            <PawPrint className="h-3.5 w-3.5 shrink-0 text-muted2" />
+            <span className="flex-1">{t("settings:models.restorePets")}</span>
+            <button type="button" className="text-accent hover:underline" onClick={() => onOpenSettings?.("models")}>
+              {t("settings:models.manage")}
+            </button>
+          </div>
+        )}
         {showPetsPrompt && (
           <div data-testid="pets-prompt" className="mb-5 flex items-center gap-3 rounded-lg border border-border/55 bg-chrome px-3 py-2 text-[12px] text-muted">
             <PawPrint className="h-3.5 w-3.5 shrink-0 text-muted2" />
@@ -626,7 +635,7 @@ export default function PeopleView({ people, onOpenGroup, onOpenSettings, catalo
                 </button>
                 <button
                   type="button"
-                  onClick={() => onOpenSettings?.()}
+                  onClick={() => onOpenSettings?.(modelMissing ? "models" : "people")}
                   className="flex h-8 items-center gap-1.5 rounded-md border border-border/65 px-3 text-[12px] text-muted transition hover:bg-hover hover:text-text"
                 >
                   <Settings2 className="h-3.5 w-3.5" />

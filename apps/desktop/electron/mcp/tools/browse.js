@@ -119,11 +119,11 @@ module.exports = (ctx) => {
         if (args.semantic !== undefined) {
           if (args.similar_to) throw new Error("Choose semantic or similar_to");
           const model = await commands.semanticStatus();
-          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Library first");
+          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
           checkCatalog();
           const { ids } = await commands.semanticSearch(args.semantic);
           checkCatalog();
-          if (!ids.length) throw new Error("Index images in Settings > Library first");
+          if (!ids.length) throw new Error("Index images in Settings > Local Models first");
           base = { visual_ids: ids };
         }
         // A folder on disk is a place to search in, not a condition a smart

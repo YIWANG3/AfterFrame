@@ -44,6 +44,13 @@ test("every bundled model is pinned and comes from the models release first", ()
   assert.equal(archiveName(pet), "PetEmbedding-dinov2-small-846f00a0.mlpackage.tar.gz");
 });
 
+test("only basic Core ML models enter macOS packages even after fetching test models", () => {
+  const filters = require("../package.json").build.mac.extraResources.find((entry) => entry.to === "native").filter;
+  const basics = MODELS.filter((model) => !model.onDemand);
+  assert.deepEqual(basics.map((model) => model.id), ["face", "depth"]);
+  assert.deepEqual(filters, ["bin/**/*", ...basics.map((model) => model.target + "/**/*")]);
+});
+
 // A tiny model package and its archive, as the release would hold them.
 async function fakeModel(dir, { extra = false } = {}) {
   const source = path.join(dir, "source");

@@ -2,9 +2,8 @@
 // arguments. The renderer may ask to open a picker, never nominate a path.
 const path = require("node:path");
 const fs = require("node:fs");
-const { createHash, randomUUID } = require("node:crypto");
-const { Transform } = require("node:stream");
-const { pipeline } = require("node:stream/promises");
+const { randomUUID } = require("node:crypto");
+const { writeVerified } = require("./modelFile");
 const { requireSpace } = require("./diskSpace");
 
 const directory = (userData) => path.join(userData, "models", "chinese-clip-b16-u8");
@@ -64,21 +63,10 @@ async function install({ target, folder, manifest, signal, progress, checkSpace 
     for (const [name, size, digest] of manifest.files) {
       signal.throwIfAborted();
       const stream = await readFile(folder, name, size, source(manifest.revision) + name, signal, fetchFile);
-      const hash = createHash("sha256");
-      let bytes = 0;
-      const verify = new Transform({
-        transform(chunk, _encoding, next) {
-          bytes += chunk.length;
-          if (bytes > size) return next(new Error("Invalid model size"));
-          hash.update(chunk);
-          received += chunk.length;
-          progress(received / total);
-          next(null, chunk);
-        },
+      await writeVerified(stream, path.join(stage, path.basename(name)), size, digest, signal, (bytes) => {
+        received += bytes;
+        progress(received / total);
       });
-      const file = path.join(stage, path.basename(name));
-      await pipeline(stream, verify, fs.createWriteStream(file, { flags: "wx" }), { signal });
-      if (bytes !== size || hash.digest("hex") !== digest) throw new Error("Invalid model digest");
     }
     signal.throwIfAborted();
     await fs.promises.rename(stage, target);

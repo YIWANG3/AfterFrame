@@ -1,4 +1,4 @@
-// Pet recognition end to end with the models the app ships
+// Pet recognition end to end with the pinned face and pet models
 // (native/PetEmbedding.mlpackage beside native/FaceEmbedding.mlpackage): real
 // photos → the people-worker finds each animal and embeds it → the people
 // job groups each species apart → the People & Pets wall → a name → her
@@ -8,7 +8,7 @@
 // The photos are fixtures/pet-images (fixtures/pet-images/SOURCES.md): Mimi,
 // a ragdoll cat, four times; Larry, another cat, once; Bo, a dog, twice; and
 // sea lions on a buoy, which are no pets.
-// Needs both models fetched (npm run fetch:models) and macOS 14+; skips
+// Needs both models fetched (npm run fetch:models -- face pet) and macOS 14+; skips
 // without them, which is the PR CI VM.
 
 const { test, expect } = require("@playwright/test");
@@ -22,7 +22,7 @@ const MODELS = ["FaceEmbedding.mlpackage", "PetEmbedding.mlpackage"].map((name) 
 const PET_IMAGES = path.resolve(__dirname, "fixtures", "pet-images");
 
 test.describe("pet recognition with the bundled pet model", () => {
-  test.skip(process.platform !== "darwin" || !MODELS.every((model) => fs.existsSync(model)), "needs the bundled face and pet models (npm run fetch:models) on macOS");
+  test.skip(process.platform !== "darwin" || !MODELS.every((model) => fs.existsSync(model)), "needs the bundled face and pet models (npm run fetch:models -- face pet) on macOS");
   test.describe.configure({ mode: "serial" });
 
   let ctx, dir;
