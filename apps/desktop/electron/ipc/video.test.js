@@ -155,3 +155,12 @@ test("the filmstrip and the proxy look at the clip off the main thread", async (
   assert.deepEqual(await ask("app:video-keyframes", `${clip}.gone`, 2), []);
   assert.equal(await ask("app:video-proxy", `${clip}.gone`), null);
 });
+
+test("hovering a video with a full cache volume leaves no filmstrip folder", async (t) => {
+  const run = t.mock.fn();
+  const { ask, userData, clip } = setup(run);
+  t.mock.method(fs.promises, "statfs", async () => ({ bsize: 4096, blocks: 1e8, bavail: 0 }));
+  assert.deepEqual(await ask("app:video-keyframes", clip), []);
+  assert.deepEqual(fs.readdirSync(path.join(userData, "video-keyframes")), []);
+  assert.equal(run.mock.callCount(), 0);
+});

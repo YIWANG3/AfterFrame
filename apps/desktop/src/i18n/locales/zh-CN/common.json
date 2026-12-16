@@ -6,6 +6,10 @@
   "actions": {
     "cancel": "取消"
   },
+  "space": {
+    "full": "磁盘空间不足。请腾出空间或换个磁盘后重试。",
+    "unknown": "无法检查剩余空间。请检查磁盘连接或换个文件夹。"
+  },
   "desktop": {
     "macOnly": "目前仅 macOS 版支持",
     "needsMacOS14": "需要 macOS 14 及以上版本的 AfterFrame",

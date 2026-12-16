@@ -181,6 +181,7 @@ export async function saveDocument(doc, env, target) {
       });
       written = true;
     } catch (nativeError) {
+      if (nativeError?.spaceError) throw nativeError;
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
     }
     if (written) {
@@ -278,6 +279,7 @@ async function saveSlices(on) {
         throw new Error("the main process's answer is not the slices' (a main process older than the editor?)");
       }
     } catch (nativeError) {
+      if (nativeError?.spaceError) throw nativeError;
       // D9: as Save As, the canvas, at the size it draws.
       console.error("[saveSlices] Native sharp cut failed, falling back to canvas:", nativeError);
     }

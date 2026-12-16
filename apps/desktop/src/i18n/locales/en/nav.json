@@ -523,6 +523,8 @@
     "pause": "Pause",
     "resume": "Resume",
     "paused": "Paused",
+    "lowSpace": "Low disk space. Free up space to resume automatically.",
+    "spaceUnknown": "Can’t check disk space. Check the drive connection. Retrying automatically.",
     "waitingForImport": "Waits for the import",
     "queued": "Queued",
     "working": "Working…",

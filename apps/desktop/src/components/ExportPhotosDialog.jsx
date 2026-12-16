@@ -47,6 +47,11 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
           });
           saved++;
         } catch (error) {
+          if (error.spaceError) {
+            firstError = [name, error.message].join(" · ");
+            failed = items.length - saved;
+            break;
+          }
           failed++;
           firstError ??= [name, error.message].join(" · ");
         }

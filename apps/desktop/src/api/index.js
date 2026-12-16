@@ -4,7 +4,9 @@
 // subscriptions, sync values and the one argument-reshaping method are
 // written out below.
 
+import i18n from "i18next";
 import { invoke, bridge } from "./client";
+import { spaceMessage } from "./spaceError";
 import { IPC_METHOD_NAMES } from "../../shared/ipcChannels.mjs";
 
 const api = {
@@ -43,8 +45,17 @@ const api = {
   getInitialLocale: (...args) => invoke("getInitialLocale", ...args),
 };
 
+const writes = new Set(["saveImage", "processAndSave", "processAndSavePanels", "holdOriginal", "overwriteOriginal", "computeDepth", "rawEditSource", "transferFiles"]);
 for (const method of IPC_METHOD_NAMES) {
-  api[method] = (...args) => invoke(method, ...args);
+  api[method] = (...args) => {
+    const result = invoke(method, ...args);
+    if (!writes.has(method) || !result?.catch) return result;
+    return result.catch((error) => {
+      const message = spaceMessage(error, (key) => i18n.t(key));
+      if (!message) throw error;
+      throw Object.assign(new Error(message, { cause: error }), { spaceError: true });
+    });
+  };
 }
 
 export default api;

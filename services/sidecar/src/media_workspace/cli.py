@@ -1728,8 +1728,17 @@ def _cmd_run_people_index_job(args, connection, catalog, parser):
 
 
 def _cmd_generate_previews(args, connection, catalog, parser):
-    service = PreviewService(catalog)
+    from .disk_space import space_issue
+
     paths = [Path(p) for p in (getattr(args, "paths", None) or [])] or None
+    # The grid also fills in missing thumbnails after a cancelled import.
+    # Never hold up a one-shot or resident request waiting for the drive.
+    directory = catalog.previews_dir if args.kind == "preview" else catalog.previews_hd_dir
+    if space_issue(catalog.root) or space_issue(directory):
+        count = len(paths or [])
+        print(json.dumps({"generated": 0, "skipped": 0, "failed": 0, "deferred": count, "total": count}))
+        return 0
+    service = PreviewService(catalog)
     payload = service.generate_batch(
         connection,
         kind=args.kind,

@@ -520,3 +520,11 @@ test("DEPTH_MODEL_VERSION goes up with the bundled model", async () => {
   const { target, dirHash } = MODELS.find((model) => model.id === "depth");
   assert.deepEqual([target, dirHash], [BUNDLED, BUNDLED_MODELS[DEPTH_MODEL_VERSION]]);
 });
+
+test("a cleared depth cache is recreated before checking available space", async (t) => {
+  const at = setup(t);
+  fs.rmSync(at.cacheDir, { recursive: true, force: true });
+  const result = await at.compute();
+  assert.equal(result.cached, false);
+  assert.ok(fs.existsSync(result.outputPath));
+});

@@ -978,6 +978,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
     const prefix = (namePrefix || "collage").replace(/[/\\:]/g, "_").trim() || "collage";
     let exportedAny = false;
     let failed = 0;
+    let spaceMessage;
     const exportedIds = [];
     try {
       const ask = !preset || preset.destination === "ask";
@@ -1010,6 +1011,11 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
           exportedIds.push(registered?.asset_id);
           exportedAny = true;
         } catch (err) {
+          if (err.spaceError) {
+            failed += groups.length - i;
+            spaceMessage = err.message;
+            break;
+          }
           failed += 1;
           console.error(`[Collage] batch export page ${i + 1} failed:`, err);
         }
@@ -1017,7 +1023,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       }
       if (failed > 0) {
         console.warn(`[Collage] batch export: ${failed}/${groups.length} pages failed`);
-        pushToast?.({ title: t("exportPartialFail", { failed, total: groups.length }), tone: "error", ttl: 7000 });
+        pushToast?.({ title: t("exportPartialFail", { failed, total: groups.length }), message: spaceMessage, tone: "error", ttl: 7000 });
       }
       await joinSourceFolder(exportedIds);
       if (exportedAny) onExportComplete?.(dir);
