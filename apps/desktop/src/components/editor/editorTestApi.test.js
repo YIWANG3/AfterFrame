@@ -227,6 +227,16 @@ describe("the crop", () => {
     expect(setLayersPanel).toHaveBeenCalledWith(false);
   });
 
+  // R5's C5b: where the output is drawn on the stage, and the lattice it is drawn on: copies.
+  it("has where the stage draws the output and its lattice, or none of them with it off", () => {
+    expect(opened().getState()).toMatchObject({ stageRect: null, stageLattice: null });
+    const stageRect = { x: 120.5, y: 40, width: 935.5, height: 691.5, W: 1871, H: 1383, exact: true };
+    const stageLattice = { W: 1871, H: 1383, density: 2, exact: true, settled: true, width: 1871 };
+    const state = opened({ stageRect, stageLattice }).getState();
+    expect(state).toMatchObject({ stageRect, stageLattice });
+    expect(state.stageLattice).not.toBe(stageLattice);
+  });
+
   it("is nowhere before the photo is opened and the stage measured", () => {
     for (const patch of [{ previewSource: null }, { viewportSize: { width: 0, height: 0 } }, { baseSnapshotRef: ref() }]) {
       expect(opened(patch).getState()).toMatchObject({ cropRect: null, hasCrop: false, imageZoom: 1, crop: STATE.crop });

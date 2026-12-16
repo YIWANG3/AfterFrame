@@ -12,6 +12,7 @@ import { photoViewOf } from "../doc/photoView";
 import { createTransition } from "../doc/transition";
 import { imageOf, planDocument } from "../render/renderPlan";
 import { roiRectInS2n } from "../render/roiRaster";
+import { stagePlanOf } from "../render/stageLattice";
 import { corpusEnv, corpusGroups } from "../render/testing/saveCorpus";
 import { framedKeyOf, usePlanView } from "./usePlanView";
 
@@ -172,6 +173,52 @@ describe("in a frame", () => {
     await show();
     expect(view).toMatchObject({ plan: null, failed: true, ready: false, keys: { content: null } });
   });
+
+  // R5's C5b: the stage on the export's lattice, at the width it settles at (useStageWidth).
+  it("at a width short of the photo's own is the plan a save at that width makes, another key", async () => {
+    await show();
+    const own = view.plan;
+    const W = Math.round(own.size.w * 0.4);
+    await show({ width: W });
+    expect(view.plan).toEqual(stagePlanOf(entry.doc, layout, { sources: { [sid]: entry.s1 }, W }));
+    expect(view.plan.size.w).toBe(W);
+    expect(view.plan.target).toEqual({ kind: "view", width: W });
+    expect(view.keys.content).not.toBe(framedKeyOf(own, "plain|1", null));
+    await show({ width: null });
+    expect(view.plan).toEqual(own);
+  });
+
+  // A zoom past the photo's own size makes no new plan at each settle.
+  it("at or past the photo's own width is the plan at its own size, the same one", async () => {
+    await show({ width: 300 });
+    await show({ width: entry.s1.w });
+    const own = view.plan;
+    expect(own).toEqual(expected());
+    for (const width of [entry.s1.w + 1, entry.s1.w * 3, entry.s1.w]) {
+      await show({ width });
+      expect(view.plan).toBe(own);
+    }
+  });
+
+  it("where the lattice could be past the canvas's caps is the plan at the photo's own size", async () => {
+    const s1 = { w: 6000, h: 4000 };
+    await show({ s1, width: 4096 });
+    expect(view.plan.size.w).toBe(4096);
+    await show({ s1, width: 4097 });
+    expect(view.plan).toEqual(planDocument(entry.doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: s1 } }));
+    expect(view.plan.size.w).toBe(6000);
+  });
+
+  it("keeps the last good plan where the plan at a width throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await show({ width: 500 });
+    const { plan } = view;
+    planning.throws = (_doc, _layout, target) => target.width === 501;
+    await show({ width: 501 });
+    expect(view).toMatchObject({ failed: true, alone: false });
+    expect(view.plan).toBe(plan);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("without a frame", () => {
@@ -208,7 +255,10 @@ describe("without a frame", () => {
     // Not again for another picture of the photo, nor for the same size given anew.
     await show({ planned: true, pictures: pictures({ roi: raster }), s1: { ...S1 } });
     expect(view.plan).toBe(plan);
-    await show({ planned: false });
+    // A width is a framed stage's (R5's C5b): none here.
+    await show({ planned: true, width: 300 });
+    expect(view.plan).toBe(plan);
+    await show({ planned: false, width: null });
     expect(view.plan).toBe(null);
   });
 

@@ -42,6 +42,7 @@ import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
+import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
 import { placeOnTarget } from "./editor/render/planOnTarget";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
@@ -72,6 +73,8 @@ import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainLayer } from "./editor/state/usePlainLayer";
 import { usePlacedLayers } from "./editor/state/usePlacedLayers";
 import { usePlanView } from "./editor/state/usePlanView";
+import { useDevicePixelRatio } from "./editor/state/useDevicePixelRatio";
+import { useStageWidth } from "./editor/state/useStageWidth";
 import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
@@ -891,9 +894,26 @@ export default function EditorOverlay({
     mode, active: open && active && (mode === "photo" || !!transformedPreview), planned, item: itemKey,
     doc: edit.doc, layout: editLayout, s1, draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
   });
-  const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true, layerTool || inWindow));
+  // In a frame the stage is the export's lattice at the artboard's width on screen (R5's C5b,
+  // the owner's decision of 2026-12-16): the plan a save at that width makes, drawn one to one
+  // on the screen's px by both canvases. Not in the split tool, nor where the layer canvas is
+  // drawn at less than the screen's density (a stage past its budget). The width is applied
+  // once a zoom, the window or the layers panel has been still (useStageWidth); meanwhile
+  // the canvases are stretched over the layout's box, as before.
+  const dpr = useDevicePixelRatio();
+  const latticeOn = framed && !!windowView && !!(s1?.w && s1?.h) && tool !== "split"
+    && !!viewportSize?.width && layerDensityOf(viewportSize, dpr) === dpr;
+  const { width: stageW, settled: stageSettled } = useStageWidth({
+    on: latticeOn, rect: screenOutputRect, dpr, scene: [itemKey, editLayout, dpr],
+  });
+  const stageView = usePlanView({ ...planViewOf(framed ? "artboard" : "photo", true, layerTool || inWindow), width: stageW });
   // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
   const splitView = usePlanView(planViewOf("artboard", tool === "split"));
+  // Where the output is drawn on the stage: on the lattice, the plan's px on the screen's
+  // (exact); else, and during a zoom, the layout's box on screen (screenOutputRect itself).
+  // What is drawn or placed on the output goes by it; the keyboard's nudge, the layout's
+  // own fractions, by screenOutputRect.
+  const stageRect = stageBoxOf(screenOutputRect, stageView.plan, dpr, { on: latticeOn && !stageView.alone });
 
   // Sticker tool: the part of the photo that is selected, and the picture of it
   // that detection looks at, held as on screen. No geometry until there is a photo and
@@ -920,15 +940,15 @@ export default function EditorOverlay({
   // Where that plan puts the photo on screen: the output's box on screen, by the plan's
   // place in it (planPhotoOn). Where there is no plan, where the layout has the photo.
   const planPhotoRect = useMemo(
-    () => planPhotoOn(screenOutputRect, layerPlan) ?? screenOutputView?.contentRect ?? null,
-    [screenOutputRect, layerPlan, screenOutputView?.contentRect],
+    () => planPhotoOn(stageRect, layerPlan) ?? screenOutputView?.contentRect ?? null,
+    [stageRect, layerPlan, screenOutputView?.contentRect],
   );
   // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
   // its order; and what is shown and is no node of it (a node dragged wholly off the
   // artboard) at its place in the document, as displayLayers has it. Without a plan,
   // displayLayers, a wash over the photo as the layout has it.
   const photoBoxRect = planPhotoRect || screenImageRect;
-  const outputBoxRect = screenOutputRect || screenImageRect;
+  const outputBoxRect = stageRect || screenImageRect;
   // The wash's box, in millionths of the output: the nodes are the same for a box that
   // moved by less (a pan moves both), and the wash is drawn where the key says.
   const washKey = !placed && outputBoxRect && photoBoxRect ? [
@@ -1319,6 +1339,7 @@ export default function EditorOverlay({
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
+    stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
@@ -1633,7 +1654,7 @@ export default function EditorOverlay({
   // the pointer on their row, they are outlined there (8.4), in Text and Frame.
   const stageOutlines = [
     { id: photoOf(edit.doc).id, kind: "photo", rect: planPhotoRect },
-    { id: boardOf(edit.doc).id, kind: "artboard", rect: screenOutputRect },
+    { id: boardOf(edit.doc).id, kind: "artboard", rect: stageRect },
   ].flatMap(({ id, kind, rect }) => {
     const how = selectedIds.has(id) ? "selected" : hoverId === id ? "hovered" : null;
     return how && rect ? [{ kind, how, rect }] : [];
@@ -1830,11 +1851,13 @@ export default function EditorOverlay({
                   <PlanCanvas
                     mode="artboard"
                     ref={planCanvasRef}
-                    rect={windowView.rect}
+                    rect={stageRect}
                     contentRect={windowView.contentRect}
                     view={stageView}
                     palette={plain.palette}
                     stage
+                    size={viewportSize}
+                    settled={latticeOn ? stageSettled : undefined}
                     onDraw={countPlanDraw}
                   />
                 )}
@@ -1942,10 +1965,11 @@ export default function EditorOverlay({
                   ref={layerCanvasRef}
                   compositor={layerCompositor}
                   nodes={layerNodes}
-                  rect={screenOutputRect || screenImageRect}
+                  rect={stageRect || screenImageRect}
                   size={viewportSize}
                   depth={layerDepth}
                   wholePx={framed}
+                  settled={latticeOn ? stageSettled : undefined}
                   typed={typedLayerId}
                   typedBox={typedBoxRef}
                   resizing={resizedLayerId}
@@ -1954,7 +1978,7 @@ export default function EditorOverlay({
                 <TextCanvas
                   layers={displayLayers}
                   selectedIds={selectedIds}
-                  imageRect={screenOutputRect || screenImageRect}
+                  imageRect={stageRect || screenImageRect}
                   placed={placed}
                   onSelectionChange={setSelectedIds}
                   onPatch={patchLayersLive}

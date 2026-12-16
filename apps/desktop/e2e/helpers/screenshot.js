@@ -59,6 +59,15 @@ async function captureElement(app, page, locator) {
 // what R5's C3 changed there: the stack's photo drawn where the plan has it on that canvas's
 // px, its left and right edge columns the background (C0 blended them, as the file made
 // smaller does), "as drawn" 0.65 to 10.63 in that cell.
+//
+// On the export's lattice (R5's C5b: stageLattice.exact) the artboard is the plan a save at
+// the stage's width makes, W × H of the screen's px: the painted box is stageRect, put at the
+// viewport's corner from the screen's px before it (c), to a thousandth of a px; its corner
+// and width within half a px of the layout's rect (and c, which is 0 where the viewport is on
+// the screen's px: every window the specs run in); its canvas W × H; and its height the
+// lattice's, within its two roundings of the layout's shape (W·h/w), not the layout's rect
+// on screen's, which has the preview's shape (a 3000 × 2000 photo's preview is 2200 × 1467).
+// That H is the file's at W is held by 184 #3, 184 #17 and 173 (against a save).
 async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
   const { rect, layout } = await page.evaluate(() => {
@@ -70,13 +79,32 @@ async function captureComposed(app, page) {
     const canvases = viewport.querySelectorAll("canvas[data-plan-canvas]");
     if (canvases.length !== 1) throw new Error(`captureComposed: ${canvases.length} canvases paint the artboard, not one`);
     const [box, origin] = [canvases[0].getBoundingClientRect(), viewport.getBoundingClientRect()];
+    const dpr = window.devicePixelRatio;
+    const lattice = s.stageLattice?.exact ? {
+      ...s.stageLattice, stageRect: s.stageRect, backing: [canvases[0].width, canvases[0].height],
+      size: window.__afterframeTest.getLayout().size,
+      c: { x: (Math.round(origin.left * dpr) - origin.left * dpr) / dpr, y: (Math.round(origin.top * dpr) - origin.top * dpr) / dpr },
+    } : null;
     return {
       rect: { x: box.left - origin.left, y: box.top - origin.top, width: box.width, height: box.height },
-      layout: { rect: s.outputRect, dpr: window.devicePixelRatio },
+      layout: { rect: s.outputRect, dpr, lattice },
     };
   });
   if (!rect) throw new Error("captureComposed: the editor shows no picture yet");
-  if (layout) {
+  if (layout?.lattice) {
+    const { W, H, stageRect, backing, size, c } = layout.lattice;
+    const painted = { x: stageRect.x + c.x, y: stageRect.y + c.y, width: W / layout.dpr, height: H / layout.dpr };
+    const off = ["x", "y", "width", "height"].filter((side) => !(Math.abs(rect[side] - painted[side]) <= 1e-3));
+    const near = { x: 0.5 / layout.dpr + Math.abs(c.x) + 1e-6, y: 0.5 / layout.dpr + Math.abs(c.y) + 1e-6, width: 0.5 / layout.dpr + 1e-6 };
+    const apart = ["x", "y", "width"].filter((side) => !(Math.abs(rect[side] - layout.rect[side]) <= near[side]));
+    const wrong = [
+      ...(off.length ? [`not stageRect's box ${JSON.stringify(painted)} (${off.join(", ")})`] : []),
+      ...(apart.length ? [`not the layout's ${JSON.stringify(layout.rect)} on the screen's px (${apart.join(", ")})`] : []),
+      ...(backing[0] !== W || backing[1] !== H ? [`its canvas ${backing.join(" × ")}, not the lattice's ${W} × ${H}`] : []),
+      ...(!(Math.abs(H - (W * size.h) / size.w) <= 1 + 1e-6) ? [`its height ${H} more than 1 px from the layout's ${(W * size.h) / size.w}`] : []),
+    ];
+    if (wrong.length) throw new Error(`captureComposed: the artboard on the lattice is painted at ${JSON.stringify(rect)}: ${wrong.join("; ")}`);
+  } else if (layout) {
     const near = 0.5 / layout.dpr + 1e-6;
     const apart = ["x", "y", "width", "height"].filter((side) => !(Math.abs(rect[side] - layout.rect[side]) <= near));
     if (apart.length) {

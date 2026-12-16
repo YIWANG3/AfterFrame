@@ -28,7 +28,8 @@ import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers"
 import { drawFramed } from "./render/drawView";
 import { mockupRotation } from "./render/mockupLayout";
 import { pickPicture } from "./render/pickPicture";
-import { imageOf, planDocument } from "./render/renderPlan";
+import { imageOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
+import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
 import { mixInto, previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
@@ -297,6 +298,11 @@ async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.
 // `raw`: the preview's own pixels (previewPixels), `scale` not used.
 // `layers`: the plan's nodes over the photo drawn on it too, as a save draws them
 // (drawLayersAt); none by default.
+// `width` (in a frame, `scale` null; R5's C5b): the stage at that width on the screen's px, as
+// it draws it: the export's lattice at that width (stagePlanOf, the plan a save at it makes),
+// its px one to one, with the layers drawn on that plan; at or past the photo's own width,
+// or where that lattice would be past the canvas's caps (latticeWidthOf), the plan at the
+// photo's own size stretched to that width, as `scale` is.
 // `at` (no frame): { x, y, width, height }, the output where the stage has it on the
 // screen's px (R5's C4b, audit R5H-1): its corner a part of a px past the canvas's, x and y
 // in [0, 1), its size of the screen's px. The canvas is as large as reaches its far edge, the
@@ -307,7 +313,7 @@ async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.
 // sizes them for a target of round(at.width) px, at.width / round(at.width) apart from the
 // stage's, and a CPU canvas's blur (Skia's box blur, its width a whole px) turns that into a
 // glow one px narrower (184 #3 on CI's Windows: 1.19 against the stage).
-async function previewAt(h, scale, { tier, raw, layers = false, at = null }) {
+async function previewAt(h, asked, { tier, raw, layers = false, at = null, width: wide = null }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
   if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
   const framed = !!h.docFramed;
@@ -316,12 +322,33 @@ async function previewAt(h, scale, { tier, raw, layers = false, at = null }) {
     if (layers) throw new Error("renderPreviewAt: raw is the preview's own pixels, without the layers");
     return previewPixels(h);
   }
-  if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
+  if (wide !== null && (asked !== null || at !== null || !framed || !(Number.isInteger(wide) && wide >= 1))) {
+    throw new Error(`renderPreviewAt: a width is whole px, 1 or more, of a framed photo, with the scale and at null, not ${JSON.stringify({ scale: asked, width: wide, at })}`);
+  }
   const { width, height } = getSourceDimensions(h.sourceImageRef.current);
   const doc = h.editRef.current.doc;
-  const planAt = (k) => (width && height && h.layoutRef.current?.photo
-    ? planDocument(doc, h.layoutRef.current, { kind: "view", scale: k }, { sources: { [photoOf(doc).source.sid]: { w: width, h: height } } })
-    : null);
+  const layout = h.layoutRef.current;
+  const sources = width && height ? { [photoOf(doc).source.sid]: { w: width, h: height } } : null;
+  const planAt = (k) => (sources && layout?.photo ? planDocument(doc, layout, { kind: "view", scale: k }, { sources }) : null);
+  // The stage's own plan at that width (usePlanView's): the lattice there, one to one; else
+  // the plan at the photo's own size, stretched to it.
+  if (wide !== null) {
+    if (!sources || !layout?.photo) throw new Error("renderPreviewAt: the artboard has no size yet");
+    const ownW = stageOwnWidthOf(doc, layout, sources[photoOf(doc).source.sid]);
+    const plan = stagePlanOf(doc, layout, { sources, W: latticeWidthOf(wide, { ownW, aL: layout.size.h / layout.size.w }) });
+    if (plan.size.w !== wide) return previewAt(h, wide / plan.size.w, { tier, raw, layers, at });
+    const canvas = drawFramedAt(h, plan, { W: plan.size.w, H: plan.size.h }, tier);
+    if (!layers) return canvas;
+    try {
+      await drawLayersAt(h, plan, canvas);
+    } catch (error) {
+      releaseCanvasImage(canvas);
+      throw error;
+    }
+    return canvas;
+  }
+  const scale = asked;
+  if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
   if (at && (framed || ![at.x, at.y].every((v) => v >= 0 && v < 1) || !(at.width > 0 && at.height > 0))) {
     throw new Error(`renderPreviewAt: at is { x, y } in [0, 1) and a width and height above 0, of a photo without a frame, not ${JSON.stringify(at)}`);
   }
@@ -758,6 +785,14 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         // photo in Sticker and AI, the output in the others).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
+        // Where the output is drawn on the stage (R5's C5b): in a frame on the export's lattice
+        // `exact`, { x, y, width, height, W, H, exact: true }, W × H the screen's px of the
+        // plan, its corner on the parent's px grid; else, and during a zoom, outputRect.
+        stageRect: h.stageRect ?? null,
+        // In a frame with the lattice on: { W, H } the stage's plan's size, `density` the
+        // layer canvas's, `exact` (stageRect is), `settled` (the stage's width is the box's
+        // now), `width` the width it is planned at (useStageWidth's); null with it off.
+        stageLattice: h.stageLattice ? { ...h.stageLattice } : null,
         viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
         // `left`: where the stage begins, right of the layers panel while it is open.
@@ -986,7 +1021,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // default. Drawn by the plan, from the picture the stage has, on a canvas of its own
     // that is let go of after: nothing on the stage changes, and no save is counted
     // (getLastEncode).
-    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at }),
+    // `width` (in a frame, the scale null): the stage at that width, as it draws it (previewAt).
+    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null, width = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at, width }),
     // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
     getWorkerReads: () => readsInWorker(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.

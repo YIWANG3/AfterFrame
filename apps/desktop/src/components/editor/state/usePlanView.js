@@ -1,24 +1,28 @@
 // What the stage's picture of the photo is drawn of (R4's 丙 5, 6): the plan, the picture,
 // and what says it is to be drawn again. components/PlanCanvas.jsx draws it.
 //
-// In a frame ("artboard"): the document's own view plan at the photo's own size (scale 1),
-// drawn stretched to the canvas, from the draft, the photo as it is seen (useStageDraft's
+// In a frame ("artboard"): the document's own view plan at the stage's width (`width`, R5's
+// C5b: the export's lattice at the artboard's width on screen, drawn one to one), or, without
+// one, past the photo's own width or past the canvas's caps, at the photo's own size (scale
+// 1), drawn stretched to the canvas; from the draft, the photo as it is seen (useStageDraft's
 // get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
 // turned and mirrored (photoView.js), drawn 1:1 from the picture pickPicture picks; the
 // crop, the angle, the zoom and the pan are the CSS's. There the same plan is made where it
 // is asked for (`planned`: the layers and the window are placed by it, R5's 4.1), not drawn.
 //
-// The plan is the same for a zoom, a pan, the window, the screen's density and the
-// picture it is drawn from: none of them is in it, nor in the keys. It is made once for the
-// stage, and what places the layers is it (EditorOverlay's layerPlan): one plan, one
-// fallback where it throws, told of once a photo.
+// The plan is the same for a pan and the picture it is drawn from: neither is in it, nor in
+// the keys; a zoom, the window and the screen's density change it only through the width the
+// stage settles at (useStageWidth). It is made once for the stage, and what places the
+// layers is it (EditorOverlay's layerPlan): one plan, one fallback where it throws, told of
+// once a photo.
 
 import { useMemo, useRef } from "react";
 import { inSteps } from "../render/artboardBacking";
 import { mockupRotation } from "../render/mockupLayout";
 import { pickPicture } from "../render/pickPicture";
-import { imageOf, planDocument } from "../render/renderPlan";
+import { imageOf, planDocument, stageOwnWidthOf } from "../render/renderPlan";
 import { roiRectInS2n, sourceId } from "../render/roiRaster";
+import { latticeWidthOf, stagePlanOf } from "../render/stageLattice";
 import { photoOf } from "../doc/commands";
 import { photoViewOf } from "../doc/photoView";
 
@@ -111,10 +115,14 @@ export function photoKeyOf(photo, turn) {
  *   pictures   pickPicture's input (the preview, its turned copy, the raster, their graded
  *              copies, whether the LUT is seen, the geometry)
  *   strength   the LUT's
+ *   width      "artboard": the width the stage is planned at (useStageWidth's, the screen's
+ *              px), or null for the photo's own size: so too at or past the photo's own
+ *              width and where the lattice could be past the canvas's caps (latticeWidthOf)
  * @returns {{ mode, plan, draft, photo, camera, keys, ready, failed, alone }}
  */
 export function usePlanView({
   mode, active = true, planned: asked = true, item = null, doc, layout, s1, draft = null, contentDims = null, pictures = null, strength = 1,
+  width = null,
 }) {
   const framed = mode === "artboard";
   const sid = doc && photoOf(doc).source.sid;
@@ -128,14 +136,19 @@ export function usePlanView({
   const goodRef = useRef({ item: null, plan: null, warned: false });
   // By the photo's sides: a new object of the same size is the same plan.
   const [w, h] = [s1?.w, s1?.h];
+  // The width the plan is made at: none past the photo's own (a zoom there makes no new plan)
+  // nor where the lattice could not be drawn one to one.
+  const atWidth = framed && width !== null;
+  const ownW = useMemo(() => (atWidth && doc && w && h && layout ? stageOwnWidthOf(doc, layout, { w, h }) : null), [atWidth, doc, layout, w, h]);
+  const wKey = framed && layout?.size ? latticeWidthOf(width, { ownW, aL: layout.size.h / layout.size.w }) : null;
   const planned = useMemo(() => {
     if (!making || !doc || !w || !h || !layout) return { plan: null, failed: false };
     try {
-      return { plan: planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: { w, h } } }), failed: false };
+      return { plan: stagePlanOf(doc, layout, { sources: { [sid]: { w, h } }, W: wKey }), failed: false };
     } catch (error) {
       return { plan: null, failed: true, error };
     }
-  }, [making, doc, layout, sid, w, h]);
+  }, [making, doc, layout, sid, w, h, wKey]);
   const good = goodRef.current;
   if (good.item !== item) Object.assign(good, { item, plan: null, warned: false });
   let { plan } = planned;

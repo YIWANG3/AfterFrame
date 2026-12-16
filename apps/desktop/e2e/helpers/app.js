@@ -213,7 +213,19 @@ const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
 // shard or was cancelled at 75, failing specs far from the editor (imports, splits,
 // settings), where a shard takes about 16 and the run before it passed those specs.
 const COLOR_ARGS = process.platform === "darwin" ? ["--force-color-profile=srgb"] : [];
-const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS];
+// AFTERFRAME_E2E_GPU=software: every launch composites without the GPU, as CI's Windows
+// runners do (gpu_compositing "disabled_software", which 184's limitOf reads), for running
+// locally the readings a software rasteriser gives (R5's C5b). A stand-in: Windows's own
+// numbers come from CI. On a Mac the colour flag above stays: without it a launch on a P3
+// screen blends in P3, which CI's sRGB displays do not.
+const E2E_GPU = (() => {
+  const value = process.env.AFTERFRAME_E2E_GPU;
+  if (!value) return null;
+  if (value !== "software") throw new Error(`AFTERFRAME_E2E_GPU is software, not ${value}`);
+  return value;
+})();
+const GPU_ARGS = E2E_GPU === "software" ? ["--disable-gpu", "--disable-gpu-compositing"] : [];
+const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS, ...GPU_ARGS];
 
 async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
@@ -315,6 +327,10 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
   await waitForAppMounted(window);
+  if (E2E_GPU === "software") {
+    const { gpu_compositing: compositing } = await app.evaluate(({ app: electronApp }) => electronApp.getGPUFeatureStatus());
+    if (compositing !== "disabled_software") throw new Error(`AFTERFRAME_E2E_GPU=software: the launch composites "${compositing}", not "disabled_software"`);
+  }
   if (layersPanel !== null) {
     // Read as the editor opens, so it holds from the first photo on.
     await window.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [LAYERS_PANEL_PREF, layersPanel]);
