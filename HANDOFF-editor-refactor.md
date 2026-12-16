@@ -56,7 +56,10 @@ D1 到 D4、U1（#527）、R2（#547）、U2（#553）、R3（#560）、R4（#61
 
 - 已推：`f2c7eaab`（C0 到 C4）。PR 说明 = 一行草稿说明 + `pr-body.md` 去掉 `Title:` 行，上次推的文件是 `/private/tmp/claude-501/s/096336037907/scratchpad/wire/r5/draft/body-c4.md`。
 - `f2c7eaab` 的 CI：除 Mac e2e 第 1 片外全过（含 Windows）。挂的是 `132-frame-preview-edited.spec.js:307`「the whole artboard is on screen as it is in the file: turned, mirrored and straightened」，`camera-screen-stack, on screen: how far off at most`，读到 30.67，门槛 < 24。本机缺省、CI、展开面板三个窗口都过。已经 `gh run rerun 49661136696 --failed`。**第一件事**：看 rerun 的结果；再在本机 CI 窗口用 `--repeat-each=4` 跑 132:307，C3 的 dist（3e79e35f）和 C4 的各跑一遍，确认是不是 C4 带来的（C4 起舞台的字和贴纸由图层画布画，机模叠放模板上的字可能在 CI 的软件合成下画得不同）。是就修代码，不放宽门槛。
-- 本地、没推、**还没核对**：C4b 写代码那段的提交，从 `f2c7eaab` 往后（`b4245f0a` 起，`git log f2c7eaab..HEAD` 看）。内容是审查里属于 R5 的各条（见 `r5/audit-2026-12-15.md` 的勾和 `c4-notes.md` 的 C4b 段），加 bench 的活画布内存读法。它的报告在 `r5/c4b-build-report.md`（上一个会话停掉工作流时从日志里取出来的；没有这个文件就说明没取到，看 `c4-notes.md` 的 C4b 段）。
+- 本地、没推、**上一个会话还没亲自核对**：C4b 写代码那段的 19 个提交，`b4245f0a` 到 `d3494889`（`git log f2c7eaab..HEAD`）。内容是审查里属于 R5 的各条（见 `r5/audit-2026-12-15.md` 的勾和 `c4-notes.md` 的 C4b 段），加 bench 的活画布内存读法。它的完整报告在 `r5/c4b-build-report.md`。工作流在它结束、性能那段刚开始时停掉的：工作树干净、锁已释放、没有 Playwright 在跑。
+  - 它自己报的：`npm run check` 通过；184、80、19、131、141、173、128 在缺省和 CI 窗口全过（各 166），展开面板窗口只挂 131:513、128:1012、128:1199（main 上本来就挂）；C4 那一行其余 21 个 spec 缺省窗口 291 过；07-depth 6 过；网页版 42 过；存图语料 f2c7eaab 对它的 A B B A 没有一个文件变；新内存读法下 G2、G13 都过；G5 的 zoom-20x 还差 0.25。
+  - 没做、写了理由的：R5D-3（共享字节缓存会改 R4 两个缓存的淘汰）、R5D-6、R5D-8、R5D-12（贴纸缩放 0 时两边默认不同，统一会改行为）、CR-1（要重录冻结的调用记录）。
+  - **它发现的 C4 的 bug，要修**：被主体遮住的图层拖出画板边以后，舞台上出界的部分不画，整个拖出去就完全不画（`buildOccluded` 把图裁到输出框）。这和负责人已定的甲2（拖出画板的部分照样显示）冲突，不用再问，照甲2 修，并加 e2e。
 - 核对 C4b 写代码那段（上一个会话每步都这样核对）：每个提交带 `Co-Authored-By` 行；冻结文件没动（`saveCorpus.calls.json`、`composeArtboard.calls.json`、`stickerOutline.calls.json`、`layerRaster.calls.json`、`saveDocument.parity.test.js`，除非 R5H-8 的见证用例确实需要、并写明理由）；动过的单测全过；spec 的改动逐条对比前后，只能更严；PR 说明长度。
 - C4b 剩下的（工作流在写代码那段结束时停掉了，后面没跑）：
   1. 性能一轮：G3 拖 30 层（试「没动的层先合成成上下两张」）、G15 光晕大字改大小和转动（试手势中更便宜的画法，停下后必须清楚）、G5 缩放（查是不是画布大小造成的，是就归 C6）、G8 只量（归 C5）。A B B A 对 C0 的 dist（`.claude/worktrees/r5-baseline`，1c00f037），REPS=10，四块都解析完才报数。方法见 `r5/c0-bench.md`。
