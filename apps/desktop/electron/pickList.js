@@ -42,7 +42,7 @@ async function savePickList(request, showSaveDialog) {
   try {
     await writeOver(filePath, (temp) => fs.promises.writeFile(temp, bytes), { bytes: bytes.length });
   } catch (error) {
-    if (error.code === "ELINK") return "invalidTarget";
+    if (error.code === "ELINK") return "link";
     throw error;
   }
   return "saved";

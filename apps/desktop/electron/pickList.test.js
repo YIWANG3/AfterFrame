@@ -50,7 +50,7 @@ test("cancelling, omitting the extension or choosing a non-CSV target never repl
   if (process.platform !== "win32") {
     const link = path.join(dir, "linked.csv");
     fs.symlinkSync(source, link);
-    assert.equal(await save(link), "invalidTarget");
+    assert.equal(await save(link), "link");
   }
   assert.equal(fs.readFileSync(source, "utf8"), "original");
   assert.equal(await save(csv), "saved");

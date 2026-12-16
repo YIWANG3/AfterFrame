@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, importAndWait } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 
@@ -82,6 +82,7 @@ test("right-clicking outside the selection exports only that card, with translat
     const name = path.basename(await photo.getAttribute("data-image-path"));
     await photo.click();
     await w.keyboard.press("4");
+    await expect(w.getByTestId("inspector-rating")).toHaveAttribute("data-value", "4");
     await w.keyboard.press("p");
     await expect(photo).toHaveAttribute("data-flag", "pick");
     await cards.nth(1).click();
@@ -112,6 +113,8 @@ test("Select All exports the filtered view, including selected cards outside the
     await expect(first).toHaveAttribute("data-image-path", /csv-pick-/);
     await first.click();
     await w.keyboard.press("ControlOrMeta+a");
+    await expect(galleryCards(w).nth(1)).toHaveAttribute("data-selected", "true");
+    await expect(galleryCards(w).last()).toHaveAttribute("data-selected", "true");
     const file = path.join(ctx.userDataDir, "rated.csv");
     await exportFrom(ctx, first, file);
     await expect(w.getByText("Exported 64 items to CSV")).toBeVisible();
@@ -122,7 +125,33 @@ test("Select All exports the filtered view, including selected cards outside the
   }
 });
 
-test("cancellation and a full volume leave an existing list intact", async () => {
+test("a merged RAW and JPEG export as one row under the displayed name", async () => {
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "selection-csv-pair" });
+  try {
+    const w = ctx.window;
+    await expect(galleryCards(w).first()).toBeVisible({ timeout: 15_000 });
+    const dir = fs.mkdtempSync(path.join(ctx.userDataDir, "shoot-"));
+    for (const ext of ["dng", "jpg"]) {
+      fs.copyFileSync(path.join(__dirname, "fixtures", "raw", `luna-morning.${ext}`), path.join(dir, `CSV_0049.${ext}`));
+    }
+    const result = await importAndWait(ctx.mcpPort, { image_dirs: [dir] });
+    expect(result.status).toBe("succeeded");
+    const pair = galleryCards(w).and(w.locator('[data-image-path*="CSV_0049."]'));
+    await expect(pair).toHaveCount(1, { timeout: 15_000 });
+    await expect(pair).toHaveAttribute("data-image-path", /CSV_0049\.jpg$/);
+    const file = path.join(ctx.userDataDir, "pair.csv");
+    await exportFrom(ctx, pair, file);
+    await expect(w.getByText("Exported 1 item to CSV")).toBeVisible();
+    const lines = fs.readFileSync(file, "utf8").split("\r\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toMatch(/^"CSV_0049\.jpg",/);
+  } finally {
+    await closeApp(ctx.app, ctx.userDataDir);
+  }
+});
+
+test("cancellation, an invalid target and a full volume leave existing files intact", async () => {
   const ctx = await launchApp({ testName: "selection-csv-space" });
   try {
     const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(ctx.userDataDir), "csv-"));
@@ -134,6 +163,18 @@ test("cancellation and a full volume leave an existing list intact", async () =>
     await exportFrom(ctx, photo, file, { cancel: true });
     await expect(w.getByText(/Exported .* to CSV|Could not export the selection/)).toHaveCount(0);
     expect(fs.readFileSync(file, "utf8")).toBe("original");
+    const original = path.join(dir, "original.jpg");
+    fs.writeFileSync(original, "untouched");
+    await exportFrom(ctx, photo, original);
+    await expect(w.getByText("Choose a .csv file to save the list.")).toBeVisible();
+    if (process.platform !== "win32") {
+      const link = path.join(dir, "link.csv");
+      fs.symlinkSync(original, link);
+      await exportFrom(ctx, photo, link);
+      await expect(w.getByText("Choose a file instead of a symbolic link.")).toBeVisible();
+      fs.unlinkSync(link);
+    }
+    expect(fs.readFileSync(original, "utf8")).toBe("untouched");
     await ctx.app.evaluate((_, folder) => {
       const io = process.getBuiltinModule("node:fs").promises;
       const path = process.getBuiltinModule("node:path");
@@ -143,7 +184,7 @@ test("cancellation and a full volume leave an existing list intact", async () =>
     }, dir);
     await exportFrom(ctx, photo, file);
     await expect(w.getByText(/Not enough disk space/)).toBeVisible();
-    expect(fs.readdirSync(dir)).toEqual(["keep.csv"]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["keep.csv", "original.jpg"]);
     expect(fs.readFileSync(file, "utf8")).toBe("original");
   } finally {
     await closeApp(ctx.app, ctx.userDataDir);

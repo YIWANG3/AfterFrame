@@ -602,6 +602,7 @@
     "saved_other": "已导出选片清单，共 {{count}} 项",
     "changed": "选片已变化，请重新选择。",
     "invalidTarget": "请选择 .csv 文件保存选片清单。",
+    "link": "无法覆盖符号链接，请另选文件。",
     "failed": "选片清单导出失败"
   },
   "slideshow": {

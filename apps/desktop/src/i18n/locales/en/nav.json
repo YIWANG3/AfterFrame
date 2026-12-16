@@ -638,6 +638,7 @@
     "saved_other": "Exported {{count}} items to CSV",
     "changed": "Selection changed. Select the items again.",
     "invalidTarget": "Choose a .csv file to save the list.",
+    "link": "Choose a file instead of a symbolic link.",
     "failed": "Could not export the selection to CSV"
   },
   "slideshow": {

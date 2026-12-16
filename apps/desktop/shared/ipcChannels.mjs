@@ -94,8 +94,8 @@ export const CORE_IPC_METHODS = [
   ["cancelSettingsImport", "settings:import-cancel", 0],
   // (targetPath, bytes, metadataPath, { quality }): the quality a file the main process
   // encodes is written at (a WebP, a PNG for a JPEG).
-  ["savePickList", "workspace:save-pick-list", 1],
   ["saveImage", "workspace:save-image", 4],
+  ["savePickList", "workspace:save-pick-list", 1],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],
   ["exportSetTargets", "workspace:export-set-targets", 1],

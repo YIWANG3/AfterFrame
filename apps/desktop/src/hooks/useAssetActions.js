@@ -77,7 +77,7 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
   const exportPickList = async (ids) => {
     // The map follows the current gallery order. Even compact index rows
     // include these three fields, so an offline original needs no disk read.
-    const selected = new Set(ids);
+    const selected = new Set((ids || []).filter(Boolean));
     if (!selected.size) return;
     const rows = [];
     for (const [id, item] of itemById) {
@@ -101,7 +101,8 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
       if (result === "saved") {
         pushToast({ title: nav("pickList.saved", { count: rows.length }), ttl: 3000 });
       } else {
-        pushToast({ title: nav("pickList.invalidTarget"), tone: "error", ttl: 5000 });
+        const title = result === "link" ? nav("pickList.link") : nav("pickList.invalidTarget");
+        pushToast({ title, tone: "error", ttl: 5000 });
       }
     } catch (error) {
       pushToast({ title: nav("pickList.failed"), message: error?.spaceError ? error.message : undefined, tone: "error", ttl: 6000 });

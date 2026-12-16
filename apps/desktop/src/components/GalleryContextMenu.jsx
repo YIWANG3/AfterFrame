@@ -287,7 +287,7 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
           <MenuItem icon={Download} label={t("gallery.menu.export")} shortcut={shortcutLabel("app.export")} onClick={() => { onExport(assetIds); onClose(); }} />
         )}
         {onExportPickList && (
-          <MenuItem icon={FileSpreadsheet} label={t("gallery.menu.exportPickList")} onClick={() => { onExportPickList(assetIds); onClose(); }} />
+          <MenuItem icon={FileSpreadsheet} label={t("gallery.menu.exportPickList")} onClick={() => { onExportPickList(assetIds || [item.asset_id]); onClose(); }} />
         )}
         <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
         <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />
