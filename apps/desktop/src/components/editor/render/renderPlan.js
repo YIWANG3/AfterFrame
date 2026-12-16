@@ -212,7 +212,7 @@ function boardNodesOf(board, photo, layout) {
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against
  * @param {object} layout  doc/layout.js's of it
  * @param {object} target  { kind: "export", native }, { kind: "thumbnail", maxEdge },
- *   { kind: "view", scale } or { kind: "layer", id, stage, region, maxEdge, tier }:
+ *   { kind: "view", scale }, { kind: "view", width } or { kind: "layer", id, stage, region, maxEdge, tier }:
  *   an export, at the photo's own size where `native` (the slices: D5 of R3, whatever
  *   size the artboard is exported at, and whatever the layout was laid out at); a
  *   template's thumbnail (useFrameTool), at the photo's own size whatever the artboard's
@@ -222,8 +222,11 @@ function boardNodesOf(board, photo, layout) {
  *   export at the photo's own size times `scale`, field for field but the target and
  *   that nothing is encoded. A
  *   view's scale is the plan's, whatever picture it is drawn from and however large on
- *   screen: the one who draws it picks the picture (pickPicture.js). A layer alone:
- *   layerPlan, below
+ *   screen: the one who draws it picks the picture (pickPicture.js). A view at a `width`
+ *   (whole px, R5's C5b: the framed stage at the artboard's width on screen) is the export
+ *   of the document saved at that width (Export size, a width), field for field but the
+ *   target and that nothing is encoded: its lattice, or the photo's own where that width
+ *   is as wide or wider. A layer alone: layerPlan, below
  * @param {object} env
  *   sources: { [sid]: { w, h, downsampled } } the size of the picture each photo is drawn
  *     from, and whether it is smaller than the file (useEditorImage); a photo without one
@@ -261,7 +264,15 @@ export function planDocument(doc, layout, target, env = {}) {
   if (target.kind === "layer") return layerPlan(doc, layout, target, env);
   const thumbnail = target.kind === "thumbnail";
   const view = target.kind === "view";
-  if (view && !(target.scale > 0 && Number.isFinite(target.scale))) {
+  // A view at a width (R5's C5b): the export of that width, as a save at it.
+  const atWidth = view && target.width !== undefined;
+  if (atWidth && target.scale !== undefined) {
+    throw new RangeError(`planDocument: a view is drawn at a width or at a scale, not both (${JSON.stringify(target)})`);
+  }
+  if (atWidth && !(Number.isInteger(target.width) && target.width >= 1)) {
+    throw new RangeError(`planDocument: a view is drawn at a width of whole px, 1 or more, not ${JSON.stringify(target.width)}`);
+  }
+  if (view && !atWidth && !(target.scale > 0 && Number.isFinite(target.scale))) {
     throw new RangeError(`planDocument: a view is drawn at a scale above 0, not ${JSON.stringify(target.scale)}`);
   }
   const [board] = doc.artboards;
@@ -284,8 +295,10 @@ export function planDocument(doc, layout, target, env = {}) {
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
   const frames = s1 && makeFrames(photo.geometry, { s1 });
   // Never larger than the photo's own size: the header, the artboard's row and the file go by this.
-  const { scale: saved, pxPerR } = exportOf(doc, layout, s1, { atOwn: !thumbnail && (view || !!target.native) });
-  let shrink = (env.shrink ?? 1) * (view ? target.scale : 1);
+  const { scale: saved, pxPerR } = atWidth
+    ? exportOf(doc, layout, s1, { asked: { mode: "width", px: target.width } })
+    : exportOf(doc, layout, s1, { atOwn: !thumbnail && (view || !!target.native) });
+  let shrink = (env.shrink ?? 1) * (view && !atWidth ? target.scale : 1);
   let lattice;
   if (thumbnail) {
     ({ lattice, shrink } = thumbnailLattice(frames, layout, { board, s1, photo, maxEdge: target.maxEdge }));
@@ -608,21 +621,32 @@ const ownLattice = (doc, layout, s1) => latticeAt(doc, layout, s1, { pxPerR: s1 
  * box is not larger. Else it is that many px. Where the pixels are not known, layout.js's, in
  * R (savedScaleOf, exportScaleOf). `atOwn`: the photo's own, whatever the export asks and
  * the layout has: a layout that knows the photo's pixels has the scale it was laid out at
- * (layout.js scaleOf), and the photo's own at that is the one ownLattice has.
+ * (layout.js scaleOf), and the photo's own at that is the one ownLattice has. `asked`: a
+ * scale in place of the document's (a view at a width, R5's C5b: { mode: "width", px }),
+ * the photo's own where the own lattice is not known.
  */
-function exportOf(doc, layout, s1, { atOwn = false } = {}) {
-  if (atOwn) return { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
-  const asked = doc.artboards[0].export?.scale ?? NATIVE;
+function exportOf(doc, layout, s1, { atOwn = false, asked: given = null } = {}) {
+  const native = () => ({ scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) });
+  if (atOwn) return native();
+  const asked = given ?? doc.artboards[0].export?.scale ?? NATIVE;
   const byPx = asked.mode === "width" || asked.mode === "long-edge";
   const own = byPx ? ownLattice(doc, layout, s1) : null;
+  // A width asked for of a photo whose own lattice is not known (R5's C5b, a view at a
+  // width): the photo's own, never what the document asks (savedInR reads its export).
+  if (!own && given) return native();
   if (!own) return { scale: savedInR(doc, layout, s1), pxPerR: exportScaleOf(doc, layout, s1) };
-  const native = { scale: NATIVE, pxPerR: nativePxPerROf(doc, layout, s1) };
+  const atNative = native();
   const { w, h } = own.size;
-  if (asked.px >= (asked.mode === "width" ? w : Math.max(w, h))) return native;
+  if (asked.px >= (asked.mode === "width" ? w : Math.max(w, h))) return atNative;
   const sized = { scale: asked, pxPerR: exportPxPerR(asked, layout.size, null) };
   const drawn = latticeAt(doc, layout, s1, sized);
-  return drawn && (drawn.photo.w > own.photo.w || drawn.photo.h > own.photo.h || drawn.size.w > w || drawn.size.h > h) ? native : sized;
+  return drawn && (drawn.photo.w > own.photo.w || drawn.photo.h > own.photo.h || drawn.size.w > w || drawn.size.h > h) ? atNative : sized;
 }
+
+/** The width of the document's lattice at the photo's own size (ownLattice), of its pixels
+ *  `s1`; null where it is not known. A view at this width or wider is that lattice (R5's C5b:
+ *  the stage reuses its plan at the own size there). */
+export const stageOwnWidthOf = (doc, layout, s1) => ownLattice(doc, layout, s1)?.size.w ?? null;
 
 /** The export's scale as it is saved (exportOf): the photo's own where a width or a long edge
  *  would make it as large or larger. What the header, Overwrite and Edited go by. */
