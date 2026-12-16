@@ -38,6 +38,7 @@ function stubDocument() {
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: (name) => listeners.delete(name),
     fire: (name) => listeners.get(name)?.(),
+    listening: (name) => listeners.has(name),
   };
   const document = { nodeType: 9, ...inert, fonts };
   const parentElement = { getBoundingClientRect: () => ({ left: parentAt.x, top: parentAt.y }) };
@@ -256,6 +257,20 @@ describe("LayerCanvas", () => {
     await act(async () => root.render(null));
     await show({ nodes: [{ id: "t", layer: text }] });
     expect(comp.calls.order.slice(4)).toEqual(["fontsLoaded", "compose"]);
+  });
+
+  // A face that comes after the first drawing and before React's passive effects run (a
+  // later task) was not heard when the listener was put up in one: the picture made in the
+  // face standing in was kept.
+  it("listens for fonts from the commit it first draws in", async () => {
+    const listening = [];
+    const compose = comp.compose;
+    comp.compose = (...args) => {
+      listening.push(fonts.listening("loadingdone"));
+      return compose(...args);
+    };
+    await show({ nodes: [{ id: "t", layer: text }] });
+    expect(listening).toEqual([true]);
   });
 
   it("with risk 1's fallback, stretches the canvas by CSS while the output's size changes, and draws once it is still", async () => {

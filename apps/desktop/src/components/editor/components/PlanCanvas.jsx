@@ -544,19 +544,12 @@ export function LayerCanvas({
   });
   // What was made before its face had loaded and whose face has come while it was not
   // shown (another tool): let go of before it is first drawn, so that it is made again.
+  // Fonts that come from then on: what was made before its face had is made again (only
+  // that: a font menu's previews load fonts too). Listened for in the commit it is first
+  // drawn in: from a passive effect, a face that came between that drawing and the effect
+  // went unheard, and the picture drawn in the face standing in was kept.
   useLayoutEffect(() => {
     compositor.fontsLoaded();
-  }, [compositor]);
-  // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
-  // screen, the depth, the text typed in.
-  const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
-  useLayoutEffect(() => {
-    latest.current.draw();
-  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, skip]);
-
-  // Fonts that come: what was made before its face had is made again (only that: a font
-  // menu's previews load fonts too).
-  useEffect(() => {
     const fonts = typeof document !== "undefined" ? document.fonts : null;
     if (!fonts?.addEventListener) return undefined;
     const loaded = () => {
@@ -566,6 +559,12 @@ export function LayerCanvas({
     fonts.addEventListener("loadingdone", loaded);
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
+  // Drawn whenever what it shows changes: the nodes, the output's box, the stage, the
+  // screen, the depth, the text typed in.
+  const rectKey = rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "";
+  useLayoutEffect(() => {
+    latest.current.draw();
+  }, [nodes, rectKey, size?.width, size?.height, dpr, depth, wholePx, skip]);
 
   // Its backing let go of once it is unmounted (useBackingReleased), and its timers at once;
   // the compositor's pictures are the editor's, kept.
