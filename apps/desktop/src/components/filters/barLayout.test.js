@@ -19,7 +19,9 @@ describe("filter bar layout", () => {
     expect(shownFromHidden(undefined)).toEqual(DEFAULT_SHOWN);
     expect(shownFromHidden([])).toEqual(DEFAULT_SHOWN);
     const kept = shownFromHidden(["camera", "lens"]);
-    expect(kept).toEqual(SLOT_ORDER.filter((id) => id !== "camera" && id !== "lens"));
+    // Migration keeps the same set as before the three size chips were added.
+    expect(kept).toEqual(SLOT_ORDER.filter((id) => !["camera", "lens", "dimensions", "aspect_ratio", "file_size"].includes(id)));
+    expect(toggleShown(kept, "dimensions")).toEqual([...kept, "dimensions"]);
   });
 
   it("facets filtering without being on the bar come first", () => {

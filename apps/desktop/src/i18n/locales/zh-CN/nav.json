@@ -384,6 +384,25 @@
       "place": "地点",
       "library": "图库状态"
     },
+    "size": {
+      "dimensions": "像素尺寸",
+      "aspect_ratio": "宽高比",
+      "file_size": "文件大小",
+      "width": "宽度",
+      "height": "高度",
+      "pixels": "像素",
+      "unit": "单位",
+      "any": "不限",
+      "custom": "自定义比例",
+      "apply": "应用",
+      "invalidRatio": "请用两个正整数表示比例，例如 21:9。",
+      "invalidRange": "请检查输入的数值，最小值不能大于最大值。",
+      "hint": {
+        "dimensions": "宽度和高度按照片显示方向计算。",
+        "aspect_ratio": "宽高比允许 1% 的偏差，符合任一比例即可。",
+        "file_size": "按原文件大小筛选，1 MB = 1,024 KB。"
+      }
+    },
     "iso": "ISO",
     "aperture": "光圈",
     "focal": "焦距",

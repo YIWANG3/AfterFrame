@@ -1,3 +1,5 @@
+import { SIZE_KEYS } from "../../utils/sizeFilters";
+
 // Which facets sit on the filter bar, and in what order: the user's list,
 // grouped in "Add filter" by what a filter asks (docs/review/2026-11-28-筛选功能梳理.md §4.2).
 //
@@ -6,7 +8,7 @@
 // taken. Library: the state of the catalog record, for upkeep.
 export const FACET_GROUPS = [
   { id: "organize", slots: ["rating", "flag", "tag", "in_collection"] },
-  { id: "capture", slots: ["date", "camera", "lens", "asset_type", "extension", "orientation", "iso", "aperture", "focal"] },
+  { id: "capture", slots: ["date", "camera", "lens", "asset_type", "extension", "orientation", "dimensions", "aspect_ratio", "file_size", "iso", "aperture", "focal"] },
   { id: "content", slots: ["person_group", "color", "text"] },
   { id: "place", slots: ["country", "city"] },
   { id: "library", slots: ["missing", "has_raw", "annotated", "location_source"] },
@@ -29,10 +31,10 @@ export function checkShown(value) {
 
 // Before the list, the bar kept the HIDDEN facets, with everything else on.
 // Someone who never hid one gets the new default; someone who did keeps what
-// they chose to see, in the groups' order.
+// they chose to see, in the groups' order. New size chips stay opt-in.
 export function shownFromHidden(hidden) {
   if (!Array.isArray(hidden) || hidden.length === 0) return DEFAULT_SHOWN;
-  return SLOT_ORDER.filter((id) => !hidden.includes(id));
+  return SLOT_ORDER.filter((id) => !Object.hasOwn(SIZE_KEYS, id) && !hidden.includes(id));
 }
 
 // The bar's order: facets narrowing the grid that the user hasn't put on the

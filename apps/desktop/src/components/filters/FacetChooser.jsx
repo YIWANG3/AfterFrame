@@ -3,6 +3,7 @@ import { Check, Split } from "lucide-react";
 import api from "../../api";
 import Popover from "./Popover";
 import { TEXT_FACETS } from "./TextContainsPopover";
+import { SIZE_KEYS } from "../../utils/sizeFilters";
 import { FACET_GROUPS } from "./barLayout";
 
 // Every facet the bar can show: the filter keys it owns and the capability
@@ -20,6 +21,7 @@ export const FACET_SLOTS = [
   { id: "asset_type", keys: ["asset_type"], capability: "video" },
   { id: "extension", keys: ["extension"] },
   { id: "orientation", keys: ["orientation"] },
+  ...Object.entries(SIZE_KEYS).map(([id, keys]) => ({ id, keys })),
   { id: "location_source", keys: ["location_source"] },
   { id: "country", keys: ["country"] },
   { id: "city", keys: ["city"] },

@@ -11,6 +11,7 @@ import TextContainsPopover from "./filters/TextContainsPopover";
 import ListPopover from "./filters/ListPopover";
 import TagGroupPopover from "./filters/TagGroupPopover";
 import { tagMatchMode, tagMatchModes } from "./tags/tagGroups";
+import SizePopover from "./filters/SizePopover";
 import RangePopover, { rangeOffers } from "./filters/RangePopover";
 import DateRangePopover from "./filters/DateRangePopover";
 import PersonFilterPopover from "./filters/PersonFilterPopover";
@@ -180,6 +181,7 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
     ? t(`filter.unavailable.${id}`, { defaultValue: t("filter.unavailable.default", { label: slotLabel(id) }) })
     : undefined);
   const slotLabel = (id) => ({
+    dimensions: t("filter.size.dimensions"), aspect_ratio: t("filter.size.aspect_ratio"), file_size: t("filter.size.file_size"),
     asset_type: t("filter.mediaType.label"),
     camera: t("filter.camera"), lens: t("filter.lens"), tag: t("filter.tag"), extension: t("filter.format"),
     location_source: t("filter.locationSource.label"), country: t("filter.country"), city: t("filter.city"),
@@ -281,6 +283,10 @@ export default function FilterBar({ facetValues, facetsReady = true, filters, on
           onSelect={(v) => onChange(setFacet("extension", "extension", v))}
         />
       );
+      case "dimensions":
+      case "aspect_ratio":
+      case "file_size":
+        return <SizePopover id={id} label={slotLabel(id)} filters={f} onChange={onChange} />;
       case "orientation": return <OrientationFilter filters={f} onChange={onChange} />;
       case "location_source": return (
         <ListPopover

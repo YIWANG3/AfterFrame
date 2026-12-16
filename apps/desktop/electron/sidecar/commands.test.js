@@ -21,6 +21,15 @@ test("a filename fragment beginning with a dash stays a search value in every vi
   assert.ok(asked[7].includes("--query=--status"));
 });
 
+test("MCP carries displayed dimension, ratio and byte filters into saved groups", () => {
+  const { smartRulesFrom } = require("../mcp/tools/shared");
+  const filters = {
+    any_of: [{ width_min: 1, width_max: 1600, height_min: 800, height_max: 1200 }, { aspect_ratio: ["16:9", "2:3"] }],
+    file_size_min: 0, file_size_max: 4096, exclude: ["file_size", "aspect_ratio", "dimensions"],
+  };
+  assert.deepEqual(smartRulesFrom(filters).filters, filters);
+});
+
 test("MCP smart collections only need a newer reader for the new search syntax", () => {
   const { smartRulesFrom } = require("../mcp/tools/shared");
   assert.equal(smartRulesFrom({ query: "sunset" }).search_mode, undefined);

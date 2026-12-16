@@ -110,6 +110,7 @@ const ONE_OR_MANY = { anyOf: [{ type: "string" }, { type: "array", items: { type
 // under the names agents already know from search_assets. (geo is search-only:
 // a map area is not something a smart collection saves.)
 const FACET_ARG_KEYS = [
+  "width_min", "width_max", "height_min", "height_max", "aspect_ratio", "file_size_min", "file_size_max",
   "camera", "lens", "iso_min", "iso_max", "aperture_min", "aperture_max",
   "focal_min", "focal_max", "date_from", "date_to", "date_within_days", "rating_min", "rating_max", "flag", "orientation", "tag", "tag_match", "tag_group",
   "asset_type", "extension", "shutter_min", "shutter_max", "people", "pets", "annotated", "has_raw", "missing",
@@ -118,6 +119,7 @@ const FACET_ARG_KEYS = [
 // The conditions an agent may flip with `exclude`, by the names it sends them
 // under → the sidecar's facet names (db/facets.py).
 const EXCLUDABLE_ARGS = {
+  dimensions: "dimensions", aspect_ratio: "aspect_ratio", file_size: "file_size",
   camera: "camera", lens: "lens", tag: "tag", tag_group: "tag_group", extension: "extension", orientation: "orientation", flag: "flag",
   asset_type: "asset_type", location_source: "location_source", country: "country", city: "city",
   color: "color", person_id: "person_group", collection_id: "in_collection",
@@ -163,6 +165,7 @@ const EXCLUDE_ARG = {
   type: "array",
   items: { type: "string", enum: Object.keys(EXCLUDABLE_ARGS) },
   description: "Conditions to turn into their opposite: exclude ['camera'] with camera 'X' means NOT shot on X; " +
+    "Use dimensions for the combined width and height bounds, file_size for byte bounds and aspect_ratio for ratios. " +
     "['tag'] means none of the tags; ['tag_group'] means no tag of the group; ['collection_id'] means not in that collection. A photo without the value counts as not matching it.",
 };
 const ANY_OF_ARG = {

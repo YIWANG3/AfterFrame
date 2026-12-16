@@ -2,6 +2,7 @@
 // search clause, facet filters and smart-collection rules (db/browse.py,
 // db/facets.py), as predicates over asset records.
 
+import { parseRatio, SIZE_KEYS } from "../../utils/sizeFilters";
 import { matchesTerms, searchTerms } from "../../../shared/searchTerms.mjs";
 import { filterExtensions } from "../../../shared/formats.mjs";
 import { assets, fileExt, folderAssetIds, normalizeTag } from "./state";
@@ -58,6 +59,7 @@ export const facetValues = (raw) => (raw == null || raw === "" ? [] : Array.isAr
 // in `exclude` is tested on its own and then flipped, and counting a facet's
 // options leaves its own keys out.
 export const FACET_OWN_KEYS = {
+  ...SIZE_KEYS,
   camera: ["camera"], lens: ["lens"], iso: ["iso_min", "iso_max"], aperture: ["aperture_min", "aperture_max"],
   focal: ["focal_min", "focal_max"], shutter: ["shutter_min", "shutter_max"],
   capture_time: ["date_from", "date_to", "date_within_days"], rating: ["rating_min", "rating_max"], flag: ["flag"],
@@ -82,6 +84,13 @@ export function matchesFacetFilters(asset, filters) {
   const alternatives = (Array.isArray(groups) ? groups : []).filter((group) => group && holdsCondition(group));
   if (alternatives.length && !alternatives.some((group) => matchesFacetFilters(asset, group))) return false;
   return matchesFacetConditions(asset, rest);
+}
+
+const hasBound = (value) => value != null && value !== "";
+
+function inRange(value, low, high) {
+  return (!hasBound(low) || (value != null && value >= low))
+    && (!hasBound(high) || (value != null && value <= high));
 }
 
 function matchesFacetConditions(asset, filters) {
@@ -110,6 +119,21 @@ function matchesFacetConditions(asset, filters) {
   if (flags.length) {
     const flag = asset.app_flag === 1 ? "pick" : asset.app_flag === -1 ? "reject" : "none";
     if (!flags.includes(flag)) return false;
+  }
+  const size = meta.file_size ?? asset.file_size;
+  if (!inRange(size, filters.file_size_min, filters.file_size_max)) return false;
+  const ratios = facetValues(filters.aspect_ratio);
+  if (ratios.length || SIZE_KEYS.dimensions.some((key) => hasBound(filters[key]))) {
+    // createImageBitmap already applies EXIF in the browser.
+    const { width, height } = meta;
+    if (!(width > 0 && height > 0)) return false;
+    if (!inRange(width, filters.width_min, filters.width_max) || !inRange(height, filters.height_min, filters.height_max)) return false;
+    if (ratios.length && !ratios.some((ratio) => {
+      const valid = parseRatio(ratio);
+      if (!valid) return false;
+      const [w, h] = valid.split(":").map(Number);
+      return Math.abs(width * h - height * w) * 100 <= height * w;
+    })) return false;
   }
   const orientations = facetValues(filters.orientation);
   if (orientations.length) {

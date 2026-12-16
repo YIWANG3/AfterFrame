@@ -419,6 +419,25 @@
       "place": "Place",
       "library": "Library"
     },
+    "size": {
+      "dimensions": "Pixel dimensions",
+      "aspect_ratio": "Aspect ratio",
+      "file_size": "File size",
+      "width": "Width",
+      "height": "Height",
+      "pixels": "Pixels",
+      "unit": "Unit",
+      "any": "Any",
+      "custom": "Custom ratio",
+      "apply": "Apply",
+      "invalidRatio": "Use two positive integers, such as 21:9.",
+      "invalidRange": "Check the values. The minimum cannot exceed the maximum.",
+      "hint": {
+        "dimensions": "Width and height follow the displayed orientation.",
+        "aspect_ratio": "Width to height, within 1%. Any selected ratio matches.",
+        "file_size": "Original file size. 1 MB = 1,024 KB."
+      }
+    },
     "iso": "ISO",
     "aperture": "Aperture",
     "focal": "Focal",
