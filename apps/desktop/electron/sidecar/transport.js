@@ -528,6 +528,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
       });
     }
     child.unref();
+    return child;
   }
 
   return {

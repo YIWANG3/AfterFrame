@@ -73,3 +73,33 @@ test("digest mismatch, cancellation, oversized response and low space leave no p
   await assert.rejects(install(download), /size/);
   assert.deepEqual(files(), []);
 });
+
+test("an interrupted install, unrelated files and a non-directory cannot trap the user in a remove loop", async (t) => {
+  const { target, options } = setup(t);
+  const orphan = path.join(path.dirname(target), ".clip-abC123");
+  fs.mkdirSync(orphan, { recursive: true });
+  fs.writeFileSync(path.join(orphan, "model_uint8.onnx"), "incomplete");
+  await install(options);
+  assert.equal(fs.existsSync(orphan), false);
+  fs.writeFileSync(path.join(target, ".DS_Store"), "preserve");
+  await remove(target, options.manifest);
+  assert.equal(fs.existsSync(target), false);
+  fs.writeFileSync(target, "stray file");
+  await remove(target, options.manifest);
+  await install(options);
+  const preserved = fs.readdirSync(path.dirname(target))
+    .filter((name) => name.startsWith(".clip-retired-"))
+    .map((name) => path.join(path.dirname(target), name))
+    .map((file) => fs.readFileSync(fs.statSync(file).isDirectory() ? path.join(file, ".DS_Store") : file, "utf8"));
+  assert.deepEqual(preserved.sort(), ["preserve", "stray file"]);
+});
+
+test("removing a linked model never deletes the linked files", async (t) => {
+  const { folder, target, options } = setup(t);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.symlinkSync(folder, target, process.platform === "win32" ? "junction" : "dir");
+  await remove(target, options.manifest);
+  assert.equal(fs.readFileSync(path.join(folder, "tokenizer.json"), "utf8"), "tokenizer.json");
+  await install(options);
+  assert.equal(fs.readFileSync(path.join(folder, "tokenizer.json"), "utf8"), "tokenizer.json");
+});

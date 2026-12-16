@@ -112,14 +112,17 @@ module.exports = (ctx) => {
       async handler(args) {
         const catalog = requireCatalog();
         const filters = facetFiltersFrom(args);
+        const checkCatalog = () => {
+          if (args.semantic !== undefined && requireCatalog() !== catalog) throw new Error("Catalog changed");
+        };
         let base;
         if (args.semantic !== undefined) {
           if (args.similar_to) throw new Error("Choose semantic or similar_to");
           const model = await commands.semanticStatus();
           if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Library first");
-          if (requireCatalog() !== catalog) throw new Error("Catalog changed");
+          checkCatalog();
           const { ids } = await commands.semanticSearch(args.semantic);
-          if (requireCatalog() !== catalog) throw new Error("Catalog changed");
+          checkCatalog();
           if (!ids.length) throw new Error("Index images in Settings > Library first");
           base = { visual_ids: ids };
         }
@@ -140,7 +143,8 @@ module.exports = (ctx) => {
           filters.geo = geo;
         }
         await sweepIfAskingForMissing(commands, { status: args.status, filters });
-        const rows = await withLiveSources(commands, await commands.browseImages({
+        checkCatalog();
+        const matches = await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,
           offset: args.offset || 0,
@@ -149,7 +153,10 @@ module.exports = (ctx) => {
           filters,
           ...(base ? { base } : {}),
           similarTo: args.similar_to ? String(args.similar_to) : undefined,
-        }));
+        });
+        checkCatalog();
+        const rows = await withLiveSources(commands, matches);
+        checkCatalog();
         for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
         return {
           ...(base ? { approximate: true } : {}),
@@ -310,7 +317,7 @@ module.exports = (ctx) => {
       async handler(args) {
         requireCatalog();
         const given = args.filters && typeof args.filters === "object" ? args.filters : {};
-        const searchOnly = ["query", "status", "geo", "similar_to"].filter((key) => given[key] !== undefined);
+        const searchOnly = ["query", "status", "geo", "similar_to", "semantic"].filter((key) => given[key] !== undefined);
         if (searchOnly.length) {
           throw new Error(`filters: ${searchOnly.join(", ")} cannot narrow statistics (the Statistics page counts by conditions alone); use search_assets for those.`);
         }

@@ -149,6 +149,7 @@ export const CORE_IPC_METHODS = [
   ["semanticStatus", "workspace:semantic-status", 1],
   ["semanticAction", "workspace:semantic-action", 1],
   ["semanticSearch", "workspace:semantic-search", 1],
+  ["cancelSemantic", "workspace:cancel-semantic", 1],
   ["getSemanticJob", "workspace:semantic-job", 1],
   ["startLocalOcr", "workspace:local-ocr-start", 1],
   ["getLocalOcrStatus", "workspace:local-ocr-status", 1],

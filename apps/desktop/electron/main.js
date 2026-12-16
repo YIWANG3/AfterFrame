@@ -231,6 +231,7 @@ const heldOriginals = createHeldOriginals({
 // The apis registered modules hand to the ones after them — see ./host.js.
 const services = createServices();
 const tasks = createTaskStarters({
+  getCatalogPath: catalog.path,
   app,
   readAppSettings,
   commands: sidecarCommands,
@@ -294,6 +295,8 @@ const sample = createSampleCatalog({
 });
 
 async function switchCatalogTo(nextCatalogPath) {
+  while (tasks.semanticLaunch()) await tasks.semanticLaunch().catch(() => {});
+  sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   console.log("[ipc:switch-catalog] nextCatalogPath:", nextCatalogPath, "scratchCatalogPath:", scratchCatalogPath);
   if (!nextCatalogPath && !scratchCatalogPath) {
@@ -360,7 +363,7 @@ dialogsIpc.register(host);
 editorsIpc.register(host);
 services.set("watcher", watcherModule.register(host));
 jobsIpc.register(host);
-require("./ipc/semantic").register(host);
+const semantic = require("./ipc/semantic").register(host, net.fetch.bind(net));
 aiIpc.register(host);
 services.set("annotation", annotationIpc.register(host));
 services.set("people", peopleIpc.register(host));
@@ -544,6 +547,8 @@ app.on("window-all-closed", () => {
 });
 
 app.on("will-quit", () => {
+  semantic.cancelTransfer();
+  sidecarCommands.cancelSemanticQueries();
   browse.cancelReferences();
   removeUnfinished();
   heldOriginals.releaseAll();

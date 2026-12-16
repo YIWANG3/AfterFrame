@@ -127,7 +127,7 @@ jobs:
         shell: python
         working-directory: apps/desktop/release
         run: |
-          import json, shutil, subprocess, tempfile
+          import json, os, shutil, subprocess, tempfile
           from pathlib import Path
 
           exe = Path("win-unpacked/resources/sidecar/media-workspace/media-workspace.exe").resolve()
@@ -136,6 +136,11 @@ jobs:
               def run(*args):
                   return json.loads(subprocess.check_output([exe, "--catalog", catalog, *args], timeout=120))
 
+              os.environ["AFTERFRAME_SEMANTIC_DIR"] = str(Path(tmp) / "models")
+              model = run("semantic-status", "--probe")
+              if not model["available"] or model["present"]:
+                  raise SystemExit("Packaged local search runtime missing or bundled weights found")
+              print("Loaded packaged ONNX Runtime and tokenizers without model files.")
               images = Path(tmp) / "photos"
               images.mkdir()
               shutil.copyfile("../e2e/fixtures/ocr-sign.png", images / "sign.png")

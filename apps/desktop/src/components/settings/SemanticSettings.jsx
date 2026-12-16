@@ -24,7 +24,7 @@ export default function SemanticSettings({ catalogPath }) {
     setConfirm(null);
     setError("");
     setPending(action);
-    const timer = action === "download" ? setInterval(refresh, 1000) : null;
+    const timer = ["download", "import"].includes(action) ? setInterval(refresh, 1000) : null;
     try {
       const result = await api.semanticAction({ catalogPath, action });
       if (action === "index" && result?.jobId) {
@@ -47,7 +47,8 @@ export default function SemanticSettings({ catalogPath }) {
             <>
               <progress className="h-1.5 w-40 accent-current" max={1} value={progress} aria-label={t("download")} />
               <span className="text-xs tabular-nums text-muted">{Math.floor(progress * 100)}%</span>
-              <SecondaryButton onClick={() => run("cancel")}>{t("cancel")}</SecondaryButton>
+              <SecondaryButton onClick={() => api.semanticAction({ action: "cancel", catalogPath })
+                .then(refresh).catch(() => setError(t("error")))}>{t("cancel")}</SecondaryButton>
             </>
           ) : present ? (
             <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("remove")}>{t("remove")}</SecondaryButton>

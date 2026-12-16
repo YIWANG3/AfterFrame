@@ -341,7 +341,9 @@ def _view_where(
     base_clause, base_params = _base_clause(base)
     search_clause, search_params = _search_clause(search)
     facet_clause, facet_params = _facet_clauses(filters)
-    where = f"{_status_clause('all' if base else status)} {base_clause} {search_clause} {facet_clause}"
+    # A ranked list carries IDs alone. Only smart rules supply their own status.
+    outer_status = "all" if base and "visual_ids" not in base else status
+    where = f"{_status_clause(outer_status)} {base_clause} {search_clause} {facet_clause}"
     return where, [*base_params, *search_params, *facet_params]
 
 

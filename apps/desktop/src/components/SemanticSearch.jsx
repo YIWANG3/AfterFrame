@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TextSearch, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
@@ -7,36 +7,51 @@ import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
 export default function SemanticSearch({ catalogPath, initial, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
-  const dialog = useRef(null);
+  const active = useRef(null);
+  function cancel() {
+    const id = active.current;
+    active.current = null;
+    if (id) void api.cancelSemantic(id).catch(() => {});
+  }
+  useEffect(() => cancel, []);
+  function close() {
+    cancel();
+    onClose();
+  }
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   async function submit() {
     const query = description.trim();
-    if (!query || busy) return;
+    if (!query || active.current) return;
+    const id = crypto.randomUUID();
+    active.current = id;
     setBusy(true);
     setError(null);
     try {
-      const { ids } = await api.semanticSearch({ catalogPath, query });
-      if (!dialog.current) return;
+      const { ids } = await api.semanticSearch({ id, catalogPath, query });
+      if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query });
       else setError("empty");
     } catch {
-      setError("error");
+      if (active.current === id) setError("error");
     } finally {
-      setBusy(false);
+      if (active.current === id) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   }
 
   return (
-    <Modal size="w-full max-w-[448px]" onClose={onClose}
-      cardProps={{ ref: dialog, role: "dialog", "aria-label": t("title"), "data-testid": "semantic-dialog", [TOP_LAYER_ATTR]: "true" }}>
+    <Modal size="w-full max-w-[448px]" onClose={close}
+      cardProps={{ role: "dialog", "aria-label": t("title"), "data-testid": "semantic-dialog", [TOP_LAYER_ATTR]: "true" }}>
       <div className="p-4">
         <div className="mb-3 flex items-center gap-2">
           <TextSearch size={17} className="text-accent" />
           <h2 className="flex-1 text-sm font-semibold text-text">{t("title")}</h2>
-          <Button size="xs" variant="icon" aria-label={t("close")} onClick={onClose}><X size={15} /></Button>
+          <Button size="xs" variant="icon" aria-label={t("close")} onClick={close}><X size={15} /></Button>
         </div>
         <div className="flex items-center gap-2">
           <input type="text" autoFocus aria-label={t("title")} placeholder={t("placeholder")} maxLength={512}

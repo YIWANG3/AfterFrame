@@ -71,6 +71,9 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(semantic.search(self.db, "橙色"), ["a", "b", "c"])
         self.assertFalse(list_image_assets(self.db, "all", search="橙色"))
         self.assertEqual(semantic.clear(self.db), {"deleted": 3})
+        self.factory.reset_mock()
+        self.assertEqual(semantic.search(self.db, "橙色"), [])
+        self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
     def test_cosine_rank_invalid_rows_and_reference_order(self):
@@ -80,6 +83,9 @@ class SemanticTests(unittest.TestCase):
         ids = semantic.search(self.db, "橙色")
         self.assertEqual(ids, ["c", "a", "b"])
         self.assertEqual([r["asset_id"] for r in list_image_assets(self.db, "all", base={"visual_ids": ids})], ids)
+        self.db.execute("UPDATE assets SET app_rating=5 WHERE asset_id='b'")
+        self.assertEqual([r["asset_id"] for r in list_image_assets(self.db, "rated", base={"visual_ids": ids})], ["b"])
+        self.assertEqual(list_image_assets(self.db, "missing", base={"visual_ids": ids}), [])
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
                             [(vector(0, 0), "b"), (vector(np.nan, 0), "c")])
         self.assertEqual(semantic.search(self.db, "橙色"), ["a"])

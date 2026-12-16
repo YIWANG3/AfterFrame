@@ -46,6 +46,7 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
 function createSidecarCommands(callJson, callJsonOneShot = callJson) {
+  const searches = new Set();
   return {
     // ── Browse / read ────────────────────────────────────────────────────
     // `base`: the rules of the smart collection being viewed — the set that
@@ -785,9 +786,22 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     clearSemanticIndex() {
       return callJson(["clear-semantic-index"]);
     },
-    semanticSearch(query) {
+    semanticSearchActive: () => searches.size > 0,
+    cancelSemanticQueries() {
+      for (const controller of searches) controller.abort();
+    },
+    async semanticSearch(query, signal) {
       if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
-      return callJsonOneShot(["semantic-search"], 45_000, { input: Buffer.from(query.trim(), "utf8"), background: true });
+      const controller = new AbortController();
+      searches.add(controller);
+      try {
+        return await callJsonOneShot(["semantic-search"], 45_000, {
+          input: Buffer.from(query.trim(), "utf8"), background: true,
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        });
+      } finally {
+        searches.delete(controller);
+      }
     },
 
     visualStatus() {

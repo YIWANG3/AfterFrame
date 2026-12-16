@@ -45,14 +45,20 @@ def _directory() -> Path:
     return Path(os.environ["AFTERFRAME_SEMANTIC_DIR"])
 
 
-def status(connection: sqlite3.Connection, counts: bool) -> dict[str, Any]:
+def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) -> dict[str, Any]:
     available = all(find_spec(module) for module in ("onnxruntime", "tokenizers"))
+    if probe:
+        # Packaged smoke test only. find_spec cannot detect missing DLLs.
+        import onnxruntime
+        from tokenizers import Tokenizer
+
+        available = bool(Tokenizer and "CPUExecutionProvider" in onnxruntime.get_available_providers())
     directory = _directory()
     try:
-        installed = all((directory / Path(name).name).stat().st_size == size for name, size, _ in FILES)
+        installed = not directory.is_symlink() and all((directory / Path(name).name).stat().st_size == size for name, size, _ in FILES)
     except OSError:
         installed = False
-    info = {"available": available, "installed": installed, "present": directory.exists(),
+    info = {"available": available, "installed": installed, "present": directory.exists() or directory.is_symlink(),
             "revision": REVISION, "files": FILES}
     if counts:
         row = connection.execute("SELECT count(*) AS total, count(s.asset_id) AS indexed " + _SCOPE, _PARAMS).fetchone()
@@ -70,6 +76,8 @@ def clear(connection: sqlite3.Connection) -> dict:
 
 
 def _verified_files() -> tuple[Path, Path]:
+    if _directory().is_symlink():
+        raise ValueError("Invalid model directory")
     paths = []
     for name, size, digest in FILES:
         path = _directory() / Path(name).name
@@ -181,6 +189,8 @@ def search(connection: sqlite3.Connection, query: str) -> list[str]:
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
+    if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
+        return []
     target = Encoder().text(query.strip())
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
 
