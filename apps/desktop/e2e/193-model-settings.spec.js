@@ -46,7 +46,7 @@ test("library shortcut lists only supported models and leaves optional files unt
     if (shots) {
       for (const theme of ["light", "dark"]) {
         await w.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-        await w.screenshot({ path: path.join(shots, "models-" + theme + ".png") });
+        await w.screenshot({ path: path.join(shots, "models-" + theme + ".png"), animations: "disabled" });
       }
     }
     await w.keyboard.press("Escape");
@@ -96,7 +96,7 @@ test("a missing pet model links to setup, rejects a bad archive, and never block
     await expect(button(w, "Scan").first()).toBeEnabled();
     await button(w.getByTestId("pet-model-needed"), "Manage models").click();
     const row = w.getByTestId("pet-model");
-    await row.getByRole("button", { name: /Pet model/ }).click();
+    await row.getByRole("button", { name: /Pet recognition/ }).click();
     await selectFile(app, __filename);
     await button(row, "Import archive…").click();
     await expect(w.getByRole("alert")).toContainText("Installation failed");
@@ -120,13 +120,14 @@ test("official offline import preserves the old key, protects an enabled model a
     await w.keyboard.press("ControlOrMeta+,");
     await nav(w, "Local Models").click();
     const row = w.getByTestId("pet-model");
-    await row.getByRole("button", { name: /Pet model/ }).click();
+    await row.getByRole("button", { name: /Pet recognition/ }).click();
     await selectFile(app, archive);
     await button(row, "Import archive…").click();
     await expect(button(row, "Remove model")).toBeEnabled();
     const state = await w.evaluate(() => window.mediaWorkspace.getPeopleSettings());
     expect(state.pets).toMatchObject({ enabled: false, activeModelKey: BUNDLED_PET_MODEL_KEY, activeModel: { source: "download" } });
     expect(pet.complete(pet.directory(userDataDir))).toBe(true);
+    await expect(row.getByText(/Custom model/)).toHaveCount(0);
     await w.evaluate(() => window.mediaWorkspace.setPetsEnabled(true));
     await expect(w.evaluate(() => window.mediaWorkspace.petModelAction("remove"))).rejects.toThrow(/in use/);
     await w.evaluate(() => window.mediaWorkspace.setPetsEnabled(false));

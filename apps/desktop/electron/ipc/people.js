@@ -295,6 +295,7 @@ function register({
         bytes: BUNDLED_DINOV2_SMALL.archive_bytes,
         present: !!fs.lstatSync(downloadPath, { throwIfNoEntry: false }),
         installed: petDownload.complete(downloadPath),
+        inUse: !!launching || petWorkers.size > 0,
         progress: transfer?.progress ?? null,
       } : null,
       activeModelKey: key,
@@ -511,10 +512,11 @@ function register({
       return;
     }
     const { download } = petState();
-    if (changing || !download) throw new Error("Unavailable");
+    if (!download) throw new Error("Unavailable");
+    if (action === "source") return shell.openExternal(BUNDLED_DINOV2_SMALL.archive_url);
+    if (changing) throw new Error("Unavailable");
     changing = true;
     try {
-      if (action === "source") return await shell.openExternal(BUNDLED_DINOV2_SMALL.archive_url);
       if (action === "remove" && download.present) {
         const { currentCatalogPath, catalogHasDb } = getCatalogState();
         if (currentCatalogPath && catalogHasDb() && (await latestJobStatus("people_index")).active) throw new Error("Model in use");

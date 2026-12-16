@@ -4,6 +4,7 @@ import { ScanSearch } from "lucide-react";
 import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
 import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
+import { ErrorNote } from "./PeopleSettings";
 import { FieldRow, SecondaryButton } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
@@ -16,7 +17,7 @@ export default function SemanticSettings({ catalogPath }) {
   const [error, setError] = useState("");
   if (!info) return <ModelItem id="semantic-loading" icon={ScanSearch} title={t("title")} hint={t(catalogPath ? "loading" : "openCatalog")} />;
   if (info.failed) return (
-    <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("openCatalog")}
+    <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("statusError")}
       action={<SecondaryButton onClick={refresh}>{t("retry")}</SecondaryButton>} />
   );
   const { installed, available, present, progress, indexed, total, stored, job } = info;
@@ -82,7 +83,7 @@ export default function SemanticSettings({ catalogPath }) {
         <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
           disabled={!!busy || job?.active} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
       )}
-      {error && <p role="alert" className="py-2 text-xs text-rose-500">{error}</p>}
+      {error && <ErrorNote message={error} />}
     </div>
   );
 }

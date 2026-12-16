@@ -92,9 +92,9 @@ test("People tab without the bundled model offers choosing one", async () => {
     await ctx.window.getByRole("button", { name: "Manage models" }).click();
     await expect(ctx.window.getByRole("button", { name: "Choose model…", includeHidden: true })).toHaveCount(2);
     await expect(choose).toHaveCount(0);
-    await ctx.window.getByTestId("face-model").getByRole("button", { name: /Face model/ }).click();
+    await ctx.window.getByTestId("face-model").getByRole("button", { name: /Face recognition/ }).click();
     await expect(choose).toHaveCount(1);
-    await ctx.window.getByTestId("pet-model").getByRole("button", { name: /Pet model/ }).click();
+    await ctx.window.getByTestId("pet-model").getByRole("button", { name: /Pet recognition/ }).click();
     await expect(choose).toHaveCount(2);
     await expect(ctx.window.getByTestId("face-model").getByRole("button", { name: /Download/ })).toHaveCount(0);
   } else {

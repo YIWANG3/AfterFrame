@@ -1,5 +1,5 @@
 import api from "../../../api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Depth model picker state: the CoreML model the depth is worked out with, which
 // the user can swap for one of their own. Loads the active selection on mount;
@@ -16,15 +16,18 @@ export function useDepthModel({ onComputeDepth, onError, onExternalChange }) {
 
   // Settings can open above the editor. Keep its picker and any existing
   // depth preview in sync without starting depth inference on other photos.
+  const external = useRef(onExternalChange);
+  useEffect(() => { external.current = onExternalChange; }, [onExternalChange]);
+  const listening = !!onExternalChange;
   useEffect(() => {
-    if (!onComputeDepth) return undefined;
+    if (!listening) return undefined;
     function changed(event) {
       setDepthModel(event.detail);
-      onExternalChange?.();
+      external.current?.();
     }
     globalThis.addEventListener?.("depth-model:changed", changed);
     return () => globalThis.removeEventListener?.("depth-model:changed", changed);
-  }, [onComputeDepth, onExternalChange]);
+  }, [listening]);
 
   async function apply(next) {
     setDepthModel(next);

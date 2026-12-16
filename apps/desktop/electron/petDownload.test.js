@@ -6,6 +6,11 @@ const path = require("node:path");
 const { directory, install, remove, complete } = require("./petDownload");
 const { BUNDLED_DINOV2_SMALL: model } = require("./petModel");
 
+test("the pinned pet package layout accounts for every byte of the model", () => {
+  const total = (files) => Object.values(files).reduce((n, value) => n + (typeof value === "number" ? value : total(value)), 0);
+  assert.equal(total(require("./petDownload").contents), model.size_bytes);
+});
+
 function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "af-pet-download-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

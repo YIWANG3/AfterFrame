@@ -35,10 +35,11 @@ function FaceModel({ people }) {
   const { t } = useTranslation("settings");
   const { settings, busy, perform, error } = people;
   const model = settings?.activeModel;
-  const hint = model ? model.name + " · " + formatSize(model.sizeBytes) : t("people.modelMissing");
+  const hint = model ? model.name + " · " + formatSize(model.sizeBytes) : settings?.builtInNeedsMacOS
+    ? t("people.builtInNeedsMacOS", { version: settings.builtInNeedsMacOS }) : t("people.modelMissing");
   return (
     <>
-      <ModelItem id="face-model" title={t("people.modelTitle")} hint={settings ? hint : t("models.loading")} icon={UsersRound}
+      <ModelItem id="face-model" title={t("models.faces")} hint={settings ? hint : t("models.loading")} icon={UsersRound}
         action={model && <Source custom={model.source !== "bundled"} />}>
         {settings && <ModelOptions settings={settings} busy={busy} perform={perform} />}
       </ModelItem>
@@ -56,16 +57,18 @@ function PetModel({ people, onPeople }) {
   const pets = settings?.pets;
   const download = pets?.download;
   const transferring = download?.progress != null;
+  const workerBusy = !!download?.inUse;
   useEffect(() => {
-    if (!pending && !transferring) return undefined;
+    if (!pending && !transferring && !workerBusy) return undefined;
     const timer = setInterval(() => refresh().catch(() => {}), 750);
     return () => clearInterval(timer);
-  }, [pending, transferring, refresh]);
+  }, [pending, transferring, workerBusy, refresh]);
 
-  if (!pets) return null;
+  if (!pets) return <ModelItem id="pet-model-loading" icon={PawPrint} title={t("models.pets")}
+    hint={t(error ? "semantic.statusError" : "models.loading")} />;
   const active = pets.activeModel;
   const inUse = download?.installed && pets.enabled && active?.key === download.key;
-  const blocked = !!busy || pending || (download?.present && (job?.active || inUse));
+  const blocked = !!busy || pending || (download?.present && (job?.active || workerBusy || inUse));
   async function run(action) {
     if (action === "remove" && !confirm) {
       setConfirm(true);
@@ -77,7 +80,7 @@ function PetModel({ people, onPeople }) {
     try {
       await api.petModelAction(action);
     } catch (err) {
-      setFailure(err.spaceError ? err.message : t(action === "remove" ? "semantic.error" : "models.petError"));
+      setFailure(err.spaceError ? err.message : t(["import", "download"].includes(action) ? "models.petError" : "semantic.error"));
     } finally {
       window.dispatchEvent(new Event("pet-model:changed"));
       if (action !== "cancel") setPending(false);
@@ -85,21 +88,23 @@ function PetModel({ people, onPeople }) {
   }
 
   let hint = active ? active.name + " · " + formatSize(active.sizeBytes) : t("people.modelMissing");
-  if (download) {
+  if (!active && pets.builtInNeedsMacOS) {
+    hint = t("people.petBuiltInNeedsMacOS", { version: pets.builtInNeedsMacOS });
+  } else if (download) {
     hint = t(download.installed ? "models.petInstalled" : download.present ? "semantic.incomplete" : "models.petName",
       { size: Math.round(download.bytes / 1e6) });
   }
 
   return (
-    <>
-      <ModelItem id="pet-model" icon={PawPrint} title={t("people.petsTitle")} hint={hint}
+    <div className="border-b border-border/50 last:border-b-0">
+      <ModelItem id="pet-model" icon={PawPrint} title={t("models.pets")} hint={hint}
         action={download ? <TransferButton progress={download.progress} present={download.present} disabled={blocked} onAction={run} />
           : active && <Source custom={active.source !== "bundled"} />}>
         {download && !download.present && (
           <div className="flex items-center gap-3 py-2">
             <div className="flex-1 text-[11px] text-muted2">
               <p>{t("models.petSource")}</p>
-              <button type="button" className="text-accent hover:underline" disabled={pending} onClick={() => run("source")}>
+              <button type="button" className="text-accent hover:underline" disabled={pending || transferring} onClick={() => run("source")}>
                 {t("models.archive")}
               </button>
             </div>
@@ -118,7 +123,7 @@ function PetModel({ people, onPeople }) {
       {confirm && <ConfirmAction message={t("models.removePet")} disabled={blocked} onCancel={() => setConfirm(false)} onConfirm={() => run("remove")} />}
       {failure && <ErrorNote message={failure} />}
       {error?.scope === "pets" && <ErrorNote message={error.message} />}
-    </>
+    </div>
   );
 }
 
@@ -126,18 +131,22 @@ export default function ModelSettings({ catalogPath, onPeople }) {
   const { t } = useTranslation("settings");
   const showPeople = api.can("people") && api.has("getPeopleSettings");
   const people = usePeopleSettings(showPeople);
+  const showDepth = api.can("depth") && api.has("getDepthModel");
+  const hasBasics = showPeople || showDepth || ["darwin", "win32"].includes(api.platform);
   return (
     <div>
       <Group title={t("models.optional")} subtitle={t("models.privacy")}>
         <SemanticSettings key={catalogPath} catalogPath={catalogPath} />
         {showPeople && <PetModel people={people} onPeople={onPeople} />}
       </Group>
-      <Group title={t("models.basic")}>
-        {showPeople && <FaceModel people={people} />}
-        {api.can("depth") && api.has("getDepthModel") && <DepthModel />}
-        {api.platform === "darwin" && <ModelItem id="vision-model" icon={ScanText} title={t("models.vision")} hint={t("models.visionName")} action={<Source system />} />}
-        {api.platform === "win32" && <ModelItem id="ocr-model" icon={ScanText} title={t("models.ocr")} hint={t("models.rapid")} action={<Source />} />}
-      </Group>
+      {hasBasics && (
+        <Group title={t("models.basic")}>
+          {showPeople && <FaceModel people={people} />}
+          {showDepth && <DepthModel />}
+          {api.platform === "darwin" && <ModelItem id="vision-model" icon={ScanText} title={t("models.vision")} hint={t("models.visionName")} action={<Source system />} />}
+          {api.platform === "win32" && <ModelItem id="ocr-model" icon={ScanText} title={t("models.ocr")} hint={t("models.rapid")} action={<Source />} />}
+        </Group>
+      )}
     </div>
   );
 }

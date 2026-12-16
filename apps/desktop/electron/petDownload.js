@@ -95,4 +95,4 @@ async function install({ target, archive, signal, progress, fetchFile, checkSpac
   }
 }
 
-module.exports = { directory, install, complete, remove };
+module.exports = { directory, install, complete, remove, contents };

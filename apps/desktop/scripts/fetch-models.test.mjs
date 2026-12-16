@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { MODELS, MODELS_RELEASE, archiveName } from "./bundled-models.mjs";
 import { installModel } from "./fetch-models.mjs";
@@ -49,6 +50,13 @@ test("only basic Core ML models enter macOS packages even after fetching test mo
   const basics = MODELS.filter((model) => !model.onDemand);
   assert.deepEqual(basics.map((model) => model.id), ["face", "depth"]);
   assert.deepEqual(filters, ["bin/**/*", ...basics.map((model) => model.target + "/**/*")]);
+});
+
+test("release verification rejects stray optional weights", (t) => {
+  const dir = scratch(t);
+  fs.mkdirSync(path.join(dir, BUNDLED_DINOV2_SMALL.model_path));
+  const script = fileURLToPath(new URL("./fetch-models.mjs", import.meta.url));
+  assert.throws(() => execFileSync(process.execPath, [script, "--verify", dir], { stdio: "pipe" }), /Unexpected optional model/);
 });
 
 // A tiny model package and its archive, as the release would hold them.
