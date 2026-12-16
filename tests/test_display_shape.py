@@ -130,6 +130,7 @@ class OrientationFilterTest(unittest.TestCase):
         self.assertEqual(self.stems({"aspect_ratio": ["3:2", "1:1"]}), ["square", "wide"])
         filters = {"height_max": 600, "aspect_ratio": "2:3", "file_size_min": 2048, "file_size_max": 2048}
         self.assertEqual(self.stems(filters), ["upright"])
+        self.assertEqual(self.stems({"file_size_min": 2048, "exclude": "file_size"}), ["square", "tall"])
         rules = normalize_rules({"filters": filters})
         self.assertEqual(count_image_assets(self.connection, "all", base=rules), 1)
         self.assertEqual(get_facet_values(self.connection, filters=filters)["cameras"], [{"value": "X", "count": 1}])
@@ -141,6 +142,8 @@ class OrientationFilterTest(unittest.TestCase):
         self.connection.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.height', 402) WHERE stem = 'wide'")
         self.assertEqual(self.stems({"aspect_ratio": "3:2"}), ["upright", "wide"])
         self.assertEqual(self.stems({"aspect_ratio": "3:2", "exclude": "aspect_ratio"}), ["square", "tall"])
+        self.connection.execute("UPDATE assets SET metadata_json = json_set(metadata_json, '$.height', 405) WHERE stem = 'wide'")
+        self.assertEqual(self.stems({"aspect_ratio": "3:2"}), ["upright"])
         self.assertEqual(self.stems({"width_min": 1, "height_max": 400, "exclude": "dimensions"}), ["square", "tall", "wide"])
         self.assertEqual(self.stems({"any_of": [{"aspect_ratio": "2:3"}, {"height_max": 400}]}), ["tall", "upright"])
         for bad in ({"width_min": -1}, {"file_size_max": 0.5}, {"aspect_ratio": "3:0"},

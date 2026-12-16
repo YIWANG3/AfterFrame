@@ -95,7 +95,7 @@ function SizeEditor({ id, filters, onChange, excluded, close }) {
               {["min", "max"].map((side) => {
                 const key = `${name}_${side}`;
                 return (
-                  <TextInput key={key} className="min-w-0 tabular-nums" inputMode={unit ? "decimal" : "numeric"}
+                  <TextInput key={key} className="min-w-0 tabular-nums" inputMode={unit && unit !== "B" ? "decimal" : "numeric"}
                     aria-label={t(`filter.size.${name}`) + " " + t(`filter.${side}`)}
                     placeholder={t("filter.size.any")} value={fields[key]} aria-invalid={invalid}
                     onChange={(value) => setFields({ ...fields, [key]: value })} />
@@ -118,7 +118,7 @@ function SizeEditor({ id, filters, onChange, excluded, close }) {
 
 export default function SizePopover({ id, label, filters, onChange }) {
   const { t } = useTranslation("nav");
-  const active = SIZE_KEYS[id].some((key) => filters[key] != null);
+  const active = SIZE_KEYS[id].some((key) => toList(filters[key]).length > 0);
   const excluded = toList(filters.exclude).includes(id);
   const text = active ? summary(id, filters, t) : label;
   return (

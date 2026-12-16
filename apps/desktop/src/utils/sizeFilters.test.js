@@ -13,6 +13,8 @@ it("stores open or inclusive bounds and rejects invalid pixel ranges", () => {
 it("keeps bytes exact across reopening, including a zero limit", () => {
   expect(parseBounds({ file_size_max: "1.5" }, "MB")).toEqual({ file_size_max: 1572864 });
   expect(parseBounds({ file_size_max: "1.5" }, "B")).toBeNull();
+  expect(sizeUnit({ file_size_min: 1536, file_size_max: UNITS.GB })).toBe("KB");
+  expect(sizeUnit({ file_size_min: 1025, file_size_max: UNITS.GB })).toBe("B");
   for (const bytes of [0, 1, 1025, 1536, 1572864, 123456789, 3 * UNITS.GB]) {
     const unit = sizeUnit({ file_size_max: bytes });
     expect(parseBounds({ file_size_max: String(bytes / UNITS[unit]) }, unit)).toEqual({ file_size_max: bytes });

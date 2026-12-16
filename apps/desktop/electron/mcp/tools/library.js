@@ -35,7 +35,7 @@ module.exports = (ctx) => {
               "width_min/max and height_min/max (displayed pixels), aspect_ratio (width:height, within 1%), file_size_min/max (bytes), " +
               "date_from, date_to, date_within_days, rating_min, rating_max (0 = unrated), flag (pick | reject | none), orientation, tag, tag_match, tag_group, asset_type, extension, people, person_id, annotated, has_raw (true | false), missing (true | false: original moved or deleted on disk), location_source, country, city, color, color_tolerance, caption_contains, ocr_contains, path_contains, name_contains (text in the file name; a list means any), " +
               "collection_id ('only photos in that collection'; add include_descendants: true for the collections under it too); " +
-              "exclude (a list of those condition names to turn into their opposite: exclude ['collection_id'] = not in that collection); " +
+              "exclude (use dimensions for width and height bounds, file_size for byte bounds, aspect_ratio for ratios; exclude ['collection_id'] = not in that collection); " +
               "any_of (a list of groups of the same conditions, at least one of which must hold: OR).",
           },
           collection_id: { type: "string" },

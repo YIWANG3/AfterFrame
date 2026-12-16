@@ -165,6 +165,7 @@ const EXCLUDE_ARG = {
   type: "array",
   items: { type: "string", enum: Object.keys(EXCLUDABLE_ARGS) },
   description: "Conditions to turn into their opposite: exclude ['camera'] with camera 'X' means NOT shot on X; " +
+    "Use dimensions for the combined width and height bounds, file_size for byte bounds and aspect_ratio for ratios. " +
     "['tag'] means none of the tags; ['tag_group'] means no tag of the group; ['collection_id'] means not in that collection. A photo without the value counts as not matching it.",
 };
 const ANY_OF_ARG = {

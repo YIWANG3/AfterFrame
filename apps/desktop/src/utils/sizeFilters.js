@@ -35,6 +35,7 @@ export function parseBounds(fields, unit) {
 }
 
 export function parseRatio(input) {
+  if (typeof input !== "string") return null;
   const match = input.trim().match(/^([1-9]\d{0,5})\s*[:：]\s*([1-9]\d{0,5})$/);
   return match && `${match[1]}:${match[2]}`;
 }

@@ -38,3 +38,18 @@ it("applies displayed size, near aspect ratios and byte bounds to web smart coll
   expect(matchesRules({}, { filters: { file_size_max: 1024 } })).toBe(false);
   expect(matchesRules({}, { filters: { height_min: 10, exclude: "dimensions" } })).toBe(true);
 });
+
+it("ignores empty web bounds, rejects invalid ratios and preserves missing sizes under exclusion", () => {
+  const image = { image_metadata: { width: 600, height: 400, file_size: 1234 } };
+  const matches = (filters) => matchesRules(image, { filters });
+  expect(matches({ width_max: null, height_min: 400 })).toBe(true);
+  expect(matches({ width_min: 600, height_max: "", file_size_max: "" })).toBe(true);
+  expect(matches({ aspect_ratio: "0:0" })).toBe(false);
+  expect(matches({ aspect_ratio: 1 })).toBe(false);
+  expect(matches({ aspect_ratio: "3:2", exclude: "aspect_ratio" })).toBe(false);
+  expect(matches({ file_size_max: 1233, exclude: "file_size" })).toBe(true);
+  expect(matchesRules({}, { filters: { file_size_max: 1024, exclude: "file_size" } })).toBe(true);
+  for (const [height, expected] of [[396, false], [397, true], [404, true], [405, false]]) {
+    expect(matchesRules({ image_metadata: { width: 600, height } }, { filters: { aspect_ratio: "3:2" } })).toBe(expected);
+  }
+});
