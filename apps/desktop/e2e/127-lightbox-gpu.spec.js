@@ -263,6 +263,56 @@ test("a photo under 20 MP, too, is sharp from the first frame of a zoom, at ever
   expect(await watching.stop()).toBe(0);
 });
 
+test("a late GPU readback from the previous photo cannot clear the current canvas", async () => {
+  test.skip(!gpu, "no WebGPU here");
+  const w = ctx.window;
+  // Let the first photo finish its real GPU probe, but hold the result
+  // until the second photo has set up and drawn on the same canvas.
+  await w.evaluate(() => {
+    const map = GPUBuffer.prototype.mapAsync;
+    let resume;
+    const gate = new Promise((resolve) => { resume = resolve; });
+    const probe = {
+      waiting: false,
+      release() {
+        GPUBuffer.prototype.mapAsync = map;
+        resume();
+      },
+    };
+    window.__photoProbe = probe;
+    GPUBuffer.prototype.mapAsync = async function (...args) {
+      if (args[0] !== GPUMapMode.READ) return map.apply(this, args);
+      GPUBuffer.prototype.mapAsync = map;
+      const value = await map.apply(this, args);
+      probe.waiting = true;
+      await gate;
+      return value;
+    };
+  });
+  try {
+    await open("full");
+    await w.waitForFunction(() => window.__photoProbe.waiting, null, { timeout: 15_000 });
+    await clickLightboxControl(w, w.locator(".lightbox-filmstrip").getByTitle("small.jpg", { exact: true }));
+    await expect(w.locator("[data-lightbox-title]")).toHaveText("small.jpg");
+    await expectOnGpu();
+  } finally {
+    await w.evaluate(() => {
+      window.__photoProbe.release();
+      delete window.__photoProbe;
+    });
+  }
+  // A stale unconfigure is noticed when the next frame is drawn.
+  await frames();
+  const fitted = await scale();
+  await viewport().dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 });
+  await expect.poll(scale).not.toBe(fitted);
+  await frames();
+  await expectOnGpu();
+  expect(await differenceFromImg("small")).toBeLessThan(5);
+  await close();
+  await expect.poll(live, { timeout: 10_000 }).toBe(0);
+});
+
 test("stepping through quickly shows the photo stopped at, and gives the others back", async () => {
   await open("full");
   await expectOnGpu();

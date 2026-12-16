@@ -73,12 +73,15 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
   useEffect(() => {
     const canvas = canvasRef.current;
     let alive = true;
+    // The canvas belongs to this effect even while prepare() is pending.
+    // Release it before the next photo configures the same WebGPU context.
+    let painter = null;
     const request = openLargeImage(path);
     async function show() {
       const [gpu, image] = await Promise.all([acquireGpu(), request.promise]);
       if (!alive) return;   // the cleanup cancelled the request, which closed the frame
       if (!gpu || !image) { request.cancel(); failed(); return; }
-      const painter = createPainter(gpu, canvas, image, () => {
+      painter = createPainter(gpu, canvas, image, () => {
         if (painterRef.current === painter) painterRef.current = null;
         canvas.style.visibility = "hidden";
         if (alive) failed();
@@ -98,7 +101,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
     return () => {
       alive = false;
       request.cancel();
-      painterRef.current?.destroy();
+      painter?.destroy();
       painterRef.current = null;
       canvas.style.visibility = "hidden";
     };
