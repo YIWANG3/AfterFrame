@@ -26,9 +26,8 @@ import { depthOnTarget } from "../render/planOnTarget";
 import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
+import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
 import { fontLoaded } from "../fontFaces";
-
-const RESIZE_SETTLE_MS = 150;
 
 // The camera's picture, null until it has loaded; never another camera's.
 function useMockupImage(id) {
@@ -296,11 +295,6 @@ export function PlanDepthMap({ field, preview, turn, style }) {
 
 // ── The layers (R5's C4) ──────────────────────────────────────────────────────
 
-// Past this many px the layer canvas is drawn at a lower density (R5's plan 4.1: 2560 ×
-// 1440 at DPR 2 is 14.7 MP): of the viewport, a budget apart from canvasHelpers'
-// MAX_CANVAS_PIXELS, which is each picture's and the artboard's.
-const LAYER_CANVAS_PIXELS = 16e6;
-
 /** What the layer canvas falls back to (R5's plan, section 16), both on: without them the
  *  bench of R5's C4 did not meet its gates (12.2). `zoomTransform` (risk 1; G5, a wheel zoom
  *  1.0 to 1.1 ms an event over C0, 0.5 allowed): while a wheel zoom or a frame's slider
@@ -410,11 +404,10 @@ export function LayerCanvas({
     const key = `${size.width}x${size.height}@${dpr}`;
     if (placeRef.current?.key === key) return placeRef.current;
     const parent = canvas.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const k = Math.min(1, Math.sqrt(LAYER_CANVAS_PIXELS / Math.max(1, (size.width * dpr + 1) * (size.height * dpr + 1))));
-    const density = dpr * k;
+    // Lower than the screen's past LAYER_CANVAS_PIXELS (stageLattice.js).
+    const density = layerDensityOf(size, dpr);
     // The parent's corner from the screen's px before it, in css px.
-    const x = (Math.round(parent.left * dpr) - parent.left * dpr) / dpr;
-    const y = (Math.round(parent.top * dpr) - parent.top * dpr) / dpr;
+    const { x, y } = parentCornerOf(parent, dpr);
     const W = Math.max(1, Math.ceil(size.width * density + 1));
     const H = Math.max(1, Math.ceil(size.height * density + 1));
     placeRef.current = { key, x, y, density, W, H };

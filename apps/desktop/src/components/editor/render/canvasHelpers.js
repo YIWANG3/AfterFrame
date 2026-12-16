@@ -10,7 +10,7 @@ const PREVIEW_MAX_EDGE = 2200;
 // The most a canvas the editor keeps for a while is given, on a side and in all (R5's C4b,
 // audit R5D-16): the artboard's backing on screen (artboardBacking.js) and each layer's
 // picture (layerCompositor.js, R5's plan 丙13); past them it is drawn stretched. The layer
-// canvas's own (PlanCanvas.jsx LAYER_CANVAS_PIXELS, of the viewport) is a budget of its own.
+// canvas's own (stageLattice.js LAYER_CANVAS_PIXELS, of the viewport) is a budget of its own.
 export const MAX_CANVAS_EDGE = 4096;
 export const MAX_CANVAS_PIXELS = 16e6;
 
