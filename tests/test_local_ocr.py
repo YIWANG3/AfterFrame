@@ -22,7 +22,7 @@ class LocalTextTests(unittest.TestCase):
         self.db = connect(self.root / "catalog.sqlite3")
         self.addCleanup(self.db.close)
         init_db(self.db)
-        self.startPatch = patch("media_workspace.local_ocr._lower_priority")
+        self.startPatch = patch("media_workspace.local_image_job._lower_priority")
         self.startPatch.start()
         self.addCleanup(self.startPatch.stop)
         for key in ("a", "b", "c"):

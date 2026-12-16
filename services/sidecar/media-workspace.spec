@@ -13,6 +13,7 @@
 # `pip install -e ".[jimeng]" pyinstaller`: modules imported lazily (Pillow's
 # HEIF plugin, the Volcengine SDK) are bundled only when they are installed.
 
+from importlib.util import find_spec
 import os
 import sys
 
@@ -39,6 +40,17 @@ except ImportError:
     raise SystemExit("media-workspace.spec: rawpy is not installed (pip install -e .)") from None
 hiddenimports.append("rawpy")
 datas += copy_metadata("rawpy")
+
+# Fail at package time when the optional runtime is incomplete. Include
+# distribution metadata and license files alongside the native extensions.
+if sys.platform == "win32" or find_spec("onnxruntime") or find_spec("tokenizers"):
+    import onnxruntime
+    from tokenizers import Tokenizer
+
+    if not Tokenizer or "CPUExecutionProvider" not in onnxruntime.get_available_providers():
+        raise SystemExit("Local search requires the ONNX CPU runtime")
+    datas += copy_metadata("onnxruntime")
+    datas += copy_metadata("tokenizers")
 
 # The Windows offline recognizer reads these ONNX files and config.yaml
 # relative to its package. A missing wheel must fail the release build.

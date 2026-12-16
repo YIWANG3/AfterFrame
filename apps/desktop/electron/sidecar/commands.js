@@ -46,6 +46,7 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
 function createSidecarCommands(callJson, callJsonOneShot = callJson) {
+  const searches = new Set();
   return {
     // ── Browse / read ────────────────────────────────────────────────────
     // `base`: the rules of the smart collection being viewed — the set that
@@ -779,6 +780,30 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
+    semanticStatus(counts = false) {
+      return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
+    },
+    clearSemanticIndex() {
+      return callJson(["clear-semantic-index"]);
+    },
+    semanticSearchActive: () => searches.size > 0,
+    cancelSemanticQueries() {
+      for (const controller of searches) controller.abort();
+    },
+    async semanticSearch(query, signal) {
+      if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
+      const controller = new AbortController();
+      searches.add(controller);
+      try {
+        return await callJsonOneShot(["semantic-search"], 45_000, {
+          input: Buffer.from(query.trim(), "utf8"), background: true,
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        });
+      } finally {
+        searches.delete(controller);
+      }
+    },
+
     visualStatus() {
       return callJson(["visual-status"]);
     },

@@ -1,4 +1,15 @@
 {
+  "semantic": {
+    "title": "按含义找图",
+    "placeholder": "试试「浮标上的海狮」",
+    "hint": "用中文或英文描述画面，在本机已索引的照片里查找。最多显示 100 张相近照片，结果可能包含无关图片。",
+    "results": "「{{query}}」",
+    "order": "按含义",
+    "close": "关闭",
+    "submit": "查找",
+    "empty": "还没有已索引的照片。请在「设置 → 图库」中建立索引。",
+    "error": "查找失败。请在「设置 → 图库」中检查模型和索引。"
+  },
   "zoom": {
     "back": "返回图库",
     "undated": "日期未知",
@@ -547,6 +558,7 @@
       "cancelled": "已取消"
     },
     "phases": {
+      "semantic": "自然语言找图索引",
       "local_ocr": "本地文字识别",
       "scan_sources": "索引 RAW 源",
       "index_processed_media": "索引图片",
@@ -568,6 +580,7 @@
       "verify_files": "检查文件"
     },
     "jobs": {
+      "semantic": "自然语言找图索引",
       "local_ocr": "本地文字识别",
       "import": "导入",
       "preview": "预览",

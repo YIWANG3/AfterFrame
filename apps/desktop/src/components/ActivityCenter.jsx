@@ -23,6 +23,7 @@ export const JOB_META = {
   people_index: { label: "People Recognition", icon: ScanFace },
   colors: { label: "Colour Analysis", icon: Palette },
   local_ocr: { icon: FileSearch },
+  semantic: { icon: Sparkles },
   visual: { label: "Look-alikes", icon: Copy },
   orientation: { label: "Photo Orientation", icon: RectangleVertical },
   watched_scan: { label: "Synced folder check", icon: FolderSync },
@@ -129,7 +130,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
                 const meta = JOB_META[job.jobType] || { label: job.jobType, icon: Activity };
                 const Icon = meta.icon;
                 const cancelling = !!job.cancel_requested;
-                const pausable = ["people_index", "local_ocr"].includes(job.jobType) && !cancelling;
+                const pausable = ["people_index", "local_ocr", "semantic"].includes(job.jobType) && !cancelling;
                 const paused = job.status === "paused";
                 return (
                   <div key={job.jobId} className="px-2.5 py-2">
