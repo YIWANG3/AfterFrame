@@ -43,7 +43,8 @@ const state = (window) => api(window, "getState");
 // furthest from the middle are made at half the density), how many nodes are drawn below
 // the densest one's density by more than a quarter (belowFull: at half for the cache's cap,
 // or at what fits a picture's size cap, 4096 px or 16 MP), and the backing's bytes
-// (width × height × 4).
+// (width × height × 4); from C4b's perf round, the parts kept while one node changes
+// (stillBuilds) and the composes drawn from them (stillUses).
 const layerCounts = (window) => window.evaluate(() => {
   const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
   const widths = (c?.nodes ?? []).map((node) => node.density).filter((w) => w != null);
@@ -51,7 +52,7 @@ const layerCounts = (window) => window.evaluate(() => {
   return {
     rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null,
     overBudget: c ? !!c.overBudget : null, belowFull: c ? widths.filter((w) => w < most * 0.75).length : null,
-    backingBytes: c ? c.width * c.height * 4 : null,
+    backingBytes: c ? c.width * c.height * 4 : null, stillBuilds: c?.stillBuilds ?? null, stillUses: c?.stillUses ?? null,
   };
 });
 const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] == null || b[k] == null ? null : a[k] - b[k]]));
