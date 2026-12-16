@@ -573,7 +573,7 @@ async function zoomAt(at, factor) {
 
 // The size by a drag on the panel's number field (which leaves the focus where it is, as 41
 // has it), the font as an undo, a redo or an agent (MCP) changes it, the text not losing the
-// focus (the panel's font menu takes it), and a zoom by the wheel.
+// focus (the panel's font menu is not tried here), and a zoom by the wheel.
 test("7: a size, a font and a zoom while typing move the canvas's words and the editor together", async () => {
   test.setTimeout(90_000);
   await openEditorOn(ctx.window, photo);
