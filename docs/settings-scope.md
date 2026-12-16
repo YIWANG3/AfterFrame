@@ -89,6 +89,26 @@ exports panels in Split. In a collage it exports the current page or batch.
 
 [Preset settings, dark](assets/cn/export-presets.png) · [Light](assets/cn/light/export-presets.png)
 
+### Export a selection as CSV
+
+In the desktop gallery, select the photos, right-click a selected card and
+choose **File Actions → Export Selection as CSV…**. To list an entire
+collection, right-click it in the sidebar or collection manager and choose
+**Export Collection as CSV…**. Both commands ask where to save the .csv file
+independently of photo export presets.
+
+Collection export uses the gallery sort and reads every page, leaving your
+current selection and search in place. For a regular collection it follows
+the subcollection switch and lists a shared photo once. A smart collection
+uses its saved rules against the current catalog. Temporary search terms
+or filters in the open view do not narrow either export.
+
+Each selected card gets a row in gallery order, including offline photos and
+files with identical names. The three columns contain the filename, rating
+(0 for unrated) and flag. The column headings and flags use the app language.
+Folder paths stay private. The UTF-8 file includes a byte order mark, and
+names that could start a spreadsheet formula get a leading apostrophe.
+
 ## Remembered choices
 
 A tool opens on what it was last set to rather than on its built-in default.

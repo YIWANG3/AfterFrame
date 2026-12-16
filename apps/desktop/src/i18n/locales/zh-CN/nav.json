@@ -595,6 +595,22 @@
       "verify": "校验文件"
     }
   },
+  "pickList": {
+    "collectionAction": "导出选片清单（CSV）…",
+    "collectionTitle": "导出合集清单",
+    "collectionName": "选片清单 - {{name}}.csv",
+    "empty": "合集中没有可导出的素材。",
+    "collectionSaveFailed": "合集清单导出失败",
+    "collectionFailed": "无法读取合集，请重试。",
+    "title": "导出选片清单",
+    "defaultName": "选片清单.csv",
+    "filename": "文件名",
+    "saved_other": "已导出选片清单，共 {{count}} 项",
+    "changed": "选片已变化，请重新选择。",
+    "invalidTarget": "请选择 .csv 文件保存选片清单。",
+    "link": "无法覆盖符号链接，请另选文件。",
+    "failed": "选片清单导出失败"
+  },
   "slideshow": {
     "name": "幻灯片",
     "start": "播放幻灯片",
@@ -682,6 +698,7 @@
       "flagsAndTags": "旗标与标签",
       "fileActions": "文件操作",
       "export": "导出…",
+      "exportPickList": "导出选片清单（CSV）…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"

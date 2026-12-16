@@ -16,6 +16,7 @@ const {
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
+const { savePickList } = require("../pickList");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
 const { orientationOf } = require("./renditionInfo");
@@ -107,6 +108,9 @@ function register({
     if (result.canceled || !result.filePath) return null;
     return result.filePath;
   });
+
+  ipcMain.handle("workspace:save-pick-list", (event, request) =>
+    savePickList(request, (options) => dialogs.showSaveDialogFor(event, options)));
 
   // Directory picker for batch export (e.g. batch collage → N files).
   ipcMain.handle("workspace:pick-directory", async (event, options) => {

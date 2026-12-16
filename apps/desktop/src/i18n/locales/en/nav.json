@@ -630,6 +630,23 @@
       "verify": "Verify Files"
     }
   },
+  "pickList": {
+    "collectionAction": "Export Collection as CSV…",
+    "collectionTitle": "Export Collection as CSV",
+    "collectionName": "Selection - {{name}}.csv",
+    "empty": "This collection has no items to export.",
+    "collectionSaveFailed": "Could not export the collection to CSV",
+    "collectionFailed": "Could not load the collection for export.",
+    "title": "Export Selection as CSV",
+    "defaultName": "Selection.csv",
+    "filename": "File name",
+    "saved_one": "Exported 1 item to CSV",
+    "saved_other": "Exported {{count}} items to CSV",
+    "changed": "Selection changed. Select the items again.",
+    "invalidTarget": "Choose a .csv file to save the list.",
+    "link": "Choose a file instead of a symbolic link.",
+    "failed": "Could not export the selection to CSV"
+  },
   "slideshow": {
     "name": "Slideshow",
     "start": "Play slideshow",
@@ -717,6 +734,7 @@
       "flagsAndTags": "Flags and Tags",
       "fileActions": "File Actions",
       "export": "Export…",
+      "exportPickList": "Export Selection as CSV…",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
       "removeTags_other": "Remove Tags…"
