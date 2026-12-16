@@ -706,7 +706,12 @@ test("10: a frame's EXIF line, pinned at its right, grows to its left on the can
     const lc = await layerCanvas();
     expect(lc.drafts[id]).toMatch(new RegExp(`${words}$`));
     const typed = await blockOf();
-    expect(Math.abs(right(typed) - right(shown)), `${words}: its right edge as it is typed in`).toBeLessThanOrEqual(1);
+    // Within a screen px: the draft is pinned where the layout has the right edge, the node
+    // drawn on the canvas's whole px. Read (R5's C5b, css px): 0.19 (default, dpr 2), 0.05
+    // (the Mac mini's 1440 × 920), 0.46 (CI's and 684's, dpr 1), 0.10 (layers panel), 0.45
+    // (dpr 1.5); C5 read 0.07 to 0.38. Was 1 css px at any density.
+    const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+    expect(Math.abs(right(typed) - right(shown)), `${words}: its right edge as it is typed in`).toBeLessThanOrEqual(1 / dpr);
     expect(typed.x, words).toBeLessThan(shown.x - 10);
     // Done: where the layout puts it with those words, which is where it was drawn as they
     // were typed.

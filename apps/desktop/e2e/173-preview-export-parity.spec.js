@@ -595,18 +595,21 @@ test("bar-id: the stage's picture is the file's", async () => {
 });
 
 test("bar-id: its words on screen are where the file's are, as large", async () => {
-  // What the test below can't hold while it is expected to fail. Measured: the file moved
-  // by 0 to 2 css px (C0 and R4, macOS's default window, CI's window and the one with the
-  // layers panel; Windows CI 0,-1); the ink 40 px high against 41 at dpr 2, as high on both
-  // at dpr 1 (13 or 14, Windows CI 13); mean differences 37.7 to 53.2 on macOS and 44.8 on
-  // Windows CI, and 101 to 112 on the same bands with the screen's words gone (R4's fix
-  // review), so a limit of 70.
+  // Measured before R5's C5b: the file moved by 0 to 2 css px (C0 and R4, macOS's default
+  // window, CI's window and the one with the layers panel; Windows CI 0,-1); the ink 40 px
+  // high against 41 at dpr 2, as high on both at dpr 1 (13 or 14, Windows CI 13); mean
+  // differences 37.7 to 53.2 on macOS and 44.8 on Windows CI, and 101 to 112 on the same
+  // bands with the screen's words gone (R4's fix review), so a limit of 70: what holds the
+  // words there at all. From C5b the stage is the file's lattice at its width, and every
+  // reading has the words unmoved and as high: [0, 0] and 41 and 41 (default), 42 and 42 (the
+  // Mac mini's 1440 × 920), 13 and 13 (CI's, 684's, a software canvas), 14 and 14 (layers
+  // panel), 31 and 31 (dpr 1.5), 41 and 41 and 37 and 37 (UI zoom 90 % and 125 %, a probe).
   const words = await barIdWords();
   await noteWords(words);
-  const { best, at, heights, k } = words;
-  expect(Math.max(Math.abs(at[0]), Math.abs(at[1])) / k, `file moved by ${at}`).toBeLessThanOrEqual(3);
+  const { best, at, heights } = words;
+  expect(at, "the file's words where the stage's are").toEqual([0, 0]);
   expect(Math.min(heights.screen, heights.file), "ink on both").toBeGreaterThan(0);
-  expect(Math.abs(heights.screen - heights.file) / k, `ink heights ${heights.screen} and ${heights.file}`).toBeLessThanOrEqual(1);
+  expect(heights.screen, "the ink as high on the stage as in the file").toBe(heights.file);
   expect(best, `file moved by ${at}`).toBeLessThan(70);
 });
 
@@ -617,10 +620,16 @@ test("bar-id: its words on screen are the file's", async () => {
   // file's strokes were heavier (C0: 37.7 to 45.9; C1, which draws the file's words as the
   // page does, 9.23 to 25.3 in the default window and 32.45 in CI's), on Windows CI paler
   // and wider (R4's PR #610: 44.8). From C4 the layer canvas draws the stage's words as the
-  // file's are drawn (the readings: the annotations).
+  // file's are drawn; until C5b the stage stretched the plan of the photo's own size onto
+  // the layout's box, a row off the file's lattice where their heights round apart, and the
+  // Mac mini's 1440 × 920 read 9.54 (limit 9; again with C5b's lattice turned off). From
+  // C5b the two are drawn on one lattice, and what is left is the compositing. Read: 0.08
+  // (default), 0.06 (the Mac mini's), 0.16 (CI's and 684's), 0.15 (layers panel), 0.19 (a
+  // software canvas), 0.09 (dpr 1.5), 0.06 and 0.1 (UI zoom 90 % and 125 %, a probe): below
+  // 1, the plan's mean for one drawing against another (184's PLAN_LIMIT).
   const words = await barIdWords();
   await noteWords(words);
-  expect(words.best, `file moved by ${words.at}`).toBeLessThan(9);
+  expect(words.best, `file moved by ${words.at}`).toBeLessThan(1);
 });
 
 function cropOf(raw, { x, y, w, h }) {
@@ -743,9 +752,17 @@ async function expectStageIsPreview(label, { quarter = null } = {}) {
   note(`${label}: the screenshot against renderPreviewAt, 24 px cells`, { mean: round(grid.mean, 2), max: round(grid.max, 2), size: [raw.width, raw.height] });
   // Lined up, they read a mean of 0.5 and a cell of 3.75 at most (R4's fix step, 2026-12-12:
   // a density of 1 and 2, the default window and CI's); a pixel off at the photo's edge is
-  // a cell of about 25.
-  expect(grid.mean, label).toBeLessThan(1);
-  expect(grid.max, label).toBeLessThan(8);
+  // a cell of about 25. On the export's lattice the stage is the plan renderPreviewAt draws
+  // at W, the same pixels: 11a and 11c in a frame read 0 and 0 in every window (R5's C5b:
+  // default, the Mac mini's 1440 × 920, CI's, 684's, the layers panel's, a software canvas,
+  // dpr 1.5; at dpr 1.5 C5's head read 0.14 and 3.84 for 11c's 4:5 margins).
+  if (lattice) {
+    expect(grid.mean, `${label}: on the export's lattice, the same pixels`).toBe(0);
+    expect(grid.max, `${label}: on the export's lattice, the same pixels`).toBe(0);
+  } else {
+    expect(grid.mean, label).toBeLessThan(1);
+    expect(grid.max, label).toBeLessThan(8);
+  }
   const now = await previewRaw(ctx.window, 0.25);
   if (quarter) {
     const diff = meanDiff(now, quarter);
@@ -1072,9 +1089,15 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
 // rounded and a shadow. At least one of them in the run is laid out a screen px taller or
 // shorter than the lattice's H (`round(outputRect.height × dpr) !== H`), where the stage
 // before C5b stretched the plan onto the layout's box; if none is in this window, the window
-// is made shorter a css px at a time until one is. Limits: 11's (renderPreviewAt against the
-// stage, mean < 1, max < 8) until readings set them.
-const LATTICE_FILE = { mean: 1, max: 8 };
+// is made shorter a css px at a time until one is. The two are drawn alike on one lattice;
+// what is left is the photo's own pixels (the stage's preview against the file's decode at
+// W) and the compositing. Read (R5's C5b, mean and max of the four): default 0.1 and 1.73
+// (the solid 3 % margin), the Mac mini's 1440 × 920 0.1 and 1.73, CI's 0.11 and 0.64, 684's
+// 0.11 and 0.64, with the layers panel 0.12 and 0.71, a software canvas 0.28 and 0.96, dpr
+// 1.5 0.11 and 1.39: mean < 0.5, max < 3 (were 11's 1 and 8). A stage drawn a px off its
+// lattice reads above 3: the box's height from the layout's (stageBoxOf rounding rect.h)
+// 7.09, the framed canvas a screen px right 7.08; the limits of 11 let both pass.
+const LATTICE_FILE = { mean: 0.5, max: 3 };
 
 test("14: in a frame, the stage is the file at its width", async () => {
   test.setTimeout(240_000);

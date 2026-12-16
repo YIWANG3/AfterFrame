@@ -360,7 +360,7 @@ test("2: zoomed in to 400 %, a text is as sharp as at the fit, not stretched", a
 //   corner [0, 0.5] (default) read 0.03, 0.06, 0.33; [0.52, 0.45] (CI's, DPR 1, a px twice
 //   the default's) 7.41, 4.06, 1.96; [0.2, 0] (panel) 0.32, 0.20, 0.37: 11.2, 6.1, 3.0.
 //   GitHub's macOS VM gives CI's window 681 css px, not 684: [0.52, 0.95], 0.18, 2.18, 1.22.
-// - FRAMED_LIMIT, in a frame (margins of FRAMED_PAD): the stage has the artboard on whole px
+// - FRAMED_LIMIT, in a frame (margins of FRAMED_PAD), until R5's C5b: the stage had the artboard on whole px
 //   at the size the layout gives it, each side rounded, and draws the plan of the photo's
 //   own size stretched to it; the file draws the plan at its width, on that width's own
 //   lattice. That has the artboard a row taller where the layout's height rounds apart, its
@@ -397,7 +397,12 @@ const LIMIT = { darwin: { "fx-outlined": 11.2, "fx-gradient": 6.1, "fx-sticker":
 const PLAN_LIMIT = { darwin: 1 };
 // In a frame: its margins, a share of the photo's short side, and the limits against the file.
 const FRAMED_PAD = 0.03;
-const FRAMED_LIMIT = { darwin: { "fx-outlined": 3.5, "fx-gradient": 1.8, "fx-sticker": 1.7 } };
+// From R5's C5b (the owner's 「按导出格子画」) the stage in a frame is the file's lattice at its
+// width, the photo's edges the file's (checked above), and FRAMED_LIMIT's cause is gone: read
+// 0.03, 0.06, 0.15 (default and the Mac mini's 1440 × 920), 0.02, 0.05, 0.17 (CI's and 684's),
+// 0.03, 0.05, 0.19 (layers panel), 0.02, 0.05, 0.16 (a software canvas), 0.03, 0.05, 0.12
+// (dpr 1.5): every reading below 0.5, so the plan's limit, PLAN_LIMIT's 1 (were 3.5, 1.8, 1.7).
+const FRAMED_LIMIT = { darwin: { "fx-outlined": 1, "fx-gradient": 1, "fx-sticker": 1 } };
 
 for (const framed of [false, true]) {
   const name = framed ? "3 in a frame" : "3";
