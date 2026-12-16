@@ -193,6 +193,8 @@ export const CORE_IPC_METHODS = [
   ["removeAssetTags", "workspace:remove-asset-tags", 2],
   ["listSelectionTags", "workspace:list-selection-tags", 1],
   // ── tags as entities (db/tags.py): groups, aliases, pins ──
+  ["tagShortcuts", "workspace:tag-shortcuts", 1],
+  ["applyTagShortcut", "workspace:apply-tag-shortcut", 1],
   ["listTags", "workspace:list-tags", 1],
   ["listTagGroups", "workspace:list-tag-groups", 0],
   ["manageTagGroups", "workspace:manage-tag-groups", 1],

@@ -275,6 +275,15 @@ function register({
 
   // ── Tags as entities: groups, aliases, pins (db/tags.py) ─────────────────
   // Library-level edits; the renderer refetches its tag caches after each.
+  // A settings page or an Undo toast can outlive a catalog switch.
+  ipcMain.handle("workspace:tag-shortcuts", guarded(null, (_event, options) =>
+    options?.catalogPath && options.catalogPath === getCatalogState().currentCatalogPath
+      ? commands.tagShortcuts(options) : null));
+  ipcMain.handle("workspace:apply-tag-shortcut", guarded(null, (_event, options) =>
+    options?.catalogPath && options.catalogPath === getCatalogState().currentCatalogPath
+      && options.tag && options.binding && options.assetIds?.length
+      ? commands.applyTagShortcut(options) : null));
+
   ipcMain.handle("workspace:list-tags", guarded({ count: 0, groups: [], ungrouped: [] }, (_event, options) =>
     commands.listTags(options || {})));
   ipcMain.handle("workspace:list-tag-groups", guarded([], () => commands.listTagGroups()));

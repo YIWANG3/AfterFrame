@@ -34,6 +34,7 @@ import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import useSlideshow from "./hooks/useSlideshow";
+import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
@@ -321,6 +322,7 @@ export default function App() {
   // AI annotation locations into map points (offline gazetteer backfill).
   // New annotations resolve inline at save time in the sidecar.
   const activeCatalogPath = workspace.info?.catalogPath || null;
+  const tagShortcuts = useTagShortcuts(activeCatalogPath, workspace.applyTagShortcut, pushToast);
   useCatalogCatchUp(mapExpanded ? activeCatalogPath : null, async () => {
     const stats = await api.resolveAiLocations();
     if ((stats?.resolved || 0) + (stats?.cleared_stale || 0) > 0) {
@@ -1811,6 +1813,10 @@ export default function App() {
       if (runLibraryShortcut(hit.id, hit.advance)) event.preventDefault();
       return;
     }
+    if (tagShortcuts?.handleKey(event, shownTargetIds)) {
+      event.preventDefault();
+      return;
+    }
     // ⌘C with photos selected copies them as files. Handled here, like ⌘A,
     // and prevented so the Edit menu's accelerator (the same action) does not
     // fire a second time; with nothing to copy the key is left to the menu,
@@ -2410,6 +2416,7 @@ export default function App() {
         onToggleInfo={() => setLightboxInfo((current) => !current)}
       />
       <SettingsOverlay
+        tagShortcuts={tagShortcuts}
         open={settingsOpen}
         initialTab={settingsTab}
         editors={externalEditors}

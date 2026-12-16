@@ -201,6 +201,14 @@
   },
   "smartCollectionRulesLost": "Its conditions were not stored. Quit and reopen AfterFrame, then save it again.",
   "flagFailed": "Could not save flag",
+  "tagShortcut": {
+    "added_one": "Added “{{tag}}” to 1 photo",
+    "added_other": "Added “{{tag}}” to {{count}} photos",
+    "already": "“{{tag}}” is already on the selection",
+    "changed": "The tag or its shortcut has changed",
+    "loadFailed": "Could not load tag shortcuts",
+    "saveFailed": "Could not save the tag shortcut"
+  },
   "batchTags": {
     "added_one": "Tags added to 1 photo",
     "added_other": "Tags added to {{count}} photos",

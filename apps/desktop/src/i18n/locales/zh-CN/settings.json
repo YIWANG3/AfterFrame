@@ -504,6 +504,14 @@
     "followBrand": "跟随品牌"
   },
   "shortcuts": {
+    "tagTitle": "标签快捷键",
+    "tagHint": "按快捷键给选中的照片或灯箱中的当前照片添加标签。",
+    "chooseTag": "选择标签",
+    "searchTag": "搜索标签",
+    "noMatchingTags": "没有匹配的可用标签。",
+    "noTags": "请先给照片添加标签。",
+    "tagConflict": "此键已用于添加「{{tag}}」。请换一个按键，或先移除原快捷键。",
+    "resetExceptTags": "应用快捷键将恢复默认设置，当前图库的标签快捷键会保留。",
     "intro": "点击按键即可修改，然后按下新的组合键；Esc 取消。灰色的是系统按键或固定按键，不能修改。",
     "resetAll": "恢复默认",
     "resetAllTitle": "恢复全部快捷键？",

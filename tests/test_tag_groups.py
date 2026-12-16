@@ -21,6 +21,7 @@ from media_workspace.db import (
     list_collections,
     list_image_assets,
     search_facet_values,
+    tag_shortcuts,
     upsert_image_asset,
     upsert_registry,
 )
@@ -142,6 +143,50 @@ class TagGroupsTest(unittest.TestCase):
         removed = tag_entities.remove_asset_tags(self.connection, ["image_a", "image_b"], ["雨"])
         self.assertEqual(removed["removed"], 2)
         self.assertEqual(self.tags_of("a"), ["trip"])
+
+    def test_tag_shortcuts_follow_rename_merge_delete_and_reject_duplicate_keys(self):
+        db = self.connection
+        tag_entities.add_asset_tags(db, ["image_a"], ["trip", "album", "other"])
+        self.assertEqual(self.run_cli("tag-shortcuts"), {})
+        self.assertEqual(self.run_cli("tag-shortcuts", "--tag", "trip", "--binding", "KeyJ"), {"KeyJ": "trip"})
+        with self.assertRaises(ValueError):
+            tag_shortcuts.assign(db, "album", "KeyJ")
+        with self.assertRaises(ValueError):
+            tag_shortcuts.assign(db, "missing", "KeyK")
+        tag_entities.rename_tag(db, "trip", "远足")
+        self.assertEqual(tag_shortcuts.bindings(db), {"KeyJ": "远足"})
+        tag_entities.merge_tags(db, ["远足"], "album")
+        self.assertEqual(tag_shortcuts.bindings(db), {"KeyJ": "album"})
+        tag_shortcuts.assign(db, "other", "KeyL")
+        tag_entities.rename_tag(db, "album", "other")
+        self.assertEqual(tag_shortcuts.bindings(db), {"KeyL": "other"})
+        tag_entities.delete_tag(db, "other")
+        self.assertEqual(tag_shortcuts.bindings(db), {})
+        self.assertTrue(tag_shortcuts.apply(db, ["image_b"], "other", "KeyL")["stale"])
+        self.assertFalse(self.tags_of("b"))
+
+    def test_shortcut_only_undoes_new_rows_even_after_a_rename(self):
+        db = self.connection
+        tag_entities.add_asset_tags(db, ["image_a"], ["trip"])
+        db.execute("UPDATE asset_tags SET source = 'ai' WHERE asset_id = 'image_a'")
+        db.commit()
+        tag_shortcuts.assign(db, "trip", "KeyJ")
+        args = ["apply-tag-shortcut", "--tag=trip", "--binding=KeyJ"]
+        for stem in ("a", "b", "b", "c", "missing"):
+            args.append(f"--asset-id=image_{stem}")
+        added = self.run_cli(*args)
+        self.assertEqual(added["asset_ids"], ["image_b", "image_c"])
+        self.assertEqual(added["count"], 2)
+        self.assertEqual(self.run_cli(*args)["count"], 0)
+        tag_entities.remove_asset_tags(db, ["image_c"], ["trip"])
+        tag_entities.add_asset_tags(db, ["image_c"], ["trip"])
+        tag_entities.rename_tag(db, "trip", "journey")
+        self.assertEqual(self.run_cli(*args, "--undo-at", added["created_at"])["asset_ids"], ["image_b"])
+        self.assertEqual(self.tags_of("a"), ["journey"])
+        self.assertEqual(db.execute("SELECT source FROM asset_tags WHERE asset_id = 'image_a'").fetchone()[0], "ai")
+        self.assertEqual(self.tags_of("b"), [])
+        self.assertEqual(self.tags_of("c"), ["journey"])
+        self.assertEqual(self.run_cli("tag-shortcuts", "--tag", "journey"), {})
 
     # ── the annotation run ──
     def test_grouped_model_output_places_new_tags_but_never_moves_known_ones(self):
