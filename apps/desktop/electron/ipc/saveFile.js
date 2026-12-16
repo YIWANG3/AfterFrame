@@ -353,7 +353,9 @@ function register({
     const exif = await exifOf(options);
     const pipeline = await encodeRegion({ ...options, exif }, exportFormatForTarget(savePath));
     if (options.unique) {
-      const { path: actual, result } = await writeNew(savePath, (temp) => pipeline.toFile(temp));
+      const { path: actual, result } = await writeNew(savePath, (temp) => pipeline.toFile(temp), {
+        exactName: options.exactName === true,
+      });
       return { path: actual, width: result.width, height: result.height };
     }
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });

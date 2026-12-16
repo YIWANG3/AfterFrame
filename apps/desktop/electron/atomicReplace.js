@@ -111,7 +111,9 @@ async function writeWhole(file, write, options) {
 // Preset exports never replace a file. Publish the completed image under the
 // first free name, even when two exports finish at once. Filesystems without
 // hard links still support an exclusive copy. Never create a missing volume.
-async function writeNew(file, write, { bytes = 0 } = {}) {
+// A collection preview reserves every name up front. In that case a
+// late collision must not take the next photo's reserved name.
+async function writeNew(file, write, { bytes = 0, exactName = false } = {}) {
   const { dir, name, ext } = path.parse(file);
   let saved;
   const result = await throughTemp(file, write, {
@@ -127,7 +129,7 @@ async function writeNew(file, write, { bytes = 0 } = {}) {
           saved = candidate;
           break;
         } catch (error) {
-          if (error.code !== "EEXIST") throw error;
+          if (exactName || error.code !== "EEXIST") throw error;
         }
       }
       await fs.promises.unlink(temp).catch(() => {});

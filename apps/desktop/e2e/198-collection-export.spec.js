@@ -112,7 +112,29 @@ test("a smart collection uses live matches, a fixed PNG preset and both managers
     await action(dialog, "Preview").click();
     await expect(dialog.getByRole("status")).toContainText("Folders 1 · Files 2");
     await expect(dialog.getByTestId("export-outline")).toContainText("street.png");
+
+    // Another program takes the previewed name just before the rendered
+    // file is published. Do not take the next planned name instead.
+    const occupied = path.join(out, "Best", "street.png");
+    await ctx.app.evaluate((_, target) => {
+      const io = process.getBuiltinModule("node:fs").promises;
+      const path = process.getBuiltinModule("node:path");
+      const link = io.link;
+      io.link = async (source, dest) => {
+        if (path.relative(target, dest) === "") {
+          io.link = link;
+          await io.writeFile(target, "keep", { flag: "wx" });
+        }
+        return link(source, dest);
+      };
+    }, occupied);
     await action(dialog, "Export").click();
+    await expect(dialog.getByRole("status")).toHaveText("Unfinished items · 1");
+    await expect(dialog.getByTestId("export-outline")).toContainText("Name taken");
+    expect(fs.readFileSync(occupied, "utf8")).toBe("keep");
+    expect(fs.readdirSync(path.dirname(occupied)).sort()).toEqual(["museum.png", "street.png"]);
+    fs.unlinkSync(occupied);
+    await action(dialog, "Retry unfinished").click();
     await expect(dialog.getByRole("status")).toHaveText("Export complete · 2 files");
     expect(fs.readdirSync(path.join(out, "Best")).sort()).toEqual(["museum.png", "street.png"]);
     expect((await sharp(path.join(out, "Best", "street.png")).metadata()).format).toBe("png");

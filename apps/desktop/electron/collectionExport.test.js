@@ -87,10 +87,18 @@ test("a beside-source preset waits for confirmation, renders a standalone RAW an
   assert.ok(!fs.existsSync(folder));
   for (const i of rows.keys()) assert.equal(await write(id, i), null);
   assert.deepEqual(saved, [{
-    sourcePath: raw.path + ".full", metadataPath: raw.path, quality: 87, unique: true,
+    sourcePath: raw.path + ".full", metadataPath: raw.path, quality: 87, unique: true, exactName: true,
     savePath: path.join(folder, "Trip", "mountain.jpg"),
   }]);
   assert.equal(fs.readFileSync(path.join(folder, "Trip", "clip.mp4"), "utf8"), "clip.mp4");
+});
+
+test("a preset subfolder may not resolve to the open catalog even without a filename suffix", async (t) => {
+  const { plan, state, root } = fixture(t);
+  state.currentCatalogPath = path.join(root, "Catalog");
+  fs.mkdirSync(state.currentCatalogPath);
+  const preset = { format: "png", destination: "source", subfolder: "Catalog" };
+  assert.equal((await plan("", preset)).invalid, true);
 });
 
 test("a full disk after preview stops a copy and the same row can be retried", async (t) => {

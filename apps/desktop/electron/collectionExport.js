@@ -13,10 +13,10 @@ const absent = (err) => { if (err.code !== "ENOENT") throw err; return null; };
 
 // A collection name is a label, never a path. Leave room for a counter
 // and a temporary file suffix even on a volume limiting names by byte.
-function component(label) {
+function component(label, maxBytes = 200) {
   let name = label.normalize("NFC").replace(/[<>:"/\\|?*\p{Cc}]/gu, "-").trim();
-  name = name.slice(0, 200);
-  while (Buffer.byteLength(name) > 200) name = name.slice(0, -1);
+  name = name.slice(0, maxBytes);
+  while (Buffer.byteLength(name) > maxBytes) name = name.slice(0, -1);
   name = name.replace(/[. \uD800-\uDBFF]+$/, "") || "_";
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? "_" + name : name;
 }
@@ -48,13 +48,14 @@ function outline(nodes, base, taken, preset) {
       const files = !render && photo.raw ? [photo.path, photo.raw] : [photo.path];
       const labels = files.map((file) => {
         const { name: stem, ext } = path.parse(file);
-        const suffix = render ? (preset.format === "png" ? ".png" : ".jpg") : ext && component(ext);
+        const suffix = render ? (preset.format === "png" ? ".png" : ".jpg") : ext && component(ext, 32);
         return component(stem) + suffix;
       });
       const { names, renamed } = targetNames(labels, dir.target, used, () => false);
       files.forEach((source, i) => jobs.push({
         parent: dir, target: path.join(dir.target, names[i]), source, original: source,
-        render, raw: photo.type === "raw", renamed: renamed || (!render && names[i] !== path.basename(source)),
+        render, raw: photo.type === "raw",
+        renamed: renamed || (render ? path.parse(names[i]).name !== path.parse(source).name : names[i] !== path.basename(source)),
       }));
     }
     for (const [sub, childName] of folders) add(sub, dir, childName);
@@ -75,22 +76,32 @@ async function verify(dir) {
 async function makeDir(dir) {
   await verify(dir.parent);
   await io.mkdir(dir.target);
-  dir.stat = await identity(dir.target);
-  await verify(dir);
+  const stat = await identity(dir.target);
+  await verify({ target: dir.target, stat });
+  dir.stat = stat;
 }
 
 async function destination(folder, child, catalog) {
   if (!folder || !path.isAbsolute(folder) || (child && (component(child) !== child || /\.afcatalog$/i.test(child)))) return null;
   const target = await io.realpath(folder);
-  const rel = path.relative(await io.realpath(catalog), target);
-  if (target.split(path.sep).some((part) => /\.afcatalog$/i.test(part)) ||
-      (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..")) return null;
+  const library = await io.realpath(catalog);
+  const insideLibrary = (candidate) => {
+    const rel = path.relative(library, candidate);
+    return candidate.split(path.sep).some((part) => /\.afcatalog$/i.test(part)) ||
+      (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..");
+  };
+  if (insideLibrary(target)) return null;
   const base = { target, stat: await identity(target) };
   await verify(base);
   if (!child) return base;
   const dir = { target: path.join(target, child), parent: base };
   dir.stat = await identity(dir.target).catch(absent);
-  if (dir.stat) await verify(dir);
+  if (dir.stat) {
+    if (!dir.stat.isDirectory()) return null;
+    dir.target = await io.realpath(dir.target);
+    await verify(dir);
+  }
+  if (insideLibrary(dir.target)) return null;
   return dir;
 }
 
@@ -166,7 +177,7 @@ function collectionExporter({ getCatalogState, commands, processAndSave, rawEdit
         if (job.render) {
           await requireSpace(job.parent.target);
           await processAndSave({
-            sourcePath: source, metadataPath: job.source, savePath: job.target, unique: true, quality: preset.quality,
+            sourcePath: source, metadataPath: job.source, savePath: job.target, unique: true, exactName: true, quality: preset.quality,
           });
         } else {
           await copyExclusive(source, job.target, { keepTimes: true, sync: true });

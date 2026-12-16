@@ -52,7 +52,7 @@ export default function CollectionExportDialog({ collection, onClose }) {
     stop.current = false;
     try {
       const folder = ask ? await api.pickDirectory({}) : preset.folder;
-      if (ask && !folder) return;
+      if (stop.current || (ask && !folder)) return;
       const next = await api.planCollectionExport({ collectionId: collection.collection_id, folder, preset });
       if (stop.current) {
         if (next?.id) await api.exportCollectionItem(next.id, -1);
@@ -140,7 +140,7 @@ export default function CollectionExportDialog({ collection, onClose }) {
         <>
           <div className="flex items-center gap-3 text-muted">
             <span className="min-w-0 flex-1 truncate text-left" dir="rtl" title={plan.folder}><bdi dir="ltr">{plan.folder}</bdi></span>
-            <span className="max-w-[45%] truncate">{preset ? preset.name + " · " + settings(`exports.${preset.format}`) : t("originals")}</span>
+            <span className="max-w-[45%] truncate">{preset ? (preset.name || settings("exports.untitled")) + " · " + settings(`exports.${preset.format}`) : t("originals")}</span>
           </div>
           <div role="status" className="font-medium">
             {busy ? t("progress", { done: progress, total: (remaining || plan.rows).length })
