@@ -901,7 +901,7 @@ export default function Lightbox({
       <div
         data-lightbox-control
         className={[
-          "pointer-events-none flex shrink-0 items-start justify-between px-6 py-5",
+          "pointer-events-none flex shrink-0 items-start justify-between gap-3 px-6 py-5",
           touch ? "" : "lightbox-header",
           proofMode ? "invisible" : "",
         ].join(" ")}

@@ -13,6 +13,12 @@ async function center(file) {
   return pixelAt(raw, Math.floor(raw.width / 2), Math.floor(raw.height / 2)).slice(0, 3);
 }
 
+async function zoomIn(stage) {
+  const box = await stage.boundingBox();
+  await stage.dispatchEvent("wheel", { deltaY: -100, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 });
+  await expect(stage.locator("[data-lightbox-photo]")).toHaveAttribute("data-lightbox-photo", "zoomed");
+}
+
 // The orange fixture has a bright midtone at the center. Exclude a blank
 // or loading frame, which could also have three equal channels.
 function isGray(rgb) {
@@ -47,8 +53,7 @@ test("preview, zoom and detail go gray while thumbnails, original and export sta
     await expect.poll(async () => isGray(await sample(stage))).toBe(true);
     await expect.poll(async () => isColor(await sample(lightbox(w).locator('[data-on="true"] img')))).toBe(true);
 
-    await stage.dispatchEvent("wheel", { deltaY: -100, clientX: 500, clientY: 350 });
-    await expect(stage.locator("[data-lightbox-photo]")).toHaveAttribute("data-lightbox-photo", "zoomed");
+    await zoomIn(stage);
     await expect(detail).toHaveCSS("visibility", "visible");
     await expect.poll(async () => isGray(await sample(stage))).toBe(true);
     const output = await callTool(mcpPort, "export_assets", {
@@ -70,23 +75,27 @@ test("preview, zoom and detail go gray while thumbnails, original and export sta
 test("the switch follows photos, skips videos and resets when the lightbox closes", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "monochrome-session" });
   try {
+    const stage = lightbox(w).locator("[data-lightbox-viewport]");
+    // Require the native layer where this build and machine support it.
+    const gpu = process.platform === "darwin" && await w.evaluate(async () =>
+      Boolean(window.mediaWorkspace.largeImageOpen && await navigator.gpu?.requestAdapter()));
+    const fullSize = stage.locator(gpu ? '[data-lightbox-layer="gpu"]' : '[data-lightbox-layer="detail"]');
     const pick = async (title) => {
       const strip = lightbox(w).locator(".lightbox-filmstrip");
       await revealLightboxControl(w, strip);
       await strip.getByTitle(title, { exact: true }).click();
+      await expect(lightbox(w).locator("[data-lightbox-title]")).toHaveText(title);
+      if (title.endsWith(".jpg")) await expect(fullSize).toBeVisible({ timeout: 15_000 });
     };
-    const stage = lightbox(w).locator("[data-lightbox-viewport]");
     const sample = async () => center(await captureElement(app, w, stage));
     await firstPhoto(w).dblclick();
     await pick("002-orange.jpg");
     await clickLightboxControl(w, toggle(w));
-    // The default renderer can use a GPU canvas or fall back to an image.
-    const fullSize = stage.locator('[data-lightbox-layer="gpu"]:visible, [data-lightbox-layer="detail"]:visible');
-    await expect(fullSize).toBeVisible({ timeout: 15_000 });
+    await expect.poll(async () => isGray(await sample())).toBe(true);
+    await zoomIn(stage);
+    await expect(fullSize).toBeVisible();
     await expect.poll(async () => isGray(await sample())).toBe(true);
     await pick("004-green.jpg");
-    await expect(lightbox(w).locator("[data-lightbox-title]")).toHaveText("004-green.jpg");
-    await expect(fullSize).toBeVisible({ timeout: 15_000 });
     await expect(toggle(w)).toHaveAttribute("aria-pressed", "true");
     await expect.poll(async () => isGray(await sample())).toBe(true);
     await pick("z-sample-video.mp4");
@@ -120,8 +129,13 @@ test("at 125% with Details open the photo title and controls still fit", async (
       await clickLightboxControl(w, toggle(w));
       await expect(toggle(w)).toHaveAttribute("aria-pressed", "true");
       const title = await lightbox(w).locator("[data-lightbox-title]").boundingBox();
+      const edit = lightbox(w).getByRole("button", { name: /^Edit/, includeHidden: true });
+      await expect(edit).toHaveAttribute("title", /^Edit /);
+      const action = await edit.boundingBox();
       const close = await lightbox(w).locator("[data-lightbox-dismiss]").boundingBox();
+      expect(action.width).toBeCloseTo(action.height, 0);
       expect(title.width).toBeGreaterThan(80);
+      expect(title.x + title.width).toBeLessThan(action.x);
       expect(close.x + close.width).toBeLessThan((await pane.boundingBox()).x);
       await clickLightboxControl(w, lightbox(w).getByRole("button", { name: /^Info/, includeHidden: true }));
       await expect(pane).toHaveCount(0);

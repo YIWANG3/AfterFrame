@@ -936,6 +936,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
    and rating. The buttons retain their accessible names and hover hints. */
 .lightbox-header { container: lightbox-header / inline-size; }
 @container lightbox-header (max-width: 560px) {
+  .lightbox-action { @apply w-9 justify-center px-0; }
   .lightbox-action > span { @apply sr-only; }
 }
 /* 灯箱详情栏使用独立的深色模糊底。 */
