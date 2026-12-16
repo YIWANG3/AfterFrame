@@ -332,5 +332,10 @@
   "dependencies": {
     "electron-updater": "^6.8.11",
     "sharp": "^0.35.5"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
   }
 }
