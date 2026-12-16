@@ -34,6 +34,7 @@ import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
 import EditorOverlay from "./components/EditorOverlay";
+import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
 import WelcomeOverlay from "./components/WelcomeOverlay";
@@ -208,6 +209,9 @@ export default function App() {
   const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
+  const [jumpCatalog, setJumpCatalog] = useState(null);
+  const jumpOrigin = useRef(null);
+  if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   const [findListOpen, setFindListOpen] = useState(false);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
@@ -1097,7 +1101,32 @@ export default function App() {
     }
   }
 
+  function openQuickJump() {
+    jumpOrigin.current = document.activeElement;
+    setJumpCatalog(workspace.info?.catalogPath || null);
+  }
+
+  function chooseJump(row) {
+    setJumpCatalog(null);
+    closeDrawer();
+    switch (row.kind) {
+      case "settings": openSettings(row.id === "home" ? null : row.id); break;
+      case "view": openView(row.id); break;
+      case "status": goToGallery(); workspace.setStatusFilter(row.id); break;
+      case "manual": goToGallery(); workspace.selectCollection(row.id); break;
+      case "smart": goToGallery(); workspace.openSmartCollection(row.collection); break;
+      case "folder": goToGallery(); workspace.openFolder(row.id); break;
+      case "person": openPersonGroup(row.group); break;
+      case "tag": openDiscoverTarget({ filters: { tag: row.id } }); break;
+      case "action":
+        if (row.id === "findList") setFindListOpen(true);
+        if (row.id === "newSmart") newSmartCollection();
+        break;
+    }
+  }
+
   function openSettings(tab = null) {
+    setJumpCatalog(null);
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1638,6 +1667,16 @@ export default function App() {
     // Settings, a dialog, a menu. The people view has keys of its own.
     const owner = keyOwner();
     if (owner && owner.options.name !== "lightbox") return;
+    // Available across library pages, including from the toolbar search.
+    // Leave text editing, composition and every overlay to their own keys.
+    if (!owner && !lightboxOpen && workspace.info?.catalogPath && !event.defaultPrevented &&
+      !event.isComposing && event.keyCode !== 229 &&
+      (!typing || ((event.metaKey || event.ctrlKey) && event.target?.hasAttribute?.("data-toolbar-search"))) &&
+      matchShortcut(event, ["gallery"])?.id === "view.quickJump") {
+      event.preventDefault();
+      if (!event.repeat) openQuickJump();
+      return;
+    }
     if (viewMode === "people") return;
     if (event.defaultPrevented || typing) return;
     // Space or Return on a button the keyboard focused presses that button.
@@ -1764,6 +1803,7 @@ export default function App() {
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
         <Sidebar
+          onQuickJump={workspace.info?.catalogPath ? openQuickJump : undefined}
           info={workspace.info}
           summary={workspace.summary}
           status={workspace.status}
@@ -2276,6 +2316,19 @@ export default function App() {
           mode={tagDialog.mode}
           onApply={applyBatchTags}
           onClose={() => setTagDialog(null)}
+        />
+      )}
+      {jumpCatalog && (
+        <QuickJump
+          collections={workspace.collections}
+          folders={diskFolders.folders}
+          summary={workspace.summary}
+          gallery={viewMode === "assets"}
+          onChoose={chooseJump}
+          onClose={() => {
+            setJumpCatalog(null);
+            jumpOrigin.current?.focus?.({ preventScroll: true });
+          }}
         />
       )}
       {findListOpen && (

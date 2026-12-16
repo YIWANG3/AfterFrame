@@ -76,6 +76,18 @@ test("search combines EXIF and filename, keeps phrases together and recovers fro
   await expect(second).toBeVisible();
 });
 
+test("Quick Jump on the web omits desktop destinations and can open shortcut settings", async ({ page }) => {
+  await dropFiles(page, [FIXTURE]);
+  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Quick Jump", exact: true }).click();
+  const dialog = page.getByTestId("quick-jump");
+  await expect(dialog.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.getByRole("option").filter({ hasText: /People & Pets|Statistics|Integrations/ })).toHaveCount(0);
+  await dialog.getByRole("combobox").fill("shortcuts");
+  await dialog.getByRole("combobox").press("Enter");
+  await expect(page.getByTestId("shortcuts-settings")).toBeVisible();
+});
+
 test("a second drop while the first photo decodes imports both photos", async ({ page }) => {
   await page.evaluate(() => {
     const decode = window.createImageBitmap;

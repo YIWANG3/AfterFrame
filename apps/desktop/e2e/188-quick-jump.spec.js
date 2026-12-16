@@ -1,0 +1,156 @@
+// #449. Jump to a library destination by its spelling, pinyin or initials,
+// without editing the gallery query, accepting an IME candidate as a jump,
+// or displacing a shortcut that was customized before Quick Jump existed.
+const { test, expect } = require("@playwright/test");
+const path = require("node:path");
+const { launchApp, closeApp, galleryCards, lacks } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
+
+const palette = (page) => page.getByTestId("quick-jump");
+const field = (page) => palette(page).getByRole("combobox");
+const options = (page) => palette(page).getByRole("option");
+const find = async (page, text) => {
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(field(page)).toBeFocused();
+  await field(page).fill(text);
+  await expect(palette(page).getByRole("listbox")).toHaveAttribute("aria-busy", "false");
+};
+
+test.describe("Jump within an isolated catalog", () => {
+  let ctx;
+  test.beforeAll(async () => {
+    ctx = await launchApp({
+      testName: "jump",
+      prepareCatalog(dir) {
+        sqlite(path.join(dir, "catalog.sqlite3"), `
+          INSERT INTO collections (collection_id, name, kind, parent_collection_id) VALUES
+            ('north188', '北京', 'manual', NULL), ('south188', '广州', 'manual', NULL),
+            ('one188', '个人作品', 'manual', 'north188'), ('two188', '个人作品', 'manual', 'south188');
+          INSERT INTO collection_items (collection_id, asset_id, added_at)
+            SELECT 'one188', asset_id, CURRENT_TIMESTAMP FROM assets WHERE stem='001-red';
+          INSERT INTO collection_items (collection_id, asset_id, added_at)
+            SELECT 'two188', asset_id, CURRENT_TIMESTAMP FROM assets WHERE stem='002-orange';
+          INSERT INTO collections (collection_id, name, kind, rules_json)
+            VALUES ('smart188', '红色精选', 'smart', '{"version":1,"search":"001-red"}');
+          INSERT INTO asset_tags (asset_id, tag, source)
+            SELECT asset_id, '城市风光', 'user' FROM assets WHERE stem='003-yellow';
+        `);
+      },
+    });
+    await expect(galleryCards(ctx.window).first()).toBeVisible();
+    sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), `
+      INSERT OR IGNORE INTO tags (tag) VALUES ('城市风光');
+      INSERT INTO tag_aliases (alias, tag) VALUES ('skyline188', '城市风光');
+    `);
+  });
+  test.afterAll(async () => { if (ctx) await closeApp(ctx.app, ctx.userDataDir); });
+
+  test("initials show both parent paths, arrows choose one and full pinyin finds it again", async () => {
+    const w = ctx.window;
+    await find(w, "grzp");
+    const rows = options(w);
+    await expect(rows).toHaveCount(2);
+    await expect(rows.filter({ hasText: "北京" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "广州" })).toHaveCount(1);
+    await field(w).press("ArrowDown");
+    await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+    const parent = (await rows.nth(1).innerText()).includes("北京") ? "北京" : "广州";
+    await field(w).press("Enter");
+    await expect(palette(w)).toHaveCount(0);
+    await expect(w.getByTestId("gallery-title")).toContainText(parent);
+    await expect(galleryCards(w)).toHaveCount(1);
+    await find(w, "ge ren zuo pin");
+    await expect(options(w)).toHaveCount(2);
+    await options(w).filter({ hasText: "北京" }).click();
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("001-red");
+  });
+
+  test("composition does not navigate, and Escape restores the toolbar and its search", async () => {
+    const w = ctx.window;
+    const toolbar = w.locator("[data-toolbar-search]");
+    await toolbar.fill("001-red");
+    await find(w, "红色精选");
+    await expect(options(w)).toHaveCount(1);
+    await field(w).dispatchEvent("keydown", { key: "Enter", code: "Enter", isComposing: true, bubbles: true });
+    await expect(field(w)).toBeFocused();
+    await field(w).fill("not-an-entry-188");
+    await expect(palette(w)).toContainText("No matching places or actions");
+    await field(w).press("Enter");
+    await expect(field(w)).toBeFocused();
+    await field(w).press("Escape");
+    await expect(toolbar).toBeFocused();
+    await expect(toolbar).toHaveValue("001-red");
+    await find(w, "hsjx");
+    await field(w).press("Enter");
+    await expect(w.getByTestId("gallery-title")).toContainText("红色精选");
+    await expect(galleryCards(w)).toHaveCount(1);
+  });
+
+  test("a tag alias leaves the old scope, a disk folder and actions open directly", async () => {
+    const w = ctx.window;
+    await find(w, "skyline188");
+    await expect(options(w)).toHaveText(["城市风光Tag"]);
+    await field(w).press("Enter");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("003-yellow");
+    await find(w, "test-images");
+    await palette(w).locator('[data-jump-kind="folder"]').first().click();
+    await expect(w.getByTestId("gallery-title")).toContainText("test-images");
+    await expect(galleryCards(w).nth(1)).toBeVisible();
+    await find(w, "find by list");
+    await field(w).press("Enter");
+    await expect(w.getByTestId("find-list-dialog")).toBeVisible();
+    await w.keyboard.press("ControlOrMeta+k");
+    await expect(palette(w)).toHaveCount(0);
+    await w.keyboard.press("Escape");
+  });
+
+  test("the sidebar opens Quick Jump and Chinese settings are searchable by pinyin", async () => {
+    const w = ctx.window;
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    try {
+      await w.getByRole("button", { name: "快速跳转", exact: true }).click();
+      await field(w).fill("grzp");
+      await expect(options(w)).toHaveCount(2);
+      if (process.env.AF_JUMP_SHOT) await w.screenshot({ path: process.env.AF_JUMP_SHOT });
+      await field(w).fill("kuaijiejian");
+      await expect(options(w).first()).toContainText("快捷键");
+      await field(w).press("Enter");
+      await expect(w.getByTestId("shortcuts-settings")).toBeVisible();
+      await w.keyboard.press("Escape");
+    } finally {
+      await w.evaluate(() => window.__afterframeTest.setLocale("en"));
+    }
+  });
+});
+
+test("a saved Ctrl or Command K still opens the action its owner assigned", async () => {
+  const ctx = await launchApp({ testName: "jump-rebound" });
+  try {
+    const w = ctx.window;
+    await w.evaluate(() => window.mediaWorkspace.saveShortcuts({ "app.shortcuts": ["Mod+KeyK"] }));
+    await w.reload();
+    await expect(galleryCards(w).first()).toBeVisible();
+    await w.keyboard.press("ControlOrMeta+k");
+    await expect(w.getByTestId("shortcuts-settings")).toBeVisible();
+    await expect(palette(w)).toHaveCount(0);
+    await w.keyboard.press("Escape");
+    await w.getByRole("button", { name: "Quick Jump", exact: true }).click();
+    await expect(field(w)).toBeFocused();
+  } finally { await closeApp(ctx.app, ctx.userDataDir); }
+});
+
+test("a named person opens their photos from Quick Jump", async () => {
+  test.skip(lacks("people"), "people recognition is unavailable on this platform");
+  const ctx = await launchApp({ testName: "jump-person", catalogFixture: "people" });
+  try {
+    const w = ctx.window;
+    await expect(galleryCards(w).first()).toBeVisible();
+    await find(w, "lin xi");
+    await expect(options(w).first()).toContainText("Lin Xi");
+    await field(w).press("Enter");
+    await expect(galleryCards(w)).toHaveCount(5);
+    await expect(w.getByTestId("gallery-title")).toContainText("Lin Xi");
+  } finally { await closeApp(ctx.app, ctx.userDataDir); }
+});

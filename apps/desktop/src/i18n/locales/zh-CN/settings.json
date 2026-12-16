@@ -517,6 +517,7 @@
         "proof": "校样模式"
       },
       "view": {
+        "quickJump": "快速跳转",
         "search": "搜索",
         "filters": "显示 / 隐藏筛选栏",
         "map": "显示 / 隐藏地图",
