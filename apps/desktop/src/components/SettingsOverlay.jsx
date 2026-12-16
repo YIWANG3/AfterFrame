@@ -50,6 +50,8 @@ if (unplacedTabs.length) throw new Error(`SettingsOverlay: no place for the ${un
 
 const TABS = TAB_ORDER.map((id) => tabById.get(id)).filter(Boolean);
 
+export { TABS as SETTINGS_TABS };
+
 // Settings opens on the tab it was left on (utils/prefs.js), unless the
 // caller asks for one.
 const TAB_PREF = "settings.tab";

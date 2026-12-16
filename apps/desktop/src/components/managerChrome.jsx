@@ -162,6 +162,7 @@ export function ManagerToolbar({ tabs, onNew, newLabel, query, setQuery, placeho
           onKeyDown={(event) => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }}
           placeholder={placeholder}
           aria-label={placeholder}
+          data-toolbar-search="true"
           data-testid="manager-search"
           className="h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 pr-2 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50"
         />
