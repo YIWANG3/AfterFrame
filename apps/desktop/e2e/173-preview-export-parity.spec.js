@@ -1146,6 +1146,9 @@ test("14: in a frame, the stage is the file at its width", async () => {
     try {
       for (let less = 1; less <= 12 && !apart; less++) {
         await sizeWindow(ctx.app, ctx.window, [was.size[0], was.size[1] - less]);
+        // A page a part of a css px high (dpr 1.5 and an odd number of screen px: 887.33)
+        // has the viewport's last row cut, and captureElement refuses it: not tried.
+        if (!(await ctx.window.evaluate(() => visualViewport.height === innerHeight))) continue;
         await settled();
         const s = await state();
         const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);

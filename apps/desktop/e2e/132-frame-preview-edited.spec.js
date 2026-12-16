@@ -339,8 +339,21 @@ for (const [name, steps] of [
       }, { message: "fitted to the stage" }).toBe(94);
       const drawn = await shown();
       const onScreen = await captureComposed(ctx.app, ctx.window);
-      expect((await state()).layers).toEqual([]);
+      const { layers, stageLattice } = await state();
+      expect(layers).toEqual([]);
+      // In a frame the stage is the file saved at the artboard's width on screen (R5's C5b,
+      // the export's lattice at W), so that is the file it is held to. A file at another
+      // width is laid out on whole px of its own: on CI's window, where the stack's artboard
+      // is 167 px wide, the turned photo's edge read 26.4 off in a cell against the file at
+      // its default size, and 4.06 against the file at W (one 268 px wide, 14.2 from it).
+      if (stageLattice?.exact) {
+        const doc = await ctx.window.evaluate(() => window.__afterframeTest.getDocument());
+        doc.artboards[0].export.scale = { mode: "width", px: stageLattice.W };
+        await ctx.window.evaluate((d) => window.__afterframeTest.loadDocument(d), doc);
+        await settled();
+      }
       const file = await saved(`whole-${template}-${steps.length}`);
+      if (stageLattice?.exact) expect([file.width, file.height], `${template}: the file at the stage's width`).toEqual([stageLattice.W, stageLattice.H]);
       expect(drawn.width / drawn.height).toBeCloseTo(file.width / file.height, 2);
       await expectAlike(drawn.at, file.at, `${template}, as drawn`);
       await expectAlike(onScreen, file.at, `${template}, on screen`);
