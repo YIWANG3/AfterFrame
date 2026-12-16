@@ -20,7 +20,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDoc
 const { registerPhoto } = require("./helpers/slices");
 const { previewRaw } = require("./helpers/parity");
 const { captureElement } = require("./helpers/screenshot");
-const { readRaw, difference, crop } = require("./helpers/pixels");
+const { readRaw, difference } = require("./helpers/pixels");
 
 sharp.cache(false);
 
@@ -251,19 +251,21 @@ async function caretHidden(hide) {
   }, hide);
 }
 
-// What the window shows of `area` (css px of the page), its own px: read off the stage's
-// box, whose corner captureElement puts on the screen px before it.
+// What the window shows of `area` (css px of the page), its own px: captureElement's of a
+// box put over it for the reading (clear, and no pointer's), the stage's own box being a
+// part of a px past the window's bottom at some densities (1.5: 889.33 of 889).
 async function shot(area) {
-  const stage = ctx.window.locator("[data-layer-canvas]").locator("..");
-  const box = await stage.boundingBox();
-  const raw = await readRaw(await captureElement(ctx.app, ctx.window, stage));
-  const k = await dprOf();
-  const [left, top] = [Math.floor(box.x * k), Math.floor(box.y * k)];
-  const x = Math.max(0, Math.floor(area.x * k) - left);
-  const y = Math.max(0, Math.floor(area.y * k) - top);
-  return crop(raw, {
-    x, y, w: Math.min(raw.width, Math.ceil((area.x + area.width) * k) - left) - x, h: Math.min(raw.height, Math.ceil((area.y + area.height) * k) - top) - y,
-  });
+  await ctx.window.evaluate((a) => {
+    const el = document.createElement("div");
+    el.dataset.e2eArea = "";
+    Object.assign(el.style, { position: "fixed", left: `${a.x}px`, top: `${a.y}px`, width: `${a.width}px`, height: `${a.height}px`, pointerEvents: "none" });
+    document.body.append(el);
+  }, area);
+  try {
+    return await readRaw(await captureElement(ctx.app, ctx.window, ctx.window.locator("[data-e2e-area]")));
+  } finally {
+    await ctx.window.evaluate(() => document.querySelector("[data-e2e-area]")?.remove());
+  }
 }
 const around = (a, b, pad) => {
   const [x0, y0] = [Math.min(a.x, b.x) - pad, Math.min(a.y, b.y) - pad];
