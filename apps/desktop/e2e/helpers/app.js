@@ -208,8 +208,11 @@ const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
 // magenta ink 160 css px wide on P3 and 162 on sRGB in CI's window (DPR 1), the layer
 // canvas's own pixels 162 in both. Every spec launches so; 127's Display P3 photo is inside
 // sRGB's gamut (#c040c0 in P3 is sRGB-linear 0.634, 0.031, 0.564), so nothing it compares
-// is clipped.
-const COLOR_ARGS = ["--force-color-profile=srgb"];
+// is clipped. Only on macOS, where it was needed (above): on Windows CI's runners (software
+// compositing) the run that launched with it (49821400628, 2026-12-16) took 55 minutes a
+// shard or was cancelled at 75, failing specs far from the editor (imports, splits,
+// settings), where a shard takes about 16 and the run before it passed those specs.
+const COLOR_ARGS = process.platform === "darwin" ? ["--force-color-profile=srgb"] : [];
 const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS];
 
 async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
