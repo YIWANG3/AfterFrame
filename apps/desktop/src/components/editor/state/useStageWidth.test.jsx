@@ -2,7 +2,7 @@
 // the lattice turns on, the photo, the layout or the density changes; else once the box's
 // width has been still RESIZE_SETTLE_MS. StrictMode-safe.
 
-import { act, StrictMode } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RESIZE_SETTLE_MS } from "../render/stageLattice";
@@ -36,6 +36,24 @@ const show = (patch = {}) => {
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const LAYOUT = { size: { w: 1, h: 0.7 } };
 
+// A view fitted as it renders (useArtboardFit, called before the stage's width): the render
+// that turns the lattice on has the box the last view left (the crop's), and is rendered
+// again with the box fitted to the new one before it is committed.
+function FittedHost({ on, from, to, dpr }) {
+  const [fittedFor, setFittedFor] = useState(on);
+  const [width, setWidth] = useState(on ? to : from);
+  if (fittedFor !== on) {
+    setFittedFor(on);
+    setWidth(on ? to : from);
+  }
+  got = useStageWidth({ on, rect: { x: 10, y: 20, width, height: width * 0.7 }, dpr, scene: ["a", LAYOUT, dpr] });
+  return null;
+}
+const fitted = (on) => {
+  const host = <FittedHost on={on} from={1043} to={848.05} dpr={2} />;
+  return act(async () => root.render(strict ? <StrictMode>{host}</StrictMode> : host));
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   strict = false;
@@ -64,6 +82,18 @@ describe("the stage's width", () => {
     expect(got).toEqual({ width: null, settled: undefined });
     await show({ on: true });
     expect(got).toEqual({ width: 1200, settled: true });
+  });
+
+  it("is the fitted box's at once where the lattice turns on with a view fitted as it renders (crop to text), in StrictMode too", async () => {
+    for (const mode of [false, true]) {
+      strict = mode;
+      await fitted(false);
+      expect(got).toEqual({ width: null, settled: undefined });
+      await fitted(true);
+      expect(got, `strict ${mode}`).toEqual({ width: 1696, settled: true });
+      await wait(1000);
+      expect(got, `strict ${mode}`).toEqual({ width: 1696, settled: true });
+    }
   });
 
   it("follows a zoom once it has been still RESIZE_SETTLE_MS, from its last change", async () => {
