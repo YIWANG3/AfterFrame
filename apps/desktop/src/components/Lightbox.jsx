@@ -17,6 +17,7 @@ import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import RawZoomLayer from "./lightbox/RawZoomLayer";
 import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
@@ -242,6 +243,8 @@ export default function Lightbox({
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
   const detailImageRef = useRef(null);
+  const rawZoomRef = useRef(null);
+  const [zoomControls, setZoomControls] = useState(null);
   const gpuLayerRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
@@ -293,6 +296,9 @@ export default function Lightbox({
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
   const hasDetail = Boolean(detailPath && detailPath !== imagePath);
+  const rawHd = currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
+    ? onDemandHd || currentItem.preview_hd_path || currentItem.image_preview_hd_path
+    : null;
   // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
   // a still picture the decoder takes); everything else, and one that turns
   // out not to be, is the detail <img>. Never both.
@@ -424,6 +430,7 @@ export default function Lightbox({
       detailImageRef.current.style.transform = transform;
     }
     gpuLayerRef.current?.paint();
+    rawZoomRef.current?.paint();
     paintScaleControls(current.scale);
   }
 
@@ -849,6 +856,7 @@ export default function Lightbox({
       || detailImageRef.current !== image
     ) return;
     detailReadyRef.current = true;
+    rawZoomRef.current?.paint();
     const logicalSize = logicalSizeRef.current;
     if (logicalSize) {
       image.style.width = `${logicalSize.width}px`;
@@ -1125,6 +1133,19 @@ export default function Lightbox({
                 ref={detailImageRef}
               />
             ) : null}
+            {isZoomed && rawHd && naturalSize && loadState === "ready" && api.has("rawEditSource") ? (
+              <RawZoomLayer
+                key={JSON.stringify([catalogKey, currentItem.asset_id, currentItem.image_path, imageRevision, rawHd])}
+                ref={rawZoomRef}
+                item={currentItem}
+                hdPath={rawHd}
+                hdRef={hasDetail ? detailImageRef : imageRef}
+                viewRef={viewRef}
+                viewportRef={viewportRef}
+                size={naturalSize}
+                controls={zoomControls}
+              />
+            ) : null}
           </div>
         )}
 
@@ -1154,6 +1175,7 @@ export default function Lightbox({
       ) : null}
       {isPicture && !onPassOn && (
         <div
+          ref={rawHd ? setZoomControls : null}
           data-lightbox-control="bottom"
           className={[
             "pointer-events-none flex shrink-0 items-center justify-center gap-3 py-4",
