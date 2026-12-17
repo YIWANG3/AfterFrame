@@ -30,7 +30,7 @@ const OTHER_CANON = "IMG_0695-Enhanced-NR-3"; // Canon EOS 6D
 const UNKNOWN = "001-red"; // given a maker with no built-in logo below
 const AIR_WIDE = "002-orange"; // given the DJI Air 3S's two cameras below:
 const AIR_TELE = "004-green"; // FC9113 (24mm) and FC9184 (70mm)
-const HASSELBLAD = "B0016108"; // CFV 100C/907X; two built-in marks: the H and the wordmark
+const HASSELBLAD = "B0016108"; // CFV 100C/907X
 const UNKNOWN_KEY = "make:acme optics";
 const R6_KEY = "canon#canon eos r6m2";
 const SIXD_KEY = "canon#canon eos 6d";
@@ -289,9 +289,9 @@ test("custom logos: uploaded from their row, several at once, for every photo, n
   await closeEditor(window);
 });
 
-test("a brand with two marks shows both; either goes into the frame", async () => {
+test("Hasselblad's H, wordmark and transparent Christmas lockup all go into the frame", async () => {
   await openFrameToolOn(HASSELBLAD);
-  await expect(brandRow().locator("[data-place-camera-logo]")).toHaveCount(2);
+  await expect(brandRow().locator("[data-place-camera-logo]")).toHaveCount(3);
   await brandRow().locator('[data-place-camera-logo][data-mark="symbol"]').click();
   await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("symbol");
   expect(aspectOf(await cameraLogoLayer())).toBeLessThan(2); // the H
@@ -299,8 +299,40 @@ test("a brand with two marks shows both; either goes into the frame", async () =
   await brandRow().locator('[data-place-camera-logo][data-mark="wordmark"]').click();
   await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("wordmark");
   expect(aspectOf(await cameraLogoLayer())).toBeGreaterThan(5); // HASSELBLAD
+  await window.keyboard.press("Delete");
+  const christmas = brandRow().getByRole("button", { name: "Hasselblad Christmas watermark" });
+  await expect(christmas).toHaveAttribute("data-mark", "christmas");
+  await christmas.click();
+  await expect.poll(async () => (await cameraLogoLayer())?.logoRef?.variant).toBe("christmas");
+  expect(aspectOf(await cameraLogoLayer())).toBeCloseTo(1.718, 2);
+  const pixels = await christmas.locator("img").evaluate(async (img) => {
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 550;
+    canvas.height = 320;
+    const context = canvas.getContext("2d");
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const at = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data);
+    return { corner: at(0, 0), gap: at(90, 100), star: at(270, 16) };
+  });
+  expect(pixels.corner[3]).toBe(0);
+  expect(pixels.gap[3]).toBe(0);
+  expect(pixels.star).toEqual([236, 161, 70, 255]);
+  // The saved picture also keeps the gold star, even though this photo
+  // would normally tint a camera mark white.
+  const placed = await cameraLogoLayer();
+  const out = path.join(tmp, "christmas.jpg");
+  await window.evaluate((p) => window.__afterframeTest.saveAs(p), out);
+  const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+  const w = placed.scale * info.width;
+  const x = Math.round(placed.x * info.width + (270 / 550 - 0.5) * w);
+  const y = Math.round(placed.y * info.height + (16 / 320 - 0.5) * w / aspectOf(placed));
+  const at = (y * info.width + x) * info.channels;
+  expect(data[at]).toBeGreaterThan(150);
+  expect(data[at] - data[at + 2]).toBeGreaterThan(55);
   await brandRow().locator('[data-change-camera-logo="brand"]').click();
-  await expect(camera().locator("[data-pick-default] [data-logo-shape]")).toHaveCount(2); // Default: both
+  await expect(camera().locator("[data-pick-default] [data-logo-shape]")).toHaveCount(2);
+  await expect(camera().locator('[data-pick-default] [data-more-marks="1"]')).toBeVisible();
   await window.keyboard.press("Escape");
   await closeEditor(window);
 });
@@ -377,7 +409,6 @@ test("a brand with four marks: every one gets a cell, wrapping; previews show tw
   const dir = path.join(__dirname, "..", "frame-logos");
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "logos.json"), "utf8"));
   manifest.logos.find((b) => b.id === "hasselblad").variants.push(
-    { id: "extra-a", kind: "lockup", h: 0.45, file: "canon/wordmark.svg" },
     { id: "extra-b", kind: "badge", h: 0.45, file: "nikon/wordmark.svg" },
   );
   const svgs = {};

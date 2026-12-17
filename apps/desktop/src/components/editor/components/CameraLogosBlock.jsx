@@ -47,6 +47,7 @@ export default function CameraLogosBlock({ cameraLogo, onPlace, onChoose }) {
   const brandMine = cameraLogo.brandChoice ? logoOf(cameraLogo.brandChoice) : null;
   const modelMine = cameraLogo.modelChoice ? logoOf(cameraLogo.modelChoice) : null;
   const brandCells = brandMine ? [markOf(brandMine)] : cameraLogo.brandMarks;
+  const christmasLabel = t("frame.christmasLogo", { brand: cameraLogo.brandName });
   const modelCells = modelMine ? [markOf(modelMine)] : cameraLogo.modelMarks;
   // In a chooser: this brand's camera logos only.
   const rankOf = (logo) => (logo.kind === "camera" && logo.brand === cameraLogo.brandKey ? 0 : Infinity);
@@ -73,11 +74,14 @@ export default function CameraLogosBlock({ cameraLogo, onPlace, onChoose }) {
           type="button"
           data-place-camera-logo={level}
           data-mark={mark.id || "mine"}
-          title={t("frame.placeCameraLogo")}
+          title={mark.id === "christmas" ? christmasLabel : t("frame.placeCameraLogo")}
           onClick={() => onPlace?.({ level, variant: mark.id || undefined })}
           className={LOGO_TILE}
         >
-          <LogoPreview src={mark.src} tintable={mark.tintable} alt={cameraLogo.brandName} />
+          <LogoPreview
+            src={mark.src} tintable={mark.tintable}
+            alt={mark.id === "christmas" ? christmasLabel : cameraLogo.brandName}
+          />
         </button>
       ))}
       {!marks.length && (

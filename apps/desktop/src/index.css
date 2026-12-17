@@ -378,6 +378,12 @@ select {
 }
 :root { --checker-stripe: rgba(255, 255, 255, 0.05); }
 :root[data-theme="light"] { --checker-stripe: rgba(0, 0, 0, 0.06); }
+/* The Christmas mark has fixed cream lettering. Give only its preview
+   a dark checkerboard so the lettering stays visible in the light theme. */
+:root[data-theme="light"] .bg-checker[data-mark="christmas"] {
+  background-color: #312e2b;
+  --checker-stripe: rgba(255, 255, 255, 0.06);
+}
 
 /* Toolbar responsive collapse — container queries track the CENTER PANE's
    actual width (sidebar/inspector resize included), not the viewport.
