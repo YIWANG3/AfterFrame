@@ -1730,7 +1730,7 @@ def _cmd_semantic(args, connection, catalog, parser):
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:
-        data = semantic.run_job(connection, args.job_id)
+        data = semantic.run_job(connection, args.job_id, catalog)
     print(json.dumps(data))
     return 0
 

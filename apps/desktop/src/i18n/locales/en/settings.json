@@ -49,7 +49,7 @@
     "confirmRemove": "Remove the model for all catalogs on this device? Each catalog keeps its index.",
     "confirmClear": "Clear this catalog’s search index? Your photos and keywords will stay intact.",
     "count": "This catalog · Indexed {{indexed}} of {{total}} photos",
-    "indexHint": "Updates include new or changed photos. RAW and unavailable files are skipped.",
+    "indexHint": "Index new or changed photos. RAW photos use cached thumbnails.",
     "running": "Manage indexing in Activity. You can pause, resume or cancel it.",
     "failed": "Indexing failed. Check available space and reinstall the model if needed.",
     "index": "Build index",
