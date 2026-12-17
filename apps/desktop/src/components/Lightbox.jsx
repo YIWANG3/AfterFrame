@@ -10,7 +10,7 @@ import { bool } from "../utils/prefs";
 import VideoPlayer from "./VideoPlayer";
 import api from "../api";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { Button, Z } from "../ui";
+import { Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionGlyph } from "./AuditionControl";
@@ -44,28 +44,15 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function ActionPill({ icon: Icon, label, shortcut, active = false, className = "", ...props }) {
-  const { onClick, ...restProps } = props;
+function HeaderAction({ icon: Icon, label, shortcut, ...props }) {
   return (
     <button
       type="button"
-      className={[
-        "lightbox-action inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[12px] font-medium transition-colors",
-        active
-          ? "border-white/30 bg-white/20 text-white"
-          : "border-white/12 bg-black/26 text-white/80 hover:border-white/18 hover:bg-black/36 hover:text-white",
-        className,
-      ].join(" ")}
+      aria-label={label}
       title={shortcut ? [label, shortcut].join(" ") : label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick?.(event);
-      }}
-      {...restProps}
+      {...props}
     >
-      <Icon className="h-3.5 w-3.5" />
-      <span>{label}</span>
-      {shortcut ? <span className="text-[11px] text-white/45">{shortcut}</span> : null}
+      <Icon className="h-4 w-4" />
     </button>
   );
 }
@@ -878,9 +865,6 @@ export default function Lightbox({
     event.currentTarget.style.visibility = "hidden";
   }
 
-  const slideshowControls = onStartSlideshow && (
-    <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
-  );
   return (
     <LayerScope layer={lightboxLayer}>
     <div
@@ -918,22 +902,21 @@ export default function Lightbox({
       <div
         data-lightbox-control
         className={[
-          "pointer-events-none flex shrink-0 items-start justify-between gap-3 px-6 py-5",
-          touch ? "" : "lightbox-header",
+          "lightbox-header pointer-events-none flex shrink-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 px-6 py-5",
           proofMode ? "invisible" : "",
         ].join(" ")}
         onClick={floatingControls ? (event) => event.stopPropagation() : undefined}
       >
-        <div className="pointer-events-auto min-w-0">
+        <div className="lightbox-caption pointer-events-auto min-w-0 max-w-max flex-1">
           <div className="truncate text-[15px] font-medium text-white" data-lightbox-title>{title}</div>
-          <div className="mt-1 truncate text-[12px] text-white/60">
+          <div className="mt-1 truncate text-[12px] text-white/60" data-lightbox-position>
             {items.length > 0 ? `${clampedIndex + 1} / ${items.length}` : ""}
             {(shownSize.width > 0 && shownSize.height > 0) ? ` · ${shownSize.width} × ${shownSize.height}` : ""}
           </div>
           {/* What culling keys set (P / X / U, 0-5): there is no grid badge to
               see in here. */}
           {currentItem && (currentItem.app_flag === 1 || currentItem.app_flag === -1 || currentItem.app_rating > 0) ? (
-            <div className="mt-1.5 flex items-center gap-2 text-[11.5px]" data-testid="lightbox-marks">
+            <div className="lightbox-marks mt-1.5 flex flex-wrap items-center gap-2 whitespace-nowrap text-[11.5px]" data-testid="lightbox-marks">
               {currentItem.app_flag === 1 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-black/80" data-lightbox-flag="pick">
                   <Flag className="h-3 w-3 fill-current" />{t("flag.pick")}
@@ -951,73 +934,62 @@ export default function Lightbox({
             </div>
           ) : null}
         </div>
-        <div className="pointer-events-auto flex items-center gap-2">
-          {onEdit && isPicture && !onPassOn && (
-            <ActionPill
-              icon={Pencil}
-              label={t("lightbox.edit")}
-              shortcut={touch ? null : shortcutLabel("photo.edit")}
-              onClick={(event) => {
-                event.stopPropagation();
-                onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem);
-              }}
-            />
-          )}
-          {onToggleProof && isPicture && !touch && (
-            <ActionPill
-              icon={SwatchBook}
-              label={t("lightbox.proof")}
-              shortcut={shortcutLabel("lightbox.proof")}
-              active={proofMode}
-              onClick={onToggleProof}
-            />
-          )}
-          {info && onToggleInfo ? (
-            <ActionPill
-              icon={Info}
-              label={t("lightbox.info")}
-              shortcut={touch ? null : shortcutLabel("lightbox.info")}
-              active={showInfo}
-              aria-pressed={showInfo}
-              data-testid="lightbox-info-toggle"
-              onClick={onToggleInfo}
-            />
-          ) : null}
-          {isPicture && (
-            <Button
-              variant="icon"
-              pill
-              aria-label={t("lightbox.monochrome")}
-              aria-pressed={monochrome}
-              title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
-              className="theme-dark !h-9 !w-9 aria-pressed:bg-white aria-pressed:text-black"
-              onClick={(event) => {
-                event.stopPropagation();
-                setMonochrome((active) => !active);
-              }}
-            >
-              <Contrast className="h-4 w-4" />
-            </Button>
-          )}
-          {isPicture && !touch && (
-            <Button
-              variant="icon"
-              pill
-              aria-label={t("lightbox.pinControls")}
-              aria-pressed={controlsPinned}
-              title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
-              className="theme-dark !h-9 !w-9 aria-pressed:bg-hover aria-pressed:text-text"
-              onClick={(event) => {
-                event.stopPropagation();
-                if (controlsPinned) setControlsRevealed(true);
-                setControlsPinned(!controlsPinned);
-              }}
-            >
-              <Pin className="h-4 w-4" />
-            </Button>
-          )}
+        <div className="pointer-events-auto ml-auto flex shrink-0 items-center gap-2" onClick={(event) => event.stopPropagation()}>
+          <div className="lightbox-tools flex items-center rounded-full border border-white/15 bg-black/40 p-0.5 text-white">
+            {isPicture && onStartSlideshow && (
+              <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
+            )}
+            {onEdit && isPicture && !onPassOn && (
+              <HeaderAction
+                icon={Pencil}
+                label={t("lightbox.edit")}
+                shortcut={touch ? null : shortcutLabel("photo.edit")}
+                onClick={() => onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem)}
+              />
+            )}
+            {onToggleProof && isPicture && !touch && (
+              <HeaderAction
+                icon={SwatchBook}
+                label={t("lightbox.proof")}
+                shortcut={shortcutLabel("lightbox.proof")}
+                aria-pressed={proofMode}
+                onClick={onToggleProof}
+              />
+            )}
+            {isPicture && (
+              <HeaderAction
+                icon={Contrast}
+                label={t("lightbox.monochrome")}
+                title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+                aria-pressed={monochrome}
+                onClick={() => setMonochrome((active) => !active)}
+              />
+            )}
+            {info && onToggleInfo && (
+              <HeaderAction
+                icon={Info}
+                label={t("lightbox.info")}
+                shortcut={touch ? null : shortcutLabel("lightbox.info")}
+                aria-pressed={showInfo}
+                data-testid="lightbox-info-toggle"
+                onClick={onToggleInfo}
+              />
+            )}
+            {isPicture && !touch && (
+              <HeaderAction
+                icon={Pin}
+                label={t("lightbox.pinControls")}
+                title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
+                aria-pressed={controlsPinned}
+                onClick={() => {
+                  if (controlsPinned) setControlsRevealed(true);
+                  setControlsPinned(!controlsPinned);
+                }}
+              />
+            )}
+          </div>
           {touch ? null : (
-            <OverlayButton data-lightbox-dismiss onClick={motion.close}>
+            <OverlayButton data-lightbox-dismiss aria-label={t("lightbox.back")} onClick={motion.close}>
               <X className="h-4 w-4" />
             </OverlayButton>
           )}
@@ -1169,14 +1141,15 @@ export default function Lightbox({
           className="pointer-events-none flex shrink-0 items-center justify-center gap-3 py-3"
           onClick={(event) => event.stopPropagation()}
         >
-          <ActionPill
-            icon={Monitor}
-            label={t("lightbox.editOnComputer")}
-            className="pointer-events-auto"
+          <button
+            type="button"
+            className="pointer-events-auto inline-flex h-9 items-center gap-2 rounded-full border border-white/12 bg-black/26 px-3 text-[12px] font-medium text-white/80 transition-colors hover:border-white/18 hover:bg-black/36 hover:text-white"
             data-testid="lightbox-pass-on"
             onClick={onPassOn}
-          />
-          {slideshowControls}
+          >
+            <Monitor className="h-3.5 w-3.5" />
+            {t("lightbox.editOnComputer")}
+          </button>
         </div>
       ) : null}
       {isPicture && !onPassOn && (
@@ -1226,7 +1199,6 @@ export default function Lightbox({
           >
             {formatPercent(viewRef.current?.scale || 1)}
           </button>
-          {slideshowControls}
         </div>
       )}
       <Filmstrip items={items || []} index={clampedIndex} onPick={(i) => onIndexChange?.(i)} hidden={!!proofMode} />
