@@ -576,3 +576,21 @@ it("reference rankings stay in memory, narrow facets and are never saved as a sm
   expect(rulesFromScope(scope)).toBeNull();
   expect(browseScopeKey(scope)).not.toBe(browseScopeKey({ ...scope, base: { visual_ids: ["photo-a", "photo-b"] } }));
 });
+
+it("unpacks complete gallery indexes only while the view is current", async () => {
+  const options = { expanded: true, dense: true, isCurrent: () => true };
+  const text = JSON.stringify({
+    fields: ["asset_id", "exists_on_disk", "height", "width", "meta_capture_time", "added_at", "preview_path", "source_local"],
+    rows: [["山", 0, 30, 50, null, "today", null, false], ["b", 1, null, null, "2024", "now", "/t", true]],
+  });
+  const page = await readGalleryRows(async () => text, options);
+  expect(page.served).toBe(2);
+  expect(page.complete).toEqual([]);
+  expect(page.rows[0]).toEqual({
+    asset_id: "山", exists_on_disk: false, added_at: "today", preview_path: null, source_local: false,
+    image_metadata: { width: 50, height: 30, capture_time: null }, indexed: true,
+  });
+  expect(page.rows[1].exists_on_disk).toBe(true);
+  expect((await readGalleryRows(async () => '{"fields":[],"rows":[]}', options)).rows).toEqual([]);
+  expect(await readGalleryRows(async () => "stale", { ...options, isCurrent: () => false })).toBeNull();
+});

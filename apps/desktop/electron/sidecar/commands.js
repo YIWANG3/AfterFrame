@@ -45,7 +45,16 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
 
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
-function createSidecarCommands(callJson, callJsonOneShot = callJson) {
+function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
+  // Avoid cloning and freezing tens of thousands of nested objects through
+  // Electron's context bridge. Windowed reads can mix complete and compact rows.
+  function gallery(argv, { fullWindow, ids, galleryIndex, packedIndex }) {
+    argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
+    if (packedIndex && galleryIndex && !fullWindow && !ids && callText) {
+      return callText([...argv, "--packed-index"]).then((text) => text || []);
+    }
+    return callJson(argv).then((rows) => rows || []);
+  }
   const searches = new Set();
   return {
     // ── Browse / read ────────────────────────────────────────────────────
@@ -63,7 +72,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     },
     // `fullWindow` { start, count } and `ids`: the grid's refresh while an
     // import runs (liveRefreshArgv below).
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex } = {}) {
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex, packedIndex } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
@@ -75,8 +84,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
-      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
-      return callJson(argv).then((rows) => rows || []);
+      return gallery(argv, { fullWindow, ids, galleryIndex, packedIndex });
     },
     // Whether the originals of these photos are there now:
     // { asset_id: { image_path, state, source_changed } }, state one of
@@ -163,7 +171,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // A folder takes the same search text and facet filters the library does.
     // `includeDescendants` reads the folders under it too, each photo once.
-    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids, galleryIndex } = {}) {
+    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids, galleryIndex, packedIndex } = {}) {
       const argv = [
         "browse-collection",
         "--collection-id", String(collectionId),
@@ -174,8 +182,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (search) argv.push(`--search=${search}`);
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
-      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
-      return callJson(argv).then((rows) => rows || []);
+      return gallery(argv, { fullWindow, ids, galleryIndex, packedIndex });
     },
 
     // `catalogSource`: the Inspector's, which answers an original off the

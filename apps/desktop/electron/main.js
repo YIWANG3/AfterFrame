@@ -215,7 +215,7 @@ const stopResidentSidecar = sidecarTransport.stopResident;
 
 // Domain-verb command layer — the only place argv is assembled. IPC handlers
 // and MCP tools both receive this instead of building commands by hand.
-const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot);
+const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot, sidecarTransport.callAsync);
 
 // Image write-back with the original's EXIF/XMP, and the background-task
 // starters — see ./imageMetadata.js and ./tasks.js. Both reach the ipc/mcp

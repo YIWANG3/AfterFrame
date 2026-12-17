@@ -502,7 +502,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
-      const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters };
+      const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters, packedIndex: true };
       const browse = (read) => target.collectionId
         ? api.browseCollection(target.collectionId, {
           ...options, includeDescendants: target.includeDescendants !== false, ...read,
