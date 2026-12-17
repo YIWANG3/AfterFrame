@@ -23,6 +23,12 @@ files here beyond `logos.json`.
 > trademarks + user-import only" or obtain licensing. See
 > `docs/frame-watermark-plan.md` → "⚠️ 授权".
 
+## Hasselblad Christmas watermark
+
+`hasselblad/christmas.svg` combines the existing Hasselblad wordmark with
+vector lettering, stars and points laid out from a contributor-supplied
+reference. The background is transparent. The original photo is not bundled.
+
 ## Where the logos added in 2026-10 come from
 
 Downloaded 2026-10-01 after a census of sources (docs/brand-logo-census.md).
