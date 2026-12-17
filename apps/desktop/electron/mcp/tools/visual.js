@@ -11,6 +11,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "find_similar",
+      effect: "read",
       description:
         "Photos that look like one, nearest first: another export of the same picture, a crop, the next frame " +
         "of a burst, then the same scene. `distance` is the feature-print distance (under 0.3: the same picture; " +
@@ -32,6 +33,7 @@ module.exports = (ctx) => {
     },
     {
       name: "list_lookalikes",
+      effect: "read",
       description:
         "Groups of photos that look the same (re-exports, re-encodes, crops), largest first, with their asset ids. " +
         "Not byte-identical files: get_asset's `duplicates` lists those. The user sees these as the sidebar's Look-alikes.",
@@ -50,6 +52,7 @@ module.exports = (ctx) => {
     },
     {
       name: "index_lookalikes",
+      effect: "modify",
       description:
         "Hash every photo the look-alike index has not seen (and, on a Mac, take its Vision feature print). " +
         "The app does this after each import; call it on a library that predates the index, or with force to " +

@@ -108,6 +108,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "get_editor_capabilities",
+      effect: "read",
       description:
         "Enumerations for the rendering tools: frame template ids, canvas ratios (frame_ratios) and the cameras a " +
         "mockup template can show (frame_cameras) for apply_frame, collage template ids per " +
@@ -122,6 +123,7 @@ module.exports = (ctx) => {
     },
     {
       name: "render_collage",
+      effect: "add",
       description:
         "Compose photos into collage pages with the app's collage renderer: the same layouts and drawing as its " +
         "collage tool. Each cell is drawn from the photo's original file (a RAW from its HD preview). " +
@@ -209,6 +211,7 @@ module.exports = (ctx) => {
     },
     {
       name: "add_text",
+      effect: "add",
       description:
         "Add one text block to a new version of a photo. The block center (x,y) uses fractions of the upright " +
         "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. With the app window open this " +
@@ -253,6 +256,7 @@ module.exports = (ctx) => {
     },
     {
       name: "edit_asset",
+      effect: "add",
       description:
         "Composite edit on one photo using the app's editor pipeline: geometry (crop rect / rotation / flip), " +
         "canvas margins with background color, and overlay layers (text with font/color/outline/glow/shadow, " +
@@ -351,6 +355,7 @@ module.exports = (ctx) => {
     },
     {
       name: "apply_frame",
+      effect: "add",
       description:
         "Apply a photo frame / EXIF watermark template (the app's Frame presets: borders and bars with camera, " +
         "lens and exposure text plus brand logo, polaroid, captions over the photo; margins made from the photo blurred or " +

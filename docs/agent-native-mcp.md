@@ -1,5 +1,17 @@
 # AfterFrame Agent Native 设计：内嵌 MCP Server
 
+### 工具标题与操作提示（#449）
+
+客户端每次调用 `tools/list` 都会拿到当前界面语言的 `title` 和 `annotations.title`。工具名、调用方式和权限保持不变。添加工具时，在定义里填写 `effect`，并在 `src/i18n/locales/{en,zh-CN}/mcp.json` 里用工具名添加标题。
+
+| 工具能做的操作 | effect | readOnlyHint | destructiveHint |
+| --- | --- | --- | --- |
+| 只查询，例如查看选片 | read | true | false |
+| 只新增，例如导出副本或生成编辑版本 | add | false | false |
+| 可能改变已有数据、选择或任务状态 | modify | false | true |
+
+按工具支持的全部参数判断。例如 `manage_collections` 可以删除合集。`search_assets` 按原件是否缺失筛选时会更新文件状态，还可能合并跨磁盘移动产生的两条记录。这两个工具都用 `modify`。提示供客户端展示和判断风险，不能替代授权检查。
+
 ### MCP 单段文字（#524 F5）
 
 有应用窗口时，`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，和旧版 Pillow 的像素可能有差别。中文等缺字的回退也和编辑器一致。

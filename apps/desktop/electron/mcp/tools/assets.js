@@ -14,6 +14,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "update_assets",
+      effect: "modify",
       description:
         "Batch-edit asset metadata: set star rating (0-5, 0 clears), the pick/reject flag, the description, and/or add/remove tags. " +
         "The app UI refreshes automatically. Tags power search; ratings and flags power filters and smart collections. " +
@@ -99,6 +100,7 @@ module.exports = (ctx) => {
     },
     {
       name: "manage_tags",
+      effect: "modify",
       description:
         "Tag and tag group management (list_tags shows the current state). Actions: 'create_group' (name, optional ai_fill: whether " +
         "AI annotation may put tags in it, default true); 'rename_group' (group_id, name); 'set_group_ai_fill' (group_id, ai_fill); " +
@@ -166,6 +168,7 @@ module.exports = (ctx) => {
     },
     {
       name: "crop_assets",
+      effect: "add",
       description:
         "Crop / rotate / flip photos. Two modes: (1) `ratio` (e.g. '4:3', '1:1') with optional gravity — " +
         "aspect-ratio crop; (2) `rect` (normalized 0-1 {x,y,w,h}) and/or quarter_turns / free_angle / " +
@@ -273,6 +276,7 @@ module.exports = (ctx) => {
     },
     {
       name: "export_assets",
+      effect: "add",
       description:
         "Export photos out of the library to a folder on disk — optionally resized (max_edge) and/or transcoded " +
         "(jpeg/png/webp). EXIF is preserved. Use for 'export these to ~/Desktop/xx at 2048px' style requests. " +
@@ -317,6 +321,7 @@ module.exports = (ctx) => {
     },
     {
       name: "delete_assets",
+      effect: "modify",
       description:
         "Remove assets from the catalog (records, previews, version-stack membership). The original image files " +
         "on disk are NOT touched; files AfterFrame made inside the catalog (edits, collages, frames in <catalog>/derived) " +
@@ -340,6 +345,7 @@ module.exports = (ctx) => {
     },
     {
       name: "set_asset_location",
+      effect: "modify",
       description:
         "Set or clear a photo's location pin. action 'set' writes a manual location (lat/lng — overrides EXIF " +
         "and AI guesses); 'clear' removes the pin (EXIF GPS, if the file has any, comes back); " +
@@ -386,6 +392,7 @@ module.exports = (ctx) => {
     },
     {
       name: "generate_previews",
+      effect: "modify",
       description:
         "Generate preview thumbnails for specific assets — 'hd' (2000px) before view_assets on detail-critical " +
         "work, or 'standard' (512px) to repair missing/stale thumbnails (force-regenerates).",

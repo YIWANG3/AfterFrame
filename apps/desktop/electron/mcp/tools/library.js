@@ -11,6 +11,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "manage_collections",
+      effect: "modify",
       description:
         "Collections management. Two kinds: a manual collection holds photos you add to it; a SMART collection is a saved " +
         "filter that fills itself and stays current (e.g. 5-star photos from the last 30 days). " +
@@ -125,6 +126,7 @@ module.exports = (ctx) => {
     },
     {
       name: "import_directory",
+      effect: "modify",
       description:
         "Import media into the catalog. `image_dirs` are folders/files of processed images (JPEG, HEIF, TIFF, PSD and the like) and videos; " +
         "`raw_dirs` are folders of RAW camera files. Provide either or both. Starts an import job " +
@@ -189,6 +191,7 @@ module.exports = (ctx) => {
     },
     {
       name: "maintain_library",
+      effect: "modify",
       description:
         "Library housekeeping. Actions: 'verify_assets' — sweep for missing/changed originals (scope all|missing); " +
         "'refresh_from_disk' (asset_ids) — re-read metadata and regenerate previews after files changed on disk; " +
@@ -287,6 +290,7 @@ module.exports = (ctx) => {
     },
     {
       name: "raw_pairing",
+      effect: "modify",
       description:
         "Manual RAW↔JPEG pairing. Actions: 'list_pending' — processed images whose RAW match is ambiguous " +
         "(each with candidate RAW assets); 'confirm_match' (image_path, raw_asset_id) — confirm which RAW " +
