@@ -1225,7 +1225,17 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
 // 173's 9b holds to the file's), on the output's box on the screen at its density, as the
 // stage stretches the plan's artboard over that box and viewShot gives the stage: its raw
 // picture, its px per css px, and the page rect of the output. On the export's lattice (R5's
-// C5b) the stage's own plan at its width, W × H where stageRect has it, not resized.
+// C5b) the stage's own plan at its width, W × H where stageRect has it, not resized. Off it
+// (past the photo's own width, as 14 to 16's photos 41 px wide), the box the stage stretches the
+// plan over is the output's put on the screen's px edge by edge (PlanCanvas's canvas, and
+// LayerCanvas's view of it): the plan drawn W × H of those px and read one to one, as viewShot
+// reads the stage. Over the layout's own box, a part of a px off and read by its width's
+// px per css px both ways, the plan was read lower than the stage draws it, by up to a screen px
+// and a half at the bottom (16's wash 1.51 css px in the Mac mini's 1440 × 920 at DPR 1, CI
+// 2026-12-17). What is left there, a screen px at an edge (16's wash 0, -1, 0, -1 css px, its
+// hot zone 0.78 at most; 0 or 1 in the other windows), is the reference's: renderPreviewAt
+// takes no height, so the plan is drawn at one scale (553 × 691 there) and its rows resampled
+// to the canvas's (692).
 async function drawnOnScreen() {
   const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
   const { outputRect: out, stageRect, stageLattice } = await state();
@@ -1234,9 +1244,22 @@ async function drawnOnScreen() {
     const raw = await previewRaw(ctx.window, null, { width: stageLattice.W, layers: true });
     return { raw, k: stageLattice.W / board.width, box: board, drawnAt: [raw.width, raw.height] };
   }
-  const board = { x: view.x + out.x, y: view.y + out.y, width: out.width, height: out.height };
-  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
-  const [W, H] = [Math.round(board.width * dpr), Math.round(board.height * dpr)];
+  const canvas = ctx.window.locator("canvas[data-plan-canvas]");
+  const board = await canvas.boundingBox();
+  const { dpr, W, H } = await canvas.evaluate((c) => ({ dpr: window.devicePixelRatio, W: c.width, H: c.height }));
+  // The stage's canvas: the output's box on the screen's px, as many of them as it covers.
+  // Its corner on the screen px nearest the layout's (PlanCanvas's `at`, as LayerCanvas puts
+  // its view), half a screen px either way; its right and bottom take its size's rounding as
+  // well, a screen px.
+  const layout = { x: view.x + out.x, y: view.y + out.y, width: out.width, height: out.height };
+  const edges = [
+    ["left", board.x, layout.x, 0.5], ["top", board.y, layout.y, 0.5],
+    ["right", board.x + board.width, layout.x + layout.width, 1], ["bottom", board.y + board.height, layout.y + layout.height, 1],
+  ];
+  for (const [side, at, of, px] of edges) {
+    expect(Math.abs(at - of), `the stage's canvas's ${side} edge, within ${px} screen px of the output's`).toBeLessThanOrEqual(px / dpr + 1e-3);
+  }
+  expect([W, H], "its px, the screen's").toEqual([Math.round(board.width * dpr), Math.round(board.height * dpr)]);
   const own = (await previewRaw(ctx.window, 1)).width;
   const drawn = await previewRaw(ctx.window, W / own, { layers: true });
   const raw = await resizedRaw(drawn, W, H);
