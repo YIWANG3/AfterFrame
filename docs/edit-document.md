@@ -1142,7 +1142,7 @@ Executor = {
 ### 6.7 必须保留 DOM 的部分（同上一版 5.3）
 
 - 交互叠加层：`CropOverlay`（遮罩、手柄、网格）、`AngleRuler`、`SplitOverlay`、`StickerRegionOverlay`、`SelectionHandles` 与对齐线、图层命中框。
-- 正在编辑的那个文字图层的 contentEditable。R5 起它是透明的，只提供光标和选区；字形由画布画，位置来自画布的测量，所以编辑中和失焦后的像素相同。
+- 正在编辑的那个文字图层的 contentEditable。R5 起它是透明的，只提供光标和选区；字形由画布画，位置来自画布的测量，所以编辑中和失焦后字的像素相同。R5 的 C5c 起（产品负责人 2026-12-16 拍板，照 Sketch）编辑中的那个文字不画阴影、发光和描边，打完字（失焦、Esc）才画上；填充几乎透明的（不透明度 ≤ 10，渐变时两端都 ≤ 10）照 Figma 留着描边。填充、底框、下划线、删除线、不透明度照旧。由合成器的 `view.editing` 和 `render/editedLook.js` 画，只是舞台的显示，文档和存的文件不变。
 - R5 之前所有图层的绘制（`TextCanvas` 的 `TextLayerEl`、`StickerLayerEl`、`OverlayLayerEl`）。
   - 它们吃的还是 v1 的显示单位（输出上：裁剪加留白，位置是画板的比例，尺寸按画板的宽），写回经 `displayBasisRef`。R4 起（C2，方案甲）换算从文档来：`doc/shownBasis.js` 的 `shownBasisOf({ geometry, s1, layout })` 读照片节点的几何、撤销历史的 `s1`（`transition.s1`）和 `transition.layoutOf(doc)`，不看 2200 px 的预览、缩放、平移、DPR、窗口；记忆的键是 `basisKeyOf` 加裁剪的 `cx`、`cy`、`w`、`h`、`s1`、排版的尺寸和照片框的位置。`imageMath.js` 的 `layersToDisplay`、`layersFromDisplay`、`convertLayersBasis`、`rescaleLayerSize`（连同 `contentGeom` 那一串、`displayScale`、`styleBasisOf`）删了；`doc/testing/todaysFrame.js` 留一份冻结的 `layersFromDisplay` 当「今天的边框」的参照。文字面板的样式键是 `[transition.sizeBasis(doc), shownBasis.k].join()`。面板、画布上的数和 R4 之前（按预览换）差约 1e-4（相对：尺寸 9.5e-5，画板上的位置 7.4e-5，画板外 4.4e-4），舞台上不到一个像素；150 左右以上的尺寸最后一位可能变。检查器的参照 `inspect/inspected.reference.json` 一个数没改。
   - 贴纸描边在 R4 统一成一个算法（C1，F19）：`render/stickerOutline.js`，把图沿一个和描边一样宽的圆画 24 次（每 15° 一次，`OFFSETS`），有墨的地方涂描边色，图盖在上面；四边留 `outlinePad(px) = ceil(px) + 4`。保存（`drawLayers`）、库的烘焙（`bakeOutline`）、抠图面板的预览（`OutlinePreview`，按真实粗细画，不再是存下来的「长边 / 400」倍）和舞台都用它；保存和烘焙的调用序列和 R4 之前一字不差（`stickerOutline.test.js` 冻住），同一份文档存出来逐字节不变。
@@ -2116,6 +2116,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 测试：`173-preview-export-parity` 把图层并进 `renderPreviewAt`；新用例「编辑中与失焦后像素相同」「光标落在画布字形之间」；`113-font-kerning`、`115-focus-layers`、`41-text-layer-panel`、`19-editor-layers`；拖动帧时间预算。
 - 行为：预览里的文字、贴纸与导出用同一套画法，编辑中也是。
 - C5b（产品负责人 2026-12-16 拍板「改产品，按导出格子画」）：有边框时舞台画 W 宽的导出的格子（W 是画板在屏幕上的设备像素宽），一比一，和存成 W 宽的文件逐像素一样（`render/stageLattice.js`、`state/useStageWidth.js`，计划见 `{ kind: "view", width }` 一条）。缩放、改窗口大小、开关图层面板时两张画布按同一个映射拉到排版的框上，停 150 ms 后换到新格子，底图画一次、图层按新密度做一次；平移不换格子。画板的高度和排版的框差一两个设备像素（竖幅最多三个），底边每个手势动两次（第一下和停下）。超过照片原尺寸、长边过 4096 或过 16 MP 时照旧拉伸（C6 裁到视口以前）。没边框的舞台不变；存的文件不变。界面缩放不是 100% 时底图画布和图层画布一样落在设备像素上。
+- C5c（产品负责人 2026-12-16 拍板，细节照 Figma、Sketch）：打字时舞台画的那个文字不带阴影、发光和描边，打完字才画上（Sketch 的做法）；填充几乎透明（不透明度 ≤ 10，渐变时两端都 ≤ 10）的留着描边（Figma 的做法），不然只剩光标。从双击（回车、新建）进去到失焦或 Esc，每一次画都这样：当场画、按住时、停下、有边框时在导出格子上、深度遮罩后面。打字时撤销、重做、Agent 开关的效果当场进文档，打完字才画。带效果的那张图留着，Esc 或没改字退出时直接画它，不重做。main 打字时 DOM 编辑框用 CSS 的 filter、textShadow 当场画发光和阴影；R5 的 C5 起在画布上连描边一起画。只改舞台的显示，文档和存的文件不变（185 第 14 到 17 条守舞台，第 16 条打字时开的效果存进文件）。
 
 ### T1 测试后门只在 e2e 里装（2026-12-15 审查的 MH-1、MH-2、MD-26、MH-11、MH-14、MD-12、MD-25）
 - 依赖：R5。R5 往后门里又加了 `getLayerCanvas`、`renderPreviewAt` 的 `layers` 和合成器的计数，在它之后收一次。
