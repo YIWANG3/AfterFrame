@@ -344,6 +344,23 @@ describe("LayerCanvas", () => {
     expect(views()).toHaveLength(3);
   });
 
+  it("settled on a lattice whose sticker with an outline is a hair larger (a frame's margins rounding apart), makes it at once, not held; resized after, held", async () => {
+    const at = (scale) => [{ id: "s", layer: outlined(scale) }, { id: "t", layer: text }];
+    const nodes = at(0.2);
+    await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 }, settled: true });
+    await show({ nodes, rect: { x: 80, y: 40, width: 660, height: 440 }, settled: false });
+    expect(views()).toHaveLength(1);
+    // The settle brings the plan at the new width: the sticker's scale a hair from what it was.
+    await show({ nodes: at(0.20003), rect: { x: 80, y: 40, width: 660.5, height: 440 }, settled: true });
+    expect(views()).toHaveLength(2);
+    expect(views()[1].hold).toBe(null);
+    await wait(1000);
+    expect(views()).toHaveLength(2);
+    // Risk 18's hold is still there for a sticker resized while the stage is settled.
+    await show({ nodes: at(0.25), rect: { x: 80, y: 40, width: 660.5, height: 440 }, settled: true });
+    expect([...views().at(-1).hold]).toEqual(["s"]);
+  });
+
   it("with risk 1's fallback, does not stretch by CSS what the stage's own size changed with (the window): draws it held", async () => {
     const nodes = [{ id: "t", layer: text }];
     await show({ nodes, rect: { x: 100, y: 50, width: 600, height: 400 } });

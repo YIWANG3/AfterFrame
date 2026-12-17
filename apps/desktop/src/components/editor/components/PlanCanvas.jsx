@@ -501,7 +501,10 @@ export function LayerCanvas({
         sizes.current.set(id, [now_, -Infinity]);
         continue;
       }
-      if (had[0] !== now_) sizes.current.set(id, [now_, now]);
+      // At the stage's settle a sticker's size moves with the lattice (a frame's margins round
+      // apart from one width to the next, by a hair): that is not a resize, and it is made at
+      // its size at once with the rest, not held RESIZE_SETTLE_MS more.
+      if (had[0] !== now_) sizes.current.set(id, [now_, settles ? -Infinity : now]);
       const at = sizes.current.get(id)[1];
       // A text only while its handle resizes it: a size set in a panel is made at once.
       if (now - at < RESIZE_SETTLE_MS && (sticker || resizing === id)) {
