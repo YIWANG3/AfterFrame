@@ -42,30 +42,27 @@ export default function Slideshow({ show, onStart, onClose }) {
     <div
       role="group"
       aria-label={t("slideshow.name")}
-      className="pointer-events-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-black/40 p-0.5 text-white"
-      onClick={(event) => event.stopPropagation()}
+      className="flex items-center"
     >
-      <button
-        type="button"
-        className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium hover:bg-white/15"
-        title={label}
-        aria-label={label}
-        onClick={show ? show.toggle : onStart}
-      >
-        <Icon className="h-3.5 w-3.5" />
-        <span className="max-[360px]:sr-only">{show ? label : t("slideshow.name")}</span>
-      </button>
+      {/* Add Stop to the left so Play and Pause stay under the same pointer. */}
       {show && (
         <button
           type="button"
-          className="grid h-8 w-8 place-items-center rounded-full hover:bg-white/15"
           aria-label={t("slideshow.stop")}
           title={t("slideshow.stop")}
           onClick={onClose}
         >
-          <Square className="h-3.5 w-3.5" />
+          <Square className="h-3.5 w-3.5 fill-current" />
         </button>
       )}
+      <button
+        type="button"
+        title={label}
+        aria-label={label}
+        onClick={show ? show.toggle : onStart}
+      >
+        <Icon className={ended ? "h-4 w-4" : "h-4 w-4 fill-current"} />
+      </button>
     </div>
   );
 }

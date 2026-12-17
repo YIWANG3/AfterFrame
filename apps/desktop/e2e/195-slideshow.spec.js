@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, atCiWindow } = require("./helpers/app");
 const { clickLightboxControl, lightbox } = require("./helpers/lightbox");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -16,6 +16,54 @@ async function fromMenu(w, card) {
   await card.click({ button: "right" });
   await w.getByTestId("gallery-context-menu").getByText("Play slideshow", { exact: true }).click();
 }
+
+test("play stays at the top right with room for Stop, the filename and Details", async () => {
+  const ctx = await launchApp({ testName: "slideshow-header" });
+  const { app, window: w, userDataDir } = ctx;
+  try {
+    await atCiWindow(ctx, async () => {
+      // A maximized Inspector leaves the least room beside Details.
+      const handle = w.locator('.pane-resize-handle[data-value^="-"]');
+      await expect(handle).toBeVisible();
+      const edge = await handle.boundingBox();
+      await w.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+      await w.mouse.down();
+      await w.mouse.move(edge.x - 150, edge.y + edge.height / 2, { steps: 5 });
+      await w.mouse.up();
+      await expect(handle).toHaveAttribute("data-value", "-420");
+      await w.evaluate(() => window.mediaWorkspace.setUiScale(1.25));
+      await w.waitForFunction(() => innerWidth < 830);
+      await galleryCards(w).and(w.locator('[data-asset-type="image"]')).first().dblclick();
+      await clickLightboxControl(w, w.getByTestId("lightbox-info-toggle"));
+      const pane = w.getByTestId("lightbox-info");
+      await expect(pane).toBeVisible();
+      const play = action(w, "Play slideshow");
+      const start = await play.boundingBox();
+      const close = await lightbox(w).locator("[data-lightbox-dismiss]").boundingBox();
+      expect(start.y + start.height / 2).toBeCloseTo(close.y + close.height / 2, 0);
+      expect(start.x + start.width).toBeLessThan(close.x);
+      expect(close.x + close.width).toBeLessThan((await pane.boundingBox()).x);
+
+      await clickLightboxControl(w, play);
+      const pause = action(w, "Pause");
+      await expect(pause).toBeVisible();
+      expect(await pause.boundingBox()).toEqual(start);
+      const name = await title(w).boundingBox();
+      const stop = await action(w, "End slideshow").boundingBox();
+      expect(name.width).toBeGreaterThan(80);
+      expect(name.y).toBeGreaterThanOrEqual(stop.y + stop.height);
+      expect(name.x + name.width).toBeLessThan((await pane.boundingBox()).x);
+      const position = await lightbox(w).locator("[data-lightbox-position]").boundingBox();
+      expect(position.y).toBeGreaterThanOrEqual(name.y + name.height);
+      await w.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+      await expect(action(w, "Resume")).toBeVisible();
+      await clickLightboxControl(w, action(w, "End slideshow"));
+      await expect(lightbox(w)).toHaveCount(0);
+    });
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
 
 test("a noncontiguous selection plays in order, pauses, ends and replays", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "slideshow-selection" });
