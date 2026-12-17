@@ -558,6 +558,88 @@ describe("layerCompositor", () => {
     });
   });
 
+  // R5's C5c (editedLook.js): the text typed in drawn without its shadow, glow and stroke.
+  describe("the text typed in (view.editing)", () => {
+    const stroke = { strokeEnabled: true, strokeWidth: 6, strokeColor: "#ff00ff" };
+    const full = (fields) => text({ ...shadow, ...glow, ...stroke, ...fields });
+    const plain = (fields) => full({ shadow: false, glow: false, strokeEnabled: false, ...fields });
+    // A shadow or a glow pressed, a stroke drawn: none in a log of plain pictures.
+    const effects = (log) => log.filter(([, method]) => method === "shadowColor" || method === "shadowBlur" || method === "strokeText");
+
+    it("draws it as a text with none of them is drawn, call for call (no shadows pressed, no stroke's room about it); the others as they are", () => {
+      const nodes = [node(full({ id: "t" })), node(full({ id: "u", y: 0.2 }))];
+      const typed = setup();
+      const from = typed.r.log.length;
+      expect(typed.comp.compose(typed.ctx, nodes, { ...typed.view, editing: "t" }).rasters).toBe(2);
+      const without = setup();
+      const start = without.r.log.length;
+      expect(without.comp.compose(without.ctx, [node(plain({ id: "t" })), nodes[1]], without.view).rasters).toBe(2);
+      // Every canvas made and every call, on the target and off it.
+      expect(since(typed.r, from)).toEqual(since(without.r, start));
+      // u's shadows and stroke are there (t's are not: the log is that of t without them).
+      expect(effects(since(typed.r, from)).length).toBeGreaterThan(0);
+    });
+
+    it("draws its picture of before again once it is no longer typed in with its words as they were: none made, nothing drawn but on the target", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(full({ id: "t" }))];
+      let from = r.log.length;
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(1);
+      const before = onTarget(since(r, from));
+      expect(comp.compose(ctx, nodes, { ...view, editing: "t" }).rasters).toBe(2);
+      from = r.log.length;
+      expect(comp.compose(ctx, nodes, { ...view, editing: null })).toEqual({ draws: 3, rasters: 2, settled: true });
+      expect(elsewhere(since(r, from))).toEqual([]);
+      expect(onTarget(since(r, from))).toEqual(before);
+      expect(comp.stats().rasters).toBe(2);
+    });
+
+    it("draws its draft in that look too; once the document has the words and it is no longer typed in, with them", () => {
+      const { r, ctx, comp, view } = setup();
+      comp.compose(ctx, [node(full({ id: "t", text: "Hello" }))], view);
+      comp.setDraft("t", "Hello typed");
+      let from = r.log.length;
+      expect(comp.compose(ctx, [node(full({ id: "t", text: "Hello" }))], { ...view, editing: "t" }).rasters).toBe(2);
+      const typed = since(r, from);
+      expect(typed.some(([, method, words]) => method === "fillText" && words === "Hello typed")).toBe(true);
+      expect(effects(typed)).toEqual([]);
+      // Done: the document has the words, the text no longer typed in: made with its effects.
+      from = r.log.length;
+      expect(comp.compose(ctx, [node(full({ id: "t", text: "Hello typed" }))], view).rasters).toBe(3);
+      const done = since(r, from);
+      expect(effects(done).some(([, method, words]) => method === "strokeText" && words === "Hello typed")).toBe(true);
+      expect(effects(done).some(([, method]) => method === "shadowBlur")).toBe(true);
+      expect(comp.stats().drafts).toEqual({});
+    });
+
+    it("makes it in that look while all is held (a zoom), not stretched from its picture with effects; held in that look after", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(full({ id: "t" }))];
+      comp.compose(ctx, nodes, view);
+      let from = r.log.length;
+      expect(comp.compose(ctx, nodes, { ...view, hold: true, editing: "t" }).rasters).toBe(2);
+      const made = since(r, from);
+      expect(effects(made)).toEqual([]);
+      // Its look's picture drawn stretched as the zoom goes on: none made.
+      from = r.log.length;
+      expect(comp.compose(ctx, nodes, { width: W * 1.25, height: H * 1.25, hold: true, editing: "t" }).rasters).toBe(2);
+      expect(drawnOnTarget(since(r, from))).toEqual(drawnOnTarget(made));
+      expect(comp.stats().nodes[0]).toMatchObject({ density: W, stale: true });
+    });
+
+    it("draws a sticker named as typed in as it is: it has no such look", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(sticker({ id: "s", ...glow, ...shadow }))];
+      let from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      const own = since(r, from);
+      const other = setup();
+      from = other.r.log.length;
+      other.comp.compose(other.ctx, nodes, { ...other.view, editing: "s" });
+      expect(since(other.r, from)).toEqual(own);
+    });
+  });
+
   describe("the queue (4.2)", () => {
     it("makes pictures as long as the budget lasts, those seen first, and draws one never made not at all", () => {
       let t = 0;

@@ -44,10 +44,17 @@
 // node's words, made in the compose after it is set whatever the budget, and let go of once
 // the document has it. The picture of a draft another has taken the place of is let go of
 // once nothing draws from it: one a key, the words typed are not kept a key at a time.
+//
+// The text typed in (R5's C5c): `view.editing`, its id (or null), is drawn in its look while
+// it is typed in (editedLook.js: no shadow, glow or stroke; a nearly clear fill keeps its
+// stroke), its draft too: a picture of its own, by its own key. Its picture of before is kept
+// as any other is, and drawn again, none made, once it is no longer typed in with its words
+// as they were.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
+import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
 import { applyTextCase, fontWeightOf } from "../textState";
 import {
@@ -309,7 +316,9 @@ export function createLayerCompositor({
     const items = nodes.map(({ id, layer: given }) => {
       const text = given.type !== "overlay" && given.type !== "sticker";
       const draft = text ? drafts.get(id) : null;
-      const layer = draft ? drafted(given, draft) : given;
+      // The text typed in, in its look while it is (R5's C5c).
+      const look = text && id === view.editing ? editedLook(given) : given;
+      const layer = draft ? drafted(look, draft) : look;
       if (layer.type === "overlay") return { id, layer, wash: true };
       const item = { id, layer, at: [view.x + layer.x * view.width, view.y + layer.y * view.height], draft: !!draft };
       if (layer.type === "sticker") {
