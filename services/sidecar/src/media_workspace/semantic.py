@@ -16,6 +16,7 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
+from .catalog import CatalogPaths
 from .db.browse import _status_clause
 from .file_types import is_raw_file
 from .formats import RAW_EXTENSIONS
@@ -35,8 +36,13 @@ _SCOPE = f"""
     JOIN assets ON assets.asset_id=registry.image_asset_id
     LEFT JOIN asset_semantic s ON s.asset_id=assets.asset_id AND s.model=?
         AND s.fingerprint=assets.fingerprint AND s.file_size=assets.file_size AND s.modified_time=assets.modified_time
-    WHERE {_status_clause("all")} AND assets.asset_type='image'
-        AND lower(assets.extension) NOT IN ({','.join('?' for _ in RAW_EXTENSIONS)})
+    WHERE {_status_clause("all")} AND (
+        (assets.asset_type='image' AND lower(assets.extension) NOT IN ({','.join('?' for _ in RAW_EXTENSIONS)}))
+        OR (assets.asset_type='raw' AND (s.asset_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM preview_entries p WHERE p.asset_id=assets.asset_id AND p.kind='preview'
+                AND p.status='ready' AND p.relative_path!=''
+        )))
+    )
 """
 _PARAMS = (MODEL, *sorted(RAW_EXTENSIONS))
 
@@ -144,20 +150,43 @@ def _targets(connection: sqlite3.Connection, payload: dict) -> list[str]:
     return [row[0] for row in connection.execute("SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NULL", _PARAMS)]
 
 
-def _index(connection, asset_id, encoder):
-    row = connection.execute("""SELECT canonical_path, fingerprint, file_size, modified_time
-        FROM assets WHERE asset_id=? AND asset_type='image'""", (asset_id,)).fetchone()
+def _raw_thumbnail(connection: sqlite3.Connection, catalog: CatalogPaths, asset_id: str) -> Path | None:
+    entry = connection.execute("""
+        SELECT relative_path FROM preview_entries
+        WHERE asset_id=? AND kind='preview' AND status='ready'
+    """, (asset_id,)).fetchone()
+    if not entry or not entry[0]:
+        return None
+    # A catalog can come from another machine. Do not follow a crafted entry
+    # or a symlink to an image outside this catalog's thumbnail directory.
+    relative = Path(entry[0])
+    if not relative.parts or relative.parts[0] != catalog.previews_dir.name or ".." in relative.parts:
+        return None
+    root = catalog.root.resolve() / catalog.previews_dir.name
+    path = (catalog.root / relative).resolve()
+    return path if path.is_relative_to(root) else None
+
+
+def _index(connection, asset_id, encoder, catalog):
+    row = connection.execute("""SELECT canonical_path, fingerprint, file_size, modified_time, asset_type
+        FROM assets WHERE asset_id=? AND asset_type IN ('image','raw')""", (asset_id,)).fetchone()
     if row is None:
         return "skipped"
-    path = Path(row["canonical_path"])
+    raw = row["asset_type"] == "raw"
     try:
+        # The existing 512px preview is enough for the 224px encoder input.
+        # Never probe an offline RAW original or trigger full development.
+        path = _raw_thumbnail(connection, catalog, asset_id) if raw else Path(row["canonical_path"])
+        if path is None:
+            return "unavailable"
         before = path.stat()
-        if before.st_size != row["file_size"] or (iso_mtime(path, before) != row["modified_time"] and not any(
-            quick_fingerprint(path, stat_result=before, mode=mode) == row["fingerprint"] for mode in ("head-tail", "head-only")
-        )):
-            return "changed"
-        if is_raw_file(path):
-            return "skipped"
+        if not raw:
+            if is_raw_file(path):
+                return "skipped"
+            if before.st_size != row["file_size"] or (iso_mtime(path, before) != row["modified_time"] and not any(
+                quick_fingerprint(path, stat_result=before, mode=mode) == row["fingerprint"] for mode in ("head-tail", "head-only")
+            )):
+                return "changed"
         with Image.open(path) as source:
             source.draft("RGB", (1024, 1024))
             image = ImageOps.exif_transpose(source).convert("RGB")
@@ -168,8 +197,10 @@ def _index(connection, asset_id, encoder):
     # Runtime failures must fail the job, not be counted as unreadable photos.
     vector = encoder().image(image)
     try:
+        if raw and _raw_thumbnail(connection, catalog, asset_id) != path:
+            return "changed"
         after = path.stat()
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return "unavailable"
     if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
         return "changed"
@@ -184,9 +215,10 @@ def _index(connection, asset_id, encoder):
     return "indexed" if saved.rowcount else "changed"
 
 
-def run_job(connection: sqlite3.Connection, job_id: str) -> dict:
+def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) -> dict:
     encoder = cache(Encoder)
-    return run_local_image_job(connection, job_id, "semantic", _targets, lambda asset_id, _: _index(connection, asset_id, encoder))
+    return run_local_image_job(connection, job_id, "semantic", _targets,
+                               lambda asset_id, _: _index(connection, asset_id, encoder, catalog))
 
 
 def search(connection: sqlite3.Connection, query: str) -> list[str]:

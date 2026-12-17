@@ -3,7 +3,7 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
 const path = require("node:path");
-const { launchApp, closeApp, galleryCards, callToolOk } = require("./helpers/app");
+const { launchApp, closeApp, galleryCards, callToolOk, importAndWait } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 const { directory } = require("../electron/semanticModel");
 
@@ -124,6 +124,40 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
     await w.keyboard.press("Escape");
     await expect(open).toHaveCount(0);
     await expect(keyword).toHaveValue("red");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("a standalone RAW with a thumbnail is eligible even with its original offline", async () => {
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir, catalogDir, mcpPort } = await launchApp({
+    testName: "semantic-raw", catalogFixture: "empty",
+  });
+  try {
+    const folder = path.join(userDataDir, "photos");
+    fs.mkdirSync(folder);
+    const raw = path.join(folder, "alone.dng");
+    fs.copyFileSync(path.join(__dirname, "fixtures/raw/luna-evening.dng"), raw);
+    expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+    await expect(galleryCards(w).first()).toBeVisible();
+    fs.renameSync(raw, raw + ".offline");
+    const status = await w.evaluate(() => window.mediaWorkspace.semanticStatus(true));
+    expect(status).toMatchObject({ total: 1, indexed: 0 });
+    await settings(w);
+    if (!weights) return;
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index", exact: true }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 1 of 1", { timeout: 40_000 });
+    await w.keyboard.press("Escape");
+    await w.getByTestId("semantic-open").click();
+    const input = w.getByTestId("semantic-dialog").getByRole("textbox");
+    await input.fill("月亮");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    await expect(galleryCards(w).first()).toContainText("alone");
+    expect(sqlite(path.join(catalogDir, "catalog.sqlite3"),
+      "SELECT COUNT(*) FROM preview_entries WHERE kind='preview-hd'")).toBe("0");
   } finally {
     await closeApp(app, userDataDir);
   }
