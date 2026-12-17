@@ -7,6 +7,7 @@ import { baseName, fileName } from "../../utils/format";
 import { Group, FieldRow, Toggle, SecondaryButton, IconActionButton } from "./SettingsPrimitives";
 import { settingsGroups } from "../../../features/index.js";
 import { FORMATS } from "../../../shared/formats.mjs";
+import CatalogStorage from "./CatalogStorage";
 import { setRawPairsMode } from "../../hooks/rawPairsNotice";
 
 // What the import takes, from the format registry (the sidecar's
@@ -267,6 +268,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           shown only where its feature is available. */}
       {settingsGroups("library").map(({ id, capability, SettingsGroup }) => (api.can(capability) ? <SettingsGroup key={id} /> : null))}
       <Group title={t("library.cacheStorage")} subtitle={t("library.cacheSummary")}>
+        {catalogPath && api.has("catalogStorage") && <CatalogStorage key={catalogPath} catalogPath={catalogPath} />}
         <AdvancedOptions label={t("library.advancedCache")}>
           <p className="text-[11px] text-muted2">{t("library.cacheSubtitle")}</p>
           <FieldRow label={t("library.depthMaps")} hint={t("library.depthMapsHint")}>
