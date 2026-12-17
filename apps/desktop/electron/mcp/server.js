@@ -10,7 +10,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
-const { createTools } = require("./tools");
+const { createTools, describeTool } = require("./tools");
 const { createRawEditSource } = require("../rawEditSource");
 const { mimeForExport } = require("../../shared/formats.mjs");
 
@@ -223,9 +223,8 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     if (isNotification) return null; // notifications/initialized etc. — ack with 202
     if (method === "ping") return jsonRpcResult(id, {});
     if (method === "tools/list") {
-      return jsonRpcResult(id, {
-        tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-      });
+      const locale = host.locale?.current?.();
+      return jsonRpcResult(id, { tools: tools.map((tool) => describeTool(tool, locale)) });
     }
     if (method === "tools/call") {
       const tool = toolsByName.get(params?.name);

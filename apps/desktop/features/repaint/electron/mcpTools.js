@@ -8,6 +8,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "repaint_asset",
+      effect: "add",
       description:
         "AI image generation on a photo (image-to-image) using the provider configured in the app's Settings → AI: " +
         "restyle, repaint, enhance, upscale per the prompt. The result is registered as a new version in the " +

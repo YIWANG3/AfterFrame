@@ -28,28 +28,54 @@ test("initialize negotiates protocol and ships instructions", async () => {
 
 test("tools/list exposes the full tool surface", async () => {
   const { tools } = await mcpCall(ctx.mcpPort, "tools/list");
-  const names = tools.map((t) => t.name);
-  for (const expected of [
-    "get_catalog_info", "search_assets", "get_asset", "view_assets", "show_in_app",
-    "get_selection", "update_assets", "manage_collections", "annotate_assets",
-    "repaint_asset", "delete_assets", "crop_assets", "export_assets",
-    "import_directory", "get_job_status", "list_active_jobs", "cancel_job",
-    // Phase 1 parity additions (full coverage in 26-mcp-parity.spec.js)
-    "pause_job", "resume_job", "list_people", "get_person", "update_person",
-    "index_people", "browse_map", "set_asset_location", "maintain_library",
-    "raw_pairing", "add_text", "list_tags", "generate_previews",
-    // Phase 2 render-bridge additions (coverage in 28-mcp-render.spec.js)
-    "get_editor_capabilities", "render_collage", "edit_asset", "apply_frame",
-    // Look-alikes (coverage in 78-lookalikes.spec.js)
-    "find_similar", "list_lookalikes", "index_lookalikes",
-    // Tag groups (coverage in 80-tag-groups.spec.js)
-    "manage_tags",
-    // The Statistics page and Find by List (coverage in 26-mcp-parity.spec.js)
-    "get_library_stats", "find_by_list",
-  ]) {
-    expect(names).toContain(expected);
+  const readOnly = [
+    "get_catalog_info", "get_asset", "view_assets", "list_tags",
+    "browse_map", "get_library_stats", "find_by_list", "get_selection", "list_people",
+    "get_person", "find_similar", "list_lookalikes", "get_editor_capabilities",
+    "get_job_status", "list_active_jobs",
+  ];
+  const additive = [
+    "crop_assets", "export_assets", "render_collage", "add_text", "edit_asset",
+    "apply_frame", "repaint_asset",
+  ];
+  // Mixed tools can delete or replace data even if the client only plans
+  // to list collections, browse folders or check RAW pairings.
+  const modifying = [
+    "search_assets", // checking for missing originals can merge records
+    "show_in_app", "update_assets", "manage_tags", "delete_assets", "set_asset_location",
+    "generate_previews", "manage_collections", "import_directory", "maintain_library",
+    "raw_pairing", "annotate_assets", "cancel_job", "pause_job", "resume_job",
+    "update_person", "index_people", "index_lookalikes",
+  ];
+  expect(tools).toHaveLength(40);
+  expect(tools.map((t) => t.name).sort()).toEqual([...readOnly, ...additive, ...modifying].sort());
+  for (const { name, title, annotations } of tools) {
+    expect(title, name).toMatch(/[A-Za-z]/);
+    expect(title).not.toBe(name);
+    expect(annotations, name).toEqual({
+      title, readOnlyHint: readOnly.includes(name), destructiveHint: modifying.includes(name),
+    });
   }
-  expect(tools.length).toBe(40);
+});
+
+test("tools/list follows the app language without changing tool names, schemas or hints", async () => {
+  const { tools } = await mcpCall(ctx.mcpPort, "tools/list");
+  expect(tools.find((t) => t.name === "manage_collections").title).toBe("Manage collections");
+  try {
+    await ctx.window.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    const { tools: chinese } = await mcpCall(ctx.mcpPort, "tools/list");
+    expect(chinese.find((t) => t.name === "manage_collections").title).toBe("管理合集");
+    expect(chinese).toHaveLength(tools.length);
+    for (const [index, tool] of chinese.entries()) {
+      const original = tools[index];
+      expect(tool.title, original.name).toMatch(/[\u4e00-\u9fff]/);
+      expect(tool).toEqual({
+        ...original, title: tool.title, annotations: { ...original.annotations, title: tool.title },
+      });
+    }
+  } finally {
+    await ctx.window.evaluate(() => window.__afterframeTest.setLocale("en"));
+  }
 });
 
 test("search_assets returns the seeded catalog with thumbnail urls", async () => {

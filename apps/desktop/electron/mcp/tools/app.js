@@ -13,6 +13,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "show_in_app",
+      effect: "modify",
       description:
         "Show something to the USER in the AfterFrame window (brings it to front). Default view 'gallery' " +
         "selects the given assets and scrolls to them — prefer this over describing images. Other views hand " +
@@ -43,6 +44,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_selection",
+      effect: "read",
       description:
         "What the user currently has selected in the AfterFrame window. Call this when the user says " +
         "\"these photos\", \"this one\", \"my selection\" etc. Returns asset ids plus names/paths; " +

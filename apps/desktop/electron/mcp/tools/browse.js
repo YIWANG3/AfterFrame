@@ -1,4 +1,4 @@
-// Read-only tools: what is in the catalog and what it looks like.
+// Browsing: what is in the catalog and what it looks like.
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
@@ -17,6 +17,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "get_catalog_info",
+      effect: "read",
       description:
         "Overview of the currently open AfterFrame catalog: path, asset counts, and available search facets " +
         "(camera models, lens models, ISO/aperture/focal ranges, capture-time span). " +
@@ -33,6 +34,9 @@ module.exports = (ctx) => {
     },
     {
       name: "search_assets",
+      // A missing/present filter calls verify-assets. It updates presence
+      // flags and can fold a moved file's two catalog records into one.
+      effect: "modify",
       description:
         "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
@@ -174,6 +178,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_asset",
+      effect: "read",
       description:
         "Full detail for one asset by id: complete EXIF metadata, RAW match status and candidates, " +
         "version siblings in its resource set (crops, AI repaints), duplicates, effective location " +
@@ -202,6 +207,7 @@ module.exports = (ctx) => {
     },
     {
       name: "view_assets",
+      effect: "read",
       description:
         `Return small preview images (max ${VIEW_MAX_ASSETS} per call) so you can visually inspect photos — ` +
         "use after search_assets to judge content, pick the best shots, or confirm which photo the user means.",
@@ -241,6 +247,7 @@ module.exports = (ctx) => {
     },
     {
       name: "list_tags",
+      effect: "read",
       description:
         "The catalog's tags by tag group, with usage counts, pins and aliases (other spellings that resolve to the tag, " +
         "e.g. the Chinese name of an English tag). Built-in groups: weather, season, time, light, subject, place, event, gear, " +
@@ -267,6 +274,7 @@ module.exports = (ctx) => {
     },
     {
       name: "browse_map",
+      effect: "read",
       description:
         "Photo locations for map-style queries: returns {asset_id, latitude, longitude, precision, source} points. " +
         "Scope with the same free-text query as search_assets, and/or a collection. min_precision hides coarse " +
@@ -296,6 +304,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_library_stats",
+      effect: "read",
       description:
         "The library's statistics, as the app's Statistics page shows them: overview (photos, videos, audio, capture span, " +
         "picks and rejects, countries and cities, bytes), gear (cameras and lenses with counts), exposure (focal length, " +
@@ -341,6 +350,7 @@ module.exports = (ctx) => {
     },
     {
       name: "find_by_list",
+      effect: "read",
       description:
         "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's Find by List does: each " +
         "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively, and the " +
