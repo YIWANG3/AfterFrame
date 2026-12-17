@@ -4,11 +4,11 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 
-export function DetailRow({ label, children }) {
+export function DetailRow({ label, children, control = false }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-[3px] text-[12px] leading-[1.4]">
       <div className="shrink-0 text-muted">{label}</div>
-      <div className="min-w-0 break-words text-right text-text">{children}</div>
+      <div className="min-w-0 break-words text-right text-text" data-detail-value={control ? undefined : ""}>{children}</div>
     </div>
   );
 }
