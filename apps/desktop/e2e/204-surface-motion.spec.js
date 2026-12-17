@@ -1,18 +1,24 @@
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+// Popovers expand from the trigger even when flipped, unless the user reduces motion.
+const { launchApp, closeApp, galleryCards, atWindowSize } = require("./helpers/app");
 
 test("toolbar and filter popovers share an entrance anchored on the trigger and respect reduced motion", async () => {
   const { app, window: w, userDataDir } = await launchApp({ testName: "surface-motion" });
   try {
     await w.emulateMedia({ reducedMotion: "no-preference" });
     await expect(galleryCards(w).first()).toBeVisible({ timeout: 15000 });
-    await w.getByTestId("display-mode-trigger").click();
-    const modes = w.getByTestId("display-mode-waterfall").locator("..");
-    await expect(modes).toHaveCSS("animation-name", "popover-in");
-    const duration = await modes.evaluate((el) => getComputedStyle(el).animationDuration);
-    expect(parseFloat(duration)).toBeGreaterThan(0);
-    await w.keyboard.press("Escape");
-    await expect(modes).toHaveCount(0);
+    // The Layout button is deliberately hidden when the toolbar is 640px or
+    // narrower. Give it room, then check filters at the original window size.
+    const duration = await atWindowSize({ app, window: w }, [1440, 900], async () => {
+      await w.getByTestId("display-mode-trigger").click();
+      const modes = w.getByTestId("display-mode-waterfall").locator("..");
+      await expect(modes).toHaveCSS("animation-name", "popover-in");
+      const timing = await modes.evaluate((el) => getComputedStyle(el).animationDuration);
+      expect(parseFloat(timing)).toBeGreaterThan(0);
+      await w.keyboard.press("Escape");
+      await expect(modes).toHaveCount(0);
+      return timing;
+    });
 
     await w.getByRole("button", { name: "Filters" }).click();
     const trigger = w.locator("[data-filter-bar]").getByRole("button", { name: "Camera", exact: true });
