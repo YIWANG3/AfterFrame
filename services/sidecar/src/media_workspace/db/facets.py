@@ -28,6 +28,7 @@ not a facet and lives in browse._search_clause.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -224,6 +225,66 @@ _ORIENTATIONS = ("portrait", "landscape", "square")
 def _orientation(filters: dict) -> list[Clause]:
     picked = [v for v in _values(filters.get("orientation")) if v in _ORIENTATIONS]
     return [_in(_SHOWN_SHAPE, picked)] if picked else []
+
+
+# Reuse the orientation filter's source of truth. Width and height in
+# metadata are stored pixels. A portrait thumbnail can tell us they need
+# swapping, but its own (rounded, scaled) dimensions would lose precision.
+_SHOWN_WIDTH = (
+    "CASE assets.display_shape"
+    " WHEN 'portrait' THEN MIN(assets.meta_width, assets.meta_height)"
+    " WHEN 'landscape' THEN MAX(assets.meta_width, assets.meta_height)"
+    " ELSE assets.meta_width END"
+)
+_SHOWN_HEIGHT = (
+    "CASE assets.display_shape"
+    " WHEN 'portrait' THEN MAX(assets.meta_width, assets.meta_height)"
+    " WHEN 'landscape' THEN MIN(assets.meta_width, assets.meta_height)"
+    " ELSE assets.meta_height END"
+)
+_KNOWN_PIXELS: Clause = (
+    "typeof(assets.meta_width) = 'integer' AND assets.meta_width > 0"
+    " AND typeof(assets.meta_height) = 'integer' AND assets.meta_height > 0", []
+)
+
+
+def _size_range(filters: dict, name: str, expr: str) -> list[Clause]:
+    low, high = filters.get(f"{name}_min"), filters.get(f"{name}_max")
+    minimum = 0 if name == "file_size" else 1
+    for value in (low, high):
+        if value is not None and (type(value) is not int or not minimum <= value < 2**53):
+            raise ValueError(f"Invalid {name} bound")
+    if low is not None and high is not None and low > high:
+        raise ValueError(f"Reversed {name} bounds")
+    out: list[Clause] = []
+    if low is not None:
+        out.append((f"{expr} >= ?", [low]))
+    if high is not None:
+        out.append((f"{expr} <= ?", [high]))
+    return out
+
+
+def _dimensions(filters: dict) -> list[Clause]:
+    bounds = _size_range(filters, "width", _SHOWN_WIDTH) + _size_range(filters, "height", _SHOWN_HEIGHT)
+    return [_KNOWN_PIXELS, *bounds] if bounds else []
+
+
+def _file_size(filters: dict) -> list[Clause]:
+    return _size_range(filters, "file_size", "assets.file_size")
+
+
+def _aspect_ratio(filters: dict) -> list[Clause]:
+    # A 3:2 camera often delivers e.g. 6048 x 4024. Allow 1% on
+    # either side of the requested ratio, without rounding the pixels.
+    options: list[str] = []
+    params: list[object] = []
+    for value in _values(filters.get("aspect_ratio")):
+        if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,5}:[1-9][0-9]{0,5}", value):
+            raise ValueError("Expected a positive width:height ratio")
+        w, h = map(int, value.split(":"))
+        options.append(f"ABS(({_SHOWN_WIDTH}) * ? - ({_SHOWN_HEIGHT}) * ?) * 100 <= ({_SHOWN_HEIGHT}) * ?")
+        params.extend((h, w, w))
+    return [_KNOWN_PIXELS, ("(" + " OR ".join(options) + ")", params)] if options else []
 
 
 def _asset_type(filters: dict) -> list[Clause]:
@@ -513,7 +574,14 @@ def _place_facet(name: str, column: str, *, upper: bool = False) -> Facet:
     return Facet(name, (name,), clauses)
 
 
-def _contains_facet(name: str, expr: str) -> Facet:
+# Keep OCR independent of external annotations. Only text read from the
+# current source belongs to a search, even after an in-place replacement.
+LOCAL_TEXT_SQL = """(SELECT lt.text FROM asset_local_text lt
+    WHERE lt.asset_id = assets.asset_id AND lt.fingerprint = assets.fingerprint
+      AND lt.file_size = assets.file_size AND lt.modified_time = assets.modified_time)"""
+
+
+def _contains_facet(name: str, *expressions: str) -> Facet:
     """Case-insensitive "contains" on one text field. The search box matches
     seven fields at once (a camera name hits as readily as a caption); these
     match exactly one, and can be saved into a smart collection as such."""
@@ -522,7 +590,8 @@ def _contains_facet(name: str, expr: str) -> Facet:
         if not text:
             return []
         escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return [(f"{expr} LIKE ? ESCAPE '\\'", [f"%{escaped}%"])]
+        match = " OR ".join(f"{expr} LIKE ? ESCAPE '\\'" for expr in expressions)
+        return [(f"({match})", [f"%{escaped}%"] * len(expressions))]
     return Facet(name, (name,), clauses)
 
 
@@ -570,6 +639,9 @@ FACETS: tuple[Facet, ...] = (
     Facet("rating", ("rating_min", "rating_max"), _rating),
     Facet("flag", ("flag",), _flag),
     Facet("orientation", ("orientation",), _orientation),
+    Facet("dimensions", ("width_min", "width_max", "height_min", "height_max"), _dimensions),
+    Facet("aspect_ratio", ("aspect_ratio",), _aspect_ratio),
+    Facet("file_size", ("file_size_min", "file_size_max"), _file_size),
     Facet("asset_type", ("asset_type",), _asset_type),
     Facet("tag", ("tag", "tag_match"), _tag, modifiers=("tag_match",)),
     Facet("tag_group", ("tag_group",), _tag_group),
@@ -586,7 +658,7 @@ FACETS: tuple[Facet, ...] = (
     Facet("color", ("color", "color_tolerance"), _color, modifiers=("color_tolerance",)),
     # The description as shown: the user's, else the AI's caption.
     _contains_facet("caption_contains", "CASE WHEN assets.user_description IS NOT NULL THEN assets.user_description ELSE (SELECT ann.caption FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id) END"),
-    _contains_facet("ocr_contains", "(SELECT ann.detected_text FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id)"),
+    _contains_facet("ocr_contains", "(SELECT ann.detected_text FROM asset_ai_annotations ann WHERE ann.asset_id = assets.asset_id)", LOCAL_TEXT_SQL),
     _contains_facet("path_contains", "(SELECT reg.image_path FROM image_lookup_registry reg WHERE reg.image_asset_id = assets.asset_id LIMIT 1)"),
     Facet("name_contains", ("name_contains",), _name_contains),
     Facet("geo", ("geo",), _geo),

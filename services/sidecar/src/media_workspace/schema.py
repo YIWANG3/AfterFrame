@@ -232,6 +232,28 @@ SCHEMA_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_collections_parent ON collections(parent_collection_id)",
     "CREATE INDEX IF NOT EXISTS idx_collection_items_asset ON collection_items(asset_id)",
     """
+    CREATE TABLE IF NOT EXISTS asset_semantic (
+        asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        vector BLOB NOT NULL CHECK(length(vector) = 1024),
+        fingerprint TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        modified_time TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS asset_local_text (
+        asset_id TEXT PRIMARY KEY REFERENCES assets(asset_id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        languages TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        file_size INTEGER NOT NULL,
+        modified_time TEXT NOT NULL,
+        recognized_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS asset_ai_annotations (
         asset_id TEXT PRIMARY KEY,
         provider TEXT NOT NULL,

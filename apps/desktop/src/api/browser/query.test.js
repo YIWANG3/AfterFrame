@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sortAssets } from "./query";
+import { matchesRules, matchesSearch, sortAssets } from "./query";
 
 it("reverses only capture times, keeping ties in stem and asset id order like SQLite", () => {
   const shot = { capture_time: "2026-06-01T12:00:00" };
@@ -14,4 +14,42 @@ it("reverses only capture times, keeping ties in stem and asset id order like SQ
   const ids = (sort) => sortAssets(photos, sort).map((photo) => photo.asset_id);
   expect(ids("captured-asc")).toEqual(["1", "2", "3", "4", "5", "6"]);
   expect(ids("captured-desc")).toEqual(["6", "3", "4", "5", "1", "2"]);
+});
+
+it("matches words across web fields and preserves old smart collection phrases", () => {
+  const photo = { stem: "DSC_01", userDescription: "Blue moon", tags: ["京都", "夜景"] };
+  expect(matchesSearch(photo, '夜景 "Blue moon"')).toBe(true);
+  expect(matchesSearch(photo, "京都 夜景")).toBe(true);
+  expect(matchesSearch(photo, "京都 夕阳")).toBe(false);
+  expect(matchesSearch(photo, "“京都 夜景”")).toBe(false);
+  expect(matchesSearch(photo, "DSC%01")).toBe(false);
+  expect(matchesRules(photo, { search: "京都 夜景" })).toBe(false);
+  expect(matchesRules(photo, { search: "京都 夜景", search_mode: "terms" })).toBe(true);
+});
+
+it("applies displayed size, near aspect ratios and byte bounds to web smart collections", () => {
+  const image = { image_metadata: { width: 4024, height: 6048, file_size: 2097152 } };
+  const filters = { width_max: 4024, height_min: 6048, file_size_min: 2097152, aspect_ratio: ["2:3", "1:1"] };
+  expect(matchesRules(image, { filters })).toBe(true);
+  expect(matchesRules(image, { filters: { ...filters, file_size_max: 2097151 } })).toBe(false);
+  expect(matchesRules(image, { filters: { ...filters, aspect_ratio: "3:2" } })).toBe(false);
+  expect(matchesRules(image, { filters: { ...filters, exclude: "dimensions" } })).toBe(false);
+  expect(matchesRules(image, { filters: { any_of: [{ width_max: 4023 }, { height_max: 6047 }] } })).toBe(false);
+  expect(matchesRules({}, { filters: { file_size_max: 1024 } })).toBe(false);
+  expect(matchesRules({}, { filters: { height_min: 10, exclude: "dimensions" } })).toBe(true);
+});
+
+it("ignores empty web bounds, rejects invalid ratios and preserves missing sizes under exclusion", () => {
+  const image = { image_metadata: { width: 600, height: 400, file_size: 1234 } };
+  const matches = (filters) => matchesRules(image, { filters });
+  expect(matches({ width_max: null, height_min: 400 })).toBe(true);
+  expect(matches({ width_min: 600, height_max: "", file_size_max: "" })).toBe(true);
+  expect(matches({ aspect_ratio: "0:0" })).toBe(false);
+  expect(matches({ aspect_ratio: 1 })).toBe(false);
+  expect(matches({ aspect_ratio: "3:2", exclude: "aspect_ratio" })).toBe(false);
+  expect(matches({ file_size_max: 1233, exclude: "file_size" })).toBe(true);
+  expect(matchesRules({}, { filters: { file_size_max: 1024, exclude: "file_size" } })).toBe(true);
+  for (const [height, expected] of [[396, false], [397, true], [404, true], [405, false]]) {
+    expect(matchesRules({ image_metadata: { width: 600, height } }, { filters: { aspect_ratio: "3:2" } })).toBe(expected);
+  }
 });

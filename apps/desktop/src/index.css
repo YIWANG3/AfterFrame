@@ -132,6 +132,16 @@ body {
   font-size: 13px;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* UI labels stay out of a drag. Keep native editing and allow content such
+   as recognized text to opt back in with select-text. */
+:where(input, textarea, [contenteditable]:not([contenteditable="false"]), pre, code, [role="alert"]),
+[data-inspector-variant] [data-detail-value] {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 * {
@@ -368,6 +378,12 @@ select {
 }
 :root { --checker-stripe: rgba(255, 255, 255, 0.05); }
 :root[data-theme="light"] { --checker-stripe: rgba(0, 0, 0, 0.06); }
+/* The Christmas mark has fixed cream lettering. Give only its preview
+   a dark checkerboard so the lettering stays visible in the light theme. */
+:root[data-theme="light"] .bg-checker[data-mark="christmas"] {
+  background-color: #312e2b;
+  --checker-stripe: rgba(255, 255, 255, 0.06);
+}
 
 /* Toolbar responsive collapse — container queries track the CENTER PANE's
    actual width (sidebar/inspector resize included), not the viewport.
@@ -376,6 +392,9 @@ select {
 .app-toolbar {
   container-type: inline-size;
   container-name: toolbar;
+}
+@container toolbar (width > 780px) {
+  .app-toolbar .toolbar-fit { display: none; }
 }
 @container toolbar (max-width: 780px) {
   .toolbar-thumbsize { display: none; }
@@ -390,11 +409,23 @@ select {
   .people-scan-label { display: none; }
 }
 
-/* ───────── 0 · 连续曲率圆角:已关(用户:「先关闭超椭圆,感觉乱了」)。
-   曾试 `* { corner-shape: squircle }`(Chromium 139+,Electron 43 = Chromium 150 可用),记录两个坑以备再开:
-   ① 胶囊(999px)与 rounded-full 必须保持 round,否则两端变方;
-   ② 带 overflow hidden + 圆角的祖先(内容区面板)不能是超椭圆,里面 mask + backdrop-filter 的渐进模糊会退化成硬边;
-   ③ 5px 一档的小圆角上超椭圆看起来反而生硬 ───────── */
+/* Continuous corners only on larger cards. Preserve round pills, small
+   controls and the panel clips: changing the ancestors of the masked
+   backdrop blur turns the gallery's feathered edge into a hard line. */
+@supports (corner-shape: squircle) {
+  .continuous-card,
+  .floating-status-card,
+  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-chrome,
+  .fixed.inset-0[data-layer] > .rounded-xl.border.bg-panel,
+  [data-gallery-item] > .rounded-md,
+  [data-gallery-item] > .rounded-md > .overflow-hidden,
+  [data-gallery-item] > .rounded-md > .overflow-hidden > img,
+  [data-gallery-item][data-selected="true"]::after { corner-shape: squircle; }
+  /* The longer tangent preserves the familiar visual weight of the old
+     circular corner. Tiles and their selection rings stay square. */
+  [data-gallery-item] > .rounded-md { border-radius: 16px; }
+  [data-testid="gallery-scroll"]:not(.px-0) [data-gallery-item][data-selected="true"]::after { border-radius: 16px; }
+}
 
 /* ═══════════ Tahoe 皮肤 · 组件层(只改样式,不动结构;段号对应 docs 二十一)═══════════ */
 
@@ -443,9 +474,11 @@ html.electron.fs .noise-overlay > .grid > aside.border-r { padding-top: 12px; }
 html.electron, html.electron body { background: transparent; }
 html.electron #root { clip-path: inset(0 round 26px); will-change: transform; background: rgb(var(--app-bg)); }
 html.electron.fs #root { clip-path: none; }
+/* Keep the gallery background during motion. Only the steady state needs
+   the black backing along the clipped rim. */
 /* 灯箱打开时根节点底色跟着变黑:灯箱是 90% 黑的浮层,clip-path 圆角边缘的抗锯齿像素会透出根节点的浅色底,浅色主题下顶边就漏出一条白线 */
-html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]),
-html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]) .noise-overlay { background: #000; }   /* 灯箱底下那层 bg-app 也要黑:合成层与普通层各自沿 clip-path 抗锯齿,边缘会错开 1px 露出下层浅色 */
+html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]:not([data-photo-motion])),
+html.electron #root:has(.fixed.inset-0[data-layer="lightbox"]:not([data-photo-motion])) .noise-overlay { background: #000; }   /* 灯箱底下那层 bg-app 也要黑:合成层与普通层各自沿 clip-path 抗锯齿,边缘会错开 1px 露出下层浅色 */
 /* 灯箱底改实色黑、去掉 backdrop-blur:在透明窗里,贴着 clip-path 边缘的 backdrop-filter 会在窗口顶边渲染出一条浅色线 */
 html.electron .fixed.inset-0[data-layer="lightbox"][class*="bg-black"] { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
 html.electron .noise-overlay > .grid { -webkit-app-region: drag; }
@@ -585,14 +618,14 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar > .toolbar-modes,
 .app-toolbar > .toolbar-group,
 .app-toolbar > .toolbar-thumbsize,
-.app-toolbar > label,
+.app-toolbar > :is(label, .toolbar-search),
 .app-toolbar > .relative:not(.min-w-0) {
   border-radius: 999px; background: var(--glass);
   backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
   height: 34px; padding: 0 3px; align-items: center;
 }
 /* Keep display on the layout groups under the container queries' control. */
-.app-toolbar > label, .app-toolbar > .relative:not(.min-w-0) { display: flex; }
+.app-toolbar > :is(label, .toolbar-search), .app-toolbar > .relative:not(.min-w-0) { display: flex; }
 .app-toolbar { height: 52px; }
 .app-toolbar button.rounded-md, .app-toolbar button.h-8 { height: 28px; min-width: 28px; border-radius: 999px; }
 .app-toolbar button.w-8 { width: 28px; }
@@ -606,15 +639,21 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar [role="tablist"] button { height: auto; min-width: 0; border-radius: 0; background: transparent; }
 /* 单按钮的胶囊(排序 / 筛选 / 后台活动 / 加号):外壳不留内边距,按钮撑满,发丝边与填充重合 */
 .app-toolbar > .relative:not(.min-w-0) { padding: 0 3px; }
-.app-toolbar > .relative:not(.min-w-0) > button { height: 28px; min-width: 28px; border-radius: 999px; margin: 0; }
-.app-toolbar > .relative:not(.min-w-0) > button.w-\[100px\] { width: auto; padding: 0 14px; }
+.app-toolbar > .relative:not(.min-w-0, .toolbar-search) > button { height: 28px; min-width: 28px; border-radius: 999px; margin: 0; }
+.app-toolbar .toolbar-sort { padding: 0 14px; }
+/* Leave room for the parent collection link beside Delete and Fit. */
+@container toolbar (max-width: 540px) {
+  .app-toolbar .toolbar-sort { padding: 0; width: 28px; }
+  .toolbar-sort > span { display: none; }
+  .toolbar-sort > svg { display: block; }
+}
 .app-toolbar > .relative.ml-1 { margin-left: 0; }
-/* 搜索胶囊:label 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
-   输入框撑满胶囊,focus 环画在胶囊(label)自身上,与外壳同心,四边等距 */
-.app-toolbar > label.relative:not(.min-w-0) { padding: 0; }
-.app-toolbar > label input { background: transparent; border-color: transparent; border-radius: 999px; height: 34px; }
-.app-toolbar > label input:focus { border-color: transparent; box-shadow: none; }
-.app-toolbar > label:focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
+/* 搜索胶囊:搜索容器 同时命中上面的 `.relative:not(.min-w-0)`(0,3,0),这里要同等特异度才能真正去掉 3px 内边距;
+   输入框撑满胶囊,focus 环画在胶囊自身上,与外壳同心,四边等距 */
+.app-toolbar > :is(label, .toolbar-search).relative:not(.min-w-0) { padding: 0; }
+.app-toolbar > :is(label, .toolbar-search) input { background: transparent; border-color: transparent; border-radius: 999px; height: 34px; }
+.app-toolbar > :is(label, .toolbar-search) input:focus { border-color: transparent; box-shadow: none; }
+.app-toolbar > :is(label, .toolbar-search):focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
 .app-toolbar button[class*="border-border"] { background: transparent; border-color: transparent; border-radius: 999px; }
 .app-toolbar .bg-selected { background: var(--fill-3); }
 /* 单独的图标钮(刷新等)也上胶囊玻璃 */
@@ -861,8 +900,11 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { position: absolute; top: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-center.justify-center.gap-3 { position: absolute; bottom: 76px; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
 .fixed.inset-0[data-layer="lightbox"] > .h-16 { position: absolute; bottom: 0; left: 0; right: var(--lightbox-info, 0px); z-index: 20; }
+/* Zoomed GPU canvases cover only the viewport. During the return to the
+   card the full preview can shrink without a rectangle of sharper pixels. */
+[data-photo-motion="return"] [data-lightbox-photo="zoomed"] [data-lightbox-layer="gpu"] { opacity: 0; }
 /* 进灯箱时胶片条从窗口底边滑上来;12px 是它离底边的距离。只在打开时放一次。 */
-.lightbox-filmstrip { animation: lightbox-filmstrip-in 240ms cubic-bezier(.3, .7, .2, 1) backwards; }
+.lightbox-filmstrip { animation: lightbox-filmstrip-in 200ms cubic-bezier(.3, .7, .2, 1) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
 @media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
@@ -906,6 +948,30 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   background: linear-gradient(0deg, rgba(0,0,0,.6), rgba(0,0,0,.45) 55%, rgba(0,0,0,0));
   -webkit-mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); mask-image: linear-gradient(0deg, #000 0, #000 50%, transparent 100%); }
 .fixed.inset-0[data-layer="lightbox"].bg-white::before, .fixed.inset-0[data-layer="lightbox"].bg-white::after { display: none; }
+/* The space beside Details depends on both UI scale and the pane width. */
+.lightbox-header { container: lightbox-header / inline-size; }
+.lightbox-tools:empty { display: none; }
+.lightbox-tools button {
+  @apply grid h-9 w-9 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white;
+}
+.lightbox-tools button[aria-pressed="true"] { @apply bg-white/20 text-white; }
+.lightbox-tools [role="group"]::after {
+  content: "";
+  @apply mx-1 h-4 w-px bg-white/20;
+}
+@container lightbox-header (max-width: 480px) {
+  .lightbox-tools button { @apply h-8 w-8; }
+  .lightbox-marks { @apply gap-1; }
+  .lightbox-marks [data-lightbox-flag] { @apply px-1.5; }
+}
+@container lightbox-header (max-width: 400px) {
+  .lightbox-caption {
+    @apply order-last grid max-w-full basis-full gap-x-3;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  [data-lightbox-position] { grid-column: 1; }
+  .lightbox-marks { grid-area: 1 / 2 / span 2; @apply mt-0 self-center; }
+}
 /* 灯箱详情栏使用独立的深色模糊底。 */
 .lightbox-info-pane { background: rgba(14, 14, 16, 0.82); backdrop-filter: blur(28px) saturate(1.2); -webkit-backdrop-filter: blur(28px) saturate(1.2); }
 
@@ -1054,7 +1120,7 @@ html[data-compact] [data-testid="workspace-split"], html[data-compact] [data-tes
   background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
 }
 html[data-compact] .app-toolbar { padding: 0 10px 0 48px; }
-html[data-compact] .app-toolbar > .relative:not(.min-w-0) > button { min-width: 30px; }
+html[data-compact] .app-toolbar > .relative:not(.min-w-0, .toolbar-search) > button { min-width: 30px; }
 html[data-compact] .app-toolbar > .toolbar-modes, html[data-compact] .app-toolbar[data-search-open] > :is(.compact-sort, .compact-add) { display: none; }
 html[data-compact] .discover-navigation { left: 54px; max-width: calc(100% - 64px); }
 html[data-compact] .floating-status-card { max-width: calc(100vw - 32px); }
@@ -1071,6 +1137,7 @@ html[data-touch] .lightbox-info-pane { touch-action: pan-y; }
 html[data-touch] [data-gallery-item] img { -webkit-user-drag: none; }
 /* 灯箱头部左边是返回按钮,它不跟着上下栏一起收起 */
 html[data-touch] .fixed.inset-0[data-layer="lightbox"] > .flex.shrink-0.items-start { padding: 12px 12px 12px 64px; min-height: 64px; }
+html[data-touch] .lightbox-tools button { @apply h-10 w-10; }
 html[data-touch] [data-layer="lightbox"] > [data-lightbox-control] button.border { border-color: transparent; background: rgb(0 0 0 / .46); color: rgb(255 255 255 / .9); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 html[data-touch] [data-layer="lightbox"] > [data-lightbox-control] button.border[aria-pressed="true"] { background: rgb(255 255 255 / .22); }
 .lightbox-back { position: absolute; left: 12px; top: 12px; z-index: 25; }

@@ -121,11 +121,19 @@ class SmartCollectionTests(unittest.TestCase):
         out = normalize_rules({"filters": {"camera": "X-T3", "lens": "", "tag": None}, "sort": "rating-desc"})
         self.assertEqual(out, {"version": 1, "status": "all", "search": "", "filters": {"camera": "X-T3"}, "sort": "rating-desc"})
 
+    def test_search_version_distinguishes_terms_from_legacy_and_unknown_rules(self):
+        terms = normalize_rules({"search": "tree sky", "search_mode": "terms"})
+        self.assertEqual(terms["version"], 2)
+        self.assertEqual(parse_rules(json.dumps(terms)), terms)
+        self.assertEqual(normalize_rules({"search": "tree sky"})["version"], 1)
+        for invalid in ({"version": 3}, {"version": 2, "search_mode": None}, {"search_mode": "unknown"}):
+            self.assertIsNone(parse_rules(json.dumps({**terms, **invalid})))
+
     def test_every_facet_key_is_one_the_clause_builder_reads(self):
         # FACET_KEYS is what rules are validated against; a key listed there
         # but ignored by _facet_clauses would save a condition that does nothing.
         samples = {
-            "orientation": "portrait", "flag": "reject", "asset_type": "image", "people": "with_faces", "pets": "cat", "annotated": "with",
+            "aspect_ratio": "2:3", "orientation": "portrait", "flag": "reject", "asset_type": "image", "people": "with_faces", "pets": "cat", "annotated": "with",
             "location_source": "none", "caption_contains": "x", "ocr_contains": "x", "path_contains": "x", "name_contains": "x",
             "geo": {"mode": "bounds", "west": 0, "south": 0, "east": 1, "north": 1}, "date_from": "2025-01-01",
             "date_to": "2025-12-31", "color": "#ff0000", "any_of": [{"rating_min": 1}],

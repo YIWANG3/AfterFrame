@@ -3,6 +3,10 @@
 > **状态（2026-10-14）**：A 的第一步已实现（分支 feat/similar-images）：pHash 和 Mac 的 Vision feature print 随预览生成写入 `asset_visual`，近似重复分组、侧栏「近似重复」、右键「查找相似照片」、Inspector「相似」条、MCP 的 find_similar / list_lookalikes / index_lookalikes 和 search_assets 的 similar_to。与下文设计的出入见 A 节末尾。连拍分组、Windows 的 DINOv2 向量未做。来源是一轮对"开源模型能为 AfterFrame 所用"的梳理，按下面的边界筛过一遍。
 > 每项的现状对照代码核实过（只读代码，未运行）。模型体积是按参数量估的 fp16 / int8 值，开工前的 spike 要实测。
 
+## 2026-12-16 分发方案更新
+
+[本地模型管理](review/2026-12-16-local-models.md) 记录现在的分发规则和升级行为。系统能力优先复用，基础功能随包，宠物识别和自然语言找图在设置中按需安装。以下体积阈值和多源设想保留为早期设计记录。
+
 ## 边界
 
 三条硬规则，来自 2026-10-14 的决定：
@@ -26,7 +30,7 @@
 | 1 | B. 挑片：清晰度、闭眼、美学分 | OpenCV；Mac Vision 人脸关键点 / Windows MediaPipe Face Landmarker；NIMA MobileNet | Apache-2.0 / 系统 / Apache-2.0 | 0 / 0 / 4 MB / 15 MB | 随包 | 4 到 5 天 |
 | 2 | C. OCR 与文字搜索 | Mac Vision 文字识别 / Windows RapidOCR | 系统 / Apache-2.0 | 0 / 约 15 MB | 随包 | 3 天 |
 | 2 | D. 视频场景切分与抽帧 | PySceneDetect + 现有 ffmpeg | BSD | 0 | 随包 | 3 天 |
-| 3 | E. 语义搜索（文字找图） | Chinese-CLIP ViT-B/16 | MIT | fp16 约 375 MB，int8 约 190 MB | 下载 | 6 到 8 天 |
+| 3 | E. 语义搜索（文字找图） | Chinese-CLIP ViT-B/16 | 代码 MIT，权重见 E 节 | fp16 约 375 MB，int8 约 190 MB | 下载 | 6 到 8 天 |
 | 3 | F. 离线标签（不配 API key） | 复用 E 的模型做零样本分类；Mac 可先用 Vision 分类 | 同 E / 系统 | 0 增量 | 随 E | 2 到 3 天 |
 | 候补 | G. 视频按台词搜索 | whisper.cpp | MIT | tiny 75 MB，base 142 MB | 随包 / 下载 | 待定 |
 
@@ -125,9 +129,11 @@
 
 ## E. 语义搜索（文字找图）
 
+**本次实现（2026-12-15）。** [同一批样片的对比、版本与许可](review/2026-12-15-semantic-search.md)。采用 Xenova Chinese-CLIP UINT8，选择从上游下载或离线导入两个文件，校验后使用。未确认单独的权重再分发许可，暂不放到镜像或安装包。用户在设置里手动启动和更新后台索引。检索在普通 SQLite 分表上分批计算，工具栏入口随模型安装状态出现。MCP 在原工具增加可选参数，未安装时返回操作提示。以下为原先设计。
+
 **价值。** "海边的日落"、"穿红裙子的人"、"猫"，不靠标签直接搜。这是 Eagle 4.0 的卖点，也是路线图上挂了很久的一项（`agent-native-mcp.md` 的"语义搜索"）。
 
-**模型选择。** 用户群以中文为主，所以选 Chinese-CLIP ViT-B/16（MIT，图像塔 86M + 文本塔 102M 参数，fp16 约 375 MB，int8 约 190 MB）。SigLIP 2 base（Apache-2.0，多语言）是备选，中文检索质量要对比一次再定。两者都超过 100 MB，走下载档。
+**模型选择。** 用户群以中文为主，所以选 Chinese-CLIP ViT-B/16（代码 MIT，图像塔 86M + 文本塔 102M 参数，fp16 约 375 MB，int8 约 190 MB）。SigLIP 2 base（Apache-2.0，多语言）是备选，中文检索质量要对比一次再定。两者都超过 100 MB，走下载档。
 
 **做法。** 图像向量在导入后的 background job 里算，存 sqlite-vec，和 A 的向量分表；查询时只跑文本塔。有了这个向量，A 的相似图在模型已下载时也可以改用它，效果比 DINOv2 和 feature print 都好，但不强求。
 

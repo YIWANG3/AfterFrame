@@ -67,6 +67,7 @@ export const SHORTCUT_ACTIONS = [
   { id: "select.all", group: "browse", scope: "gallery", defaults: ["Mod+KeyA"], menu: "edit:select-all" },
   { id: "select.none", group: "browse", scope: "gallery", defaults: ["Mod+KeyD"] },
   { id: "lightbox.toggle", group: "browse", scope: "library", defaults: ["Space"] },
+  { id: "view.quickJump", group: "browse", scope: "gallery", defaults: ["Mod+KeyK"], yields: true },
   { id: "view.search", group: "browse", scope: "gallery", defaults: ["Mod+KeyF"] },
   { id: "view.filters", group: "browse", scope: "gallery", defaults: ["Backslash"] },
   { id: "view.map", group: "browse", scope: "gallery", defaults: ["KeyM"] },
@@ -383,7 +384,7 @@ export function findConflicts(binding, actionId, overrides, platform) {
 }
 
 // "KeyP" → "Shift+KeyP"; null when the binding already holds Shift.
-function shiftedBinding(binding) {
+export function shiftedBinding(binding) {
   const parsed = parseBinding(binding);
   if (!parsed?.code || parsed.modifiers.includes("Shift")) return null;
   return normalizeBinding([...parsed.modifiers, "Shift", parsed.code].join("+"));

@@ -3,6 +3,8 @@
 // full, drive unplugged, read-only) leaves the old file as it was.
 
 const crypto = require("node:crypto");
+const { requireSpace } = require("./diskSpace");
+const { copyExclusive } = require("./copyExclusive");
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
@@ -50,12 +52,26 @@ const unfinished = new Set(); // the temporary files being written
 // `write` makes the content, at the path it is given. The temporary name starts
 // with a dot and has no image extension, so neither the folder watcher nor an
 // import takes it for a photo. `mode`: the old file's, null when there is none.
-async function throughTemp(target, write, { mode = null, beforeRename = null, rename, pauseMs } = {}) {
+async function throughTemp(target, write, { mode = null, beforeRename = null, rename, pauseMs, bytes = 0 } = {}) {
+  await requireSpace(path.dirname(target), bytes);
   const temp = path.join(path.dirname(target), `.afterframe-${crypto.randomUUID()}.tmp`);
   unfinished.add(temp);
   try {
     if (mode !== null) await cloneOnMac(target, temp);
-    const answer = await write(temp);
+    let answer;
+    try {
+      answer = await write(temp);
+    } catch (error) {
+      // libvips can report only "unable to write". Check before removing
+      // the partial image, which would make the volume look healthy again.
+      await requireSpace(path.dirname(target)).catch((probe) => {
+        if (probe.code === "ENOSPC") throw probe;
+      });
+      throw error;
+    }
+    // The encoder may only now know the file size. Another writer may
+    // also have consumed the margin since the first check.
+    await requireSpace(path.dirname(target));
     if (mode !== null && (await fs.promises.stat(temp)).mode !== mode) await fs.promises.chmod(temp, mode & 0o7777);
     await beforeRename?.();
     await renameWithRetry(temp, target, { rename, pauseMs });
@@ -75,7 +91,7 @@ async function replaceFile(file, bytes, { write = writeThrough, ...options } = {
   const target = await fs.promises.realpath(file);
   await assertReplaceable(target);
   const { mode } = await fs.promises.stat(target);
-  await throughTemp(target, (temp) => write(temp, bytes), { mode, ...options });
+  await throughTemp(target, (temp) => write(temp, bytes), { mode, ...options, bytes: bytes.byteLength });
   return target;
 }
 
@@ -95,22 +111,25 @@ async function writeWhole(file, write, options) {
 // Preset exports never replace a file. Publish the completed image under the
 // first free name, even when two exports finish at once. Filesystems without
 // hard links still support an exclusive copy. Never create a missing volume.
-async function writeNew(file, write) {
+// A collection preview reserves every name up front. In that case a
+// late collision must not take the next photo's reserved name.
+async function writeNew(file, write, { bytes = 0, exactName = false } = {}) {
   const { dir, name, ext } = path.parse(file);
   let saved;
   const result = await throughTemp(file, write, {
+    bytes,
     async rename(temp) {
       for (let n = 1; ; n++) {
         const candidate = n === 1 ? file : path.join(dir, `${name} ${n}${ext}`);
         try {
-          await fs.promises.link(temp, candidate).catch((error) => {
+          await fs.promises.link(temp, candidate).catch(async (error) => {
             if (error.code === "EEXIST") throw error;
-            return fs.promises.copyFile(temp, candidate, fs.constants.COPYFILE_EXCL);
+            return copyExclusive(temp, candidate);
           });
           saved = candidate;
           break;
         } catch (error) {
-          if (error.code !== "EEXIST") throw error;
+          if (exactName || error.code !== "EEXIST") throw error;
         }
       }
       await fs.promises.unlink(temp).catch(() => {});
@@ -126,17 +145,17 @@ async function writeNew(file, write) {
 // Nothing of the old file is kept (it is another picture). A name that is free by
 // now is written as writeNew writes it, never over a file that comes meanwhile.
 // Resolves to { result, path }, as writeNew, and `replaced` where a file was written over.
-async function writeOver(file, write) {
+async function writeOver(file, write, { bytes = 0 } = {}) {
   const old = await fs.promises.lstat(file).catch((err) => {
     if (err.code === "ENOENT") return null;
     throw err;
   });
-  if (!old) return writeNew(file, write);
+  if (!old) return writeNew(file, write, { bytes });
   if (old.isSymbolicLink()) {
     throw Object.assign(new Error(`${file} is a link: an export does not write over what a link points to`), { code: "ELINK" });
   }
   await assertReplaceable(file);
-  return { result: await throughTemp(file, write), path: file, replaced: true };
+  return { result: await throughTemp(file, write, { bytes }), path: file, replaced: true };
 }
 
 // Quitting in the middle of a write: the old file is there, what was written

@@ -25,7 +25,7 @@ function devPython(platform, env = process.env) {
   return env.AFTERFRAME_PYTHON || (platform === "win32" ? "python" : "python3");
 }
 
-function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
+function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, resourcesPath, getCatalogPath, spawnProcess = spawn, platform = process.platform, setPriority = os.setPriority, laneConfig = LANES }) {
   const processes = new Set();
   const pausedCatalogs = new Set();
   const catalogGenerations = new Map();
@@ -321,7 +321,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
 
   // `background`: work nobody is waiting on. It runs below normal priority,
   // as a job does, so the window and the resident sidecar get the CPU first.
-  function callSidecarOneShot(command, timeoutMs = 30000, { background = false } = {}) {
+  function callSidecarOneShot(command, timeoutMs = 30000, { background = false, input, signal } = {}) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       const errChunks = [];
@@ -329,13 +329,27 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       const { cmd, args, env } = sidecarCommand(sanitized);
       console.log("[sidecar:async]", cmd, args.join(" "));
       const t0 = Date.now();
-      const child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env: { ...env, ...secretEnv }, ...HIDDEN }), getCatalogPath());
+      // The Mac worker can own a Vision helper. Give it a private group so
+      // abort and timeout reach the helper as well as Python.
+      const detached = input != null && platform === "darwin";
+      const child = trackProcess(startProcess(cmd, args, {
+        cwd: rootDir, env: { ...env, ...secretEnv }, signal, detached, ...HIDDEN,
+      }), getCatalogPath(), detached);
+      const killGroup = () => {
+        if (!detached || !child.pid) return;
+        try { process.kill(-child.pid, "SIGKILL"); } catch { /* group already gone */ }
+      };
+      if (detached && signal) {
+        signal.addEventListener("abort", killGroup, { once: true });
+        child.once("close", () => signal.removeEventListener("abort", killGroup));
+      }
       if (background && child.pid) {
         try { setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it has already exited */ }
       }
 
       const timer = setTimeout(() => {
         console.error("[sidecar:async] TIMEOUT after", timeoutMs, "ms — killing child");
+        killGroup();
         child.kill("SIGKILL");
         reject(new Error(`sidecar timed out after ${timeoutMs}ms: ${command.join(" ")}`));
       }, timeoutMs);
@@ -355,9 +369,17 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       });
       child.on("error", (err) => {
         clearTimeout(timer);
-        console.error("[sidecar:async] spawn error:", err.message);
+        if (err.name !== "AbortError") console.error("[sidecar:async] spawn error:", err.message);
         reject(err);
       });
+      // Image bytes never enter argv, logs or a temporary file. A cancelled
+      // worker can close its pipe while the parent's write is still pending.
+      if (input != null) {
+        child.stdin.on("error", (err) => {
+          if (!signal?.aborted) reject(err);
+        });
+        child.stdin.end(input);
+      }
     });
   }
 
@@ -404,6 +426,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
     ? path.join(resourcesPath, "native", "ffmpeg")
     : path.join(rootDir, "apps", "desktop", "native", "ffmpeg");
   const toolEnv = {
+    ...(semanticDir ? { AFTERFRAME_SEMANTIC_DIR: semanticDir } : {}),
     VIDEO_TOOL_PATH: videoToolPath, PEOPLE_WORKER_PATH: peopleWorkerPath, IMAGE_FEATURES_PATH: imageFeaturesPath,
     EXIFTOOL_PATH: exifToolPath, FFMPEG_PATH: ffmpegPath,
   };
@@ -505,6 +528,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, isPackaged, resourcesPath
       });
     }
     child.unref();
+    return child;
   }
 
   return {

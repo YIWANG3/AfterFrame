@@ -12,6 +12,7 @@ const { _electron: electron, expect } = require("@playwright/test");
 const { devPython } = require("../../electron/sidecar/transport");
 const { desktopCapabilities } = require("../../electron/capabilities");
 const { splitsImport } = require("../../electron/importDialog");
+const { sqlite, RUN_TIMEOUT_MS } = require("./sqlite");
 
 // On Windows %TEMP% can be an 8.3 short path (C:\Users\ADMINI~1\…, as on
 // GitHub's runners). The sidecar stores paths in their long form, so a path a
@@ -357,11 +358,15 @@ async function sizeWindow(app, window, size, minimum = size) {
 }
 
 // `check` in the window CI's runners give the app, and the window put back after it.
-async function atCiWindow({ app, window }, check) {
+function atCiWindow(ctx, check) {
+  return atWindowSize(ctx, CI_WINDOW, check);
+}
+
+async function atWindowSize({ app, window }, size, check) {
   const win = await app.browserWindow(window);
   const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
   try {
-    await sizeWindow(app, window, CI_WINDOW);
+    await sizeWindow(app, window, size);
     return await check();
   } finally {
     await sizeWindow(app, window, was.size, was.minimum);
@@ -403,7 +408,7 @@ const PATH_COLUMNS = [
 function relocateFixturePaths(catalogDir) {
   const db = path.join(catalogDir, "catalog.sqlite3");
   if (!fs.existsSync(db)) return;
-  const seededRoot = execFileSync("sqlite3", [db, "SELECT path FROM catalog_roots ORDER BY path LIMIT 1"]).toString().trim();
+  const seededRoot = sqlite(db, "SELECT path FROM catalog_roots ORDER BY path LIMIT 1");
   // The fixtures were seeded on macOS, so their paths use "/" on every
   // platform; one re-seeded on Windows would use "\".
   const seededSep = seededRoot.includes(`${path.posix.sep}e2e${path.posix.sep}fixtures${path.posix.sep}`) ? path.posix.sep : path.win32.sep;
@@ -423,7 +428,7 @@ function relocateFixturePaths(catalogDir) {
     const sql = PATH_COLUMNS.map(([table, column]) =>
       `UPDATE ${table} SET ${column} = ${quote(newPrefix)} || ${rest(column)} WHERE ${column} LIKE ${quote(`${oldPrefix}%`)};`,
     ).join(" ");
-    execFileSync("sqlite3", [db, sql]);
+    sqlite(db, sql);
   }
   restoreSeededMtimes(db);
 }
@@ -451,8 +456,10 @@ const SET_MTIMES_PY = [
   "        pass  # read-only checkout: browse will just flag it",
 ].join("\n");
 function restoreSeededMtimes(db) {
-  const rows = execFileSync("sqlite3", ["-separator", "\t", db, "SELECT canonical_path, modified_time FROM assets"]);
-  execFileSync(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows });
+  const rows = sqlite(db, "SELECT canonical_path, modified_time FROM assets", { separator: "\t" });
+  // Every row goes in on stdin, tens of KB once a spec has cloned hundreds of
+  // photos: enough for execFileSync to hang now and then (see RUN_TIMEOUT_MS).
+  execFileSync(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows, timeout: RUN_TIMEOUT_MS });
 }
 
 // Main-process stdout/stderr and renderer console lines go to
@@ -647,8 +654,20 @@ async function showFacet(window, id) {
   await expect(bar.locator(`[data-facet-chip="${id}"]`)).toBeVisible();
 }
 
+// Below the slider breakpoint the toolbar offers Fit a year instead.
+async function showContactSheet(window, size = 64) {
+  const slider = window.getByLabel("Thumbnail size");
+  if (await slider.isVisible()) {
+    await slider.fill(String(size));
+    await slider.blur();
+  } else {
+    await window.getByTestId("zoom-fit").click();
+  }
+  await expect(window.getByTestId("contact-sheet")).toBeVisible();
+}
+
 module.exports = {
-  showFacet,
+  showFacet, showContactSheet, atWindowSize,
   launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

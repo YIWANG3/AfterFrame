@@ -27,3 +27,76 @@ test("refresh-assets leaves a photo that is being overwritten to that overwrite,
   assert.deepEqual(await refresh(["/a.jpg", "/a.jpg"]), { requested: 1, refreshed: 1, deferred: 0, failed: 0 });
   assert.deepEqual(refreshed, [["/a.jpg"], ["/a.jpg"]]);
 });
+
+test("reference searches use only bytes, ignore stale windows and cancel only the matching request", async () => {
+  const { EventEmitter } = require("node:events");
+  const handlers = new Map();
+  const calls = [];
+  const sender = new EventEmitter();
+  let currentCatalogPath = "/test";
+  const browse = register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    catalog: { state: () => ({ currentCatalogPath, catalogHasDb: () => true }) },
+    commands: {
+      searchReference: (bytes, signal) => new Promise((resolve) => calls.push({ bytes, signal, resolve })),
+    },
+  });
+  const search = (request) => handlers.get("workspace:search-reference")({ sender }, { catalogPath: "/test", ...request });
+  const cancel = (id) => handlers.get("workspace:cancel-reference")({ sender }, id);
+  assert.deepEqual(await search({ id: "path", bytes: "/not-an-image" }), { error: "invalid" });
+  const bytes = Uint8Array.of(1, 2, 3);
+  const a = search({ id: "a", bytes });
+  const b = search({ id: "b", bytes });
+  assert.equal(calls[0].signal.aborted, true);
+  cancel("a");
+  assert.equal(calls[1].signal.aborted, false);
+  calls[0].resolve({ ids: ["old"] });
+  assert.deepEqual(await a, { error: "cancelled" });
+  cancel("b");
+  assert.equal(calls[1].signal.aborted, true);
+  calls[1].resolve({ ids: ["stale"] });
+  assert.deepEqual(await b, { error: "cancelled" });
+  const c = search({ id: "c", bytes });
+  currentCatalogPath = "/another";
+  calls[2].resolve({ ids: ["wrong-library"] });
+  assert.deepEqual(await c, { error: "cancelled" });
+  assert.deepEqual(await search({ id: "d", bytes }), { error: "cancelled" });
+  assert.equal(calls.length, 3);
+  currentCatalogPath = "/test";
+  const last = search({ id: "e", bytes });
+  sender.emit("destroyed");
+  assert.equal(calls[3].signal.aborted, true);
+  calls[3].resolve({ ids: [] });
+  assert.deepEqual(await last, { error: "cancelled" });
+  assert.equal(sender.listenerCount("destroyed"), 0);
+  const switching = search({ id: "switch", bytes });
+  browse.cancelReferences();
+  assert.equal(calls[4].signal.aborted, true);
+  calls[4].resolve({ ids: ["old"] });
+  assert.deepEqual(await switching, { error: "cancelled" });
+});
+
+test("large clipboard bitmaps are bounded before PNG encoding", async () => {
+  const { EventEmitter } = require("node:events");
+  const handlers = new Map();
+  const bytes = Uint8Array.of(1, 2);
+  const image = {
+    isEmpty: () => false,
+    getSize: () => ({ width: 6000, height: 4000 }),
+    resize(options) {
+      assert.deepEqual(options, { width: 1536 });
+      return { toPNG: () => bytes };
+    },
+  };
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    catalog: { state: () => ({ currentCatalogPath: "/test", catalogHasDb: () => true }) },
+    clipboard: { readImage: () => image },
+    commands: { searchReference: (input) => { assert.equal(input, bytes); return { ids: ["a"] }; } },
+  });
+  const lookup = () => handlers.get("workspace:search-reference")({ sender: new EventEmitter() },
+    { id: "bitmap", catalogPath: "/test", clipboard: true });
+  assert.deepEqual(await lookup(), { ids: ["a"] });
+  image.getSize = () => ({ width: 12000, height: 9000 });
+  assert.deepEqual(await lookup(), { error: "tooLarge" });
+});

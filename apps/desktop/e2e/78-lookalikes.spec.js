@@ -9,7 +9,7 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { launchApp, closeApp, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet, callToolOk, waitForMcp, galleryCards } = require("./helpers/app");
 const { devPython } = require("../electron/sidecar/transport");
 
 const ORIGINAL = "image_1f9dab80c352819829ab31a8";
@@ -63,6 +63,17 @@ test.describe("Look-alikes", () => {
     await expect(window.locator("[data-testid='similar-asset']").first()).toHaveAttribute("data-similar-asset-id", COPY);
     // Only photos that look close: the copy, none of the merely ranked rest.
     await expect(window.locator("[data-testid='similar-asset']")).toHaveCount(1);
+    // Zoom keeps similarity order and the same selection, including in the lightbox.
+    await showContactSheet(window);
+    await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", ORIGINAL);
+    await window.keyboard.press("ArrowRight");
+    await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-primary", COPY);
+    await window.keyboard.press("Space");
+    await expect(window.locator("[data-layer=lightbox]")).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(window.locator("[data-layer=lightbox]")).toHaveCount(0);
+    await window.keyboard.press("Escape");
+    await expect(card(COPY)).toHaveAttribute("data-selected", "true");
     // Show in All Assets is offered: this is a narrower view.
     await card(COPY).click({ button: "right" });
     await expect(window.getByRole("button", { name: "Show in All Assets", exact: true })).toBeVisible();

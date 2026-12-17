@@ -1,4 +1,4 @@
-// Read-only tools: what is in the catalog and what it looks like.
+// Browsing: what is in the catalog and what it looks like.
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
@@ -17,6 +17,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "get_catalog_info",
+      effect: "read",
       description:
         "Overview of the currently open AfterFrame catalog: path, asset counts, and available search facets " +
         "(camera models, lens models, ISO/aperture/focal ranges, capture-time span). " +
@@ -33,6 +34,9 @@ module.exports = (ctx) => {
     },
     {
       name: "search_assets",
+      // A missing/present filter calls verify-assets. It updates presence
+      // flags and can fold a moved file's two catalog records into one.
+      effect: "modify",
       description:
         "Search photos, videos and audio in the catalog. Free-text `query` matches filename, path, track title, artist, camera, lens, AI caption, OCR text and tags. " +
         "All filters are AND-combined. Returns compact records including a `thumbnail_url` " +
@@ -41,8 +45,9 @@ module.exports = (ctx) => {
       inputSchema: {
         type: "object",
         properties: {
+          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Filters and query narrow the 100 nearest images. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
-          query: { type: "string", description: "Free-text search across name, path, camera, lens, caption, OCR text, tags" },
+          query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
           sort: { type: "string", enum: ["name-asc", "name-desc", "imported-desc", "imported-asc", "captured-desc", "captured-asc", "rating-desc"], description: "Default name-asc" },
           limit: { type: "number", description: "Max results, default 24" },
@@ -64,6 +69,13 @@ module.exports = (ctx) => {
             anyOf: [{ type: "string", enum: ["pick", "reject", "none"] }, { type: "array", items: { type: "string", enum: ["pick", "reject", "none"] } }],
             description: "Pick/reject flag (Lightroom's P/X/U): pick, reject, or none (unflagged). A list means any of them.",
           },
+          width_min: { type: "integer", minimum: 1, description: "Displayed width in pixels, inclusive lower bound" },
+          width_max: { type: "integer", minimum: 1, description: "Displayed width in pixels, inclusive upper bound" },
+          height_min: { type: "integer", minimum: 1, description: "Displayed height in pixels, inclusive lower bound" },
+          height_max: { type: "integer", minimum: 1, description: "Displayed height in pixels, inclusive upper bound" },
+          aspect_ratio: { ...ONE_OR_MANY, description: "Width:height using positive integers, e.g. 3:2 or 2:3. Any listed ratio within 1%." },
+          file_size_min: { type: "integer", minimum: 0, description: "Original file size in bytes, inclusive lower bound" },
+          file_size_max: { type: "integer", minimum: 0, description: "Original file size in bytes, inclusive upper bound" },
           orientation: { type: "string", enum: ["portrait", "landscape", "square"] },
           tag: { ...ONE_OR_MANY, description: "Exact tag match (any spelling the library knows, aliases included). A list means any of them; see tag_match." },
           tag_group: { ...ONE_OR_MANY, description: "Photos carrying at least one tag of this tag group (a group_id from list_tags: weather, time, subject, place, ... or a custom group). A list means any of the groups." },
@@ -76,7 +88,7 @@ module.exports = (ctx) => {
           color: { ...ONE_OR_MANY, description: "A colour the photo must contain, as hex (#3a7bd5): matches photos with a dominant colour near it. A list means any of them." },
           color_tolerance: { type: "string", enum: ["strict", "normal", "loose"], description: "How close a photo's colour must be to `color` (default normal)." },
           caption_contains: { type: "string", description: "Text the AI description must contain (that field only, unlike query)" },
-          ocr_contains: { type: "string", description: "Text that must appear IN the picture (signs, labels), as read by AI annotation" },
+          ocr_contains: { type: "string", description: "Text that must appear IN the picture (signs, labels), as read by local OCR or AI annotation" },
           path_contains: { type: "string", description: "Text the file's folder or name must contain" },
           name_contains: { ...ONE_OR_MANY, description: "Text the file NAME must contain (the photo's, or its paired RAW's; not its folders): '1723' finds B0001723.3FR. A list means any of them, which is how a client's list of picks (file numbers) is looked up." },
           tag_match: { type: "string", enum: ["any", "all", "by_group"], description: "With several tags: any of them (default), all of them, or by_group: tags of the same group are alternatives while groups stack ((sunny OR cloudy) AND street)" },
@@ -109,8 +121,22 @@ module.exports = (ctx) => {
         },
       },
       async handler(args) {
-        requireCatalog();
+        const catalog = requireCatalog();
         const filters = facetFiltersFrom(args);
+        const checkCatalog = () => {
+          if (args.semantic !== undefined && requireCatalog() !== catalog) throw new Error("Catalog changed");
+        };
+        let base;
+        if (args.semantic !== undefined) {
+          if (args.similar_to) throw new Error("Choose semantic or similar_to");
+          const model = await commands.semanticStatus();
+          if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
+          checkCatalog();
+          const { ids } = await commands.semanticSearch(args.semantic);
+          checkCatalog();
+          if (!ids.length) throw new Error("Index images in Settings > Local Models first");
+          base = { visual_ids: ids };
+        }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
         if (args.folder) {
@@ -128,17 +154,23 @@ module.exports = (ctx) => {
           filters.geo = geo;
         }
         await sweepIfAskingForMissing(commands, { status: args.status, filters });
-        const rows = await withLiveSources(commands, await commands.browseImages({
+        checkCatalog();
+        const matches = await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,
           offset: args.offset || 0,
           search: args.query ? String(args.query) : undefined,
           sort: args.sort ? String(args.sort) : undefined,
           filters,
+          ...(base ? { base } : {}),
           similarTo: args.similar_to ? String(args.similar_to) : undefined,
-        }));
+        });
+        checkCatalog();
+        const rows = await withLiveSources(commands, matches);
+        checkCatalog();
         for (const row of rows) rememberPreview(row.asset_id, row.preview_path, row.preview_hd_path);
         return {
+          ...(base ? { approximate: true } : {}),
           count: rows.length,
           assets: rows.map((row) => compactAsset(row, port)),
         };
@@ -146,6 +178,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_asset",
+      effect: "read",
       description:
         "Full detail for one asset by id: complete EXIF metadata, RAW match status and candidates, " +
         "version siblings in its resource set (crops, AI repaints), duplicates, effective location " +
@@ -174,6 +207,7 @@ module.exports = (ctx) => {
     },
     {
       name: "view_assets",
+      effect: "read",
       description:
         `Return small preview images (max ${VIEW_MAX_ASSETS} per call) so you can visually inspect photos — ` +
         "use after search_assets to judge content, pick the best shots, or confirm which photo the user means.",
@@ -213,6 +247,7 @@ module.exports = (ctx) => {
     },
     {
       name: "list_tags",
+      effect: "read",
       description:
         "The catalog's tags by tag group, with usage counts, pins and aliases (other spellings that resolve to the tag, " +
         "e.g. the Chinese name of an English tag). Built-in groups: weather, season, time, light, subject, place, event, gear, " +
@@ -239,6 +274,7 @@ module.exports = (ctx) => {
     },
     {
       name: "browse_map",
+      effect: "read",
       description:
         "Photo locations for map-style queries: returns {asset_id, latitude, longitude, precision, source} points. " +
         "Scope with the same free-text query as search_assets, and/or a collection. min_precision hides coarse " +
@@ -268,6 +304,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_library_stats",
+      effect: "read",
       description:
         "The library's statistics, as the app's Statistics page shows them: overview (photos, videos, audio, capture span, " +
         "picks and rejects, countries and cities, bytes), gear (cameras and lenses with counts), exposure (focal length, " +
@@ -296,7 +333,7 @@ module.exports = (ctx) => {
       async handler(args) {
         requireCatalog();
         const given = args.filters && typeof args.filters === "object" ? args.filters : {};
-        const searchOnly = ["query", "status", "geo", "similar_to"].filter((key) => given[key] !== undefined);
+        const searchOnly = ["query", "status", "geo", "similar_to", "semantic"].filter((key) => given[key] !== undefined);
         if (searchOnly.length) {
           throw new Error(`filters: ${searchOnly.join(", ")} cannot narrow statistics (the Statistics page counts by conditions alone); use search_assets for those.`);
         }
@@ -313,6 +350,7 @@ module.exports = (ctx) => {
     },
     {
       name: "find_by_list",
+      effect: "read",
       description:
         "Look up a client's list of picks (file numbers like 1723, or file names) the way the app's Find by List does: each " +
         "keyword is matched on its own against file names (the photo's, or its paired RAW's), case-insensitively, and the " +

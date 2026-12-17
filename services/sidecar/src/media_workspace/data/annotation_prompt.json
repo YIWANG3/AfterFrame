@@ -10,7 +10,7 @@
   "custom_instructions_intro": "\n\nAdditional instructions from the user:\n",
   "tag_reuse_hint_limit": 200,
   "tags_flat": "an array of up to {max_tags} short tags.",
-  "tags_grouped": "an object whose keys are the tag group ids listed below, each holding an array of short tags ({max_tags} tags in all across every group). A tag that fits none of the groups goes under the key \"other\". Only include groups you have tags for.",
+  "tags_grouped": "an object whose keys are the tag group ids listed below, each holding an array of short tags ({max_tags} tags in all across every group). A tag that fits none of the groups goes under the key \"other\". Only include groups you have tags for. Gear refers to equipment used to capture the image. Do not guess the camera, lens or focal length. Use subject for equipment visible in the scene.",
   "groups_intro": "\n\nTag groups. For each, PREFER the tags this library already uses in it (listed after the colon) when they fit; invent a new tag only when none matches:\n",
   "group_line": "- {id} ({name}): {examples}",
   "group_line_bare": "- {id} ({name})",

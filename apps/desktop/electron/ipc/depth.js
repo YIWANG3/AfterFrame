@@ -11,6 +11,7 @@
 
 const path = require("path");
 const fs = require("fs");
+const { requireSpace } = require("../diskSpace");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
 const { spawnSafely } = require("../spawnSafely");
@@ -163,6 +164,8 @@ function register({
     }
     // Written under another name and renamed in once it is whole: a map cut
     // short by a quit or a crash would be found by its name for good.
+    await fs.promises.mkdir(depthCacheDir, { recursive: true });
+    await requireSpace(depthCacheDir, 0, { background: true });
     const outputPath = depthMapPath(depthKey);
     const partial = path.join(depthCacheDir, partialName(depthKey));
     const args = [rendition.decodedPath, partial, modelPath, "--orientation", String(rendition.orientation)];
@@ -255,6 +258,7 @@ function register({
     const isCustom = !!(userPath && fs.existsSync(userPath));
     const activePath = isCustom ? userPath : bundledDepthModelPath;
     return {
+      available: fs.existsSync(activePath),
       path: activePath,
       name: path.basename(activePath),
       isCustom,
@@ -275,6 +279,7 @@ function register({
     }
     await updateAppSettings((s) => ({ ...s, depthModelPath: picked }));
     return {
+      available: true,
       path: picked,
       name: path.basename(picked),
       isCustom: true,
@@ -288,6 +293,7 @@ function register({
       return rest;
     });
     return {
+      available: fs.existsSync(bundledDepthModelPath),
       path: bundledDepthModelPath,
       name: path.basename(bundledDepthModelPath),
       isCustom: false,

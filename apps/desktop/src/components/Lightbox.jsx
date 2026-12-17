@@ -1,24 +1,27 @@
-import { ChevronLeft, ChevronRight, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
 import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
-import { useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
+import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
 import { bool } from "../utils/prefs";
 import VideoPlayer from "./VideoPlayer";
 import api from "../api";
 import { shortcutLabel, useShortcuts } from "../shortcuts/store";
-import { Button, Z } from "../ui";
+import { Z } from "../ui";
 import { LayerScope, useLayer } from "../ui/layers";
 import AudioArtwork from "./AudioArtwork";
 import { AuditionGlyph } from "./AuditionControl";
 import { useAuditionStatus } from "./audioAudition";
 import PreviewImage from "./PreviewImage";
 import LargeImageLayer from "./lightbox/LargeImageLayer";
+import RawZoomLayer from "./lightbox/RawZoomLayer";
+import Slideshow, { useSlideTimer } from "./lightbox/Slideshow";
 import { drawsOnGpu } from "./lightbox/largeImage";
 import useTouchGestures from "./lightbox/useTouchGestures";
+import usePhotoMotion from "./lightbox/usePhotoMotion";
 import { browserDecodesOriginal } from "../../shared/formats.mjs";
 
 const MAX_SCALE = 8;
@@ -42,27 +45,15 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function ActionPill({ icon: Icon, label, shortcut, active = false, className = "", ...props }) {
-  const { onClick, ...restProps } = props;
+function HeaderAction({ icon: Icon, label, shortcut, ...props }) {
   return (
     <button
       type="button"
-      className={[
-        "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[12px] font-medium transition-colors",
-        active
-          ? "border-white/30 bg-white/20 text-white"
-          : "border-white/12 bg-black/26 text-white/80 hover:border-white/18 hover:bg-black/36 hover:text-white",
-        className,
-      ].join(" ")}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick?.(event);
-      }}
-      {...restProps}
+      aria-label={label}
+      title={shortcut ? [label, shortcut].join(" ") : label}
+      {...props}
     >
-      <Icon className="h-3.5 w-3.5" />
-      <span>{label}</span>
-      {shortcut ? <span className="text-[11px] text-white/45">{shortcut}</span> : null}
+      <Icon className="h-4 w-4" />
     </button>
   );
 }
@@ -212,9 +203,12 @@ export default function Lightbox({
   onAudition,
   onEdit,
   onClose,
-  // What Escape does (App: leave proof first); onClose without it.
+  closeRef,
+  // Escape leaves proof mode first.
   onEscape,
   onIndexChange,
+  slideshow,
+  onStartSlideshow,
   // The photo's details, docked on the right: the pane (a node the caller
   // builds), whether it is out, and the toggle. Without a pane there is no
   // button. The pane reserves space beside the preview.
@@ -238,16 +232,19 @@ export default function Lightbox({
     name: "lightbox",
     z: Z.lightbox,
     escapeFromFields: false,
-    onEscape: () => (onEscape ?? onClose)?.(),
+    onEscape: () => (onEscape ?? motion.close)(),
   });
   // The pills show the keys, which the user may have rebound.
   useShortcuts();
   const [controlsPinned, setControlsPinned] = usePref("lightbox.controlsPinned", false, bool);
   const [controlsRevealed, setControlsRevealed] = useState(false);
+  const [monochrome, setMonochrome] = useState(false);
   const controlsHideTimerRef = useRef(null);
   const viewportRef = useRef(null);
   const imageRef = useRef(null);
   const detailImageRef = useRef(null);
+  const rawZoomRef = useRef(null);
+  const [zoomControls, setZoomControls] = useState(null);
   const gpuLayerRef = useRef(null);
   const sliderRef = useRef(null);
   const scaleLabelRef = useRef(null);
@@ -289,7 +286,7 @@ export default function Lightbox({
     prefetch: [items?.[clampedIndex + 1], items?.[clampedIndex - 1]],
     enabled: open,
     catalogKey,
-  }) || null;
+  });
   const { baseSources: sources, detailPath } = useMemo(
     () => buildLightboxSources(currentItem, { onDemandHd }),
     [currentItem, onDemandHd],
@@ -299,6 +296,9 @@ export default function Lightbox({
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
   const hasDetail = Boolean(detailPath && detailPath !== imagePath);
+  const rawHd = currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
+    ? onDemandHd || currentItem.preview_hd_path || currentItem.image_preview_hd_path
+    : null;
   // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
   // a still picture the decoder takes); everything else, and one that turns
   // out not to be, is the detail <img>. Never both.
@@ -348,6 +348,21 @@ export default function Lightbox({
   const shownSize = displaySize(currentItem);
   const showInfo = Boolean(infoOpen && info && !proofMode);
   const showSheet = showInfo && sheet;
+  const motion = usePhotoMotion({
+    open, enabled: isPicture && !proofMode && !touch && !!currentItem,
+    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
+  });
+  // A failed thumbnail can still be replaced by a RAW preview or
+  // the complete gallery row. Give those the same time as a slow load.
+  const waitingForSource = currentItem?.indexed || (needsOnDemandHd(currentItem) && onDemandHd === undefined);
+  const unavailable = loadState === "error" || !imagePath;
+  useSlideTimer({
+    show: slideshow,
+    assetId: currentItem?.asset_id,
+    loadState: unavailable ? (waitingForSource ? "loading" : "error") : loadState,
+    layer: lightboxLayer,
+    root: motion.root,
+  });
   // The native video surface sits above the DOM and needs its reserved space.
   const floatingControls = (touch || !controlsPinned) && !proofMode && isPicture;
   const canGoPrev = clampedIndex > 0;
@@ -415,6 +430,7 @@ export default function Lightbox({
       detailImageRef.current.style.transform = transform;
     }
     gpuLayerRef.current?.paint();
+    rawZoomRef.current?.paint();
     paintScaleControls(current.scale);
   }
 
@@ -571,6 +587,7 @@ export default function Lightbox({
   // Reset image load state when current item changes
   useEffect(() => {
     if (!open) {
+      setMonochrome(false);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -711,6 +728,7 @@ export default function Lightbox({
     event.currentTarget.style.height = `${logicalHeight}px`;
     setNaturalSize(logicalSize);
     applyInitialFit(logicalWidth, logicalHeight);
+    motion.fitted();
     if (detailImageRef.current) {
       detailImageRef.current.style.width = `${logicalWidth}px`;
       detailImageRef.current.style.height = `${logicalHeight}px`;
@@ -838,6 +856,7 @@ export default function Lightbox({
       || detailImageRef.current !== image
     ) return;
     detailReadyRef.current = true;
+    rawZoomRef.current?.paint();
     const logicalSize = logicalSizeRef.current;
     if (logicalSize) {
       image.style.width = `${logicalSize.width}px`;
@@ -858,6 +877,7 @@ export default function Lightbox({
     <LayerScope layer={lightboxLayer}>
     <div
       style={{ zIndex: Z.lightbox, "--lightbox-info": showInfo && !showSheet ? "var(--inspector-width)" : "0px" }}
+      ref={motion.root}
       data-layer="lightbox"
       data-lightbox-touch={touch || undefined}
       data-lightbox-sheet={showSheet || undefined}
@@ -869,7 +889,7 @@ export default function Lightbox({
         proofMode ? "bg-white" : "bg-black/90 backdrop-blur-sm",
       ].join(" ")}
       data-lightbox-proof={proofMode ? "true" : "false"}
-      onClick={onClose}
+      onClick={motion.close}
       onPointerEnter={floatingControls && !touch ? handleControlsPointerMove : undefined}
       onPointerMove={floatingControls && !touch ? handleControlsPointerMove : undefined}
       onPointerLeave={floatingControls && !touch ? hideControls : undefined}
@@ -890,21 +910,21 @@ export default function Lightbox({
       <div
         data-lightbox-control
         className={[
-          "pointer-events-none flex shrink-0 items-start justify-between px-6 py-5",
+          "lightbox-header pointer-events-none flex shrink-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 px-6 py-5",
           proofMode ? "invisible" : "",
         ].join(" ")}
         onClick={floatingControls ? (event) => event.stopPropagation() : undefined}
       >
-        <div className="pointer-events-auto min-w-0">
+        <div className="lightbox-caption pointer-events-auto min-w-0 max-w-max flex-1">
           <div className="truncate text-[15px] font-medium text-white" data-lightbox-title>{title}</div>
-          <div className="mt-1 text-[12px] text-white/60">
+          <div className="mt-1 truncate text-[12px] text-white/60" data-lightbox-position>
             {items.length > 0 ? `${clampedIndex + 1} / ${items.length}` : ""}
             {(shownSize.width > 0 && shownSize.height > 0) ? ` · ${shownSize.width} × ${shownSize.height}` : ""}
           </div>
           {/* What culling keys set (P / X / U, 0-5): there is no grid badge to
               see in here. */}
           {currentItem && (currentItem.app_flag === 1 || currentItem.app_flag === -1 || currentItem.app_rating > 0) ? (
-            <div className="mt-1.5 flex items-center gap-2 text-[11.5px]" data-testid="lightbox-marks">
+            <div className="lightbox-marks mt-1.5 flex flex-wrap items-center gap-2 whitespace-nowrap text-[11.5px]" data-testid="lightbox-marks">
               {currentItem.app_flag === 1 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-black/80" data-lightbox-flag="pick">
                   <Flag className="h-3 w-3 fill-current" />{t("flag.pick")}
@@ -922,57 +942,62 @@ export default function Lightbox({
             </div>
           ) : null}
         </div>
-        <div className="pointer-events-auto flex items-center gap-2">
-          {onEdit && isPicture && !onPassOn && (
-            <ActionPill
-              icon={Pencil}
-              label={t("lightbox.edit")}
-              shortcut={touch ? null : shortcutLabel("photo.edit")}
-              onClick={(event) => {
-                event.stopPropagation();
-                onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem);
-              }}
-            />
-          )}
-          {onToggleProof && isPicture && !touch && (
-            <ActionPill
-              icon={SwatchBook}
-              label={t("lightbox.proof")}
-              shortcut={shortcutLabel("lightbox.proof")}
-              active={proofMode}
-              onClick={onToggleProof}
-            />
-          )}
-          {info && onToggleInfo ? (
-            <ActionPill
-              icon={Info}
-              label={t("lightbox.info")}
-              shortcut={touch ? null : shortcutLabel("lightbox.info")}
-              active={showInfo}
-              aria-pressed={showInfo}
-              data-testid="lightbox-info-toggle"
-              onClick={onToggleInfo}
-            />
-          ) : null}
-          {isPicture && !touch && (
-            <Button
-              variant="icon"
-              pill
-              aria-label={t("lightbox.pinControls")}
-              aria-pressed={controlsPinned}
-              title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
-              className="theme-dark !h-9 !w-9 aria-pressed:bg-hover aria-pressed:text-text"
-              onClick={(event) => {
-                event.stopPropagation();
-                if (controlsPinned) setControlsRevealed(true);
-                setControlsPinned(!controlsPinned);
-              }}
-            >
-              <Pin className="h-4 w-4" />
-            </Button>
-          )}
+        <div className="pointer-events-auto ml-auto flex shrink-0 items-center gap-2" onClick={(event) => event.stopPropagation()}>
+          <div className="lightbox-tools flex items-center rounded-full border border-white/15 bg-black/40 p-0.5 text-white">
+            {isPicture && onStartSlideshow && (
+              <Slideshow show={slideshow} onStart={onStartSlideshow} onClose={motion.close} />
+            )}
+            {onEdit && isPicture && !onPassOn && (
+              <HeaderAction
+                icon={Pencil}
+                label={t("lightbox.edit")}
+                shortcut={touch ? null : shortcutLabel("photo.edit")}
+                onClick={() => onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem)}
+              />
+            )}
+            {onToggleProof && isPicture && !touch && (
+              <HeaderAction
+                icon={SwatchBook}
+                label={t("lightbox.proof")}
+                shortcut={shortcutLabel("lightbox.proof")}
+                aria-pressed={proofMode}
+                onClick={onToggleProof}
+              />
+            )}
+            {isPicture && (
+              <HeaderAction
+                icon={Contrast}
+                label={t("lightbox.monochrome")}
+                title={t(monochrome ? "lightbox.showColor" : "lightbox.monochrome")}
+                aria-pressed={monochrome}
+                onClick={() => setMonochrome((active) => !active)}
+              />
+            )}
+            {info && onToggleInfo && (
+              <HeaderAction
+                icon={Info}
+                label={t("lightbox.info")}
+                shortcut={touch ? null : shortcutLabel("lightbox.info")}
+                aria-pressed={showInfo}
+                data-testid="lightbox-info-toggle"
+                onClick={onToggleInfo}
+              />
+            )}
+            {isPicture && !touch && (
+              <HeaderAction
+                icon={Pin}
+                label={t("lightbox.pinControls")}
+                title={t(controlsPinned ? "lightbox.unpinControls" : "lightbox.pinControls")}
+                aria-pressed={controlsPinned}
+                onClick={() => {
+                  if (controlsPinned) setControlsRevealed(true);
+                  setControlsPinned(!controlsPinned);
+                }}
+              />
+            )}
+          </div>
           {touch ? null : (
-            <OverlayButton onClick={onClose}>
+            <OverlayButton data-lightbox-dismiss aria-label={t("lightbox.back")} onClick={motion.close}>
               <X className="h-4 w-4" />
             </OverlayButton>
           )}
@@ -1045,62 +1070,84 @@ export default function Lightbox({
               </div>
             ) : null}
           </>
-        ) : imagePath ? (
-          <img
-            key={imageUrl}
-            data-lightbox-layer="preview"
-            src={imageUrl}
-            alt={currentItem.stem || ""}
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            draggable={false}
-            decoding="async"
-            className="absolute left-0 top-0 max-w-none select-none"
-            style={{
-              transformOrigin: "0 0",
-              transform: "translate3d(0, 0, 0) scale(1)",
-              visibility: "hidden",
-              willChange: "transform",
-            }}
-            ref={imageRef}
-          />
-        ) : null}
+        ) : (
+          <div
+            ref={motion.stack}
+            data-lightbox-photo={isZoomed ? "zoomed" : ""}
+            className="absolute inset-0 origin-top-left"
+            style={{ filter: isPicture && monochrome ? "grayscale(1)" : undefined }}
+          >
+            {imagePath ? (
+              <img
+                key={`${currentItem.asset_id}:${imageUrl}`}
+                data-lightbox-layer="preview"
+                src={imageUrl}
+                alt={currentItem.stem || ""}
+                onLoad={handleImageLoad}
+                onError={handleImageError}
+                draggable={false}
+                decoding="async"
+                className="absolute left-0 top-0 max-w-none select-none"
+                style={{
+                  transformOrigin: "0 0",
+                  transform: "translate3d(0, 0, 0) scale(1)",
+                  visibility: "hidden",
+                  willChange: "transform",
+                }}
+                ref={imageRef}
+              />
+            ) : null}
 
-        {isPicture && gpuDetail ? (
-          <LargeImageLayer
-            ref={gpuLayerRef}
-            layerKey={detailUrl}
-            path={detailPath}
-            viewportRef={viewportRef}
-            getView={() => viewRef.current}
-            getSize={() => logicalSizeRef.current}
-            onFail={setGpuFailedUrl}
-          />
-        ) : null}
+            {isPicture && gpuDetail ? (
+              <LargeImageLayer
+                ref={gpuLayerRef}
+                layerKey={detailUrl}
+                path={detailPath}
+                viewportRef={viewportRef}
+                getView={() => viewRef.current}
+                getSize={() => logicalSizeRef.current}
+                onFail={setGpuFailedUrl}
+              />
+            ) : null}
 
-        {isPicture && canUseDetail ? (
-          <img
-            key={detailUrl}
-            data-lightbox-layer="detail"
-            src={detailUrl}
-            alt=""
-            aria-hidden="true"
-            onLoad={handleDetailLoad}
-            onError={handleDetailError}
-            draggable={false}
-            decoding="async"
-            className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
-            style={{
-              width: naturalSize ? `${naturalSize.width}px` : undefined,
-              height: naturalSize ? `${naturalSize.height}px` : undefined,
-              transformOrigin: "0 0",
-              transform: "translate3d(0, 0, 0) scale(1)",
-              visibility: "hidden",
-              willChange: "transform",
-            }}
-            ref={detailImageRef}
-          />
-        ) : null}
+            {isPicture && canUseDetail ? (
+              <img
+                key={detailUrl}
+                data-lightbox-layer="detail"
+                src={detailUrl}
+                alt=""
+                aria-hidden="true"
+                onLoad={handleDetailLoad}
+                onError={handleDetailError}
+                draggable={false}
+                decoding="async"
+                className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
+                style={{
+                  width: naturalSize ? `${naturalSize.width}px` : undefined,
+                  height: naturalSize ? `${naturalSize.height}px` : undefined,
+                  transformOrigin: "0 0",
+                  transform: "translate3d(0, 0, 0) scale(1)",
+                  visibility: "hidden",
+                  willChange: "transform",
+                }}
+                ref={detailImageRef}
+              />
+            ) : null}
+            {isZoomed && rawHd && naturalSize && loadState === "ready" && api.has("rawEditSource") ? (
+              <RawZoomLayer
+                key={JSON.stringify([catalogKey, currentItem.asset_id, currentItem.image_path, imageRevision, rawHd])}
+                ref={rawZoomRef}
+                item={currentItem}
+                hdPath={rawHd}
+                hdRef={hasDetail ? detailImageRef : imageRef}
+                viewRef={viewRef}
+                viewportRef={viewportRef}
+                size={naturalSize}
+                controls={zoomControls}
+              />
+            ) : null}
+          </div>
+        )}
 
         {isPicture && loadState === "loading" && showLoadingText ? (
           <div className="absolute inset-0 grid place-items-center text-[14px] text-white/70">
@@ -1115,17 +1162,20 @@ export default function Lightbox({
           className="pointer-events-none flex shrink-0 items-center justify-center gap-3 py-3"
           onClick={(event) => event.stopPropagation()}
         >
-          <ActionPill
-            icon={Monitor}
-            label={t("lightbox.editOnComputer")}
-            className="pointer-events-auto"
+          <button
+            type="button"
+            className="pointer-events-auto inline-flex h-9 items-center gap-2 rounded-full border border-white/12 bg-black/26 px-3 text-[12px] font-medium text-white/80 transition-colors hover:border-white/18 hover:bg-black/36 hover:text-white"
             data-testid="lightbox-pass-on"
             onClick={onPassOn}
-          />
+          >
+            <Monitor className="h-3.5 w-3.5" />
+            {t("lightbox.editOnComputer")}
+          </button>
         </div>
       ) : null}
       {isPicture && !onPassOn && (
         <div
+          ref={rawHd ? setZoomControls : null}
           data-lightbox-control="bottom"
           className={[
             "pointer-events-none flex shrink-0 items-center justify-center gap-3 py-4",
@@ -1150,7 +1200,7 @@ export default function Lightbox({
             defaultValue={Math.log(1)}
             onChange={handleSliderChange}
             ref={sliderRef}
-            className="lightbox-slider pointer-events-auto w-32"
+            className="lightbox-slider pointer-events-auto w-32 min-w-12"
             aria-label={t("lightbox.zoomLevel")}
           />
           <button
@@ -1181,6 +1231,7 @@ export default function Lightbox({
       {showInfo ? (
         <div
           data-testid="lightbox-info"
+          onFocusCapture={() => slideshow?.pause()}
           className="lightbox-info-pane theme-dark absolute bottom-2 right-2 top-2 z-30 overflow-hidden rounded-[18px] text-text"
           data-sheet={showSheet || undefined}
           style={showSheet ? undefined : { width: "calc(var(--inspector-width) - 8px)" }}

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Menu } from "lucide-react";
 import { filterTitle, fileName } from "./utils/format";
@@ -24,6 +24,7 @@ import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
+import usePickList from "./hooks/usePickList";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
 import Sidebar from "./components/Sidebar";
@@ -33,7 +34,10 @@ import Inspector from "./components/Inspector";
 import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
+import useSlideshow from "./hooks/useSlideshow";
+import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
+import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
 import WelcomeOverlay from "./components/WelcomeOverlay";
@@ -45,7 +49,7 @@ import CollageOverlay from "./components/CollageOverlay";
 import DiscoverView, { prefetchDiscover } from "./components/DiscoverView";
 import FilterBar from "./components/FilterBar";
 import FilterGroupsDialog from "./components/FilterGroupsDialog";
-import { filtersWith, refinementCount } from "./hooks/workspaceLogic";
+import { activeFilterCount, filtersWith, refinementCount } from "./hooks/workspaceLogic";
 import { diskDeleteSummary } from "./hooks/assetMutationLogic";
 import MapDrawer from "./components/map/MapDrawer";
 import MapResizeHandle from "./components/map/MapResizeHandle";
@@ -65,8 +69,12 @@ import ToastStack, { useToasts } from "./components/Toast";
 import DevStaleNotice from "./components/DevStaleNotice";
 import { ConfirmHost, confirm, choose } from "./components/confirm";
 import TagBatchDialog from "./components/TagBatchDialog";
+import CollectionExportDialog from "./components/CollectionExportDialog";
 import ExportPhotosDialog from "./components/ExportPhotosDialog";
 import FindByListDialog from "./components/FindByListDialog";
+import SemanticSearch from "./components/SemanticSearch";
+import useSemanticStatus from "./hooks/useSemanticStatus";
+import ReferenceSearch from "./components/ReferenceSearch";
 import TagsView from "./components/TagsView";
 import StatsView from "./components/StatsView";
 import { isBinding, loadShortcuts, matchShortcut, shortcutLabel } from "./shortcuts/store";
@@ -77,6 +85,7 @@ import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
 import { failNextDecode } from "./components/editor/state/useEditorImage";
+import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
@@ -109,6 +118,23 @@ function clearSelfDragMarkers() {
   window.__mediaWorkspaceDraggingAssetIds = null;
 }
 
+function clearDetailSelection() {
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed) return;
+  const anchor = selection.anchorNode;
+  const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+  if (element?.closest("[data-inspector-variant]")) selection.removeAllRanges();
+}
+
+// Chromium keeps selected text when clicking a nonselectable surface. Give
+// Copy back to the gallery and let a fresh click activate a selected link.
+function handleDetailPointerDown(event) {
+  if (event.button !== 0) return;
+  if (!event.target.closest("[data-inspector-variant]") || (!event.shiftKey && event.target.closest("button"))) {
+    clearDetailSelection();
+  }
+}
+
 // ⌘, and ⌘/ open Settings over anything, a dialog included: the layers let
 // them past a modal (ui/layers.js).
 setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
@@ -126,7 +152,31 @@ export default function App() {
   // which App owns (openDiscoverTarget, defined further down).
   const showMissingRef = useRef(null);
   const editorOpenRef = useRef(false);
-  const workspace = useWorkspace({ pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
+  const [regularSize, setRegularSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
+  const [smallSize, setSmallSize] = useState(null);
+  const thumbSize = smallSize ?? regularSize;
+  const dense = smallSize != null;
+  const fitSize = useRef(0);
+  function setThumbSize(value, restoreSize) {
+    if (value < 120 && api.has("yearThumbnails")) {
+      if (restoreSize != null) setRegularSize(restoreSize);
+      setSmallSize(Math.max(0, value));
+    } else {
+      setSmallSize(null);
+      setRegularSize(Math.min(300, Math.max(120, value)));
+    }
+  }
+  function stepThumbSize(direction) {
+    const steps = [0, 8, 12, 16, 24, 40, 64, 96, 120];
+    if (thumbSize > 120 || (thumbSize === 120 && direction > 0)) {
+      setThumbSize(Math.max(120, thumbSize + direction * 20));
+    } else {
+      const pitch = Math.max(thumbSize, fitSize.current);
+      setThumbSize(direction > 0 ? steps.find((v) => v > pitch)
+        : steps.findLast((v) => v < pitch && v > fitSize.current) ?? 0);
+    }
+  }
+  const workspace = useWorkspace({ dense, pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
   // Fresh-closure handle for the test backdoor, whose effect must NOT depend on
   // `workspace` (a new object each render) — re-running would clobber the
   // methods EditorOverlay merges into window.__afterframeTest.
@@ -156,9 +206,9 @@ export default function App() {
   // How the gallery shows photos is remembered (utils/prefs.js); what it
   // shows (the view, the filters) starts fresh.
   const [displayMode, setDisplayMode] = usePref("gallery.displayMode", "grid", oneOf(DISPLAY_MODE_KEYS));
-  const [thumbSize, setThumbSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const audioPlayer = useRef(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const requestLightboxClose = useRef(null);
   // A phone or a tablet held upright (the web build): one pane at a time.
   const phoneLayout = usePhoneLayout();
   const { compact, touch } = phoneLayout;
@@ -182,15 +232,29 @@ export default function App() {
   // The tab Settings opens on when something asks for one (⌘/ → shortcuts);
   // null opens the tab it was left on.
   const [settingsTab, setSettingsTab] = useState(null);
+  const [exportCollection, setExportCollection] = useState(null);
+  const onExportTree = api.has("planCollectionExport") ? setExportCollection : null;
   const [exportItems, setExportItems] = useState(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
+  const [jumpCatalog, setJumpCatalog] = useState(null);
+  const jumpOrigin = useRef(null);
+  if (jumpCatalog && jumpCatalog !== workspace.info?.catalogPath) setJumpCatalog(null);
   const [findListOpen, setFindListOpen] = useState(false);
+  const [referenceCatalog, setReferenceCatalog] = useState(null);
+  const [semanticCatalog, setSemanticCatalog] = useState(null);
+  const semantic = useSemanticStatus(workspace.info?.catalogPath);
+  if (semanticCatalog && semanticCatalog !== workspace.info?.catalogPath) setSemanticCatalog(null);
+  if (referenceCatalog && referenceCatalog !== workspace.info?.catalogPath) setReferenceCatalog(null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [proofMode, setProofMode] = useState(false);
   // The lightbox's details pane: left as it was, in or out.
   const [lightboxInfo, setLightboxInfo] = usePref("lightbox.info", false, bool);
   const [layoutItems, setLayoutItems] = useState([]);
+  const updateLayout = useCallback((items, fit) => {
+    fitSize.current = fit ?? 0;
+    setLayoutItems(items);
+  }, []);
   const [compareState, setCompareState] = useState(null);
   const [collageItems, setCollageItems] = useState(null);
   // The folder the collage was opened from (null in any other view): its
@@ -210,7 +274,6 @@ export default function App() {
   const mapDrawer = useMapDrawer({
     workspaceRef,
     filters: workspace.filters,
-    activeCollectionId: workspace.activeCollectionId,
     splitRef: workspaceSplitRef,
     pushToast,
   });
@@ -252,6 +315,7 @@ export default function App() {
     setViewMode(mode);
     setPeopleGroup(null);
     workspace.clearCollection();
+    featureViewStates[mode]?.refresh?.();
   }
 
   const clearPeopleGroupFilter = () => {
@@ -279,6 +343,7 @@ export default function App() {
   // AI annotation locations into map points (offline gazetteer backfill).
   // New annotations resolve inline at save time in the sidecar.
   const activeCatalogPath = workspace.info?.catalogPath || null;
+  const tagShortcuts = useTagShortcuts(activeCatalogPath, workspace.applyTagShortcut, pushToast);
   useCatalogCatchUp(mapExpanded ? activeCatalogPath : null, async () => {
     const stats = await api.resolveAiLocations();
     if ((stats?.resolved || 0) + (stats?.cleared_stale || 0) > 0) {
@@ -464,12 +529,43 @@ export default function App() {
     itemById,
     currentItems,
     layoutItems,
-    displayMode,
+    displayMode: dense ? "contact" : displayMode,
     primaryId: workspace.selectedAssetId,
     setPrimaryId: workspace.setSelectedAssetId,
     setRelatedPrimaryId: workspace.revealAsset,
   });
   const selectedAssetIds = selectedIds;
+  const canPlaySlideshow = viewMode === "assets" && !featureView;
+  const { start: startSlideshow, show } = useSlideshow({
+    open: lightboxOpen && canPlaySlideshow,
+    suspended: Boolean(editorItem || settingsOpen || proofMode),
+    catalog: activeCatalogPath,
+    rows: currentItems,
+    itemById,
+    currentId: workspace.selectedAssetId,
+    select: selectSingle,
+    onStart() {
+      setProofMode(false);
+      setLightboxOpen(true);
+    },
+    onEmpty() {
+      setLightboxOpen(false);
+      pushToast({ key: "slideshow", title: tNav("slideshow.empty"), ttl: 4000 });
+    },
+    onSkip: () => pushToast({ key: "slideshow", title: tNav("slideshow.skipped"), ttl: 3000 }),
+  });
+
+  // The normal filmstrip and card grid share the same rows, even beyond
+  // the first page. Only the visible window needs the extra metadata.
+  const showFilmstrip = useEffectEvent(() => {
+    if (!lightboxOpen || selectedIndex < 0 || featureView) return;
+    const index = show?.index ?? selectedIndex;
+    const start = Math.max(0, index - 16);
+    void workspace.noteShown(show
+      ? show.items.slice(start, index + 17).map((item) => item.asset_id)
+      : orderedIds.slice(start, index + 17));
+  });
+  useEffect(() => { showFilmstrip(); }, [lightboxOpen, selectedIndex, workspace.browserLoading, show?.index]);
 
   // Gallery menu "Show in All Assets": just this photo stays selected, so the
   // next action doesn't pick up the rest of what was selected in the search.
@@ -488,6 +584,47 @@ export default function App() {
 
   const [dropActive, setDropActive] = useState(false);
   const { annotate: runAnnotation } = useAnnotationJob(pushToast, workspace.pokeJobs);
+  const canReadText = api.has("startLocalOcr") && ["darwin", "win32"].includes(api.platform);
+  const textJob = workspace.jobs.find((job) => job.jobType === "local_ocr");
+  const pausedTextJob = textJob?.status === "paused" ? textJob.jobId : null;
+  useEffect(() => {
+    // Completed rows are already searchable while the worker is paused.
+    if (!pausedTextJob) return;
+    void workspaceRef.current.reloadDetail();
+    void workspaceRef.current.refreshAll({ preserveView: true });
+  }, [pausedTextJob]);
+
+  async function recognizeText(options) {
+    const catalog = workspace.info?.catalogPath;
+    try {
+      const started = await api.startLocalOcr(options);
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      if (started?.busy) pushToast({ title: tNav("ocr.busy"), ttl: 4000 });
+      else followJob("local_ocr")(started);
+    } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      pushToast({ title: tNav("ocr.failed"), tone: "error", ttl: 6000 });
+    }
+  }
+
+  async function removeLocalText(assetId) {
+    const catalog = workspace.info?.catalogPath;
+    const approved = await confirm({
+      title: tNav("ocr.clearTitle"), message: tNav("ocr.clearMessage"),
+      confirmLabel: tNav("ocr.clear"), danger: true,
+    });
+    if (!approved || workspaceRef.current.info?.catalogPath !== catalog) return;
+    try {
+      await api.clearLocalText(assetId);
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      await workspaceRef.current.refreshAll({ preserveView: true });
+      if (workspaceRef.current.info?.catalogPath === catalog) await workspaceRef.current.reloadDetail();
+    } catch {
+      if (workspaceRef.current.info?.catalogPath !== catalog) return;
+      pushToast({ title: tNav("ocr.clearFailed"), tone: "error", ttl: 5000 });
+    }
+  }
+  const { exportPickList, exportCollectionList } = usePickList({ workspaceRef, itemById, pushToast });
   const { deleteAssets, deleteFromDisk, copyAssetField, ensureThumbnails, refreshAssetsFromDisk } = useAssetActions({ workspaceRef, itemById, pushToast });
 
   // webContents.startDrag only starts the OS drag; its IPC response is not a
@@ -545,7 +682,7 @@ export default function App() {
   const selectAllAssets = () => {
     if (editorItem || viewMode !== "assets") return false;
     if (!orderedIds.length) return false;
-    setSelectedIds(orderedIds);
+    handleSelectionGroup(orderedIds, itemById.has(workspace.selectedAssetId) ? workspace.selectedAssetId : orderedIds[0]);
     return true;
   };
 
@@ -554,6 +691,10 @@ export default function App() {
   // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
   // files.)
   const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+
+  // The gallery panel stays mounted behind the lightbox. Its text should
+  // never win Copy after opening a different view or stepping to a new photo.
+  useEffect(clearDetailSelection, [workspace.selectedAssetId, lightboxOpen]);
 
   // What the Trash shortcut and Edit › Move to Trash act on: the same, and
   // only photos of the grid, whose files are known (the Inspector can show one
@@ -657,7 +798,19 @@ export default function App() {
   // Effect event: fires once per finish event, with the current toast/i18n/
   // annotation closures rather than the ones from that render.
   const onJobFinished = useEffectEvent((fin) => {
-    if (fin.jobType === "annotation") {
+    if (fin.jobType === "local_ocr") {
+      void workspaceRef.current.reloadDetail();
+      const r = fin.result || {};
+      if (fin.status === "cancelled") {
+        pushToast({ title: tNav("ocr.cancelled"), ttl: 4000 });
+      } else if (fin.status === "succeeded") {
+        const message = ["recognized", "empty", "cached", "changed", "unavailable", "skipped", "failed"]
+          .filter((key) => r[key]).map((key) => tNav("ocr.result." + key, { count: r[key] })).join(" · ");
+        pushToast({ title: tNav("ocr.done"), message: message || tNav("ocr.noPhotos"), ttl: 6000 });
+      } else {
+        pushToast({ title: tNav("ocr.failed"), tone: "error", ttl: 6000 });
+      }
+    } else if (fin.jobType === "annotation") {
       invalidateAnnotations();
       // The run's tags joined the photos' own, and its captions show where
       // the user wrote no description.
@@ -850,7 +1003,7 @@ export default function App() {
   // src/agent/renderBridge.js; only open_view needs UI state, injected here
   // through a ref so the subscription survives re-renders without re-binding.
   const agentViewRef = useRef(null);
-  agentViewRef.current = ({ view, assetIds }) => {
+  agentViewRef.current = async ({ view, assetIds }) => {
     const ids = (assetIds || []).map(String);
     const items = ids.map((id) => itemById.get(id)).filter(Boolean);
     if (["editor", "collage"].includes(view) && items.some((item) => item.asset_type === "audio")) {
@@ -860,13 +1013,14 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        openEditor(items[0]);
+        await openEditor(items[0]);
         return { opened: "editor", asset_id: items[0].asset_id };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");
-        openCollage(items);
-        return { opened: "collage", count: items.length };
+        const count = await handleCollage(ids);
+        if (!count) throw new Error("collage assets no longer available");
+        return { opened: "collage", count };
       }
       case "people":
         setViewMode("people");
@@ -1024,6 +1178,7 @@ export default function App() {
   // (Lightroom's "set and advance"). One photo at a time only.
   function advanceAfter(targetIds) {
     if (targetIds.length !== 1) return;
+    if (show) return show.goTo(show.index + 1);
     if (selectedIndex >= 0 && selectedIndex < currentItems.length - 1) selectByIndex(selectedIndex + 1);
   }
 
@@ -1063,7 +1218,35 @@ export default function App() {
     }
   }
 
+  function openQuickJump() {
+    // Restore a keyboard user's focus, never a button the pointer just
+    // activated. Space should still open the selected photo after Escape.
+    const origin = document.activeElement;
+    jumpOrigin.current = origin?.hasAttribute(POINTER_FOCUS_ATTR) && origin.matches(BUTTON_LIKE) ? null : origin;
+    setJumpCatalog(workspace.info?.catalogPath || null);
+  }
+
+  function chooseJump(row) {
+    setJumpCatalog(null);
+    closeDrawer();
+    switch (row.kind) {
+      case "settings": openSettings(row.id === "home" ? null : row.id); break;
+      case "view": openView(row.id); break;
+      case "status": goToGallery(); workspace.setStatusFilter(row.id); break;
+      case "manual": goToGallery(); workspace.selectCollection(row.id); break;
+      case "smart": goToGallery(); workspace.openSmartCollection(row.collection); break;
+      case "folder": goToGallery(); workspace.openFolder(row.id); break;
+      case "person": openPersonGroup(row.group); break;
+      case "tag": openDiscoverTarget({ filters: { tag: row.id } }); break;
+      case "action":
+        if (row.id === "findList") setFindListOpen(true);
+        if (row.id === "newSmart") newSmartCollection();
+        break;
+    }
+  }
+
   function openSettings(tab = null) {
+    setJumpCatalog(null);
     setSettingsTab(tab);
     setSettingsOpen(true);
   }
@@ -1348,9 +1531,9 @@ export default function App() {
   }
 
 
-  function openEditor(target) {
+  async function openEditor(target) {
     if (phoneLayout.phone) return;
-    const nextItem =
+    let nextItem =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
         // asset_id. itemById is keyed by asset_id, so fall back to a path match.
@@ -1360,6 +1543,11 @@ export default function App() {
         : target?.asset_id
           ? { ...itemById.get(target.asset_id), ...target }
           : itemById.get(workspace.selectedAssetId);
+    if (nextItem?.indexed) {
+      const [full] = await workspace.completeRows([nextItem]);
+      if (full && nextItem.preview_hd_path) full.preview_hd_path = nextItem.preview_hd_path;
+      nextItem = full;
+    }
     if (!nextItem) return;
     // The image editor (crop/text/stickers/repaint) doesn't apply to video.
     if (nextItem.asset_type === "video" || nextItem.asset_type === "audio") return;
@@ -1378,10 +1566,9 @@ export default function App() {
     setEditorItem(nextItem);
   }
 
-  function handleCompare(assetIds) {
+  async function handleCompare(assetIds) {
     if (assetIds?.length !== 2) return;
-    const a = itemById.get(assetIds[0]);
-    const b = itemById.get(assetIds[1]);
+    const [a, b] = await workspace.completeRows(assetIds.map((id) => itemById.get(id)).filter(Boolean));
     if (!a?.image_path || !b?.image_path || a.asset_type === "audio" || b.asset_type === "audio") return;
     setCompareState({ items: [a, b] });
   }
@@ -1392,6 +1579,14 @@ export default function App() {
   const activeSmartCollection = workspace.activeSmartCollectionId
     ? (workspace.collections || []).find((c) => c.collection_id === workspace.activeSmartCollectionId) || null
     : null;
+  const galleryTitle = workspace.activeCollectionId
+    ? (pathOf(workspace.collections, workspace.activeCollectionId) || tNav("filter.folder"))
+    : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
+    : workspace.reference?.description ? tNav("semantic.results", { query: workspace.reference.description })
+    : workspace.reference ? tNav("reference.results")
+    : (activeSmartCollection?.name
+      || (workspace.similarTo ? tNav("browse.similar")
+        : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))));
   // A view of missing originals (the filter bar's Missing files, in any
   // place, or a smart collection saved with it): its bar relinks or removes
   // them in bulk.
@@ -1424,18 +1619,22 @@ export default function App() {
     }
   }
 
-  function openPhotoExport(ids) {
+  async function openPhotoExport(ids) {
     // Video and audio have no picture for the export presets to render.
     const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video" && item.asset_type !== "audio");
-    if (photos.length) setExportItems(photos);
+    if (photos.length) {
+      const full = await workspace.completeRows(photos);
+      if (full.length) setExportItems(full);
+    }
     else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
   }
 
-  function handleCollage(assetIds) {
+  async function handleCollage(assetIds) {
     if (!assetIds?.length || assetIds.length < 2) return;
-    const items = assetIds.map((id) => itemById.get(id)).filter(Boolean);
+    const items = await workspace.completeRows(assetIds.map((id) => itemById.get(id)).filter(Boolean));
     if (items.length < 2) return;
     openCollage(items);
+    return items.length;
   }
 
   useEffect(() => {
@@ -1537,7 +1736,8 @@ export default function App() {
           audioPlayer.current?.audition(itemById.get(workspace.selectedAssetId));
           return true;
         }
-        setLightboxOpen((current) => !current);
+        if (lightboxOpen && !proofMode && requestLightboxClose.current) requestLightboxClose.current();
+        else setLightboxOpen((current) => !current);
         return true;
       case "lightbox.proof":
         setProofMode((current) => !current);
@@ -1556,8 +1756,7 @@ export default function App() {
         return true;
       case "view.thumbLarger":
       case "view.thumbSmaller": {
-        const step = id === "view.thumbLarger" ? 20 : -20;
-        setThumbSize((size) => Math.max(120, Math.min(300, size + step)));
+        stepThumbSize(id === "view.thumbLarger" ? 1 : -1);
         return true;
       }
       default:
@@ -1591,16 +1790,27 @@ export default function App() {
     // Settings, a dialog, a menu. The people view has keys of its own.
     const owner = keyOwner();
     if (owner && owner.options.name !== "lightbox") return;
+    // A keyboard-focused button still owns Space or Return after rebinding.
+    if (keyPressesControl(event)) return;
+    // Available across library pages, including from the toolbar search.
+    // Leave text editing, composition and every overlay to their own keys.
+    if (!owner && !lightboxOpen && workspace.info?.catalogPath && !event.defaultPrevented &&
+      !event.isComposing && event.keyCode !== 229 &&
+      (!typing || ((event.metaKey || event.ctrlKey) && event.target?.hasAttribute?.("data-toolbar-search"))) &&
+      matchShortcut(event, ["gallery"])?.id === "view.quickJump") {
+      event.preventDefault();
+      if (!event.repeat) openQuickJump();
+      return;
+    }
     if (viewMode === "people") return;
     if (event.defaultPrevented || typing) return;
-    // Space or Return on a button the keyboard focused presses that button.
-    if (keyPressesControl(event)) return;
 
     if (featureView) {
       if (matchShortcut(event, ["library"])?.id === "lightbox.toggle") {
         if (!featureViewState.selected) return;
         event.preventDefault();
-        setLightboxOpen((current) => !current);
+        if (lightboxOpen && requestLightboxClose.current) requestLightboxClose.current();
+        else setLightboxOpen((current) => !current);
         return;
       }
       featureViewState.handleKey(event);
@@ -1613,37 +1823,61 @@ export default function App() {
       if (!event.repeat) openPhotoExport(shownTargetIds());
       return;
     }
+    if (show && (event.isComposing || event.keyCode === 229)) return;
+    if (show && event.code === "Space" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) show.toggle();
+      return;
+    }
     const hit = matchShortcut(event, lightboxOpen ? ["library", "lightbox"] : ["library", "gallery"]);
     if (hit) {
       if (event.repeat && (hit.id === "photo.openExternal" ||
-        (hit.id === "lightbox.toggle" && itemById.get(workspace.selectedAssetId)?.asset_type === "audio"))) {
+        hit.id === "lightbox.toggle")) {
         event.preventDefault();
         return;
       }
       if (runLibraryShortcut(hit.id, hit.advance)) event.preventDefault();
       return;
     }
-    // ⌘C with photos selected copies them as files. Handled here, like ⌘A,
-    // and prevented so the Edit menu's accelerator (the same action) does not
-    // fire a second time; with nothing to copy the key is left to the menu,
-    // which copies selected text. The web build has no file clipboard.
-    if (isBinding(event, "Mod+KeyC")) {
-      const ids = shownTargetIds();
-      if (!ids.length || !api.can("fileSystem")) return;
+    if (tagShortcuts?.handleKey(event, shownTargetIds)) {
       event.preventDefault();
-      void copyAssets(ids);
+      return;
+    }
+    // Share Edit > Copy's text-first precedence. Prevent the accelerator
+    // from firing twice and leave browser copy to the web build.
+    if (isBinding(event, "Mod+KeyC")) {
+      if (!api.can("fileSystem") || !shownTargetIds().length) return;
+      event.preventDefault();
+      editMenuRef.current("edit:copy");
       return;
     }
 
+    if (dense && !lightboxOpen && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "Escape" || event.key === "Enter") {
+        event.preventDefault();
+        if (event.key === "Enter" && workspace.selectedAssetId) workspace.centerAsset(workspace.selectedAssetId);
+        setSmallSize(null);
+        return;
+      }
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        const index = event.key === "Home" ? 0 : orderedIds.length - 1;
+        if (orderedIds[index]) workspace.centerAsset(orderedIds[index]);
+        selectByIndex(index);
+        return;
+      }
+    }
     // The fixed keys: the arrows move. (Escape is the lightbox layer's: it
     // leaves proof, then the lightbox.)
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
-      selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      if (show) show.goTo(show.index - 1);
+      else selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
     } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       event.preventDefault();
-      selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      if (show) show.goTo(show.index + 1);
+      else selectByDirection(event.key === "ArrowRight" ? "right" : "down");
     }
   });
   useEffect(() => {
@@ -1674,6 +1908,9 @@ export default function App() {
     onFlagChange: (flag) => applyFlag(flag),
     onDescriptionChange: (text) => workspace.setAssetDescription([workspace.detail?.asset_id], text),
     onAnnotated: () => workspace.reloadDetail?.(),
+    onReadText: canReadText ? recognizeText : undefined,
+    onRemoveText: removeLocalText,
+    readingText: !!textJob,
     onSelectAsset: selectRelatedAsset,
     onRelinked: () => workspace.refreshAll(),
     onRawSourceChanged: () => workspace.refreshAll(),
@@ -1695,13 +1932,14 @@ export default function App() {
   };
 
   return (
-    <div className="noise-overlay h-full overflow-hidden bg-app text-text">
+    <div className="noise-overlay h-full overflow-hidden bg-app text-text" onPointerDownCapture={handleDetailPointerDown}>
       {api.platform === "win32" ? <WindowTitleBar /> : null}
       <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
         {compact ? (
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
         ) : null}
         <Sidebar
+          onQuickJump={workspace.info?.catalogPath ? openQuickJump : undefined}
           info={workspace.info}
           summary={workspace.summary}
           status={workspace.status}
@@ -1712,7 +1950,7 @@ export default function App() {
           collections={workspace.collections}
           activeCollectionId={workspace.activeCollectionId}
           activeSmartCollectionId={workspace.activeSmartCollectionId}
-          similarTo={workspace.similarTo}
+          similarTo={workspace.similarTo || !!workspace.reference}
           onOpenSmartCollection={(collection) => {
             goToGallery();
             workspace.openSmartCollection(collection);
@@ -1735,8 +1973,11 @@ export default function App() {
           reorderingCollections={workspace.reorderingCollections}
           onRenameCollection={workspace.renameCollection}
           onDeleteCollection={(id) => deleteFolders([id], { quiet: true })}
+          onReadCollectionText={canReadText ? (collectionId) => recognizeText({ collectionId, includeDescendants: workspace.readIncludeDescendants() }) : undefined}
           onAnnotateCollection={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
           onTransferCollection={transferCollection}
+          onExportPickList={exportCollectionList}
+          onExportTree={onExportTree}
           onAddToCollection={workspace.addToCollection}
           onMoveToCollection={workspace.moveToCollection}
           onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
@@ -1760,10 +2001,7 @@ export default function App() {
           statsMode={viewMode === "stats"}
           onOpenStats={api.has("catalogStats") ? () => openView("stats") : undefined}
           onOpenDiscover={() => openView("discover")}
-          onOpenView={(id) => {
-            openView(id);
-            featureViewStates[id]?.refresh?.();
-          }}
+          onOpenView={openView}
           onOpenPeople={() => openView("people")}
           onOpenFolders={(tab) => { setManagerTab(tab || "collections"); openView("folders"); }}
         />
@@ -1809,7 +2047,7 @@ export default function App() {
             <PeopleView
               people={peopleGroups}
               onOpenGroup={openPersonGroup}
-              onOpenSettings={() => openSettings()}
+              onOpenSettings={openSettings}
               catalogKey={workspace.info?.catalogPath || null}
             />
           ) : viewMode === "discover" ? (
@@ -1847,6 +2085,8 @@ export default function App() {
               onRename={workspace.renameCollection}
               onDelete={(id) => deleteFolders([id], { quiet: true })}
               onSnapshot={snapshotSmartCollection}
+              onExportPickList={exportCollectionList}
+              onExportTree={onExportTree}
               onNew={newSmartCollection}
             />
           ) : viewMode === "folders" && managerTab === "folders" ? (
@@ -1872,6 +2112,8 @@ export default function App() {
               onImportInto={api.can("fileSystem") ? importIntoFolders : undefined}
               onAnnotateFolder={(collectionId) => runAnnotation(null, { scope: "collection", collectionId, onlyMissing: true })}
               onTransferFolder={transferCollection}
+              onExportPickList={exportCollectionList}
+              onExportTree={onExportTree}
             />
           ) : (
             <>
@@ -1882,15 +2124,20 @@ export default function App() {
                     .map((id) => ({ id, name: workspace.collections.find((c) => c.collection_id === id)?.name || "" }))
                   : null}
                 onOpenTrail={(id) => workspace.selectCollection(id)}
-                title={workspace.activeCollectionId
-                  ? (pathOf(workspace.collections, workspace.activeCollectionId) || "Folder")
-                  : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
-                  : (activeSmartCollection?.name
-                    || (workspace.similarTo ? tNav("browse.similar")
-                      : peopleGroup ? (peopleGroup.name?.trim() || tNav("filter.person")) : tNav(`browse.${workspace.status}`, filterTitle(workspace.status))))}
+                title={galleryTitle}
+                onReturnToSearch={workspace.returnToSearch ? () => {
+                  const { scope, personGroup } = workspace.returnToSearch();
+                  setPeopleGroup(personGroup);
+                  if (scope.filters.geo && !scope.filters.geo.label && !mapExpanded) mapDrawer.restoreViewport(scope.filters.geo);
+                } : null}
                 query={workspace.query}
                 setQuery={workspace.setQuery}
                 onFindByList={() => setFindListOpen(true)}
+                reference={workspace.reference}
+                onSemanticSearch={semantic?.available && semantic.installed && workspace.info?.catalogPath && !workspace.editingSmartCollection
+                  ? () => setSemanticCatalog(workspace.info.catalogPath) : null}
+                onSearchReference={api.has("searchReference") && workspace.info?.catalogPath && !workspace.editingSmartCollection
+                  ? () => setReferenceCatalog(workspace.info.catalogPath) : null}
                 onDeleteSelected={selectedIds.length ? () => void deleteAssets(shownTargetIds()) : null}
                 onPickTag={(tag) => {
                   workspace.setQuery("");
@@ -1915,7 +2162,8 @@ export default function App() {
                 onAnnotateMissing={() => runAnnotation(null, { scope: "all", onlyMissing: true })}
                 onAnnotateAll={() => runAnnotation(null, { scope: "all", onlyMissing: false })}
                 displayMode={displayMode}
-                setDisplayMode={setDisplayMode}
+                setDisplayMode={(mode) => { setSmallSize(null); setDisplayMode(mode); }}
+                regularSize={regularSize}
                 thumbSize={thumbSize}
                 setThumbSize={setThumbSize}
                 mapExpanded={mapExpanded}
@@ -2000,9 +2248,9 @@ export default function App() {
                   status={workspace.status}
                   collectionId={workspace.activeCollectionId}
                   includeDescendants={workspace.includeDescendants}
-                  search={workspace.query}
+                  search={workspace.mapSearch.search}
                   filters={workspace.filters}
-                  base={workspace.activeBase}
+                  base={workspace.mapSearch.base}
                   catalogKey={workspace.info?.catalogPath || null}
                   refreshToken={workspace.catalogRevision}
                   onViewportChange={mapDrawer.handleViewportChange}
@@ -2025,6 +2273,11 @@ export default function App() {
                 )}
                 <div className="min-h-0 overflow-hidden">
                 <Gallery
+                  emptySearch={!currentItems.length && workspace.searchSettled ? {
+                    query: workspace.query.trim(), place: galleryTitle, filtered: activeFilterCount(workspace.filters) > 0,
+                    onClear: () => workspace.setQuery(""),
+                    onWiden: workspace.searchAllAssets ? () => workspace.searchAllAssets(peopleGroup) : null,
+                  } : null}
                   header={workspace.activeCollectionId && descendantIds(workspace.collections, workspace.activeCollectionId).length ? (
                     <SubcollectionStrip
                       collections={workspace.collections}
@@ -2044,14 +2297,17 @@ export default function App() {
                   onContextSelect={handleContextSelect}
                   onClearSelection={clearSelection}
                   onPrepareDragSelection={prepareDragSelection}
-                  onLayoutItemsChange={setLayoutItems}
-                  loading={workspace.browserLoading}
+                  onLayoutItemsChange={updateLayout}
+                  loading={workspace.browserLoading || (!currentItems.length && workspace.searchPending)}
                   browserReady={workspace.browserReady}
                   loadingMore={workspace.browserLoadingMore}
                   hasMore={workspace.browserHasMore}
                   onLoadMore={workspace.loadMoreBrowser}
                   displayMode={displayMode}
                   thumbSize={compact ? COMPACT_THUMB_SIZE : thumbSize}
+                  sort={workspace.gallerySort}
+                  catalog={workspace.info?.catalogPath}
+                  onZoom={stepThumbSize}
                   touch={touch}
                   collections={workspace.collections}
                   activeCollectionId={workspace.activeCollectionId}
@@ -2067,6 +2323,7 @@ export default function App() {
                   onCopyName={(ids) => copyAssetField(ids, "name")}
                   onTransferFiles={transferAssets}
                   onExport={api.can("fileSystem") ? openPhotoExport : undefined}
+                  onExportPickList={exportPickList}
                   onReveal={showInFinder}
                   onRefreshFromDisk={refreshAssetsFromDisk}
                   onEnsureThumbnails={ensureThumbnails}
@@ -2078,7 +2335,9 @@ export default function App() {
                   editors={externalEditors}
                   onManageEditors={api.has("addEditor") ? () => openSettings("integrations") : undefined}
                   onCompare={handleCompare}
+                  onSlideshow={canPlaySlideshow ? startSlideshow : undefined}
                   onCollage={handleCollage}
+                  onReadText={canReadText ? recognizeText : undefined}
                   onAnnotate={(ids, opts) => runAnnotation(ids, opts)}
                   onFlag={(flag, ids) => applyFlag(flag, { ids })}
                   onAddTags={openTagDialog}
@@ -2153,8 +2412,10 @@ export default function App() {
       <Lightbox
         onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}
-        items={featureView ? featureViewState.lightboxItems : currentItems}
-        currentIndex={featureView ? featureViewState.lightboxIndex : Math.max(selectedIndex, 0)}
+        items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
+        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
+        slideshow={show}
+        onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
         catalogKey={activeCatalogPath}
         proofMode={featureView ? false : proofMode}
         onToggleProof={featureView ? undefined : (() => setProofMode((current) => !current))}
@@ -2167,8 +2428,9 @@ export default function App() {
           else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
         } : undefined}
         onClose={closeLightbox}
-        onEscape={() => (proofMode && !featureView ? setProofMode(false) : closeLightbox())}
-        onIndexChange={featureView ? featureViewState.onLightboxIndexChange : selectByIndex}
+        closeRef={requestLightboxClose}
+        onEscape={proofMode && !featureView ? () => setProofMode(false) : undefined}
+        onIndexChange={featureView ? featureViewState.onLightboxIndexChange : show?.goTo ?? selectByIndex}
         // A feature view (stickers, discover) has a pane of its own kind.
         // What leads out of the lightbox (a tag's photos, the map) closes it.
         info={featureView ? null : (
@@ -2184,6 +2446,7 @@ export default function App() {
         onToggleInfo={() => setLightboxInfo((current) => !current)}
       />
       <SettingsOverlay
+        tagShortcuts={tagShortcuts}
         open={settingsOpen}
         initialTab={settingsTab}
         editors={externalEditors}
@@ -2195,6 +2458,9 @@ export default function App() {
         summary={workspace.summary}
         onSwitchCatalog={workspace.switchCatalog}
       />
+      {exportCollection && (
+        <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />
+      )}
       {exportItems && (
         <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
       )}
@@ -2207,6 +2473,48 @@ export default function App() {
           onClose={() => setTagDialog(null)}
         />
       )}
+      {jumpCatalog && (
+        <QuickJump
+          collections={workspace.collections}
+          folders={diskFolders.folders}
+          summary={workspace.summary}
+          gallery={viewMode === "assets"}
+          onChoose={chooseJump}
+          onClose={() => {
+            setJumpCatalog(null);
+            jumpOrigin.current?.focus?.({ preventScroll: true });
+          }}
+        />
+      )}
+      {semanticCatalog && (
+        <SemanticSearch
+          catalogPath={semanticCatalog}
+          initial={workspace.reference?.description || ""}
+          onClose={() => setSemanticCatalog(null)}
+          onFound={(result) => {
+            if (workspaceRef.current.info?.catalogPath !== semanticCatalog) return;
+            setSemanticCatalog(null);
+            goToGallery();
+            setSelectedIds([]);
+            setSelectionAnchorId(null);
+            workspace.showReference(result, peopleGroup);
+          }}
+        />
+      )}
+      {referenceCatalog && (
+        <ReferenceSearch
+          catalogPath={referenceCatalog}
+          onClose={() => setReferenceCatalog(null)}
+          onFound={(result) => {
+            if (workspaceRef.current.info?.catalogPath !== referenceCatalog) return;
+            setReferenceCatalog(null);
+            goToGallery();
+            setSelectedIds([]);
+            setSelectionAnchorId(null);
+            workspace.showReference(result, peopleGroup);
+          }}
+        />
+      )}
       {findListOpen && (
         <FindByListDialog
           // The place alone: the search box and the filter bar do not narrow a list lookup.
@@ -2216,7 +2524,7 @@ export default function App() {
             includeDescendants: workspace.activeCollectionId ? workspace.includeDescendants : undefined,
             base: workspace.activeBase || undefined,
           }}
-          placeName={workspace.activeCollectionId
+          placeName={workspace.reference ? galleryTitle : workspace.activeCollectionId
             ? (pathOf(workspace.collections, workspace.activeCollectionId) || "")
             : workspace.activeFolderPath ? folderName(workspace.activeFolderPath)
             : (activeSmartCollection?.name || tNav(`browse.${workspace.status}`, filterTitle(workspace.status)))}

@@ -1,7 +1,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
 const { restoreSeededMtimes } = require("./app");
+const { sqlite } = require("./sqlite");
 
 // Clone one seeded row (asset, registry, preview), 001-red unless `source` names
 // another stem, under new names, each with its own copy of the file so browse
@@ -10,11 +10,8 @@ const { restoreSeededMtimes } = require("./app");
 // unless `dir` names another folder (165: one on a disk image).
 function cloneAssets(catalogDir, stems, { source = "001-red", dir = path.join(catalogDir, "clone-images") } = {}) {
   const db = path.join(catalogDir, "catalog.sqlite3");
-  // The SQL goes in on stdin: hundreds of clones make a statement longer than a
-  // Windows command line may be (32K).
-  const sqlite = (sql) => execFileSync("sqlite3", ["-cmd", ".timeout 10000", "-separator", "\t", db], { input: sql }).toString().trim();
-  const [srcId, srcPath] = sqlite(
-    `SELECT asset_id, canonical_path FROM assets WHERE stem = '${source}'`,
+  const [srcId, srcPath] = sqlite(db,
+    `SELECT asset_id, canonical_path FROM assets WHERE stem = '${source}'`, { separator: "\t" },
   ).split("\t");
   fs.mkdirSync(dir, { recursive: true });
   const values = [];
@@ -23,7 +20,7 @@ function cloneAssets(catalogDir, stems, { source = "001-red", dir = path.join(ca
     fs.copyFileSync(srcPath, file);
     values.push(`('image_${stem.replace(/\W/g, "_")}', '${stem}', '${file.replace(/'/g, "''")}')`);
   }
-  sqlite(`
+  sqlite(db, `
     CREATE TEMP TABLE clones(asset_id TEXT, stem TEXT, path TEXT);
     INSERT INTO clones VALUES ${values.join(",")};
     INSERT INTO assets (asset_id, asset_type, canonical_path, stem, normalized_stem, stem_key, extension,

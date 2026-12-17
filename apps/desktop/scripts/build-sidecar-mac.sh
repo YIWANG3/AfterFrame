@@ -62,8 +62,11 @@ if [[ "$ARCH" == "x86_64" ]]; then
   echo "rawpy==0.25.1" > "$VENV/overrides.txt"
   OVERRIDES=(--override "$VENV/overrides.txt")
 fi
+# ONNX Runtime needs macOS 13 or newer.
+EXTRAS=jimeng
+if [[ "$BUILD" != macos12-* ]]; then EXTRAS=jimeng,semantic; fi
 "$UV" pip install --quiet --python "$VENV/bin/python" --python-platform "$PLATFORM" \
-  ${OVERRIDES[@]+"${OVERRIDES[@]}"} -e "$SIDECAR[jimeng]" "pyinstaller>=6,<7"
+  ${OVERRIDES[@]+"${OVERRIDES[@]}"} -e "$SIDECAR[$EXTRAS]" "pyinstaller>=6,<7"
 
 echo "▶ PyInstaller…"
 (cd "$SIDECAR" && "$VENV/bin/pyinstaller" media-workspace.spec --distpath "$DIST" --workpath "build/pyinstaller$SUFFIX" \

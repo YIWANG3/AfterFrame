@@ -2,10 +2,10 @@
 // One original stops answering between the sidecar's check and the Trash.
 // Its card and rating must survive while every other file reaches the Trash.
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { launchApp, closeApp, galleryCards, byImagePath } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 
 test("Delete Rejected Photos checks the whole selection and keeps a photo that disconnects", async () => {
@@ -14,8 +14,8 @@ test("Delete Rejected Photos checks the whole selection and keeps a photo that d
     testName: "bulk-delete",
     prepareCatalog(dir) {
       cloneAssets(dir, stems);
-      execFileSync("sqlite3", [path.join(dir, "catalog.sqlite3"),
-        "UPDATE assets SET app_flag = -1, app_rating = 5 WHERE stem LIKE 'bulk-delete-%'"]);
+      sqlite(path.join(dir, "catalog.sqlite3"),
+        "UPDATE assets SET app_flag = -1, app_rating = 5 WHERE stem LIKE 'bulk-delete-%'");
     },
   });
   try {

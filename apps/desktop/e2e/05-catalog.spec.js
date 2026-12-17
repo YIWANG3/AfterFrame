@@ -6,8 +6,8 @@ const { test, expect } = require("@playwright/test");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 test.describe("Catalog browse", () => {
   let app, window, userDataDir, catalogDir;
@@ -168,14 +168,14 @@ test.describe("Catalog browse", () => {
     // preview is good, but its dimensions/file-size metadata was never stored.
     // The app holds the same WAL database open; without a busy timeout this
     // write intermittently fails outright with "database is locked".
-    execFileSync("sqlite3", ["-cmd", ".timeout 5000", path.join(catalogDir, "catalog.sqlite3"), `
+    sqlite(path.join(catalogDir, "catalog.sqlite3"), `
       UPDATE assets
       SET file_size = 0
       WHERE asset_id = '${firstDetail.asset_id}';
       UPDATE assets
       SET metadata_json = json_set(metadata_json, '$.width', NULL, '$.height', NULL, '$.file_size', 0)
       WHERE asset_id = '${secondDetail.asset_id}';
-    `]);
+    `);
 
     // Simulate reopening/browsing this page. The response exposes both stale
     // signals and Gallery batches them through refresh-assets automatically.

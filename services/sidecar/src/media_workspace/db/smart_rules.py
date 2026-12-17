@@ -6,6 +6,10 @@ evaluated by the ordinary browse path. `collections.rules_json` holds:
 
     {"version": 1, "status": "all", "search": "", "filters": {...}, "sort": "...", "base": {...}?}
 
+Only layers using the new search syntax carry version 2 and search_mode
+"terms". An old reader then refuses the collection instead of silently
+interpreting its keywords as one LIKE pattern.
+
 The column's historical default is '[]', which reads as "no rules".
 """
 from __future__ import annotations
@@ -15,9 +19,21 @@ from typing import Any
 
 from .browse import _MAX_BASE_DEPTH as MAX_BASE_DEPTH
 from .browse import _status_clause
-from .facets import ANY_OF_KEY, EXCLUDE_KEY, FACET_KEYS, FACET_MODIFIER_KEYS, FACET_NAMES, FACET_OWN_KEYS, _values
+from .facets import (
+    ANY_OF_KEY,
+    EXCLUDE_KEY,
+    FACET_KEYS,
+    FACET_MODIFIER_KEYS,
+    FACET_NAMES,
+    FACET_OWN_KEYS,
+    _aspect_ratio,
+    _dimensions,
+    _file_size,
+    _values,
+)
 
-RULES_VERSION = 1
+LEGACY_VERSION = 1
+TERMS_VERSION = 2
 
 # The map viewport is a transient view state, not something to save.
 # A folder on disk is a place, not a condition a collection keeps: smart
@@ -54,6 +70,11 @@ def _normalize_filters(filters: Any, *, in_group: bool = False) -> dict[str, Any
     if unknown:
         raise ValueError(f"Unknown smart collection filter(s): {', '.join(unknown)}")
     out = _clean_filters({key: value for key, value in filters.items() if key != ANY_OF_KEY})
+    # Reject malformed bounds when saving, before a live count or map
+    # query tries to bind the values.
+    _dimensions(out)
+    _file_size(out)
+    _aspect_ratio(out)
     excluded = [str(name) for name in _values(out.pop(EXCLUDE_KEY, None))]
     unknown = sorted(set(excluded) - _EXCLUDABLE_FACETS)
     if unknown:
@@ -83,17 +104,26 @@ def normalize_rules(rules: Any, _depth: int = 0) -> dict[str, Any]:
         raise ValueError("Smart collection rules must be an object")
     if _depth >= MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
-    version = rules.get("version", RULES_VERSION)
-    if version != RULES_VERSION:
+    search = str(rules.get("search") or "").strip()
+    mode = rules.get("search_mode")
+    if mode not in (None, "terms"):
+        raise ValueError(f"Unsupported smart collection search mode: {mode}")
+    terms = bool(search) and mode == "terms"
+    version = rules.get("version", LEGACY_VERSION)
+    if version != LEGACY_VERSION and not (version == TERMS_VERSION and terms):
         raise ValueError(f"Unsupported smart collection rules version: {version}")
     status = rules.get("status") or "all"
     _status_clause(status)  # raises ValueError on an unknown status
     out: dict[str, Any] = {
-        "version": RULES_VERSION,
+        "version": TERMS_VERSION if terms else LEGACY_VERSION,
         "status": status,
-        "search": str(rules.get("search") or "").strip(),
+        "search": search,
         "filters": _normalize_filters(rules.get("filters") or {}),
     }
+    # Older rules match one pattern. Preserve the distinction at each level,
+    # including a new search saved inside an old smart collection.
+    if terms:
+        out["search_mode"] = "terms"
     if rules.get("sort"):
         out["sort"] = str(rules["sort"])
     if rules.get("base"):

@@ -114,7 +114,7 @@ function OpenFolderButton({ kind, label }) {
   return <FinderButton onClick={() => void api.openCacheDir(kind)} label={label} />;
 }
 
-export default function LibrarySettings({ info, summary, onSwitchCatalog, onClose }) {
+export default function LibrarySettings({ onModels, info, summary, onSwitchCatalog, onClose }) {
   const { t } = useTranslation("settings");
   const [generateHd, setGenerateHd] = useState(false);
   const [analyzeColors, setAnalyzeColors] = useState(true);
@@ -256,6 +256,11 @@ export default function LibrarySettings({ info, summary, onSwitchCatalog, onClos
             <Toggle on={analyzeColors} onChange={setColors} />
           </FieldRow>
           <ColorAnalysisRow />
+          {catalogPath && api.has("semanticStatus") && (
+            <FieldRow label={t("semantic.title")}>
+              <SecondaryButton onClick={onModels}>{t("models.manage")}</SecondaryButton>
+            </FieldRow>
+          )}
         </Group>
       )}
       {/* The feature modules' groups on this tab (today: the LUT library), each

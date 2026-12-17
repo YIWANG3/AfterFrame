@@ -56,10 +56,12 @@ test.describe("with the built-in face model", () => {
     await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
     await expect(ctx.window.getByText(/Built into AfterFrame · 125 MB/)).toBeVisible();
     await expect(ctx.window.getByRole("button", { name: /Download/ })).toHaveCount(0);
+    await ctx.window.getByRole("button", { name: "Manage models" }).click();
     await expect(ctx.window.getByText("Installed models", { exact: true })).toBeHidden();
-    await ctx.window.getByText("Advanced face model settings").click();
+    await ctx.window.getByTestId("face-model").getByRole("button", { name: /Face recognition/ }).click();
     await expect(ctx.window.getByText("Installed models", { exact: true })).toBeVisible();
     await expect(ctx.window.getByTitle("Remove model")).toHaveCount(0);
+    await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
     const autoIndex = ctx.window.getByText("Analyze people and pets after import", { exact: true })
       .locator("xpath=ancestor::div[contains(@class,'justify-between')][1]").getByRole("switch");
     await expect(autoIndex).toBeEnabled();

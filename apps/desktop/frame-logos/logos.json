@@ -24,6 +24,15 @@
           "aspect": 10.58,
           "h": 0.276,
           "ink": { "fill": 0.802, "aspect": 13.04 }
+        },
+        {
+          "id": "christmas",
+          "kind": "lockup",
+          "orientation": "v",
+          "file": "hasselblad/christmas.svg",
+          "aspect": 1.718,
+          "h": 0.519,
+          "colorLocked": true
         }
       ]
     },

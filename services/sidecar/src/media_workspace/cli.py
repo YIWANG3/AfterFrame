@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import formats
 from .ai_repaint import list_provider_models
-from .catalog import ensure_catalog
+from .catalog import ensure_catalog, resolve_catalog
 from .config import Thresholds
 from .db import (
     add_collection_items,
@@ -190,6 +190,7 @@ def _annotation_from_row(row) -> dict | None:
 # and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
 # B10).
 def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--gallery-index", action="store_true", help="Return lightweight gallery rows in browse order")
     parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
                         help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
     parser.add_argument("--ids", default=None, help="JSON array of asset ids: only these photos of the view")
@@ -313,6 +314,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Discover page: located assets grouped into places (nearest gazetteer
     # locality) and memories (one visit to a place). Read-only.
     subparsers.add_parser("discover-collections", parents=[common])
+
+    sheet = subparsers.add_parser("year-thumbnails", parents=[common])
+    sheet.add_argument("--ids", required=True)
+    sheet.add_argument("--size", type=int, required=True)
+    sheet.add_argument("--cached-only", action="store_true")
 
     # Statistics page: cameras, lenses, exposure, culling, places, rhythm and
     # storage of the gallery's set, narrowed by the gallery's facet filters
@@ -526,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     # (db/transfer.py): the files to copy or move, and the records following a move.
     col_files_p = subparsers.add_parser("collection-files", parents=[common])
     col_files_p.add_argument("--collection-id", required=True)
+    col_files_p.add_argument("--tree", action="store_true")
     asset_files_p = subparsers.add_parser("asset-files", parents=[common])
     asset_files_p.add_argument("--asset-id", action="append", required=True)
     relink_moved_p = subparsers.add_parser("relink-moved", parents=[common])
@@ -542,7 +549,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_roots_parser.add_argument("--path", type=Path, action="append", required=True)
 
     create_job_parser = subparsers.add_parser("create-job", parents=[common])
-    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"], required=True)
+    create_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "semantic", "local_ocr", "watched_scan", "verify"], required=True)
     create_job_parser.add_argument("--payload-json", default="{}")
     create_job_parser.add_argument("--priority", type=int, default=50)
 
@@ -550,7 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     get_job_parser.add_argument("--job-id", required=True)
 
     latest_job_parser = subparsers.add_parser("latest-job", parents=[common])
-    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "watched_scan", "verify"])
+    latest_job_parser.add_argument("--job-type", choices=["import", "enrichment", "preview", "colors", "orientation", "ai_repaint", "text_image", "annotation", "people_model_download", "people_index", "visual", "semantic", "local_ocr", "watched_scan", "verify"])
 
     cancel_job_parser = subparsers.add_parser("cancel-job", parents=[common])
     cancel_job_parser.add_argument("--job-id", required=True)
@@ -682,6 +689,19 @@ def build_parser() -> argparse.ArgumentParser:
     run_people_index_parser.add_argument("--pet-manifest-hash")
     run_people_index_parser.add_argument("--pet-threshold", type=float)
 
+    semantic = subparsers.add_parser("run-semantic-job", parents=[common])
+    semantic.add_argument("--job-id", required=True)
+    semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
+    semantic_status_parser.add_argument("--counts", action="store_true")
+    semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
+    subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    subparsers.add_parser("clear-semantic-index", parents=[common])
+
+    ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
+    ocr.add_argument("--job-id", required=True)
+    clear_text = subparsers.add_parser("clear-local-text", parents=[common])
+    clear_text.add_argument("--asset-id", required=True)
+
     run_visual_job_parser = subparsers.add_parser("run-visual-job", parents=[common])
     run_visual_job_parser.add_argument("--job-id", required=True)
     run_visual_job_parser.add_argument("--helper-path", type=Path, help="the image-features helper; else IMAGE_FEATURES_PATH, else hashes only")
@@ -691,6 +711,7 @@ def build_parser() -> argparse.ArgumentParser:
     visual_status_parser = subparsers.add_parser("visual-status", parents=[common])
     visual_status_parser.add_argument("--helper-path", type=Path)
 
+    subparsers.add_parser("search-reference", parents=[common], help="Compare an image on stdin with the visual index")
     find_similar_parser = subparsers.add_parser("find-similar", parents=[common])
     find_similar_parser.add_argument("--asset-id", required=True)
     find_similar_parser.add_argument("--limit", type=int, default=24)
@@ -820,6 +841,16 @@ def build_parser() -> argparse.ArgumentParser:
     remove_tag_p = subparsers.add_parser("remove-asset-tag", parents=[common])
     remove_tag_p.add_argument("--asset-id", required=True)
     remove_tag_p.add_argument("--tag", required=True)
+
+    keys_p = subparsers.add_parser("tag-shortcuts", parents=[common])
+    keys_p.add_argument("--tag")
+    keys_p.add_argument("--binding", help="Omit to clear the given tag's shortcut")
+
+    apply_key_p = subparsers.add_parser("apply-tag-shortcut", parents=[common])
+    apply_key_p.add_argument("--asset-id", action="append", required=True)
+    apply_key_p.add_argument("--tag", required=True)
+    apply_key_p.add_argument("--binding", required=True)
+    apply_key_p.add_argument("--undo-at")
 
     # The library's tags by group with use counts (db/tags.py): the Tags
     # page and MCP list_tags. --limit caps each group's list.
@@ -1005,7 +1036,7 @@ def _cmd_read_image_metadata(args) -> int:
 
 # The commands that need no catalog (no DB connection): they run before
 # ensure_catalog(), so providers can be configured and files decoded with
-# no catalog open. Everything else goes through COMMAND_HANDLERS.
+# no catalog open. Normal catalog commands go through COMMAND_HANDLERS.
 CATALOG_FREE_HANDLERS = {
     "serve": _serve_loop,
     "decode-raw": _cmd_decode_raw,
@@ -1046,6 +1077,14 @@ def main(argv: list[str] | None = None) -> int:
     catalog_free = CATALOG_FREE_HANDLERS.get(args.command)
     if catalog_free is not None:
         return catalog_free(args)
+
+    # A reference must never initialize, upgrade or repair a catalog. Use
+    # only the existing visual index, even if the volume just disconnected.
+    if args.command == "search-reference":
+        from .reference_image import search_catalog_reference
+
+        print(json.dumps(search_catalog_reference(resolve_catalog(args.catalog).db_path, sys.stdin.buffer)))
+        return 0
 
     catalog = ensure_catalog(args.catalog)
     fresh_db = not catalog.db_path.exists()
@@ -1404,6 +1443,21 @@ def _cmd_regroup_tags(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_tag_shortcuts(args, connection, catalog, parser):
+    from .db import tag_shortcuts
+    keys = (tag_shortcuts.bindings(connection) if args.tag is None
+            else tag_shortcuts.assign(connection, args.tag, args.binding))
+    print(json.dumps(keys, ensure_ascii=False))
+    return 0
+
+
+def _cmd_apply_tag_shortcut(args, connection, catalog, parser):
+    from .db import tag_shortcuts
+    result = tag_shortcuts.apply(connection, args.asset_id, args.tag, args.binding, args.undo_at)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def _cmd_list_tags(args, connection, catalog, parser):
     from .db import tags as _tags
     if args.flat:
@@ -1666,6 +1720,35 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+def _cmd_semantic(args, connection, catalog, parser):
+    from . import semantic
+
+    if args.command == "semantic-status":
+        data = semantic.status(connection, args.counts, args.probe)
+    elif args.command == "semantic-search":
+        data = {"ids": semantic.search(connection, sys.stdin.buffer.read(4097).decode("utf-8"))}
+    elif args.command == "clear-semantic-index":
+        data = semantic.clear(connection)
+    else:
+        data = semantic.run_job(connection, args.job_id)
+    print(json.dumps(data))
+    return 0
+
+
+def _cmd_run_local_ocr_job(args, connection, catalog, parser):
+    from .local_ocr import run_local_ocr_job
+
+    print(json.dumps(run_local_ocr_job(connection, args.job_id)))
+    return 0
+
+
+def _cmd_clear_local_text(args, connection, catalog, parser):
+    with connection:
+        connection.execute("DELETE FROM asset_local_text WHERE asset_id = ?", (args.asset_id,))
+    print(json.dumps({"asset_id": args.asset_id}))
+    return 0
+
+
 def _cmd_run_visual_job(args, connection, catalog, parser):
     print(json.dumps(run_visual_job(connection, catalog.root, args.job_id, helper_path=args.helper_path, limit=args.limit, force=args.force), indent=2))
     return 0
@@ -1722,8 +1805,17 @@ def _cmd_run_people_index_job(args, connection, catalog, parser):
 
 
 def _cmd_generate_previews(args, connection, catalog, parser):
-    service = PreviewService(catalog)
+    from .disk_space import space_issue
+
     paths = [Path(p) for p in (getattr(args, "paths", None) or [])] or None
+    # The grid also fills in missing thumbnails after a cancelled import.
+    # Never hold up a one-shot or resident request waiting for the drive.
+    directory = catalog.previews_dir if args.kind == "preview" else catalog.previews_hd_dir
+    if space_issue(catalog.root) or space_issue(directory):
+        count = len(paths or [])
+        print(json.dumps({"generated": 0, "skipped": 0, "failed": 0, "deferred": count, "total": count}))
+        return 0
+    service = PreviewService(catalog)
     payload = service.generate_batch(
         connection,
         kind=args.kind,
@@ -1846,30 +1938,46 @@ def _cmd_locate_image_asset(args, connection, catalog, parser):
     return 0
 
 
+def _index_row(row, catalog) -> dict:
+    data = dict(row)
+    relative = data.pop("preview_relative_path")
+    data["preview_path"] = str(catalog.root / relative) if relative else None
+    data["source_local"] = is_local_path(data["image_path"])
+    data["image_metadata"] = {"width": data.pop("width"), "height": data.pop("height"),
+                              "capture_time": data.pop("meta_capture_time")}
+    data["exists_on_disk"] = bool(data["exists_on_disk"])
+    data["indexed"] = True
+    return data
+
+
 def _browse_payload(browse, catalog, args) -> list[dict]:
-    """A browse answer. `browse(**kwargs)` runs the view's query
-    (list_image_assets or browse_collection). With --full-window, every
-    photo's place comes from a query of ids alone, and only the photos inside
-    the window are read whole; the others are their asset id alone."""
+    """Return a page in browse order, optionally with a window of whole cards.
+
+    Outside that window return IDs for reuse, or compact rows for a new
+    index. Apply the same ID filter and pagination to both kinds of row.
+    """
     asset_ids = json.loads(args.ids) if args.ids else None
-    if not args.full_window:
-        rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids)
-        payload = [_browse_row_payload(row, catalog) for row in rows]
-    else:
+    rows = browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids,
+                  gallery_index=args.gallery_index, ids_only=bool(args.full_window) and not args.gallery_index)
+    if args.full_window:
         start, count = args.full_window
-        ids = [row["asset_id"] for row in browse(limit=args.limit, offset=args.offset, asset_ids=asset_ids, ids_only=True)]
-        window = ids[max(0, start):max(0, start + count)]
-        whole = {row["asset_id"]: row for row in browse(limit=len(window), offset=0, asset_ids=window)} if window else {}
-        # One read between the two (an import committing): the id alone,
-        # which the grid fills in as it does for a photo it hasn't seen.
+        ids = [row["asset_id"] for row in rows[max(0, start):max(0, start + count)]]
+        # An import can commit between reads. Match the window by ID, never
+        # by position. A vanished row can be retried on the next refresh.
+        whole = {row["asset_id"]: row for row in browse(limit=len(ids), asset_ids=ids)} if ids else {}
         payload = [
-            _browse_row_payload(whole[asset_id], catalog) if start <= index < start + count and asset_id in whole
-            else {"asset_id": asset_id, "id_only": True}
-            for index, asset_id in enumerate(ids)
+            _browse_row_payload(whole[row["asset_id"]], catalog) if row["asset_id"] in whole
+            else _index_row(row, catalog) if args.gallery_index
+            else {"asset_id": row["asset_id"], "id_only": True}
+            for row in rows
         ]
+    elif args.gallery_index:
+        payload = [_index_row(row, catalog) for row in rows]
+    else:
+        payload = [_browse_row_payload(row, catalog) for row in rows]
     delay = _e2e_row_delay()
     if delay:
-        time.sleep(delay * sum(1 for row in payload if not row.get("id_only")))
+        time.sleep(delay * sum(1 for row in payload if not row.get("id_only") and not row.get("indexed")))
     return payload
 
 
@@ -1917,6 +2025,7 @@ def _browse_row_payload(row, catalog) -> dict:
         # whole file, or a hang when the drive is gone.
         "source_local": is_local_path(row["image_path"]),
         "imported_at": row["imported_at"],
+        **({"added_at": row["added_at"]} if "added_at" in row.keys() else {}),
         "modified_time": row["modified_time"],
         "match_status": row["match_status"],
         "score": row["score"],
@@ -1926,6 +2035,7 @@ def _browse_row_payload(row, catalog) -> dict:
         "pair_raw_asset_id": row["pair_raw_asset_id"],
         "pair_raw_path": row["pair_raw_path"],
         "preview_path": preview_path,
+        "preview_updated_at": row["preview_updated_at"],
         "preview_hd_path": preview_hd_path,
         "resource_set_id": row["resource_set_id"],
         "resource_role": row["resource_role"],
@@ -1937,7 +2047,16 @@ def _browse_row_payload(row, catalog) -> dict:
         "set_item_count": row["set_item_count"],
         "has_face": bool(row["has_face"]),
         "annotation": _annotation_from_row(row),
+        "local_text": row["local_text"],
     }
+
+
+def _cmd_year_thumbnails(args, connection, catalog, parser):
+    from .year_tiles import cached_sheets, thumbnail_sheet
+
+    render = cached_sheets if args.cached_only else thumbnail_sheet
+    print(json.dumps(render(connection, catalog, json.loads(args.ids), args.size)))
+    return 0
 
 
 def _cmd_browse_images(args, connection, catalog, parser):
@@ -1958,7 +2077,7 @@ def _cmd_browse_images(args, connection, catalog, parser):
             filters=facet_filters, base=base, similar_to=args.similar_to, **page,
         )
 
-    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
+    print(json.dumps(_browse_payload(browse, catalog, args), ensure_ascii=False, separators=(",", ":")))
     return 0
 
 
@@ -2209,8 +2328,9 @@ def _cmd_relink_asset(args, connection, catalog, parser):
 
 
 def _cmd_collection_files(args, connection, catalog, parser):
-    from .db.transfer import collection_files
-    print(json.dumps(collection_files(connection, args.collection_id), ensure_ascii=False))
+    from .db.transfer import collection_files, collection_tree
+    read = collection_tree if args.tree else collection_files
+    print(json.dumps(read(connection, args.collection_id), ensure_ascii=False))
     return 0
 
 
@@ -2455,7 +2575,7 @@ def _cmd_browse_collection(args, connection, catalog, parser):
             include_descendants=bool(args.include_descendants), **page,
         )
 
-    print(json.dumps(_browse_payload(browse, catalog, args), indent=2))
+    print(json.dumps(_browse_payload(browse, catalog, args), ensure_ascii=False, separators=(",", ":")))
     return 0
 
 # Command registry — adding a CLI verb is one function + one entry here.
@@ -2475,6 +2595,8 @@ COMMAND_HANDLERS = {
     "remove-asset-tag": _cmd_remove_asset_tag,
     "remove-asset-tags": _cmd_remove_asset_tags,
     "list-selection-tags": _cmd_list_selection_tags,
+    "tag-shortcuts": _cmd_tag_shortcuts,
+    "apply-tag-shortcut": _cmd_apply_tag_shortcut,
     "list-tags": _cmd_list_tags,
     "list-tag-groups": _cmd_list_tag_groups,
     "manage-tag-groups": _cmd_manage_tag_groups,
@@ -2516,6 +2638,12 @@ COMMAND_HANDLERS = {
     "orientation-status": _cmd_orientation_status,
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
+    "run-semantic-job": _cmd_semantic,
+    "semantic-status": _cmd_semantic,
+    "semantic-search": _cmd_semantic,
+    "clear-semantic-index": _cmd_semantic,
+    "run-local-ocr-job": _cmd_run_local_ocr_job,
+    "clear-local-text": _cmd_clear_local_text,
     "run-visual-job": _cmd_run_visual_job,
     "visual-status": _cmd_visual_status,
     "find-similar": _cmd_find_similar,
@@ -2527,6 +2655,7 @@ COMMAND_HANDLERS = {
     "search-facet": _cmd_search_facet,
     "camera-makes": _cmd_camera_makes,
     "browse-images": _cmd_browse_images,
+    "year-thumbnails": _cmd_year_thumbnails,
     "locate-image-asset": _cmd_locate_image_asset,
     "find-by-keywords": _cmd_find_by_keywords,
     "browse-map-points": _cmd_browse_map_points,

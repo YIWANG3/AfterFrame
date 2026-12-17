@@ -1,6 +1,39 @@
 {
+  "semantic": {
+    "title": "按含义找图",
+    "placeholder": "试试「浮标上的海狮」",
+    "hint": "用中文或英文描述画面，在本机已索引的照片里查找。最多显示 100 张相近照片，结果可能包含无关图片。",
+    "results": "「{{query}}」",
+    "order": "按含义",
+    "close": "关闭",
+    "submit": "查找",
+    "empty": "还没有已索引的照片。请在「设置 → 本地模型」中建立索引。",
+    "error": "查找失败。请在「设置 → 本地模型」中检查模型和索引。"
+  },
+  "zoom": {
+    "back": "返回图库",
+    "undated": "日期未知",
+    "stars": "{{count}} 星",
+    "digits": "0–9",
+    "symbols": "#",
+    "hint": "单击选中并保持当前大小，按住 Shift 单击可连续选中多张。双击或按空格打开灯箱，按回车键在图库中定位，按 Esc 返回上一层。",
+    "fit": "缩小查看全年"
+  },
   "window": {
     "menu": "菜单"
+  },
+  "quickJump": {
+    "escape": "Esc",
+    "placeholder": "输入名称、全拼或首字母，查找位置或操作",
+    "empty": "没有匹配的位置或操作",
+    "action": "操作",
+    "library": "图库",
+    "move": "选择",
+    "open": "打开",
+    "close": "关闭",
+    "loading": "正在加载跳转位置…",
+    "unavailable": "部分跳转位置加载失败",
+    "pinyinError": "暂时无法使用拼音，请输入原名。"
   },
   "browse": {
     "all": "全部素材",
@@ -34,6 +67,7 @@
   "toolbar": {
     "closeSearch": "关闭搜索",
     "search": "搜索",
+    "searchHint": "用空格隔开多个关键词，照片需匹配所有关键词。用双引号搜索完整短语。",
     "refresh": "刷新",
     "filters": "筛选",
     "thumbnailSize": "缩略图大小",
@@ -350,6 +384,25 @@
       "place": "地点",
       "library": "图库状态"
     },
+    "size": {
+      "dimensions": "像素尺寸",
+      "aspect_ratio": "宽高比",
+      "file_size": "文件大小",
+      "width": "宽度",
+      "height": "高度",
+      "pixels": "像素",
+      "unit": "单位",
+      "any": "不限",
+      "custom": "自定义比例",
+      "apply": "应用",
+      "invalidRatio": "请用两个正整数表示比例，例如 21:9。",
+      "invalidRange": "请检查输入的数值，最小值不能大于最大值。",
+      "hint": {
+        "dimensions": "宽度和高度按照片显示方向计算。",
+        "aspect_ratio": "宽高比允许 1% 的偏差，符合任一比例即可。",
+        "file_size": "按原文件大小筛选，1 MB = 1,024 KB。"
+      }
+    },
     "iso": "ISO",
     "aperture": "光圈",
     "focal": "焦距",
@@ -469,6 +522,38 @@
     "anyInGroup": "有这组里任意一个标签",
     "clearFileNames": "移除这份清单"
   },
+  "ocr": {
+    "locked": "请先完成或取消当前识别任务，再开始新任务或移除文字。",
+    "title": "图片文字",
+    "read": "本地识别文字",
+    "again": "重新识别",
+    "copy": "复制文字",
+    "copied": "文字已复制",
+    "copyFailed": "未能复制文字",
+    "clear": "移除文字",
+    "clearTitle": "移除识别出的文字？",
+    "clearMessage": "只移除本地识别结果，保留原图、描述和 AI 标注。",
+    "clearFailed": "未能移除识别结果",
+    "hint": "在本机识别中英文，之后可在图库中搜索照片里的文字。",
+    "empty": "未识别到文字。",
+    "stale": "照片已更新，请重新识别文字以更新搜索结果。",
+    "source": "保存在当前图库",
+    "collection": "本地识别尚未处理的图片文字",
+    "busy": "已有文字识别任务",
+    "cancelled": "已停止识别，完成的结果已保留。",
+    "failed": "本机未能完成文字识别",
+    "done": "本地文字识别完成",
+    "noPhotos": "没有可处理的照片",
+    "result": {
+      "recognized": "{{count}} 张识别到文字",
+      "empty": "{{count}} 张无文字",
+      "cached": "{{count}} 张已识别",
+      "changed": "{{count}} 张原图已更新，请先从磁盘刷新",
+      "unavailable": "{{count}} 张原图不可用",
+      "skipped": "{{count}} 项不支持",
+      "failed": "{{count}} 张失败"
+    }
+  },
   "activity": {
     "title": "后台活动",
     "tip": "后台活动",
@@ -478,6 +563,8 @@
     "pause": "暂停",
     "resume": "继续",
     "paused": "已暂停",
+    "lowSpace": "磁盘空间不足，腾出空间后将自动继续。",
+    "spaceUnknown": "无法检查剩余空间，请检查磁盘连接。正在自动重试。",
     "waitingForImport": "等导入结束",
     "queued": "排队中",
     "working": "处理中…",
@@ -490,6 +577,8 @@
       "cancelled": "已取消"
     },
     "phases": {
+      "semantic": "自然语言找图索引",
+      "local_ocr": "本地文字识别",
       "scan_sources": "索引 RAW 源",
       "index_processed_media": "索引图片",
       "match_processed_media": "匹配 RAW",
@@ -510,6 +599,8 @@
       "verify_files": "检查文件"
     },
     "jobs": {
+      "semantic": "自然语言找图索引",
+      "local_ocr": "本地文字识别",
       "import": "导入",
       "preview": "预览",
       "enrichment": "元数据补全",
@@ -523,10 +614,39 @@
       "verify": "校验文件"
     }
   },
+  "exportTree": "按合集结构导出…",
+  "pickList": {
+    "collectionAction": "导出选片清单（CSV）…",
+    "collectionTitle": "导出合集清单",
+    "collectionName": "选片清单 - {{name}}.csv",
+    "empty": "合集中没有可导出的素材。",
+    "collectionSaveFailed": "合集清单导出失败",
+    "collectionFailed": "无法读取合集，请重试。",
+    "title": "导出选片清单",
+    "defaultName": "选片清单.csv",
+    "filename": "文件名",
+    "saved_other": "已导出选片清单，共 {{count}} 项",
+    "changed": "选片已变化，请重新选择。",
+    "invalidTarget": "请选择 .csv 文件保存选片清单。",
+    "link": "无法覆盖符号链接，请另选文件。",
+    "failed": "选片清单导出失败"
+  },
+  "slideshow": {
+    "name": "幻灯片",
+    "start": "播放幻灯片",
+    "pause": "暂停",
+    "resume": "继续",
+    "replay": "重新播放",
+    "stop": "结束幻灯片",
+    "empty": "没有可播放的照片",
+    "skipped": "已跳过无法显示的照片"
+  },
   "lightbox": {
     "back": "返回图库",
     "editOnComputer": "在电脑上编辑",
     "closeInfo": "收起详情",
+    "monochrome": "黑白预览",
+    "showColor": "恢复彩色预览",
     "pinControls": "固定上下栏",
     "unpinControls": "取消固定上下栏",
     "previous": "上一项",
@@ -536,6 +656,12 @@
     "proof": "校样",
     "zoomLevel": "缩放级别",
     "resetToFit": "重置到适应",
+    "rawLoading": "正在解码 RAW…",
+    "rawFull": "RAW 原图",
+    "rawPreview": "预览",
+    "rawShowPreview": "切回相机预览",
+    "rawShowFull": "查看全分辨率 RAW，色彩可能与相机预览不同",
+    "rawUnavailable": "无法读取全分辨率图像，当前显示预览",
     "failedToLoad": "图片加载失败",
     "loadingLarge": "正在加载大图…",
     "preparingVideo": "正在准备视频…",
@@ -559,6 +685,11 @@
     "noPreview": "无预览",
     "previewPending": "正在准备预览…",
     "noAssets": "此视图中没有素材",
+    "noSearchResults": "没有找到与“{{query}}”匹配的素材",
+    "filteredPlace": "{{place}} · 已应用筛选",
+    "clearSearch": "清空搜索",
+    "searchAll": "在全部素材中搜索",
+    "returnToSearch": "返回上次搜索",
     "missing": "缺失",
     "missingTip": "原文件已移动或删除",
     "offline": "未连接",
@@ -593,6 +724,7 @@
       "flagsAndTags": "旗标与标签",
       "fileActions": "文件操作",
       "export": "导出…",
+      "exportPickList": "导出选片清单（CSV）…",
       "addTags": "添加标签…",
       "removeTags_one": "移除标签…",
       "removeTags_other": "移除标签…"
@@ -807,6 +939,27 @@
       "lookalikesDetail_other": "{{groups}} 组相似照片中，除最好的一张外的 {{formatted}} 张",
       "missing": "磁盘上缺失"
     }
+  },
+  "reference": {
+    "title": "以图搜图",
+    "choose": "拖一张图片到这里，或点此选择",
+    "private": "只在本机比对，参考图不会加入图库。",
+    "paste": "粘贴图片",
+    "macKey": "⌘V",
+    "winKey": "Ctrl+V",
+    "busy": "正在查找相似照片…",
+    "cancel": "取消",
+    "vision": "优先用 Apple Vision 比对画面细节，同时匹配图像指纹。",
+    "hash": "通过图像指纹比对形状和明暗。",
+    "order": "最相似的在前",
+    "results": "以图搜图",
+    "replace": "换一张参考图",
+    "oneImage": "请一次选择一张图片。",
+    "tooLarge": "请选择不超过 32 MB、6400 万像素的图片。",
+    "emptyClipboard": "请先将图片复制到剪贴板。",
+    "invalid": "无法读取这张图片，请尝试 JPEG 或 PNG 图片。",
+    "noIndex": "还没有能比对的照片，请等图库的相似照片索引建立后重试。",
+    "failed": "未能完成比对，请重试。"
   },
   "findList": {
     "title": "按清单找图",

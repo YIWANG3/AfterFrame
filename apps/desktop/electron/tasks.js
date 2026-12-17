@@ -46,6 +46,7 @@ function createTaskStarters({
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
   pinRepaintInput = () => {},
+  getCatalogPath = () => null,
 }) {
   function formatJobStatus(job) {
     if (!job) {
@@ -138,16 +139,26 @@ function createTaskStarters({
     }));
   }
 
-  // people_index needs its worker process relaunched, not just a status
-  // flip; every other type resumes in the sidecar. One routing for the
+  // People, semantic and OCR jobs checkpoint and exit on pause. Relaunch their
+  // workers on resume. This is the common routing for the
   // Activity Center button and the MCP resume_job tool.
   async function resumeJob(jobId) {
+    const catalogPath = getCatalogPath();
     const job = await commands.getJob(jobId);
     if (job?.job_type === "people_index" && resumePeopleIndexJob) {
       const resumed = await resumePeopleIndexJob(jobId);
       // Asked for: an import running now doesn't pause it again.
       onJobResumed(jobId);
       if (resumed != null) return resumed;
+    }
+    if (job?.job_type === "semantic" && job.status === "paused") {
+      if (getCatalogPath() !== catalogPath) throw new Error("Catalog changed");
+      return launchSemantic(() => commands.resumeJob(jobId));
+    }
+    if (job?.job_type === "local_ocr" && job.status === "paused") {
+      const resumed = await commands.resumeJob(jobId);
+      if (resumed?.status === "queued") launchSidecarJob(jobArgv.localOcrJob({ jobId }));
+      return resumed;
     }
     return await commands.resumeJob(jobId);
   }
@@ -254,6 +265,64 @@ function createTaskStarters({
     const job = await createJob("colors", { count, force }, { priority: auto ? PRIORITY.auto : PRIORITY.user });
     launchSidecarJob(jobArgv.colorsJob({ jobId: job.job_id, force }));
     return { ...formatJobStatus(job), missing: status?.missing || 0 };
+  }
+
+  // Manual requests only. Reject a second request explicitly, rather than
+  // pretending its selection was added to the running (or paused) job.
+  // A catalog switch waits only for the queued-row → spawn handoff.
+  // Detached jobs in previous catalogs still use the shared model.
+  const semanticWorkers = new Set();
+  let semanticLaunch = null;
+  async function launchSemantic(queue) {
+    if (semanticLaunch) throw new Error("Index launch in progress");
+    semanticLaunch = (async () => {
+      const model = await commands.semanticStatus();
+      if (!model.available || !model.installed) throw new Error("Model unavailable");
+      const job = await queue();
+      if (job?.status === "queued") {
+        const child = launchSidecarJob(jobArgv.semanticJob({ jobId: job.job_id }));
+        if (child) {
+          semanticWorkers.add(child);
+          const release = () => semanticWorkers.delete(child);
+          child.once("close", release);
+          // Failure to spawn has no pid. A later error (e.g. failure to
+          // signal a live worker) must keep the model protected until close.
+          child.once("error", () => { if (!child.pid) release(); });
+        }
+      }
+      return job;
+    })();
+    try {
+      return await semanticLaunch;
+    } finally {
+      semanticLaunch = null;
+    }
+  }
+
+  async function startSemanticTask(checkCatalog) {
+    if ((await latestJobStatus("semantic")).active) return { busy: true };
+    checkCatalog();
+    return formatJobStatus(await launchSemantic(() => createJob("semantic", {})));
+  }
+
+  let startingOcr = false;
+  async function startLocalOcrTask({ assetIds, collectionId, includeDescendants, force } = {}, checkCatalog = () => {}) {
+    if (startingOcr) return { busy: true };
+    const ids = Array.isArray(assetIds) ? assetIds.filter((id) => typeof id === "string" && id) : [];
+    const folder = typeof collectionId === "string" && collectionId;
+    if (!folder && !ids.length) throw new Error("Choose images or a collection");
+    startingOcr = true;
+    try {
+      if ((await latestJobStatus("local_ocr")).active) return { busy: true };
+      checkCatalog();
+      const scope = folder ? { collection_id: folder, include_descendants: !!includeDescendants } : { asset_ids: ids };
+      const job = await createJob("local_ocr", { ...scope, force: force === true });
+      checkCatalog();
+      launchSidecarJob(jobArgv.localOcrJob({ jobId: job.job_id }));
+      return formatJobStatus(job);
+    } finally {
+      startingOcr = false;
+    }
   }
 
   // The look-alike index (hash and, on a Mac, feature print) for photos
@@ -544,7 +613,9 @@ function createTaskStarters({
     startImportTask,
     startPreviewTask,
     startAiRepaintTask,
-    startColorsTask, startVisualTask,
+    semanticLaunch: () => semanticLaunch,
+    semanticInUse: () => !!semanticLaunch || semanticWorkers.size > 0,
+    startColorsTask, startVisualTask, startLocalOcrTask, startSemanticTask,
     startOrientationTask,
     startWatchedScanTask,
     startVerifyTask,

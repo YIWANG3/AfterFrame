@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Download, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanSearch, Album, Settings2, Files } from "lucide-react";
+import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
 import { Z } from "../ui";
 import useDismiss from "../ui/useDismiss";
@@ -111,7 +111,7 @@ function SubMenuItem({ icon: Icon, label, shortcut, onClick, ...rest }) {
   );
 }
 
-export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onCompare, onCollage, onAnnotate, onFlag, onAddTags, onRemoveTags, onClose }) {
+export default function ContextMenu({ x, y, item, assetIds, hasAudio, collections, activeCollectionId, removeFromSubtree = false, targetFolderId = null, editors, onAddTo, onMoveTo, onRemoveFrom, onReveal, onShowInAllAssets, onFindSimilar, onRefreshFromDisk, onEdit, onOpenWith, onManageEditors, onDeleteFromCatalog, onDeleteFromDisk, onCopy, onCopyPath, onCopyName, onTransferFiles, onExport, onExportPickList, onCompare, onSlideshow, onCollage, onAnnotate, onReadText, onFlag, onAddTags, onRemoveTags, onClose }) {
   const { t, i18n } = useTranslation("nav");
   const menuRef = useRef(null);
   useDismiss(menuRef, onClose);
@@ -183,6 +183,9 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
           <SubMenuItem icon={Settings2} label={t("gallery.menu.manageEditors")} onClick={() => { onClose(); onManageEditors(); }} />
         </MenuItem>
       )}
+      {onSlideshow && (
+        <MenuItem icon={Play} label={t("slideshow.start")} onClick={() => { onSlideshow(assetIds, item.asset_id); onClose(); }} />
+      )}
       {!hasAudio && assetIds?.length === 2 && (
         <MenuItem icon={Columns2} label={t("gallery.menu.compare")} shortcut={shortcutLabel("photo.compare")} onClick={() => { onCompare?.(assetIds); onClose(); }} />
       )}
@@ -214,6 +217,10 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
             <SubMenuItem icon={Tag} label={t("gallery.menu.removeTags", { count: assetIds.length })} shortcut={shortcutLabel("photo.removeTags")} onClick={() => { onRemoveTags(); onClose(); }} />
           )}
         </MenuItem>
+      )}
+      {onReadText && (
+        <MenuItem icon={ScanText} label={t("ocr.read")}
+          onClick={() => { onReadText({ assetIds: assetIds?.length ? assetIds : [item.asset_id] }); onClose(); }} />
       )}
       {!hasAudio && <MenuItem icon={Sparkles} label={t("gallery.menu.annotate")} locked={!api.can("annotation")}>
         <button
@@ -278,6 +285,9 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
       <MenuItem icon={Files} label={t("gallery.menu.fileActions")}>
         {onExport && (
           <MenuItem icon={Download} label={t("gallery.menu.export")} shortcut={shortcutLabel("app.export")} onClick={() => { onExport(assetIds); onClose(); }} />
+        )}
+        {onExportPickList && (
+          <MenuItem icon={FileSpreadsheet} label={t("gallery.menu.exportPickList")} onClick={() => { onExportPickList(assetIds || [item.asset_id]); onClose(); }} />
         )}
         <MenuItem icon={Link2} label={t("gallery.menu.copyPath")} locked={!api.can("fileSystem")} onClick={() => { onCopyPath?.(); onClose(); }} />
         <MenuItem icon={Type} label={t("gallery.menu.copyName")} onClick={() => { onCopyName?.(); onClose(); }} />

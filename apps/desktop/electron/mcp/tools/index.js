@@ -1,5 +1,5 @@
 // The MCP tool set, by domain. Each file exports (ctx) => tools[], a tool
-// being { name, description, inputSchema, async handler(args, { content }) }:
+// being { name, effect, description, inputSchema, async handler(args, { content }) }:
 // the handler returns the JSON result (null when it filled `content` itself,
 // as view_assets does with images). toolSchemas.test.js scans these files
 // as text — keep the shape: `name:` on its own line, `inputSchema:` with a
@@ -49,4 +49,24 @@ function createTools(ctx) {
   return tools;
 }
 
-module.exports = { createTools };
+const english = require("../../../src/i18n/locales/en/mcp.json");
+const chinese = require("../../../src/i18n/locales/zh-CN/mcp.json");
+
+// Classify the whole tool, including optional modes. "read" never changes
+// user state, "add" only creates new outputs. "modify" includes replacing
+// a selection, changing a running job or deleting data. Treat an unknown
+// effect conservatively. These are client hints only, never permissions.
+function describeTool({ name, effect, description, inputSchema }, locale) {
+  const titles = locale === "zh-CN" ? chinese : english;
+  const title = Object.hasOwn(titles, name) ? titles[name] : name;
+  return {
+    name, title, description, inputSchema,
+    annotations: {
+      title, // Clients predating MCP 2025-06-18 read the title here.
+      readOnlyHint: effect === "read",
+      destructiveHint: effect !== "read" && effect !== "add",
+    },
+  };
+}
+
+module.exports = { createTools, describeTool };

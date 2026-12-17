@@ -3,7 +3,8 @@
 
 import { assets, emitCatalogChanged, folderAssetIds, jobStatus, normalizeTag, persistTokens, sessionTokens, showDescription } from "./state";
 import { buildAnnotationSystemPrompt, encodeImageForLlm, parseLlmJson, parseTags } from "./llm";
-import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagMethods } from "./tags";
+import { gearCheck } from "./annotationGear";
+import { ensureTag, groups as tagGroups, resolveTag, reuseHints, tagEntry, tagMethods } from "./tags";
 
 const ANNOTATION_SETTINGS_KEY = "afterframe.annotationSettings";
 let annotationJob = null; // batch job singleton
@@ -102,10 +103,14 @@ async function annotateOne(opts) {
   // only places a tag that has none, into a group it may fill.
   const { tags: rawTags, groupsOf } = parseTags(parsed.tags, maxTags);
   const fillable = new Set(tagGroups.filter((g) => g.ai_fill).map((g) => g.group_id));
+  const conflicts = gearCheck(asset.image_metadata);
   const aiTags = [];
   for (const raw of rawTags) {
     const resolved = resolveTag(raw);
     if (!resolved || aiTags.includes(resolved.tag)) continue;
+    const known = tagEntry(resolved.tag);
+    const group = groupsOf[raw] || (known ? known.group_id : resolved.groupId);
+    if (conflicts(raw, resolved.tag, group)) continue;
     ensureTag(resolved, fillable.has(groupsOf[raw]) ? groupsOf[raw] : null, { fillable });
     aiTags.push(resolved.tag);
   }

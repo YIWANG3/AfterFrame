@@ -11,6 +11,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "manage_collections",
+      effect: "modify",
       description:
         "Collections management. Two kinds: a manual collection holds photos you add to it; a SMART collection is a saved " +
         "filter that fills itself and stays current (e.g. 5-star photos from the last 30 days). " +
@@ -32,9 +33,10 @@ module.exports = (ctx) => {
             type: "object",
             description: "Smart collection conditions, AND-combined. At least one is required. Same names and meanings as " +
               "search_assets (camera, lens, tag, tag_group, extension, country and city take one value or a list meaning any of them; tag_match: 'all' requires every tag, 'by_group' makes same-group tags alternatives): query, status, camera, lens, iso_min/max, aperture_min/max, focal_min/max, shutter_min/max, " +
+              "width_min/max and height_min/max (displayed pixels), aspect_ratio (width:height, within 1%), file_size_min/max (bytes), " +
               "date_from, date_to, date_within_days, rating_min, rating_max (0 = unrated), flag (pick | reject | none), orientation, tag, tag_match, tag_group, asset_type, extension, people, person_id, annotated, has_raw (true | false), missing (true | false: original moved or deleted on disk), location_source, country, city, color, color_tolerance, caption_contains, ocr_contains, path_contains, name_contains (text in the file name; a list means any), " +
               "collection_id ('only photos in that collection'; add include_descendants: true for the collections under it too); " +
-              "exclude (a list of those condition names to turn into their opposite: exclude ['collection_id'] = not in that collection); " +
+              "exclude (use dimensions for width and height bounds, file_size for byte bounds, aspect_ratio for ratios; exclude ['collection_id'] = not in that collection); " +
               "any_of (a list of groups of the same conditions, at least one of which must hold: OR).",
           },
           collection_id: { type: "string" },
@@ -124,6 +126,7 @@ module.exports = (ctx) => {
     },
     {
       name: "import_directory",
+      effect: "modify",
       description:
         "Import media into the catalog. `image_dirs` are folders/files of processed images (JPEG, HEIF, TIFF, PSD and the like) and videos; " +
         "`raw_dirs` are folders of RAW camera files. Provide either or both. Starts an import job " +
@@ -188,6 +191,7 @@ module.exports = (ctx) => {
     },
     {
       name: "maintain_library",
+      effect: "modify",
       description:
         "Library housekeeping. Actions: 'verify_assets' — sweep for missing/changed originals (scope all|missing); " +
         "'refresh_from_disk' (asset_ids) — re-read metadata and regenerate previews after files changed on disk; " +
@@ -286,6 +290,7 @@ module.exports = (ctx) => {
     },
     {
       name: "raw_pairing",
+      effect: "modify",
       description:
         "Manual RAW↔JPEG pairing. Actions: 'list_pending' — processed images whose RAW match is ambiguous " +
         "(each with candidate RAW assets); 'confirm_match' (image_path, raw_asset_id) — confirm which RAW " +

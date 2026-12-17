@@ -8,10 +8,14 @@ import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { COLLECTION_SORTS, LIBRARY_SORTS } from "../hooks/workspaceLogic";
 import { Button, cx, Z } from "../ui";
 import {
+  CalendarDays,
+  ArrowLeft,
   ChevronDown,
   Plus,
   RotateCw,
   Search,
+  ScanSearch,
+  TextSearch,
   X,
   ArrowUpDown,
   ListChecks,
@@ -144,23 +148,27 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
   useDismiss(ref, () => setOpen(false), { enabled: open, z: Z.dropdown });
 
   const current = SORT_OPTIONS.includes(sort) ? sort : null;
+  const label = current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback");
 
   return (
     <div ref={ref} className={cx("relative ml-1", compact && "compact-sort")}>
       {compact ? (
         <IconButton
           aria-label={t("toolbar.sortFallback")}
-          title={current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}
+          title={label}
           onClick={() => setOpen((c) => !c)}
         >
           <ArrowUpDown className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       ) : <button
         type="button"
-        className="flex h-8 w-[100px] cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
+        title={label}
+        aria-label={label}
+        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
         onClick={() => setOpen((c) => !c)}
       >
-        <span>{current ? t(`toolbar.sort.${current}`) : t("toolbar.sortFallback")}</span>
+        <ArrowUpDown className="hidden h-3.5 w-3.5 stroke-[1.8]" aria-hidden="true" />
+        <span>{label}</span>
       </button>}
       {open && (
         <div className="absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
@@ -195,10 +203,14 @@ export default function Toolbar({
   // ones above are links back up (onOpenTrail(id)), Finder's path bar.
   titleTrail = null,
   onOpenTrail,
+  onReturnToSearch,
   query,
   setQuery,
   // Opens "Find by List…" (FindByListDialog): a client's list of picks.
   onFindByList,
+  onSearchReference,
+  onSemanticSearch,
+  reference,
   sort,
   setSort,
   inFolder = false,
@@ -219,6 +231,7 @@ export default function Toolbar({
   displayMode,
   setDisplayMode,
   thumbSize,
+  regularSize,
   setThumbSize,
   mapExpanded,
   onToggleMap,
@@ -238,6 +251,7 @@ export default function Toolbar({
 }) {
   const { t, i18n } = useTranslation("nav");
   const tagGroups = useTagGroups();
+  const dragStartSize = useRef(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [tagHits, setTagHits] = useState([]);
   useEffect(() => {
@@ -315,9 +329,20 @@ export default function Toolbar({
   return (
     <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
       {compact ? null : addMenu}
+      {onReturnToSearch && (
+        <IconButton className="shrink-0" aria-label={t("gallery.returnToSearch")} title={t("gallery.returnToSearch")} onClick={onReturnToSearch}>
+          <ArrowLeft className="h-4 w-4" />
+        </IconButton>
+      )}
 
       {compact && searchShown ? null : <div className="ml-2 mr-2 flex min-w-0 flex-1 items-center">
-        <div data-testid="gallery-title" className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
+        {reference?.thumbnail && (
+          <button type="button" className="mr-2 shrink-0 overflow-hidden rounded-md border border-border hover:border-accent"
+            data-testid="reference-thumbnail" onClick={onSearchReference} title={t("reference.replace")} aria-label={t("reference.replace")}>
+            <img className="h-7 w-7 object-cover" src={"data:image/jpeg;base64," + reference.thumbnail} alt="" />
+          </button>
+        )}
+        <div data-testid="gallery-title" title={reference?.description} className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-text">
           {titleTrail?.length > 1 ? titleTrail.map((step, index) => (
             index < titleTrail.length - 1 ? (
               <span key={step.id}>
@@ -350,15 +375,24 @@ export default function Toolbar({
         ) : null}
       </div>}
 
+      {!compact && api.has("yearThumbnails") && (
+        <IconButton data-testid="zoom-fit" className="toolbar-fit" title={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")}
+          aria-label={t(thumbSize < 120 ? "zoom.back" : "zoom.fit")} aria-pressed={thumbSize < 120}
+          onClick={() => setThumbSize(thumbSize < 120 ? regularSize : 0)}>
+          <CalendarDays size={16} />
+        </IconButton>
+      )}
       <div className="toolbar-thumbsize flex h-8 items-center gap-1.5 text-muted2">
         <span className="relative -top-px flex h-8 w-4 items-center justify-center text-[13px] leading-none">−</span>
         <input
           type="range"
-          min="120"
+          min={api.has("yearThumbnails") ? 0 : 120}
           max="300"
           step="4"
           value={thumbSize}
-          onChange={(e) => setThumbSize(Number(e.target.value))}
+          onPointerDown={() => { dragStartSize.current = regularSize; }}
+          onLostPointerCapture={() => { dragStartSize.current = null; }}
+          onChange={(e) => setThumbSize(Number(e.target.value), dragStartSize.current)}
           className="w-16"
           aria-label={t("toolbar.thumbnailSize")}
         />
@@ -379,9 +413,28 @@ export default function Toolbar({
         ) : null}
       </div>
 
+      {onSemanticSearch && (
+        <IconButton data-testid="semantic-open" title={t("semantic.title")} aria-label={t("semantic.title")}
+          onClick={onSemanticSearch} className={reference?.description ? "bg-selected text-accent" : ""}>
+          <TextSearch className="h-4 w-4 stroke-[1.7]" />
+        </IconButton>
+      )}
       {/* Flexible: shrinks before anything gets clipped, but never below usable */}
-      {searchShown ? <label className={cx("relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
-        <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+      {searchShown ? <div className={cx("toolbar-search relative block min-w-[96px] flex-1", !compact && "max-w-[176px]")}>
+        {onSearchReference ? (
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); onSearchReference(); }}
+            title={t("reference.title")}
+            aria-label={t("reference.title")}
+            data-testid="reference-open"
+            className="absolute left-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-text"
+          >
+            <ScanSearch className="h-3.5 w-3.5 stroke-[1.6]" />
+          </button>
+        ) : (
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+        )}
         <input
           value={query}
           autoFocus={compact}
@@ -390,7 +443,9 @@ export default function Toolbar({
           onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
           // ⌘F (src/shortcuts) focuses this box.
           data-toolbar-search="true"
+          aria-label={t("toolbar.search")}
           placeholder={t("toolbar.search")}
+          title={t("toolbar.searchHint")}
           className={cx(
             "h-8 w-full rounded-md border border-border/70 bg-app py-0 pl-7 text-[12px] text-text outline-none placeholder:text-muted2 focus:border-accent/50",
             onFindByList ? "pr-7" : "pr-2",
@@ -430,7 +485,7 @@ export default function Toolbar({
             ))}
           </div>
         )}
-      </label> : (
+      </div> : (
         <IconButton aria-label={t("toolbar.search")} data-testid="toolbar-search-open" onClick={() => setSearchOpen(true)}>
           <Search className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
@@ -457,7 +512,12 @@ export default function Toolbar({
           <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
         </IconButton>
       )}
-      <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />
+      {reference ? (
+        <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
+          title={t(reference.description ? "semantic.hint" : reference.vision ? "reference.vision" : "reference.hash")}>
+          {t(reference.description ? "semantic.order" : "reference.order")}
+        </span>
+      ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 
       <div className="relative">
         <IconButton

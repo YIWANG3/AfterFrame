@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import tag_shortcuts
+
 # (group_id, English name, ai_fill). Order is the display order.
 BUILTIN_GROUPS: tuple[tuple[str, str, int], ...] = (
     ("weather", "Weather", 1),
@@ -47,6 +49,11 @@ BUILTIN_GROUPS: tuple[tuple[str, str, int], ...] = (
 BUILTIN_GROUP_IDS = frozenset(group_id for group_id, _, _ in BUILTIN_GROUPS)
 
 VOCABULARY_PATH = Path(__file__).parent.parent / "data" / "tag_vocabulary.json"
+
+
+def literal_like(value: str) -> str:
+    """Substring pattern for user input. Pair with LIKE ? ESCAPE '!'."""
+    return "%" + value.replace("!", "!!").replace("_", "!_").replace("%", "!%") + "%"
 
 
 def normalize_tag(tag: str) -> str:
@@ -452,8 +459,9 @@ def list_tags_grouped(
     where: list[str] = []
     params: list[object] = []
     if query:
-        like = f"%{normalize_tag(query)}%"
-        where.append("(LOWER(t.tag) LIKE ? OR EXISTS (SELECT 1 FROM tag_aliases a WHERE a.tag = t.tag AND a.alias LIKE ?))")
+        like = literal_like(normalize_tag(query))
+        where.append("(LOWER(t.tag) LIKE ? ESCAPE '!' OR EXISTS "
+                     "(SELECT 1 FROM tag_aliases a WHERE a.tag = t.tag AND a.alias LIKE ? ESCAPE '!'))")
         params.extend([like, like])
     if group == "ungrouped":
         where.append("t.group_id IS NULL")
@@ -617,6 +625,7 @@ def merge_tags(connection: sqlite3.Connection, sources: list[str], target: str, 
             if info["pinned"]:
                 connection.execute("UPDATE tags SET pinned = 1 WHERE tag = ?", (resolved_target.tag,))
         _retire_tag(connection, source, resolved_target.tag)
+        tag_shortcuts.retarget(connection, source, resolved_target.tag)
     connection.execute("UPDATE tags SET updated_at = ? WHERE tag = ?", (now, resolved_target.tag))
     rewrite_smart_rule_values(connection, "tag", dict.fromkeys(source_tags, resolved_target.tag))
     if commit:
@@ -648,6 +657,7 @@ def rename_tag(connection: sqlite3.Connection, tag: str, new_name: str, *, commi
     connection.execute("DELETE FROM tag_aliases WHERE alias = ?", (normalize_tag(new_name),))
     if normalize_tag(new_name) != normalize_tag(current.tag):
         connection.execute("INSERT OR REPLACE INTO tag_aliases (alias, tag) VALUES (?, ?)", (normalize_tag(current.tag), new_name))
+    tag_shortcuts.retarget(connection, current.tag, new_name)
     rewrite_smart_rule_values(connection, "tag", {current.tag: new_name})
     if commit:
         connection.commit()
@@ -661,6 +671,7 @@ def delete_tag(connection: sqlite3.Connection, tag: str, *, commit: bool = True)
         raise ValueError(f"Unknown tag: {tag}")
     photos = connection.execute("DELETE FROM asset_tags WHERE tag = ?", (resolved.tag,)).rowcount
     connection.execute("DELETE FROM tags WHERE tag = ?", (resolved.tag,))
+    tag_shortcuts.retarget(connection, resolved.tag, None)
     rewrite_smart_rule_values(connection, "tag", {resolved.tag: None})
     if commit:
         connection.commit()

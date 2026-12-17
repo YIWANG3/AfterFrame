@@ -10,12 +10,11 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, collectCoverage, mcpCall, galleryCards, showFacet, openEditorOn, closeEditor } = require("./helpers/app");
 const { revealLightboxControl } = require("./helpers/lightbox");
-const { devPython } = require("../electron/sidecar/transport");
+const { sqlite } = require("./helpers/sqlite");
 
 test.describe.configure({ mode: "serial" });
 
@@ -467,9 +466,7 @@ test("the orientation filter finds a camera's upright shot as portrait", async (
   // off the thumbnails. (The fixture has it, so nothing ran at launch.)
   const unknown = async () => (await rows()).filter((row) => row.asset_type === "image" && !row.display_shape).length;
   expect(await unknown()).toBe(0);
-  execFileSync(devPython(process.platform), ["-c",
-    "import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute('UPDATE assets SET display_shape = NULL'); c.commit()",
-    path.join(ctx.catalogDir, "catalog.sqlite3")]);
+  sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), "UPDATE assets SET display_shape = NULL");
   expect(await unknown()).toBeGreaterThan(0);
   const started = await ctx.window.evaluate(() => window.mediaWorkspace.startOrientationScan());
   expect(started.missing).toBeGreaterThan(0);

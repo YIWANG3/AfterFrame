@@ -283,14 +283,14 @@ export default function AnnotationsSection({
           </button>
         }
       >
-        <div className="text-[10px] leading-snug text-muted2" data-testid="annotation-meta">
+        <div className="select-text text-[10px] leading-snug text-muted2" data-testid="annotation-meta">
           {t("analyzedWith", { model: annotation.model || annotation.provider || "AI", date: formatDay(annotation.updated_at || annotation.created_at) })}
         </div>
         <div className="mt-1 text-[10px] leading-snug text-muted2">{t("keepsYours")}</div>
         {annotation.detected_text ? (
           <div className="mt-2">
             <div className="text-[10px] text-muted2">{t("detectedText")}</div>
-            <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-text" data-testid="annotation-detected-text">{annotation.detected_text}</div>
+            <div className="mt-0.5 select-text whitespace-pre-wrap break-words text-[11px] leading-relaxed text-text" data-testid="annotation-detected-text">{annotation.detected_text}</div>
           </div>
         ) : null}
       </Section>
@@ -303,12 +303,12 @@ export default function AnnotationsSection({
             type="button"
             onClick={() => onJumpToLocation(assetId)}
             title={t("loc.jumpTip")}
-            className="flex-1 cursor-pointer text-left text-text transition-colors hover:text-accent"
+            className="flex-1 cursor-pointer select-text text-left text-text transition-colors hover:text-accent"
           >
             {content}
           </button>
         ) : (
-          <span className="flex-1 text-text">{content}</span>
+          <span className="flex-1 select-text text-text">{content}</span>
         ));
         return (
           <Section
@@ -373,7 +373,7 @@ export default function AnnotationsSection({
             {gpsLocation && (
               <div className="mb-2 text-[10px] leading-snug text-muted2" data-testid="annotation-gps-location">
                 {t("loc.gpsNearby")}
-                <div className="mt-1 text-text">{loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}</div>
+                <div className="mt-1 select-text text-text">{loc.latitude.toFixed(4)}, {loc.longitude.toFixed(4)}</div>
               </div>
             )}
             {loc.country && (

@@ -9,6 +9,8 @@ const { macBuild } = require("./mac-builds.cjs");
 
 const target = macBuild(process.env.AFTERFRAME_MAC_BUILD || "");
 const intel = target.arch === "x64";
+const modelFilters = build.mac.extraResources.find((entry) => entry.to === "native").filter
+  .filter((pattern) => pattern.includes(".mlpackage/"));
 
 module.exports = {
   ...build,
@@ -45,7 +47,7 @@ module.exports = {
     // models where people and depth can run.
     extraResources: [
       { from: `native/bin-${target.name}`, to: "native/bin" },
-      ...(target.macos14Features ? [{ from: "native", to: "native", filter: ["*.mlpackage/**/*"] }] : []),
+      ...(target.macos14Features ? [{ from: "native", to: "native", filter: modelFilters }] : []),
     ],
     notarize: process.env.AFTERFRAME_NOTARIZE === "1",
   },

@@ -171,6 +171,40 @@ test.describe("Map drawer", () => {
     await window.locator("[data-testid='display-mode-tiles']").click();
     await expect(galleryCards(window).first()).toBeVisible();
   });
+
+  test("returning from a wider search restores the collection's map bounds", async () => {
+    await window.getByTitle("New collection").click();
+    const name = window.getByRole("navigation").locator("input");
+    await name.fill("Two cities");
+    await name.press("Enter");
+    const folder = window.getByRole("button", { name: /^Two cities/ });
+    await expect(folder).toBeVisible();
+    await window.evaluate(async () => {
+      const api = window.mediaWorkspace;
+      const city = (await api.listCollections()).find((c) => c.name === "Two cities");
+      const photos = await api.browseImages({ status: "all", limit: 100 });
+      await api.collectionAddItems(city.collection_id, photos.filter((p) => ["001-red", "002-orange"].includes(p.stem)).map((p) => p.asset_id));
+    });
+    await folder.click();
+    await expect(galleryCards(window)).toHaveCount(2);
+    await window.evaluate(() => window.__afterframeMapTest.jumpTo([2.35, 48.85], 5));
+    const chip = window.getByTestId("geo-filter-chip");
+    await expect(chip).toBeVisible();
+    await expect(galleryCards(window)).toHaveCount(1);
+    await window.locator("[data-toolbar-search]").fill("002-orange");
+    const empty = window.getByTestId("gallery-empty-search");
+    await empty.getByRole("button", { name: "Search All Assets" }).click();
+    await expect(chip).toHaveCount(0);
+    await expect(galleryCards(window).first()).toHaveAttribute("data-image-path", /002-orange\.jpg$/);
+    await window.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(empty).toContainText("Two cities");
+    await expect(chip).toBeVisible();
+    await empty.getByRole("button", { name: "Clear search" }).click();
+    await expect(galleryCards(window)).toHaveCount(1);
+    await expect(galleryCards(window).first()).toHaveAttribute("data-image-path", /001-red\.jpg$/);
+    await window.getByRole("button", { name: /^All Assets/ }).first().click();
+    await expect(chip).toHaveCount(0);
+  });
 });
 
 // A Discover memory is a date range AND a place. Opening the map on it used to

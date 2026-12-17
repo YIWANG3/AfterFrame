@@ -23,11 +23,11 @@ function listen() {
 
 // A build without the decoder (Intel, macOS 12, a dev run without
 // build:native) doesn't offer largeImageOpen.
-export function drawsOnGpu(item, filePath) {
+export function drawsOnGpu(item, filePath, { renderedRaw = false } = {}) {
   return api.platform === "darwin"
     && api.has("largeImageOpen")
     && typeof navigator !== "undefined" && Boolean(navigator.gpu)
-    && item?.asset_type !== "raw" && item?.asset_type !== "video"
+    && (item?.asset_type !== "raw" || renderedRaw) && item?.asset_type !== "video"
     && drawableOnGpu(filePath, item?.image_metadata?.width, item?.image_metadata?.height);
 }
 

@@ -6,6 +6,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "annotate_assets",
+      effect: "modify",
       description:
         "Run AI auto-annotation (caption + tags + OCR text) over assets using the provider configured in the app's " +
         "Settings → AI. Scope: pass asset_ids, or collection_id, or neither for the whole library. " +
@@ -41,6 +42,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_job_status",
+      effect: "read",
       description: "Status of a background job by job_id (returned by import_directory / list_active_jobs).",
       inputSchema: {
         type: "object",
@@ -54,6 +56,7 @@ module.exports = (ctx) => {
     },
     {
       name: "list_active_jobs",
+      effect: "read",
       description: "All queued or running background jobs (import, enrichment, preview, ai_repaint, annotation).",
       inputSchema: { type: "object", properties: {} },
       async handler() {
@@ -65,6 +68,7 @@ module.exports = (ctx) => {
     },
     {
       name: "cancel_job",
+      effect: "modify",
       description: "Request cooperative cancellation of a running job. The runner stops at its next checkpoint.",
       inputSchema: {
         type: "object",
@@ -80,6 +84,7 @@ module.exports = (ctx) => {
     },
     {
       name: "pause_job",
+      effect: "modify",
       description: "Pause a running job at its next checkpoint (resumable later with resume_job).",
       inputSchema: {
         type: "object",
@@ -95,6 +100,7 @@ module.exports = (ctx) => {
     },
     {
       name: "resume_job",
+      effect: "modify",
       description: "Resume a paused job.",
       inputSchema: {
         type: "object",

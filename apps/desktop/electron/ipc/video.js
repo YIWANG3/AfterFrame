@@ -18,6 +18,7 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { spawnSafely } = require("../spawnSafely");
+const { canCache } = require("../diskSpace");
 const { pruneToBudget, touch } = require("../media/cacheBudget");
 const originals = require("../media/originalFiles");
 
@@ -74,6 +75,7 @@ function register({
       if (fs.existsSync(out)) {
         touch(out);
       } else {
+        if (!(await canCache(dir))) return null;
         const ok = (await runTool(["transcode", resolved, out], transcodeTimeoutMs)) && fs.existsSync(out);
         if (!ok) { try { fs.unlinkSync(out); } catch { /* ignore */ } return null; }
         pruneToBudget(dir, proxyBudget, { keep: [out], include: (name) => name.endsWith(".mp4") });
@@ -100,6 +102,8 @@ function register({
       if (fs.existsSync(path.join(dir, "manifest.json"))) {
         touch(dir);
       } else {
+        await fs.promises.mkdir(root, { recursive: true });
+        if (!(await canCache(root))) return [];
         fs.mkdirSync(dir, { recursive: true });
         if (!(await runTool(["frames", resolved, dir, "--count", String(n), "--max-edge", "320"], framesTimeoutMs))) return [];
         touch(dir);

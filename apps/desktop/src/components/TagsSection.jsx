@@ -360,7 +360,7 @@ export default function TagsSection({ assetId, onTagClick, pushToast }) {
       className={cx(TAG_CHIP, AVAILABLE_TAG, "group/tag")}
       onContextMenu={(e) => { e.preventDefault(); setMenu({ tag, x: e.clientX, y: e.clientY }); }}
     >
-      <button type="button" onClick={() => onTagClick?.(tag)} title={t("filterBy", { tag: labelOf(tag) })} className="hover:text-text">
+      <button type="button" onClick={() => onTagClick?.(tag)} title={t("filterBy", { tag: labelOf(tag) })} className="select-text hover:text-text">
         {labelOf(tag)}
       </button>
       {index?.get(tag)?.pinned && <Pin className={cx(TAG_PIN, "text-muted2")} />}

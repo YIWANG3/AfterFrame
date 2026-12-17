@@ -3,9 +3,9 @@
 // Inspector shows the palette, and the Colour filter takes any colour.
 
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, galleryCards, showFacet } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 let ctx;
 const cards = () => galleryCards(ctx.window);
@@ -19,8 +19,8 @@ test.beforeAll(async () => {
   ctx = await launchApp({
     testName: "color-filter",
     prepareCatalog(catalogDir) {
-      execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"),
-        "DELETE FROM asset_colors; UPDATE catalog_info SET colors_version = NULL;"]);
+      sqlite(path.join(catalogDir, "catalog.sqlite3"),
+        "DELETE FROM asset_colors; UPDATE catalog_info SET colors_version = NULL;");
     },
   });
   await expect(cards().first()).toBeVisible({ timeout: 15_000 });

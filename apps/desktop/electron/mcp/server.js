@@ -10,7 +10,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
-const { createTools } = require("./tools");
+const { createTools, describeTool } = require("./tools");
 const { createRawEditSource } = require("../rawEditSource");
 const { mimeForExport } = require("../../shared/formats.mjs");
 
@@ -37,6 +37,7 @@ Working style:
 - "These photos" / "this one" → call get_selection (the user's live selection in the app window).
 - Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline; check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
 - For a single text block, add_text uses the editor with an open window and system fonts without one. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
+- For visual subjects without captions, search_assets semantic takes a Chinese or English scene description and ranks up to 100 images using the optional local index. Results are approximate.
 - Locating photos by description → search_assets free-text matches filename, camera, AI caption, tags, OCR. If results are ambiguous, view_assets and look. Annotation coverage determines text-search quality — annotate_assets fills it.
 - A client's list of picks (file numbers) → find_by_list, which says per number what it found and which ones match nothing. Questions about the library as a whole (which lens, how many keepers, where, when) → get_library_stats, not paging through search_assets.
 - After finding or producing images for the user, prefer show_in_app over describing them: the app window is the best viewer. Use view_assets when YOU need to see them.
@@ -222,9 +223,8 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     if (isNotification) return null; // notifications/initialized etc. — ack with 202
     if (method === "ping") return jsonRpcResult(id, {});
     if (method === "tools/list") {
-      return jsonRpcResult(id, {
-        tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-      });
+      const locale = host.locale?.current?.();
+      return jsonRpcResult(id, { tools: tools.map((tool) => describeTool(tool, locale)) });
     }
     if (method === "tools/call") {
       const tool = toolsByName.get(params?.name);

@@ -160,6 +160,15 @@ function watchedScanJob({ jobId }) {
   return ["run-watched-scan-job", "--job-id", String(jobId)];
 }
 
+// The selection lives in the job row, never on the process command line.
+function semanticJob({ jobId }) {
+  return ["run-semantic-job", "--job-id", String(jobId)];
+}
+
+function localOcrJob({ jobId }) {
+  return ["run-local-ocr-job", "--job-id", String(jobId)];
+}
+
 // File ▸ Verify Files. The scope (all | image | raw) is on the job row.
 function verifyJob({ jobId }) {
   return ["run-verify-job", "--job-id", String(jobId)];
@@ -205,5 +214,7 @@ module.exports = {
   visualJob,
   orientationJob,
   watchedScanJob,
+  semanticJob,
+  localOcrJob,
   verifyJob,
 };

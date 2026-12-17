@@ -1,10 +1,9 @@
-// The pet identity model that ships inside AfterFrame: DINOv2 Small (Meta,
+// The optional pet identity model for AfterFrame: DINOv2 Small (Meta,
 // Apache-2.0) as a Core ML package, built by scripts/models/convert-pet-model.py
 // and published on the repository's `models` release. The People Worker runs
 // it beside the face model (--pet-model) to tell one cat or dog from another.
-// Like every bundled model it isn't committed: scripts/fetch-models.mjs
-// downloads the archive pinned here (a row in scripts/bundled-models.mjs) into
-// native/ at build time. See docs/pet-recognition-design.md.
+// Keep the original bundled model's key for existing groups, legacy builds
+// and offline tests. New builds install this exact archive on request.
 
 const path = require("node:path");
 const { canLoadBundledModel, modelKey } = require("./peopleModel");

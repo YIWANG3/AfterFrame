@@ -165,3 +165,81 @@ test("Verify Files runs as a job of its own, the user's, one at a time", async (
   const following = await tasks.startVerifyTask({ scope: "raw" });
   assert.deepEqual([following.jobId, created.length, launched.length], ["v0", 2, 2]);
 });
+
+test("local OCR stores only the requested scope, launches by id, and resumes a paused worker", async () => {
+  const jobs = [];
+  const launched = [];
+  const tasks = starters({
+    commands: {
+      latestJob: async () => jobs.at(-1),
+      createJob: async (job_type, payload) => {
+        const row = { job_id: "ocr-1", job_type, payload, status: "queued" };
+        jobs.push(row);
+        return row;
+      },
+      getJob: async () => jobs[0],
+      resumeJob: async () => ({ job_id: "ocr-1", status: "queued" }),
+    },
+    launchSidecarJob: (args) => launched.push(args),
+  });
+  await assert.rejects(tasks.startLocalOcrTask({ assetIds: [] }));
+  await assert.rejects(tasks.startLocalOcrTask({ collectionId: "folder" }, () => { throw new Error("switched"); }), /switched/);
+  const started = await tasks.startLocalOcrTask({ assetIds: ["a", "b"] });
+  assert.equal(started.jobId, "ocr-1");
+  assert.deepEqual(jobs[0].payload, { asset_ids: ["a", "b"], force: false });
+  assert.deepEqual(launched, [["run-local-ocr-job", "--job-id", "ocr-1"]]);
+  jobs[0].status = "paused";
+  assert.equal((await tasks.startLocalOcrTask({ collectionId: "folder" })).busy, true);
+  await tasks.resumeJob("ocr-1");
+  assert.equal(jobs.length, 1);
+  assert.deepEqual(launched[1], launched[0]);
+});
+
+test("semantic launch covers the queued handoff, then tracks workers after a catalog switch", async () => {
+  const { EventEmitter } = require("node:events");
+  let catalog = "A";
+  let release;
+  const queued = new Promise((resolve) => { release = resolve; });
+  const workers = [];
+  const tasks = starters({
+    getCatalogPath: () => catalog,
+    commands: {
+      latestJob: async () => null,
+      semanticStatus: async () => ({ available: true, installed: true }),
+      createJob: async () => queued,
+      getJob: async (id) => ({ job_id: id, status: "paused", job_type: "semantic" }),
+      resumeJob: async (id) => ({ job_id: id, status: "queued" }),
+    },
+    launchSidecarJob(argv) {
+      const worker = new EventEmitter();
+      workers.push({ worker, argv, catalog });
+      return worker;
+    },
+  });
+  const start = tasks.startSemanticTask(() => assert.equal(catalog, "A"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(tasks.semanticLaunch());
+  assert.equal(tasks.semanticInUse(), true);
+  release({ job_id: "one", status: "queued" });
+  await tasks.semanticLaunch();
+  catalog = "B";
+  assert.equal((await start).jobId, "one");
+  assert.equal(tasks.semanticInUse(), true);
+  const resume = tasks.resumeJob("two");
+  catalog = "C";
+  await assert.rejects(resume, /Catalog changed/);
+  assert.equal(workers.length, 1);
+  await tasks.resumeJob("three");
+  assert.deepEqual(workers.map(({ catalog, argv }) => [catalog, argv]), [
+    ["A", ["run-semantic-job", "--job-id", "one"]],
+    ["C", ["run-semantic-job", "--job-id", "three"]],
+  ]);
+  workers[0].worker.emit("error", new Error("spawn failed"));
+  workers[1].worker.pid = 123;
+  workers[1].worker.emit("error", new Error("signal failed"));
+  assert.equal(tasks.semanticInUse(), true);
+  workers[1].worker.emit("close");
+  assert.equal(tasks.semanticInUse(), false);
+  workers[0].worker.emit("close");
+  assert.equal(tasks.semanticInUse(), false);
+});

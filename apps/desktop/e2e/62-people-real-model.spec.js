@@ -23,6 +23,7 @@ const path = require("node:path");
 const readline = require("node:readline");
 const sharp = require("sharp");
 const { launchApp, closeApp, collectCoverage, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 const MODEL = path.resolve(__dirname, "..", "native", "FaceEmbedding.mlpackage", "Manifest.json");
 const PET_MODEL = path.resolve(__dirname, "..", "native", "PetEmbedding.mlpackage", "Manifest.json");
@@ -159,8 +160,8 @@ test.describe("people recognition with the bundled face model", () => {
     // A macOS update can change how an untouched photo decodes: its pixel
     // hash no longer matches the one on record. The first pets scan used to
     // re-detect every such face, and a re-detected face left its person.
-    execFileSync("sqlite3", ["-cmd", ".timeout 10000", path.join(ctx.catalogDir, "catalog.sqlite3"),
-      "UPDATE people_asset_index SET input_hash = 'decoded-by-another-macos-' || asset_id;"]);
+    sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"),
+      "UPDATE people_asset_index SET input_hash = 'decoded-by-another-macos-' || asset_id;");
     ctx = { ...ctx, ...(await launchApp({ testName: "people-real", peopleModel: "real", petModel: "real", reuseUserDataDir: ctx.userDataDir, keepCatalog: true, env: WORKERS_ENV })) };
     await expect(cards().first()).toBeVisible({ timeout: 15_000 });
     await ctx.window.evaluate(() => window.mediaWorkspace.setPetsEnabled(true));

@@ -9,6 +9,8 @@
 // Also enforced by _cmd_check_sources in the sidecar.
 const CHECK_SOURCES_MAX = 500;
 
+// Keep each --search=value in one argument. A fragment such as -NR-3
+// would otherwise be read as another option by argparse.
 // argv for the view a facet query is counted inside; shared by facet-values
 // and search-facet so the two can never disagree about it.
 // `includeDescendants`: inside a folder, read the folders under it too.
@@ -17,7 +19,7 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
   if (collectionId) argv.push("--collection-id", String(collectionId));
   if (collectionId && includeDescendants) argv.push("--include-descendants");
   if (status) argv.push("--status", String(status));
-  if (search) argv.push("--search", String(search));
+  if (search) argv.push(`--search=${search}`);
   if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
   if (base && !collectionId) argv.push("--base", JSON.stringify(base));
   return argv;
@@ -29,8 +31,9 @@ function facetViewArgv({ collectionId, includeDescendants, status, search, filte
 // the answer), then for the photos it has not seen (`ids`, only those).
 // `ids` goes on a command line in the one-shot fallback, where Windows allows
 // 32K characters: its caller sends a few hundred at a time.
-function liveRefreshArgv({ fullWindow, ids } = {}) {
+function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
   const argv = [];
+  if (galleryIndex) argv.push("--gallery-index");
   if (fullWindow) {
     const start = Math.max(0, Math.floor(Number(fullWindow.start) || 0));
     const count = Math.max(0, Math.floor(Number(fullWindow.count) || 0));
@@ -43,6 +46,7 @@ function liveRefreshArgv({ fullWindow, ids } = {}) {
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
 function createSidecarCommands(callJson, callJsonOneShot = callJson) {
+  const searches = new Set();
   return {
     // ── Browse / read ────────────────────────────────────────────────────
     // `base`: the rules of the smart collection being viewed — the set that
@@ -51,7 +55,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       const argv = ["locate-image-asset", "--asset-id", String(assetId), "--status", String(status)];
       if (collectionId) argv.push("--collection-id", String(collectionId));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
@@ -59,19 +63,19 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     },
     // `fullWindow` { start, count } and `ids`: the grid's refresh while an
     // import runs (liveRefreshArgv below).
-    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids } = {}) {
+    browseImages({ status = "all", limit = 120, offset = 0, search, sort, filters, base, similarTo, fullWindow, ids, galleryIndex } = {}) {
       const argv = [
         "browse-images",
         "--status", String(status),
         "--limit", String(limit),
         "--offset", String(offset),
       ];
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (sort) argv.push("--sort", String(sort));
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base) argv.push("--base", JSON.stringify(base));
       if (similarTo) argv.push("--similar-to", String(similarTo));
-      argv.push(...liveRefreshArgv({ fullWindow, ids }));
+      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
       return callJson(argv).then((rows) => rows || []);
     },
     // Whether the originals of these photos are there now:
@@ -97,6 +101,12 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(argv);
     },
 
+    yearThumbnails({ ids, size, cachedOnly }) {
+      const argv = ["year-thumbnails", "--ids", JSON.stringify(ids), "--size", String(size)];
+      if (cachedOnly) argv.push("--cached-only");
+      return callJson(argv);
+    },
+
     // Lightweight location points for the map. Mirrors the gallery scope
     // (status/collection/search/facets); the sidecar ignores filters.geo so
     // the map keeps showing clusters outside the current viewport.
@@ -105,7 +115,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       if (collectionId) argv.push("--collection-id", String(collectionId));
       else argv.push("--status", String(status));
       if (collectionId && includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (base && !collectionId) argv.push("--base", JSON.stringify(base));
       if (minPrecision) argv.push("--min-precision", String(minPrecision));
@@ -153,7 +163,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // A folder takes the same search text and facet filters the library does.
     // `includeDescendants` reads the folders under it too, each photo once.
-    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids } = {}) {
+    browseCollection(collectionId, { limit = 120, offset = 0, search, filters, sort, includeDescendants, fullWindow, ids, galleryIndex } = {}) {
       const argv = [
         "browse-collection",
         "--collection-id", String(collectionId),
@@ -161,10 +171,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
         "--offset", String(offset),
       ];
       if (includeDescendants) argv.push("--include-descendants");
-      if (search) argv.push("--search", String(search));
+      if (search) argv.push(`--search=${search}`);
       if (filters && Object.keys(filters).length) argv.push("--filters", JSON.stringify(filters));
       if (sort) argv.push("--sort", String(sort));
-      argv.push(...liveRefreshArgv({ fullWindow, ids }));
+      argv.push(...liveRefreshArgv({ fullWindow, ids, galleryIndex }));
       return callJson(argv).then((rows) => rows || []);
     },
 
@@ -273,6 +283,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // Copy Files To… / Move Files To… (../fileTransfer.js, db/transfer.py):
     // the files of a collection's photos, or of the photos selected.
+    collectionTree(collectionId) {
+      return callJson(["collection-files", "--tree", "--collection-id", String(collectionId)]);
+    },
     collectionFiles(collectionId) {
       return callJson(["collection-files", "--collection-id", String(collectionId)]);
     },
@@ -325,7 +338,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
     // `group`: tags only — one tag group id, or "ungrouped".
     searchFacet({ field, q = "", limit, group, ...view } = {}) {
       const argv = ["search-facet", "--field", String(field)];
-      if (q) argv.push("--q", String(q));
+      if (q) argv.push(`--q=${q}`);
       if (limit) argv.push("--limit", String(limit));
       if (group) argv.push("--group", String(group));
       argv.push(...facetViewArgv(view));
@@ -580,13 +593,27 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       return callJson(["remove-asset-tag", "--asset-id", String(assetId), "--tag", String(tag)]);
     },
 
+    tagShortcuts({ tag, binding } = {}) {
+      const argv = ["tag-shortcuts"];
+      if (tag) argv.push(`--tag=${tag}`);
+      if (binding) argv.push(`--binding=${binding}`);
+      return callJson(argv);
+    },
+
+    applyTagShortcut({ assetIds, tag, binding, undoAt }) {
+      const argv = ["apply-tag-shortcut", `--tag=${tag}`, `--binding=${binding}`];
+      for (const id of assetIds) argv.push(`--asset-id=${id}`);
+      if (undoAt != null) argv.push(`--undo-at=${undoAt}`);
+      return callJson(argv);
+    },
+
     // The library's tags by group with use counts (db/tags.py list_tags_grouped):
     // { count, groups: [{group_id, name, kind, ai_fill, tags: [{tag, count, pinned, aliases}]}], ungrouped: [...] }.
     // `limit` caps each group's list; `query` narrows; `group` is one id or "ungrouped".
     listTags({ limit, query, group } = {}) {
       const argv = ["list-tags"];
       if (limit) argv.push("--limit", String(limit));
-      if (query) argv.push("--query", String(query));
+      if (query) argv.push(`--query=${query}`);
       if (group) argv.push("--group", String(group));
       return callJson(argv).then((result) => result || { count: 0, groups: [], ungrouped: [] });
     },
@@ -770,8 +797,36 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
+    semanticStatus(counts = false) {
+      return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
+    },
+    clearSemanticIndex() {
+      return callJson(["clear-semantic-index"]);
+    },
+    semanticSearchActive: () => searches.size > 0,
+    cancelSemanticQueries() {
+      for (const controller of searches) controller.abort();
+    },
+    async semanticSearch(query, signal) {
+      if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
+      const controller = new AbortController();
+      searches.add(controller);
+      try {
+        return await callJsonOneShot(["semantic-search"], 45_000, {
+          input: Buffer.from(query.trim(), "utf8"), background: true,
+          signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+        });
+      } finally {
+        searches.delete(controller);
+      }
+    },
+
     visualStatus() {
       return callJson(["visual-status"]);
+    },
+
+    searchReference(input, signal) {
+      return callJsonOneShot(["search-reference"], 45000, { input, signal, background: true });
     },
 
     // The photos most like one, nearest first (the look-alike index);
@@ -801,6 +856,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson) {
       const argv = ["create-job", "--job-type", String(jobType), "--payload-json", JSON.stringify(payload || {})];
       if (Number.isFinite(priority)) argv.push("--priority", String(priority));
       return callJson(argv);
+    },
+
+    clearLocalText(assetId) {
+      return callJson(["clear-local-text", "--asset-id", String(assetId)]);
     },
 
     getJob(jobId) {

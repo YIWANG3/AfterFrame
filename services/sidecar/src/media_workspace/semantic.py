@@ -1,0 +1,215 @@
+"""Optional, offline Chinese-CLIP index. The model lives outside the catalog.
+
+Only the desktop installer fetches files. The job and one-shot query processes
+load the CPU runtime on demand and release it when they exit.
+"""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import os
+import sqlite3
+from functools import cache
+from importlib.util import find_spec
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageOps
+
+from .db.browse import _status_clause
+from .file_types import is_raw_file
+from .formats import RAW_EXTENSIONS
+from .local_image_job import run_local_image_job
+from .metadata import iso_mtime, quick_fingerprint
+
+# Change MODEL when either the weights or preprocessing changes. No unpinned
+# downloads, custom code, pickle deserialization or model discovery.
+REVISION = "f26904860903e70e050b8f48255e5f48401816e9"
+MODEL = f"chinese-clip-b16-u8:{REVISION}:1"
+FILES = (
+    ("onnx/model_uint8.onnx", 190213447, "af7e63ff546c8c0dc8aab1b35b81e0ef30ddcd4a2c2c6789a2c1f024e0416107"),
+    ("tokenizer.json", 439124, "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839"),
+)
+_SCOPE = f"""
+    FROM image_lookup_registry AS registry
+    JOIN assets ON assets.asset_id=registry.image_asset_id
+    LEFT JOIN asset_semantic s ON s.asset_id=assets.asset_id AND s.model=?
+        AND s.fingerprint=assets.fingerprint AND s.file_size=assets.file_size AND s.modified_time=assets.modified_time
+    WHERE {_status_clause("all")} AND assets.asset_type='image'
+        AND lower(assets.extension) NOT IN ({','.join('?' for _ in RAW_EXTENSIONS)})
+"""
+_PARAMS = (MODEL, *sorted(RAW_EXTENSIONS))
+
+
+def _directory() -> Path:
+    return Path(os.environ["AFTERFRAME_SEMANTIC_DIR"])
+
+
+def _linked(directory: Path) -> bool:
+    # Windows junctions, including dangling ones, are not symlinks.
+    return directory.is_symlink() or (hasattr(directory, "is_junction") and directory.is_junction())
+
+
+def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) -> dict[str, Any]:
+    available = all(find_spec(module) for module in ("onnxruntime", "tokenizers"))
+    if probe:
+        # Packaged smoke test only. find_spec cannot detect missing DLLs.
+        import onnxruntime
+        from tokenizers import Tokenizer
+
+        available = bool(Tokenizer and "CPUExecutionProvider" in onnxruntime.get_available_providers())
+    directory = _directory()
+    try:
+        installed = not _linked(directory) and all((directory / Path(name).name).stat().st_size == size for name, size, _ in FILES)
+    except OSError:
+        installed = False
+    info = {"available": available, "installed": installed, "present": os.path.lexists(directory),
+            "revision": REVISION, "files": FILES}
+    if counts:
+        row = connection.execute("SELECT count(*) AS total, count(s.asset_id) AS indexed " + _SCOPE, _PARAMS).fetchone()
+        info.update(dict(row))
+        info["stored"] = connection.execute("SELECT count(*) FROM asset_semantic").fetchone()[0]
+    return info
+
+
+def clear(connection: sqlite3.Connection) -> dict:
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM jobs WHERE job_type='semantic' AND status IN ('queued','running','paused')").fetchone():
+            raise RuntimeError("Index in use")
+        return {"deleted": connection.execute("DELETE FROM asset_semantic").rowcount}
+
+
+def _verified_files() -> tuple[Path, Path]:
+    if _linked(_directory()):
+        raise ValueError("Invalid model directory")
+    paths = []
+    for name, size, digest in FILES:
+        path = _directory() / Path(name).name
+        with path.open("rb") as stream:
+            if path.stat().st_size != size or hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError("Invalid search model")
+        paths.append(path)
+    return paths[0], paths[1]
+
+
+class Encoder:
+    def __init__(self):
+        model, tokenizer = _verified_files()
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        self.tokenizer = Tokenizer.from_file(str(tokenizer))
+        self.tokenizer.enable_truncation(max_length=52)
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+        self.run_options = ort.RunOptions()
+        self.run_options.only_execute_path_to_fetches = True
+
+    def _encode(self, ids, pixels, output):
+        import numpy as np
+
+        tokens = np.array([ids], dtype=np.int64)
+        inputs = {"input_ids": tokens, "attention_mask": np.ones_like(tokens), "pixel_values": pixels}
+        vector = self.session.run([output], inputs, self.run_options)[0][0]
+        norm = np.linalg.norm(vector)
+        if vector.shape != (512,) or not np.isfinite(norm) or norm <= 0:
+            raise ValueError("Invalid embedding")
+        return vector / norm
+
+    def image(self, image: Image.Image) -> bytes:
+        import numpy as np
+
+        rgb = np.asarray(image.resize((224, 224), Image.Resampling.BICUBIC), dtype=np.float32)
+        mean = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
+        std = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
+        pixels = np.ascontiguousarray(((rgb / 255 - mean) / std).transpose(2, 0, 1)[None])
+        return self._encode([101, 102], pixels, "image_embeds").astype("<f2").tobytes()
+
+    def text(self, query: str):
+        import numpy as np
+
+        ids = self.tokenizer.encode(query.lower()).ids
+        if len(ids) <= 2:
+            raise ValueError("Empty description")
+        return self._encode(ids, np.zeros((1, 3, 224, 224), dtype=np.float32), "text_embeds")
+
+
+def _targets(connection: sqlite3.Connection, payload: dict) -> list[str]:
+    if "asset_ids" in payload:  # Resume the original snapshot.
+        return payload["asset_ids"]
+    return [row[0] for row in connection.execute("SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NULL", _PARAMS)]
+
+
+def _index(connection, asset_id, encoder):
+    row = connection.execute("""SELECT canonical_path, fingerprint, file_size, modified_time
+        FROM assets WHERE asset_id=? AND asset_type='image'""", (asset_id,)).fetchone()
+    if row is None:
+        return "skipped"
+    path = Path(row["canonical_path"])
+    try:
+        before = path.stat()
+        if before.st_size != row["file_size"] or (iso_mtime(path, before) != row["modified_time"] and not any(
+            quick_fingerprint(path, stat_result=before, mode=mode) == row["fingerprint"] for mode in ("head-tail", "head-only")
+        )):
+            return "changed"
+        if is_raw_file(path):
+            return "skipped"
+        with Image.open(path) as source:
+            source.draft("RGB", (1024, 1024))
+            image = ImageOps.exif_transpose(source).convert("RGB")
+    except (FileNotFoundError, PermissionError, NotADirectoryError):
+        return "unavailable"
+    except Exception:
+        return "failed"
+    # Runtime failures must fail the job, not be counted as unreadable photos.
+    vector = encoder().image(image)
+    try:
+        after = path.stat()
+    except OSError:
+        return "unavailable"
+    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+        return "changed"
+    with connection:
+        saved = connection.execute("""
+            INSERT INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time)
+            SELECT asset_id, ?, ?, fingerprint, file_size, modified_time FROM assets
+            WHERE asset_id=? AND canonical_path=? AND fingerprint=? AND file_size=? AND modified_time=?
+            ON CONFLICT(asset_id) DO UPDATE SET model=excluded.model, vector=excluded.vector, fingerprint=excluded.fingerprint,
+                file_size=excluded.file_size, modified_time=excluded.modified_time
+        """, (MODEL, vector, asset_id, row["canonical_path"], row["fingerprint"], row["file_size"], row["modified_time"]))
+    return "indexed" if saved.rowcount else "changed"
+
+
+def run_job(connection: sqlite3.Connection, job_id: str) -> dict:
+    encoder = cache(Encoder)
+    return run_local_image_job(connection, job_id, "semantic", _targets, lambda asset_id, _: _index(connection, asset_id, encoder))
+
+
+def search(connection: sqlite3.Connection, query: str) -> list[str]:
+    import numpy as np
+
+    if not query.strip() or len(query) > 512:
+        raise ValueError("Invalid description")
+    if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
+        return []
+    target = Encoder().text(query.strip())
+    rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
+
+    def scores():
+        while batch := rows.fetchmany(512):
+            valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
+            if not valid:
+                continue
+            matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
+            with np.errstate(invalid="ignore"):
+                norms = np.linalg.norm(matrix, axis=1)
+                dots = matrix @ target
+            for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
+                if np.isfinite(norm) and norm > 0:
+                    yield (-float(dot / norm), key)
+
+    return [key for _, key in heapq.nsmallest(100, scores())]

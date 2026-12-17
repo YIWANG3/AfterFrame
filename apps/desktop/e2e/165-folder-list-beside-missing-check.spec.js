@@ -12,11 +12,11 @@
 // 256 files at a time, each chunk within its budget, for several seconds.
 
 const { test, expect } = require("@playwright/test");
-const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { launchApp, closeApp, galleryCards, showFacet } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 
@@ -54,7 +54,7 @@ test.describe("the folder list while the Missing view checks the library", () =>
         cloneAssets(dir, stems, { dir: harbour });
         // An earlier check found one gone: the Missing view has a photo to show.
         fs.rmSync(path.join(harbour, `${stems[0]}.jpg`));
-        execFileSync("sqlite3", [path.join(dir, "catalog.sqlite3"), `UPDATE assets SET exists_on_disk = 0 WHERE stem = '${stems[0]}'`]);
+        sqlite(path.join(dir, "catalog.sqlite3"), `UPDATE assets SET exists_on_disk = 0 WHERE stem = '${stems[0]}'`);
       },
       env: { AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS: String(STAT_DELAY_MS) },
     });

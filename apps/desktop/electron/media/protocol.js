@@ -22,6 +22,7 @@ const { pathToFileURL } = require("node:url");
 
 // The originals media:// renders to a JPEG first, from the format registry.
 const { TRANSCODE_RE } = require("../../shared/formats.mjs");
+const { canCache } = require("../diskSpace");
 const { pruneToBudget, touch } = require("./cacheBudget");
 const originals = require("./originalFiles");
 
@@ -68,8 +69,10 @@ function createTranscoder({ cacheDir, convert = sipsToJpeg, quality = TRANSCODE_
       fs.mkdirSync(cacheDir, { recursive: true });
       if (!converting.has(outPath)) {
         const partial = path.join(cacheDir, `.${key}.${process.pid}.partial.jpg`);
-        const job = Promise.resolve(convert(srcPath, partial, { quality }))
-          .then(() => {
+        const job = canCache(cacheDir)
+          .then(async (allowed) => {
+            if (!allowed) return;
+            await convert(srcPath, partial, { quality });
             fs.renameSync(partial, outPath);
             pruneTranscodeCache(cacheDir, budgetBytes);
           })

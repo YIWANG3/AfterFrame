@@ -47,6 +47,31 @@ test("boots into a browser welcome page with locked desktop entries", async ({ p
   await expect(page.getByRole("button", { name: /Try the desktop app/ })).toBeVisible();
 });
 
+test("the lightbox returns to the card at the browser's CSS zoom", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => localStorage.setItem("afterframe.uiScale", "1.25"));
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Browse Sample Library" })).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("zoom", "1.25");
+  await dropFiles(page, [FIXTURE]);
+  const first = page.locator("[data-gallery-item]").first();
+  await expect(first.locator("img").first()).toBeVisible({ timeout: 15_000 });
+  await first.dblclick();
+  await expect(page.locator('[data-lightbox-layer="preview"]')).toBeVisible();
+  const delta = await page.locator("[data-lightbox-photo]").evaluate(async (stack) => {
+    await Promise.allSettled(stack.getAnimations().map((a) => a.finished));
+    const target = document.querySelector("[data-gallery-item]").firstElementChild.getBoundingClientRect();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const [move] = stack.getAnimations();
+    move.currentTime = move.effect.getTiming().duration;
+    const photo = stack.querySelector("img").getBoundingClientRect();
+    return Math.hypot(photo.x + photo.width / 2 - target.x - target.width / 2,
+      photo.y + photo.height / 2 - target.y - target.height / 2);
+  });
+  expect(delta).toBeLessThan(1);
+  await expect(page.locator("[data-lightbox-photo]")).toHaveCount(0);
+});
+
 test("imports via drag-drop and reads EXIF into the Inspector", async ({ page }) => {
   await dropFiles(page, [FIXTURE]);
   const c = card(page, "IMG_0695-Enhanced-NR-3");
@@ -55,6 +80,69 @@ test("imports via drag-drop and reads EXIF into the Inspector", async ({ page })
   await expect(page.getByText("Canon EOS 6D")).toBeVisible();
   await expect(page.getByText("EF24-105mm f/4L IS USM")).toBeVisible();
   await expect(page.getByText("ISO 3200")).toBeVisible();
+});
+
+test("the Inspector checks AI gear against EXIF but keeps a camera in the picture", async ({ page }) => {
+  await page.route("https://annotation.invalid/v1/chat/completions", (route) => {
+    const content = JSON.stringify({ caption: "Evening", tags: { gear: ["sonyalpha", "A7R4", "EOS 6D"], subject: ["Nikon Z8"] } });
+    return route.fulfill({ json: { choices: [{ message: { content } }] } });
+  });
+  await page.evaluate(() => {
+    localStorage.setItem("afterframe.annotationSettings", JSON.stringify({
+      providers: [{ id: "gear", type: "openai_compatible", name: "Mock", baseUrl: "https://annotation.invalid/v1", model: "test" }],
+      activeProviderId: "gear",
+    }));
+    window.dispatchEvent(new CustomEvent("annotation-settings:changed"));
+  });
+  await dropFiles(page, [FIXTURE]);
+  await card(page, "IMG_0695-Enhanced-NR-3").click();
+  await expect(page.getByText("Canon EOS 6D")).toBeVisible();
+  await page.getByRole("button", { name: "Annotate with AI", exact: true }).first().click();
+  const tags = page.getByTestId("inspector-tags");
+  await expect(tags.locator("[data-tag-group='subject'] [data-tag='Nikon Z8']")).toBeVisible();
+  await expect(tags.locator("[data-tag-group='gear'] [data-tag='EOS 6D']")).toBeVisible();
+  await expect(tags).toHaveAttribute("data-count", "2");
+});
+
+test("search combines EXIF and filename, keeps phrases together and recovers from no matches", async ({ page }) => {
+  const names = ["DSC_0012 Blue Moon.jpg", "DSC00012 Blue Full Moon.jpg"];
+  await dropFiles(page, [FIXTURE, FIXTURE2], { names });
+  const [first, second] = names.map((name) => card(page, name.slice(0, -4)));
+  await expect(first).toBeVisible({ timeout: 15_000 });
+  await expect(second).toBeVisible();
+  const input = page.locator("[data-toolbar-search]");
+  await input.fill('DSC_0012 "blue moon" 6D');
+  await expect(second).toBeHidden();
+  await expect(first).toBeVisible();
+  await input.fill('DSC00012 "blue moon"');
+  const empty = page.getByTestId("gallery-empty-search");
+  await expect(empty).toContainText("All Assets");
+  await expect(empty.getByRole("button", { name: "Search All Assets" })).toHaveCount(0);
+  await empty.getByRole("button", { name: "Clear search" }).click();
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+});
+
+test("Quick Jump on the web omits desktop destinations and can open shortcut settings", async ({ page }) => {
+  await dropFiles(page, [FIXTURE]);
+  await expect(card(page, "IMG_0695-Enhanced-NR-3")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Quick Jump", exact: true }).click();
+  const dialog = page.getByTestId("quick-jump");
+  await expect(dialog.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
+  await expect(dialog.getByRole("option").filter({ hasText: /People & Pets|Statistics|Integrations|Stickers/ })).toHaveCount(0);
+  await dialog.getByRole("combobox").fill("shortcuts");
+  // Browser shortcuts must not move focus to the address bar on a repeat.
+  await page.evaluate(() => window.addEventListener("keydown", function onKey(event) {
+    if (event.code !== "KeyK") return;
+    window.removeEventListener("keydown", onKey, true);
+    window.jumpKeyEvent = event;
+  }, true));
+  await page.keyboard.press("ControlOrMeta+k");
+  expect(await page.evaluate(() => window.jumpKeyEvent.defaultPrevented)).toBe(true);
+  await expect(dialog.getByRole("combobox")).toBeFocused();
+  await expect(dialog.getByRole("combobox")).toHaveValue("shortcuts");
+  await dialog.getByRole("combobox").press("Enter");
+  await expect(page.getByTestId("shortcuts-settings")).toBeVisible();
 });
 
 test("a second drop while the first photo decodes imports both photos", async ({ page }) => {

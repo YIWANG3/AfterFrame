@@ -1,6 +1,40 @@
 {
+  "semantic": {
+    "title": "Search by meaning",
+    "placeholder": "Try “sea lions on a buoy”",
+    "hint": "Search indexed photos on this device in Chinese or English. The closest 100 images can include unrelated photos.",
+    "results": "“{{query}}”",
+    "order": "By meaning",
+    "close": "Close",
+    "submit": "Search",
+    "empty": "No indexed photos yet. Build the index in Settings → Local Models.",
+    "error": "Couldn’t search. Check the model and index in Settings → Local Models."
+  },
+  "zoom": {
+    "back": "Back to gallery",
+    "undated": "Undated",
+    "stars_one": "{{count}} star",
+    "stars_other": "{{count}} stars",
+    "digits": "0–9",
+    "symbols": "#",
+    "hint": "Click to select without zooming. Shift-click to select a range. Double-click or press Space to open the lightbox. Enter locates the photo. Esc goes back.",
+    "fit": "Fit a year"
+  },
   "window": {
     "menu": "Menu"
+  },
+  "quickJump": {
+    "escape": "Esc",
+    "placeholder": "Find a place or action by name, pinyin or initials",
+    "empty": "No matching places or actions",
+    "action": "Action",
+    "library": "Library",
+    "move": "Move",
+    "open": "Open",
+    "close": "Close",
+    "loading": "Loading destinations…",
+    "unavailable": "Some destinations could not be loaded",
+    "pinyinError": "Pinyin is unavailable. Try the original name."
   },
   "browse": {
     "all": "All Assets",
@@ -43,6 +77,7 @@
   "toolbar": {
     "closeSearch": "Close search",
     "search": "Search",
+    "searchHint": "Separate words with spaces to match all of them. Use double quotes for a phrase.",
     "refresh": "Refresh",
     "filters": "Filters",
     "thumbnailSize": "Thumbnail size",
@@ -384,6 +419,25 @@
       "place": "Place",
       "library": "Library"
     },
+    "size": {
+      "dimensions": "Pixel dimensions",
+      "aspect_ratio": "Aspect ratio",
+      "file_size": "File size",
+      "width": "Width",
+      "height": "Height",
+      "pixels": "Pixels",
+      "unit": "Unit",
+      "any": "Any",
+      "custom": "Custom ratio",
+      "apply": "Apply",
+      "invalidRatio": "Use two positive integers, such as 21:9.",
+      "invalidRange": "Check the values. The minimum cannot exceed the maximum.",
+      "hint": {
+        "dimensions": "Width and height follow the displayed orientation.",
+        "aspect_ratio": "Width to height, within 1%. Any selected ratio matches.",
+        "file_size": "Original file size. 1 MB = 1,024 KB."
+      }
+    },
     "iso": "ISO",
     "aperture": "Aperture",
     "focal": "Focal",
@@ -503,6 +557,38 @@
     "anyInGroup": "Any tag of this group",
     "clearFileNames": "Remove this list"
   },
+  "ocr": {
+    "locked": "Finish or cancel the current recognition task before starting another one or removing text.",
+    "title": "Text in photo",
+    "read": "Recognize text locally",
+    "again": "Recognize again",
+    "copy": "Copy text",
+    "copied": "Text copied",
+    "copyFailed": "Couldn’t copy the text",
+    "clear": "Remove text",
+    "clearTitle": "Remove recognized text?",
+    "clearMessage": "Only the text read on this device will be removed. The photo, description and AI annotation will stay.",
+    "clearFailed": "Couldn’t remove recognized text",
+    "hint": "Reads Chinese and English on this device. Search for words in the photo from the gallery.",
+    "empty": "No text found in this photo.",
+    "stale": "The photo changed. Recognize the text again to update search.",
+    "source": "Saved in this catalog",
+    "collection": "Recognize missing text locally",
+    "busy": "A text recognition task is already active",
+    "cancelled": "Text recognition stopped. Completed results are saved.",
+    "failed": "Couldn’t recognize text on this device",
+    "done": "Local text recognition finished",
+    "noPhotos": "No photos to process",
+    "result": {
+      "recognized": "{{count}} with text",
+      "empty": "{{count}} without text",
+      "cached": "{{count}} already indexed",
+      "changed": "{{count}} changed, refresh from disk first",
+      "unavailable": "{{count}} unavailable",
+      "skipped": "{{count}} unsupported",
+      "failed": "{{count}} failed"
+    }
+  },
   "activity": {
     "title": "Background Activity",
     "tip": "Background activity",
@@ -512,6 +598,8 @@
     "pause": "Pause",
     "resume": "Resume",
     "paused": "Paused",
+    "lowSpace": "Low disk space. Free up space to resume automatically.",
+    "spaceUnknown": "Can’t check disk space. Check the drive connection. Retrying automatically.",
     "waitingForImport": "Waits for the import",
     "queued": "Queued",
     "working": "Working…",
@@ -524,6 +612,8 @@
       "cancelled": "cancelled"
     },
     "phases": {
+      "semantic": "Semantic indexing",
+      "local_ocr": "Local text recognition",
       "scan_sources": "Index Sources",
       "index_processed_media": "Index Images",
       "match_processed_media": "Match with RAW",
@@ -544,6 +634,8 @@
       "verify_files": "Check files"
     },
     "jobs": {
+      "semantic": "Semantic indexing",
+      "local_ocr": "Local text recognition",
       "import": "Import",
       "preview": "Previews",
       "enrichment": "Enrichment",
@@ -557,10 +649,40 @@
       "verify": "Verify Files"
     }
   },
+  "exportTree": "Export Collection as Folders…",
+  "pickList": {
+    "collectionAction": "Export Collection as CSV…",
+    "collectionTitle": "Export Collection as CSV",
+    "collectionName": "Selection - {{name}}.csv",
+    "empty": "This collection has no items to export.",
+    "collectionSaveFailed": "Could not export the collection to CSV",
+    "collectionFailed": "Could not load the collection for export.",
+    "title": "Export Selection as CSV",
+    "defaultName": "Selection.csv",
+    "filename": "File name",
+    "saved_one": "Exported 1 item to CSV",
+    "saved_other": "Exported {{count}} items to CSV",
+    "changed": "Selection changed. Select the items again.",
+    "invalidTarget": "Choose a .csv file to save the list.",
+    "link": "Choose a file instead of a symbolic link.",
+    "failed": "Could not export the selection to CSV"
+  },
+  "slideshow": {
+    "name": "Slideshow",
+    "start": "Play slideshow",
+    "pause": "Pause",
+    "resume": "Resume",
+    "replay": "Replay",
+    "stop": "End slideshow",
+    "empty": "No photos available for this slideshow",
+    "skipped": "Skipped unavailable photos"
+  },
   "lightbox": {
     "back": "Back to the gallery",
     "editOnComputer": "Edit on a computer",
     "closeInfo": "Close info",
+    "monochrome": "Black and white preview",
+    "showColor": "Show in color",
     "pinControls": "Pin preview controls",
     "unpinControls": "Unpin preview controls",
     "previous": "Previous item",
@@ -570,6 +692,12 @@
     "proof": "Proof",
     "zoomLevel": "Zoom level",
     "resetToFit": "Reset to fit",
+    "rawLoading": "Developing RAW…",
+    "rawFull": "Full RAW",
+    "rawPreview": "Preview",
+    "rawShowPreview": "Show the camera preview",
+    "rawShowFull": "Show the full-resolution RAW. Colors may differ from the camera preview.",
+    "rawUnavailable": "Full resolution unavailable. Showing the preview.",
     "failedToLoad": "Failed to load image",
     "loadingLarge": "Loading large image...",
     "preparingVideo": "Preparing video…",
@@ -593,6 +721,11 @@
     "noPreview": "No preview",
     "previewPending": "Preparing preview…",
     "noAssets": "No assets in this view",
+    "noSearchResults": "No matches for “{{query}}”",
+    "filteredPlace": "{{place}} · Filters applied",
+    "clearSearch": "Clear search",
+    "searchAll": "Search All Assets",
+    "returnToSearch": "Back to previous search",
     "missing": "Missing",
     "missingTip": "Original file moved or deleted",
     "offline": "Not connected",
@@ -627,6 +760,7 @@
       "flagsAndTags": "Flags and Tags",
       "fileActions": "File Actions",
       "export": "Export…",
+      "exportPickList": "Export Selection as CSV…",
       "addTags": "Add Tags…",
       "removeTags_one": "Remove Tags…",
       "removeTags_other": "Remove Tags…"
@@ -855,6 +989,27 @@
       "lookalikesDetail_other": "{{formatted}} photos beyond the best of {{groups}} groups",
       "missing": "Missing from disk"
     }
+  },
+  "reference": {
+    "title": "Search by image",
+    "choose": "Drop one photo here or click to choose",
+    "private": "Compared locally without adding the photo to your catalog.",
+    "paste": "Paste image",
+    "macKey": "⌘V",
+    "winKey": "Ctrl+V",
+    "busy": "Finding similar photos…",
+    "cancel": "Cancel",
+    "vision": "Compares visual details with Apple Vision when available, plus image hashes.",
+    "hash": "Uses image hashes to find similar shapes and tones.",
+    "order": "Similarity",
+    "results": "Matches",
+    "replace": "Search with another image",
+    "oneImage": "Choose one image at a time.",
+    "tooLarge": "Choose an image up to 32 MB and 64 megapixels.",
+    "emptyClipboard": "Copy an image to the clipboard first.",
+    "invalid": "Couldn’t read this image. Try a JPEG or PNG.",
+    "noIndex": "No indexed photos are available yet. Try again after the visual index finishes.",
+    "failed": "Couldn’t compare this photo. Try again."
   },
   "findList": {
     "title": "Find by List",

@@ -18,9 +18,17 @@ dependencies = [
     # decodes (raw_decode.py). Pinned to a minor release: LibRaw's camera list
     # and colour handling change between them.
     "rawpy>=0.27.1,<0.28",
+    # Offline PP-OCRv4 models ship in the wheel. Windows builds use CPython
+    # 3.12. macOS uses Vision and needs none of these model dependencies.
+    "rapidocr-onnxruntime==1.4.4; sys_platform == 'win32' and python_version < '3.13'",
+    "tokenizers==0.22.2; sys_platform == 'win32' and python_version < '3.13'",
+    "onnxruntime==1.23.2; sys_platform == 'win32' and python_version < '3.13'",
 ]
 
 [project.optional-dependencies]
+# CPU runtime only. The optional search weights are installed separately.
+semantic = ["onnxruntime==1.23.2", "tokenizers==0.22.2"]
+
 # 即梦 (Jimeng) repaint/text-image goes through Volcengine's CV SDK; the import
 # is lazy, so the rest of the sidecar works without it. Install with
 # `pip install -e .[jimeng]` (and include it in packaged builds) if jimeng

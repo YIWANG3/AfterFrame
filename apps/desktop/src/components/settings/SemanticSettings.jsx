@@ -1,0 +1,89 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ScanSearch } from "lucide-react";
+import api from "../../api";
+import useSemanticStatus from "../../hooks/useSemanticStatus";
+import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
+import { ErrorNote } from "./PeopleSettings";
+import { FieldRow, SecondaryButton } from "./SettingsPrimitives";
+
+const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
+
+export default function SemanticSettings({ catalogPath }) {
+  const { t } = useTranslation("settings", { keyPrefix: "semantic" });
+  const info = useSemanticStatus(catalogPath, true);
+  const [pending, setPending] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [error, setError] = useState("");
+  if (!info) return <ModelItem id="semantic-loading" icon={ScanSearch} title={t("title")} hint={t(catalogPath ? "loading" : "openCatalog")} />;
+  if (info.failed) return (
+    <ModelItem id="semantic-error" icon={ScanSearch} title={t("title")} hint={t("statusError")}
+      action={<SecondaryButton onClick={refresh}>{t("retry")}</SecondaryButton>} />
+  );
+  const { installed, available, present, progress, indexed, total, stored, job } = info;
+  const busy = pending || progress != null;
+
+  async function run(action) {
+    if (["remove", "clear"].includes(action) && confirm !== action) {
+      setConfirm(action);
+      return;
+    }
+    setConfirm(null);
+    setError("");
+    setPending(action);
+    const timer = ["download", "import"].includes(action) ? setInterval(refresh, 1000) : null;
+    try {
+      const result = await api.semanticAction({ catalogPath, action });
+      if (action === "index" && result?.jobId) {
+        window.dispatchEvent(new CustomEvent("semantic:started", { detail: result }));
+      }
+    } catch (err) {
+      setError(err.spaceError ? err.message : t(["download", "import"].includes(action) ? "installError" : "error"));
+    } finally {
+      clearInterval(timer);
+      setPending(null);
+      refresh();
+    }
+  }
+  return (
+    <div className="border-b border-border/50 last:border-b-0">
+      <ModelItem id="semantic-model" icon={ScanSearch} title={t("title")}
+        hint={t(!available ? "unavailable" : present ? (installed ? "installed" : "incomplete") : "model")}
+        action={(present || available) && (
+          <TransferButton progress={progress} present={present} disabled={!!busy || job?.active}
+            onAction={(action) => {
+              if (action !== "cancel") return run(action);
+              api.semanticAction({ action, catalogPath }).then(refresh).catch(() => setError(t("error")));
+            }} />
+        )}>
+        <p className="text-[11px] text-muted">{t(installed ? "installedHint" : "subtitle")}</p>
+        {available && (
+          <div className="flex items-center gap-3 py-2">
+            <div className="flex-1 text-[11px] text-muted2">
+              {!installed && <p>{t("sourceHint")}</p>}
+              <button type="button" className="text-accent hover:underline" disabled={!!busy}
+                onClick={() => run("source")}>{t("source")}</button>
+            </div>
+            {!present && <SecondaryButton disabled={!!busy} onClick={() => run("import")}>{t("import")}</SecondaryButton>}
+          </div>
+        )}
+      </ModelItem>
+      {(stored > 0 || installed) && (
+        <FieldRow data-testid="semantic-index" label={t("count", { indexed, total })}
+          hint={t(job?.active ? "running" : job?.status === "failed" ? "failed" : "indexHint")}>
+          <div className="flex flex-wrap items-center gap-2">
+            {available && installed && <SecondaryButton disabled={!!busy || job?.active || indexed >= total} onClick={() => run("index")}>
+              {t(indexed ? "update" : "index")}
+            </SecondaryButton>}
+            {stored > 0 && <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("clear")}>{t("clear")}</SecondaryButton>}
+          </div>
+        </FieldRow>
+      )}
+      {confirm && (
+        <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
+          disabled={!!busy || job?.active} onCancel={() => setConfirm(null)} onConfirm={() => run(confirm)} />
+      )}
+      {error && <ErrorNote message={error} />}
+    </div>
+  );
+}

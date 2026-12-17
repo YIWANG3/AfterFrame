@@ -65,7 +65,7 @@ export default function Popover({ label, active, summary, children, width = 220,
           className="fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
           style={{ left: pos.left, top: pos.top, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
         >
-          {children}
+          {typeof children === "function" ? children(() => setOpen(false)) : children}
         </div>,
         document.body,
       )}

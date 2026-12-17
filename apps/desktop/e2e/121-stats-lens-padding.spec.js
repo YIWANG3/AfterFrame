@@ -9,9 +9,9 @@
 // the old reader stored it, in a catalog last opened by an older build.
 
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 const LENS = "EF24-105mm f/4L IS USM";
 
@@ -24,12 +24,12 @@ test.beforeAll(async () => {
     prepareCatalog(catalogDir) {
       // json.dumps writes a NUL as the six characters \u0000, as SQL's
       // literal '\u0000' is: the stored text is the old reader's, byte for byte.
-      execFileSync("sqlite3", [path.join(catalogDir, "catalog.sqlite3"), `
+      sqlite(path.join(catalogDir, "catalog.sqlite3"), `
         UPDATE assets SET metadata_json = json_set(metadata_json, '$.lens_model', '${LENS}') WHERE stem = '001-red';
         UPDATE assets SET metadata_json = replace(json_set(metadata_json, '$.lens_model', 'padded'), '"padded"', '"${LENS}\\u0000\\u0000\\u0000"')
           WHERE stem = '002-orange';
         PRAGMA user_version = 0;
-      `]);
+      `);
     },
   });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
@@ -48,7 +48,7 @@ test("a lens name stored with NUL padding counts with the same lens", async () =
   await expect(w().locator(`[data-lens="${LENS}"] td`).nth(2)).toHaveText("3");
 
   // The catalog holds the bare name now.
-  const query = (sql) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", path.join(ctx.catalogDir, "catalog.sqlite3"), sql]).toString().trim();
+  const query = (sql) => sqlite(path.join(ctx.catalogDir, "catalog.sqlite3"), sql);
   expect(query("SELECT COUNT(*) FROM assets WHERE instr(metadata_json, '\\u0000') > 0")).toBe("0");
   expect(query(`SELECT COUNT(*) FROM assets WHERE meta_lens_model = '${LENS}'`)).toBe("3");
 });

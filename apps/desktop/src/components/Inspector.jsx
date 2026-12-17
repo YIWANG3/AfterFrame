@@ -8,6 +8,7 @@ import AudioArtwork from "./AudioArtwork";
 import { AuditionButton } from "./AuditionControl";
 import AnnotationsSection from "./AnnotationsSection";
 import TagsSection from "./TagsSection";
+import LocalTextSection from "./inspector/LocalTextSection";
 import DescriptionSection from "./DescriptionSection";
 import FaceCrop from "./FaceCrop";
 import FaceMenu from "./FaceMenu";
@@ -171,7 +172,18 @@ function SimilarStrip({ assetId, onSelect }) {
 // The directory a file is in, either separator.
 const parentDir = (path) => String(path || "").replace(/[\\/][^\\/]*$/, "");
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
+// Chromium also sends a click after selecting text inside a button. Keep
+// the selection without following the path, opening the map or editing.
+function ignoreSelectionClick(event) {
+  if (!event.detail) return;
+  const button = event.target.closest("button");
+  const selection = window.getSelection();
+  if (button && selection && !selection.isCollapsed && selection.containsNode(button, true)) {
+    event.stopPropagation();
+  }
+}
+
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -334,7 +346,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 size={26}
                 className="shrink-0 rounded-full border border-border/50"
               />
-              <span className={`min-w-0 flex-1 truncate ${named ? "text-text" : "text-muted"}`}>
+              <span className={`min-w-0 flex-1 truncate ${named ? "select-text text-text" : "text-muted"}`}>
                 {named ? face.name : (grouped ? t("people.addName") : t(pet ? "people.unrecognizedPet" : "people.unrecognized"))}
               </span>
               {pet && (
@@ -352,13 +364,13 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
 
   const propertiesSection = (
     <Section title={t("sections.properties")}>
-      <DetailRow label={t("rows.rating")}>
+      <DetailRow label={t("rows.rating")} control>
         <StarRating
           value={rating}
           onChange={(next) => onRatingChange?.(next)}
         />
       </DetailRow>
-      <DetailRow label={t("rows.flag")}>
+      <DetailRow label={t("rows.flag")} control>
         <FlagControl value={detail.app_flag} onChange={(next) => onFlagChange?.(next)} />
       </DetailRow>
       {!isAudio && <DetailRow label={t("rows.dimensions")}>{dimensions}</DetailRow>}
@@ -418,7 +430,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
       <DetailRow label={t("rows.asset")}>
         {missing ? (
           <span className="flex min-w-0 items-center justify-end gap-1.5">
-            <span className="shrink-0 rounded border border-[rgba(239,159,39,0.42)] px-1 text-[10px] text-[#EF9F27]">{t("missing.badge")}</span>
+            <span className="shrink-0 select-none rounded border border-[rgba(239,159,39,0.42)] px-1 text-[10px] text-[#EF9F27]">{t("missing.badge")}</span>
             <span className="truncate text-muted2 line-through" data-testid="inspector-source-path" data-path={detail.image_path} data-missing="true">{escapePathLabel(detail.image_path)}</span>
           </span>
         ) : (
@@ -556,7 +568,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
             title={t("reveal")}
           >
             <Copy className="h-3 w-3 shrink-0 text-muted2" />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 select-text">
               <div className="truncate text-[12px] text-text">{dup.stem}</div>
               <div className="truncate text-[10px] text-muted">{escapePathLabel(dup.image_path)}</div>
             </div>
@@ -570,6 +582,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     <aside
       className={`flex h-full flex-col overflow-hidden border-l ${lightbox ? "border-transparent" : "border-border/40 bg-chrome"}`}
       data-inspector-variant={variant}
+      onClickCapture={ignoreSelectionClick}
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {lightbox ? null : (
@@ -614,7 +627,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
         )}
 
         <div className="px-0.5">
-          <h2 className="text-[13px] font-medium leading-tight text-text" data-testid="inspector-asset-title">{imageName || detail.stem}</h2>
+          <h2 className="select-text break-words text-[13px] font-medium leading-tight text-text" data-testid="inspector-asset-title">{imageName || detail.stem}</h2>
 
           {missing ? (
             <div data-testid="inspector-missing" data-source-state={detail.source_offline ? "offline" : "missing"} className="mt-2.5 flex items-start gap-2 rounded-lg border border-[rgba(239,159,39,0.42)] bg-[rgba(120,70,8,0.18)] px-2.5 py-2">
@@ -671,6 +684,9 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
               {propertiesSection}
               {descriptionSection}
               {tagsSection}
+              {detail.asset_type === "image" && (onReadText || detail.local_ocr) && (
+                <LocalTextSection detail={detail} onRead={onReadText} onClear={onRemoveText} busy={readingText} pushToast={pushToast} />
+              )}
               {!isAudio && annotationsSection}
               {sourceSection}
               {cameraSection}

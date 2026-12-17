@@ -11,9 +11,9 @@
 // upgraded it, so the spec needs no model.
 
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, lacks, galleryCards, showFacet } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 test.skip(lacks("people"), "people and pet recognition are macOS-only for now (electron/capabilities.js)");
 
@@ -73,7 +73,7 @@ test.beforeAll(async () => {
   // The app has upgraded the catalog to the schema with pets by now. It still
   // holds the database open and may be writing at startup; without a busy
   // timeout the seed fails outright with "database is locked".
-  execFileSync("sqlite3", ["-cmd", ".timeout 10000", path.join(catalogDir, "catalog.sqlite3"), SEED]);
+  sqlite(path.join(catalogDir, "catalog.sqlite3"), SEED);
 });
 
 test.afterAll(async () => {
@@ -204,8 +204,13 @@ test("Recognize pets is off by default with the built-in pet model ready, and st
   await expect(ctx.window.getByText("Pet model", { exact: true })).toBeVisible();
   await expect(toggle()).toBeVisible();
   await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeHidden();
-  await ctx.window.getByText("Advanced pet model settings").click();
-  await expect(ctx.window.getByText("DINOv2 Small · Core ML")).toBeVisible();
+  await ctx.window.getByRole("button", { name: "Manage models" }).click();
+  const pet = ctx.window.getByTestId("pet-model");
+  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeHidden();
+  await pet.getByRole("button", { name: /Pet recognition/ }).click();
+  await expect(pet.getByText("DINOv2 Small · Core ML", { exact: true })).toBeVisible();
+  await expect(pet.getByRole("button", { name: /download|remove/i })).toHaveCount(0);
+  await ctx.window.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "People & Pets" }).click();
   await expect(toggle()).toHaveAttribute("aria-checked", "false");
   await toggle().click();
   await expect(toggle()).toHaveAttribute("aria-checked", "true");

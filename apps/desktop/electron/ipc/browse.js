@@ -20,6 +20,7 @@ const SIDECAR_QUERIES = [
   ["workspace:summary", "summary", EMPTY_SUMMARY, noArgs],
   ["workspace:roots", "catalogRoots", [], noArgs],
   ["workspace:browse-map-points", "browseMapPoints", []],
+  ["workspace:year-thumbnails", "yearThumbnails", null],
   ["workspace:check-sources", "checkSources", {}, (options) => (options?.assetIds?.length ? [options] : null)],
   ["workspace:find-by-keywords", "findByKeywords", { limit: 0, keywords: [] }, (options) => (options?.keywords?.length ? [options] : null)],
   ["workspace:discover-collections", "discoverCollections", { places: [], memories: [] }, noArgs],
@@ -50,10 +51,52 @@ const PEOPLE_WRITES = [
 
 const uniquePaths = (paths) => [...new Set((paths || []).map(String).filter(Boolean))];
 
-function register({ ipcMain, commands, catalog: { state: getCatalogState }, heldOriginals = null }) {
+function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogState }, heldOriginals = null }) {
   const guarded = (fallback, fn) => withCatalog(getCatalogState, fallback, fn);
 
   sidecarQueries(ipcMain, { commands, getCatalogState }, SIDECAR_QUERIES);
+
+  // One transient comparison per window. Do not accept a filesystem path
+  // from the renderer or let a late cancel stop a newer comparison.
+  const comparisons = new Map();
+  ipcMain.handle("workspace:cancel-reference", ({ sender }, id) => {
+    const active = comparisons.get(sender);
+    if (active?.id === id) active?.controller.abort();
+  });
+  ipcMain.handle("workspace:search-reference", guarded(catalogRequired(), async ({ sender }, request) => {
+    const { id, catalogPath } = request;
+    const current = () => getCatalogState().currentCatalogPath === catalogPath;
+    if (!current() || !id) return { error: "cancelled" };
+    let bytes = request.bytes;
+    if (request.clipboard === true) {
+      const image = clipboard.readImage();
+      if (image.isEmpty()) return { error: "emptyClipboard" };
+      const { width, height } = image.getSize();
+      if (width * height > 64_000_000) return { error: "tooLarge" };
+      // A full-size camera bitmap can be tens of MB even after PNG
+      // compression. The worker only uses a 512px preview.
+      const preview = Math.max(width, height) > 1536
+        ? image.resize(width > height ? { width: 1536 } : { height: 1536 })
+        : image;
+      bytes = preview.toPNG();
+    }
+    if (!(bytes instanceof Uint8Array) || !bytes.length) return { error: "invalid" };
+    if (bytes.length > 32 * 1024 * 1024) return { error: "tooLarge" };
+    comparisons.get(sender)?.controller.abort();
+    const controller = new AbortController();
+    comparisons.set(sender, { id, controller });
+    const abort = () => controller.abort();
+    sender.once("destroyed", abort);
+    try {
+      const result = await commands.searchReference(bytes, controller.signal);
+      return !controller.signal.aborted && current() ? result : { error: "cancelled" };
+    } catch {
+      return { error: controller.signal.aborted || !current() ? "cancelled" : "failed" };
+    } finally {
+      sender.removeListener("destroyed", abort);
+      if (comparisons.get(sender)?.controller === controller) comparisons.delete(sender);
+    }
+  }));
   for (const [channel, verb] of PEOPLE_WRITES) {
     ipcMain.handle(channel, guarded(catalogRequired(), (_event, options) => commands[verb](options || {})));
   }
@@ -118,6 +161,12 @@ function register({ ipcMain, commands, catalog: { state: getCatalogState }, held
       throw err;
     }
   }));
+
+  return {
+    cancelReferences() {
+      for (const { controller } of comparisons.values()) controller.abort();
+    },
+  };
 }
 
 module.exports = { register, SIDECAR_QUERIES, PEOPLE_WRITES };

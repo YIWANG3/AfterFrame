@@ -12,7 +12,7 @@ export function staleSourceRepairs(items) {
   const stale = new Map(); // asset_id -> its first stale card
   const healthy = new Set();
   for (const item of items || []) {
-    if (!item?.asset_id) continue;
+    if (!item?.asset_id || item.indexed) continue;
     const metadata = item.image_metadata || {};
     const missingImageMetadata = item.asset_type === "image" && (
       Number(metadata.width || 0) <= 0
@@ -60,7 +60,7 @@ export function dropHealthyRepairs(pending, healthyIds) {
 // drive that went away, a stat that blocks the main process.
 export function awaitingThumbnail(item) {
   if (!item?.asset_id || item.asset_type === "audio" || item.preview_path || item.exists_on_disk === false) return false;
-  return item.asset_type === "raw" || item.asset_type === "video" || item.source_local === false
+  return item.indexed || item.asset_type === "raw" || item.asset_type === "video" || item.source_local === false
     || !browserDecodesOriginal(item.image_path);
 }
 
@@ -76,7 +76,7 @@ export function coverImagePath(item) {
 export function cardImagePath(item) {
   if (item?.asset_type === "audio") return item.preview_path || null;
   if (item?.preview_path) return item.preview_path;
-  if (!item?.image_path || item.exists_on_disk === false || item.source_local === false) return null;
+  if (!item?.image_path || item.indexed || item.exists_on_disk === false || item.source_local === false) return null;
   return item.image_path;
 }
 
@@ -87,7 +87,7 @@ export function thumbnailNeeds(items) {
   const awaiting = new Set();
   const settled = new Set();
   for (const item of items || []) {
-    if (!item?.asset_id) continue;
+    if (!item?.asset_id || item.indexed) continue;
     if (awaitingThumbnail(item)) awaiting.add(item.asset_id);
     else settled.add(item.asset_id);
   }

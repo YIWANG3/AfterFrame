@@ -14,14 +14,30 @@ from collections import Counter
 # that the WHERE builder, the rules validation and the option counts all read.
 from .. import formats
 from .collection_scope import members_join, members_subquery, scope_collection_ids
-from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
+from .facets import _LOCATION_OWNER, ANNOTATION_SQL, LOCAL_TEXT_SQL, LOCATION_SOURCES, PERSON_FACES_SQL, _facet_clauses, _values, pet_sql
 from .facets import FACET_OWN_KEYS as _FACET_OWN_KEYS
 from .raw_pairs import HIDDEN_RAW_CLAUSE, MERGED_RAW_ID_SQL
-from .tags import list_tag_groups
+from .tags import list_tag_groups, literal_like
 
 # How many of a group's tags the filter bar lists before "N more" (the rest
 # through search_facet_values with group=).
 TAGS_PER_GROUP = 12
+
+# All positions, including ones outside the loaded page. File operations
+# need paths, layout needs dimensions. Defer EXIF, tags and version joins
+# until the card is on screen. Only the collection query has a ci join.
+_INDEX_COLUMNS = f"""
+                assets.asset_id, assets.asset_type, assets.stem, registry.image_path,
+                assets.app_rating, assets.app_flag, assets.exists_on_disk, assets.display_shape,
+                assets.meta_capture_time, assets.created_at AS imported_at, assets.modified_time,
+                json_extract(assets.metadata_json, '$.width') AS width,
+                json_extract(assets.metadata_json, '$.height') AS height,
+                (SELECT pair.canonical_path FROM assets AS pair WHERE pair.asset_id = {MERGED_RAW_ID_SQL}) AS pair_raw_path,
+                (SELECT p.relative_path FROM preview_entries p WHERE p.asset_id = assets.asset_id
+                   AND p.kind = 'preview' AND p.status = 'ready') AS preview_relative_path,
+                (SELECT p.updated_at FROM preview_entries p WHERE p.asset_id = assets.asset_id
+                   AND p.kind = 'preview' AND p.status = 'ready') AS preview_updated_at"""
+
 
 # What a row says about the photo itself — EXIF, rating, flag, shape, tags,
 # descriptions. The browse rows and the detail rows read it the same way.
@@ -69,6 +85,7 @@ _BROWSE_SELECT_COLUMNS = f"""\
             pair_raw.asset_id AS pair_raw_asset_id,
             pair_raw.canonical_path AS pair_raw_path,
             preview_entries.relative_path AS preview_relative_path,
+            preview_entries.updated_at AS preview_updated_at,
             preview_hd_entries.relative_path AS preview_hd_relative_path,
 {_RESOURCE_SET_COLUMNS},
             anno.provider AS anno_provider,
@@ -78,6 +95,7 @@ _BROWSE_SELECT_COLUMNS = f"""\
             anno.tags_json AS anno_tags_json,
             anno.location_json AS anno_location_json,
             anno.detected_text AS anno_detected_text,
+            {LOCAL_TEXT_SQL} AS local_text,
             anno.created_at AS anno_created_at,
             anno.updated_at AS anno_updated_at,
             EXISTS (SELECT 1 FROM asset_faces AS face WHERE face.asset_id = assets.asset_id AND face.subject = 'person') AS has_face"""
@@ -172,10 +190,21 @@ def _browse_sort_clause(sort: str | None) -> str:
         return "assets.created_at DESC, assets.stem"
     if sort == "imported-asc":
         return "assets.created_at ASC, assets.stem"
-    if sort == "captured-desc":
-        return "json_extract(assets.metadata_json, '$.capture_time') DESC, assets.stem"
-    if sort == "captured-asc":
-        return "json_extract(assets.metadata_json, '$.capture_time') ASC, assets.stem"
+    if sort in ("captured-desc", "captured-asc"):
+        # Camera EXIF is wall time, but video timestamps ending in Z are UTC.
+        # Order both in the clock used for the gallery's day/month headings.
+        direction = "DESC" if sort == "captured-desc" else "ASC"
+        # '+0 days' normalises e.g. Feb 29 in a non-leap year even on
+        # older SQLite. Sort impossible dates with the other undated rows.
+        # Convert only whole seconds to avoid rounding subsecond values up.
+        stamp = "assets.meta_capture_time"
+        day = f"substr({stamp}, 1, 10)"
+        return f"""CASE WHEN date({day}, '+0 days') = {day} THEN
+                       CASE WHEN substr({stamp}, -1) = 'Z'
+                            THEN strftime('%Y-%m-%dT%H:%M:%S', substr({stamp}, 1, 19), 'localtime')
+                                 || rtrim(substr({stamp}, 20), 'Z')
+                            ELSE {stamp} END
+                   END {direction}, assets.stem"""
     if sort == "rating-desc":
         return "CASE WHEN assets.app_rating IS NULL OR assets.app_rating = 0 THEN 1 ELSE 0 END, assets.app_rating DESC, assets.stem"
     # default: name-asc
@@ -197,9 +226,13 @@ def _base_clause(base: dict | None, depth: int = 0) -> tuple[str, list[object]]:
     `registry`, `assets` and `anno` aliases, like _search_clause."""
     if not base:
         return "", []
+    if "visual_ids" in base:
+        # Snapshot of an external-image search, shared by gallery, map and
+        # facet counts. Empty matches must never broaden to All Assets.
+        return "AND assets.asset_id IN (SELECT value FROM json_each(?))", [json.dumps(base["visual_ids"])]
     if depth >= _MAX_BASE_DEPTH:
         raise ValueError("Smart collection rules are nested too deeply")
-    search_clause, params = _search_clause(base.get("search") or None)
+    search_clause, params = _search_clause(base.get("search") or None, legacy=base.get("search_mode") != "terms")
     facet_clause, facet_params = _facet_clauses(base.get("filters"))
     nested_clause, nested_params = _base_clause(base.get("base"), depth + 1)
     clause = f"AND ({_status_clause(base.get('status') or 'all')}) {search_clause} {facet_clause} {nested_clause}"
@@ -234,30 +267,69 @@ def _status_only_clause(status: str) -> str:
     raise ValueError(f"unsupported status: {status}")
 
 
-def _search_clause(search: str | None) -> tuple[str, list[object]]:
-    """Full-text-ish search across filename/path, camera/lens, and the AI
-    annotation (caption, detected OCR text, tags). LIKE is plenty fast at
-    this scale; FTS5 can replace it later if libraries grow very large.
-    Requires `registry` and `anno` to be joined. Shared with map points."""
+# Keep in step with shared/searchTerms.mjs. Quotation marks at the start of
+# a word group a phrase. A lone quote (also a valid filename character) stays
+# literal. Split before building SQL so a term can match any one of the fields.
+# Use Unicode White_Space plus the BOM. Python alone also treats the
+# four ASCII separators U+001C..U+001F as whitespace.
+_SEARCH_TERM = re.compile(r'"([^"]+)"|“([^”]+)”|(?:[^\s\ufeff]|[\x1c-\x1f])+')
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _matches_term(pattern: str, alias: str) -> str:
+    """SQL fragments only. The patterns themselves always travel as parameters."""
+    return (
+        f"(assets.stem LIKE {pattern} OR registry.image_path LIKE {pattern} "
+        f"OR assets.meta_camera_model LIKE {pattern} OR assets.meta_lens_model LIKE {pattern} "
+        f"OR assets.user_description LIKE {pattern} "
+        f"OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE {pattern} "
+        f"OR json_extract(assets.metadata_json, '$.artist') LIKE {pattern})) "
+        f"OR anno.caption LIKE {pattern} OR anno.detected_text LIKE {pattern} OR {LOCAL_TEXT_SQL} LIKE {pattern} "
+        f"OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE {pattern}) "
+        # Aliases are stored in lower case, including non-ASCII letters.
+        "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
+        f"WHERE st.asset_id = assets.asset_id AND al.alias LIKE {alias}))"
+    )
+
+
+def _search_clause(search: str | None, *, legacy: bool = False) -> tuple[str, list[object]]:
+    """All terms must match the same asset, possibly across fields or tags.
+    Old smart collections retain their single LIKE pattern, wildcards included."""
     if not search:
         return "", []
-    clause = (
-        "AND (assets.stem LIKE ? OR registry.image_path LIKE ? "
-        "OR assets.meta_camera_model LIKE ? OR assets.meta_lens_model LIKE ? "
-        "OR assets.user_description LIKE ? "
-        "OR (assets.asset_type = 'audio' AND (json_extract(assets.metadata_json, '$.title') LIKE ? "
-        "OR json_extract(assets.metadata_json, '$.artist') LIKE ?)) "
-        "OR anno.caption LIKE ? OR anno.detected_text LIKE ? "
-        "OR EXISTS (SELECT 1 FROM asset_tags st WHERE st.asset_id = assets.asset_id AND st.tag LIKE ?) "
-        # A tag's other spellings (the vocabulary's other language, a merged-away
-        # name): searching 日落 finds the photos tagged sunset.
-        "OR EXISTS (SELECT 1 FROM asset_tags st JOIN tag_aliases al ON al.tag = st.tag "
-        "WHERE st.asset_id = assets.asset_id AND al.alias LIKE ?))"
-    )
-    like_pattern = f"%{search}%"
-    params: list[object] = [like_pattern] * 10
-    params.append(f"%{search.lower()}%")
-    return clause, params
+    if legacy:
+        params: list[object] = [f"%{search}%"] * 11
+        params.append(f"%{search.lower()}%")
+        return "AND " + _matches_term("?", "?"), params
+
+    patterns = {}
+    for match in _SEARCH_TERM.finditer(search):
+        term = match[1] or match[2] or match[0]
+        # SQLite LIKE folds ASCII. Alias keys additionally fold Unicode.
+        pattern = literal_like(term.translate(_ASCII_LOWER))
+        patterns[pattern] = pattern.lower()
+    if not patterns:
+        return "", []
+    # Simple ANDs avoid parsing JSON once per candidate for ordinary
+    # searches. Cap the expansion at 48 binds per layer (four nested
+    # collections plus a refinement can all contribute search conditions).
+    if len(patterns) <= 4:
+        like = "? ESCAPE '!'"
+        hit = _matches_term(like, like)
+        params = []
+        for pattern, alias in patterns.items():
+            params.extend([pattern] * 11)
+            params.append(alias)
+        return "AND " + " AND ".join([hit] * len(patterns)), params
+
+    # One JSON object (pattern → alias pattern) keeps statement size and the
+    # parameter count fixed even for pasted lists. NULL fields yield NULL for
+    # a miss, which must reject the row just as a false comparison does.
+    hit = _matches_term("term.key ESCAPE '!'", "term.value ESCAPE '!'")
+    # Materialize once, not on every candidate row in the correlated query.
+    clause = ("AND NOT EXISTS (WITH words AS MATERIALIZED (SELECT key, value FROM json_each(?)) "
+              f"SELECT 1 FROM words AS term WHERE {hit} IS NOT TRUE)")
+    return clause, [json.dumps(patterns, ensure_ascii=False)]
 
 
 def _view_where(
@@ -269,8 +341,15 @@ def _view_where(
     base_clause, base_params = _base_clause(base)
     search_clause, search_params = _search_clause(search)
     facet_clause, facet_params = _facet_clauses(filters)
-    where = f"{_status_clause('all' if base else status)} {base_clause} {search_clause} {facet_clause}"
+    # A ranked list carries IDs alone. Only smart rules supply their own status.
+    outer_status = "all" if base and "visual_ids" not in base else status
+    where = f"{_status_clause(outer_status)} {base_clause} {search_clause} {facet_clause}"
     return where, [*base_params, *search_params, *facet_params]
+
+
+# Only the nearest 200 IDs travel with the view. Filtering preserves their
+# relative ranks. This same order places a revealed asset in the grid.
+_REFERENCE_ORDER = "(SELECT key FROM json_each(?) WHERE value = assets.asset_id)"
 
 
 def list_image_assets(
@@ -285,6 +364,7 @@ def list_image_assets(
     similar_to: str | None = None,
     asset_ids: list[str] | None = None,
     ids_only: bool = False,
+    gallery_index: bool = False,
 ) -> list[sqlite3.Row]:
     """`similar_to`: the view "photos like this one" — that photo first, then
     the look-alike index's nearest (db/visual.py), in that order rather than
@@ -298,7 +378,10 @@ def list_image_assets(
     where += f" {only_clause}"
     params.extend(only_params)
     order = _browse_order_clause(sort)
-    if similar_to:
+    if base and "visual_ids" in base:
+        order = _REFERENCE_ORDER
+        params.append(json.dumps(base["visual_ids"]))
+    elif similar_to:
         from .visual import SIMILAR_VIEW_MAX, find_similar
 
         ranked = [similar_to, *(entry["asset_id"] for entry in find_similar(connection, similar_to, limit=SIMILAR_VIEW_MAX))]
@@ -308,11 +391,11 @@ def list_image_assets(
         params.extend(ranked)
     params.extend([limit, offset])
     anno_join = _VIEW_JOINS if _uses_anno(where) else ""
-    if ids_only:
+    if ids_only or gallery_index:
+        columns = _INDEX_COLUMNS if gallery_index else "assets.asset_id"
         return connection.execute(
             f"""
-            SELECT
-                assets.asset_id
+            SELECT {columns}
             FROM image_lookup_registry AS registry
             JOIN assets
                 ON assets.asset_id = registry.image_asset_id
@@ -428,6 +511,9 @@ def locate_image_asset(connection: sqlite3.Connection, asset_id: str, *,
         joins = "LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id"
         where, params = _view_where(status, search, filters, base)
         order = _browse_order_clause(sort)
+        if base and "visual_ids" in base:
+            order = _REFERENCE_ORDER
+            params.insert(0, json.dumps(base["visual_ids"]))  # window precedes WHERE
     row = connection.execute(f"""
         SELECT position FROM (
             SELECT assets.asset_id, ROW_NUMBER() OVER (ORDER BY {order}) - 1 AS position
@@ -879,7 +965,7 @@ def _city_options(
         SELECT loc.city_en AS v, MAX(loc.city_zh) AS zh, MAX(loc.country_code) AS country, COUNT(*) AS c
         {_FACET_FROM}
         JOIN asset_locations AS loc ON loc.asset_id = {_LOCATION_OWNER}
-        WHERE {where} AND loc.city_en IS NOT NULL AND (loc.city_en LIKE ? OR loc.city_zh LIKE ?)
+        WHERE {where} AND loc.city_en IS NOT NULL AND (loc.city_en LIKE ? ESCAPE '!' OR loc.city_zh LIKE ? ESCAPE '!')
         GROUP BY v ORDER BY c DESC, v
         LIMIT ?
         """,
@@ -912,7 +998,7 @@ def search_facet_values(
     tag's other spellings match too."""
     if field not in ("tag", "camera", "lens", "city"):
         return []
-    like = f"%{q}%" if q else "%"
+    like = literal_like(q) if q else "%"
     collection_ids = scope_collection_ids(connection, collection_id, include_descendants) if collection_id else None
     where, params = _facet_scope(field, collection_id=collection_id, status=status, search=search, filters=filters, base=base,
                                  collection_ids=collection_ids)
@@ -935,7 +1021,7 @@ def search_facet_values(
             LEFT JOIN asset_ai_annotations AS anno ON anno.asset_id = assets.asset_id
             LEFT JOIN tags AS tg ON tg.tag = t.tag
             WHERE {where} {group_clause}
-              AND (t.tag LIKE ? OR EXISTS (SELECT 1 FROM tag_aliases al WHERE al.tag = t.tag AND al.alias LIKE ?))
+              AND (t.tag LIKE ? ESCAPE '!' OR EXISTS (SELECT 1 FROM tag_aliases al WHERE al.tag = t.tag AND al.alias LIKE ? ESCAPE '!'))
             GROUP BY t.tag
             ORDER BY pinned DESC, c DESC, t.tag
             LIMIT ?
@@ -949,7 +1035,7 @@ def search_facet_values(
             f"""
             SELECT assets.{col} AS v, COUNT(*) AS c {_FACET_FROM}
             WHERE {where} AND assets.{col} IS NOT NULL
-              AND assets.{col} != '' AND assets.{col} LIKE ?
+              AND assets.{col} != '' AND assets.{col} LIKE ? ESCAPE '!'
             GROUP BY assets.{col}
             ORDER BY c DESC
             LIMIT ?
@@ -1087,6 +1173,7 @@ def browse_collection(
     include_descendants: bool = False,
     asset_ids: list[str] | None = None,
     ids_only: bool = False,
+    gallery_index: bool = False,
 ) -> list[sqlite3.Row]:
     """A folder's photos, narrowed by the same search text and facet filters
     the library view takes, in the toolbar's sort order. No sort (or
@@ -1102,11 +1189,11 @@ def browse_collection(
     anno_join = _VIEW_JOINS if _uses_anno(where) else ""
     order = _collection_order_clause(sort)
     params = [*members_params, *search_params, *facet_params, *only_params, limit, offset]
-    if ids_only:
+    if ids_only or gallery_index:
+        columns = _INDEX_COLUMNS + ", ci.added_at" if gallery_index else "assets.asset_id"
         return connection.execute(
             f"""
-            SELECT
-                assets.asset_id
+            SELECT {columns}
             FROM assets
             {members_sql}
             JOIN image_lookup_registry AS registry
@@ -1122,9 +1209,9 @@ def browse_collection(
     return connection.execute(
         f"""
         WITH page AS (
-            SELECT _registry_rowid, ROW_NUMBER() OVER () AS _page_order
+            SELECT _registry_rowid, added_at, ROW_NUMBER() OVER () AS _page_order
             FROM (
-                SELECT registry.rowid AS _registry_rowid
+                SELECT registry.rowid AS _registry_rowid, ci.added_at
                 FROM assets
                 {members_sql}
                 JOIN image_lookup_registry AS registry
@@ -1136,7 +1223,7 @@ def browse_collection(
             )
         )
         SELECT
-{_BROWSE_SELECT_COLUMNS}
+{_BROWSE_SELECT_COLUMNS}, page.added_at
         FROM page
         JOIN image_lookup_registry AS registry
             ON registry.rowid = page._registry_rowid

@@ -24,7 +24,7 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
         const Icon = meta.icon;
         const cancelling = !!job.cancel_requested;
         const isImport = job.jobType === "import";
-        const pausable = job.jobType === "people_index" && !cancelling;
+        const pausable = ["people_index", "local_ocr", "semantic"].includes(job.jobType) && !cancelling;
         const paused = job.status === "paused";
         return (
           <div
@@ -63,7 +63,16 @@ export default function JobDock({ jobs, queuedNote, onCancel, onPause, onResume,
                 {cancelling ? t("activity.cancelling") : t("activity.cancel")}
               </button>
             </div>
-            <div className="mt-1 truncate pl-[22px] text-[10px] text-muted">{jobLine(job, t)}</div>
+            {job.result?.space_wait ? (
+              <div role="status" className="mt-1 pl-[22px] text-[11px] text-text">
+                {jobLine(job, t)}
+                <div dir="auto" title={job.result.space_wait.path} className="truncate text-[10px] text-muted">
+                  {job.result.space_wait.path}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-1 truncate pl-[22px] text-[10px] text-muted">{jobLine(job, t)}</div>
+            )}
             {isImport && queuedNote ? (
               <div className="mt-0.5 truncate pl-[22px] text-[10px] text-muted">{queuedNote}</div>
             ) : null}

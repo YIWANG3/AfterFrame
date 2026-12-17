@@ -161,15 +161,30 @@ func decodePhoto(_ path: String, maxEdge: Int) -> LargeImage? {
 
 // 420v: the only two-plane layout Chromium draws. It imports full range (420f)
 // without complaint and shows black.
+//
+// The same colour tags going in and coming out, so VideoToolbox converts
+// nothing: what the numbers mean, the drawer is told (`Profile`, and
+// electron/ipc/largeImage.js). Untagged, macOS 14 took the JPEG for sRGB and
+// turned it into the BT.709 curve its 420v is tagged with by default, so
+// mid-grey 128 came out Y 116, not 126, and the lightbox showed every 4:2:0
+// JPEG's mid-tones darker than an <img> does (e2e 127, on an M1 Mac mini,
+// 2026-12-14). macOS 26 tags it the same and leaves the numbers alone.
+private let unconverted: [CFString: Any] = [
+    kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_sRGB,
+    kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+    kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+]
+
 private func decode420(_ data: Data, _ header: JPEGHeader) -> IOSurface? {
     var format: CMVideoFormatDescription?
     CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_JPEG, width: Int32(header.width), height: Int32(header.height),
-                                   extensions: nil, formatDescriptionOut: &format)
+                                   extensions: unconverted as CFDictionary, formatDescriptionOut: &format)
     guard let format else { return nil }
     let attributes: [CFString: Any] = [
         kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         kCVPixelBufferMetalCompatibilityKey: true,
         kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        kCVBufferPropagatedAttachmentsKey: unconverted as CFDictionary,
     ]
     var session: VTDecompressionSession?
     VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,

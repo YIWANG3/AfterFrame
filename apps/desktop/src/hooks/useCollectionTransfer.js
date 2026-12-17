@@ -8,6 +8,7 @@
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
+import { spaceMessage } from "../api/spaceError";
 import { folderName } from "../components/diskFolderTree";
 
 export function transferSummary(result, t) {
@@ -23,7 +24,7 @@ export function transferSummary(result, t) {
     result.missing ? t("transfer.missing", { count: result.missing }) : null,
     result.copiedInstead ? t("transfer.copiedInstead", { count: result.copiedInstead }) : null,
     result.relinkFailed ? t("transfer.relinkFailed", { count: result.relinkFailed }) : null,
-    failed.length ? t(move ? "transfer.moveFailed" : "transfer.copyFailed", { count: failed.length, error: failed[0].error }) : null,
+    failed.length ? t(move ? "transfer.moveFailed" : "transfer.copyFailed", { count: failed.length, error: spaceMessage(failed[0].error, t) || failed[0].error }) : null,
   ].filter(Boolean);
   const trouble = failed.length || result.relinkFailed || !result.photos;
   return { title, message: notes.length ? notes.join(" · ") : undefined, tone: trouble ? "error" : undefined };

@@ -31,6 +31,7 @@ export default function LibraryToolbar({
         <label className="relative block min-w-[96px] max-w-[176px] grow-[1000] basis-0">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
           <input
+            data-toolbar-search="true"
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={searchPlaceholder}

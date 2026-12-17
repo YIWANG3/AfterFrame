@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import api from "../api";
-import { Images, Clock, Star, Copy, CornerDownRight, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
+import { SearchCode, Images, Clock, Star, Copy, CornerDownRight, Download, FileSpreadsheet, FolderInput, FolderPlus, FolderCog, Trash2, Pencil, Sparkles, UsersRound, Image as ImageIcon, List, Compass, Search, ChevronDown, ChevronRight, X, Tags, BarChart3, Album, EyeOff, Settings2, Plus } from "lucide-react";
 import { DesktopHint, LOCKED_HINT_KEY } from "./DesktopOnly";
 import { baseName, browseCount, formatTimestamp, navItems, localFileUrl } from "../utils/format";
 import SmartCollections from "./SmartCollections";
@@ -46,6 +46,7 @@ export default function Sidebar({
   summary,
   status,
   setStatus,
+  onQuickJump,
   collections,
   activeCollectionId,
   activeSmartCollectionId,
@@ -71,7 +72,10 @@ export default function Sidebar({
   onRenameCollection,
   onDeleteCollection,
   onAnnotateCollection,
+  onReadCollectionText,
   onTransferCollection,
+  onExportPickList,
+  onExportTree,
   onAddToCollection,
   // (fromId, toId, assetIds): photos dragged from the collection on screen
   // with ⌘ held (Shift on Windows) move instead of being added.
@@ -108,6 +112,8 @@ export default function Sidebar({
   const { t, i18n } = useTranslation("nav");
   const { t: tc } = useTranslation("common");
   useShortcuts();
+  const jumpLabel = t("settings:shortcuts.actions.view.quickJump");
+  const jumpKey = shortcutLabel("view.quickJump");
   const targetKey = shortcutLabel("folder.addToTarget");
   const browse = navItems(summary);
   const featureViewMode = sidebarViews.some((view) => view.id === activeView);
@@ -381,7 +387,10 @@ export default function Sidebar({
         setCreatingUnder(col.collection_id);
       },
     },
+    onReadCollectionText && { key: "local-text", icon: SearchCode, label: t("ocr.collection"), onClick: () => onReadCollectionText(col.collection_id) },
     onAnnotateCollection && { key: "annotate", icon: Sparkles, label: t("sidebar.annotateFolder"), onClick: () => onAnnotateCollection(col.collection_id) },
+    onExportPickList && { key: "export-csv", icon: FileSpreadsheet, label: t("pickList.collectionAction"), onClick: () => onExportPickList(col.collection_id) },
+    onExportTree && { key: "export-tree", icon: Download, label: t("exportTree"), onClick: () => onExportTree(col) },
     // The files of its photos, to a folder on disk (electron/fileTransfer.js).
     onTransferCollection && { key: "copy-files", icon: Copy, label: t("sidebar.copyFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "copy") },
     onTransferCollection && { key: "move-files", icon: FolderInput, label: t("sidebar.moveFilesTo"), onClick: () => void onTransferCollection(col.collection_id, "move") },
@@ -493,8 +502,21 @@ export default function Sidebar({
       className="relative flex h-full min-h-0 flex-col overflow-hidden border-r border-border/40 bg-chrome px-3 py-3"
     >
       <div className="mb-5 shrink-0 px-1">
-        <div className="text-[13px] font-semibold tracking-[0.01em] text-text">
-          {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
+        <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[0.01em] text-text">
+            {api.capabilities.web ? t("sidebar.webLibrary") : info?.catalogPath ? baseName(info.catalogPath) : t("sidebar.noCatalog")}
+          </div>
+          {onQuickJump && (
+            <button
+              type="button"
+              aria-label={jumpLabel}
+              title={jumpKey ? `${jumpLabel} (${jumpKey})` : jumpLabel}
+              className="-my-1 shrink-0 rounded-md p-1 text-muted hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={onQuickJump}
+            >
+              <SearchCode className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <div className="mt-1 text-[11px] text-muted2">
           {!info?.catalogPath
@@ -530,6 +552,8 @@ export default function Sidebar({
           onRename={onRenameCollection}
           onDelete={onDeleteCollection}
           onSnapshot={onSnapshotSmartCollection}
+          onExportPickList={onExportPickList}
+          onExportTree={onExportTree}
           onNew={onNewSmartCollection}
           onToggleView={toggleFolderView}
           onOpenManager={onOpenFolders ? () => onOpenFolders("smart") : undefined}

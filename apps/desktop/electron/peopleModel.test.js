@@ -27,7 +27,7 @@ function fakeModel(dir) {
 }
 
 // register() with in-memory settings and a fake ipcMain, as main.js wires it.
-function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, osRelease = "24.6.0" } = {}) {
+function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, child, catalog = null, osRelease = "24.6.0" } = {}) {
   const root = tempDir(t);
   const userData = path.join(root, "userData");
   fs.mkdirSync(userData);
@@ -41,6 +41,11 @@ function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, 
     else process.env.AFTERFRAME_BUNDLED_PEOPLE_MODEL = previous;
   });
 
+  if (child) {
+    const bin = path.join(root, "app", "native", "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "people-worker"), "");
+  }
   let stored = settings;
   const handlers = {};
   const launched = [];
@@ -52,8 +57,8 @@ function registerPeople(t, { settings = {}, prepare, bundled = true, jobs = {}, 
     resourcesPath: path.join(root, "app"),
     readAppSettings: () => stored,
     updateAppSettings: async (fn) => { stored = fn(stored); },
-    catalog: { state: () => ({ currentCatalogPath: null, catalogHasDb: () => false }) },
-    launchSidecarJob: (argv) => launched.push(argv),
+    catalog: { state: () => catalog || { currentCatalogPath: null, catalogHasDb: () => false } },
+    launchSidecarJob: (argv) => { launched.push(argv); return child; },
     tasks: {
       createJob: async () => null,
       latestJobStatus: async () => ({ active: false }),
@@ -330,4 +335,27 @@ test("on macOS 13 the bundled model isn't offered, and state says which macOS it
   assert.deepEqual(state.models, []);
   assert.equal(state.builtInNeedsMacOS, 14);
   assert.equal(registerPeople(t).state().builtInNeedsMacOS, null);
+});
+
+test("a pet worker from another catalog protects the download until the worker exits", async (t) => {
+  const { EventEmitter } = require("node:events");
+  const { directory } = require("./petDownload");
+  const child = Object.assign(new EventEmitter(), { pid: 123 });
+  const catalog = { currentCatalogPath: "A", catalogHasDb: () => true };
+  const jobs = {};
+  const people = registerPeople(t, { jobs, child, catalog });
+  const pkg = fakeModel(directory(people.userData));
+  jobs.j1 = pausedJob("j1", { pet_model_id: "pet", pet_model_version: "v1", pet_manifest_hash: "h", pet_model_path: pkg });
+  await people.api.resumePeopleIndexJob("j1");
+  catalog.currentCatalogPath = "B";
+  assert.equal(people.state().pets.download.inUse, true);
+  const remove = () => people.invoke("workspace:pet-model-action", "remove");
+  await assert.rejects(remove(), /in use/);
+  child.emit("error", new Error("worker still running"));
+  await assert.rejects(remove(), /in use/);
+  assert.ok(fs.existsSync(pkg));
+  child.emit("close");
+  assert.equal(people.state().pets.download.inUse, false);
+  await remove();
+  assert.equal(fs.existsSync(pkg), false);
 });

@@ -4,15 +4,21 @@
 const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
 const { deleteFromDisk } = require("../deleteFromDisk");
+const { collectionExporter } = require("../collectionExport");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
 const { selectInExplorer } = require("../revealWindows");
 const originals = require("../media/originalFiles");
 
-function register({ ipcMain, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
+function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
   const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
+  const exporter = collectionExporter({
+    getCatalogState, commands, rawEditSource, processAndSave: (opts) => services.saveFile.processAndSave(opts),
+  });
+  ipcMain.handle("workspace:plan-collection-export", withCatalog(getCatalogState, null, exporter.plan));
+  ipcMain.handle("workspace:export-collection-item", exporter.write);
   // t() returns a translator bound to the current locale.
   const tr = () => t();
 

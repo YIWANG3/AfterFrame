@@ -6,9 +6,9 @@
 // are rejected without opening a dialog.
 
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, lacks, galleryCards } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 
 test.skip(lacks("people"), "people and pet recognition are macOS-only for now (electron/capabilities.js)");
 
@@ -92,7 +92,7 @@ test.beforeAll(async () => {
     prepareCatalog(dir) { catalogDir = dir; },
   });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
-  execFileSync("sqlite3", ["-cmd", ".timeout 10000", path.join(catalogDir, "catalog.sqlite3"), SEED]);
+  sqlite(path.join(catalogDir, "catalog.sqlite3"), SEED);
   await w().getByRole("navigation").first().getByRole("button", { name: "People & Pets", exact: true }).click();
   await expect(w().getByRole("heading", { name: "People & Pets", exact: true })).toBeVisible();
   await w().getByRole("button", { name: "Refresh" }).click();

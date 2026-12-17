@@ -7,7 +7,7 @@
 //   itemsRef, detailRef             the loaded records, for the snapshot
 //   setItems, setDetail             the optimistic patch and its rollback
 //   scopeRef, revealRef             whether the view selects by the field
-//   refreshBrowse()                 re-browse the view, keeping the scroll
+//   refreshBrowse(ids)                 re-browse the view, keeping the scroll
 //   loadCollections(), hasSmartCollections()  live smart-collection counts
 //   loadFacetValues()               the tag filter's options
 //   refreshSummarySoon()            the sidebar counts (Rated)
@@ -17,7 +17,7 @@
 import api from "../api";
 import { confirm } from "../components/confirm";
 import { invalidateTags } from "../components/annotation/tagStore";
-import { scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
+import { scopeSearchesText, scopeSelectsByFlag, scopeSelectsByRating, scopeSelectsByTag } from "./workspaceLogic";
 import {
   FLAG_VALUES, descriptionFields, descriptionPatch, flagFields, flagPatch, normalizeDescription,
   deletedFromDisk, patchList, patchRecord, permanentDeletePlan, ratingFields, ratingPatch, rollbackPatch, snapshotFields, uniqueIds,
@@ -55,7 +55,7 @@ export default function useAssetMutations(bridgeRef) {
       return false;
     }
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (refreshWhen(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse();
+    if (refreshWhen(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
     return true;
   }
@@ -71,7 +71,7 @@ export default function useAssetMutations(bridgeRef) {
       // A view that selects by rating loses a photo that no longer qualifies
       // now — and the selection with it, like a delete, so nothing else gets
       // rated by the next key press.
-      refreshWhen: scopeSelectsByRating,
+      refreshWhen: (scope) => scope.sort === "rating-desc" || scopeSelectsByRating(scope),
       failedTitle: "ratingFailed",
     });
     // The sidebar's Rated count, and its entry (shown once something is
@@ -103,7 +103,7 @@ export default function useAssetMutations(bridgeRef) {
       read: descriptionFields,
       patch: descriptionPatch(value),
       call: (ids) => api.setAssetDescription(ids, value),
-      refreshWhen: (scope) => !!(scope.query?.trim() || scope.filters?.caption_contains),
+      refreshWhen: (scope) => scopeSearchesText(scope) || !!scope.filters?.caption_contains,
       failedTitle: "descriptionFailed",
     });
   }
@@ -132,11 +132,17 @@ export default function useAssetMutations(bridgeRef) {
     return result;
   }
 
+  async function applyTagShortcut(options) {
+    const result = await api.applyTagShortcut(options);
+    if (result?.asset_ids?.length) afterTagWrite(bridgeRef.current, result.asset_ids);
+    return result;
+  }
+
   function afterTagWrite(bridge, targetIds) {
     invalidateTags(targetIds);
     bridge.loadFacetValues();
     if (bridge.hasSmartCollections()) void bridge.loadCollections();
-    if (scopeSelectsByTag(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse();
+    if (scopeSelectsByTag(bridge.scopeRef.current) && !bridge.revealRef.current) void bridge.refreshBrowse(targetIds);
     bridge.bumpCatalogRevision();
   }
 
@@ -245,6 +251,7 @@ export default function useAssetMutations(bridgeRef) {
     setAssetRating,
     setAssetFlag,
     setAssetDescription,
+    applyTagShortcut,
     addTagsToAssets,
     removeTagsFromAssets,
     dropLoadedItems,

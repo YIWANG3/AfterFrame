@@ -77,6 +77,16 @@ const CASES = [
     full: { jobId: "j1" },
   },
   {
+    builder: "semanticJob",
+    minimal: { jobId: "j1" },
+    full: { jobId: "j1" },
+  },
+  {
+    builder: "localOcrJob",
+    minimal: { jobId: "j1" },
+    full: { jobId: "j1" },
+  },
+  {
     builder: "verifyJob",
     minimal: { jobId: "j1" },
     full: { jobId: "j1" },

@@ -160,6 +160,24 @@ class RawPairsTest(unittest.TestCase):
         self.run_cli("remove-asset-tag", "--asset-id", image_id, "--tag", "street")
         self.assertIsNone(self.connection.execute("SELECT 1 FROM asset_tags WHERE asset_id = ? AND tag = 'street'", (raw_id,)).fetchone())
 
+    def test_tag_shortcut_counts_a_pair_once_and_undo_keeps_the_original_raw_tag(self) -> None:
+        image_id, raw_id = self.pair()
+        self.run_cli("add-asset-tag", "--asset-id", raw_id, "--tag", "trip")
+        self.run_cli("tag-shortcuts", "--tag", "trip", "--binding", "KeyJ")
+        args = ["apply-tag-shortcut", "--tag", "trip", "--binding", "KeyJ", "--asset-id", image_id]
+        added = self.run_cli(*args)
+        self.assertEqual(added["count"], 1)
+        self.assertEqual(added["asset_ids"], [image_id])
+        self.run_cli(*args, "--undo-at", added["created_at"])
+        rows = self.connection.execute("SELECT asset_id FROM asset_tags WHERE tag = 'trip'").fetchall()
+        self.assertEqual([row[0] for row in rows], [raw_id])
+        self.run_cli("remove-asset-tag", "--asset-id", raw_id, "--tag", "trip")
+        both = self.run_cli(*args)
+        self.assertEqual(both["count"], 1)
+        self.assertEqual(set(both["asset_ids"]), {image_id, raw_id})
+        self.run_cli(*args, "--asset-id", raw_id, "--undo-at", both["created_at"])
+        self.assertIsNone(self.connection.execute("SELECT 1 FROM asset_tags WHERE tag = 'trip'").fetchone())
+
     def test_a_folder_holds_only_the_jpg(self) -> None:
         image_id, raw_id = self.pair()
         folder = create_collection(self.connection, "Picks")["collection_id"]

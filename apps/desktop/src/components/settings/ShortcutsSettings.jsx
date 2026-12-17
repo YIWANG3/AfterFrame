@@ -3,18 +3,21 @@
 // key, cleared, or put back; the system's and the fixed navigation keys are
 // listed so the page is the whole map, but locked.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock, Plus, RotateCcw, X } from "lucide-react";
 import api from "../../api";
 import { confirm } from "../confirm";
-import KeyCaps, { KeyGlyphs } from "./KeyCaps";
+import KeyCaps from "./KeyCaps";
+import KeyRecorder from "./KeyRecorder";
+import TagShortcutGroup from "./TagShortcutGroup";
+import { tagUsingKey } from "../../shortcuts/tagBindings";
+import { tagLabel } from "../annotation/tagStore";
 import { Group, SecondaryButton } from "./SettingsPrimitives";
 import {
   SHORTCUT_GROUPS,
   SHORTCUT_ACTIONS,
   bindingProblem,
-  eventBinding,
   findConflicts,
   fixedShortcuts,
 } from "../../../shared/shortcuts.mjs";
@@ -34,52 +37,6 @@ const MAX_KEYS = 3;
 
 // An action's name; the web has its own for some (`<id>_web`).
 const actionName = (t, id) => t(`shortcuts.actions.${id}`, { context: api.capabilities.web ? "web" : undefined });
-
-// Listens for the next key combination while focused. Modifiers held alone
-// show as they are pressed; Escape alone cancels; anything else is the answer.
-function KeyRecorder({ onRecord, onCancel }) {
-  const { t } = useTranslation("settings");
-  const ref = useRef(null);
-  const [held, setHeld] = useState("");
-  useEffect(() => { ref.current?.focus(); }, []);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      data-shortcut-recorder="true"
-      data-keep-focus
-      className="inline-flex h-6 min-w-[96px] items-center justify-center rounded border border-accent bg-accent/10 px-2 text-[11px] text-accent outline-none"
-      onBlur={onCancel}
-      onKeyDown={(event) => {
-        // Every key is the recorder's: Settings must not close on Escape or
-        // its own key (⌘, is App's: stop it here), and Space/Enter must not
-        // click this button.
-        event.preventDefault();
-        event.stopPropagation();
-        const native = event.nativeEvent;
-        if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-          onCancel();
-          return;
-        }
-        const binding = eventBinding(native, shortcutPlatform(), { partial: true });
-        if (!binding) return;
-        if (binding.endsWith("+")) {
-          setHeld(binding);
-          return;
-        }
-        onRecord(binding);
-      }}
-      onKeyUp={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const binding = eventBinding(event.nativeEvent, shortcutPlatform(), { partial: true });
-        setHeld(binding?.endsWith("+") ? binding : "");
-      }}
-    >
-      {held ? <KeyGlyphs binding={held} /> : t("shortcuts.pressKeys")}
-    </button>
-  );
-}
 
 function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRecording, notice, onResolve, onDismiss }) {
   const { t } = useTranslation("settings");
@@ -152,7 +109,7 @@ function ActionRow({ action, recording, onStartRecording, onRecorded, onCancelRe
                 keys: formatKeys(notice.binding),
                 actions: notice.conflicts.map((id) => actionName(t, id)).join(t("shortcuts.listSeparator")),
               })
-              : t(`shortcuts.problem.${notice.kind}`, { keys: formatKeys(notice.binding) })}
+              : notice.message || t(`shortcuts.problem.${notice.kind}`, { keys: formatKeys(notice.binding) })}
           </span>
           {notice.kind === "conflict" ? (
             <>
@@ -189,21 +146,14 @@ function FixedRow({ entry }) {
   );
 }
 
-export default function ShortcutsSettings() {
-  const { t } = useTranslation("settings");
+export default function ShortcutsSettings({ tagShortcuts }) {
+  const { t, i18n } = useTranslation("settings");
   useShortcuts();
   const platform = shortcutPlatform();
   // { id, index } — index null adds a key.
   const [recording, setRecording] = useState(null);
-  // { id, kind: "conflict" | "reserved" | "needsModifier", binding, next?, conflicts? }
+  // { id, kind: "conflict" | "reserved" | "needsModifier" | "tag", binding?, next?, conflicts?, message? }
   const [notice, setNotice] = useState(null);
-
-  // The menu would take ⌘N and friends before the recorder could see them.
-  useEffect(() => {
-    if (!recording) return undefined;
-    void api.setMenuAccelerators?.(false);
-    return () => { void api.setMenuAccelerators?.(true); };
-  }, [recording]);
 
   const web = !!api.capabilities.web;
   const fixed = fixedShortcuts(platform);
@@ -213,6 +163,12 @@ export default function ShortcutsSettings() {
     const problem = bindingProblem(binding, id, platform);
     if (problem) {
       setNotice({ id, kind: problem, binding });
+      return;
+    }
+    const action = SHORTCUT_ACTIONS.find((item) => item.id === id);
+    const tag = tagUsingKey(tagShortcuts?.keys, action, binding);
+    if (tag) {
+      setNotice({ id, kind: "tag", message: t("shortcuts.tagConflict", { tag: tagLabel(tag, i18n.language) }) });
       return;
     }
     const current = bindingsFor(id);
@@ -232,7 +188,7 @@ export default function ShortcutsSettings() {
   async function resetAll() {
     const ok = await confirm({
       title: t("shortcuts.resetAllTitle"),
-      message: t("shortcuts.resetAllMsg"),
+      message: t(tagShortcuts?.keys.size ? "shortcuts.resetExceptTags" : "shortcuts.resetAllMsg"),
       confirmLabel: t("shortcuts.resetAll"),
       cancelLabel: t("actions.cancel", { ns: "common" }),
     });
@@ -251,6 +207,7 @@ export default function ShortcutsSettings() {
           {t("shortcuts.resetAll")}
         </SecondaryButton>
       </div>
+      {tagShortcuts && <TagShortcutGroup shortcuts={tagShortcuts} actionName={actionName} />}
       {SHORTCUT_GROUPS.map((group) => {
         const actions = SHORTCUT_ACTIONS.filter((action) => action.group === group && !(web && action.desktop));
         const locked = fixed.filter((entry) => entry.group === group);

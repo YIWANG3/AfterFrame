@@ -6,6 +6,7 @@ module.exports = (ctx) => {
   return [
     {
       name: "list_people",
+      effect: "read",
       description:
         "Recognized people and pets in the catalog: groups of one person's faces, or of one cat's or dog's " +
         "photos. Each has an id, subject (person / cat / dog), name (if the user named it), face count, state " +
@@ -28,6 +29,7 @@ module.exports = (ctx) => {
     },
     {
       name: "get_person",
+      effect: "read",
       description:
         "Detail for one people group: name, state, faces (paginated — each face has its asset_id), and " +
         "optionally similar groups that might be the same person (merge candidates for update_person).",
@@ -53,6 +55,7 @@ module.exports = (ctx) => {
     },
     {
       name: "update_person",
+      effect: "modify",
       description:
         "Edit a people group. Actions: 'rename' (name); 'set_cover' (face_id); 'set_state' " +
         "(state: confirmed accepts the person, ignored hides the group and a rescan will NOT restore it — " +
@@ -104,11 +107,12 @@ module.exports = (ctx) => {
     },
     {
       name: "index_people",
+      effect: "modify",
       description:
         "Run face recognition over the library (or specific assets) using the app's local Core ML model, " +
-        "and pet recognition (cats and dogs) in the same pass while the user has it on (the default). " +
+        "and pet recognition (cats and dogs) in the same pass when enabled with a pet model installed. " +
         "Fully offline. Long-running: returns a job_id — poll get_job_status. Fails with guidance when no " +
-        "face model is installed (the user sets one up in Settings → People & Pets).",
+        "face model is installed (the user sets one up in Settings → Local Models).",
       inputSchema: {
         type: "object",
         properties: {

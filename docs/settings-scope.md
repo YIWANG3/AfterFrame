@@ -18,6 +18,7 @@ app settings are the default and do not need a repeated label:
 | General | Language | Global | app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
 | Keyboard Shortcuts | Rebound keys (overrides of `shared/shortcuts.mjs`'s defaults; the native menu's accelerators follow) | Global | `shortcuts` in app `settings.json` (web: `afterframe.shortcuts` in `localStorage`); in `.afsettings` under General |
+| Keyboard Shortcuts | Tag shortcuts for selected photos and the lightbox (desktop) | Current Catalog | `tag_shortcuts` in `app_settings` in `.afcatalog/catalog.sqlite3` |
 | AI Annotation | Provider list, active provider, behavior | Global | app `settings.json` |
 | AI Annotation | Provider credentials | Global | encrypted app `settings.json` |
 | AI Repaint | Providers, models, credentials | Global | app `settings.json` |
@@ -26,6 +27,19 @@ app settings are the default and do not need a repeated label:
 | Library | Depth, sticker, and video-proxy caches | Global | app support directories |
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |
 | Integrations | Detected external editors | Global | detected at runtime |
+
+## Tag shortcuts
+
+In **Settings → Shortcuts → Tag shortcuts**, choose an existing tag and press
+an unused key. The shortcut adds the tag to the selection, or just the photo
+in the lightbox. Undo in the notification removes only the newly added tags.
+The original T and Shift+T dialogs are unchanged.
+
+A rename keeps the shortcut. A merge keeps the target's key if it has one,
+otherwise it takes the first available source key. Deleting a tag clears its
+shortcut. Restoring app shortcuts leaves catalog bindings in place. Where a
+restored key or a different computer's app shortcut conflicts, the app shortcut
+wins and Settings marks the tag binding until you choose a new key.
 
 ## Export presets
 
@@ -74,6 +88,26 @@ exports panels in Split. In a collage it exports the current page or batch.
 [Export dialog, dark](assets/cn/export-selection.png) · [Light](assets/cn/light/export-selection.png)
 
 [Preset settings, dark](assets/cn/export-presets.png) · [Light](assets/cn/light/export-presets.png)
+
+### Export a selection as CSV
+
+In the desktop gallery, select the photos, right-click a selected card and
+choose **File Actions → Export Selection as CSV…**. To list an entire
+collection, right-click it in the sidebar or collection manager and choose
+**Export Collection as CSV…**. Both commands ask where to save the .csv file
+independently of photo export presets.
+
+Collection export uses the gallery sort and reads every page, leaving your
+current selection and search in place. For a regular collection it follows
+the subcollection switch and lists a shared photo once. A smart collection
+uses its saved rules against the current catalog. Temporary search terms
+or filters in the open view do not narrow either export.
+
+Each selected card gets a row in gallery order, including offline photos and
+files with identical names. The three columns contain the filename, rating
+(0 for unrated) and flag. The column headings and flags use the app language.
+Folder paths stay private. The UTF-8 file includes a byte order mark, and
+names that could start a spreadsheet formula get a leading apostrophe.
 
 ## Remembered choices
 

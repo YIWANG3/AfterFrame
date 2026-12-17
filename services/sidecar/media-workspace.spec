@@ -13,6 +13,7 @@
 # `pip install -e ".[jimeng]" pyinstaller`: modules imported lazily (Pillow's
 # HEIF plugin, the Volcengine SDK) are bundled only when they are installed.
 
+from importlib.util import find_spec
 import os
 import sys
 
@@ -39,6 +40,26 @@ except ImportError:
     raise SystemExit("media-workspace.spec: rawpy is not installed (pip install -e .)") from None
 hiddenimports.append("rawpy")
 datas += copy_metadata("rawpy")
+
+# Fail at package time when the optional runtime is incomplete. Include
+# distribution metadata and license files alongside the native extensions.
+if sys.platform == "win32" or find_spec("onnxruntime") or find_spec("tokenizers"):
+    import onnxruntime
+    from tokenizers import Tokenizer
+
+    if not Tokenizer or "CPUExecutionProvider" not in onnxruntime.get_available_providers():
+        raise SystemExit("Local search requires the ONNX CPU runtime")
+    datas += copy_metadata("onnxruntime")
+    datas += copy_metadata("tokenizers")
+
+# The Windows offline recognizer reads these ONNX files and config.yaml
+# relative to its package. A missing wheel must fail the release build.
+if sys.platform == "win32":
+    ocr_data = collect_data_files("rapidocr_onnxruntime")
+    if len([file for file, _ in ocr_data if file.endswith(".onnx")]) < 3:
+        raise SystemExit("Missing Windows OCR models. Install the sidecar with Python 3.12.")
+    datas += ocr_data
+    datas += copy_metadata("rapidocr-onnxruntime")
 
 a = Analysis(
     ["entry.py"],
