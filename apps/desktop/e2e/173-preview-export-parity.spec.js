@@ -623,13 +623,18 @@ test("bar-id: its words on screen are the file's", async () => {
   // file's are drawn; until C5b the stage stretched the plan of the photo's own size onto
   // the layout's box, a row off the file's lattice where their heights round apart, and the
   // Mac mini's 1440 × 920 read 9.54 (limit 9; again with C5b's lattice turned off). From
-  // C5b the two are drawn on one lattice, and what is left is the compositing. Read: 0.08
-  // (default), 0.06 (the Mac mini's), 0.16 (CI's and 684's), 0.15 (layers panel), 0.19 (a
-  // software canvas), 0.09 (dpr 1.5), 0.06 and 0.1 (UI zoom 90 % and 125 %, a probe): below
-  // 1, the plan's mean for one drawing against another (184's PLAN_LIMIT).
+  // C5b the two are drawn on one lattice, and what is left is the compositing. Read: 0.06 to
+  // 0.09 (default, 0.08 most often), 0.06 (the Mac mini's), 0.16 (CI's and 684's), 0.15
+  // (layers panel), 0.19 (a software canvas), 0.09 (dpr 1.5), 0.06 and 0.1 (UI zoom 90 % and
+  // 125 %, a probe): below 0.5, the smallest round number above every reading (1, 184's
+  // PLAN_LIMIT, from C5b's build to its review). The layer canvas put on the layout's box
+  // reads 1.19 in the Mac mini's 1440 × 920, where bar-id is laid out a row off its lattice
+  // (1384 against 1383) and the words are resampled (1.24 in the default window 889 high, the
+  // review's run); where it is not a row off, the two boxes are one and nothing changes (#14
+  // makes it a row off).
   const words = await barIdWords();
   await noteWords(words);
-  expect(words.best, `file moved by ${words.at}`).toBeLessThan(1);
+  expect(words.best, `file moved by ${words.at}`).toBeLessThan(0.5);
 });
 
 function cropOf(raw, { x, y, w, h }) {
@@ -1086,23 +1091,33 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
 // makes, one to one on the screen's px. So the screenshot of the stage's W × H screen px
 // where stageRect has it is the file saved at W, not resized, cell by cell. Four documents:
 // bar-id's words, a solid 3 % margin, 4:5 margins, and margins with the photo's corners
-// rounded and a shadow. At least one of them in the run is laid out a screen px taller or
-// shorter than the lattice's H (`round(outputRect.height × dpr) !== H`), where the stage
-// before C5b stretched the plan onto the layout's box; if none is in this window, the window
-// is made shorter a css px at a time until one is. The two are drawn alike on one lattice;
-// what is left is the photo's own pixels (the stage's preview against the file's decode at
-// W) and the compositing. Read (R5's C5b, mean and max of the four): default 0.1 and 1.73
-// (the solid 3 % margin), the Mac mini's 1440 × 920 0.1 and 1.73, CI's 0.11 and 0.64, 684's
-// 0.11 and 0.64, with the layers panel 0.12 and 0.71, a software canvas 0.28 and 0.96, dpr
-// 1.5 0.11 and 1.39: mean < 0.5, max < 3 (were 11's 1 and 8). A stage drawn a px off its
-// lattice reads above 3: the box's height from the layout's (stageBoxOf rounding rect.h)
-// 7.09, the framed canvas a screen px right 7.08; the limits of 11 let both pass.
-const LATTICE_FILE = { mean: 0.5, max: 3 };
+// rounded and a shadow. bar-id, the one with layers (the frame's words and logo, drawn by
+// the layer canvas; the other three are the framed canvas's alone), is laid out a screen px
+// taller or shorter than the lattice's H (`round(outputRect.height × dpr) !== H`), where the
+// stage before C5b stretched the plan onto the layout's box: if it is not in this window,
+// it is opened again and the window made narrower and shorter a css px at a time until it
+// is (narrower: in CI's 1024-wide window bar-id fits the stage's width, not its height). Where
+// bar-id's laid-out height is the lattice's, a layer canvas put on the layout's box draws
+// the same lattice and nothing tells the two apart (the review of C5b: the layer canvas on
+// screenOutputRect passed here in CI's and the panel's windows, where only the 4:5 margins
+// were a px apart). The two are drawn alike on one lattice; what is left is the photo's own
+// pixels (the stage's preview against the file's decode at W) and the compositing. Read
+// (R5's C5b, mean and max of the four): default 0.1 and 1.73 to 1.74 (the solid 3 % margin,
+// 36 runs), the Mac mini's 1440 × 920 0.1 and 1.73, CI's 0.11 and 0.64 to 0.66, 684's 0.11
+// and 0.64, with the layers panel 0.12 and 0.71, a software canvas 0.28 and 0.94 to 0.96,
+// dpr 1.5 0.11 and 1.39: mean < 0.5, max < 2, the smallest round numbers above every reading
+// (were 11's 1 and 8; 3 for the max from C5b's build to its review). A stage drawn a px off
+// its lattice reads above 2: the box's height from the layout's (stageBoxOf rounding rect.h)
+// 7.09, the framed canvas a screen px right 7.08, the layer canvas on the layout's box 24.59
+// (bar-id at the Mac mini's 1384 laid out against 1383); the limits of 11 let the first two
+// pass.
+const LATTICE_FILE = { mean: 0.5, max: 2 };
 
 test("14: in a frame, the stage is the file at its width", async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const readings = {};
   let apart = 0;
+  // Whether the document read was laid out a screen px off the lattice's height.
   const against = async (label) => {
     await settled();
     const s = await state();
@@ -1129,15 +1144,19 @@ test("14: in a frame, the stage is the file at its width", async () => {
     note(`14 ${label}: the screenshot against the file at W, 24 px cells; the lattice and the layout's height`, readings[label]);
     expect(grid.mean, `${label}: mean`).toBeLessThan(LATTICE_FILE.mean);
     expect(grid.max, `${label}: max`).toBeLessThan(LATTICE_FILE.max);
+    return laidOut !== L.H;
+  };
+  const openBarId = async () => {
+    await open(photos.camera, "text", { record: true });
+    await templateOf("bar-id");
+    await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+    await backdoor("selectLayers", []);
+    await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+    await openTool(ctx.window, "text");
   };
 
-  await open(photos.camera, "text", { record: true });
-  await templateOf("bar-id");
-  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
-  await backdoor("selectLayers", []);
-  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
-  await openTool(ctx.window, "text");
-  await against("bar-id");
+  await openBarId();
+  let layersApart = await against("bar-id");
 
   await open(photos.big, "frame");
   await backdoor("setPad", { top: 0.03, right: 0.03, bottom: 0.03, left: 0.03 });
@@ -1162,13 +1181,15 @@ test("14: in a frame, the stage is the file at its width", async () => {
   await openTool(ctx.window, "text");
   await against("margins, the photo's corners rounded, a shadow");
 
-  // Not passed by today's stretch: a document laid out a screen px off the lattice's height.
-  if (!apart) {
+  // Not passed by today's stretch, nor by a layer canvas on the layout's box: bar-id, whose
+  // layers are the layer canvas's, laid out a screen px off the lattice's height.
+  if (!layersApart) {
+    await openBarId();
     const win = await ctx.app.browserWindow(ctx.window);
     const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
     try {
-      for (let less = 1; less <= 12 && !apart; less++) {
-        await sizeWindow(ctx.app, ctx.window, [was.size[0], was.size[1] - less]);
+      for (let less = 1; less <= 24 && !layersApart; less++) {
+        await sizeWindow(ctx.app, ctx.window, [was.size[0] - less, was.size[1] - less]);
         // A page a part of a css px high (dpr 1.5 and an odd number of screen px: 887.33)
         // has the viewport's last row cut, and captureElement refuses it: not tried.
         if (!(await ctx.window.evaluate(() => visualViewport.height === innerHeight))) continue;
@@ -1176,7 +1197,7 @@ test("14: in a frame, the stage is the file at its width", async () => {
         const s = await state();
         const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
         if (s.stageLattice?.exact && Math.round(s.outputRect.height * dpr) !== s.stageLattice.H) {
-          await against(`margins, rounded, a shadow, the window ${less} css px shorter`);
+          layersApart = await against(`bar-id, the window ${less} css px narrower and shorter`);
         }
       }
     } finally {
@@ -1184,5 +1205,5 @@ test("14: in a frame, the stage is the file at its width", async () => {
     }
   }
   note("14: the documents laid out a screen px off the lattice's height", apart);
-  expect(apart, "a document laid out a screen px off the lattice's height").toBeGreaterThan(0);
+  expect(layersApart, "bar-id, with layers, laid out a screen px off the lattice's height").toBe(true);
 });
