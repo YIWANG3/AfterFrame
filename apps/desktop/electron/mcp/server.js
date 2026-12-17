@@ -223,7 +223,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     if (isNotification) return null; // notifications/initialized etc. — ack with 202
     if (method === "ping") return jsonRpcResult(id, {});
     if (method === "tools/list") {
-      const locale = host.locale?.current();
+      const locale = host.locale?.current?.();
       return jsonRpcResult(id, { tools: tools.map((tool) => describeTool(tool, locale)) });
     }
     if (method === "tools/call") {
