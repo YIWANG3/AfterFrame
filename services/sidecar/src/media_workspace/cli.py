@@ -190,6 +190,7 @@ def _annotation_from_row(row) -> dict | None:
 # and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
 # B10).
 def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--packed-index", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--gallery-index", action="store_true", help="Return lightweight gallery rows in browse order")
     parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
                         help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
@@ -1950,7 +1951,28 @@ def _index_row(row, catalog) -> dict:
     return data
 
 
-def _browse_payload(browse, catalog, args) -> list[dict]:
+def _packed_index(rows, catalog) -> dict:
+    """A whole gallery index crosses both process boundaries as one string.
+    Send column names just once. Keep path handling here, including Windows.
+    """
+    if not rows:
+        return {"fields": [], "rows": []}
+    fields = list(rows[0].keys())
+    preview = fields.index("preview_relative_path")
+    source = fields.index("image_path")
+    fields[preview] = "preview_path"
+    fields.append("source_local")
+    packed = []
+    for row in rows:
+        values = list(row)
+        relative = values[preview]
+        values[preview] = str(catalog.root / relative) if relative else None
+        values.append(is_local_path(values[source]))
+        packed.append(values)
+    return {"fields": fields, "rows": packed}
+
+
+def _browse_payload(browse, catalog, args) -> list[dict] | dict:
     """Return a page in browse order, optionally with a window of whole cards.
 
     Outside that window return IDs for reuse, or compact rows for a new
@@ -1971,6 +1993,8 @@ def _browse_payload(browse, catalog, args) -> list[dict]:
             else {"asset_id": row["asset_id"], "id_only": True}
             for row in rows
         ]
+    elif args.gallery_index and getattr(args, "packed_index", False):
+        return _packed_index(rows, catalog)
     elif args.gallery_index:
         payload = [_index_row(row, catalog) for row in rows]
     else:
