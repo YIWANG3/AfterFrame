@@ -4,7 +4,8 @@
 //   ONLY=type-stage,layers-drag-10 node scripts/bench-editor/layers.js   only those
 // Segments (R5's plan, section 5; the gates of its 12.2 in brackets):
 //   type-stage, type-panel (G7, G8); layers-drag-10, -30, -10-plain (G3); layers-pan (G4);
-//   layers-zoom-5x, -20x, layers-zoom-50, window-wheel, -framed (G5); layers-100 (G6); text-resize, text-rotate,
+//   layers-zoom-5x, -20x, layers-zoom-50, window-wheel, -framed (G5); layers-zoom-1.5x (reported: in a
+//   frame the zoom that stays on the export's lattice, R5's C5b); layers-100 (G6); text-resize, text-rotate,
 //   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
 //   layers (G17); layers-open (G9); layers-mem (G13).
 // "Drawn" is read from the stage: until R5 the layers are the DOM's and getLayerCanvas() is
@@ -21,7 +22,7 @@ const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
 const ALL = [
-  "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-5x",
+  "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-1.5x", "layers-zoom-5x",
   "layers-zoom-20x", "layers-zoom-50", "window-wheel", "window-wheel-framed", "layers-100", "text-resize", "text-rotate",
   "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem",
 ];
@@ -262,15 +263,26 @@ async function undoTo(window, index) {
   await pause(200);
 }
 
+// When the page's last wheel event came (its timeStamp, performance.now()'s clock): the
+// gestures read after (afterStop) are wheeled. Installed once, before the first segment.
+async function noteWheels(window) {
+  await window.evaluate(() => {
+    if (window.__lastWheel != null) return;
+    window.__lastWheel = 0;
+    addEventListener("wheel", (e) => { window.__lastWheel = e.timeStamp; }, { capture: true, passive: true });
+  });
+}
+
 // Until the stage is settled: the photo's picture (getPlanCanvas) and, from R5's C4 on, the
-// layer canvas (getLayerCanvas), from now; ms, or null after 10 s.
+// layer canvas (getLayerCanvas), from now; ms from the last wheel event (noteWheels) to the
+// first frame it is settled in, or null after 10 s.
 async function untilSettled(window) {
   return window.evaluate(() => new Promise((resolve) => {
     const t0 = performance.now();
     const tick = () => {
       const plan = window.__afterframeTest.getPlanCanvas?.();
       const layers = window.__afterframeTest.getLayerCanvas?.();
-      if (plan?.settled !== false && (layers == null || layers.settled)) return resolve(Math.round(performance.now() - t0));
+      if (plan?.settled !== false && (layers == null || layers.settled)) return resolve(Math.round(performance.now() - window.__lastWheel));
       if (performance.now() - t0 > 10000) return resolve(null);
       requestAnimationFrame(tick);
     };
@@ -278,10 +290,29 @@ async function untilSettled(window) {
   }));
 }
 
-// The longest task in the `ms` after now (the sampler's long tasks).
-async function longestAfter(window, ms) {
-  const s = await sample(window, () => pause(ms));
-  return s.longestTask;
+// The `ms` after a wheeled gesture stops (G4 to G6), from now (a few tens of ms after its
+// last event): `afterLongestTask`, the longest task the Long Tasks API reports, which reports
+// none under 50 ms (the gates' limit); `afterTaskMs`, the longest task of the page's main
+// thread in a trace of the same time, of any length (R5's C5b draws a settle's new plan, the
+// framed canvas and the layer canvas's compose in one task, 150 ms after the last change);
+// `settledMs`, from the last wheel event to settled (untilSettled), read alongside; and
+// `tracedFromMs`, from the last wheel event to when the trace began: a settle before it is
+// not in `afterTaskMs` (settledMs below it says so).
+async function afterStop({ cdp, window }, ms = 500) {
+  const events = [];
+  const collect = ({ value }) => { events.push(...value); };
+  cdp.on("Tracing.dataCollected", collect);
+  await cdp.send("Tracing.start", { categories: "toplevel", transferMode: "ReportEvents" });
+  const tracedFromMs = await window.evaluate(() => Math.round(performance.now() - window.__lastWheel));
+  const [sampled, settledMs] = await Promise.all([sample(window, () => pause(ms)), untilSettled(window)]);
+  const complete = new Promise((resolve) => cdp.once("Tracing.tracingComplete", resolve));
+  await cdp.send("Tracing.end");
+  await complete;
+  cdp.off("Tracing.dataCollected", collect);
+  const main = new Set(events.filter((e) => e.ph === "M" && e.name === "thread_name" && e.args?.name === "CrRendererMain").map((e) => `${e.pid}:${e.tid}`));
+  const tasks = events.filter((e) => e.ph === "X" && /(^|::)RunTask$/.test(e.name) && main.has(`${e.pid}:${e.tid}`));
+  const afterTaskMs = +(tasks.reduce((m, e) => Math.max(m, e.dur ?? 0), 0) / 1000).toFixed(2);
+  return { afterLongestTask: sampled.longestTask, afterTaskMs, settledMs, tracedFromMs, mainThreads: main.size };
 }
 
 // ── Typing ───────────────────────────────────────────────────────────────────
@@ -458,6 +489,7 @@ async function main() {
   try {
     await callTool(ctx.mcpPort, "import_directory", { image_dirs: [importDir] });
     await installSampler(window);
+    await noteWheels(window);
     console.log("layers", "page", fmt(await window.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }))));
     const rows = await window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 500 }));
     const row = (stem) => rows.find((r) => r.stem === stem);
@@ -503,14 +535,11 @@ async function main() {
 
     // 10 layers: the view panned by a sideways wheel, and zoomed in to 5 and 20 times, each
     // from the fit; after: the longest task in the 500 ms after, and to settled.
-    if (wants("layers-pan") || wants("layers-zoom-5x") || wants("layers-zoom-20x") || wants("layers-mem")) {
+    if (wants("layers-pan") || wants("layers-zoom-1.5x") || wants("layers-zoom-5x") || wants("layers-zoom-20x") || wants("layers-mem")) {
       await staged(window, row(STEM), ten, { depth });
       const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
       await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
-      const settleAfter = async () => {
-        const longest = await longestAfter(window, 500);
-        return { afterLongestTask: longest, settledMs: await untilSettled(window) };
-      };
+      const settleAfter = () => afterStop(env);
       const fit = async () => {
         await api(window, "setTool", "crop");
         await pause(300);
@@ -522,7 +551,7 @@ async function main() {
           for (let i = 0; i < 120; i++) { await window.mouse.wheel(i < 60 ? 12 : -12, 0); await pause(8); }
         }, 120, { after: settleAfter });
       }
-      for (const times of [5, 20]) {
+      for (const times of [1.5, 5, 20]) {
         const label = `layers-zoom-${times}x`;
         if (!wants(label) && !(times === 20 && wants("layers-mem"))) continue;
         let notches = null;
@@ -551,7 +580,7 @@ async function main() {
       let notches = null;
       await segment("layers-zoom-50", env, () => wheelBy(window, notches), () => notches, {
         before: async () => { if (notches == null) notches = await notchesTo(window, 5, fit); else await fit(); },
-        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), wheelEvents: notches, zoom: await zoomNow(window) }),
+        after: async () => ({ ...(await afterStop(env)), wheelEvents: notches, zoom: await zoomNow(window) }),
       });
       await closeEd(window);
     }
@@ -569,7 +598,7 @@ async function main() {
       await segment(label, env, async () => {
         for (const dy of [-30, 30]) for (let i = 0; i < 20; i++) { await window.mouse.wheel(0, dy); await pause(8); }
       }, 40, {
-        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), zoom: await zoomNow(window) }),
+        after: async () => ({ ...(await afterStop(env)), zoom: await zoomNow(window) }),
       });
       await closeEd(window);
     }
@@ -586,7 +615,7 @@ async function main() {
       let notches = null;
       await segment("layers-100", env, () => wheelBy(window, notches), () => notches, {
         before: async () => { if (notches == null) notches = await notchesTo(window, target, fit); else await fit(); },
-        after: async () => ({ afterLongestTask: await longestAfter(window, 500), settledMs: await untilSettled(window), target: +target.toFixed(2), wheelEvents: notches, zoom: await zoomNow(window) }),
+        after: async () => ({ ...(await afterStop(env)), target: +target.toFixed(2), wheelEvents: notches, zoom: await zoomNow(window) }),
       });
       await closeEd(window);
     }
