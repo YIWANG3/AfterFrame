@@ -4,6 +4,7 @@
 // the workspace's unified job poller (workspace.jobs / lastFinishedJob).
 
 import { useRef, useState } from "react";
+import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
@@ -83,6 +84,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
   useDismiss([btnRef, panelRef], () => setOpen(false), { enabled: open });
 
   const rect = open ? btnRef.current?.getBoundingClientRect() : null;
+  const left = rect && Math.max(8, Math.min(rect.left, window.innerWidth - 308));
 
   return (
     <>
@@ -106,8 +108,8 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
       {open && rect && createPortal(
         <div
           ref={panelRef}
-          className="fixed w-[300px] rounded-lg border border-border/60 bg-chrome shadow-overlay"
-          style={{ zIndex: Z.popover, top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - 308)) }}
+          className="motion-popover fixed w-[300px] rounded-lg border border-border/60 bg-chrome shadow-overlay"
+          style={{ zIndex: Z.popover, top: rect.bottom + 6, left, transformOrigin: popoverOrigin(rect, left, rect.bottom + 6) }}
         >
           <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
             <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted2">

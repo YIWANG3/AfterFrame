@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { Z } from "../ui";
 import { createPortal } from "react-dom";
@@ -35,7 +36,7 @@ export default function PersonPickerPopover({ anchorRect, excludeGroupId, subjec
   const shown = (groups || []).filter((group) =>
     !query.trim() || group.name.toLowerCase().includes(query.trim().toLowerCase()));
   return createPortal(
-    <div ref={ref} className="fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay" style={{ left, top, zIndex: Z.popover }}>
+    <div ref={ref} className="motion-popover fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay" style={{ left, top, transformOrigin: popoverOrigin(anchorRect, left, top), zIndex: Z.popover }}>
       <input
         autoFocus
         value={query}

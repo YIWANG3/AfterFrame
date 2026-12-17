@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { popoverOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { Z } from "../ui";
 import { createPortal } from "react-dom";
@@ -54,7 +55,7 @@ export default function NamePersonPopover({
     if (left + PANEL_WIDTH > window.innerWidth - 8) left = Math.max(8, window.innerWidth - 8 - PANEL_WIDTH);
     let top = anchorRect.bottom + 6;
     if (top + 220 > window.innerHeight - 8) top = Math.max(8, anchorRect.top - 226);
-    setPos({ left, top });
+    setPos({ left, top, transformOrigin: popoverOrigin(anchorRect, left, top) });
   }, [anchorRect]);
 
   // The field is rendered once the panel has a position, not on the first
@@ -108,8 +109,8 @@ export default function NamePersonPopover({
   return createPortal(
     <div
       ref={panelRef}
-      className="fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
-      style={{ left: pos.left, top: pos.top, width: PANEL_WIDTH, zIndex: Z.popover }}
+      className="motion-popover fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
+      style={{ ...pos, width: PANEL_WIDTH, zIndex: Z.popover }}
     >
       {mergeTarget ? (
         <div>

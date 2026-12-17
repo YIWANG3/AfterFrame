@@ -115,7 +115,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
         <ChevronDown className="h-2.5 w-2.5 text-muted2" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1.5 min-w-[150px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
+        <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[150px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
           {DISPLAY_MODES.map(({ key, icon: Icon }) => (
             <button
               key={key}
@@ -171,7 +171,7 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
         <span>{label}</span>
       </button>}
       {open && (
-        <div className="absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
+        <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
           {SORT_OPTIONS.map((value) => (
             <button
               key={value}
@@ -290,7 +290,7 @@ export default function Toolbar({
         </IconButton>
         {menuOpen ? (
           <>
-            <div className={cx("absolute top-full mt-2.5 w-[248px]", compact && "right-0", "rounded-lg border border-border/60 bg-chrome p-1.5 shadow-overlay")} style={{ zIndex: Z.dropdown }}>
+            <div className={cx("motion-popover absolute top-full mt-2.5 w-[248px]", compact ? "motion-from-right right-0" : "motion-from-left", "rounded-lg border border-border/60 bg-chrome p-1.5 shadow-overlay")} style={{ zIndex: Z.dropdown }}>
               {MENU_SECTIONS.map((section, sectionIndex) => (
                 <div key={section.key} className={sectionIndex > 0 ? "mt-1 border-t border-border/80 pt-1.5" : ""}>
                   <div className="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted2">

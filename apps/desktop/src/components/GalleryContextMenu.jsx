@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Download, FileSpreadsheet, FolderInput, FolderPlus, FolderMinus, ChevronRight, Columns2, Play, LayoutGrid, Eye, LocateFixed, Pencil, Trash2, Trash, Sparkles, Link2, Type, ExternalLink, RefreshCw, Flag, FlagOff, Tag, X, Copy, ScanText, ScanSearch, Album, Settings2, Files } from "lucide-react";
 import api from "../api";
 import { Z } from "../ui";
+import { menuOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { LOCKED_HINT_KEY } from "./DesktopOnly";
 import { formatKeys, shortcutLabel } from "../shortcuts/store";
@@ -120,7 +121,8 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
   const [pos, setPos] = useState({ x, y });
   useLayoutEffect(() => {
     if (!menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
+    // Layout dimensions exclude the entrance animation.
+    const rect = { width: menuRef.current.offsetWidth, height: menuRef.current.offsetHeight };
     let nx = x, ny = y;
     if (x + rect.width > window.innerWidth - 8) nx = x - rect.width;
     if (y + rect.height > window.innerHeight - 8) ny = Math.max(8, y - rect.height);
@@ -154,8 +156,8 @@ export default function ContextMenu({ x, y, item, assetIds, hasAudio, collection
     <div
       data-testid="gallery-context-menu"
       ref={menuRef}
-      className="fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
-      style={{ left: `${pos.x}px`, top: `${pos.y}px`, zIndex: Z.popover }}
+      className="motion-popover fixed min-w-[200px] rounded-md border border-border/60 bg-chrome p-1 shadow-menu"
+      style={{ left: `${pos.x}px`, top: `${pos.y}px`, transformOrigin: menuOrigin(x, y, pos.x, pos.y), zIndex: Z.popover }}
     >
       {item.asset_type !== "audio" && <MenuItem icon={Pencil} label={t("gallery.menu.edit")} shortcut={shortcutLabel("photo.edit")} onClick={() => { onEdit?.(item.image_path); onClose(); }} />}
       {onManageEditors && (
