@@ -11,6 +11,7 @@
 // per render thread and falls back to Pillow for whatever this declines.
 //
 // Usage:
+//   image-features --raw-region file W H x y w h   visible RAW pixels as JPEG on stdout
 //   image-features --serve            one JSON request per stdin line
 //   image-features --reference        feature print of a preview from stdin
 //   image-features --ocr              recognize one upright image from stdin
@@ -38,6 +39,7 @@
 
 import Foundation
 import ImageIO
+import CoreImage
 import Vision
 
 // Revision 2 (macOS 14) gives 768 values, revision 1 gives 2048, and the two
@@ -204,7 +206,23 @@ private func respondThumbnail(id: String, request: [String: Any]) {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.first == "--serve" {
+if arguments.first == "--raw-region" {
+    // A temporary view while the editor's full render is being prepared.
+    // Core Image applies the sensor orientation. It counts from the bottom.
+    let numbers = arguments.dropFirst(2).compactMap { Int($0) }
+    guard numbers.count == 6, arguments.count == 8, numbers.allSatisfy({ (0...100000).contains($0) }),
+          numbers[4] * numbers[5] <= 12_000_000,
+          let filter = CIRAWFilter(imageURL: URL(fileURLWithPath: arguments[1])),
+          let image = filter.outputImage, Int(image.extent.width) == numbers[0],
+          Int(image.extent.height) == numbers[1] else { exit(1) }
+    let region = CGRect(x: numbers[2], y: numbers[1] - numbers[3] - numbers[5], width: numbers[4], height: numbers[5])
+    let context = CIContext(options: [.cacheIntermediates: false])
+    guard !region.isEmpty, image.extent.contains(region),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let bytes = context.jpegRepresentation(of: image.cropped(to: region), colorSpace: space,
+              options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.96]) else { exit(1) }
+    FileHandle.standardOutput.write(bytes)
+} else if arguments.first == "--serve" {
     while let line = readLine(strippingNewline: true) {
         guard !line.isEmpty else { continue }
         guard let data = line.data(using: .utf8),
