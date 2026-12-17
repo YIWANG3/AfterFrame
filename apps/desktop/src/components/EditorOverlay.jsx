@@ -2045,6 +2045,7 @@ export default function EditorOverlay({
                     contentRect={splitPhotoRectOf(editLayout, splitBox)}
                     view={splitView}
                     palette={plain.palette}
+                    size={viewportSize}
                   />
                 )}
               </div>
