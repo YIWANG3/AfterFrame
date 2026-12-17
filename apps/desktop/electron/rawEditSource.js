@@ -95,6 +95,18 @@ async function headerSize(file) {
  *     cache is read through media://; sizeOf(path) → { width, height } | null
  */
 function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, sizeOf = headerSize }) {
+  // The editor can open while a lightbox zoom is still decoding this RAW.
+  // Share the write, keeping each caller's own HD fallback on failure.
+  const rendering = new Map();
+  async function render(rawPath, dir, target) {
+    await fs.promises.mkdir(dir, { recursive: true });
+    await requireSpace(dir, 0, { background: true });
+    const renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
+    if (renderer) writeRenderer(target, renderer);
+    pruneCache(dir);
+    return renderer;
+  }
+
   /**
    * @param {object} options  { path, hdPath, width, height, neutral }: the RAW, its HD
    *   preview, the RAW's size; `neutral`: always the full render, never the camera's
@@ -122,10 +134,10 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
       renderer = readRenderer(target);
     } else {
       try {
-        await fs.promises.mkdir(dir, { recursive: true });
-        await requireSpace(dir, 0, { background: true });
-        renderer = (await commands.renderRawFull(rawPath, target))?.renderer || null;
-        if (renderer) writeRenderer(target, renderer);
+        if (!rendering.has(target)) {
+          rendering.set(target, render(rawPath, dir, target).finally(() => rendering.delete(target)));
+        }
+        renderer = await rendering.get(target);
       } catch (err) {
         // The HD is still something to edit; a render that failed is no reason
         // to keep the editor from opening. Its size goes with it, so the editor
@@ -140,7 +152,15 @@ function createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir, si
           width: hdSize?.width || null, height: hdSize?.height || null,
         };
       }
-      pruneCache(dir);
+    }
+    // Some decoders can return just the embedded image. Don't label that
+    // full resolution, or stretch a differently cropped render over the HD.
+    if (options?.forZoom) {
+      const size = await sizeOf(target);
+      const short = Math.min(Number(options.width), Number(options.height));
+      if (!size || fullRenderNeeded(size, options) || Math.min(size.width, size.height) < short * 0.98) {
+        return { path: hdPath, full: false };
+      }
     }
     addAllowedMediaDir?.(dir);
     return { path: target, full: true, renderer };

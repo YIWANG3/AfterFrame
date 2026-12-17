@@ -11,7 +11,7 @@ import { acquireGpu, createPainter } from "./gpuPainter";
 // getView      () → {scale, tx, ty} in the viewport's CSS pixels, or null
 // getSize      () → the photo's size at scale 1, or null
 // onFail       it can't be drawn: show it some other way
-export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getView, getSize, onFail }) {
+export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getView, getSize, onFail, onReady }) {
   const canvasRef = useRef(null);
   const painterRef = useRef(null);
   const offsetRef = useRef({ x: 0, y: 0 });
@@ -52,6 +52,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
 
   const layoutLatest = useEffectEvent(layout);
   const failed = useEffectEvent(() => onFail?.(layerKey));
+  const ready = useEffectEvent(() => onReady?.());
   useImperativeHandle(ref, () => ({ paint }));
 
   useEffect(() => {
@@ -96,6 +97,7 @@ export default function LargeImageLayer({ ref, layerKey, path, viewportRef, getV
       painterRef.current = painter;
       layoutLatest();
       canvas.style.visibility = "visible";
+      ready();
     }
     show().catch(() => { request.cancel(); if (alive) failed(); });
     return () => {

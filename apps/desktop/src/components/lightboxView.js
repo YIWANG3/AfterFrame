@@ -1,5 +1,13 @@
 import { browserShowsOriginal } from "../../shared/formats.mjs";
 
+// Same 2% border tolerance as the editor's fullRenderNeeded. EXIF may
+// transpose either matrix, so compare long edges in physical screen pixels.
+export function needsRawDetail(width, height, hd, scale, density) {
+  const raw = Math.max(Number(width), Number(height));
+  const edge = Math.max(hd?.naturalWidth || 0, hd?.naturalHeight || 0);
+  return edge > 0 && edge < raw * 0.98 && raw * scale * density > edge;
+}
+
 // `onDemandHd`: a RAW's HD preview made while it was open (useOnDemandHdPreviews).
 // It arrives after the thumbnail is up, so it joins as the detail layer, the way
 // an image's original does, rather than replacing the view under the user.

@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { buildLightboxSources, compareSource, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, compareSource, needsRawDetail, resolveLightboxLogicalSize } from "./lightboxView";
+
+it("waits until the displayed RAW outgrows its HD, including on a Retina display", () => {
+  const hd = { naturalWidth: 2918, naturalHeight: 3888 };
+  expect(needsRawDetail(11664, 8750, hd, 1 / 3, 1)).toBe(false);
+  expect(needsRawDetail(11664, 8750, hd, 0.25, 2)).toBe(true);
+  expect(needsRawDetail(8750, 11664, hd, 1, 1)).toBe(true);
+  expect(needsRawDetail(3900, 2918, hd, 2, 2)).toBe(false);
+  expect(needsRawDetail(0, 0, hd, 2, 2)).toBe(false);
+  expect(needsRawDetail(11664, 8750, null, 1, 1)).toBe(false);
+});
 
 describe("lightbox source selection", () => {
   it("uses the 512px preview for interaction and reserves the original for detail", () => {

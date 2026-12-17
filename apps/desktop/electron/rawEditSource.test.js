@@ -136,6 +136,22 @@ test("an agent edits a photo from its own file, and a RAW from what the editor e
   }
 });
 
+test("a zoom and an edit share the same render, but zoom rejects a short decoder result", async () => {
+  const f = rawFixture();
+  try {
+    const options = { path: f.raw, hdPath: f.hd, ...f.detail.image_metadata };
+    const [zoom, edit] = await Promise.all([
+      f.source.rawEditSource({ ...options, forZoom: true }),
+      f.source.rawEditSource(options),
+    ]);
+    assert.deepEqual(zoom, { path: f.hd, full: false });
+    assert.equal(edit.full, true);
+    assert.equal(f.calls.render, 1);
+  } finally {
+    f.done();
+  }
+});
+
 test("a RAW whose HD is its own size is edited from the HD, never rendered", async () => {
   const f = rawFixture({ hdSize: { width: 2048, height: 1152 } });
   try {
