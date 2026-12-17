@@ -55,8 +55,10 @@ test("labels ignore drags while photo text and editable fields keep selection", 
     await photos.and(w.locator('[data-image-path*="004-green"]')).click();
     const title = w.getByTestId("inspector-asset-title");
     await expect(title).toContainText("004-green");
-    expect(await dragText(w, title)).toBe("");
     expect(await dragText(w, w.getByTestId("gallery-title"))).toBe("");
+    const panel = w.locator('[data-inspector-variant="panel"]');
+    expect(await dragText(w, panel.getByText("Dimensions", { exact: true }))).toBe("");
+    expect(await dragText(w, title)).toBe("004-green.jpg");
     const selected = await dragText(w, w.getByTestId("local-text-value"));
     expect(selected).toContain("Station");
     // Exercise Edit > Copy without touching the user's clipboard.
@@ -68,7 +70,12 @@ test("labels ignore drags while photo text and editable fields keep selection", 
     await expect.poll(() => app.evaluate(() => globalThis.copiedText)).toBe(selected);
     expect(await dragText(w, w.getByTestId("annotation-detected-text"))).toContain("Central");
 
-    await w.getByTestId("inspector-description").getByRole("button").first().click();
+    const tag = panel.locator('[data-tag="city"] button').first();
+    expect(await dragText(w, tag)).toBe("city");
+    const caption = w.getByTestId("inspector-description").getByRole("button").first();
+    expect(await dragText(w, caption)).toContain("Harbour");
+    await expect(w.getByTestId("description-input")).toHaveCount(0);
+    await caption.click();
     const description = w.getByTestId("description-input");
     await description.fill("Afternoon");
     expect(await dragText(w, description)).toBe("Afternoon");
@@ -83,6 +90,96 @@ test("labels ignore drags while photo text and editable fields keep selection", 
     await w.getByRole("button", { name: "Integrations" }).click();
     await w.getByRole("button", { name: "Set up by hand" }).click();
     expect(await dragText(w, w.locator("[data-mcp-snippet='claudeCode']"))).toContain("claude mcp");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("details copy as text in both panels, with normal clicks and photo copy preserved", async () => {
+  const { app, window: w, userDataDir } = await launchApp({
+    testName: "detail-text-selection",
+    prepareCatalog(dir) {
+      sqlite(path.join(dir, "catalog.sqlite3"), `
+        UPDATE assets SET metadata_json=json_set(metadata_json, '$.camera_model', 'Nikon Z8')
+          WHERE stem='001-red';
+      `);
+    },
+  });
+  try {
+    // Capture the actual Copy and Reveal destinations without touching Finder
+    // or the system clipboard, including if a drag accidentally becomes a click.
+    await app.evaluate(({ clipboard, ipcMain }) => {
+      clipboard.writeText = (text) => { globalThis.copied = text; };
+      ipcMain.removeHandler("app:copy-files");
+      ipcMain.handle("app:copy-files", (_, files) => {
+        globalThis.copied = files;
+        return { copied: files, missing: [] };
+      });
+      globalThis.reveals = [];
+      ipcMain.removeHandler("workspace:reveal");
+      ipcMain.handle("workspace:reveal", (_, file) => { globalThis.reveals.push(file); });
+    });
+    const card = galleryCards(w).and(w.locator('[data-image-path*="001-red"]'));
+    await card.click();
+    const panel = w.locator('[data-inspector-variant="panel"]');
+    const title = panel.getByTestId("inspector-asset-title");
+    await expect(title).toHaveText("001-red.jpg");
+    expect(await dragText(w, title)).toBe("001-red.jpg");
+    await w.keyboard.press("ControlOrMeta+c");
+    const copied = () => app.evaluate(() => globalThis.copied);
+    await expect.poll(copied).toBe("001-red.jpg");
+    expect(await dragText(w, panel.getByText("600 × 400", { exact: true }))).toBe("600 × 400");
+    expect(await dragText(w, panel.getByTestId("inspector-imported"))).toMatch(/\d/);
+    expect(await dragText(w, panel.getByRole("button", { name: /48\.8566/ }))).toContain("48.8566");
+    await expect(w.getByTestId("photo-map")).toHaveCount(0);
+    const source = panel.getByTestId("inspector-source-path");
+    const file = await source.getAttribute("data-path");
+    const folder = panel.getByTestId("inspector-folder");
+    await source.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const from = await folder.boundingBox();
+    const to = await source.boundingBox();
+    await w.mouse.move(from.x + 2, from.y + from.height / 2);
+    await w.mouse.down();
+    await w.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 12 });
+    await w.mouse.up();
+    const selectedText = () => w.evaluate(() => window.getSelection().toString());
+    expect(await selectedText()).toContain(await folder.innerText());
+    expect(await selectedText()).toContain("001-red.jpg");
+    expect((await dragText(w, source)).length).toBeGreaterThan(0);
+    const reveals = () => app.evaluate(() => globalThis.reveals);
+    expect(await reveals()).toEqual([]);
+    await source.click();
+    await expect.poll(reveals).toEqual([file]);
+    expect(await dragText(w, panel.getByText("Nikon Z8", { exact: true }))).toBe("Nikon Z8");
+    await card.click();
+    await w.keyboard.press("ControlOrMeta+c");
+    await expect.poll(copied).toEqual([file]);
+
+    expect(await dragText(w, title)).toBe("001-red.jpg");
+    await w.keyboard.press("Space");
+    await expect(w.locator("[data-layer='lightbox']")).toBeVisible();
+    await expect.poll(selectedText).toBe("");
+    await w.keyboard.press("i");
+    const info = w.getByTestId("lightbox-info");
+    await expect(info).toBeVisible();
+    expect(await dragText(w, info.getByTestId("inspector-asset-title"))).toBe("001-red.jpg");
+    expect(await dragText(w, info.getByText("Nikon Z8", { exact: true }))).toBe("Nikon Z8");
+    await w.keyboard.press("ControlOrMeta+c");
+    await expect.poll(copied).toBe("Nikon Z8");
+    await w.keyboard.press("i");
+    await expect(info).toHaveCount(0);
+    await expect.poll(selectedText).toBe("");
+    await w.keyboard.press("ControlOrMeta+c");
+    await expect.poll(copied).toEqual([file]);
+    await w.keyboard.press("i");
+    await expect(info).toBeVisible();
+    // Dimensions often stay the same across adjacent photos. The selection
+    // still belongs to the old one, even when React can reuse its text node.
+    expect(await dragText(w, info.getByText("600 × 400", { exact: true }))).toBe("600 × 400");
+    const first = await galleryCards(w).first().getAttribute("data-image-path");
+    await w.keyboard.press(first === file ? "ArrowRight" : "ArrowLeft");
+    await expect(info.getByTestId("inspector-asset-title")).not.toHaveText("001-red.jpg");
+    await expect.poll(selectedText).toBe("");
   } finally {
     await closeApp(app, userDataDir);
   }

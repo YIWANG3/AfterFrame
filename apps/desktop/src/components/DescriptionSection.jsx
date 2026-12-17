@@ -93,7 +93,7 @@ export default function DescriptionSection({ assetId, description, source, aiCap
             type="button"
             onClick={begin}
             title={ai ? t("description.aiHint") : t("description.edit")}
-            className="block w-full cursor-text whitespace-pre-wrap rounded-md text-left text-[12px] leading-relaxed text-text transition-colors hover:bg-hover/60"
+            className="block w-full cursor-text select-text whitespace-pre-wrap rounded-md text-left text-[12px] leading-relaxed text-text transition-colors hover:bg-hover/60"
           >
             {description}
           </button>

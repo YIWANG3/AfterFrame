@@ -118,6 +118,23 @@ function clearSelfDragMarkers() {
   window.__mediaWorkspaceDraggingAssetIds = null;
 }
 
+function clearDetailSelection() {
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed) return;
+  const anchor = selection.anchorNode;
+  const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+  if (element?.closest("[data-inspector-variant]")) selection.removeAllRanges();
+}
+
+// Chromium keeps selected text when clicking a nonselectable surface. Give
+// Copy back to the gallery and let a fresh click activate a selected link.
+function handleDetailPointerDown(event) {
+  if (event.button !== 0) return;
+  if (!event.target.closest("[data-inspector-variant]") || (!event.shiftKey && event.target.closest("button"))) {
+    clearDetailSelection();
+  }
+}
+
 // ⌘, and ⌘/ open Settings over anything, a dialog included: the layers let
 // them past a modal (ui/layers.js).
 setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
@@ -674,6 +691,10 @@ export default function App() {
   // selection. (A RAW pair is one item; a merged RAW+JPG pair copies both
   // files.)
   const shownTargetIds = () => (lightboxOpen && workspace.selectedAssetId ? [workspace.selectedAssetId] : targetAssetIds());
+
+  // The gallery panel stays mounted behind the lightbox. Its text should
+  // never win Copy after opening a different view or stepping to a new photo.
+  useEffect(clearDetailSelection, [workspace.selectedAssetId, lightboxOpen]);
 
   // What the Trash shortcut and Edit › Move to Trash act on: the same, and
   // only photos of the grid, whose files are known (the Inspector can show one
@@ -1822,15 +1843,12 @@ export default function App() {
       event.preventDefault();
       return;
     }
-    // ⌘C with photos selected copies them as files. Handled here, like ⌘A,
-    // and prevented so the Edit menu's accelerator (the same action) does not
-    // fire a second time; with nothing to copy the key is left to the menu,
-    // which copies selected text. The web build has no file clipboard.
+    // Share Edit > Copy's text-first precedence. Prevent the accelerator
+    // from firing twice and leave browser copy to the web build.
     if (isBinding(event, "Mod+KeyC")) {
-      const ids = shownTargetIds();
-      if (!ids.length || !api.can("fileSystem")) return;
+      if (!api.can("fileSystem") || !shownTargetIds().length) return;
       event.preventDefault();
-      void copyAssets(ids);
+      editMenuRef.current("edit:copy");
       return;
     }
 
@@ -1914,7 +1932,7 @@ export default function App() {
   };
 
   return (
-    <div className="noise-overlay h-full overflow-hidden bg-app text-text">
+    <div className="noise-overlay h-full overflow-hidden bg-app text-text" onPointerDownCapture={handleDetailPointerDown}>
       {api.platform === "win32" ? <WindowTitleBar /> : null}
       <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
         {compact ? (
