@@ -10,8 +10,13 @@ const lightbox = (window) => window.locator("[data-layer='lightbox']");
 
 async function revealLightboxControl(window, control) {
   // The filmstrip comes up from below the window as the lightbox opens: where
-  // it is at first is not where it stays.
-  await control.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+  // it is at first is not where it stays. Leaving proof mode can cancel a
+  // hover transition on Resume, rejecting its finished promise. Check the
+  // current animations so any replacement must settle before we aim, too.
+  await expect.poll(
+    () => control.evaluate((el) => el.getAnimations().every((animation) => animation.playState === "finished")),
+    { intervals: [16, 32, 50] },
+  ).toBe(true);
   const box = await control.boundingBox();
   if (!box) throw new Error("the lightbox control has no box");
   await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
