@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
+from .analysis_pacing import AnalysisPacer
 from .db.jobs import get_job, is_cancel_requested, is_pause_requested, update_job
 from .disk_space import JobSpace
 from .imaging import register_heif
@@ -42,7 +43,9 @@ def run_local_image_job(connection: sqlite3.Connection, job_id: str, job_type: s
         update_job(connection, job_id, payload=payload, result=result)
         register_heif()
         gate = _ProgressGate()
+        pacer = AnalysisPacer()
         for index in range(result.get("processed", 0), len(ids)):
+            pacer.before_photo()
             if is_cancel_requested(connection, job_id):
                 raise JobCancelled(job_id)
             if is_pause_requested(connection, job_id):

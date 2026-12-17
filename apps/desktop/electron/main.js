@@ -481,7 +481,7 @@ app.whenReady().then(async () => {
 
   // media:// (images; HEIF, PSD and TIFF originals rendered to JPEG on the
   // fly by transcodeToJpeg above) — see ./media/protocol.js.
-  registerMediaProtocol({ protocol, net, allowlist: media, transcodeToJpeg });
+  registerMediaProtocol({ protocol, net, allowlist: media, transcodeToJpeg, noteMediaRead: sidecarTransport.noteMediaRead });
   // Up to 0.5.14 the renders lived in the temp folder, which Windows never empties.
   fs.rm(path.join(os.tmpdir(), "afterframe-heic-cache"), { recursive: true, force: true }, () => {});
   // Compiled copies of the face, pet and depth models that the native helpers
