@@ -11,6 +11,8 @@
 // no frame shows the words as they were once it is done, a text pinned at its right grows
 // to its left, and a text ending in a line break has a box as tall as the canvas draws it.
 // ⌘Z takes back the typing whole also where the page measures the words at each key (13).
+// From R5's C5c (14 to 17) a text typed in is drawn without its shadow, glow and stroke until
+// it is done, as Sketch does (a clear fill keeps its stroke), in a frame too.
 // R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
@@ -281,7 +283,9 @@ const around = (a, b, pad) => {
 };
 
 // 4.3's looks: Inter in the middle, the Typewriter preset (textState's PRESETS), all caps, two
-// lines to the right, turned, Playfair Display, Caveat. Each: [what, its fields, typed].
+// lines to the right, turned, Playfair Display, Caveat. Each: [what, its fields, typed]. None
+// has a shadow, a glow or a stroke: from R5's C5c those are not drawn while it is typed in
+// (14 to 17).
 const LOOKS = [
   ["Inter, centred", { text: "Hello", fontFamily: "Inter" }, " world"],
   ["Typewriter", {
@@ -864,4 +868,214 @@ test("13: ⌘Z while typing in a frame's EXIF line, measured at each key, takes 
   await ctx.window.keyboard.press("Escape");
   await expect(editorOf(id)).toHaveCount(0);
   expect(await steps()).toEqual(before);
+});
+
+// ── 14 to 17: a text typed in drawn without its effects (R5's C5c) ───────────────
+
+// The owner's decision of 2026-12-16 (「打字的时候可以完全不用显示效果，确认了再显示？」, its
+// details as Sketch and Figma have them): from the moment a text is typed in until it is done,
+// the stage draws it without its shadow, glow and stroke, as Sketch does; its fill and the rest
+// as they are; a text whose fill is (near) transparent keeps its stroke (Figma's). With them
+// again once it is done or left. The document, and so the file, has them all along.
+// Each effect in a colour of its own, which neither the fill (white), the photo (grey), the
+// caret, a selection nor a handle (the accent) has: a shadow far off in green, a glow in blue, a
+// thick stroke in magenta.
+const FX = {
+  shadow: true, shadowX: 60, shadowY: 60, shadowBlur: 0, shadowColor: "#00ff00", shadowOpacity: 100,
+  glow: true, glowColor: "#0000ff", glowOpacity: 100, glowBlur: 10, glowIntensity: 2,
+  strokeEnabled: true, strokeWidth: 6, strokeColor: "#ff00ff", strokeMode: "solid",
+};
+const fxText = (id, rest = {}) => text(id, { text: "Hello", fontWeight: 700, bold: true, fontSize: 160, ...FX, ...rest });
+// The px of each effect's colour in a picture: one channel 80 over the others (the shadow's
+// green, the glow's blue), or two over the third (the stroke's magenta).
+function inksOf({ data }) {
+  const out = { shadow: 0, glow: 0, stroke: 0 };
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    if (g - Math.max(r, b) > 80) out.shadow += 1;
+    else if (b - Math.max(r, g) > 80) out.glow += 1;
+    else if (Math.min(r, b) - g > 80) out.stroke += 1;
+  }
+  return out;
+}
+const NONE = { shadow: 0, glow: 0, stroke: 0 };
+// What is seen about text `id` as it is now: its hit box and as far about it as the shadow is
+// off and the glow reaches (60 and 4 × 10 of 1920 a side; 0.6 of the hit box's height a side is
+// past both at any size), css px of the page; and that area's pixels, read by `shot`.
+async function fxArea(id) {
+  const box = await hitBoxOf(id).boundingBox();
+  return around(box, box, box.height * 0.6 + 4);
+}
+// Everything drawn, nothing selected, no pointer over it.
+async function still() {
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+}
+const inkAt = async (what, area) => {
+  const ink = inksOf(await shot(area));
+  note(what, ink);
+  return ink;
+};
+const allThere = (ink, what) => {
+  for (const effect of ["shadow", "glow", "stroke"]) expect(ink[effect], `${what}: its ${effect}`).toBeGreaterThan(0);
+};
+const layerOf = async (id) => (await state()).layers.find((layer) => layer.id === id);
+
+test("14: a text typed in is drawn without its shadow, glow and stroke from the moment it is, typed or not; with them once it is done (a click out) or left (Escape)", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await putLayers([fxText("t")]);
+  await still();
+  const area = await fxArea("t");
+  allThere(await inkAt("14 before", area), "before");
+  try {
+    await caretHidden(true);
+    // Entered, no key yet (its words all selected).
+    await hitBoxOf("t").dblclick();
+    await expect(editorOf("t")).toBeFocused();
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect(await inkAt("14 entered", area), "entered, before any key").toEqual(NONE);
+    await ctx.window.keyboard.press("End");
+    await ctx.window.keyboard.type(" world");
+    await settled();
+    expect((await layerCanvas()).drafts).toEqual({ t: "Hello world" });
+    expect(await inkAt("14 typed", area), "typed").toEqual(NONE);
+    // Done by a click on the photo clear of it: drawn with them, the words in.
+    const box = await hitBoxOf("t").boundingBox();
+    await ctx.window.mouse.click(box.x + box.width / 2, box.y - box.height * 1.2);
+    await expect(editorOf("t")).toHaveCount(0);
+    await expect.poll(async () => (await layerOf("t")).text).toBe("Hello world");
+    await still();
+    allThere(await inkAt("14 done", await fxArea("t")), "done");
+
+    // Typed in again and left with Escape: drawn as before it was typed in, from the picture
+    // kept (none made), pixel for pixel.
+    const doneArea = await fxArea("t");
+    const done = await shot(doneArea);
+    await typeIn("t");
+    await ctx.window.keyboard.type("!!");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect(await inkAt("14 typed again", doneArea), "typed again").toEqual(NONE);
+    const { rasters } = await layerCanvas();
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+    await still();
+    const left = await shot(doneArea);
+    const apart = difference(done, left);
+    note("14 left with Escape against done before (RGB)", { mean: round(apart.mean, 4), max: apart.max, rasters: [rasters, (await layerCanvas()).rasters] });
+    expect(apart.max, "as it was").toBe(0);
+    expect((await layerCanvas()).rasters, "from the picture kept: none made").toBe(rasters);
+    expect((await layerOf("t")).text).toBe("Hello world");
+  } finally {
+    await caretHidden(false);
+  }
+});
+
+test("15: a text whose fill is clear keeps its stroke while it is typed in; its shadow not", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await putLayers([fxText("t", { fillOpacity: 0, glow: false })]);
+  await still();
+  const area = await fxArea("t");
+  const seen = await shot(area);
+  const before = inksOf(seen);
+  note("15 before", before);
+  expect(before.stroke, "its stroke").toBeGreaterThan(0);
+  expect(before.shadow, "its shadow").toBeGreaterThan(0);
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    await ctx.window.keyboard.type(" world");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    const typing = await inkAt("15 typed", area);
+    expect(typing.stroke, "its stroke while typed in").toBeGreaterThan(0);
+    expect(typing.shadow, "no shadow while typed in").toBe(0);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
+  await still();
+  const apart = difference(seen, await shot(area));
+  note("15 left against before (RGB)", { mean: round(apart.mean, 4), max: apart.max });
+  expect(apart.max, "left as it was").toBe(0);
+});
+
+test("16: effects turned on while a text is typed in are in the document at once and drawn once it is done; the file has them", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const plain = fxText("t", { shadow: false, glow: false, strokeEnabled: false });
+  await putLayers([plain]);
+  await still();
+  const area = await fxArea("t");
+  expect(await inkAt("16 before", area)).toEqual(NONE);
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    await ctx.window.keyboard.type(" world");
+    // As an undo, a redo or an agent (MCP) would: the text keeps the focus (a click on the
+    // panel's switch takes it, which ends the typing).
+    await backdoor("setTestLayers", [{ ...plain, ...FX }]);
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    await expect(editorOf("t"), "still typed in").toBeFocused();
+    expect(await layerOf("t"), "the document has them").toMatchObject({ shadow: true, glow: true, strokeEnabled: true });
+    expect(await inkAt("16 turned on while typed in", area), "not drawn while typed in").toEqual(NONE);
+    await doneWith("t");
+  } finally {
+    await caretHidden(false);
+  }
+  await expect.poll(async () => (await layerOf("t")).text).toBe("Hello world");
+  await still();
+  allThere(await inkAt("16 done", await fxArea("t")), "done");
+  const file = path.join(tmp, "typed-effects.png");
+  await backdoor("saveAs", file);
+  await expect.poll(() => fs.existsSync(file), { timeout: 20_000 }).toBe(true);
+  const toasts = ctx.window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  const saved = inksOf(await readRaw(file));
+  note("16 the saved file", saved);
+  allThere(saved, "the saved file");
+});
+
+test("17: in a frame (bar-id, on the export's lattice) too: without them while typed in, as before once left", async () => {
+  test.setTimeout(90_000);
+  const row = await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto);
+  await openEditorOn(ctx.window, row, "frame");
+  await backdoor("applyFramePreset", "bar-id");
+  await expect(wrapper("frame/model")).toBeAttached();
+  await openTool(ctx.window, "text");
+  await putLayers([fxText("t", { fontSize: 120 })]);
+  await still();
+  expect((await state()).stageLattice?.exact, "on the export's lattice").toBe(true);
+  const area = await fxArea("t");
+  const seen = await shot(area);
+  allThere(inksOf(seen), "before");
+  note("17 before", inksOf(seen));
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect(await inkAt("17 entered", area), "entered").toEqual(NONE);
+    await ctx.window.keyboard.type("!");
+    await settled();
+    expect(await inkAt("17 typed", area), "typed").toEqual(NONE);
+    const { rasters } = await layerCanvas();
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+    await still();
+    const apart = difference(seen, await shot(area));
+    note("17 left against before (RGB)", { mean: round(apart.mean, 4), max: apart.max });
+    expect(apart.max, "as it was").toBe(0);
+    expect((await layerCanvas()).rasters, "from the picture kept: none made").toBe(rasters);
+  } finally {
+    await caretHidden(false);
+  }
 });
