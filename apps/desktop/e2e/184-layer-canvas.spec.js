@@ -1859,6 +1859,32 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     }
     readings.pastCaps = { own, steps };
   }
+
+  // From the crop tool, which has no lattice, to the text tool: on the lattice of the box
+  // fitted to the window view from the first frame the text tool is drawn in, and the frame's
+  // picture drawn once (the render that turns the lattice on is rendered again with the
+  // fitted box before it is committed; G17).
+  {
+    await openTool(ctx.window, "crop");
+    await stageSettled();
+    const before = await stageNow();
+    const first = await ctx.window.evaluate(() => new Promise((resolve) => {
+      const t = window.__afterframeTest;
+      t.setTool("text");
+      const tick = () => {
+        const s = t.getState();
+        if (s.tool === "text" && s.stageLattice) return resolve({ W: s.stageLattice.W, settled: s.stageLattice.settled });
+        return requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
+    await stageSettled();
+    const after = await stageNow();
+    readings.fromCrop = { first, W: after.lattice?.W, draws: after.plan.draws - before.plan.draws };
+    if (first.settled !== true || first.W !== after.lattice?.W) problems.push(`from the crop tool: the first frame at W ${first.W} (settled ${first.settled}), then ${after.lattice?.W}`);
+    if (after.plan.draws - before.plan.draws !== 1) problems.push(`from the crop tool: the frame's picture drawn ${after.plan.draws - before.plan.draws} times, not once`);
+    onLattice("from the crop tool", after);
+  }
   note("17: the stage's lattice at each step (screen px; boxes in css px of the page)", readings);
   expect(problems).toEqual([]);
 });
