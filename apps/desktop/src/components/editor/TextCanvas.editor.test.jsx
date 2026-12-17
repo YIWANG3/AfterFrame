@@ -243,6 +243,42 @@ describe.each([false, true])("typed in on the stage (StrictMode %s)", (strict) =
     expect(boxOf("t").childNodes[0].textContent).toBe("Two\nlines\n\n");
   });
 
+  // R5's C5c: as Sketch, the stage draws it without its shadow, glow and stroke until it is
+  // done (editedLook.js).
+  it("draws a text without its shadow, glow and stroke from the double-click until it is done; with them after, from the picture kept where its words are as they were", async () => {
+    const seen = await stage([layer({
+      shadow: true, shadowColor: "#000000", shadowOpacity: 60, shadowX: 4, shadowY: 4, shadowBlur: 8,
+      glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2, strokeEnabled: true, strokeWidth: 3, strokeColor: "#000000",
+    })], { strict });
+    // A shadow or a glow pressed, a stroke drawn, from `from` on.
+    const effects = (from) => r.log.slice(from).filter(([, method]) => method === "shadowBlur" || method === "strokeText").length;
+    expect(effects(0), "drawn with them").toBeGreaterThan(0);
+    let from = r.log.length;
+    const editor = await startTyping();
+    expect(drawnWords(from), "drawn at once as it is typed in").toEqual(["Hello"]);
+    expect(effects(from)).toBe(0);
+    from = r.log.length;
+    await type(editor, "Hello there");
+    expect(drawnWords(from)).toEqual(["Hello there"]);
+    expect(effects(from)).toBe(0);
+    // Left with Escape: the words as they were, from their picture with them, none made.
+    const { rasters } = seen.compositor.stats();
+    from = r.log.length;
+    await fire(editor, "onKeyDown", { key: "Escape" });
+    expect(editorOf()).toBe(null);
+    expect(seen.compositor.stats().rasters).toBe(rasters);
+    expect(r.log.slice(from).some(([on, method]) => on === "c0.ctx" && method === "drawImage"), "drawn").toBe(true);
+    expect(drawnWords(from)).toEqual([]);
+    // Typed in again and done: made with them, the words typed.
+    const again = await startTyping();
+    await type(again, "Hello again");
+    from = r.log.length;
+    await fire(again, "onBlur");
+    expect(seen.steps).toBe(1);
+    expect(r.log.slice(from).filter(([, method]) => method === "strokeText").map(([, , words]) => words)).toEqual(["Hello again"]);
+    expect(effects(from)).toBeGreaterThan(1);
+  });
+
   it("left with Escape, makes no step and draws the text as it was", async () => {
     const seen = await stage([layer()], { strict });
     const editor = await startTyping();

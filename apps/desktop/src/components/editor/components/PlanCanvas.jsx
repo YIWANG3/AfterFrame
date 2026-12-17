@@ -368,7 +368,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * typed that has not loaded loaded; its editor (`typedBox`, TextCanvas's) moved to where its
  * words are drawn, by the part of a px they were put on a whole px by (4.1), and the
  * output's box in a frame by. The draft is let go of once the text is no longer typed in
- * (`typed` another, or null): the document's words drawn.
+ * (`typed` another, or null): the document's words drawn. From the moment it is typed in
+ * until it no longer is, it is drawn without its shadow, glow and stroke (R5's C5c, as
+ * Sketch: the compositor's `view.editing`, editedLook.js), in every drawing of it: held,
+ * at a settle, on the export's lattice, behind the subject; with them again once it is not.
  *
  * @param {object} p
  *   compositor  createLayerCompositor's
@@ -381,7 +384,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               placement, matrix, clip, planSize } (the plan's masks.depth: its matrix and
  *               clip in the plan's px)
  *   wholePx     the output's box put on whole px of the screen (in a frame), or not
- *   typed       the id of the text typed in (TextCanvas's editor), or null
+ *   typed       the id of the text typed in (TextCanvas's editor), or null: drawn in its
+ *               edited look (the compositor's view.editing) while it is
  *   typedBox    a ref to the element its editor is placed by, or null: moved (its CSS
  *               `translate`) to where its words are drawn
  *   resizing    the id of the layer resized by its handle on the stage (TextCanvas), or null
@@ -559,7 +563,7 @@ export function LayerCanvas({
     };
     const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
-      panning: now < timers.current.panUntil,
+      panning: now < timers.current.panUntil, editing: typed,
     });
     const { queued, waiting, nodes: drawn, drafts } = compositor.stats();
     const trace = traceRef.current;

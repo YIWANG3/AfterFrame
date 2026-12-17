@@ -482,6 +482,24 @@ describe("LayerCanvas", () => {
       expect(comp.calls.drafts.slice(cleared)).toEqual([["clear", "u"]]);
     });
 
+    // R5's C5c: the compositor draws it in its edited look (no shadow, glow or stroke).
+    it("composes it as the text typed in (view.editing) in every drawing while it is: drawn at once, a draft, held, settled; none once it is not", async () => {
+      const nodes = [{ id: "t", layer: glowing }, { id: "s", layer: outlined(0.3) }];
+      await show({ nodes });
+      expect(views().map(({ editing }) => editing)).toEqual([null]);
+      await show({ nodes, typed: "t" });
+      expect(views()).toHaveLength(2);
+      await act(async () => handle.draft("t", "Hi!"));
+      // The stage's width not settled (a zoom on the lattice): held; then settled.
+      await show({ nodes, typed: "t", settled: false, rect: { x: 80, y: 40, width: 660, height: 440 } });
+      await show({ nodes, typed: "t", settled: true, rect: { x: 80, y: 40, width: 660, height: 440 } });
+      expect(views().at(-1).hold).toBe(null);
+      expect(views().slice(1).map(({ editing }) => editing)).toEqual(views().slice(1).map(() => "t"));
+      expect(views().length).toBeGreaterThanOrEqual(4);
+      await show({ nodes, typed: null, settled: true, rect: { x: 80, y: 40, width: 660, height: 440 } });
+      expect(views().at(-1).editing).toBe(null);
+    });
+
     it("loads the face of letters typed that has not loaded, and has what was made in the one standing in made again once it has", async () => {
       fonts.faces = [{ family: "Late", style: "normal", weight: "400", unicodeRange: "U+0-10FFFF", status: "unloaded" }];
       const loaded = [];
