@@ -290,7 +290,7 @@ export default function AnnotationsSection({
         {annotation.detected_text ? (
           <div className="mt-2">
             <div className="text-[10px] text-muted2">{t("detectedText")}</div>
-            <div className="mt-0.5 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-text" data-testid="annotation-detected-text">{annotation.detected_text}</div>
+            <div className="mt-0.5 select-text whitespace-pre-wrap break-words text-[11px] leading-relaxed text-text" data-testid="annotation-detected-text">{annotation.detected_text}</div>
           </div>
         ) : null}
       </Section>

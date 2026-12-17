@@ -132,6 +132,15 @@ body {
   font-size: 13px;
   font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* UI labels stay out of a drag. Keep native editing and allow content such
+   as recognized text to opt back in with select-text. */
+:where(input, textarea, [contenteditable]:not([contenteditable="false"]), pre, code, [role="alert"]) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 * {
