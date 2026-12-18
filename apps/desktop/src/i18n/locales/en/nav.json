@@ -1,5 +1,10 @@
 {
   "semantic": {
+    "applyFilters": "Apply recognized filters",
+    "scene": "Scene · {{scene}}",
+    "latest": "Show up to 100 indexed photos, newest first.",
+    "timeOrder": "Newest first",
+    "emptyFilters": "No indexed photos match these filters. Try unchecking the filters.",
     "title": "Search by meaning",
     "within": "Search only in the current view",
     "emptyScope": "No indexed photos in this view. Try the whole library or update the index.",

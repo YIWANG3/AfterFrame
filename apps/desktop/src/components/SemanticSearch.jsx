@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TextSearch, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { parseDescription } from "../../shared/semanticDescription.mjs";
 import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
@@ -23,6 +24,18 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
+  const [facets, setFacets] = useState(null);
+  const vocabulary = useRef(null);
+  useEffect(() => {
+    let live = true;
+    vocabulary.current = api.semanticVocabulary(catalogPath).catch(() => ({}));
+    vocabulary.current.then((names) => { if (live) setFacets(names); });
+    return () => { live = false; };
+  }, [catalogPath]);
+
+  const [interpret, setInterpret] = useState(true);
+  const parsed = useMemo(() => parseDescription(description, facets), [description, facets]);
+
   async function submit() {
     const query = description.trim();
     if (!query || active.current) return;
@@ -31,10 +44,19 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
     setBusy(true);
     setError(null);
     try {
-      const { ids, hasIndex } = await api.semanticSearch({ id, catalogPath, query, scope: within ? scope : undefined });
+      // Enter may arrive while the local names are still loading.
+      const match = facets ? parsed : parseDescription(query, await vocabulary.current);
       if (active.current !== id) return;
-      if (ids.length) onFound({ ids, description: query });
-      else setError(within && scope && hasIndex ? "emptyScope" : "empty");
+      const intent = interpret && match ? { filters: match.filters, make: match.make, scene: match.scene } : null;
+      const options = within && scope ? { ...scope } : {};
+      if (intent) options.intent = intent;
+      const { ids, hasIndex } = await api.semanticSearch({
+        id, catalogPath, query, scope: Object.keys(options).length ? options : undefined,
+      });
+      if (active.current !== id) return;
+      if (ids.length) onFound({ ids, description: query, metadataOnly: intent?.scene === "" });
+      else if (!hasIndex) setError("empty");
+      else setError(intent ? "emptyFilters" : "emptyScope");
     } catch {
       if (active.current === id) setError("error");
     } finally {
@@ -74,6 +96,25 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
               onChange={(event) => { setWithin(event.target.checked); setError(null); }} />
             {t("within")}
           </label>
+        )}
+        {parsed && (
+          <div className="mt-3 text-xs text-muted" data-testid="semantic-filters">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-accent" checked={interpret} disabled={busy}
+                onChange={(event) => { setInterpret(event.target.checked); setError(null); }} />
+              {t("applyFilters")}
+            </label>
+            {interpret && (
+              <>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {parsed.labels.map((label, i) => (
+                    <span key={i} className="max-w-full break-words rounded bg-selected px-1.5 py-0.5 text-accent">{label}</span>
+                  ))}
+                </div>
+                <p className="mt-1.5 break-words">{parsed.scene ? t("scene", { scene: parsed.scene }) : t("latest")}</p>
+              </>
+            )}
+          </div>
         )}
         <p className="mt-3 text-[11px] leading-relaxed text-muted">{t("hint")}</p>
         {error && <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>}

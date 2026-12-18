@@ -194,3 +194,11 @@ test("an empty scoped search distinguishes a missing index from no eligible phot
   indexed = 1;
   assert.equal((await search(args)).count, 0);
 });
+
+test("description vocabulary cannot cross catalogs", async () => {
+  const { call, state } = setup({ semanticVocabulary: async () => {
+    state.currentCatalogPath = "B";
+    return { cameras: [{ value: "X2D" }] };
+  } });
+  await assert.rejects(call("semantic-vocabulary", "A"), /Catalog changed/);
+});

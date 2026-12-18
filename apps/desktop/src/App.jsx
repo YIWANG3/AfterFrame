@@ -2488,6 +2488,7 @@ export default function App() {
       )}
       {semanticCatalog && (
         <SemanticSearch
+          key={semanticCatalog}
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           scope={workspace.semanticScope}

@@ -514,8 +514,8 @@ export default function Toolbar({
       )}
       {reference ? (
         <span data-testid="reference-ranking" className="compact-sort shrink-0 px-1.5 text-[11px] text-muted"
-          title={t(reference.description ? "semantic.hint" : reference.vision ? "reference.vision" : "reference.hash")}>
-          {t(reference.description ? "semantic.order" : "reference.order")}
+          title={t(reference.metadataOnly ? "semantic.latest" : reference.description ? "semantic.hint" : reference.vision ? "reference.vision" : "reference.hash")}>
+          {t(reference.metadataOnly ? "semantic.timeOrder" : reference.description ? "semantic.order" : "reference.order")}
         </span>
       ) : <SortDropdown sort={sort} setSort={setSort} inFolder={inFolder} compact={compact} />}
 
