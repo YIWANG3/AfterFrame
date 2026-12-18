@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards, importAndWait } = require("./helpers/app");
+const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { writeSyntheticDng } = require("./helpers/images");
 
@@ -21,9 +22,9 @@ async function hold(window, count, release, key = "ArrowRight") {
       await new Promise((resolve) => {
         const observer = new MutationObserver(() => {
           const image = document.querySelector(preview);
-          if (!image || image === before) return;
+          if (image === before) return;
           observer.disconnect();
-          samples.push({ name: image.alt, src: image.src, detail: !!document.querySelector(detail) });
+          samples.push({ name: image?.alt, src: image?.src, detail: !!document.querySelector(detail) });
           resolve();
         });
         observer.observe(document.body, { childList: true, subtree: true });
@@ -46,7 +47,9 @@ test("held arrows advance every preview and only mount detail for the landing ph
     await expect(galleryCards(window).first()).toHaveAttribute("data-asset-id", /^image_page_/);
     await galleryCards(window).first().dblclick();
     await expect(window.locator(detail)).toBeVisible();
+    const original = await window.locator(detail).getAttribute("src");
     await window.keyboard.press("ArrowRight");
+    await expect(window.locator(detail)).not.toHaveAttribute("src", original);
     await expect(window.locator(detail)).toBeVisible();
     for (const release of [true, false]) {
       // A lost keyup must not leave the lightbox on the thumbnail.
@@ -68,7 +71,7 @@ test("held arrows advance every preview and only mount detail for the landing ph
 
 test("skipped RAWs do not queue HD work and the current RAW still gets sharp", async () => {
   test.setTimeout(90_000);
-  const { app, window, userDataDir, mcpPort } = await launchApp({
+  const { app, window, userDataDir, mcpPort, catalogDir } = await launchApp({
     testName: "lightbox-paging-raw", catalogFixture: "empty", lightboxGpu: false,
   });
   try {
@@ -88,6 +91,7 @@ test("skipped RAWs do not queue HD work and the current RAW still gets sharp", a
         return ensure(event, paths);
       });
     });
+    await expect(galleryCards(window)).toHaveCount(7);
     await galleryCards(window).first().dblclick();
     const hd = window.locator("[data-lightbox-viewport] img[src*='previews-hd']");
     await expect(hd).toBeVisible({ timeout: 15_000 });
@@ -103,15 +107,29 @@ test("skipped RAWs do not queue HD work and the current RAW still gets sharp", a
     // Reopen with HD paths already in the catalog. Even a cached HD must
     // not replace the small preview mid-burst. Check the reverse direction.
     await window.keyboard.press("Escape");
+    // One intermediate RAW has no thumbnail. Its HD should still wait
+    // until we actually stop there, even though no preview can be shown.
+    const missing = steps[2].name;
+    expect(missing).toMatch(/^frame-\d$/);
+    const db = path.join(catalogDir, "catalog.sqlite3");
+    const row = `asset_id IN (SELECT asset_id FROM assets WHERE stem='${missing}')`;
+    sqlite(db, `DELETE FROM preview_entries WHERE ${row}`);
     await window.reload();
+    await expect(galleryCards(window)).toHaveCount(7);
     await galleryCards(window).nth(5).dblclick();
     await expect(hd).toBeVisible({ timeout: 15_000 });
     const back = await hold(window, 5, true, "ArrowLeft");
-    for (const step of back) expect(step.src).toMatch(/(\/|%5C)previews(\/|%5C)/i);
+    expect(back.map((step) => step.name)).toEqual([steps[3].name, undefined, steps[1].name, steps[0].name, first]);
+    for (const step of back.filter((_, i) => i !== 1)) expect(step.src).toMatch(/(\/|%5C)previews(\/|%5C)/i);
     await expect(window.locator(preview)).toHaveAttribute("alt", first);
     await expect(window.locator(detail)).toHaveAttribute("src", /previews-hd/, { timeout: 15_000 });
     await expect(hd).toBeVisible({ timeout: 15_000 });
     await expect(window.locator(preview)).toHaveAttribute("src", back.at(-1).src);
+    const since = await app.evaluate(() => globalThis.rawRequests);
+    expect(since.map((file) => path.parse(file).name)).not.toContain(missing);
+    await hold(window, 3, true);
+    await expect(window.locator(preview)).toHaveAttribute("alt", missing, { timeout: 15_000 });
+    await expect(hd).toBeVisible({ timeout: 15_000 });
   } finally {
     await closeApp(app, userDataDir);
   }

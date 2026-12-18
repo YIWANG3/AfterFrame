@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from "react";
 // The first step stays immediate. A held key repeats after the OS delay,
 // while quick individual taps arrive as separate, non-repeating keydowns.
 const PAGE_GAP_MS = 120;
+// Slow system repeats can be more than 120ms apart. A held key normally
+// settles on keyup; the longer timeout only recovers a lost keyup.
+const LOST_KEYUP_MS = 450;
 
 export default function useLightboxPaging(enabled, catalog, currentId) {
   const timer = useRef(null);
@@ -36,7 +39,7 @@ export default function useLightboxPaging(enabled, catalog, currentId) {
     if (event.repeat || timer.current !== null) setFrom(currentId);
     held.current = event.repeat ? event.key : null;
     clearTimeout(timer.current);
-    timer.current = setTimeout(finish, PAGE_GAP_MS);
+    timer.current = setTimeout(finish, event.repeat ? LOST_KEYUP_MS : PAGE_GAP_MS);
   }
 
   return { step, deferDetail: enabled && from != null && from !== currentId };

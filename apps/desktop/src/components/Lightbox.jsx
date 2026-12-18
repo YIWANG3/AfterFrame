@@ -287,7 +287,9 @@ export default function Lightbox({
   const onDemandHd = useOnDemandHdPreview({
     current: currentItem,
     prefetch: [items?.[clampedIndex + 1], items?.[clampedIndex - 1]],
-    enabled: open && !previewOnly,
+    // Even a RAW with no thumbnail should not block the next photo's
+    // request in the sidecar. On release it can load HD as its base.
+    enabled: open && !deferDetail,
     catalogKey,
   });
   // Keep a paged RAW's thumbnail mounted while its cached HD decodes on
