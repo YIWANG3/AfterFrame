@@ -267,6 +267,24 @@ export function layerBox(layer, W, { measured, picture } = {}) {
   return boxWith(at, offW, offH, textShadows(layer, scale));
 }
 
+/**
+ * A text's fill as rasterText paints it: a gradient's two ends (`gradient`) or its one
+ * colour, each `{ color, opacity }`, its opacity 0 to 100 (100 where it has none). The one
+ * reading of it: editedLook's fillNearlyClear reads how clear it is drawn here.
+ */
+export function textFill(layer) {
+  if (layer.fillMode === "gradient") {
+    return {
+      gradient: true,
+      stops: [
+        { color: layer.gradientFrom, opacity: layer.gradientFromOpacity ?? 100 },
+        { color: layer.gradientTo, opacity: layer.gradientToOpacity ?? 100 },
+      ],
+    };
+  }
+  return { gradient: false, stops: [{ color: layer.fillColor, opacity: layer.fillOpacity ?? 100 }] };
+}
+
 // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
 // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
 // from the stroke ring alone (a hollow shape).
@@ -304,13 +322,14 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
     lines.forEach((ln, i) => { if (ln) offCtx.strokeText(ln, offX, lineY(i)); });
   }
 
-  if (layer.fillMode === "gradient") {
+  const fill = textFill(layer);
+  if (fill.gradient) {
     const grad = angledGradientAbout(offCtx, layer.gradientAngle ?? GRADIENT_ANGLE, tw, th, midX, midY);
-    grad.addColorStop(0, hexToRgba(layer.gradientFrom, (layer.gradientFromOpacity ?? 100) / 100));
-    grad.addColorStop(1, hexToRgba(layer.gradientTo, (layer.gradientToOpacity ?? 100) / 100));
+    fill.stops.forEach(({ color, opacity }, i) => grad.addColorStop(i, hexToRgba(color, opacity / 100)));
     offCtx.fillStyle = grad;
   } else {
-    offCtx.fillStyle = hexToRgba(layer.fillColor, (layer.fillOpacity ?? 100) / 100);
+    const [{ color, opacity }] = fill.stops;
+    offCtx.fillStyle = hexToRgba(color, opacity / 100);
   }
   lines.forEach((ln, i) => { if (ln) offCtx.fillText(ln, offX, lineY(i)); });
 

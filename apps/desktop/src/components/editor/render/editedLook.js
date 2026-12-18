@@ -13,19 +13,16 @@
 //
 // Pure: no React, no DOM.
 
+import { textFill } from "./layerRaster";
+
 /** The highest opacity (0 to 100) a text's fill is drawn at, at most, for it to keep its
  *  stroke while it is typed in: an alpha of 0.1. */
 export const CLEAR_FILL_MOST = 10;
 
 /** Whether a text's fill is (near) transparent: drawn at an opacity of CLEAR_FILL_MOST or
- *  less (a gradient's: each of its two ends), each 100 where it has none, as layerRaster
- *  draws it. */
+ *  less (a gradient's: each of its two ends), as layerRaster paints it (its textFill). */
 export function fillNearlyClear(layer) {
-  const opacity = (value) => value ?? 100;
-  const most = layer.fillMode === "gradient"
-    ? Math.max(opacity(layer.gradientFromOpacity), opacity(layer.gradientToOpacity))
-    : opacity(layer.fillOpacity);
-  return most <= CLEAR_FILL_MOST;
+  return Math.max(...textFill(layer).stops.map(({ opacity }) => opacity)) <= CLEAR_FILL_MOST;
 }
 
 /**
