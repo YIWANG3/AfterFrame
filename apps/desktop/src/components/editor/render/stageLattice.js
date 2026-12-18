@@ -24,11 +24,41 @@ export const RESIZE_SETTLE_MS = 150;
  *  The cost is on viewports past 16 MP at their DPR only: the backing up to 96 MB, not 64 (read
  *  at C6c on a page emulated at DPR 2, 30 layers in a frame: 79.4 MB at 3008 × 1692 css, 89.9
  *  MB at 3200 × 1800, and all the page's canvases 19 and 32 MiB more; 96.0 MB at 3600 × 2200,
- *  as at any viewport at or past 24 MP). There the pictures, made at the screen's density, take
- *  more of the compositor's maxBytes, and a framed artboard at the fit past 4096 px wide on the
- *  lattice, or off it past 24 MP, gets a window over it (PlanCanvas): R5's PR says what that
- *  costs. */
+ *  as at any viewport at or past 24 MP). There the pictures, made at the screen's density, are
+ *  larger, and the compositor keeps more for them (layerCacheBytesOf, R5's C6d); and a framed
+ *  artboard at the fit past 4096 px wide on the lattice, or off it past 24 MP, gets a window over
+ *  it (PlanCanvas): R5's PR says what that costs. */
 export const LAYER_CANVAS_PIXELS = 24e6;
+
+/** What the stage's compositor keeps of the layers' pictures (layerCompositor's maxBytes) on a
+ *  layer canvas of up to LAYER_CACHE_PIXELS: 96 MiB (R5's plan, risk 19). */
+export const LAYER_CACHE_BYTES = 96 * 2 ** 20;
+/** The layer canvas's px LAYER_CACHE_BYTES holds for: its budget before R5's C6c, 16 MP. */
+export const LAYER_CACHE_PIXELS = 16e6;
+
+/**
+ * What the compositor keeps (`bytes`, its maxBytes, LAYER_CACHE_BYTES by default) on a layer
+ * canvas of `px` backing px (what is on its ctx): `bytes` up to LAYER_CACHE_PIXELS, as much more
+ * past that as the canvas is larger, up to LAYER_CANVAS_PIXELS (144 MiB at 24 MP) and no more
+ * (R5's C6d; the lead's decision of 2026-12-18 on C6c's review, S2 #1). Past 16 MP the layer
+ * canvas is at the screen's density since C6c, and with it every picture of a node within its
+ * cap (its px grow as the canvas's do), but not a piece or a stand-in (canvasHelpers'
+ * MAX_CANVAS_PIXELS, layerCompositor's STAND_IN_PIXELS): a budget grown as the canvas is halves
+ * nothing that 16 MP's did not, on the same view. With 96 MiB it did (C6c's review, the probe at
+ * 3200 × 1800 css, DPR 2, 4× the fit: a text past its cap, its piece 64 MB and its stand-in 16
+ * MB, and a sticker beside it: the cache 88.2 MB, over budget, the sticker made at half the
+ * density, 2× soft on the screen, where 16 MP read 97.3 MB and 1.186×; 3200 × 1900 alike, 89.2 MB
+ * and 2×, 98.5 MB and 1.219×). The cost is on viewports past 16 MP at their DPR only, where the
+ * nodes seen and near need more than 96 MiB: at most 48 MiB more (at 24 MP). Read at C6d (A B B
+ * A against R5's eb69689a, DPR 2 emulated): that probe kept 126.1 MiB, not 84.1, at 3200 × 1800
+ * css (the sticker whole, and the stand-in of a text near the view made ahead) and 130.6, not
+ * 85.1, at 3200 × 1900, all the page's canvases as much more after a GC (+42.0, +45.5 MiB);
+ * framed, +15.4 and +17.3; G13's 30 layers in a frame at the fit, nothing; the renderer's and
+ * GPU's working sets within their spread.
+ */
+export function layerCacheBytesOf(px, bytes = LAYER_CACHE_BYTES) {
+  return (bytes * Math.min(LAYER_CANVAS_PIXELS, Math.max(LAYER_CACHE_PIXELS, px))) / LAYER_CACHE_PIXELS;
+}
 
 /** The stage's width in the screen's px: the output's box on screen (css px) at `dpr`. */
 export const stageWidthOf = (rect, dpr) => Math.round(rect.width * dpr);

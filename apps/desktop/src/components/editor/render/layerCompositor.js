@@ -66,7 +66,7 @@
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { blurOf, pressEffects, pressedBox } from "./layerShadows";
-import { RESIZE_SETTLE_MS } from "./stageLattice";
+import { LAYER_CACHE_BYTES, RESIZE_SETTLE_MS, layerCacheBytesOf } from "./stageLattice";
 import { pieceWithin } from "./stageWindow";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { editedLook } from "./editedLook";
@@ -150,11 +150,14 @@ export function textFace(layer) {
  *   pictures: Map path → picture (the stickers'), read at each compose
  *   budgetMs: how long a compose makes pictures for (one is made whatever it takes);
  *     Infinity for all of them
- *   maxBytes: what the pictures kept may hold. Past it those used least lately go; where
- *     the nodes seen need more, those furthest from the middle of what is seen are made at
- *     half the density (stats().overBudget). 96 MB (R5's plan, risk 19): at 128 MB the
- *     cache full and the stage's layer canvas (19.6 MB at 1440 × 893, DPR 2) came to more
- *     than G13 allows over C0 (128 MB) zoomed in 16 times; M2's 20 times (62.2 MB) fits
+ *   maxBytes: what the pictures kept may hold where what is on ctx (`view.area`) is up to
+ *     16 MP; past that as much more as it is larger, up to 24 MP (stageLattice's
+ *     layerCacheBytesOf, R5's C6d: the stage's layer canvas past 16 MP of viewport). Past it
+ *     those used least lately go; where the nodes seen need more, those furthest from the
+ *     middle of what is seen are made at half the density (stats().overBudget). 96 MiB
+ *     (LAYER_CACHE_BYTES; R5's plan, risk 19): at 128 MB the cache full and the stage's
+ *     layer canvas (19.6 MB at 1440 × 893, DPR 2) came to more than G13 allows over C0 (128
+ *     MB) zoomed in 16 times; M2's 20 times (62.2 MB) fits
  *   maxSide, maxPixels: a node's picture longer or larger than this is made at the density
  *     it fits at (4.2's 上限) and drawn stretched
  *   isLoaded(text, { weight, italic, family }): whether a text's face has loaded
@@ -165,7 +168,7 @@ export function textFace(layer) {
  *     (R5's C6, above), not the whole at the density it fits at, stretched; the stage's
  */
 export function createLayerCompositor({
-  pictures = new Map(), budgetMs = 6, maxBytes = 96 * 2 ** 20, maxSide = MAX_CANVAS_EDGE, maxPixels = MAX_CANVAS_PIXELS,
+  pictures = new Map(), budgetMs = 6, maxBytes = LAYER_CACHE_BYTES, maxSide = MAX_CANVAS_EDGE, maxPixels = MAX_CANVAS_PIXELS,
   isLoaded = fontLoaded, now = () => performance.now(), pieces = false,
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first
@@ -358,6 +361,8 @@ export function createLayerCompositor({
     const moving = view.now - movedAt < RESIZE_SETTLE_MS;
     let stillIn = 0;
     const area = given.area ?? { x: view.x, y: view.y, width: view.width, height: view.height };
+    // What may be kept: maxBytes, more past 16 MP of what is on ctx (R5's C6d).
+    const budget = layerCacheBytesOf(areaOfRect(area), maxBytes);
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
     const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
     const holds = given.hold === true ? () => true : given.hold ? (id) => given.hold.has(id) : () => false;
@@ -399,7 +404,7 @@ export function createLayerCompositor({
     let wanted = seen.reduce((sum, item) => sum + item.bytes, 0);
     let overBudget = false;
     for (const item of [...seen].sort((a, b) => apart(b.box, middle) - apart(a.box, middle))) {
-      if (wanted <= maxBytes) break;
+      if (wanted <= budget) break;
       wanted -= item.bytes;
       if (item.cut) settleCut(item, item.W / 2, geometryAt(item.layer, item.W / 2, item.picture, item.geometry));
       else settle(item, item.W / 2);
@@ -414,7 +419,7 @@ export function createLayerCompositor({
     // the same each compose). One past that is not made, and what it has may go: made, it
     // would push out what is wanted and be made again at the next compose (a drag's), and
     // the next frame's (the queue never empty).
-    let room = maxBytes - wanted;
+    let room = budget - wanted;
     const nearBy = drawable.filter((item) => !item.seen && apart(item.box, area) <= NEAR)
       .sort((a, b) => apart(a.box, middle) - apart(b.box, middle));
     for (const item of nearBy) {
@@ -491,7 +496,7 @@ export function createLayerCompositor({
       }
       if (record.drawn) draws += 1;
     }
-    // What was retired and not drawn from now; then, past maxBytes, those used least lately
+    // What was retired and not drawn from now; then, past the budget, those used least lately
     // first, none of those drawn now nor those near that it has room for.
     for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
     for (const item of drawable) if (item.near && item.entry) inUse.add(item.entry);
@@ -507,7 +512,7 @@ export function createLayerCompositor({
     }
     for (const id of [...draftKeys.keys()]) if (!drafts.has(id)) draftKeys.delete(id);
     for (const [key, entry] of kept) {
-      if (bytes <= maxBytes) break;
+      if (bytes <= budget) break;
       if (!inUse.has(entry)) forget(key);
     }
     // Settled: every node seen drawn from its own picture, at the density it is given (its

@@ -452,6 +452,26 @@ describe("layerCompositor", () => {
       expect(since(r, from).filter(([on, method]) => on === "c0.ctx" && method === "scale")).toEqual([["c0.ctx", "scale", 2, 2]]);
     });
 
+    it("keeps as much more past 16 MP of what is on ctx as it is larger: three halved on 16 MP are not on 24 (R5's C6d)", () => {
+      const probe = setup();
+      probe.comp.compose(probe.ctx, [node(text({ id: "x" }))], probe.view);
+      const each = probe.comp.stats().bytes;
+      const nodes = [node(text({ id: "far", x: 0.1, y: 0.1 })), node(text({ id: "middle", x: 0.5, y: 0.5, text: "Hellp" })),
+        node(text({ id: "near", x: 0.55, y: 0.6, text: "Hellq" }))];
+      // What is on ctx `px` large, of the target's shape, about its middle: all three seen.
+      const densities = (px) => {
+        const { ctx, comp, view } = setup({ maxBytes: 2.5 * each });
+        const k = Math.sqrt(px / (W * H));
+        const area = { x: (W - k * W) / 2, y: (H - k * H) / 2, width: k * W, height: k * H };
+        comp.compose(ctx, nodes, { ...view, area });
+        const { overBudget, nodes: drawn } = comp.stats();
+        return { overBudget, ...Object.fromEntries(drawn.map(({ id, density }) => [id, density])) };
+      };
+      // 3 × each against 2.5 × each: the furthest halved, as at the fit; on 24 MP 3.75 × each.
+      expect(densities(16e6)).toEqual({ overBudget: true, far: W / 2, middle: W, near: W });
+      expect(densities(24e6)).toEqual({ overBudget: false, far: W, middle: W, near: W });
+    });
+
     it("makes a picture past the cap at the density it fits at, drawn stretched, and is settled", () => {
       const { r, ctx, comp, view } = setup({ maxSide: 1000 });
       const from = r.log.length;

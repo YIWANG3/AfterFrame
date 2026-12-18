@@ -6,7 +6,10 @@ import { boardOf, patchBoard, photoOf } from "../doc/commands";
 import { createTransition } from "../doc/transition";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
 import { planDocument, stageOwnWidthOf } from "./renderPlan";
-import { LAYER_CANVAS_PIXELS, latticeStretched, latticeWidthOf, layerDensityOf, parentCornerOf, stageBoxOf, stagePlanOf, stageWidthOf } from "./stageLattice";
+import {
+  LAYER_CACHE_BYTES, LAYER_CACHE_PIXELS, LAYER_CANVAS_PIXELS, latticeStretched, latticeWidthOf, layerCacheBytesOf, layerDensityOf, parentCornerOf,
+  stageBoxOf, stagePlanOf, stageWidthOf,
+} from "./stageLattice";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
 const plan = (w, h) => ({ size: { w, h } });
@@ -119,6 +122,41 @@ describe("the layer canvas's density", () => {
     // 3600 × 2200 at 2: (7201 × 4401) px, 31.69 MP, so 2 × √(24 / 31.69).
     expect(layerDensityOf({ width: 3600, height: 2200 }, 2)).toBeCloseTo(2 * Math.sqrt(24e6 / (7201 * 4401)), 12);
     expect(layerDensityOf({ width: 3600, height: 2200 }, 2)).toBeCloseTo(1.7405, 3);
+  });
+});
+
+describe("what the stage's compositor keeps", () => {
+  // R5's C6d (the lead's decision of 2026-12-18 on C6c's review, S2 #1): 96 MiB up to 16 MP of
+  // layer canvas, as much more past that as it is larger, 144 MiB at 24 MP and no more.
+  const MiB = 2 ** 20;
+  it("is 96 MiB at and under 16 MP of layer canvas", () => {
+    expect(LAYER_CACHE_BYTES).toBe(96 * MiB);
+    expect(LAYER_CACHE_PIXELS).toBe(16e6);
+    // None; CI's window, 1024 × 681 at 1; the default's, 1440 × 889 at 2; 2560 × 1440 at 2; 16 MP.
+    for (const px of [0, 1025 * 682, 2881 * 1779, 5121 * 2881, 16e6]) expect(layerCacheBytesOf(px)).toBe(96 * MiB);
+  });
+  it("is 144 MiB at 24 MP", () => {
+    expect(layerCacheBytesOf(24e6)).toBe(144 * MiB);
+  });
+  it("grows in between in proportion to the px past 16 MP", () => {
+    expect(layerCacheBytesOf(20e6)).toBe(120 * MiB);
+    expect(layerCacheBytesOf(16e6 + 1)).toBeGreaterThan(96 * MiB);
+    // 3200 × 1800 css at 2 (More Space's whole screen), its viewport 3200 × 1756: 6401 × 3513
+    // px, 22.49 MP (184 #13d's); 3008 × 1692 (the XDR's), 6017 × 3297, 19.84 MP.
+    expect(layerCacheBytesOf(6401 * 3513)).toBeCloseTo((96 * MiB * 6401 * 3513) / 16e6, 3);
+    expect(layerCacheBytesOf(6401 * 3513) / MiB).toBeCloseTo(134.92, 2);
+    expect(layerCacheBytesOf(6017 * 3297) / MiB).toBeCloseTo(119.03, 2);
+  });
+  it("is never past 144 MiB, past 24 MP", () => {
+    // 3600 × 2200 css at 2, its viewport 3600 × 2156: the layer canvas 6331 × 3792 at 1.758,
+    // 24.007 MP (layerDensityOf's, its sides rounded up); 3600 × 2200 whole at 2; and more.
+    for (const px of [24e6 + 1, 6331 * 3792, 7201 * 4401, 1e9, Infinity]) expect(layerCacheBytesOf(px)).toBe(144 * MiB);
+  });
+  it("grows a compositor's own budget the same way, an unbounded one unbounded", () => {
+    expect(layerCacheBytesOf(8e6, 1000)).toBe(1000);
+    expect(layerCacheBytesOf(20e6, 1000)).toBe(1250);
+    expect(layerCacheBytesOf(30e6, 1000)).toBe(1500);
+    expect(layerCacheBytesOf(30e6, Infinity)).toBe(Infinity);
   });
 });
 
