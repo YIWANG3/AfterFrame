@@ -202,3 +202,15 @@ test("description vocabulary cannot cross catalogs", async () => {
   } });
   await assert.rejects(call("semantic-vocabulary", "A"), /Catalog changed/);
 });
+
+test("strong search sends typed options on stdin and returns whether a match was scored", async () => {
+  const commands = createSidecarCommands(null, async (argv, _timeout, { input }) => {
+    assert.deepEqual(argv, ["semantic-search", "--scoped"]);
+    assert.deepEqual(JSON.parse(input.toString()), { query: "cat", scope: { strongOnly: true } });
+    return { ids: [], hasIndex: true, scored: true };
+  });
+  const { call } = setup(commands);
+  const search = (scope) => call("semantic-search", { id: "1", query: "cat", catalogPath: "A", scope });
+  for (const bad of [{ strongOnly: "true" }, { strong_only: true }, []]) await assert.rejects(search(bad), /Invalid/);
+  assert.deepEqual(await search({ strongOnly: true }), { ids: [], hasIndex: true, scored: true });
+});

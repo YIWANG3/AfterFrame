@@ -6,7 +6,7 @@ import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
-export default function SemanticSearch({ catalogPath, initial, scope, onClose, onFound }) {
+export default function SemanticSearch({ catalogPath, initial, initialStrong = false, scope, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
   const active = useRef(null);
   function cancel() {
@@ -20,6 +20,7 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
     onClose();
   }
   const [within, setWithin] = useState(false);
+  const [strongOnly, setStrongOnly] = useState(initialStrong);
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -36,6 +37,8 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
   const [interpret, setInterpret] = useState(true);
   const parsed = useMemo(() => parseDescription(description, facets), [description, facets]);
 
+  const metadataOnly = interpret && parsed?.scene === "";
+
   async function submit() {
     const query = description.trim();
     if (!query || active.current) return;
@@ -50,13 +53,17 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
       const intent = interpret && match ? { filters: match.filters, make: match.make, scene: match.scene } : null;
       const options = within && scope ? { ...scope } : {};
       if (intent) options.intent = intent;
-      const { ids, hasIndex } = await api.semanticSearch({
+      const filtersOnly = intent?.scene === "";
+      if (strongOnly && !filtersOnly) options.strongOnly = true;
+      const { ids, hasIndex, scored } = await api.semanticSearch({
         id, catalogPath, query, scope: Object.keys(options).length ? options : undefined,
       });
       if (active.current !== id) return;
-      if (ids.length) onFound({ ids, description: query, metadataOnly: intent?.scene === "" });
+      if (ids.length) onFound({ ids, description: query, metadataOnly: filtersOnly, strongOnly: options.strongOnly });
       else if (!hasIndex) setError("empty");
-      else setError(intent ? "emptyFilters" : "emptyScope");
+      else if (options.strongOnly && (scored || intent || (within && scope))) {
+        setError(intent || (within && scope) ? "emptyStrongFiltered" : "emptyStrong");
+      } else setError(intent ? "emptyFilters" : within && scope ? "emptyScope" : "empty");
     } catch {
       if (active.current === id) setError("error");
     } finally {
@@ -116,7 +123,14 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
             )}
           </div>
         )}
-        <p className="mt-3 text-[11px] leading-relaxed text-muted">{t("hint")}</p>
+        {!metadataOnly && (
+          <label className="mt-3 flex items-center gap-2 text-xs text-text">
+            <input type="checkbox" className="accent-accent" checked={strongOnly} disabled={busy}
+              onChange={(event) => { setStrongOnly(event.target.checked); setError(null); }} />
+            {t("strongOnly")}
+          </label>
+        )}
+        {!metadataOnly && <p className="mt-3 text-[11px] leading-relaxed text-muted">{t(strongOnly ? "strongHint" : "hint")}</p>}
         {error && <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>}
       </div>
     </Modal>

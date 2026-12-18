@@ -25,6 +25,53 @@ async function pick(app, w, folder) {
   await model.getByRole("button", { name: "Import folder…", exact: true }).click();
 }
 
+test("strong matches can be empty and the wider search remains available", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-strong" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.keyboard.press("Escape");
+    const open = w.getByTestId("semantic-open");
+    const dialog = w.getByTestId("semantic-dialog");
+    const input = dialog.getByRole("textbox");
+    const toggle = dialog.getByRole("checkbox", { name: "Only show strong matches" });
+    await open.click();
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
+    await input.fill("梵高自画像");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos", { timeout: 30_000 });
+    await w.keyboard.press("Escape");
+    await settings(w);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    await open.click();
+    await toggle.check();
+    await input.fill("梵高自画像");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await open.click();
+    await expect(toggle).toBeChecked();
+    await input.fill("snowy mountains over a lake");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No strong matches", { timeout: 30_000 });
+    if (shot) await w.screenshot({ path: path.join(shot, "relevance.png") });
+    await toggle.uncheck();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(13);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("keyword search still works with no model and a failed or cancelled offline import leaves no weights", async () => {
   const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "semantic-absent" });
   try {
@@ -313,6 +360,56 @@ test("current view and MCP rank within the scope before taking the nearest 100",
     await expect(galleryCards(w).first()).toContainText("001-red");
     await w.getByRole("button", { name: "Back to previous search" }).click();
     await expect(keyword).toHaveValue("001-red");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("automatic indexing, current view, description filters and strong matches work together", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-integrated" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByTestId("semantic-auto").getByRole("switch").click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    const keyword = w.locator("[data-toolbar-search]");
+    await keyword.fill("B0016108");
+    await expect(galleryCards(w)).toHaveCount(1);
+    const open = w.getByTestId("semantic-open");
+    await open.click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
+    const strong = dialog.getByRole("checkbox", { name: "Only show strong matches" });
+    const input = dialog.getByRole("textbox");
+    await within.check();
+    await input.fill("2025年用佳能拍的五星照片");
+    await expect(strong).toHaveCount(0);
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match these filters. Try widening the search", { timeout: 30_000 });
+    await input.fill("2025年用佳能拍的五星城市天际线");
+    await strong.check();
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No strong matches in this selection", { timeout: 30_000 });
+    await input.fill("2025年用哈苏拍的四星以上的梵高自画像");
+    await expect(dialog).toContainText("Scene · 梵高自画像");
+    await expect(strong).toBeChecked();
+    if (shot) await w.screenshot({ path: path.join(shot, "combined.png") });
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await w.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(keyword).toHaveValue("B0016108");
+    await open.click();
+    await input.fill("2025年用佳能拍的五星照片");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("0Y1A6707");
   } finally {
     await closeApp(app, userDataDir);
   }

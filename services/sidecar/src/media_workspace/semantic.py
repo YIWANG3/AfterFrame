@@ -31,6 +31,9 @@ from .metadata import iso_mtime, quick_fingerprint
 # downloads, custom code, pickle deserialization or model discovery.
 REVISION = "f26904860903e70e050b8f48255e5f48401816e9"
 MODEL = f"chinese-clip-b16-u8:{REVISION}:1"
+# A conservative cosine floor for the pinned Chinese-CLIP weights. Revisit
+# when the model or preprocessing changes. This is not a probability.
+_STRONG_COSINE = 0.40
 FILES = (
     ("onnx/model_uint8.onnx", 190213447, "af7e63ff546c8c0dc8aab1b35b81e0ef30ddcd4a2c2c6789a2c1f024e0416107"),
     ("tokenizer.json", 439124, "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839"),
@@ -330,9 +333,12 @@ def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | N
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    allowed = {"intent", "status", "search", "filters", "base", "collectionId", "includeDescendants", "similarTo"}
+    allowed = {"strongOnly", "intent", "status", "search", "filters", "base", "collectionId", "includeDescendants", "similarTo"}
     if scope is not None and (not isinstance(scope, dict) or scope.keys() - allowed):
         raise ValueError("Invalid semantic search scope")
+    strong_only = (scope or {}).get("strongOnly", False)
+    if not isinstance(strong_only, bool):
+        raise ValueError("Invalid strongOnly option")
     intent = (scope or {}).get("intent", {})
     condition, values = _description_conditions(intent)
     scene = intent.get("scene", query).strip()
@@ -340,7 +346,7 @@ def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | N
         raise ValueError("Invalid scene")
     if not scene and not condition.strip():
         raise ValueError("Missing description filters")
-    view = {k: v for k, v in (scope or {}).items() if k != "intent"}
+    view = {k: v for k, v in (scope or {}).items() if k not in ("intent", "strongOnly")}
     if view:
         view_condition, view_values = _within_view(connection, view)
         condition += view_condition
@@ -356,17 +362,19 @@ def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | N
         ids = [row[0] for row in connection.execute(
             "SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition
             + " ORDER BY assets.meta_capture_time DESC, assets.asset_id LIMIT 100", (*_PARAMS, *values))]
-        return {"ids": ids, "hasIndex": bool(ids) or has_index()}
+        return {"ids": ids, "hasIndex": bool(ids) or has_index(), "scored": False}
 
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition,
                               (*_PARAMS, *values))
     try:
         first = rows.fetchmany(512)
         if not first:
-            return {"ids": [], "hasIndex": has_index()}
+            return {"ids": [], "hasIndex": has_index(), "scored": False}
+        scored = False
         target = Encoder().text(scene)
 
         def scores():
+            nonlocal scored
             for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
                 valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
                 if not valid:
@@ -376,9 +384,12 @@ def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | N
                     norms = np.linalg.norm(matrix, axis=1)
                     dots = matrix @ target
                 for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
-                    if np.isfinite(norm) and norm > 0:
-                        yield (-float(dot / norm), key)
+                    if np.isfinite(norm) and norm > 0 and np.isfinite(dot):
+                        scored = True
+                        similarity = float(dot / norm)
+                        if not strong_only or similarity >= _STRONG_COSINE:
+                            yield (-similarity, key)
 
-        return {"ids": [key for _, key in heapq.nsmallest(100, scores())], "hasIndex": True}
+        return {"ids": [key for _, key in heapq.nsmallest(100, scores())], "hasIndex": True, "scored": scored}
     finally:
         rows.close()

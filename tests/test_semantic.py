@@ -102,7 +102,7 @@ class SemanticTests(unittest.TestCase):
                 SELECT ?,model,vector,fingerprint,file_size,modified_time FROM asset_semantic WHERE asset_id='a'""", (key,))
         self.assertNotIn("c", semantic.search(self.db, "orange"))
         self.assertEqual(semantic.search_result(self.db, "orange", scope={"search": "no-such-file"}),
-                         {"ids": [], "hasIndex": True})
+                         {"ids": [], "hasIndex": True, "scored": False})
         view = {"collectionId": "root", "base": {"status": "rated"}}
         self.assertEqual(semantic.search(self.db, "orange", scope=view), ["c"])
         self.assertEqual(semantic.search(self.db, "orange", scope={**view, "includeDescendants": False}), [])
@@ -149,6 +149,39 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(semantic.search(self.db, "Hasselblad", scope={"intent": {
             "make": "Hasselblad", "scene": ""}}), ["b", "a"])
         self.factory.assert_not_called()
+
+    def test_semantic_scope_input_must_be_bounded_and_structured(self):
+        from io import BytesIO
+
+        from media_workspace import cli
+        for raw in (b"[]", b"{}", b'{"scope":[],"query":"a"}', b'{"scope":{},"query":9}'):
+            with self.assertRaises(ValueError):
+                cli._read_semantic_scope(BytesIO(raw))
+        payload = b'{"scope":{"strongOnly":true},"query":"cat"}'
+        self.assertEqual(cli._read_semantic_scope(BytesIO(payload)), ("cat", {"strongOnly": True}))
+        with patch.object(cli, "_MAX_SEMANTIC_INPUT", 20), self.assertRaisesRegex(ValueError, "too large"):
+            cli._read_semantic_scope(BytesIO(payload))
+
+    def test_strong_search_reports_empty_index_and_rejects_bad_options(self):
+        self.assertEqual(semantic.search_result(self.db, "sky", scope={"strongOnly": True}),
+                         {"ids": [], "hasIndex": False, "scored": False})
+        for scope in ({"strong_only": True}, {"strongOnly": 1}, {"strongOnly": "true"}, []):
+            with self.assertRaises(ValueError):
+                semantic.search(self.db, "sky", scope=scope)
+        self.factory.assert_not_called()
+
+    def test_strong_only_keeps_the_rank_and_can_return_no_matches(self):
+        self.index()
+        self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
+                            [(vector(4, 9), "a"), (vector(4, 10), "b"), (vector(9, 1), "c")])
+        self.assertEqual(semantic.search(self.db, "橙色"), ["c", "a", "b"])
+        self.assertEqual(semantic.search(self.db, "橙色", scope={"strongOnly": True}), ["c", "a"])
+        self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 1),))
+        self.assertEqual(semantic.search(self.db, "orange", scope={"strongOnly": True}), [])
+        self.assertEqual(semantic.search(self.db, "orange"), ["a", "b", "c"])
+        self.assertTrue(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
+        self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 0),))
+        self.assertFalse(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
 
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()

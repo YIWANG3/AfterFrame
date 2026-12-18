@@ -698,7 +698,7 @@ def build_parser() -> argparse.ArgumentParser:
     semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
     semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
-    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and gallery scope on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and search options (view, intent, strongOnly) on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])

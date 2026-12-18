@@ -2492,6 +2492,7 @@ export default function App() {
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           scope={workspace.semanticScope}
+          initialStrong={workspace.reference?.strongOnly}
           onClose={() => setSemanticCatalog(null)}
           onFound={(result) => {
             if (workspaceRef.current.info?.catalogPath !== semanticCatalog) return;
