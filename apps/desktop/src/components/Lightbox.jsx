@@ -559,10 +559,9 @@ export default function Lightbox({
     }, { previewDuringMotion: true });
   }
 
-  // Synchronously reset image display state — must be called in the same
-  // batch as any state change that swaps the displayed image so the first
-  // render after the swap already has loadState="loading" (image hidden).
-  function resetImageState() {
+  // Read the current paging state when the asset changes. Releasing the
+  // key on the same asset must not reset the view or its fallback index.
+  const resetImageState = useEffectEvent(() => {
     setNaturalSize(null);
     fitScaleRef.current = 1;
     viewRef.current = null;
@@ -582,7 +581,7 @@ export default function Lightbox({
     setPagedRawId(previewOnly && currentItem?.asset_type === "raw" ? currentItem.asset_id : null);
     activePointerIdRef.current = null;
     setDragging(false);
-  }
+  });
 
   // Only show "Loading..." text after a delay to avoid flicker on fast loads
   useEffect(() => {
