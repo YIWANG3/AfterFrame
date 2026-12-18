@@ -510,6 +510,43 @@ describe("when it is drawn", () => {
       expect(hook).toMatchObject({ status: "ready", from: "whole" });
     });
 
+    // Split left while the block is decoded (another tool opened): the decode goes on, and
+    // back in Split it is waited for, not begun again.
+    it("back in Split while its block is still decoded: that decode is waited for, not another, and drawn of", async () => {
+      const decoded = held();
+      const decodeBlock = vi.fn(() => decoded.promise);
+      props.env = { ...props.env, decodeBlock };
+      await show(tight());
+      expect(decodeBlock).toHaveBeenCalledTimes(1);
+      await show({ active: false });
+      await show({ active: true });
+      expect(decodeBlock).toHaveBeenCalledTimes(1);
+      expect(hook).toMatchObject({ status: "drawing", generation: 0 });
+      const [, block] = decodeBlock.mock.calls[0];
+      const raster = canvasOf(block.size.w, block.size.h, { block: true });
+      await act(async () => decoded.resolve(raster));
+      expect(draws.at(-1).picture).toMatchObject({ base: raster, toS1: blockToS1(block) });
+      expect(hook).toMatchObject({ status: "ready", generation: 1, from: "block", soft: null });
+    });
+
+    // The decode back while Split is away: the block is kept, and back in Split the picture
+    // is drawn of it at once ("stored"), not decoded again.
+    it("back in Split after its block was decoded while away: drawn of the block kept, not decoded again", async () => {
+      const decoded = held();
+      const decodeBlock = vi.fn(() => decoded.promise);
+      props.env = { ...props.env, decodeBlock };
+      await show(tight());
+      await show({ active: false });
+      const [, block] = decodeBlock.mock.calls[0];
+      const raster = canvasOf(block.size.w, block.size.h, { block: true });
+      await act(async () => decoded.resolve(raster));
+      expect(hook.status).toBeNull();
+      await show({ active: true });
+      expect(decodeBlock).toHaveBeenCalledTimes(1);
+      expect(draws.at(-1).picture).toMatchObject({ base: raster, toS1: blockToS1(block) });
+      expect(hook).toMatchObject({ status: "ready", generation: 1, from: "stored", soft: null });
+    });
+
     it("draws the photo whole where the block's decode fails", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       props.env = { ...props.env, decodeBlock: async () => { throw new Error("no"); } };

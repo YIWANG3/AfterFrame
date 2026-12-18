@@ -1257,11 +1257,17 @@ async function writeTurned(file, upright, orientation) {
 }
 
 // The photo cropped to `crop` (the document's geometry, loaded as an undo would), with
-// `more` of the geometry (an angle), and Split on it again.
-async function cropInSplit(crop, more = {}) {
+// `more` of the geometry (an angle), and Split on it again. With `since` (the generation of
+// the picture before), the crop's picture is drawn in Split before it is left: the decode
+// it starts is then over and its picture kept across Crop and back. Without, that decode
+// can come back while Crop is up, and Split, back, draws of the block kept ("stored")
+// rather than of the decode it waited for ("block"), as a slow machine did (CI on GitHub's
+// macOS VM, 2026-12-17).
+async function cropInSplit(crop, more = {}, since = null) {
   const doc = await backdoor("getDocument");
   Object.assign(doc.artboards[0].children.find(({ id }) => id === "photo").geometry, { crop, ...more });
   await backdoor("loadDocument", doc);
+  if (since !== null) await pictureDrawn(since);
   await openTool(ctx.window, "crop");
   await openTool(ctx.window, "split");
   await expect.poll(async () => (await split()).windows, { timeout: 10_000 }).toBeTruthy();
@@ -1287,7 +1293,7 @@ async function tightCropInEachOrientation(label, from) {
     await openSplit(photo);
     await pictureDrawn();
     const { generation } = (await split()).picture;
-    await cropInSplit(TURNED_CROP);
+    await cropInSplit(TURNED_CROP, {}, generation);
     await pictureDrawn(generation);
     expect((await split()).picture.from, what).toBe(from);
     const stage = await stageRaw();
