@@ -87,6 +87,22 @@ function landings(log, all = log) {
   return out;
 }
 
+// Where the words of each node a log draws on the target are put there, in the target's px:
+// its picture's corner (landings') and each fillText on that picture's canvas, [words, x, y].
+// Of pictures drawn at their corner (no shadows).
+function wordsOnTarget(log) {
+  const corners = landings(log);
+  return drawnOnTarget(log).map((name, i) => log.filter(([on, method]) => on === `${name}.ctx` && method === "fillText")
+    .map(([, , words, x, y]) => [words, corners[i][0] + x, corners[i][1] + y]));
+}
+// A depth for recorder `r` (4 × 4) over the target, as the stage's (4.5).
+function depthOf(r) {
+  const canvas = r.document.createElement("canvas");
+  canvas.width = 4;
+  canvas.height = 4;
+  return { field: { canvas, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
+}
+
 describe("layerCompositor", () => {
   const LAYERS = [
     text({ id: "a", text: "Two\nlines", align: "left", strokeEnabled: true, strokeWidth: 3, underline: true }),
@@ -627,6 +643,61 @@ describe("layerCompositor", () => {
       expect(comp.stats().nodes[0]).toMatchObject({ density: W, stale: true });
     });
 
+    // Where its editor is put (PlanCanvas's placeTyped, by stats' box) and where its words are
+    // drawn, the stroke's room about them gone: where they are with it. The stroke widens its
+    // picture by whole px each way (layerRaster's textGeometry), so the part of a px an unturned
+    // text is put on a whole px by is the same. At 1e-9 px.
+    it("puts its block and its words where they are with its stroke and its shadows, in each alignment: its editor stays where it was", () => {
+      const at9 = (v) => (Array.isArray(v) ? v.map(at9) : typeof v === "number" ? Math.round(v * 1e9) / 1e9 : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, at9(x)])) : v);
+      const composed = (layer, editing) => {
+        const { r, ctx, comp } = setup();
+        const from = r.log.length;
+        comp.compose(ctx, [node(layer)], { width: W, height: H, x: 10.3, y: 4.6, editing });
+        return { box: at9(comp.stats().nodes[0].box), log: since(r, from) };
+      };
+      for (const align of ["left", "center", "right"]) {
+        for (const strokeWidth of [3, 7.3]) {
+          const what = `${align}, a stroke ${strokeWidth} wide`;
+          const fields = { id: "t", text: "Two\nlines", align, strokeWidth, x: 0.40013, y: 0.5507 };
+          const typed = composed(full(fields), "t");
+          expect(effects(typed.log), what).toEqual([]);
+          // Its block where it is with all three (its shadows pressed under it).
+          expect(typed.box, what).toEqual(composed(full(fields), null).box);
+          // Its words where they are with its stroke (a picture drawn at its corner, as the plain one).
+          const stroked = composed(full({ ...fields, shadow: false, glow: false }), null);
+          expect(effects(stroked.log).length, what).toBeGreaterThan(0);
+          expect(stroked.box, what).toEqual(typed.box);
+          const words = at9(wordsOnTarget(typed.log));
+          expect(words.flat().map(([line]) => line), what).toEqual(["Two", "lines"]);
+          expect(words, what).toEqual(at9(wordsOnTarget(stroked.log)));
+        }
+      }
+    });
+
+    // Behind the subject (4.5): its occluded canvas is made of the picture in that look, and of
+    // the one with effects again once it is not typed in (that picture kept, the canvas built
+    // again each way).
+    it("draws it behind the subject in that look; with them again once it is not, from its picture kept", () => {
+      const { r, ctx, comp } = setup();
+      const view = { width: W, height: H, depth: depthOf(r) };
+      const nodes = [node(full({ id: "t", zPosition: 0.5 }))];
+      let from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      const before = onTarget(since(r, from));
+      expect(effects(since(r, from)).length).toBeGreaterThan(0);
+      expect(comp.stats()).toMatchObject({ rasters: 1, occlusionBuilds: 1 });
+      from = r.log.length;
+      comp.compose(ctx, nodes, { ...view, editing: "t" });
+      expect(comp.stats().nodes[0].occluded).toBe(true);
+      expect(effects(since(r, from))).toEqual([]);
+      expect(comp.stats()).toMatchObject({ rasters: 2, occlusionBuilds: 2 });
+      from = r.log.length;
+      comp.compose(ctx, nodes, view);
+      expect(comp.stats()).toMatchObject({ rasters: 2, occlusionBuilds: 3 });
+      expect(comp.stats().nodes[0].occluded).toBe(true);
+      expect(onTarget(since(r, from))).toEqual(before);
+    });
+
     it("draws a sticker named as typed in as it is: it has no such look", () => {
       const { r, ctx, comp, view } = setup();
       const nodes = [node(sticker({ id: "s", ...glow, ...shadow }))];
@@ -807,13 +878,6 @@ describe("layerCompositor", () => {
   });
 
   describe("behind the subject (4.5)", () => {
-    const depthOf = (r) => {
-      const canvas = r.document.createElement("canvas");
-      canvas.width = 4;
-      canvas.height = 4;
-      return { field: { canvas, fw: 4, fh: 4 }, matrix: [W / 4, 0, 0, 0, H / 4, 0, 0, 0, 1], placement: [1, 0, -1, 0, 1, -1, 0, 0, 1], feather: 0.1, clip: null };
-    };
-
     it("keeps what it made near the area seen while what is seen and what it hides are past maxBytes with it: not made again each compose", () => {
       const probe = setup();
       probe.comp.compose(probe.ctx, [node(text({ id: "x" }))], probe.view);
