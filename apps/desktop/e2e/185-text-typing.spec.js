@@ -13,7 +13,8 @@
 // ⌘Z takes back the typing whole also where the page measures the words at each key (13).
 // From R5's C5c (14 to 18) a text typed in is drawn without its shadow, glow and stroke until
 // it is done, as Sketch does (a clear fill keeps its stroke), in a frame too, and one changed
-// meanwhile (an agent, a panel number scrubbed) is drawn once it is done.
+// meanwhile (an agent, a panel number scrubbed) is drawn once it is done. A fill whose colour
+// is "transparent" (the Ghost preset's) is a clear one: it keeps its stroke too (20).
 // R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
@@ -1179,4 +1180,59 @@ test("19: a text past the cap typed in at 10× is a piece at the stage's density
   expect(worst.bottom, "and down").toBeLessThanOrEqual(1 / dpr);
   await ctx.window.keyboard.press("Escape");
   await expect(editorOf("t")).toHaveCount(0);
+});
+
+// ── 20: a typed text whose fill is "transparent" (the Ghost preset's) ──────────
+
+// The Ghost preset (textState.js) is a fill of the colour "transparent" at an opacity of 100,
+// and a stroke. Since main's #662 hexToRgba paints that colour clear at any opacity, so its
+// letters are hollow; typed in, it keeps its stroke as 15's clear fill does (editedLook reads
+// how clear the fill is drawn off layerRaster's textFill). Until that read the colour (R5's
+// "a typed text whose fill is transparent keeps its stroke"), its stroke was taken off while it
+// was typed in and nothing of its words was seen: the stroke read 0. Its letters are never
+// black (hexToRgba before #662 filled them black): no px near black (each channel under 30) on
+// the stage before, typed in and left, where the photo (grey 90) and the effects' colours have
+// none. FX's colours (#15's shape), not the preset's white stroke, so inksOf tells them apart.
+const nearBlack = ({ data }) => {
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) if (Math.max(data[i], data[i + 1], data[i + 2]) < 30) n += 1;
+  return n;
+};
+
+test("20: a text whose fill is \"transparent\" (the Ghost preset's) keeps its stroke while it is typed in, its shadow not; its letters never black", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await putLayers([fxText("t", { fillColor: "transparent", fillOpacity: 100, glow: false })]);
+  await still();
+  const area = await fxArea("t");
+  const seen = await shot(area);
+  const before = { ...inksOf(seen), black: nearBlack(seen) };
+  note("20 before", { ...before, window: await ctx.window.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]) });
+  expect(before.stroke, "its stroke").toBeGreaterThan(0);
+  expect(before.shadow, "its shadow").toBeGreaterThan(0);
+  expect(before.black, "its letters not black").toBe(0);
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    await ctx.window.keyboard.type(" world");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect((await layerCanvas()).drafts).toEqual({ t: "Hello world" });
+    const shown = await shot(area);
+    const typing = { ...inksOf(shown), black: nearBlack(shown) };
+    note("20 typed", typing);
+    expect(typing.stroke, "its stroke while typed in").toBeGreaterThan(0);
+    expect(typing.shadow, "no shadow while typed in").toBe(0);
+    expect(typing.black, "its letters not black while typed in").toBe(0);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
+  await still();
+  const left = await shot(area);
+  const apart = difference(seen, left);
+  note("20 left against before (RGB)", { mean: round(apart.mean, 4), max: apart.max, black: nearBlack(left) });
+  expect(nearBlack(left), "its letters not black once left").toBe(0);
+  expect(apart.max, "left as it was").toBe(0);
 });
