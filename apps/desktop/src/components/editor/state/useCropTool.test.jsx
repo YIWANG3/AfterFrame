@@ -102,7 +102,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
   const {
-    editorState: { quarterTurns }, editorStateRef, geometryRef, apply, record, recordGeometry, mapHistory,
+    editorState: { quarterTurns }, editorStateRef, geometryRef, editRef, apply, record, recordGeometry, mapHistory,
     baseSnapshotRef, setPhoto,
   } = edits;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
@@ -113,7 +113,7 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const crop = useCropTool({
     open, previewSource: source, transformedPreview, viewportSize: size, placement: getBasePlacement(size, transformedPreview),
     viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
-    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef,
+    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef, editRef,
     commitCurrent: () => {
       calls.push("commit");
       edits.commitCurrent();

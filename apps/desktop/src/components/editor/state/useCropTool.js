@@ -16,7 +16,7 @@ import { useViewportWheel } from "./useViewportWheel";
 export function useCropTool({
   open, previewSource, transformedPreview, viewportSize, placement,
   viewportRef, editorStateRef, cropViewRef, setCropView, pointFromClient,
-  apply, record, recordGeometry, commitCurrent, geometryRef, view,
+  apply, record, recordGeometry, commitCurrent, geometryRef, editRef, view,
 }) {
   const pointerStateRef = useRef(null);
   const angleDragStartRef = useRef(null);
@@ -43,7 +43,9 @@ export function useCropTool({
   }
 
   // A drag, from the state it begins in: a window made another size in the middle of
-  // it changes where that is on screen, and nothing of it.
+  // it changes where that is on screen, and nothing of it. And from the document it
+  // begins on (`from`), which a camera's margins are worked out from on every move: an
+  // undo in the middle of it has another step under it (transition.writeState).
   function beginDrag(event, mode, more) {
     event.preventDefault();
     if (!placement) return;
@@ -53,6 +55,7 @@ export function useCropTool({
       pointerId: event.pointerId,
       source: previewSource,
       state: cloneState(editorStateRef.current),
+      from: editRef.current.doc,
       edit: currentEdit(),
       ...more,
     };
@@ -75,10 +78,10 @@ export function useCropTool({
     const point = pointFromClient(event.clientX, event.clientY);
     // Another rendition of the photo came in the middle of it: the crop it began with is
     // in fractions of the one before. It goes on from the crop carried over to this one
-    // (useCarriedCrop).
+    // (useCarriedCrop), and from the document that is on it.
     if (drag.source !== previewSource) {
       Object.assign(drag, {
-        source: previewSource, state: cloneState(editorStateRef.current), edit: currentEdit(), point, carried: true,
+        source: previewSource, state: cloneState(editorStateRef.current), from: editRef.current.doc, edit: currentEdit(), point, carried: true,
       });
     }
     // On the photo as the drag has it turned: an undo in the middle of it can show it
@@ -87,7 +90,7 @@ export function useCropTool({
     const placed = getBasePlacement(viewportSize, preview);
     put(apply, drag.state, drag.mode === "image-pan"
       ? panCrop(drag.edit, point.x - drag.point.x, point.y - drag.point.y, preview, placed)
-      : resizeCrop(drag.edit, drag.handle, point, drag.state, preview, placed), { stash: !drag.moved });
+      : resizeCrop(drag.edit, drag.handle, point, drag.state, preview, placed), { stash: !drag.moved, from: drag.from });
     drag.moved = true;
   }
 
