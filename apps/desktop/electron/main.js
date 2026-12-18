@@ -373,6 +373,7 @@ services.set("pipeline", createImportPipeline({
   tasks,
   people: services.people,
   annotation: services.annotation,
+  semantic,
   readAppSettings,
   getCatalogPath: catalog.path,
   announce: (jobId, jobType) => {

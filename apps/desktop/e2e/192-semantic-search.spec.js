@@ -129,6 +129,38 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
   }
 });
 
+test("automatic indexing is opt-in per library and picks up a new RAW without a second full pass", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-auto" });
+  const { app, window: w, userDataDir, catalogDir, mcpPort } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    const toggle = w.getByTestId("semantic-auto").getByRole("switch");
+    const index = w.getByTestId("semantic-index");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(index).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    const folder = path.join(userDataDir, "new-raw");
+    fs.mkdirSync(folder);
+    fs.copyFileSync(path.join(__dirname, "fixtures/raw/luna-evening.dng"), path.join(folder, "next.dng"));
+    expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 45_000 });
+    const db = path.join(catalogDir, "catalog.sqlite3");
+    expect(sqlite(db, "SELECT group_concat(n, ',') FROM (SELECT json_extract(result_json, '$.indexed') n FROM jobs WHERE job_type='semantic' ORDER BY rowid)")).toBe("13,1");
+    if (shot) await w.screenshot({ path: path.join(shot, "automatic.png") });
+    await index.getByRole("button", { name: "Clear index" }).click();
+    await w.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(index).toContainText("Indexed 0 of 14");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("a standalone RAW with a thumbnail is eligible even with its original offline", async () => {
   test.setTimeout(120_000);
   const { app, window: w, userDataDir, catalogDir, mcpPort } = await launchApp({

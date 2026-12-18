@@ -91,6 +91,7 @@ export default function useJobs(bridgeRef) {
     // Generic finish event — App-level consumers (annotation toast/cache,
     // activity center) react to this.
     if (known !== knownActiveRef.current) return;
+    if (["import", "preview", "watched_scan", "semantic"].includes(meta.jobType)) window.dispatchEvent(new Event("semantic:changed"));
     const finished = { ...(final || {}), jobType: meta.jobType, jobId: meta.jobId, finishedAtMs: Date.now() };
     setFinishedJobs((queue) => [...queue, finished]);
   }

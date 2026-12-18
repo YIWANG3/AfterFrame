@@ -804,8 +804,8 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
-    semanticStatus(counts = false) {
-      return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
+    semanticStatus(counts = false, changes = false) {
+      return callJson(["semantic-status", ...(counts ? ["--counts"] : []), ...(changes ? ["--changes"] : [])]);
     },
     clearSemanticIndex() {
       return callJson(["clear-semantic-index"]);

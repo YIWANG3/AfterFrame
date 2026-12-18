@@ -267,7 +267,7 @@ function createTaskStarters({
     return { ...formatJobStatus(job), missing: status?.missing || 0 };
   }
 
-  // Manual requests only. Reject a second request explicitly, rather than
+  // Reject a second request explicitly, rather than
   // pretending its selection was added to the running (or paused) job.
   // A catalog switch waits only for the queued-row → spawn handoff.
   // Detached jobs in previous catalogs still use the shared model.
@@ -299,10 +299,13 @@ function createTaskStarters({
     }
   }
 
-  async function startSemanticTask(checkCatalog) {
-    if ((await latestJobStatus("semantic")).active) return { busy: true };
+  async function startSemanticTask(checkCatalog, { auto = false } = {}) {
+    if ((await latestJobStatus("semantic")).active || semanticLaunch) return { busy: true };
     checkCatalog();
-    return formatJobStatus(await launchSemantic(() => createJob("semantic", {})));
+    return formatJobStatus(await launchSemantic(() => {
+      checkCatalog();
+      return createJob("semantic", {}, { priority: auto ? PRIORITY.auto : PRIORITY.user });
+    }));
   }
 
   let startingOcr = false;

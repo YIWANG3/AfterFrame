@@ -33,7 +33,7 @@ beforeEach(() => {
   const events = { addEventListener() {}, removeEventListener() {} };
   const document = { ...events, nodeType: 9 };
   vi.stubGlobal("document", document);
-  vi.stubGlobal("window", { ...events, document, HTMLIFrameElement: class {}, setTimeout });
+  vi.stubGlobal("window", { ...events, document, dispatchEvent: vi.fn(), HTMLIFrameElement: class {}, setTimeout });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   root = createRoot({ ...events, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document });
 });
@@ -55,6 +55,8 @@ it("delivers Verify Files and both other completions once when React batches all
   expect(finished.map((job) => job.jobId)).toEqual(["v", "e", "p"]);
   expect(finished[0]).toMatchObject({ status: "succeeded", result: { checked: 14 } });
   expect(jobs.lastFinishedJob.jobId).toBe("p");
+  expect(window.dispatchEvent).toHaveBeenCalledTimes(1);
+  expect(window.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "semantic:changed" }));
 });
 
 it("discards completions on a catalog switch, including any still in flight", async () => {

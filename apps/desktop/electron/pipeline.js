@@ -46,6 +46,7 @@ function createImportPipeline({
   tasks,
   people,
   annotation,
+  semantic,
   readAppSettings,
   getCatalogPath,
   announce = () => {},
@@ -293,6 +294,15 @@ function createImportPipeline({
     }
 
     const pendingLeft = await followUp(active, importing);
+    if (semantic && !importing && !queue.length && !active.some((job) =>
+      ["import", "preview", "watched_scan", "semantic"].includes(job.job_type))) {
+      try {
+        const status = await semantic.catchUp();
+        if (status?.jobId) announce(status.jobId, "semantic");
+      } catch (error) {
+        log.warn?.("[pipeline] semantic update failed:", error?.message || error);
+      }
+    }
     if (active.length > 0 || pendingLeft || queue.length > 0 || filings.size || deferred.size > 0) armTimer();
     else disarmTimer();
   }
@@ -398,6 +408,7 @@ function createImportPipeline({
     importStarted,
     deferUntilImportsEnd,
     jobResumed,
+    requestSweep: sweepSoon,
     jobExited: sweepSoon,
     catalogChanged,
     sweep,
