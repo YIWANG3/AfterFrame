@@ -1426,7 +1426,7 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     expect(tight.comp.stats().nodes[0].density).toBe(W / 2);
   });
 
-  it("a draft past its cap: its piece made whatever the budget, no stand-in; settled without one", () => {
+  it("a draft past its cap: its piece made whatever the budget, no stand-in; settled without one; once the document has its text, not settled till its stand-in is made", () => {
     let clock = 0;
     const s = setup({ pieces: true, budgetMs: 1, now: () => (clock += 5) });
     const nodes = [node(big({ id: "other", x: 0.3 })), node(big())];
@@ -1438,6 +1438,16 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     expect(s.comp.stats().standInRasters).toBe(before.standInRasters);
     expect(s.comp.stats().nodes[1]).toMatchObject({ cut: true, covered: true });
     expect(s.comp.stats().settled).toBe(true);
+    // The document has the text typed (a blur): the draft let go of, its piece kept, its
+    // stand-in wanted now. Another node as near the middle made first and the budget gone:
+    // not settled till the stand-in is made, at the next compose.
+    const typed = [node(big({ id: "third", text: "Hellq\nHello\nHello" })), nodes[0], node(big({ text: "Typed\nHello\nHello" }))];
+    compose(s, typed, viewOf({ now: 32 }));
+    expect(s.comp.stats().nodes[2]).toMatchObject({ cut: true, covered: true, standIn: null });
+    expect(s.comp.stats()).toMatchObject({ settled: false, pieceRasters: before.pieceRasters + 2, standInRasters: before.standInRasters + 1 });
+    compose(s, typed, viewOf({ now: 48 }));
+    expect(s.comp.stats().nodes[2]).toMatchObject({ cut: true, covered: true, standIn: "made" });
+    expect(s.comp.stats()).toMatchObject({ settled: true, pieceRasters: before.pieceRasters + 2, standInRasters: before.standInRasters + 2 });
   });
 
   it("draws the stand-in's glow and shadow under a piece's glyphs, as large as W / its density, moved down by the first baseline's difference; the piece once, at the layer's opacity", () => {
