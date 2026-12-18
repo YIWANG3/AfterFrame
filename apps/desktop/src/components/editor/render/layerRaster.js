@@ -290,8 +290,13 @@ export function pictureBox(layer, W, { measured, picture, layout } = {}) {
  */
 export function layerBox(layer, W, { measured, picture } = {}) {
   const { at, width, height } = pictureBox(layer, W, { measured, picture });
+  return boxWith(at, width, height, shadowsOf(layer, W));
+}
+
+/** A layer's glow and shadows, as rasterLayer presses them, at a target `W` wide. */
+export function shadowsOf(layer, W) {
   const scale = W / 1920;
-  return boxWith(at, width, height, layer.type === "sticker" ? stickerShadows(layer, scale) : textShadows(layer, scale));
+  return layer.type === "sticker" ? stickerShadows(layer, scale) : textShadows(layer, scale);
 }
 
 /**
@@ -383,7 +388,7 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured: given, pre
 
   // The offscreen goes at `at`: the block's middle on the layer's place (finishLayer puts
   // an unturned one on a whole pixel of the target).
-  const shadows = textShadows(layer, scale);
+  const shadows = shadowsOf(layer, W);
   return pressed({ kind: "text", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W, measured: given, ...(cut && { cut }) }, attrs, press);
 }
 
@@ -406,7 +411,7 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches, cut }) {
       return canvas;
     },
   });
-  const shadows = stickerShadows(layer, W / 1920);
+  const shadows = shadowsOf(layer, W);
   return pressed({ kind: "sticker", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W, ...(cut && { cut }) }, attrs, press);
 }
 

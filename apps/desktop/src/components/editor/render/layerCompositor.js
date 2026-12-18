@@ -50,15 +50,30 @@
 // stroke), its draft too: a picture of its own, by its own key. Its picture of before is kept
 // as any other is, and drawn again, none made, once it is no longer typed in with its words
 // as they were.
+//
+// Past the cap (R5's C6, `pieces`): a node whose picture at the target's density is past
+// maxSide or maxPixels is drawn as a piece of the view, not as the whole at a density it fits
+// at, stretched. The piece is what of its glyph canvas at the target's density falls on what
+// is on ctx and a margin about it (NEAR, less where that is past maxPixels), its glow and
+// shadows under it from its stand-in. The stand-in, one per content, is the whole node made
+// small (STAND_IN_EDGE, STAND_IN_PIXELS), laid out to scale (layerRaster's layout "exact"):
+// drawn, stretched, where no piece is (a pan past the margin, a drag, the first sight in a
+// gesture). A piece is made once what it needs has stood still RESIZE_SETTLE_MS by
+// `view.now` (stats().stillIn: how long until then); a draft's at once. A node whose glow
+// or shadows are too sharp to come from the stand-in (blurOf under SHARP_BLUR_PX at its
+// density: a hard shadow) is drawn as the whole at the density it fits at, as without
+// pieces.
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
+import { blurOf, pressEffects, pressedBox } from "./layerShadows";
+import { RESIZE_SETTLE_MS } from "./stageLattice";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
 import { applyTextCase, fontWeightOf } from "../textState";
 import {
-  beginLayer, drawWash, finishLayer, layerBox, measureText, pictureOf, rasterLayer, setTextHead, textBackgroundBox,
+  beginLayer, drawWash, finishLayer, layerBox, measureText, pictureBox, pictureOf, rasterLayer, setTextHead, shadowsOf, textBackgroundBox,
 } from "./layerRaster";
 
 const SHADOW = ["shadow", "shadowX", "shadowY", "shadowBlur", "shadowColor", "shadowOpacity"];
@@ -81,6 +96,18 @@ const bytesOf = (canvas) => (canvas ? canvas.width * canvas.height * 4 : 0);
 // as long as what is kept has room for it with what is seen.
 const NEAR = 256;
 const near = (v) => Math.round(v * 1e6) / 1e6;
+// Past the cap (R5's C6): the margins a piece is made with about what is on ctx, the first
+// whose piece is within maxPixels; a stand-in's most, a side and in all (two canvases of half
+// that with glow or shadows: what is drawn in motion, and those alone); and the narrowest
+// blur, px at the stand-in's density, its glow and shadows are drawn from it with.
+const MARGINS = [NEAR, 128, 64, 0];
+export const STAND_IN_EDGE = 4096;
+export const STAND_IN_PIXELS = 4e6;
+export const SHARP_BLUR_PX = 2;
+const areaOfRect = (r) => (r ? r.width * r.height : 0);
+// Whether rect `b` is in rect `a` (both whole px of one canvas).
+const inside = (a, b) => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height;
+const sameRect = (a, b) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
 
 const union = (a, b) => {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
@@ -134,11 +161,13 @@ export function textFace(layer) {
  *   isLoaded(text, { weight, italic, family }): whether a text's face has loaded
  *     (fontFaces' fontLoaded); a picture made before it had is made again at
  *     fontsLoaded() once it has
- *   now: the clock
+ *   now: the clock of the budget
+ *   pieces: a node past maxSide or maxPixels drawn as a piece of the view over its stand-in
+ *     (R5's C6, above), not the whole at the density it fits at, stretched; the stage's
  */
 export function createLayerCompositor({
   pictures = new Map(), budgetMs = 6, maxBytes = 96 * 2 ** 20, maxSide = MAX_CANVAS_EDGE, maxPixels = MAX_CANVAS_PIXELS,
-  isLoaded = fontLoaded, now = () => performance.now(),
+  isLoaded = fontLoaded, now = () => performance.now(), pieces = false,
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first
   // Entries out of `kept` (made before their face had loaded) still drawn from until a node
@@ -150,6 +179,15 @@ export function createLayerCompositor({
   // any of it fell on the target: occlusionOf's (R5's C4b).
   const hidOf = new Map();
   const caps = new Map(); // a node's key → the density its picture fits at (maxSide, maxPixels)
+  // Past the cap (R5's C6). A node's key → its geometry at that density (cutOf), drawn as
+  // a piece; node id → its piece last made; node id → what its piece's still rule last saw.
+  const cuts = new Map();
+  const pieceOf = new Map();
+  const stillOf = new Map();
+  // Where the target last was on ctx, and when it last moved there at the same size.
+  let lastView = null;
+  let movedAt = -Infinity;
+  let pieceRasters = 0, standInRasters = 0;
   const generations = new Map(); // sticker path → generation
   // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
   // data: URL of its PNG, megabytes, written into a key at each compose otherwise.
@@ -160,7 +198,7 @@ export function createLayerCompositor({
   let fieldCount = 0;
   let measuring = null;
   let draws = 0, rasters = 0, occlusionBuilds = 0, bytes = 0, serials = 0;
-  let last = { settled: true, overBudget: false, nodes: [], waiting: [], queued: 0 };
+  let last = { settled: true, overBudget: false, nodes: [], waiting: [], queued: 0, stillIn: 0, margin: null };
   // Whether this compose drew an occluded picture made where the target was at another part
   // of a px (a pan going on): not settled.
   let offPhase = false;
@@ -171,7 +209,7 @@ export function createLayerCompositor({
   function letGo(entry) {
     if (entry.released) return;
     entry.released = true;
-    const canvases = entry.occluded ? [entry.canvas] : [entry.raster.picture, entry.raster.below];
+    const canvases = entry.occluded ? [entry.canvas] : [entry.raster.picture, entry.raster.below, entry.raster.effects];
     for (const canvas of canvases) if (canvas) releaseCanvasImage(canvas);
   }
   function forget(key) {
@@ -205,6 +243,11 @@ export function createLayerCompositor({
     occludedOf.clear();
     hidOf.clear();
     caps.clear();
+    cuts.clear();
+    pieceOf.clear();
+    stillOf.clear();
+    lastView = null;
+    movedAt = -Infinity;
     pathIds.clear();
     draftKeys.clear();
     if (measuring) releaseCanvasImage(measuring.canvas);
@@ -232,6 +275,10 @@ export function createLayerCompositor({
   const generationOf = (layer) => (layer.type === "sticker" ? generations.get(layer.stickerPath) ?? 0 : 0);
   function keyOf(layer, W) {
     return JSON.stringify([contentOf(layer), densityOf(W), generationOf(layer)]);
+  }
+  // A stand-in's (R5's C6): its content, at whatever density it was made.
+  function standInKeyOf(layer) {
+    return JSON.stringify(["standIn", contentOf(layer), generationOf(layer)]);
   }
   // What a node looks like but for its size (a text's font size, a sticker's scale) and the
   // density: what a picture held is drawn stretched for (a resize, a zoom), and not for more.
@@ -297,7 +344,14 @@ export function createLayerCompositor({
     const start = now();
     offPhase = false;
     const attrs = ctx.getContextAttributes?.();
-    const view = { x: 0, y: 0, depth: null, ...given, attrs };
+    // `now`: the still rule's clock (R5's C6), the caller's, so that a timer it sets from
+    // stillIn counts from the same instant; the budget's, `now()`, otherwise.
+    const view = { x: 0, y: 0, depth: null, now: start, ...given, attrs };
+    // The target moved on ctx at the same size (a pan): when, for the still rule.
+    if (lastView && lastView.width === view.width && (lastView.x !== view.x || lastView.y !== view.y)) movedAt = view.now;
+    lastView = { x: view.x, y: view.y, width: view.width };
+    const moving = view.now - movedAt < RESIZE_SETTLE_MS;
+    let stillIn = 0;
     const area = given.area ?? { x: view.x, y: view.y, width: view.width, height: view.height };
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
     const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
@@ -345,6 +399,8 @@ export function createLayerCompositor({
       wanted += item.bytes;
       overBudget = true;
     }
+    // A piece is made once what it needs has stood still (R5's C6).
+    for (const item of drawable) if (item.cut && item.seen) item.due = dueOf(item);
 
     // Those near, nearest the middle first, as long as what is kept has room for them with
     // what is seen (by the bytes each would take at this density, as it is made or not:
@@ -361,13 +417,23 @@ export function createLayerCompositor({
     }
     // What is not made yet: a draft first (the text typed: made in this compose, whatever the
     // budget, 4.3), then those seen, then those near, nearest the middle first.
-    const queue = drawable.filter((item) => !item.entry && (item.seen || item.near) && !held(item))
+    // A node past its cap: its stand-in, then its piece, as one.
+    const toMake = (item) => (item.cut
+      ? ((item.seen || item.near) && wantsStandIn(item)) || (item.seen && item.due)
+      : !item.entry && (item.seen || item.near) && !held(item));
+    const queue = drawable.filter(toMake)
       .sort((a, b) => (b.draft - a.draft) || (b.seen - a.seen) || (apart(a.box, middle) - apart(b.box, middle)));
     let made = 0;
     for (const item of queue) {
       if (made > 0 && !item.draft && now() - start >= budgetMs) break;
-      // Two nodes of the same content: one picture.
-      item.entry = touch(item.key) ?? make(item, view.attrs);
+      if (item.cut) {
+        // Two nodes of the same content: one stand-in.
+        if (wantsStandIn(item)) item.standIn = touch(item.standInKey) ?? makeStandIn(item, view.attrs);
+        if (item.seen && item.due) Object.assign(item, { piece: makePiece(item, view.attrs), covered: true });
+      } else {
+        // Two nodes of the same content: one picture.
+        item.entry = touch(item.key) ?? make(item, view.attrs);
+      }
       made += 1;
     }
 
@@ -375,6 +441,7 @@ export function createLayerCompositor({
     // stretched; one behind the subject through its occluded picture.
     const inUse = new Set();
     const report = [];
+    let margin = null;
     hidOf.clear();
     for (const item of items) {
       const record = { id: item.id, drawn: false, occluded: behind(item.layer) };
@@ -384,10 +451,24 @@ export function createLayerCompositor({
         if (!record.occluded) drawWashAt(ctx, item.layer, view);
         record.drawn = !record.occluded || occludedWash(ctx, item, view, inUse);
         if (record.drawn) record.box = washBox(item.layer, view);
+      } else if (item.cut) {
+        // Past its cap (R5's C6): its piece, or its stand-in, or its background alone.
+        Object.assign(record, { density: null, stale: !item.covered, cut: false, covered: item.covered, standIn: item.standIn ? "made" : null, fits: false, piece: null });
+        if (!item.seen) continue;
+        // First sight with no room for it near: the stand-in made at once.
+        if (item.need0 && !item.piece && wantsStandIn(item)) item.standIn = touch(item.standInKey) ?? makeStandIn(item, view.attrs);
+        const drawn = record.occluded ? occludedCut(ctx, item, inUse) : placeCut(ctx, item, item.at);
+        if (item.piece) inUse.add(item.piece);
+        if (drawn) {
+          const { box, density, cut, piece, standIn } = drawn;
+          Object.assign(record, { drawn: true, box, at: item.at, density, cut, piece, standIn: standIn ? "drawn" : record.standIn });
+          if (cut && item.covered) margin = Math.min(margin ?? Infinity, item.piece.margin);
+        }
       } else {
         const had = lastOf.get(item.id);
         const entry = item.entry ?? (had && !had.released ? had : null);
         Object.assign(record, { density: entry?.W ?? null, stale: !item.entry });
+        if (pieces) Object.assign(record, { cut: false, covered: null, standIn: null, fits: item.fits, piece: null });
         if (!entry || item.missing || !item.seen) continue;
         inUse.add(entry);
         if (item.entry) lastOf.set(item.id, item.entry);
@@ -407,6 +488,9 @@ export function createLayerCompositor({
     // first, none of those drawn now nor those near that it has room for.
     for (const entry of [...retired]) if (!inUse.has(entry)) drop(entry);
     for (const item of drawable) if (item.near && item.entry) inUse.add(item.entry);
+    // A stand-in is not let go of while its node is seen, nor while near with room for it.
+    for (const item of drawable) if (item.cut && (item.seen || item.near) && item.standIn) inUse.add(item.standIn);
+    for (const id of [...stillOf.keys()]) if (!drawable.some((item) => item.id === id && item.cut)) stillOf.delete(id);
     // A draft's picture of before (a key before) that nothing draws from now, let go of.
     for (const item of drawable) {
       if (!item.draft || !item.entry) continue;
@@ -420,9 +504,12 @@ export function createLayerCompositor({
       if (!inUse.has(entry)) forget(key);
     }
     // Settled: every node seen drawn from its own picture, at the density it is given (its
-    // own, half that over budget, or the cap's), and no sticker waited for.
-    const settled = !waiting.length && seen.every((item) => item.entry) && !offPhase;
-    last = { settled, overBudget, nodes: report, waiting, queued: queue.length - made };
+    // own, half that over budget, or the cap's), and no sticker waited for. One past its cap:
+    // its stand-in made and a piece at that density holding what is on ctx drawn, none
+    // waiting to be still.
+    const ready = (item) => (item.cut ? item.covered && !wantsStandIn(item) : !!item.entry);
+    const settled = !waiting.length && seen.every(ready) && !offPhase && stillIn === 0;
+    last = { settled, overBudget, nodes: report, waiting, queued: queue.length - made, stillIn, margin };
     return { draws, rasters, settled };
 
     // The density an item is made at (`W`, or the cap's where its picture would be past
@@ -430,7 +517,15 @@ export function createLayerCompositor({
     function settle(item, W) {
       const { layer } = item;
       let key = keyOf(layer, W);
-      if (caps.has(key)) {
+      item.cut = null;
+      const cut = cuts.get(key);
+      if (cut) {
+        settleCut(item, W, cut);
+        return;
+      }
+      const capped = caps.has(key);
+      item.fits = !capped;
+      if (capped) {
         W = caps.get(key);
         key = keyOf(layer, W);
       }
@@ -443,6 +538,16 @@ export function createLayerCompositor({
         extent = layerBox(layer, W, { measured: head.measured, picture: item.picture });
         const { width: w, height: h } = extent;
         const fit = Math.min(1, maxSide / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
+        // Past its cap, a piece of the view (R5's C6) unless its glow or shadows can't come
+        // from its stand-in.
+        const geometry = fit < 1 && pieces && !capped ? cutOf(layer, W, head, extent, item.picture) : null;
+        if (geometry) {
+          if (cuts.size > 4096) cuts.clear();
+          cuts.set(key, geometry);
+          settleCut(item, W, geometry);
+          return;
+        }
+        if (!capped) item.fits = fit >= 1;
         if (fit < 1) {
           if (caps.size > 4096) caps.clear();
           const to = Math.max(1 / 64, Math.floor(W * fit * 64) / 64);
@@ -462,6 +567,244 @@ export function createLayerCompositor({
       item.estimate = Math.ceil(extent.width) * Math.ceil(extent.height) * 4;
       item.bytes = entry?.bytes ?? item.estimate;
     }
+
+    // A node past its cap at W (R5's C6, `geometry` its cutOf): what its piece is to hold, at
+    // the largest margin whose piece is within maxPixels, or what is on ctx alone at a
+    // density it is within at (drawn stretched); whether the piece it has holds what is on
+    // ctx (covered); its stand-in if made; where it draws on ctx and its bytes, as settle's.
+    function settleCut(item, W, geometry) {
+      const { layer, id } = item;
+      let d = W, at = geometry, m = 0, need = null;
+      for (m of MARGINS) {
+        need = needOf(item, geometry, W, m);
+        if (areaOfRect(need) <= maxPixels) break;
+      }
+      // At a lower density its need is a px or two more than that density's share (whole px
+      // and the px each way): lowered again till it fits.
+      for (let tries = 0; areaOfRect(need) > maxPixels && d > 1 / 64 && tries < 8; tries += 1) {
+        d = Math.max(1 / 64, Math.min(d - 1 / 64, Math.floor(d * Math.sqrt(maxPixels / areaOfRect(need)) * 64) / 64));
+        at = geometryAt(layer, d, item.picture);
+        need = needOf(item, at, d, 0);
+      }
+      const need0 = m === 0 ? need : needOf(item, at, d, 0);
+      const key = keyOf(layer, d);
+      const had = pieceOf.get(id);
+      const live = had && kept.get(had.key) === had ? had : null;
+      const covered = !need0 || (live?.cutKey === key && inside(live.need, need0));
+      const standInKey = standInKeyOf(layer);
+      const standIn = touch(standInKey);
+      Object.assign(item, {
+        W, geometry, cut: at, d, key, need, need0, margin: m, covered, standIn, standInKey, standInD: standIn?.W ?? geometry.standInD,
+        piece: covered || live?.look === lookOf(layer) ? live : null, entry: null, fits: false,
+      });
+      const reach = reachOf(layer, W, geometry.extent, geometry.head.measured);
+      item.box = onCtxAt(reach, view.width / W, item.at, layer.rotation);
+      item.seen = apart(item.box, area) === 0;
+      item.estimate = geometry.standInBytes;
+      item.bytes = (covered && live ? live.bytes : areaOfRect(need) * 4) + (standIn?.bytes ?? geometry.standInBytes);
+    }
+
+    // What of a node at density `d` (`geometry` its glyph canvas and reach there) falls on what
+    // is on ctx and `m` ctx px about it: in whole px of its glyph canvas from its corner, a px
+    // more each way (an unturned text is put on a whole px), within its reach (a glow or
+    // shadow reaches past the glyphs); null where none does.
+    function needOf(item, geometry, d, m) {
+      const { glyph, extent } = geometry;
+      const toCtx = affine.mul(affine.translate(item.at[0], item.at[1]), affine.rotateDeg(item.layer.rotation || 0), affine.scale(view.width / d), affine.translate(glyph.at.x, glyph.at.y));
+      const { x, y, w, h } = affine.bbox(affine.quad(affine.invert(toCtx), { x: area.x - m, y: area.y - m, w: area.width + 2 * m, h: area.height + 2 * m }));
+      const x0 = Math.max(Math.floor(x) - 1, Math.floor(extent.x - glyph.at.x));
+      const y0 = Math.max(Math.floor(y) - 1, Math.floor(extent.y - glyph.at.y));
+      const x1 = Math.min(Math.ceil(x + w) + 1, Math.ceil(extent.x + extent.width - glyph.at.x));
+      const y1 = Math.min(Math.ceil(y + h) + 1, Math.ceil(extent.y + extent.height - glyph.at.y));
+      return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
+    }
+
+    // The still rule (R5's C6): whether a seen node past its cap may have its piece made now.
+    // Its need moved at the same key (a pan, a drag, a turn): it waits RESIZE_SETTLE_MS from
+    // then by view.now (stillIn: the longest wait). A new key (a zoom, a key typed, a size)
+    // is made at once; a first sight too, unless the target is moving. A draft's at once; one
+    // held (view.hold), and one covered, not at all.
+    function dueOf(item) {
+      const was = stillOf.get(item.id);
+      let since;
+      if (!was) since = moving ? view.now : -Infinity;
+      else if (was.key !== item.key) since = -Infinity;
+      else if (!sameRect(was.need, item.need0)) since = view.now;
+      else ({ since } = was);
+      stillOf.set(item.id, { key: item.key, need: item.need0, since });
+      if (item.covered) return false;
+      if (item.draft) return true;
+      if (holds(item.id) && (item.piece || item.standIn)) return false;
+      const wait = RESIZE_SETTLE_MS - (view.now - since);
+      if (wait <= 0) return true;
+      stillIn = Math.max(stillIn, wait);
+      return false;
+    }
+
+    // A node past its cap placed at `at` (ctx px; R5's C6): its piece, with its stand-in under
+    // it where the piece is not when the piece does not hold what is on ctx; its stand-in
+    // alone without a piece of its look; its background alone where none of its picture is on
+    // ctx. Returns its block's box on ctx, the piece's rect on ctx, whether the stand-in was
+    // drawn and the lowest density drawn; null where nothing could be.
+    function placeCut(c, item, at) {
+      const { layer, piece, standIn } = item;
+      if (!item.need0) {
+        const { measured } = item.geometry.head;
+        beginLayer(c, layer, view.width, at[0], at[1], { measured: item.W === view.width ? measured : null });
+        c.restore();
+        const block = blockOf(layer, item.W, measured, item.picture);
+        const k = view.width / item.W;
+        return { box: { x: at[0] + block.x * k, y: at[1] + block.y * k, width: block.width * k, height: block.height * k }, cut: false, piece: null, standIn: false, density: null };
+      }
+      const under = !item.covered && standIn ? { raster: underOf(standIn), stretch: stretchFor(standIn, layer, view.width) } : null;
+      if (piece) {
+        const { box, corner, stretch } = placed(c, item, piece, view.width, at, { own: item.covered, under });
+        const { need } = piece;
+        const rect = onCtx({ x: (corner.x + need.x) * stretch, y: (corner.y + need.y) * stretch, width: need.width * stretch, height: need.height * stretch }, at, layer.rotation);
+        return { box, cut: true, piece: rect, standIn: !!under, density: under ? Math.min(piece.W, standIn.W) : piece.W };
+      }
+      if (!standIn) return null;
+      return { box: placed(c, item, standIn, view.width, at).box, cut: false, piece: null, standIn: true, density: standIn.W };
+    }
+
+    // A node past its cap behind the subject (R5's C6): on a canvas cut to what is on ctx and
+    // its piece's margin about it. While its piece waits (not covered), the one it had, if
+    // made for it as it is now but where the target was, is drawn moved by whole px as in a
+    // pan (not settled), not made again; else made from what it is drawn from now (its piece,
+    // its stand-in where that shows: `of`).
+    function occludedCut(c, item, inUse) {
+      const { layer } = item;
+      const had = occludedOf.get(item.id);
+      const waits = !item.covered && had && !had.released && kept.get(had.key) === had && had.key === occludedKeyOf(had.of, layer, view);
+      let made = waits ? occludedAt(had.key, view, item.box, true) : null;
+      if (!made) {
+        const of = `${item.need0 && item.piece ? `p${item.piece.serial}` : ""}/${!item.covered && item.standIn ? `s${item.standIn.serial}` : ""}`;
+        const okey = occludedKeyOf(of, layer, view);
+        let drawn = null;
+        made = occludedAt(okey, view, item.box) ?? buildOccluded(item.box, view, layer, okey, (on, ox, oy) => {
+          drawn = placeCut(on, item, [ox + layer.x * view.width, oy + layer.y * view.height]);
+          return drawn?.box ?? null;
+        }, { by: item.margin, of });
+        // What it was made from (a piece, the stand-in, at what density), for stats.
+        if (made && drawn) made.drawnAs = { cut: drawn.cut, standIn: drawn.standIn, density: drawn.density };
+      }
+      const box = drawOccluded(c, made, view, item.id, inUse);
+      return box && { box, piece: null, ...(made.drawnAs ?? { cut: false, standIn: false, density: null }) };
+    }
+  }
+
+  // ── Past the cap (R5's C6) ────────────────────────────────────────────────
+
+  // A node past its cap at W drawn as a piece: its glyph canvas there (pictureBox), its
+  // reach (`extent`, layerBox's), what it is measured with (`head`), whether it has glow or
+  // shadows, and its stand-in's density and bytes. Null where its glow or shadows are too
+  // sharp at the stand-in's density to be drawn from it (a hard shadow: drawn as the whole
+  // at the density it fits at).
+  function cutOf(layer, W, head, extent, picture) {
+    const effects = shadowsOf(layer, W).length > 0;
+    const { d: standInD, bytes: standInBytes } = standInOf(layer, W, extent, picture, effects);
+    if (effects && blurOf(shadowsOf(layer, standInD)) < SHARP_BLUR_PX) return null;
+    return { W, head, glyph: pictureBox(layer, W, { measured: head.measured, picture }), extent, effects, standInD, standInBytes };
+  }
+  // The same at a density `d` a piece is made at where it is too large at W (kept by its key).
+  function geometryAt(layer, d, picture) {
+    const key = JSON.stringify(["at", keyOf(layer, d)]);
+    if (!cuts.has(key)) {
+      const head = headOf(layer, d);
+      cuts.set(key, { W: d, head, glyph: pictureBox(layer, d, { measured: head.measured, picture }), extent: layerBox(layer, d, { measured: head.measured, picture }) });
+    }
+    return cuts.get(key);
+  }
+  // The largest density, to 1/64 px, at which a node's stand-in is within STAND_IN_EDGE a
+  // side and STAND_IN_PIXELS in all (half that a canvas with glow or shadows: two are kept),
+  // from its reach at W; and its bytes.
+  function standInOf(layer, W, extent, picture, effects) {
+    const most = effects ? STAND_IN_PIXELS / 2 : STAND_IN_PIXELS;
+    const fitOf = ({ width, height }) => Math.min(1, STAND_IN_EDGE / Math.max(width, height), Math.sqrt(most / (width * height)));
+    let d = Math.max(1 / 64, Math.floor(W * fitOf(extent) * 64) / 64);
+    for (;;) {
+      const size = standInSize(layer, d, picture);
+      const fit = fitOf(size);
+      if (fit >= 1 || d <= 1 / 64) return { d, bytes: size.width * size.height * 4 * (effects ? 2 : 1) };
+      d = Math.max(1 / 64, Math.min(d - 1 / 64, Math.floor(d * fit * 64) / 64));
+    }
+  }
+  // A stand-in's canvas at `d`: its glyph canvas laid out to scale, with its shadows' reach.
+  function standInSize(layer, d, picture) {
+    const box = pictureBox(layer, d, { measured: headOf(layer, d).measured, picture, layout: "exact" });
+    const shadows = shadowsOf(layer, d);
+    if (!shadows.length) return box;
+    const { W: width, H: height } = pressedBox(box.width, box.height, shadows);
+    return { width, height };
+  }
+  // Whether a node past its cap wants its stand-in made: it has none, and is not a draft
+  // without glow or shadows (a draft's piece is all of it; one with them draws them from it).
+  const wantsStandIn = (item) => !item.standIn && (!item.draft || item.geometry.effects);
+  // What of a stand-in is drawn under a piece: its picture, with its glow and shadows.
+  const underOf = ({ raster }) => (raster.below ? { picture: raster.below, at: { x: raster.at.x - raster.pad, y: raster.at.y - raster.pad } } : raster);
+
+  // A node's stand-in made: the whole node at its density, laid out to scale; with glow or
+  // shadows, those alone (pressEffects: a piece's are drawn from them) and the picture over
+  // them (drawn where no piece is), its glyphs let go of where `below` has them.
+  function makeStandIn(item, attrs) {
+    const { layer, standInD: d } = item;
+    const head = headOf(layer, d);
+    const scratches = [];
+    const glyphs = rasterLayer(layer, d, { ...head, attrs, pictures, press: false, scratches, layout: "exact" });
+    for (const canvas of scratches) releaseCanvasImage(canvas);
+    const raster = glyphs.shadows.length ? { ...glyphs, ...pressEffects(glyphs.picture, glyphs.shadows, attrs) } : glyphs;
+    if (raster.below && raster.k === 1) {
+      releaseCanvasImage(raster.picture);
+      raster.picture = null;
+    }
+    rasters += 1;
+    standInRasters += 1;
+    const face = layer.type !== "sticker" ? textFace(layer) : null;
+    const provisional = !!face && !loaded(face);
+    return keep(item.standInKey, {
+      serial: ++serials, raster, W: d, measured: null, baseline: pictureBox(layer, d, { measured: head.measured, picture: item.picture, layout: "exact" }).baseline,
+      provisional, face: provisional ? face : null, look: lookOf(layer), standIn: true,
+      bytes: bytesOf(raster.picture) + bytesOf(raster.below) + bytesOf(raster.effects), released: false,
+      size: sizeOf(layer), block: blockOf(layer, d, head.measured, item.picture),
+    });
+  }
+
+  // A node's piece made: what of its glyph canvas at `d` its need holds (rasterLayer's cut),
+  // its stand-in's glow and shadows drawn under the glyphs (destination-over), d / the
+  // stand-in's density as large, placed by the node's px and a text's moved down by its first
+  // baseline's difference (the stand-in laid out to scale, the glyphs as the page lays them
+  // out). Its piece of before let go of: one a node.
+  function makePiece(item, attrs) {
+    const { layer, id, d, need, standIn, cut: { head, glyph } } = item;
+    const scratches = [];
+    const raster = rasterLayer(layer, d, { ...head, attrs, pictures, scratches, cut: need });
+    for (const canvas of scratches) releaseCanvasImage(canvas);
+    if (raster.shadows.length) {
+      const { raster: s, W: ds, baseline } = standIn;
+      const f = d / ds;
+      const dy = glyph.baseline === null ? 0 : glyph.baseline - baseline * f;
+      const px = raster.picture.getContext("2d");
+      px.save();
+      px.setTransform(1, 0, 0, 1, 0, 0);
+      px.globalCompositeOperation = "destination-over";
+      px.imageSmoothingQuality = "high";
+      px.drawImage(s.effects, (s.at.x - s.pad) * f - glyph.at.x - need.x, (s.at.y - s.pad) * f - glyph.at.y - need.y + dy, (s.effects.width / s.k) * f, (s.effects.height / s.k) * f);
+      px.restore();
+    }
+    rasters += 1;
+    pieceRasters += 1;
+    const had = pieceOf.get(id);
+    if (had && kept.get(had.key) === had) forget(had.key);
+    const key = JSON.stringify(["piece", id, item.key]);
+    const face = layer.type !== "sticker" ? textFace(layer) : null;
+    const provisional = !!face && !loaded(face);
+    const entry = keep(key, {
+      serial: ++serials, raster, W: d, key, cutKey: item.key, need, margin: item.margin, measured: head.measured, piece: true,
+      provisional, face: provisional ? face : null, look: lookOf(layer), bytes: bytesOf(raster.picture), released: false,
+      size: sizeOf(layer), block: blockOf(layer, d, head.measured, item.picture),
+    });
+    pieceOf.set(id, entry);
+    return entry;
   }
 
   // A node's picture made: rasterLayer, pressed. Only what placing it draws from is kept:
@@ -506,14 +849,19 @@ export function createLayerCompositor({
   // Returns where its block went on ctx (stats' box): moved with the picture to the whole
   // px an unturned text is put on, as large as it is drawn.
   function place(ctx, item, entry, width, at) {
+    return placed(ctx, item, entry, width, at).box;
+  }
+  // The same, with where the picture's corner went and how large it was drawn. `own`: the
+  // node's own picture (its measures its text's); `under`, finishLayer's (a piece's).
+  function placed(ctx, item, entry, width, at, { own = entry === item.entry, under = null } = {}) {
     const { layer } = item;
     const stretch = stretchFor(entry, layer, width);
-    const own = entry === item.entry && stretch === 1;
-    beginLayer(ctx, layer, width, at[0], at[1], { measured: own ? entry.measured : null });
-    const corner = finishLayer(ctx, entry.raster, layer, at[0], at[1], { stretch });
+    beginLayer(ctx, layer, width, at[0], at[1], { measured: own && stretch === 1 ? entry.measured : null });
+    const corner = finishLayer(ctx, entry.raster, layer, at[0], at[1], { stretch, under });
     const { block, raster } = entry;
     const [dx, dy] = [corner.x - raster.at.x, corner.y - raster.at.y];
-    return { x: at[0] + (block.x + dx) * stretch, y: at[1] + (block.y + dy) * stretch, width: block.width * stretch, height: block.height * stretch };
+    const box = { x: at[0] + (block.x + dx) * stretch, y: at[1] + (block.y + dy) * stretch, width: block.width * stretch, height: block.height * stretch };
+    return { box, corner, stretch };
   }
   // What a wash covers on ctx (scrimCoverageRect of its box), not turned.
   function washBox(layer, view) {
@@ -571,7 +919,7 @@ export function createLayerCompositor({
   // at another while a pan goes on (`view.panning`, which then is not settled). One cut
   // (buildOccluded) only while it still has what of `box` (the node's on ctx now) is on ctx.
   // Else none, the one kept let go of, to be made again.
-  function occludedAt(okey, view, box) {
+  function occludedAt(okey, view, box, panning = view.panning) {
     const made = touch(okey);
     if (!made) return null;
     const part = (v) => {
@@ -579,7 +927,7 @@ export function createLayerCompositor({
       return Math.min(f, 1 - f);
     };
     if (covers(made, view, box) && part(view.x - made.from[0]) <= 1 / 64 && part(view.y - made.from[1]) <= 1 / 64) return made;
-    if (view.panning) {
+    if (panning) {
       offPhase = true;
       return made;
     }
@@ -614,14 +962,14 @@ export function createLayerCompositor({
   // what is on ctx (`view.area`) and NEAR px about it, or to what is on ctx where that is too
   // large still (ctx is as large); such a picture is drawn again while what of the node is on ctx is in it
   // (occludedAt: a pan of less than NEAR px), and made again once it is not.
-  function buildOccluded(box, view, layer, okey, drawOn) {
+  function buildOccluded(box, view, layer, okey, drawOn, { by = NEAR, of = null } = {}) {
     const whole = pxAbout(box, 1);
     const large = ([x0, y0, x1, y1]) => x1 - x0 > maxSide || y1 - y0 > maxSide || (x1 - x0) * (y1 - y0) > maxPixels;
     const cut = large(whole);
     let [x0, y0, x1, y1] = whole;
     if (cut) {
       const area = areaOf(view);
-      const aboutArea = meet(whole, pxAbout(area, NEAR));
+      const aboutArea = meet(whole, pxAbout(area, by));
       [x0, y0, x1, y1] = large(aboutArea) ? meet(whole, pxAbout(area, 0)) : aboutArea;
     }
     if (x1 <= x0 || y1 <= y0) return null;
@@ -634,7 +982,7 @@ export function createLayerCompositor({
     occludeOn(c, hid, ox, oy);
     occlusionBuilds += 1;
     return keep(okey, {
-      occluded: true, key: okey, canvas, x: x0, y: y0, width: x1 - x0, height: y1 - y0, from: [view.x, view.y], cut, block, bytes: bytesOf(canvas), released: false,
+      occluded: true, key: okey, of, canvas, x: x0, y: y0, width: x1 - x0, height: y1 - y0, from: [view.x, view.y], cut, block, bytes: bytesOf(canvas), released: false,
     });
   }
   // Where it was made, moved as far as the target has moved on ctx since, to a whole px: by
@@ -655,6 +1003,19 @@ export function createLayerCompositor({
     return moved(made.block, x, y) ?? {};
   }
 
+  // Past the cap (R5's C6): the pieces and stand-ins kept and their bytes, the smallest
+  // margin of a piece drawn in the last compose, how long until a piece waiting to be still
+  // may be made (ms of `view.now`), and how many of each were made so far.
+  function piecesStats() {
+    const of = (which) => [...kept.values()].filter((entry) => entry[which]);
+    const sum = (entries) => entries.reduce((total, entry) => total + entry.bytes, 0);
+    const [made, standIns] = [of("piece"), of("standIn")];
+    return {
+      pieces: made.length, pieceBytes: sum(made), standIns: standIns.length, standInBytes: sum(standIns), margin: last.margin,
+      stillIn: last.stillIn, pieceRasters, standInRasters,
+    };
+  }
+
   return {
     compose,
     /** What it has done and holds: the nodes drawn and the pictures made so far, the
@@ -668,6 +1029,7 @@ export function createLayerCompositor({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries([...drafts].map(([id, { text }]) => [id, text])),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
+      ...(pieces && piecesStats()),
     }),
     /** What hid the node `id` behind the subject at the last compose: { occlusion,
      *  placement, matrix, clip, width, height }, the occlusion buildDepthOcclusion gives it
