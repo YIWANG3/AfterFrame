@@ -993,10 +993,11 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       return path ? stickerSrc(path) : null;
     },
     // Each compose of the layer canvas from now (true, which returns each node's size now),
-    // or until now (false, which returns them): [{ rasters, held, sizes, texts }], the
+    // or until now (false, which returns them): [{ rasters, held, sizes, texts, time }], the
     // pictures made so far after it, what was held (true: all), each node's size by id (a
-    // text's fontSize, a sticker's scale, on the output), and the words each text was drawn
-    // with (the words typed in it, R5's C5; null: left out). The layer canvas's own (LayerCanvas's
+    // text's fontSize, a sticker's scale, on the output), the words each text was drawn
+    // with (the words typed in it, R5's C5; null: left out), and when it was composed
+    // (performance.now(), the clock a hold is timed by). The layer canvas's own (LayerCanvas's
     // trace()): one put up anew in between has none; one that wrote down more than it keeps
     // (LAYER_TRACE_MOST) throws.
     traceLayerCanvas: (on) => {

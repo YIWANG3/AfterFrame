@@ -786,7 +786,7 @@ async function squareOf(color, size = 64) {
 const cornerOf = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] [data-selection-handle="resize"]`).last();
 // A pointer gesture from the middle of `box` by (dx, dy) css px, in `steps`, with the layer
 // canvas's composes traced from its start to its end (traceLayerCanvas): each node's size
-// before it, and what the canvas was asked to draw while it went on.
+// before it, and what the canvas was asked to draw while it went on, and when.
 async function traced(box, dx, dy, steps) {
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await ctx.window.mouse.move(from.x, from.y);
@@ -797,16 +797,55 @@ async function traced(box, dx, dy, steps) {
   return Object.assign(await backdoor("traceLayerCanvas", false), { sizes });
 }
 
+// R5's 乙6: a node held while its size changes is made at its size once it has been still
+// STILL_MS (stageLattice's RESIZE_SETTLE_MS), whether the gesture is over or not: the
+// plan's "停 150 ms 后恰好 1" for each stop. Playwright's steps are ms apart, but a slow
+// machine can leave more than that between two: CI run 50122456336 (GitHub's macOS VM) made
+// the sticker at one of its sizes before the last (its note does not say which), then at
+// its last; 200 ms between two steps by hand reads the same, and so does the renderer
+// stalled that long (the hold is timed by its clock). So each compose traced is read by its
+// own time: one STILL_MS or more after the size it is drawn at came (the size it had before:
+// long still) is not held, and the first such at a size makes that size's picture; every
+// other is held and makes none, the composes its size changed in among them, whatever the
+// pauses. Once still, it is made at its last size, unless it was there already. With no
+// such pause (the steps ms apart): held at every compose, nothing made while it goes, one
+// picture once still, as before.
+const STILL_MS = 150;
+function holdsOf(composes, id) {
+  let [size, since, made, madeAt] = [composes.sizes[id], -Infinity, 0, composes.sizes[id]];
+  return composes.map(({ sizes, time }) => {
+    if (sizes[id] !== size) [size, since] = [sizes[id], time];
+    const still = time - since >= STILL_MS;
+    if (still && size !== madeAt) [made, madeAt] = [made + 1, size];
+    return { still, made, ms: time - since };
+  });
+}
+// `name`'s problems: a compose held that was still, or not held that was not; the pictures
+// made by a compose other than the sizes it was still at by then; in all, once still, other
+// than those and its last.
+function heldProblems(name, id, composes, before, after) {
+  const reads = holdsOf(composes, id);
+  const problems = [];
+  composes.forEach((c, i) => {
+    const held = c.held === true || !!c.held?.includes(id);
+    const { still, made, ms } = reads[i];
+    if (held === still) problems.push(`${name}: compose ${i} ${held ? "held" : "not held"}, ${round(ms)} ms after its size came`);
+    if (c.rasters - before !== made) problems.push(`${name}: compose ${i} made ${c.rasters - before} by then, not ${made}`);
+  });
+  const all = (reads.at(-1)?.made ?? 0) + (reads.at(-1)?.still ? 0 : 1);
+  if (after - before !== all) problems.push(`${name}: ${after - before} made in all, not ${all}`);
+  return { problems, still: reads.filter((r) => r.still).map((r) => round(r.ms)) };
+}
+
 // R5's 4.2 and 乙6: a node's picture is made for what it looks like at a size, not for
 // where it is. Dragged, a text is made never, nor once it is let go of. A sticker with a
 // 16 px outline resized is drawn from the picture it had, stretched, while its size
-// changes, and made once at its size 150 ms after (the gesture is over well within that:
-// Playwright's steps are ms apart). A plain text resized is made at once at each size it is
-// composed at (the trace: each compose's sizes), and no more once it stops. A text with a
-// glow resized by its handle is held as the sticker is, since C4's bench (risk 18's
-// fallback, holdTextResize: one with a shadow and a glow made at each size it went through
-// was 1.6 ms an event over C0 at the fit, G15).
-test("8: a drag makes no picture; a sticker with an outline and a text with a glow resized are each made once, after; a plain text at each size it had", async () => {
+// changes, and made at its size once it has been still 150 ms (holdsOf). A plain text
+// resized is made at once at each size it is composed at (the trace: each compose's sizes),
+// and no more once it stops. A text with a glow resized by its handle is held as the
+// sticker is, since C4's bench (risk 18's fallback, holdTextResize: one with a shadow and a
+// glow made at each size it went through was 1.6 ms an event over C0 at the fit, G15).
+test("8: a drag makes no picture; a sticker with an outline and a text with a glow resized are held as they go, made once still; a plain text at each size it had", async () => {
   test.setTimeout(90_000);
   await open(photos.paper);
   const outlined = {
@@ -843,13 +882,13 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   const scales = [...new Set(resized.map((c) => c.sizes.outlined))];
   await settle();
   const afterResize = (await layerCanvas()).rasters;
-  note("8 sticker: composes, its scales, the pictures made while it was resized and once still", {
+  const sticker = heldProblems("sticker", "outlined", resized, before, afterResize);
+  note("8 sticker: composes, its scales, held, the ms after its size came of each still, the pictures made while it was resized and once still", {
     composes: resized.length, scales: scales.map((v) => round(v, 4)), held: resized.filter((c) => c.held === true || c.held?.includes("outlined")).length,
-    during: resized.length ? resized.at(-1).rasters - before : null, after: afterResize - before,
+    still: sticker.still, during: resized.length ? resized.at(-1).rasters - before : null, after: afterResize - before,
   });
   expect(scales.length, "resized as it went").toBeGreaterThan(2);
-  if (resized.some((c) => c.rasters !== before)) problems.push("sticker: a picture made while it was resized");
-  if (afterResize - before !== 1) problems.push(`sticker: ${afterResize - before} made once it was still, not 1`);
+  problems.push(...sticker.problems);
 
   // The text, resized.
   await backdoor("selectLayers", ["moved"]);
@@ -879,13 +918,13 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   const glowSizes = [...new Set(glowed.map((c) => c.sizes.glowing))].filter((size) => size !== glowed.sizes.glowing);
   await settle();
   const afterGlow = (await layerCanvas()).rasters;
-  note("8 text with a glow: composes, the sizes it was composed at (on the output), held, the pictures made while it was resized and once still", {
+  const glow = heldProblems("text with a glow", "glowing", glowed, before, afterGlow);
+  note("8 text with a glow: composes, the sizes it was composed at (on the output), held, the ms after its size came of each still, the pictures made while it was resized and once still", {
     composes: glowed.length, sizes: glowSizes.map((v) => round(v, 3)), held: glowed.filter((c) => c.held === true || c.held?.includes("glowing")).length,
-    during: glowed.length ? glowed.at(-1).rasters - before : null, after: afterGlow - before,
+    still: glow.still, during: glowed.length ? glowed.at(-1).rasters - before : null, after: afterGlow - before,
   });
   expect(glowSizes.length, "resized as it went").toBeGreaterThan(1);
-  if (glowed.some((c) => c.rasters !== before)) problems.push("text with a glow: a picture made while it was resized");
-  if (afterGlow - before !== 1) problems.push(`text with a glow: ${afterGlow - before} made once it was still, not 1`);
+  problems.push(...glow.problems);
   expect(problems).toEqual([]);
 });
 

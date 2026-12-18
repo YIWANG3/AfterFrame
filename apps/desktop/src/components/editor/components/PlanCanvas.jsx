@@ -401,9 +401,10 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               `id` drawn now (null: the document's again; `from` as the compositor's
  *               setDraft has it); trace(true)
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
- *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts }] (held: true
- *               for all; sizes: a text's fontSize, a sticker's scale, by id; texts: the words
- *               each text was drawn with, its draft's or its own), and whether more came
+ *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts, time }]
+ *               (held: true for all; sizes: a text's fontSize, a sticker's scale, by id;
+ *               texts: the words each text was drawn with, its draft's or its own; time: when,
+ *               performance.now(), the clock what is held is timed by), and whether more came
  */
 export function LayerCanvas({
   compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, resizing = null, pictures,
@@ -573,6 +574,7 @@ export function LayerCanvas({
         rasters, held: hold === true ? true : hold ? [...hold] : null,
         sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
         texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
+        time: now,
       });
     }
     drawnRef.current = {

@@ -179,8 +179,9 @@ describe("LayerCanvas", () => {
     // Panned: drawn again, at the same size.
     const at = (x) => ({ x, y: 50.2, width: 600.4, height: 400.3 });
     handle.trace(true);
+    const now = performance.now();
     await show({ nodes, rect: at(120) });
-    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" } }], cut: false });
+    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" }, time: now }], cut: false });
     // The words typed in a text (its draft), and another's own.
     handle.trace(true);
     comp.answer({ drafts: { t: "Hi there" } });
@@ -388,6 +389,24 @@ describe("LayerCanvas", () => {
     await show({ nodes: more, rect: { x: 70, y: 35, width: 660, height: 430 } });
     expect(views()).toHaveLength(2);
     expect(handle.canvas.style.transform).not.toBe("");
+  });
+
+  // R5's 乙6: made at its size once it has been still 150 ms, the gesture over or not. A
+  // pause in the middle of one (or a slow machine's gap between two moves: 184's 8) makes it
+  // then, and the size after is held again; the trace says when each compose was.
+  it("makes a sticker with an outline still 150 ms in the middle of a resize at its size then, and holds it again resized on; each compose traced with its time", async () => {
+    const at = (scale) => [{ id: "s", layer: outlined(scale) }];
+    await show({ nodes: at(0.2) });
+    handle.trace(true);
+    const from = performance.now();
+    await show({ nodes: at(0.25), resizing: "s" });
+    await wait(149);
+    await show({ nodes: at(0.3), resizing: "s" });
+    await wait(150);
+    await show({ nodes: at(0.35), resizing: "s" });
+    expect(handle.trace(false).composes.map(({ held, sizes, time }) => [held, sizes.s, time - from])).toEqual([
+      [["s"], 0.25, 0], [["s"], 0.3, 149], [null, 0.3, 299], [["s"], 0.35, 299],
+    ]);
   });
 
   it("with risk 18's fallback, holds a text with a shadow or a glow while its handle resizes it, and draws it made at its size 150 ms after", async () => {
