@@ -79,6 +79,24 @@ class SemanticTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
+    def test_description_vocabulary_is_independent_of_the_view(self):
+        from media_workspace.db.locations import set_manual_asset_location
+        set_manual_asset_location(self.db, "a", 47.37, 8.54)
+        self.db.execute("""UPDATE assets SET metadata_json=json_set(coalesce(metadata_json, '{}'),
+                           '$.camera_model', 'X2D', '$.lens_model', 'XCD 55')""")
+        names = semantic.vocabulary(self.db)
+        self.assertEqual(names["cameras"], [{"value": "X2D"}])
+        self.assertEqual(names["lenses"], [{"value": "XCD 55"}])
+        self.assertTrue(names["cities"][0]["value"])
+
+    def test_invalid_intent_never_falls_back_to_all_photos(self):
+        for intent in (None, [], {"filters": None}, {"scene": None}, {"make": 1}, {"scene": ""},
+                       {"filters": {"rating_min": True}}, {"filters": {"rating_max": "4"}},
+                       {"filters": {"asset_type": "other"}}, {"filters": {"camera": []}}):
+            with self.assertRaises(ValueError):
+                semantic.search(self.db, "sky", scope={"intent": intent})
+        self.factory.assert_not_called()
+
     def test_description_filters_intersect_before_ranking_and_only_encode_the_scene(self):
         from media_workspace.db.locations import set_manual_asset_location
         self.index()
@@ -161,7 +179,10 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("INSERT INTO raw_pairs(image_asset_id,raw_asset_id) VALUES ('a','b')")
         self.assertEqual(semantic.search(self.db, "orange"), ["a", "c"])
         self.assertEqual(semantic.status(self.db, True)["total"], 2)
+        raw = {"intent": {"filters": {"asset_type": "raw"}, "scene": ""}}
+        self.assertEqual(semantic.search(self.db, "RAW", scope=raw), ["a"])
         self.db.execute("UPDATE raw_pairs SET state='split'")
+        self.assertEqual(semantic.search(self.db, "RAW", scope=raw), ["b"])
         preview.unlink()
         self.assertIn("b", semantic.search(self.db, "orange"))
         self.db.execute("UPDATE assets SET fingerprint='changed' WHERE asset_id='b'")

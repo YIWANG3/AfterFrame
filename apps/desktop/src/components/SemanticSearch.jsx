@@ -6,7 +6,7 @@ import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
-export default function SemanticSearch({ catalogPath, facets, initial, onClose, onFound }) {
+export default function SemanticSearch({ catalogPath, initial, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
   const active = useRef(null);
   function cancel() {
@@ -23,6 +23,15 @@ export default function SemanticSearch({ catalogPath, facets, initial, onClose, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
+  const [facets, setFacets] = useState(null);
+  const vocabulary = useRef(null);
+  useEffect(() => {
+    let live = true;
+    vocabulary.current = api.semanticVocabulary(catalogPath).catch(() => ({}));
+    vocabulary.current.then((names) => { if (live) setFacets(names); });
+    return () => { live = false; };
+  }, [catalogPath]);
+
   const [interpret, setInterpret] = useState(true);
   const parsed = useMemo(() => parseDescription(description, facets), [description, facets]);
 
@@ -34,7 +43,10 @@ export default function SemanticSearch({ catalogPath, facets, initial, onClose, 
     setBusy(true);
     setError(null);
     try {
-      const intent = interpret && parsed ? { filters: parsed.filters, make: parsed.make, scene: parsed.scene } : null;
+      // Enter may arrive while the local names are still loading.
+      const match = facets ? parsed : parseDescription(query, await vocabulary.current);
+      if (active.current !== id) return;
+      const intent = interpret && match ? { filters: match.filters, make: match.make, scene: match.scene } : null;
       const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: intent ? { intent } : undefined });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query, metadataOnly: intent?.scene === "" });

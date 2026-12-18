@@ -69,3 +69,11 @@ test("MCP keeps the requested status and filters on ranked IDs, with no preview 
   commands.browseImages = async () => { catalog = "B"; return [{ asset_id: "a" }]; };
   await assert.rejects(search(args), /Catalog changed/);
 });
+
+test("description vocabulary cannot cross catalogs", async () => {
+  const { call, state } = setup({ semanticVocabulary: async () => {
+    state.currentCatalogPath = "B";
+    return { cameras: [{ value: "X2D" }] };
+  } });
+  await assert.rejects(call("semantic-vocabulary", "A"), /Catalog changed/);
+});

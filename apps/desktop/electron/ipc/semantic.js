@@ -15,6 +15,12 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     if (catalogPath !== current()) return null;
     return { ...info, catalogPath, job, progress: transfer?.progress ?? null };
   }));
+  ipcMain.handle("workspace:semantic-vocabulary", async (_event, catalogPath) => {
+    if (catalogPath !== current()) throw new Error("Catalog changed");
+    const vocabulary = await commands.semanticVocabulary();
+    if (catalogPath !== current()) throw new Error("Catalog changed");
+    return vocabulary;
+  });
   ipcMain.handle("workspace:semantic-job", withCatalog(state, null, async (_event, id) => {
     const job = await commands.getJob(id);
     return job?.job_type === "semantic" ? tasks.formatJobStatus(job) : null;

@@ -692,6 +692,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     semantic = subparsers.add_parser("run-semantic-job", parents=[common])
     semantic.add_argument("--job-id", required=True)
+    subparsers.add_parser("semantic-vocabulary", parents=[common])
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
@@ -1722,15 +1723,35 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+# A scoped query may carry a large set of gallery IDs. Bound the one-shot
+# process input even when the CLI is used outside the desktop app.
+_MAX_SEMANTIC_INPUT = 16 * 1024 * 1024
+
+
+def _read_semantic_scope(stream):
+    raw = stream.read(_MAX_SEMANTIC_INPUT + 1)
+    if len(raw) > _MAX_SEMANTIC_INPUT:
+        raise ValueError("Semantic search scope too large")
+    payload = json.loads(raw)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("query"), str)
+            or not isinstance(payload.get("scope"), dict)):
+        raise ValueError("Invalid semantic search scope")
+    return payload["query"], payload["scope"]
+
+
 def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
         data = semantic.status(connection, args.counts, args.probe)
+    elif args.command == "semantic-vocabulary":
+        data = semantic.vocabulary(connection)
     elif args.command == "semantic-search":
         if args.scoped:
-            payload = json.load(sys.stdin.buffer)
-            query, scope = payload["query"], payload["scope"]
+            try:
+                query, scope = _read_semantic_scope(sys.stdin.buffer)
+            except ValueError as error:
+                parser.error(str(error))
         else:
             query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
         data = {"ids": semantic.search(connection, query, scope=scope)}
@@ -2669,6 +2690,7 @@ COMMAND_HANDLERS = {
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
     "run-semantic-job": _cmd_semantic,
+    "semantic-vocabulary": _cmd_semantic,
     "semantic-status": _cmd_semantic,
     "semantic-search": _cmd_semantic,
     "clear-semantic-index": _cmd_semantic,

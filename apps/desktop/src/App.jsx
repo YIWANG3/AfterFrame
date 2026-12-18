@@ -2488,7 +2488,7 @@ export default function App() {
       )}
       {semanticCatalog && (
         <SemanticSearch
-          facets={workspace.facetValues}
+          key={semanticCatalog}
           catalogPath={semanticCatalog}
           initial={workspace.reference?.description || ""}
           onClose={() => setSemanticCatalog(null)}

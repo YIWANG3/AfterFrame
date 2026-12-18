@@ -62,7 +62,7 @@ test("description filters narrow the index and can be bypassed or used without a
     prepareCatalog(dir) {
       sqlite(path.join(dir, "catalog.sqlite3"), `UPDATE assets SET app_rating=5,
         metadata_json=json_set(coalesce(metadata_json, '{}'), '$.camera_make', 'Hasselblad AB',
-          '$.capture_time', '2025-05-04T10:20:00') WHERE stem LIKE 'IMG_0695%'`);
+          '$.camera_model', 'Fixture X2D', '$.capture_time', '2025-05-04T10:20:00') WHERE stem LIKE 'IMG_0695%'`);
     },
   });
   try {
@@ -72,10 +72,17 @@ test("description filters narrow the index and can be bypassed or used without a
     await w.getByRole("button", { name: "Build index" }).click();
     await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
     await w.keyboard.press("Escape");
+    await w.locator("[data-toolbar-search]").fill("red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).not.toContainText("IMG_0695");
     await w.getByTestId("semantic-open").click();
     const dialog = w.getByTestId("semantic-dialog");
     const input = dialog.getByRole("textbox");
     const toggle = dialog.getByRole("checkbox", { name: "Apply recognized filters" });
+    // The camera isn't in the narrowed view. It still belongs to the library.
+    await input.fill("用哈苏 Fixture X2D拍的照片");
+    await expect(dialog.getByTestId("semantic-filters")).toContainText("Fixture X2D");
+    await expect(dialog).toContainText("newest first");
     await input.fill("2025年用哈苏拍的四星以上的蓝色夜空下的铁塔");
     await expect(dialog).toContainText("Scene · 蓝色夜空下的铁塔");
     await expect(dialog).toContainText("≥4★");

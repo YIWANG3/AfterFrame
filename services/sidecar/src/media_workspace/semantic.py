@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 from .catalog import CatalogPaths
 from .db.browse import _status_clause
 from .db.facets import _facet_clauses
+from .db.raw_pairs import MERGED_RAW_ID_SQL
 from .file_types import is_raw_file
 from .formats import RAW_EXTENSIONS
 from .local_image_job import run_local_image_job
@@ -223,11 +224,47 @@ def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) 
                                lambda asset_id, _: _index(connection, asset_id, encoder, catalog))
 
 
+def vocabulary(connection: sqlite3.Connection) -> dict:
+    """Local names for the dialog, independent of the view and facet top-N.
+    Use indexed columns and only send distinct labels, never photo rows.
+    """
+    return {
+        "cities": [dict(row) for row in connection.execute("""
+            SELECT city_en AS value, MAX(city_zh) AS label_zh FROM asset_locations
+            WHERE city_en IS NOT NULL AND city_en != '' GROUP BY city_en
+        """)],
+        "cameras": [{"value": row[0]} for row in connection.execute(
+            "SELECT DISTINCT meta_camera_model FROM assets WHERE meta_camera_model > ''")],
+        "lenses": [{"value": row[0]} for row in connection.execute(
+            "SELECT DISTINCT meta_lens_model FROM assets WHERE meta_lens_model > ''")],
+    }
+
+
 def _description_conditions(intent: dict) -> tuple[str, list]:
+    if not isinstance(intent, dict) or intent.keys() - {"filters", "make", "scene"}:
+        raise ValueError("Invalid description filters")
+    if not isinstance(intent.get("scene", ""), str):
+        raise ValueError("Invalid scene")
+    filters = intent.get("filters", {})
     allowed = {"date_from", "date_to", "rating_min", "rating_max", "asset_type", "country", "city", "camera", "lens"}
-    filters = {k: v for k, v in intent.get("filters", {}).items() if k in allowed}
-    condition, values = _facet_clauses(filters)
-    if make := intent.get("make"):
+    if not isinstance(filters, dict) or filters.keys() - allowed:
+        raise ValueError("Invalid description filters")
+    for key, value in filters.items():
+        if key in {"rating_min", "rating_max"}:
+            if type(value) is not int or not 0 <= value <= 5:
+                raise ValueError("Invalid rating")
+        elif not isinstance(value, str) or not value.strip() or len(value) > 512:
+            raise ValueError("Invalid description filter")
+    if filters.get("asset_type", "raw") != "raw":
+        raise ValueError("Invalid description filters")
+    condition, values = _facet_clauses({k: v for k, v in filters.items() if k != "asset_type"})
+    if filters.get("asset_type") == "raw":
+        # In a merged pair the JPEG is the visible, indexed representative.
+        condition += f" AND (assets.asset_type='raw' OR {MERGED_RAW_ID_SQL} IS NOT NULL)"
+    make = intent.get("make")
+    if make is not None and (not isinstance(make, str) or not make.strip() or len(make) > 512):
+        raise ValueError("Invalid camera make")
+    if make:
         # Same precedence as db.browse.camera_makes. A model can contain the
         # brand even if neither file provides the separate EXIF make.
         condition += """
@@ -246,11 +283,15 @@ def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = N
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    intent = (scope or {}).get("intent") or {}
+    if scope is not None and (not isinstance(scope, dict) or scope.keys() - {"intent"}):
+        raise ValueError("Invalid semantic search scope")
+    intent = (scope or {}).get("intent", {})
+    condition, values = _description_conditions(intent)
     scene = intent.get("scene", query).strip()
     if len(scene) > 512:
         raise ValueError("Invalid scene")
-    condition, values = _description_conditions(intent)
+    if not scene and not condition.strip():
+        raise ValueError("Missing description filters")
     if not scene:
         return [row[0] for row in connection.execute(
             "SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition

@@ -804,6 +804,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
+    semanticVocabulary() {
+      return callJson(["semantic-vocabulary"]);
+    },
     semanticStatus(counts = false) {
       return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
     },
@@ -821,6 +824,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
       try {
         // Keep both the description and private view data off the command line.
         const input = Buffer.from(scope ? JSON.stringify({ query: query.trim(), scope }) : query.trim(), "utf8");
+        if (input.byteLength > 16 * 1024 * 1024) throw new Error("Semantic search scope too large");
         return await callJsonOneShot(scope ? ["semantic-search", "--scoped"] : ["semantic-search"], 45_000, {
           input, background: true,
           signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
