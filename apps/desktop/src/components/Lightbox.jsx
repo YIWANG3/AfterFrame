@@ -197,6 +197,7 @@ export default function Lightbox({
   open,
   items,
   currentIndex,
+  deferDetail = false,
   catalogKey = null,
   proofMode,
   onToggleProof,
@@ -270,6 +271,7 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
+  const [pagedRawId, setPagedRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
@@ -278,25 +280,31 @@ export default function Lightbox({
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
-  // RAW HD previews are made on demand: this photo's at once, its neighbours'
-  // once the index has held still, so stepping back and forth stays sharp
-  // without queueing one for every photo passed on the way.
+  // While paging, keep the base image moving. Drop the previous RAW demand
+  // and wait to request detail until we know which photo the user kept.
+  const thumbnail = currentItem?.image_preview_path || currentItem?.preview_path || currentItem?.raw_preview_path;
+  const previewOnly = deferDetail && Boolean(thumbnail);
   const onDemandHd = useOnDemandHdPreview({
     current: currentItem,
     prefetch: [items?.[clampedIndex + 1], items?.[clampedIndex - 1]],
-    enabled: open,
+    // Even a RAW with no thumbnail should not block the next photo's
+    // request in the sidecar. On release it can load HD as its base.
+    enabled: open && !deferDetail,
     catalogKey,
   });
+  // Keep a paged RAW's thumbnail mounted while its cached HD decodes on
+  // keyup. Replacing the base would leave a blank frame and reset zoom.
+  const layerRawHd = previewOnly || (pagedRawId != null && pagedRawId === currentItem?.asset_id);
   const { baseSources: sources, detailPath } = useMemo(
-    () => buildLightboxSources(currentItem, { onDemandHd }),
-    [currentItem, onDemandHd],
+    () => buildLightboxSources(currentItem, { onDemandHd, layerRawHd }),
+    [currentItem, onDemandHd, layerRawHd],
   );
   const imagePath = sources[sourceIndex] || null;
   const imageRevision = currentItem?.modified_time || currentItem?.image_metadata?.modified_time;
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
-  const hasDetail = Boolean(detailPath && detailPath !== imagePath);
-  const rawHd = currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
+  const hasDetail = !previewOnly && Boolean(detailPath && detailPath !== imagePath);
+  const rawHd = !previewOnly && currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
     ? onDemandHd || currentItem.preview_hd_path || currentItem.image_preview_hd_path
     : null;
   // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
@@ -553,10 +561,9 @@ export default function Lightbox({
     }, { previewDuringMotion: true });
   }
 
-  // Synchronously reset image display state — must be called in the same
-  // batch as any state change that swaps the displayed image so the first
-  // render after the swap already has loadState="loading" (image hidden).
-  function resetImageState() {
+  // Read the current paging state when the asset changes. Releasing the
+  // key on the same asset must not reset the view or its fallback index.
+  const resetImageState = useEffectEvent(() => {
     setNaturalSize(null);
     fitScaleRef.current = 1;
     viewRef.current = null;
@@ -573,9 +580,10 @@ export default function Lightbox({
     setLoadState("loading");
     setShowLoadingText(false);
     setSourceIndex(0);
+    setPagedRawId(previewOnly && currentItem?.asset_type === "raw" ? currentItem.asset_id : null);
     activePointerIdRef.current = null;
     setDragging(false);
-  }
+  });
 
   // Only show "Loading..." text after a delay to avoid flicker on fast loads
   useEffect(() => {
@@ -588,6 +596,7 @@ export default function Lightbox({
   useEffect(() => {
     if (!open) {
       setMonochrome(false);
+      setPagedRawId(null);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
