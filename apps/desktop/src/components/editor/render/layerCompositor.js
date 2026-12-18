@@ -335,6 +335,12 @@ export function createLayerCompositor({
       return false;
     }
   }
+  // A text's face (textFace) where it has not loaded: what it is measured and drawn in now is
+  // the face standing in for it. Null where it has, and for a sticker.
+  function faceToCome(layer) {
+    const face = layer.type !== "sticker" ? textFace(layer) : null;
+    return face && !loaded(face) ? face : null;
+  }
 
   // ── compose ───────────────────────────────────────────────────────────────
 
@@ -387,14 +393,16 @@ export function createLayerCompositor({
     const drawable = items.filter((item) => !item.wash && !item.missing);
 
     // Over what may be kept: the nodes seen furthest from the middle at half the density,
-    // until what is seen fits.
+    // until what is seen fits. One past its cap stays a piece there (the plan's 2.9), whether
+    // or not its whole would fit: that whole would take more than the piece and the stand-in.
     const seen = drawable.filter((item) => item.seen);
     let wanted = seen.reduce((sum, item) => sum + item.bytes, 0);
     let overBudget = false;
     for (const item of [...seen].sort((a, b) => apart(b.box, middle) - apart(a.box, middle))) {
       if (wanted <= maxBytes) break;
       wanted -= item.bytes;
-      settle(item, item.W / 2);
+      if (item.cut) settleCut(item, item.W / 2, geometryAt(item.layer, item.W / 2, item.picture, item.geometry));
+      else settle(item, item.W / 2);
       wanted += item.bytes;
       overBudget = true;
     }
@@ -575,7 +583,7 @@ export function createLayerCompositor({
       // `at`: the glyph canvas and reach at the density the last need was asked at.
       let at = geometry;
       const { d, m, need } = pieceWithin(W, maxPixels, (dAt, mAt) => {
-        at = dAt === W ? geometry : geometryAt(layer, dAt, item.picture);
+        at = dAt === W ? geometry : geometryAt(layer, dAt, item.picture, geometry);
         return needOf(item, at, dAt, mAt);
       });
       const need0 = m === 0 ? need : needOf(item, at, d, 0);
@@ -613,17 +621,22 @@ export function createLayerCompositor({
 
     // The still rule (R5's C6): whether a seen node past its cap may have its piece made now.
     // Its need moved at the same key (a pan, a drag, a turn): it waits RESIZE_SETTLE_MS from
-    // then by view.now (stillIn: the longest wait). A new key (a zoom, a key typed, a size)
-    // is made at once; a first sight too, unless the target is moving. A draft's at once; one
-    // held (view.hold), and one covered, not at all.
+    // then by view.now (stillIn: the longest wait). So does a new density of the same look at
+    // the same W while the target moves: the density a need past maxPixels fits at
+    // (pieceWithin's) goes with the part of a px the view is at. A new key otherwise (a zoom,
+    // a key typed, a size), or the node measured again (its face come: fontsLoaded), is made
+    // at once; a first sight too, unless the target is moving. A draft's at once; one held
+    // (view.hold) that has a piece or a stand-in to draw, and one covered, not at all.
     function dueOf(item) {
       const was = stillOf.get(item.id);
+      const look = lookOf(item.layer);
       let since;
       if (!was) since = moving ? view.now : -Infinity;
-      else if (was.key !== item.key) since = -Infinity;
+      else if (was.key !== item.key && moving && was.W === item.W && was.look === look) since = view.now;
+      else if (was.key !== item.key || was.geometry !== item.geometry) since = -Infinity;
       else if (!sameRect(was.need, item.need0)) since = view.now;
       else ({ since } = was);
-      stillOf.set(item.id, { key: item.key, need: item.need0, since });
+      stillOf.set(item.id, { key: item.key, need: item.need0, since, W: item.W, look, geometry: item.geometry });
       if (item.covered) return false;
       if (item.draft) return true;
       if (holds(item.id) && (item.piece || item.standIn)) return false;
@@ -648,7 +661,8 @@ export function createLayerCompositor({
         const k = view.width / item.W;
         return { box: { x: at[0] + block.x * k, y: at[1] + block.y * k, width: block.width * k, height: block.height * k }, cut: false, piece: null, standIn: false, density: null };
       }
-      const under = !item.covered && standIn ? { raster: underOf(standIn), stretch: stretchFor(standIn, layer, view.width) } : null;
+      const shown = standIn && onGlyphs(item, standIn);
+      const under = !item.covered && standIn ? { raster: underOf(shown), stretch: stretchFor(standIn, layer, view.width) } : null;
       if (piece) {
         const { box, corner, stretch } = placed(c, item, piece, view.width, at, { own: item.covered, under });
         const { need } = piece;
@@ -656,7 +670,7 @@ export function createLayerCompositor({
         return { box, cut: true, piece: rect, standIn: !!under, density: under ? Math.min(piece.W, standIn.W) : piece.W };
       }
       if (!standIn) return null;
-      return { box: placed(c, item, standIn, view.width, at).box, cut: false, piece: null, standIn: true, density: standIn.W };
+      return { box: placed(c, item, shown, view.width, at).box, cut: false, piece: null, standIn: true, density: standIn.W };
     }
 
     // A node past its cap behind the subject (R5's C6): on a canvas cut to what is on ctx and
@@ -690,19 +704,26 @@ export function createLayerCompositor({
   // A node past its cap at W drawn as a piece: its glyph canvas there (pictureBox), its
   // reach (`extent`, layerBox's), what it is measured with (`head`), whether it has glow or
   // shadows, whether they are too sharp at the stand-in's density to be drawn from it
-  // (`hard`: pressed for each piece), and its stand-in's density and bytes.
+  // (`hard`: pressed for each piece), its stand-in's density and bytes, and the face it was
+  // measured before (faceToCome's: let go of at fontsLoaded once that has loaded, and
+  // measured again).
   function cutOf(layer, W, head, extent, picture) {
     const effects = shadowsOf(layer, W).length > 0;
     const { d: standInD, bytes: standInBytes } = standInOf(layer, W, extent, picture, effects);
     const hard = effects && blurOf(shadowsOf(layer, standInD)) < SHARP_BLUR_PX;
-    return { W, head, glyph: pictureBox(layer, W, { measured: head.measured, picture }), extent, effects, hard, standInD, standInBytes };
+    return {
+      W, head, glyph: pictureBox(layer, W, { measured: head.measured, picture }), extent, effects, hard, standInD, standInBytes, face: faceToCome(layer),
+    };
   }
-  // The same at a density `d` a piece is made at where it is too large at W (kept by its key).
-  function geometryAt(layer, d, picture) {
+  // The same at another density `d` a piece is made at, `from` its cutOf at W: where it is
+  // too large at W, and half W over budget (kept by its key). Its effects and stand-in are
+  // `from`'s: a node has one stand-in at any W.
+  function geometryAt(layer, d, picture, from) {
     const key = JSON.stringify(["at", keyOf(layer, d)]);
     if (!cuts.has(key)) {
       const head = headOf(layer, d);
-      cuts.set(key, { W: d, head, glyph: pictureBox(layer, d, { measured: head.measured, picture }), extent: layerBox(layer, d, { measured: head.measured, picture }) });
+      const extent = layerBox(layer, d, { measured: head.measured, picture });
+      cuts.set(key, { ...from, W: d, head, glyph: pictureBox(layer, d, { measured: head.measured, picture }), extent, face: faceToCome(layer) });
     }
     return cuts.get(key);
   }
@@ -733,6 +754,18 @@ export function createLayerCompositor({
   const wantsStandIn = (item) => !item.standIn && (!item.draft || item.geometry.effects);
   // What of a stand-in is drawn under a piece: its picture, with its glow and shadows.
   const underOf = ({ raster }) => (raster.below ? { picture: raster.below, at: { x: raster.at.x - raster.pad, y: raster.at.y - raster.pad } } : raster);
+  // A node's stand-in as it is drawn beside or instead of its piece: a text's picture moved
+  // down by its first baseline's difference from the glyphs' at the piece's density, `d`
+  // (the stand-in laid out to scale, the glyphs as the page lays them out in its block), as
+  // its glow and shadows are under a piece (makePiece): its words go on from the piece's.
+  // Its block (stats' box) is where it was: the same block as the piece's, to scale.
+  function onGlyphs(item, standIn) {
+    const { glyph } = item.cut;
+    if (glyph.baseline === null || standIn.baseline === null) return standIn;
+    const f = item.d / standIn.W;
+    const { raster } = standIn;
+    return { ...standIn, raster: { ...raster, at: { x: raster.at.x, y: raster.at.y + (glyph.baseline - standIn.baseline * f) / f } } };
+  }
 
   // A node's stand-in made: the whole node at its density, laid out to scale; with glow or
   // shadows, those alone (pressEffects: a piece's are drawn from them) and the picture over
@@ -750,11 +783,10 @@ export function createLayerCompositor({
     }
     rasters += 1;
     standInRasters += 1;
-    const face = layer.type !== "sticker" ? textFace(layer) : null;
-    const provisional = !!face && !loaded(face);
+    const face = faceToCome(layer);
     return keep(item.standInKey, {
       serial: ++serials, raster, W: d, measured: null, baseline: pictureBox(layer, d, { measured: head.measured, picture: item.picture, layout: "exact" }).baseline,
-      provisional, face: provisional ? face : null, look: lookOf(layer), standIn: true,
+      provisional: !!face, face, look: lookOf(layer), standIn: true,
       bytes: bytesOf(raster.picture) + bytesOf(raster.below) + bytesOf(raster.effects), released: false,
       size: sizeOf(layer), block: blockOf(layer, d, head.measured, item.picture),
     });
@@ -785,11 +817,12 @@ export function createLayerCompositor({
     const had = pieceOf.get(id);
     if (had && kept.get(had.key) === had) forget(had.key);
     const key = JSON.stringify(["piece", id, item.key]);
-    const face = layer.type !== "sticker" ? textFace(layer) : null;
-    const provisional = !!face && !loaded(face);
+    // Laid out by what was measured before its face had loaded (its face come since, its
+    // fontsLoaded not yet heard): made again at fontsLoaded too, from what is measured then.
+    const face = faceToCome(layer) ?? item.cut.face ?? item.geometry.face;
     const entry = keep(key, {
       serial: ++serials, raster, W: d, key, cutKey: item.key, need, margin: item.margin, measured: head.measured, piece: true,
-      provisional, face: provisional ? face : null, look: lookOf(layer), bytes: bytesOf(raster.picture), released: false,
+      provisional: !!face, face, look: lookOf(layer), bytes: bytesOf(raster.picture), released: false,
       size: sizeOf(layer), block: blockOf(layer, d, head.measured, item.picture),
     });
     pieceOf.set(id, entry);
@@ -856,10 +889,9 @@ export function createLayerCompositor({
     }
     rasters += 1;
     // A text made before its face had loaded: made again at fontsLoaded once it has.
-    const face = layer.type !== "sticker" ? textFace(layer) : null;
-    const provisional = !!face && !loaded(face);
+    const face = faceToCome(layer);
     return keep(item.key, {
-      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional, face: provisional ? face : null, look: lookOf(layer),
+      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional: !!face, face, look: lookOf(layer),
       bytes: bytesOf(raster.picture) + bytesOf(raster.below), released: false,
       size: sizeOf(layer), block: blockOf(layer, W, head.measured, item.picture),
     });
@@ -1090,13 +1122,15 @@ export function createLayerCompositor({
     pictureLoaded: (path) => { generations.set(path, (generations.get(path) ?? 0) + 1); },
     /** Fonts have loaded (document.fonts' loadingdone): the pictures made before their face
      *  had, whose face has now, are made again, and no other (a font menu loading its
-     *  previews, a face that never loads); drawn from until they are. */
+     *  previews, a face that never loads); drawn from until they are. A node past its cap
+     *  measured before then is measured again (its glyph canvas, reach and baselines). */
     fontsLoaded: () => {
       for (const [key, entry] of [...kept]) {
         if (!entry.provisional || !loaded(entry.face)) continue;
         kept.delete(key);
         retired.add(entry);
       }
+      for (const [key, geometry] of [...cuts]) if (geometry.face && loaded(geometry.face)) cuts.delete(key);
     },
     /** Everything let go of in the next task, unless it is composed with before (a view
      *  taken down and put up again in one task, React's StrictMode, keeps it). */

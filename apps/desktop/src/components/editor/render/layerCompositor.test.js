@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { STICKER_KEY, TEXT_KEY, createLayerCompositor } from "./layerCompositor";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { layerBox, measureText, pictureBox, rasterLayer, setTextHead, shadowsOf, textFont } from "./layerRaster";
+import { layerBox, lineBaselines, measureText, pictureBox, rasterLayer, setTextHead, shadowsOf, textFont } from "./layerRaster";
 import { pressedBox } from "./layerShadows";
 import { buildDepthOcclusion } from "./depthProjection";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
@@ -1650,5 +1650,224 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     expect(s.comp.stats().nodes.map(({ standIn }) => standIn)).toEqual(["made", "drawn"]);
     compose(s, nodes, viewOf({ now: 16 }));
     expect(s.comp.stats()).toMatchObject({ settled: true, pieceRasters: 2 });
+  });
+
+  it("over budget: a node past its cap whose whole would fit at half the density stays a piece there (the plan's 2.9), and what is seen fits", () => {
+    const area = { x: 0, y: 0, width: W, height: H };
+    const probe = setup({ pieces: true });
+    compose(probe, [node(big())], viewOf({ area }));
+    const each = probe.comp.stats().bytes;
+    // Its whole at W / 2 within the caps (2750 × 3600 px), and more than its piece and stand-in.
+    const { E } = boxesOf(big(), W / 2);
+    expect(Math.max(E.width, E.height)).toBeLessThanOrEqual(4096);
+    expect(E.width * E.height).toBeLessThanOrEqual(16e6);
+    expect(E.width * E.height * 4).toBeGreaterThan(each);
+    const maxBytes = 2.5 * each;
+    const s = setup({ pieces: true, maxBytes });
+    const nodes = [node(big({ id: "near" })), node(big({ id: "mid", x: 0.55, text: "Hellp\nHello\nHello" })),
+      node(big({ id: "far", x: 0.9, text: "Hellq\nHello\nHello" }))];
+    let composes = 0;
+    do {
+      compose(s, nodes, viewOf({ area, now: composes * 16 }));
+      composes += 1;
+    } while (!s.comp.stats().settled && composes < 6);
+    expect(s.comp.stats()).toMatchObject({ settled: true, overBudget: true, standIns: 3 });
+    const records = s.comp.stats().nodes;
+    expect(records.map(({ cut }) => cut)).toEqual([true, true, true]);
+    expect(records.filter(({ density }) => density === W / 2).length).toBeGreaterThanOrEqual(1);
+    expect(records.every(({ density }) => density === W || density === W / 2)).toBe(true);
+    expect(s.comp.stats().bytes).toBeLessThanOrEqual(maxBytes);
+  });
+
+  it("pans a node whose need is past maxPixels: a density that goes with the part of a px the target is at makes none while it moves; one once still", () => {
+    const layer = big({ text: "Hello\nHello\nHello\nHello" });
+    const [ax, ay] = at(layer, viewOf());
+    const area = { x: ax - 2250, y: ay - 2250, width: 4500, height: 4500 };
+    const densityAt = (x) => {
+      const p = setup({ pieces: true });
+      compose(p, [node(layer)], viewOf({ area, x }));
+      return p.comp.stats().nodes[0].density;
+    };
+    const d0 = densityAt(0);
+    expect(d0).toBeLessThan(W);
+    const dx = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].find((x) => densityAt(x) !== d0);
+    expect(dx).toBeDefined();
+    const s = setup({ pieces: true });
+    const nodes = [node(layer)];
+    compose(s, nodes, viewOf({ area }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, settled: true });
+    compose(s, nodes, viewOf({ area, x: dx, now: 16 }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, settled: false, stillIn: 150 });
+    expect(s.comp.stats().nodes[0]).toMatchObject({ drawn: true, cut: true, covered: false });
+    compose(s, nodes, viewOf({ area, x: dx, now: 166 }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 2, settled: true });
+    expect(s.comp.stats().nodes[0].density).not.toBe(d0);
+  });
+
+  it("held (view.hold): no piece made at a new key or a moved need while it has a piece or a stand-in to draw; one at once where it has neither", () => {
+    const nodes = [node(big())];
+    const s = setup({ pieces: true });
+    compose(s, nodes, viewOf({ hold: true }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, standInRasters: 1, settled: true });
+    // A zoom, held: drawn from the piece of before, none made; not held, at once.
+    compose(s, nodes, viewOf({ width: W * 1.2, now: 16, hold: true }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, settled: false });
+    expect(s.comp.stats().nodes[0]).toMatchObject({ drawn: true, cut: true, covered: false });
+    compose(s, nodes, viewOf({ width: W * 1.2, now: 32, hold: new Set(["other"]) }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 2, settled: true });
+    // Its need moved past the margin and still since, held by its id: none; not held, one.
+    compose(s, nodes, viewOf({ width: W * 1.2, x: -900, now: 48 }));
+    compose(s, nodes, viewOf({ width: W * 1.2, x: -900, now: 400, hold: new Set(["big"]) }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 2, settled: false });
+    compose(s, nodes, viewOf({ width: W * 1.2, x: -900, now: 416 }));
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 3, settled: true });
+  });
+
+  it("lays its stand-in out to scale: its baselines a line's height apart exactly, as the page's are not", () => {
+    const s = setup({ pieces: true });
+    // 2001 px: its lines' height at the stand-in's density not a whole px.
+    const layer = big({ x: 3, fontSize: 2001 });
+    const nodes = [node(layer)];
+    compose(s, nodes, viewOf());
+    compose(s, nodes, viewOf({ x: -3000, now: 16 }));
+    const from = s.r.log.length;
+    compose(s, nodes, viewOf({ x: -4500, now: 32 }));
+    expect(s.comp.stats().nodes[0]).toMatchObject({ drawn: true, cut: false, standIn: "drawn" });
+    const log = since(s.r, from);
+    const [, , name] = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+    const made = s.r.log.filter(([on, method]) => on === `${name}.ctx` && method === "fillText").map(([, , , , y]) => y);
+    expect(made).toHaveLength(3);
+    const ds = s.comp.stats().nodes[0].density;
+    const c = document.createElement("canvas").getContext("2d");
+    const { fontSize } = setTextHead(c, layer, ds);
+    const measured = measureText(c, layer, fontSize);
+    const exact = lineBaselines(3, measured.lineH, measured.ascent, measured.descent, { exact: true });
+    for (let i = 1; i < 3; i++) expect(made[i] - made[0]).toBeCloseTo(exact[i] - exact[0], 9);
+    // The page's (on whole px) are not: its first two half a px further apart.
+    expect(Math.abs((measured.baselines[1] - measured.baselines[0]) - (exact[1] - exact[0]))).toBeGreaterThan(0.25);
+  });
+
+  it("draws a text's stand-in, alone and under a piece, moved down by its first baseline's difference from the glyphs' at the piece's density; its box where it was", () => {
+    const s = setup({ pieces: true });
+    // 2001 px: its baselines at W not on whole px, so the stand-in's (to scale) are off them.
+    const layer = big({ x: 3, fontSize: 2001 });
+    const nodes = [node(layer)];
+    compose(s, nodes, viewOf());
+    compose(s, nodes, viewOf({ x: -3000, now: 16 }));
+    let from = s.r.log.length;
+    compose(s, nodes, viewOf({ x: -4500, now: 32 }));
+    let log = since(s.r, from);
+    const [record] = s.comp.stats().nodes;
+    expect(record).toMatchObject({ drawn: true, cut: false, standIn: "drawn" });
+    const ds = record.density;
+    const f = W / ds;
+    const { G, measured } = boxesOf(layer);
+    const sb = boxesOf(layer, ds);
+    const exact = pictureBox(layer, ds, { measured: sb.measured, layout: "exact" });
+    const dy = (G.baseline - exact.baseline * f) / f;
+    expect(Math.abs(dy)).toBeGreaterThan(0.01);
+    const alone = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+    expect(alone[3]).toBeCloseTo(exact.at.x, 9);
+    expect(alone[4]).toBeCloseTo(exact.at.y + dy, 9);
+    // Its box: the block's, about the node's place, at W's scale.
+    const [ax, ay] = at(layer, viewOf({ x: -4500 }));
+    expect(record.box.x).toBeCloseTo(ax - measured.tw / 2, 6);
+    expect(record.box.y).toBeCloseTo(ay - measured.th / 2, 6);
+    // Its piece made once still; past its margin, under the piece where the piece is not.
+    compose(s, nodes, viewOf({ x: -4500, now: 200 }));
+    from = s.r.log.length;
+    compose(s, nodes, viewOf({ x: -5200, now: 216 }));
+    log = since(s.r, from);
+    expect(s.comp.stats().nodes[0]).toMatchObject({ cut: true, covered: false, standIn: "drawn" });
+    const under = log.find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+    expect(under[4]).toBeCloseTo(exact.at.y + dy, 9);
+  });
+
+  describe("its face (R5's C6 review)", () => {
+    // A context whose measureText reads the face standing in for the node's own while
+    // `late.on`: 3 % wider, its ascent 5 % less and descent 10 % more.
+    function lateContext(ctx, late) {
+      return new Proxy(ctx, {
+        get(target, key) {
+          if (key !== "measureText" || !late.on) return target[key];
+          return (words) => {
+            const m = target.measureText(words);
+            return { width: m.width * 1.03, fontBoundingBoxAscent: m.fontBoundingBoxAscent * 0.95, fontBoundingBoxDescent: m.fontBoundingBoxDescent * 1.1 };
+          };
+        },
+      });
+    }
+    // setup's, every canvas's context lateContext's, its face loaded once `late.on` is not.
+    function lateSetup(late, options = {}) {
+      const s = setup({ isLoaded: () => !late.on, ...options });
+      const { createElement } = s.r.document;
+      vi.stubGlobal("document", {
+        createElement(tag) {
+          const canvas = createElement(tag);
+          const { getContext } = canvas;
+          const contexts = new Map();
+          canvas.getContext = (...args) => {
+            const ctx = getContext(...args);
+            if (!contexts.has(ctx)) contexts.set(ctx, lateContext(ctx, late));
+            return contexts.get(ctx);
+          };
+          return canvas;
+        },
+      });
+      return { ...s, ctx: lateContext(s.ctx, late) };
+    }
+    // What a log drew of a node's piece: the rect of its glyph canvas it holds, its words on
+    // it, and where it went on the target.
+    function pieceDrawn(log) {
+      const [[name, need]] = piecesIn(log);
+      return {
+        need,
+        words: log.filter(([on, method]) => on === `${name}.ctx` && method === "fillText").map(([, , ...args]) => args),
+        drawn: log.filter(([on, method, source]) => on === "c0.ctx" && method === "drawImage" && source === name).map(([, , , ...args]) => args),
+      };
+    }
+
+    it("measured in the face standing in: measured again at fontsLoaded once its own has loaded, its piece made again at once, as where its face had loaded from the start", () => {
+      const layer = big();
+      const late = { on: true };
+      const s = lateSetup(late, { pieces: true });
+      compose(s, [node(layer)], viewOf());
+      expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, standInRasters: 1, provisional: 2 });
+      late.on = false;
+      s.comp.fontsLoaded();
+      const from = s.r.log.length;
+      compose(s, [node(layer)], viewOf({ now: 16 }));
+      // At once, though its need moved with its glyph canvas: it is measured again.
+      expect(s.comp.stats()).toMatchObject({ pieceRasters: 2, standInRasters: 2, provisional: 0, settled: true });
+      const got = pieceDrawn(since(s.r, from));
+      const fresh = setup({ pieces: true });
+      const at0 = fresh.r.log.length;
+      compose(fresh, [node(layer)], viewOf());
+      expect(got).toEqual(pieceDrawn(since(fresh.r, at0)));
+    });
+
+    it("a piece made after its face has loaded from what was measured before (fontsLoaded not yet heard) is made again at fontsLoaded", () => {
+      const layer = big();
+      const nodes = [node(layer)];
+      const late = { on: true };
+      const s = lateSetup(late, { pieces: true });
+      compose(s, nodes, viewOf());
+      // Panned past its margin: none made while it moves.
+      compose(s, nodes, viewOf({ x: -700, now: 16 }));
+      expect(s.comp.stats().pieceRasters).toBe(1);
+      // Its face loads; still, a piece from what was measured before, made again at fontsLoaded.
+      late.on = false;
+      compose(s, nodes, viewOf({ x: -700, now: 200 }));
+      expect(s.comp.stats()).toMatchObject({ pieceRasters: 2, provisional: 2 });
+      s.comp.fontsLoaded();
+      const from = s.r.log.length;
+      compose(s, nodes, viewOf({ x: -700, now: 216 }));
+      expect(s.comp.stats()).toMatchObject({ pieceRasters: 3, provisional: 0, settled: true });
+      const got = pieceDrawn(since(s.r, from));
+      const fresh = setup({ pieces: true });
+      const at0 = fresh.r.log.length;
+      compose(fresh, nodes, viewOf({ x: -700 }));
+      expect(got).toEqual(pieceDrawn(since(fresh.r, at0)));
+    });
   });
 });
