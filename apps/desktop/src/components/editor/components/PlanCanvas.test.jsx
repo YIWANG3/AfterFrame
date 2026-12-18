@@ -522,6 +522,10 @@ describe("past its caps, on the stage", () => {
       ["compose", 4800, 4000], ["setTransform", 1, 0, 0, 1, 0, 0],
     ]);
     expect(last()).toMatchObject({ W: 4800, H: 4000, contentRect: { x: 400, y: 400, width: 4000, height: 2400 }, short: 2400 });
+    // Making no canvas past the caps of the one under it (the photo blurred behind a frame is
+    // worked on a copy the box's size otherwise); that one, and a save, by Chromium's.
+    expect(last().limit).toEqual({ area: 16e6, edge: 4096 });
+    expect(composed.slice(0, -1).map(({ limit }) => limit)).toEqual(composed.slice(0, -1).map(() => undefined));
     expect(cssOf(win())).toEqual({ left: -128, top: -128, width: 1256, height: 956 });
     // Under it the canvas, drawn at its size as it was: stretched.
     expect([underlay().width, underlay().height]).toEqual([4096, 3413]);

@@ -4,7 +4,7 @@
 // its cap (layerCompositor.js) and the framed artboard past its caps (PlanCanvas's window)
 // are cut by one rule, and the artboard is put on the layer canvas's px by one rule. Pure.
 
-import { MAX_CANVAS_PIXELS } from "./canvasHelpers";
+import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
 
 /** The margins a piece of the view is made with about what is seen, in the target's px: the
  *  first whose piece is within the pixels it may have (the plan's 4.8, risk 8: 256, less
@@ -45,6 +45,13 @@ export function artboardDeviceBox(rect, corner, density) {
     width: Math.max(1, Math.round(rect.width * density)), height: Math.max(1, Math.round(rect.height * density)),
   };
 }
+
+/** How large a canvas the window's composition may make (drawFramed's `limit`, canvasLimit's
+ *  form): the caps of the canvas under it, not the largest a canvas draws. The photo blurred
+ *  behind a frame is worked on a copy as large as the artboard's box where its blur is light
+ *  (frameBackdrop's drawBlurredCover): of the box at 10× on a stage, Chromium's limit, 268 MP,
+ *  4.7 to 5.2 s a window and 1.9 GB of GPU memory at a blur of 2 (C6's review, skeptic 1). */
+export const WINDOW_LIMIT = Object.freeze({ area: MAX_CANVAS_PIXELS, edge: MAX_CANVAS_EDGE });
 
 /** How much denser than the artboard's stretched canvas a window must be to be drawn over it:
  *  a window no sharper than what is under it is not drawn (a viewport past the layer canvas's

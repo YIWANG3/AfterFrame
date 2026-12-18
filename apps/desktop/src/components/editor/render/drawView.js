@@ -24,17 +24,19 @@ import { placeOnTarget } from "./planOnTarget";
  *   palette: a palette background's colours, given (丙 9): not read off the draft
  *   camera: { asset, spec, image } with its rotation settled, or null
  *   backing: { W, H } the canvas's px, the plan's size where it is not given
+ *   limit: how large a canvas it may make (canvasLimit's form), Chromium's where not given:
+ *     the stage's window draws a part of a backing past it (stageWindow's WINDOW_LIMIT)
  * @returns {{ x, y, width, height }} where the photo went, in the backing's px: the plan's
  *   place, as the stage's hit zone, depth map and layers have it (R5)
  */
-export function drawFramed(ctx, { plan, draft, draftRect = null, palette, camera = null, backing = null }) {
+export function drawFramed(ctx, { plan, draft, draftRect = null, palette, camera = null, backing = null, limit }) {
   const W = backing?.W ?? plan.size.w;
   const H = backing?.H ?? plan.size.h;
   const { place, style } = imageOf(plan);
   const contentRect = placeOnTarget(place, plan.size, { x: 0, y: 0, width: W, height: H });
   composeArtboard(ctx, {
     W, H, contentRect, short: Math.min(contentRect.width, contentRect.height), photo: draft, ...(draftRect && { photoRect: draftRect }),
-    bg: plan.fill.bg, photoStyle: style, mockup: camera, palette,
+    bg: plan.fill.bg, photoStyle: style, mockup: camera, palette, limit,
   });
   return contentRect;
 }

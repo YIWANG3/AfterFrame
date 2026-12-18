@@ -27,7 +27,7 @@ import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
 import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
-import { artboardDeviceBox, windowCovers, windowOf } from "../render/stageWindow";
+import { WINDOW_LIMIT, artboardDeviceBox, windowCovers, windowOf } from "../render/stageWindow";
 import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
 import { fontLoaded } from "../fontFaces";
 
@@ -187,7 +187,8 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     return windowCovers(drawn.win, want.seen) ? null : "place";
   }
   // The plan from the window's corner on the artboard as large as its box: drawFramed under a
-  // translate only (its shadows and blur are the canvas's px whatever its transform).
+  // translate only (its shadows and blur are the canvas's px whatever its transform), making
+  // no canvas past the one under it may be (WINDOW_LIMIT).
   function drawWindow() {
     const canvas = windowRef.current;
     const began = performance.now();
@@ -205,7 +206,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     ctx.setTransform(1, 0, 0, 1, -x, -y);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    drawFramed(ctx, { ...frameOf(view, photo), backing: { W: box.width, H: box.height } });
+    drawFramed(ctx, { ...frameOf(view, photo), backing: { W: box.width, H: box.height }, limit: WINDOW_LIMIT });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     winDrawnRef.current = { canvas, keys: winKeys, image, win: { x, y, width, height }, box, density: want.density };
     placeWindow();
