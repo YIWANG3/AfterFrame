@@ -799,7 +799,15 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       let target = inAllAssets ? allAssets : startScope;
       // Centred, so the photos before it are on screen as well as after it.
       const request = { assetId, navigationId, center: inAllAssets };
-      const sameLoadedScope = loadedScopeRef.current === scopeKeyOf(target);
+      // The rows read below (items, filteredItems, browserOffset) are the last
+      // render's, but loadBrowser sets loadedScopeRef as a browse lands, before
+      // the render that draws it. A click in between took the old rows for the
+      // new browse's: a version clicked as a search landed was "already
+      // loaded", and the search's first page then replaced the rows it was
+      // in. They are the loaded browse's only once loadedBrowse, set in the
+      // same batch as the rows, says so.
+      const sameLoadedScope = loadedScopeRef.current === scopeKeyOf(target)
+        && loadedBrowse?.key === loadedScopeRef.current;
       // Going to All Assets, a search still in its debounce only narrows the
       // loaded page locally: the photo is loaded, and the box must clear.
       const shown = inAllAssets ? items : filteredItems;
