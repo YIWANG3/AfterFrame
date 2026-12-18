@@ -1825,10 +1825,15 @@ export default function EditorOverlay({
         t={t}
       />
 
+      {/* clip, not hidden: the view must never scroll (as body, index.css). hidden still lets
+          the page scroll it: a caret taken past its edge (End, or typing, zoomed in) was
+          brought into view so, the floating panel and the rail went off the screen, and the
+          layer canvas, drawn for the view where it is, went with them: the layers were gone
+          until the editor was closed. Where the view is, is the pan's alone. */}
       <div
         ref={viewportRef}
         data-editor-viewport="true"
-        className="relative min-h-0 flex-1 overflow-hidden bg-app"
+        className="relative min-h-0 flex-1 overflow-clip bg-app"
         style={{ cursor: spacePressed && beginPan ? "grab" : panning ? "grabbing" : "default" }}
         onPointerDown={spacePressed ? beginPan : undefined}
         onPointerMove={viewportPointerMove}
