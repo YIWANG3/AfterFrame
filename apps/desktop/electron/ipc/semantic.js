@@ -24,7 +24,7 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     const search = active.get(sender);
     if (search?.id === id) search.controller.abort();
   });
-  ipcMain.handle("workspace:semantic-search", async ({ sender }, { id, catalogPath, query }) => {
+  ipcMain.handle("workspace:semantic-search", async ({ sender }, { id, catalogPath, query, scope }) => {
     if (!id || current() !== catalogPath) throw new Error("Catalog changed");
     active.get(sender)?.controller.abort();
     const controller = new AbortController();
@@ -32,7 +32,7 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     active.set(sender, { id, controller });
     sender.once("destroyed", cancel);
     try {
-      const result = await commands.semanticSearch(query, controller.signal);
+      const result = await commands.semanticSearch(query, controller.signal, scope);
       if (controller.signal.aborted || current() !== catalogPath) throw new Error("Search cancelled");
       return result;
     } finally {

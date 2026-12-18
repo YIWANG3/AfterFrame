@@ -53,7 +53,11 @@ test("MCP keeps the requested status and filters on ranked IDs, with no preview 
   const requests = [];
   const commands = {
     semanticStatus: async () => ({ available: true, installed: true }),
-    semanticSearch: async () => ({ ids: ["b", "a"] }),
+    semanticSearch: async (query, _signal, scope) => {
+      assert.equal(query, "tower");
+      assert.deepEqual(scope, { status: "rated", search: "night", filters: {} });
+      return { ids: ["b", "a"] };
+    },
     browseImages: async (args) => { requests.push(args); return []; },
   };
   const tools = browse({ commands, requireCatalog: () => catalog, rememberPreview: () => assert.fail("preview leak") });
@@ -68,4 +72,18 @@ test("MCP keeps the requested status and filters on ranked IDs, with no preview 
   await assert.rejects(stats({ filters: { semantic: "tower" } }), /cannot narrow/);
   commands.browseImages = async () => { catalog = "B"; return [{ asset_id: "a" }]; };
   await assert.rejects(search(args), /Catalog changed/);
+});
+
+test("an empty scoped search distinguishes a missing index from no eligible photos", async () => {
+  let indexed = 0;
+  const commands = {
+    semanticStatus: async (counts) => ({ available: true, installed: true, indexed: counts ? indexed : undefined }),
+    semanticSearch: async () => ({ ids: [] }),
+    browseImages: async ({ base }) => { assert.deepEqual(base.visual_ids, []); return []; },
+  };
+  const search = browse({ commands, requireCatalog: () => "A" }).find((tool) => tool.name === "search_assets").handler;
+  const args = { semantic: "tower", query: "night" };
+  await assert.rejects(search(args), /Index images/);
+  indexed = 1;
+  assert.equal((await search(args)).count, 0);
 });

@@ -1285,6 +1285,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     },
     query: typedQuery,
     mapSearch: searchScopeOf(scope, typedQuery),
+    semanticScope: isNarrowedScope({ ...scope, query: typedQuery })
+      ? { ...facetScopeOf(scope), ...searchScopeOf(scope, typedQuery), similarTo: scope.similarTo }
+      : null,
     // Never offer to widen a provisional miss. The database may yet return
     // an alias or a match outside the pages in memory.
     searchPending: typedQuery.trim() !== scope.query.trim(),

@@ -45,7 +45,7 @@ module.exports = (ctx) => {
       inputSchema: {
         type: "object",
         properties: {
-          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Filters and query narrow the 100 nearest images. Ignores sort. Cannot combine with similar_to." },
+          semantic: { type: "string", maxLength: 512, description: "Describe a scene in Chinese or English. Approximate matches from the optional local Chinese-CLIP index. Rank up to 100 matches within your filters and keyword query. Ignores sort. Cannot combine with similar_to." },
           similar_to: { type: "string", description: "An asset id: that photo first, then the ones that look like it, nearest first (the look-alike index; see find_similar). Sort is ignored." },
           query: { type: "string", description: "Match all words across name, path, camera, lens, description, OCR text and tags. Double-quote a phrase. Underscores and % are literal." },
           status: { type: "string", enum: ["all", "matched", "unmatched", "rated", "recent", "missing"], description: "Asset subset; 'recent' = imported in the last 7 days; 'missing' = originals moved or deleted on disk (checks the whole library first). Default all" },
@@ -132,10 +132,6 @@ module.exports = (ctx) => {
           const model = await commands.semanticStatus();
           if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
           checkCatalog();
-          const { ids } = await commands.semanticSearch(args.semantic);
-          checkCatalog();
-          if (!ids.length) throw new Error("Index images in Settings > Local Models first");
-          base = { visual_ids: ids };
         }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
@@ -155,6 +151,18 @@ module.exports = (ctx) => {
         }
         await sweepIfAskingForMissing(commands, { status: args.status, filters });
         checkCatalog();
+        if (args.semantic !== undefined) {
+          const scope = { status: args.status || "all", search: args.query ? String(args.query) : undefined, filters };
+          const scoped = scope.status !== "all" || scope.search || Object.keys(filters).length > 0;
+          const { ids } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
+          checkCatalog();
+          if (!ids.length) {
+            const indexed = scoped && (await commands.semanticStatus(true)).indexed;
+            checkCatalog();
+            if (!indexed) throw new Error("Index images in Settings > Local Models first");
+          }
+          base = { visual_ids: ids };
+        }
         const matches = await commands.browseImages({
           status: args.status || "all",
           limit: args.limit || 24,

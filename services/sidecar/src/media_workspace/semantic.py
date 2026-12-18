@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import heapq
+import json
 import os
 import sqlite3
 from functools import cache
 from importlib.util import find_spec
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -221,18 +223,48 @@ def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) 
                                lambda asset_id, _: _index(connection, asset_id, encoder, catalog))
 
 
-def search(connection: sqlite3.Connection, query: str) -> list[str]:
+def _within_view(connection: sqlite3.Connection, scope: dict) -> tuple[str, list]:
+    """Reuse the gallery predicates, including smart rules and keyword joins.
+    A collection is another intersection, even if a filter also names one.
+    """
+    from .db.browse import _VIEW_JOINS, _uses_anno, _view_where
+    from .db.facets import _facet_clauses
+
+    where, params = _view_where(scope.get("status") or "all", scope.get("search"), scope.get("filters"), scope.get("base"))
+    if collection := scope.get("collectionId"):
+        clause, values = _facet_clauses({
+            "in_collection": [collection], "in_collection_descendants": scope.get("includeDescendants", True),
+        })
+        where += " " + clause
+        params.extend(values)
+    if anchor := scope.get("similarTo"):
+        from .db.visual import SIMILAR_VIEW_MAX, find_similar
+
+        matches = find_similar(connection, anchor, limit=SIMILAR_VIEW_MAX)
+        where += " AND assets.asset_id IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps([anchor, *(m["asset_id"] for m in matches)]))
+    joins = _VIEW_JOINS if _uses_anno(where) else ""
+    return f""" AND assets.asset_id IN (
+        SELECT assets.asset_id FROM image_lookup_registry AS registry
+        JOIN assets ON assets.asset_id=registry.image_asset_id {joins} WHERE {where}
+    )""", params
+
+
+def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
+    condition, values = _within_view(connection, scope) if scope else ("", [])
+    rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition,
+                              (*_PARAMS, *values))
+    first = rows.fetchmany(512)
+    if not first:
         return []
     target = Encoder().text(query.strip())
-    rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
 
     def scores():
-        while batch := rows.fetchmany(512):
+        for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
             valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
             if not valid:
                 continue

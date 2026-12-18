@@ -5,7 +5,7 @@ import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
-export default function SemanticSearch({ catalogPath, initial, onClose, onFound }) {
+export default function SemanticSearch({ catalogPath, initial, scope, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
   const active = useRef(null);
   function cancel() {
@@ -18,6 +18,7 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
     cancel();
     onClose();
   }
+  const [within, setWithin] = useState(false);
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -30,10 +31,10 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
     setBusy(true);
     setError(null);
     try {
-      const { ids } = await api.semanticSearch({ id, catalogPath, query });
+      const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: within ? scope : undefined });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query });
-      else setError("empty");
+      else setError(within && scope ? "emptyScope" : "empty");
     } catch {
       if (active.current === id) setError("error");
     } finally {
@@ -67,6 +68,13 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
             {busy ? <Spinner className="h-4 w-4" /> : t("submit")}
           </Button>
         </div>
+        {scope && (
+          <label className="mt-3 flex items-center gap-2 text-xs text-text">
+            <input type="checkbox" className="accent-accent" checked={within} disabled={busy}
+              onChange={(event) => { setWithin(event.target.checked); setError(null); }} />
+            {t("within")}
+          </label>
+        )}
         <p className="mt-3 text-[11px] leading-relaxed text-muted">{t("hint")}</p>
         {error && <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>}
       </div>
