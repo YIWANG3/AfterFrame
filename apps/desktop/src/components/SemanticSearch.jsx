@@ -6,7 +6,7 @@ import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
-export default function SemanticSearch({ catalogPath, initial, onClose, onFound }) {
+export default function SemanticSearch({ catalogPath, initial, scope, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
   const active = useRef(null);
   function cancel() {
@@ -19,6 +19,7 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
     cancel();
     onClose();
   }
+  const [within, setWithin] = useState(false);
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -47,10 +48,15 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
       const match = facets ? parsed : parseDescription(query, await vocabulary.current);
       if (active.current !== id) return;
       const intent = interpret && match ? { filters: match.filters, make: match.make, scene: match.scene } : null;
-      const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: intent ? { intent } : undefined });
+      const options = within && scope ? { ...scope } : {};
+      if (intent) options.intent = intent;
+      const { ids, hasIndex } = await api.semanticSearch({
+        id, catalogPath, query, scope: Object.keys(options).length ? options : undefined,
+      });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query, metadataOnly: intent?.scene === "" });
-      else setError(intent ? "emptyFilters" : "empty");
+      else if (!hasIndex) setError("empty");
+      else setError(intent ? "emptyFilters" : "emptyScope");
     } catch {
       if (active.current === id) setError("error");
     } finally {
@@ -84,6 +90,13 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
             {busy ? <Spinner className="h-4 w-4" /> : t("submit")}
           </Button>
         </div>
+        {scope && (
+          <label className="mt-3 flex items-center gap-2 text-xs text-text">
+            <input type="checkbox" className="accent-accent" checked={within} disabled={busy}
+              onChange={(event) => { setWithin(event.target.checked); setError(null); }} />
+            {t("within")}
+          </label>
+        )}
         {parsed && (
           <div className="mt-3 text-xs text-muted" data-testid="semantic-filters">
             <label className="flex items-center gap-2">

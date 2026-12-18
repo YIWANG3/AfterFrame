@@ -79,6 +79,37 @@ class SemanticTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
+    def test_scope_precedes_limit_and_intersects_nested_collections_and_filters(self):
+        self.index()
+        self.db.executescript("""
+            INSERT INTO collections (collection_id, name, kind) VALUES ('root', 'Root', 'manual');
+            INSERT INTO collections (collection_id, name, kind, parent_collection_id)
+                VALUES ('sub', 'Sub', 'manual', 'root');
+            INSERT INTO collection_items (collection_id, asset_id) VALUES ('sub','c'), ('root','b');
+            UPDATE assets SET app_rating=5 WHERE asset_id='c';
+        """)
+        self.db.execute("UPDATE asset_semantic SET vector=? WHERE asset_id='c'", (vector(0, 1),))
+        for i in range(101):
+            key = f"extra-{i}"
+            self.db.execute("""
+                INSERT INTO assets (asset_id,asset_type,canonical_path,stem,normalized_stem,stem_key,extension,
+                                    fingerprint,file_size,modified_time)
+                SELECT ?,asset_type,?, ?,?,?,extension,fingerprint,file_size,modified_time FROM assets WHERE asset_id='a'
+            """, (key, key, key, key, key))
+            self.db.execute("""INSERT INTO image_lookup_registry (image_path,image_asset_id,match_status,resolver_version)
+                              VALUES (?,?,'unmatched','test')""", (key, key))
+            self.db.execute("""INSERT INTO asset_semantic (asset_id,model,vector,fingerprint,file_size,modified_time)
+                SELECT ?,model,vector,fingerprint,file_size,modified_time FROM asset_semantic WHERE asset_id='a'""", (key,))
+        self.assertNotIn("c", semantic.search(self.db, "orange"))
+        self.assertEqual(semantic.search_result(self.db, "orange", scope={"search": "no-such-file"}),
+                         {"ids": [], "hasIndex": True})
+        view = {"collectionId": "root", "base": {"status": "rated"}}
+        self.assertEqual(semantic.search(self.db, "orange", scope=view), ["c"])
+        self.assertEqual(semantic.search(self.db, "orange", scope={**view, "includeDescendants": False}), [])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"base": {"visual_ids": []}}), [])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"collectionId": "root", "search": "c.png"}), ["c"])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"filters": {"in_collection": "sub"}}), ["c"])
+
     def test_description_vocabulary_is_independent_of_the_view(self):
         from media_workspace.db.locations import set_manual_asset_location
         set_manual_asset_location(self.db, "a", 47.37, 8.54)
@@ -179,6 +210,7 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("INSERT INTO raw_pairs(image_asset_id,raw_asset_id) VALUES ('a','b')")
         self.assertEqual(semantic.search(self.db, "orange"), ["a", "c"])
         self.assertEqual(semantic.status(self.db, True)["total"], 2)
+        self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
         raw = {"intent": {"filters": {"asset_type": "raw"}, "scene": ""}}
         self.assertEqual(semantic.search(self.db, "RAW", scope=raw), ["a"])
         self.db.execute("UPDATE raw_pairs SET state='split'")
@@ -188,6 +220,20 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("UPDATE assets SET fingerprint='changed' WHERE asset_id='b'")
         self.assertNotIn("b", semantic.search(self.db, "orange"))
         self.assertEqual(self.index()["unavailable"], 1)
+
+    def test_eligible_raw_waiting_for_thumbnail_and_job_markers(self):
+        self.make_raw()
+        self.db.execute("DELETE FROM preview_entries WHERE asset_id='b'")
+        info = semantic.status(self.db, True, changes=True)
+        self.assertEqual(info["waitingForPreview"], 1)
+        self.assertEqual(info["sources"], [None])
+        for kind in ("watched_scan", "preview"):
+            create_job(self.db, kind)
+            self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [None])
+        pending = create_job(self.db, "import")["job_id"]
+        self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [[pending, "queued"]])
+        upsert_preview_entry(self.db, "b", "preview", "previews/b.jpg", 60, 40, "ready")
+        self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
 
     def test_raw_thumbnail_must_stay_in_catalog_and_not_change_during_inference(self):
         preview = self.make_raw()

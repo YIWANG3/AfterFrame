@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import heapq
+import json
 import os
 import sqlite3
 from functools import cache
@@ -34,17 +35,20 @@ FILES = (
     ("onnx/model_uint8.onnx", 190213447, "af7e63ff546c8c0dc8aab1b35b81e0ef30ddcd4a2c2c6789a2c1f024e0416107"),
     ("tokenizer.json", 439124, "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839"),
 )
-_SCOPE = f"""
+_VISIBLE = f"""
     FROM image_lookup_registry AS registry
     JOIN assets ON assets.asset_id=registry.image_asset_id
     LEFT JOIN asset_semantic s ON s.asset_id=assets.asset_id AND s.model=?
         AND s.fingerprint=assets.fingerprint AND s.file_size=assets.file_size AND s.modified_time=assets.modified_time
-    WHERE {_status_clause("all")} AND (
+    WHERE {_status_clause("all")}
+"""
+_RAW_READY = """(s.asset_id IS NOT NULL OR EXISTS (
+    SELECT 1 FROM preview_entries p WHERE p.asset_id=assets.asset_id AND p.kind='preview'
+        AND p.status='ready' AND p.relative_path!=''
+))"""
+_SCOPE = _VISIBLE + f""" AND (
         (assets.asset_type='image' AND lower(assets.extension) NOT IN ({','.join('?' for _ in RAW_EXTENSIONS)}))
-        OR (assets.asset_type='raw' AND (s.asset_id IS NOT NULL OR EXISTS (
-            SELECT 1 FROM preview_entries p WHERE p.asset_id=assets.asset_id AND p.kind='preview'
-                AND p.status='ready' AND p.relative_path!=''
-        )))
+        OR (assets.asset_type='raw' AND {_RAW_READY})
     )
 """
 _PARAMS = (MODEL, *sorted(RAW_EXTENSIONS))
@@ -59,7 +63,7 @@ def _linked(directory: Path) -> bool:
     return directory.is_symlink() or (hasattr(directory, "is_junction") and directory.is_junction())
 
 
-def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) -> dict[str, Any]:
+def status(connection: sqlite3.Connection, counts: bool, probe: bool = False, changes: bool = False) -> dict[str, Any]:
     available = all(find_spec(module) for module in ("onnxruntime", "tokenizers"))
     if probe:
         # Packaged smoke test only. find_spec cannot detect missing DLLs.
@@ -74,7 +78,19 @@ def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) ->
         installed = False
     info = {"available": available, "installed": installed, "present": os.path.lexists(directory),
             "revision": REVISION, "files": FILES}
+    if changes:
+        # A durable, cheap trigger. Never send a whole import payload or
+        # rescan the catalog on every job exit, including our own.
+        # A watched scan only discovers files. Its subsequent import is the
+        # change. The preview job rebuilds JPEG/HD tiers, not RAW thumbnails.
+        source = connection.execute(
+            "SELECT job_id, status FROM jobs WHERE job_type='import' ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        info["sources"] = [list(source) if source else None]
     if counts:
+        info["waitingForPreview"] = connection.execute(
+            "SELECT count(*) " + _VISIBLE + f" AND assets.asset_type='raw' AND NOT {_RAW_READY}", (MODEL,)
+        ).fetchone()[0]
         row = connection.execute("SELECT count(*) AS total, count(s.asset_id) AS indexed " + _SCOPE, _PARAMS).fetchone()
         info.update(dict(row))
         info["stored"] = connection.execute("SELECT count(*) FROM asset_semantic").fetchone()[0]
@@ -278,12 +294,44 @@ def _description_conditions(intent: dict) -> tuple[str, list]:
     return " " + condition, values
 
 
+def _within_view(connection: sqlite3.Connection, scope: dict) -> tuple[str, list]:
+    """Reuse the gallery predicates, including smart rules and keyword joins.
+    A collection is another intersection, even if a filter also names one.
+    """
+    from .db.browse import _VIEW_JOINS, _uses_anno, _view_where
+    from .db.facets import _facet_clauses
+
+    where, params = _view_where(scope.get("status") or "all", scope.get("search"), scope.get("filters"), scope.get("base"))
+    if collection := scope.get("collectionId"):
+        clause, values = _facet_clauses({
+            "in_collection": [collection], "in_collection_descendants": scope.get("includeDescendants", True),
+        })
+        where += " " + clause
+        params.extend(values)
+    if anchor := scope.get("similarTo"):
+        from .db.visual import SIMILAR_VIEW_MAX, find_similar
+
+        matches = find_similar(connection, anchor, limit=SIMILAR_VIEW_MAX)
+        where += " AND assets.asset_id IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps([anchor, *(m["asset_id"] for m in matches)]))
+    joins = _VIEW_JOINS if _uses_anno(where) else ""
+    return f""" AND assets.asset_id IN (
+        SELECT assets.asset_id FROM image_lookup_registry AS registry
+        JOIN assets ON assets.asset_id=registry.image_asset_id {joins} WHERE {where}
+    )""", params
+
+
 def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
+    return search_result(connection, query, scope=scope)["ids"]
+
+
+def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> dict:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    if scope is not None and (not isinstance(scope, dict) or scope.keys() - {"intent"}):
+    allowed = {"intent", "status", "search", "filters", "base", "collectionId", "includeDescendants", "similarTo"}
+    if scope is not None and (not isinstance(scope, dict) or scope.keys() - allowed):
         raise ValueError("Invalid semantic search scope")
     intent = (scope or {}).get("intent", {})
     condition, values = _description_conditions(intent)
@@ -292,28 +340,45 @@ def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = N
         raise ValueError("Invalid scene")
     if not scene and not condition.strip():
         raise ValueError("Missing description filters")
+    view = {k: v for k, v in (scope or {}).items() if k != "intent"}
+    if view:
+        view_condition, view_values = _within_view(connection, view)
+        condition += view_condition
+        values.extend(view_values)
+
+    def has_index() -> bool:
+        # Only a scoped miss needs to distinguish a library without an
+        # index. Keep this on the same cancellable sidecar connection.
+        return bool(scope and connection.execute(
+            "SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone())
+
     if not scene:
-        return [row[0] for row in connection.execute(
+        ids = [row[0] for row in connection.execute(
             "SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition
             + " ORDER BY assets.meta_capture_time DESC, assets.asset_id LIMIT 100", (*_PARAMS, *values))]
+        return {"ids": ids, "hasIndex": bool(ids) or has_index()}
+
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition,
                               (*_PARAMS, *values))
-    first = rows.fetchmany(512)
-    if not first:
-        return []
-    target = Encoder().text(scene)
+    try:
+        first = rows.fetchmany(512)
+        if not first:
+            return {"ids": [], "hasIndex": has_index()}
+        target = Encoder().text(scene)
 
-    def scores():
-        for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
-            valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
-            if not valid:
-                continue
-            matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
-            with np.errstate(invalid="ignore"):
-                norms = np.linalg.norm(matrix, axis=1)
-                dots = matrix @ target
-            for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
-                if np.isfinite(norm) and norm > 0:
-                    yield (-float(dot / norm), key)
+        def scores():
+            for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
+                valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
+                if not valid:
+                    continue
+                matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
+                with np.errstate(invalid="ignore"):
+                    norms = np.linalg.norm(matrix, axis=1)
+                    dots = matrix @ target
+                for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
+                    if np.isfinite(norm) and norm > 0:
+                        yield (-float(dot / norm), key)
 
-    return [key for _, key in heapq.nsmallest(100, scores())]
+        return {"ids": [key for _, key in heapq.nsmallest(100, scores())], "hasIndex": True}
+    finally:
+        rows.close()
