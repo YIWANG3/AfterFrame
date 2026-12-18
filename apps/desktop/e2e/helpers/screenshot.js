@@ -82,7 +82,9 @@ async function captureElement(app, page, locator, { captured = null } = {}) {
 // the screen's px: every window the specs run in); its canvas W × H; and its height the
 // lattice's, within its two roundings of the layout's shape (W·h/w), not the layout's rect
 // on screen's, which has the preview's shape (a 3000 × 2000 photo's preview is 2200 × 1467).
-// That H is the file's at W is held by 184 #3, 184 #17 and 173 (against a save).
+// That H is the file's at W is held by 184 #3, 184 #17 and 173 (against a save). Past the
+// canvas's caps (R5's C6b-2: stageLattice.windowed) its canvas is smaller, stretched over the
+// box, and what of it is seen is the frame's window's (windowWrong).
 async function captureComposed(app, page) {
   const view = page.locator("[data-editor-viewport]");
   const { rect, layout } = await page.evaluate(() => {
@@ -95,10 +97,18 @@ async function captureComposed(app, page) {
     if (canvases.length !== 1) throw new Error(`captureComposed: ${canvases.length} canvases paint the artboard, not one`);
     const [box, origin] = [canvases[0].getBoundingClientRect(), viewport.getBoundingClientRect()];
     const dpr = window.devicePixelRatio;
+    // Past the caps (R5's C6b-2), the frame's window: its box on the viewport and its px.
+    const windows = viewport.querySelectorAll("canvas[data-plan-window]");
+    const win = s.stageLattice?.windowed && windows.length === 1 && windows[0].getBoundingClientRect();
     const lattice = s.stageLattice?.exact ? {
       ...s.stageLattice, stageRect: s.stageRect, backing: [canvases[0].width, canvases[0].height],
       size: window.__afterframeTest.getLayout().size,
       c: { x: (Math.round(origin.left * dpr) - origin.left * dpr) / dpr, y: (Math.round(origin.top * dpr) - origin.top * dpr) / dpr },
+      window: s.stageLattice.windowed ? {
+        count: windows.length, settled: window.__afterframeTest.getPlanCanvas().window?.settled ?? false,
+        box: win && { x: win.left - origin.left, y: win.top - origin.top, width: win.width, height: win.height },
+        backing: win && [windows[0].width, windows[0].height], seen: { width: origin.width, height: origin.height },
+      } : null,
     } : null;
     return {
       rect: { x: box.left - origin.left, y: box.top - origin.top, width: box.width, height: box.height },
@@ -107,7 +117,7 @@ async function captureComposed(app, page) {
   });
   if (!rect) throw new Error("captureComposed: the editor shows no picture yet");
   if (layout?.lattice) {
-    const { W, H, stageRect, backing, size, c } = layout.lattice;
+    const { W, H, stageRect, backing, size, c, window: win } = layout.lattice;
     const painted = { x: stageRect.x + c.x, y: stageRect.y + c.y, width: W / layout.dpr, height: H / layout.dpr };
     const off = ["x", "y", "width", "height"].filter((side) => !(Math.abs(rect[side] - painted[side]) <= 1e-3));
     const near = { x: 0.5 / layout.dpr + Math.abs(c.x) + 1e-6, y: 0.5 / layout.dpr + Math.abs(c.y) + 1e-6, width: 0.5 / layout.dpr + 1e-6 };
@@ -115,7 +125,8 @@ async function captureComposed(app, page) {
     const wrong = [
       ...(off.length ? [`not stageRect's box ${JSON.stringify(painted)} (${off.join(", ")})`] : []),
       ...(apart.length ? [`not the layout's ${JSON.stringify(layout.rect)} on the screen's px (${apart.join(", ")})`] : []),
-      ...(backing[0] !== W || backing[1] !== H ? [`its canvas ${backing.join(" × ")}, not the lattice's ${W} × ${H}`] : []),
+      ...(!win && (backing[0] !== W || backing[1] !== H) ? [`its canvas ${backing.join(" × ")}, not the lattice's ${W} × ${H}`] : []),
+      ...(win ? windowWrong(win, { painted, dpr: layout.dpr, c }) : []),
       ...(!(Math.abs(H - (W * size.h) / size.w) <= 1 + 1e-6) ? [`its height ${H} more than 1 px from the layout's ${(W * size.h) / size.w}`] : []),
     ];
     if (wrong.length) throw new Error(`captureComposed: the artboard on the lattice is painted at ${JSON.stringify(rect)}: ${wrong.join("; ")}`);
@@ -139,6 +150,33 @@ async function captureComposed(app, page) {
     const i = (y * info.width + x) * info.channels;
     return [data[i], data[i + 1], data[i + 2]];
   };
+}
+
+// What is wrong with the frame's window of an artboard on the lattice past the caps (R5's
+// C6b-2), which draws what is seen of it one to one: one, drawn for what is seen, its px the
+// screen's and on them (its css box × dpr its backing, its corner on a screen px), and over
+// all of the artboard the viewport shows.
+function windowWrong(win, { painted, dpr, c }) {
+  if (win.count !== 1) return [`${win.count} windows over it, not one`];
+  const wrong = [];
+  if (!win.settled) wrong.push("its window not drawn for what is seen");
+  const { box, backing, seen } = win;
+  if (!(Math.abs(box.width * dpr - backing[0]) <= 1e-3 && Math.abs(box.height * dpr - backing[1]) <= 1e-3)) {
+    wrong.push(`its window ${backing.join(" × ")} px over ${box.width} × ${box.height} css px, not one to one`);
+  }
+  for (const axis of ["x", "y"]) {
+    const v = (box[axis] - c[axis]) * dpr;
+    if (Math.abs(v - Math.round(v)) > 1e-3) wrong.push(`its window's ${axis} ${box[axis]}, off the screen's px`);
+  }
+  const shown = {
+    x0: Math.max(0, painted.x), y0: Math.max(0, painted.y),
+    x1: Math.min(seen.width, painted.x + painted.width), y1: Math.min(seen.height, painted.y + painted.height),
+  };
+  const near = 1e-3;
+  if (box.x > shown.x0 + near || box.y > shown.y0 + near || box.x + box.width < shown.x1 - near || box.y + box.height < shown.y1 - near) {
+    wrong.push(`its window ${JSON.stringify(box)} short of what the viewport shows of it, ${JSON.stringify(shown)}`);
+  }
+  return wrong;
 }
 
 // One pixel of it. Each call takes a screenshot: for more than a few, sample

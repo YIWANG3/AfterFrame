@@ -107,6 +107,8 @@ test.beforeAll(async () => {
     greys: ["greys.jpg", (file) => writeGreys(file)],
     // Larger than the artboard is on screen, which the file of it is saved at (10).
     camera: ["camera.jpg", (file) => writeGreys(file, { width: 2400, height: 1500, exif: CANON })],
+    // 15's: wider than the framed canvas's caps.
+    bigCamera: ["big-camera.jpg", (file) => writeGreys(file, { width: 6000, height: 4000, exif: CANON })],
   };
   for (const [key, [name, write]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
@@ -114,7 +116,9 @@ test.beforeAll(async () => {
     await registerPhoto(ctx.window, photos[key]);
   }
   // The frame reads the camera from the catalog's record.
-  await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
+  for (const photo of [photos.camera, photos.bigCamera]) {
+    await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
+  }
   if (!lacks("lut")) {
     // Swapping red and blue is affine: the interpolation reproduces it exactly (67-lut).
     const pack = path.join(tmp, "Parity Pack");
@@ -1207,3 +1211,116 @@ test("14: in a frame, the stage is the file at its width", async () => {
   note("14: the documents laid out a screen px off the lattice's height", apart);
   expect(layersApart, "bar-id, with layers, laid out a screen px off the lattice's height").toBe(true);
 });
+
+// ── 15: past the caps, the stage is the file at its width too ────────────────
+
+// R5's C6b-2: past 4096 px a side or 16 MP, below the photo's own width, the stage is on the
+// export's lattice too: what of it is seen is drawn one to one by the frame's window (C6b-1)
+// over the frame's canvas, the plan at the photo's own size at the caps, stretched. So, as in
+// 14 within the caps, the screenshot of what the stage shows of the artboard is the file
+// saved at W, cell by cell: LATTICE_FILE. bar-id on a 6000 × 4000 photo of soft greys (the
+// stage draws its preview, 2200 px wide, which soft greys keep as the file's decode at W
+// has them), zoomed to about 5500 px wide and panned to where the photo meets the bar, read
+// over the middle half of the stage: the photo's edge, the bar, and its words (the layer
+// canvas's). Read (R5's C6b-2): mean 0.01, max 0.05 to 0.07 in this Mac's default window,
+// CI's, 684's and with the layers panel (no px more than 1 level from the file's in CI's and
+// the panel's). With the window hidden, the frame's canvas stretched alone, the photo's edge
+// is soft: its row reads past LATTICE_FILE's max from the file (70.9 in the default, CI's and
+// 684's windows, 23.01 with the panel; every row with the window 0.05 at most), so the region
+// read is one the window tells apart. Not its cells: the edge's one or two rows averaged with
+// 22 others read 3.12, 3, 3 and 1.51 (the panel's, which the edge's softness in the stretched
+// canvas makes, not where it is in the cells: put in their middle it read 1.51 again).
+// captureComposed checks its window there.
+const PAST_CAPS_W = 5500;
+
+test("15: in a frame past the caps, the stage is the file at its width", async () => {
+  test.setTimeout(300_000);
+  await open(photos.bigCamera, "text", { record: true });
+  await templateOf("bar-id");
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await backdoor("selectLayers", []);
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await openTool(ctx.window, "text");
+  await settled();
+  const fit = (await state()).stageLattice;
+  await wheelZoom(PAST_CAPS_W / fit.W);
+  // The photo's bottom edge, a third of the way across, to the middle of the stage.
+  const view = ctx.window.locator("[data-editor-viewport]");
+  for (let i = 0; i < 60; i++) {
+    const [box, s] = [await view.boundingBox(), await state()];
+    const c = s.outputContentRect;
+    const middle = { x: box.x + s.stageBounds.left + s.stageBounds.width / 2, y: box.y + s.stageBounds.height / 2 };
+    const [dx, dy] = [middle.x - (box.x + c.x + c.width / 3), middle.y - (box.y + c.y + c.height)];
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) break;
+    await ctx.window.mouse.move(middle.x, middle.y);
+    const wheel = async (wx, wy) => {
+      await ctx.window.mouse.wheel(wx, wy);
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    };
+    const [mx, my] = [Math.max(-100, Math.min(100, dx)), Math.max(-100, Math.min(100, dy))];
+    if (Math.abs(my) >= 0.5) {
+      await wheel(Math.abs(my), -my / 2);
+      await wheel(-Math.abs(my), -my / 2);
+    }
+    if (Math.abs(mx) >= 0.5) await wheel(-mx, 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  // Off the layers, which a pointer over them outlines.
+  const box = await view.boundingBox();
+  await ctx.window.mouse.move(box.x + (await state()).stageBounds.left + 8, box.y + 8);
+  await settled();
+  const s = await state();
+  const L = s.stageLattice;
+  expect(L, "on the export's lattice past the caps").toMatchObject({ exact: true, windowed: true });
+  expect(L.W, "past the caps, below the photo's own width").toBeGreaterThan(4096);
+  expect((await backdoor("getPlanCanvas")).window, "the frame's window").toMatchObject({ settled: true });
+  await captureComposed(ctx.app, ctx.window);
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  // The middle half of the stage, of the artboard, in the screenshot's px and the file's.
+  const { left, width, height } = s.stageBounds;
+  const read = async () => {
+    const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+    const k = (await shot.metadata()).width / box.width;
+    const origin = { x: Math.round(s.stageRect.x * k), y: Math.round(s.stageRect.y * k) };
+    const x0 = Math.max(Math.ceil((left + width / 4) * k), origin.x + 2);
+    const y0 = Math.max(Math.ceil((height / 4) * k), origin.y + 2);
+    const x1 = Math.min(Math.floor((left + (3 * width) / 4) * k), origin.x + L.W - 2);
+    const y1 = Math.min(Math.floor(((3 * height) / 4) * k), origin.y + L.H - 2);
+    return { screen: await toRaw(shot.extract({ left: x0, top: y0, width: x1 - x0, height: y1 - y0 })), inFile: { x: x0 - origin.x, y: y0 - origin.y, w: x1 - x0, h: y1 - y0 } };
+  };
+  const shown = await read();
+  await ctx.window.evaluate(() => { document.querySelector("canvas[data-plan-window]").style.visibility = "hidden"; });
+  const alone = await read();
+  await ctx.window.evaluate(() => { document.querySelector("canvas[data-plan-window]").style.visibility = ""; });
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].export.scale = { mode: "width", px: L.W };
+  await backdoor("loadDocument", doc);
+  await settled();
+  const saved = await toRaw(sharp(await save("past the caps")));
+  expect([saved.width, saved.height], "the file at the stage's width, as high").toEqual([L.W, L.H]);
+  const ofFile = cropOf(saved, shown.inFile);
+  const grid = gridDiff(shown.screen, ofFile);
+  const without = gridDiff(alone.screen, ofFile);
+  const rows = { shown: rowWorst(shown.screen, ofFile), alone: rowWorst(alone.screen, ofFile) };
+  note("15: the middle of the stage against the file at W, 24 px cells; its worst row; with the window hidden; the lattice", {
+    mean: round(grid.mean, 2), max: round(grid.max, 2), row: round(rows.shown, 2),
+    without: { mean: round(without.mean, 2), max: round(without.max, 2), row: round(rows.alone, 2) }, W: L.W, H: L.H, area: shown.inFile, dpr,
+  });
+  expect(grid.mean, "mean").toBeLessThan(LATTICE_FILE.mean);
+  expect(grid.max, "max").toBeLessThan(LATTICE_FILE.max);
+  expect(rows.alone, "with the window hidden, the frame's canvas stretched alone: its worst row").toBeGreaterThan(LATTICE_FILE.max);
+});
+
+// The largest mean difference of a row of two pictures of a size, over their colours.
+function rowWorst(a, b) {
+  let worst = 0;
+  for (let y = 0; y < a.height; y++) {
+    let sum = 0;
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * 4;
+      for (let c = 0; c < 3; c++) sum += Math.abs(a.data[i + c] - b.data[i + c]);
+    }
+    worst = Math.max(worst, sum / (a.width * 3));
+  }
+  return worst;
+}
