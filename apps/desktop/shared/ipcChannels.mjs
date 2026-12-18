@@ -281,6 +281,7 @@ export const CORE_IPC_METHODS = [
   ["toggleVideoFullscreen", "app:video-fullscreen", 0],
   ["restoreVideoFullscreen", "app:video-fullscreen-restore", 0],
   ["videoKeyframes", "app:video-keyframes", 2],
+  ["catalogStorage", "app:catalog-storage", 0],
   ["openCacheDir", "app:open-cache-dir", 1],
   ["getPreviewSettings", "app:get-preview-settings", 0],
   ["getShortcuts", "app:get-shortcuts", 0],
