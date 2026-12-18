@@ -3,17 +3,22 @@
 // (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
 // and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
-// executors/canvas2d.js): the saves and the Frame panel's thumbnails.
+// executors/canvas2d.js): the saves and the Frame panel's thumbnails. A text's or a
+// sticker's picture past what a canvas draws is drawn as the part of it that lands on the
+// canvas, or not at all (layerCut.js): never as a canvas that draws nothing.
 
 import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { getBgPadding, applyTextCase } from "../textState";
-import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
+import { drawWithShadows, shadowReach, stickerShadows, textShadows } from "./layerShadows";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
+import { isEmptyCut, layerCut } from "./layerCut";
 import { loadStickers } from "./stickerPictures";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
+ * Throws LayerTooLarge (layerCut.js) for a layer whose part on the canvas is itself past
+ * what a canvas draws.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} canvasWidth - in destination pixels
  * @param {number} canvasHeight - in destination pixels
@@ -31,11 +36,11 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
     const py = layer.y * canvasHeight;
 
     if (layer.type === "sticker") {
-      drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache);
+      drawStickerLayer(ctx, scale, px, py, canvasWidth, canvasHeight, layer, stickerImageCache);
       continue;
     }
 
-    drawTextLayer(ctx, scale, px, py, layer);
+    drawTextLayer(ctx, scale, px, py, { width: canvasWidth, height: canvasHeight }, layer);
   }
 }
 
@@ -72,7 +77,7 @@ export function layerDrawer(stickerImageCache) {
   };
 }
 
-function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache) {
+function drawStickerLayer(ctx, scale, px, py, canvasWidth, canvasHeight, layer, stickerImageCache) {
   const img = stickerImageCache?.get(layer.stickerPath);
   if (!img || !img.complete || img.naturalWidth === 0) return;
 
@@ -81,6 +86,17 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
   const heightPx = widthPx * aspect;
   // outlineWidth is "px at sticker natural resolution"; scale to display.
   const outlinePx = outlinePxAt(layer.outlineWidth || 0, widthPx, img.naturalWidth);
+  const pad = outlinePad(outlinePx);
+  const offW = Math.ceil(widthPx + pad * 2);
+  const offH = Math.ceil(heightPx + pad * 2);
+  const shadows = stickerShadows(layer, scale);
+  // Past what a canvas draws, the part that lands on the target; none of it there, nothing.
+  const cut = layerCut(
+    { x: -widthPx / 2 - pad, y: -heightPx / 2 - pad, width: offW, height: offH },
+    { x: px, y: py, rotation: layer.rotation }, { width: canvasWidth, height: canvasHeight },
+    { reach: shadows.length ? shadowReach(shadows) : 0 },
+  );
+  if (isEmptyCut(cut)) return;
 
   ctx.save();
   ctx.translate(px, py);
@@ -89,18 +105,17 @@ function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCa
 
   // Composite outline + sticker onto an offscreen canvas first, so the glow
   // and the shadow are those of the COMBINED silhouette (not separate halos).
-  const pad = outlinePad(outlinePx);
-  const offW = Math.ceil(widthPx + pad * 2);
-  const offH = Math.ceil(heightPx + pad * 2);
-  const off = scratchCanvas(ctx, offW, offH);
+  // A cut: a canvas its size, the sticker moved onto it (the outline's mask is as large).
+  const off = scratchCanvas(ctx, cut ? cut.width : offW, cut ? cut.height : offH);
   const offCtx = off.getContext("2d");
-  drawOutlined(offCtx, img, { x: pad, y: pad, width: widthPx, height: heightPx }, {
+  drawOutlined(offCtx, img, { x: cut ? pad - cut.x : pad, y: cut ? pad - cut.y : pad, width: widthPx, height: heightPx }, {
     px: outlinePx,
     color: hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100),
     scratch: (width, height) => scratchCanvas(ctx, width, height),
   });
 
-  drawWithShadows(ctx, off, -widthPx / 2 - pad, -heightPx / 2 - pad, stickerShadows(layer, scale));
+  const x = -widthPx / 2 - pad, y = -heightPx / 2 - pad;
+  drawWithShadows(ctx, off, cut ? x + cut.x : x, cut ? y + cut.y : y, shadows);
   ctx.restore();
 }
 
@@ -143,7 +158,7 @@ export async function loadLayerFonts(layers, { timeoutMs = 5000 } = {}) {
   clearTimeout(timer);
 }
 
-function drawTextLayer(ctx, scale, px, py, layer) {
+function drawTextLayer(ctx, scale, px, py, target, layer) {
   ctx.save();
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
@@ -168,6 +183,39 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   let alignOffsetX = 0;
   if (layer.align === "left") alignOffsetX = tw / 2;
   else if (layer.align === "right") alignOffsetX = -tw / 2;
+
+  // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
+  // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
+  // from the stroke ring alone (a hollow shape).
+  const strokeLW = (layer.strokeEnabled && layer.strokeWidth > 0) ? layer.strokeWidth * scale * 2 : 0;
+  const padX = Math.ceil(strokeLW + 4);
+  // Each line's glyphs can extend ~0.6em above/below the line's vertical
+  // center (ascent 0.85 / descent 0.35 around the middle baseline), which can
+  // overflow the line box when lineHeight < 1.2 — pad by glyph extent, not
+  // line box. For one line at lineHeight 1.2 this matches the old constant.
+  const padY = Math.ceil(strokeLW + 4 + fontSize * 0.6);
+  const offW = Math.ceil(tw + padX * 2);
+  const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
+  let offX;
+  if (layer.align === "left") offX = padX;
+  else if (layer.align === "right") offX = offW - padX;
+  else offX = offW / 2;
+  const offY = offH / 2;
+  const shadows = textShadows(layer, scale);
+  // Past what a canvas draws, the part that lands on the target; none of it there, the
+  // background alone. Worked out before anything is drawn: where even that is too large,
+  // the target is left as it was.
+  let cut;
+  try {
+    cut = layerCut(
+      { x: alignOffsetX - offX, y: -offY, width: offW, height: offH },
+      { x: px, y: py, rotation: layer.rotation }, target,
+      { reach: shadows.length ? shadowReach(shadows) : 0 },
+    );
+  } catch (error) {
+    ctx.restore();
+    throw error;
+  }
 
   // Background
   if (layer.bgMode === "solid" || layer.bgMode === "gradient") {
@@ -201,32 +249,21 @@ function drawTextLayer(ctx, scale, px, py, layer) {
     ctx.fill();
   }
 
-  // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
-  // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
-  // from the stroke ring alone (a hollow shape).
-  const strokeLW = (layer.strokeEnabled && layer.strokeWidth > 0) ? layer.strokeWidth * scale * 2 : 0;
-  const padX = Math.ceil(strokeLW + 4);
-  // Each line's glyphs can extend ~0.6em above/below the line's vertical
-  // center (ascent 0.85 / descent 0.35 around the middle baseline), which can
-  // overflow the line box when lineHeight < 1.2 — pad by glyph extent, not
-  // line box. For one line at lineHeight 1.2 this matches the old constant.
-  const padY = Math.ceil(strokeLW + 4 + fontSize * 0.6);
-  const offW = Math.ceil(tw + padX * 2);
-  const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
+  if (isEmptyCut(cut)) {
+    ctx.restore();
+    return;
+  }
 
-  const off = scratchCanvas(ctx, offW, offH);
+  // A cut: a canvas its size, the whole block's px moved onto it by whole px.
+  const off = scratchCanvas(ctx, cut ? cut.width : offW, cut ? cut.height : offH);
   const offCtx = off.getContext("2d");
   offCtx.font = ctx.font;
   offCtx.textAlign = layer.align;
   offCtx.textBaseline = "middle";
   offCtx.imageSmoothingQuality = "high";
   if ("letterSpacing" in offCtx) offCtx.letterSpacing = `${letterSpacing}px`;
+  if (cut) offCtx.translate(-cut.x, -cut.y);
 
-  let offX;
-  if (layer.align === "left") offX = padX;
-  else if (layer.align === "right") offX = offW - padX;
-  else offX = offW / 2;
-  const offY = offH / 2;
   const lineY = (i) => offY + (i - (lines.length - 1) / 2) * lineH;
 
   if (strokeLW > 0) {
@@ -283,7 +320,8 @@ function drawTextLayer(ctx, scale, px, py, layer) {
   }
 
   ctx.globalAlpha = layer.opacity / 100;
-  drawWithShadows(ctx, off, alignOffsetX - offX, -offY, textShadows(layer, scale));
+  const x = alignOffsetX - offX, y = -offY;
+  drawWithShadows(ctx, off, cut ? x + cut.x : x, cut ? y + cut.y : y, shadows);
 
   ctx.restore();
 }

@@ -23,6 +23,7 @@ vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
 const { saveDocument, traceNextSave } = await import("./saveDocument");
 const { setCanvasAreaLimit } = await import("./canvasLimit");
+const { LayerTooLarge, setLayerCanvasLimit } = await import("./layerCut");
 const { photoOf } = await import("../doc/commands");
 const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
@@ -1120,6 +1121,28 @@ describe("the artboard's slices", () => {
     expect(await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).toMatchObject({ route: "canvas", board: { w: 840, h: 640 } });
     expect(api.saveImage.mock.calls.map(([path]) => path)).toEqual(PATHS(3));
     expect(error.mock.calls.at(-1)[1].message).toMatch(/not the slices'/);
+  });
+
+  // A text whose part on the file is itself past what a canvas draws (a limit of 1000 px,
+  // the e2e's backdoor): the save fails with LayerTooLarge, and nothing is written, as Save
+  // As, over the photo or as slices (drawn once, before the first panel).
+  it("with a layer too large to draw are not written, nor is the file or the photo", async () => {
+    setLayerCanvasLimit(1000);
+    try {
+      const { doc, env } = slicedOf(text, 3);
+      await expect(saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).rejects.toBeInstanceOf(LayerTooLarge);
+      await expect(saveDocument(text.doc, envOf(text), AS)).rejects.toBeInstanceOf(LayerTooLarge);
+      await expect(saveDocument(text.doc, envOf(text), OVER)).rejects.toBeInstanceOf(LayerTooLarge);
+    } finally {
+      setLayerCanvasLimit(null);
+    }
+    expect(encodes).toEqual([]);
+    expect(api.saveImage).not.toHaveBeenCalled();
+    expect(api.overwriteOriginal).not.toHaveBeenCalled();
+    expect(api.quickRegister).not.toHaveBeenCalled();
+    // And under Chromium's limit, the same saves are made.
+    await saveDocument(text.doc, envOf(text), AS);
+    expect(api.saveImage).toHaveBeenCalledTimes(1);
   });
 
   it("are not written over the photo, nor of fewer paths than panels, nor without the photo's picture", async () => {
