@@ -48,28 +48,6 @@ test("reject removal while another catalog uses the model, and discard status ac
   assert.equal(await status, null);
 });
 
-test("MCP keeps the requested status and filters on ranked IDs, with no preview leak after switching", async () => {
-  let catalog = "A";
-  const requests = [];
-  const commands = {
-    semanticStatus: async () => ({ available: true, installed: true }),
-    semanticSearch: async () => ({ ids: ["b", "a"] }),
-    browseImages: async (args) => { requests.push(args); return []; },
-  };
-  const tools = browse({ commands, requireCatalog: () => catalog, rememberPreview: () => assert.fail("preview leak") });
-  const search = tools.find((t) => t.name === "search_assets").handler;
-  const stats = tools.find((t) => t.name === "get_library_stats").handler;
-  const args = { semantic: "tower", query: "night", status: "rated" };
-  assert.equal((await search(args)).approximate, true);
-  assert.deepEqual(requests[0].base, { visual_ids: ["b", "a"] });
-  assert.equal(requests[0].status, "rated");
-  assert.equal(requests[0].search, "night");
-  await assert.rejects(search({ ...args, similar_to: "a" }), /Choose/);
-  await assert.rejects(stats({ filters: { semantic: "tower" } }), /cannot narrow/);
-  commands.browseImages = async () => { catalog = "B"; return [{ asset_id: "a" }]; };
-  await assert.rejects(search(args), /Catalog changed/);
-});
-
 test("auto indexing waits for sources, acknowledges each batch once and rechecks the catalog", async () => {
   let settings = {};
   let sources = [null, null, null];
@@ -130,4 +108,26 @@ test("auto indexing waits for sources, acknowledges each batch once and rechecks
   assert.equal(settings.semanticAuto, null);
   await catchUp();
   assert.equal(starts, 3);
+});
+
+test("MCP keeps the requested status and filters on ranked IDs, with no preview leak after switching", async () => {
+  let catalog = "A";
+  const requests = [];
+  const commands = {
+    semanticStatus: async () => ({ available: true, installed: true }),
+    semanticSearch: async () => ({ ids: ["b", "a"] }),
+    browseImages: async (args) => { requests.push(args); return []; },
+  };
+  const tools = browse({ commands, requireCatalog: () => catalog, rememberPreview: () => assert.fail("preview leak") });
+  const search = tools.find((t) => t.name === "search_assets").handler;
+  const stats = tools.find((t) => t.name === "get_library_stats").handler;
+  const args = { semantic: "tower", query: "night", status: "rated" };
+  assert.equal((await search(args)).approximate, true);
+  assert.deepEqual(requests[0].base, { visual_ids: ["b", "a"] });
+  assert.equal(requests[0].status, "rated");
+  assert.equal(requests[0].search, "night");
+  await assert.rejects(search({ ...args, similar_to: "a" }), /Choose/);
+  await assert.rejects(stats({ filters: { semantic: "tower" } }), /cannot narrow/);
+  commands.browseImages = async () => { catalog = "B"; return [{ asset_id: "a" }]; };
+  await assert.rejects(search(args), /Catalog changed/);
 });
