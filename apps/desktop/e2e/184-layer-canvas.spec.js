@@ -10,7 +10,9 @@
 // sticker or a font that comes late is drawn when it comes, and a pan makes nothing again
 // of what is behind the subject. From C6 (13), a text or a sticker past the stage's cap is a
 // piece of the view at the stage's density: sharp zoomed in, soft only where a pan has just
-// uncovered, sharp again once still, one piece a drag or a pan past its margin.
+// uncovered, sharp again once still, one piece a drag or a pan past its margin; and (13b) in a
+// frame past its caps, what of the artboard is seen is drawn at the stage's density over its
+// canvas stretched (its window).
 // R5's plan numbered this spec 180 (180 to 183 were taken on main since).
 //
 // What each check is read against (R5's C4b, audit R5H-6). The layer canvas draws with the
@@ -75,6 +77,11 @@ const PAPER = 200;
 const MID = 128;
 // How many times as large as mid 3's photo is (large).
 const LARGE = 2.5;
+// 13b's photo: its left BAR_STEP_X px darker and its bottom BAR_BAND px lighter, each step on a
+// JPEG block's edge.
+const BAR_PHOTO = { width: 6000, height: 3985 };
+const BAR_STEP_X = 2040;
+const BAR_BAND = 81;
 const MAGENTA = "#ff00ff";
 
 async function writePlain(file, { width, height, grey }) {
@@ -83,8 +90,10 @@ async function writePlain(file, { width, height, grey }) {
 
 // A camera's photo: its EXIF says what a template's words and a bound text read (173's).
 const CANON = { IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400" } };
-async function writeCamera(file, { width, height, grey }) {
-  await sharp({ create: { width, height, channels: 3, background: { r: grey, g: grey, b: grey } } }).withExif(CANON).jpeg({ quality: 95 }).toFile(file);
+// `parts`: rects of it ({ x, y, width, height, grey }) of another grey.
+async function writeCamera(file, { width, height, grey, parts = [] }) {
+  const over = parts.map((r) => ({ input: { create: { width: r.width, height: r.height, channels: 3, background: { r: r.grey, g: r.grey, b: r.grey } } }, left: r.x, top: r.y }));
+  await sharp({ create: { width, height, channels: 3, background: { r: grey, g: grey, b: grey } } }).composite(over).withExif(CANON).jpeg({ quality: 95 }).toFile(file);
 }
 
 test.beforeAll(async () => {
@@ -104,6 +113,16 @@ test.beforeAll(async () => {
     largeCamera: ["large-camera.jpg", { width: 1600 * LARGE, height: 1000 * LARGE, grey: PAPER, camera: true }],
     // One of a few px in a frame (16), of the shape of 173's case 13's.
     tiny: ["tiny.png", { width: 41, height: 27, grey: MID }],
+    // A camera's (13b), in bar-id's frame past its caps, as C6's measure read it (BAR_PHOTO):
+    // its bottom edge a step to the bar's white; and steps in it, across just right of a
+    // third and down just above its bottom edge.
+    midCamera: ["mid-camera.jpg", {
+      ...BAR_PHOTO, grey: MID, camera: true,
+      parts: [
+        { x: 0, y: 0, width: BAR_STEP_X, height: BAR_PHOTO.height, grey: MID / 2 },
+        { x: 0, y: BAR_PHOTO.height - BAR_BAND, width: BAR_PHOTO.width, height: BAR_BAND, grey: (3 * MID) / 2 },
+      ],
+    }],
     // Mid's, LARGE times as large (3): wider than the output on any stage here, so that a
     // file can be saved at the output's width on the screen (Export size: no larger than the
     // photo's own).
@@ -115,7 +134,7 @@ test.beforeAll(async () => {
     await registerPhoto(ctx.window, photos[key]);
   }
   // A template and a bound text read the camera off the catalog's record.
-  for (const key of ["tinyCamera", "camera", "largeCamera"]) {
+  for (const key of ["tinyCamera", "camera", "largeCamera", "midCamera"]) {
     await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos[key]))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
   }
   compositing = (await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus())).gpu_compositing;
@@ -1311,18 +1330,18 @@ const effectsText = (id, k, rest = {}) => text(id, {
 });
 const glyphsText = (id, k, rest = {}) => text(id, { text: "Effects", fontWeight: 700, fontSize: 200 * k, x: 0.5, y: 0.5, ...rest });
 
-// A fresh document on the mid grey photo (`before` done on it first) with the layers
-// `make(k)` gives, k = PAST_W / W at the zoom used, zoomed ZOOMED times about the first's
-// middle: { lc, W, k }.
-async function pastTheCap(make, before = null) {
-  await open(photos.mid);
+// A fresh document on the mid grey photo (`before` done on it first; or `opened`'s) with the
+// layers `make(k)` gives, k = PAST_W / W at the zoom used, zoomed ZOOMED times (or to the
+// view's scale `zoom`) about the first's middle: { lc, W, k }.
+async function pastTheCap(make, before = null, { opened = () => open(photos.mid), zoom = ZOOMED } = {}) {
+  await opened();
   if (before) await before();
   const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
-  const guess = PAST_W / (ZOOMED * (await state()).outputRect.width * dpr);
+  const guess = PAST_W / (zoom * (await state()).outputRect.width * dpr);
   const first = make(guess);
   await putLayers(first);
   const hit = await hitBox(first[0].id);
-  await zoomAt({ x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 }, ZOOMED);
+  await zoomAt({ x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 }, zoom);
   const W = (await layerCanvas()).target.width;
   const k = PAST_W / W;
   await putLayers(make(k));
@@ -1702,6 +1721,200 @@ test("13 (behind the subject): past the cap, a text behind the subject is cut to
   expect(done.bytes).toBeLessThanOrEqual(LAYER_BYTES);
   expect(start.overBudget).toBe(false);
   await backdoor("setTestLayers", []);
+});
+
+// ── 13b: a frame past its caps, its window (R5's C6, the plan's 2.13) ─────────
+
+// The framed artboard past its caps (4096 px a side, 16 MP) is drawn on a canvas stretched
+// over its box; what of it is seen and 256 px about it is drawn over that at the stage's
+// density (PlanCanvas's window, data-plan-window). Read where the stretch is at least
+// FRAMED_STRETCH: 10 × the fit in the default window (4.13 measured at C6's step 0), 20 × in
+// CI's and with the layers panel open (2.68 in CI's, 10 × there being 1.34).
+const FRAMED_ZOOMS = [10, 20];
+const FRAMED_STRETCH = 2.5;
+// The photo's bottom edge against bar-id's white bar, its 10 % to 90 % step down a column in
+// the screen's px (the median of 11 columns 8 px apart, 60 px each way): 0.8 unstretched in
+// every window (C6's step 0, at the fit and at 4 × in CI's), 3.51 at 10 × in the default window
+// and 2.36 at 20 × in CI's stretched. With the window held to BAR_EDGE: a hard edge on the
+// screen's px, antialiased, is 0.8 on a px's edge to 1.6 half way between (one px between the
+// two greys, read between px middles), and the window's is where its box puts it (read 0.8 in
+// each window, 1.55 in the default window's full run). Without it (hidden by its style, the
+// stage before C6) past BAR_EDGE: stretched FRAMED_STRETCH × at least, 0.8 × 2.5 = 2 px at
+// least (read 2.36 to 3.6). And the photo's steps in it, down (BAR_BAND) and across
+// (BAR_STEP_X), as soft with the window as without it (the photo is the preview's, of fewer px
+// than these zooms show): their 50 % points the window's where the canvas under it has them,
+// within BAR_AT screen px (read 0.07 to 0.13 down, 0 to 0.07 across).
+const BAR_EDGE = 1.65;
+const BAR_AT = 0.5;
+const lum = (raw, x, y) => {
+  const i = (y * raw.width + x) * 4;
+  return 0.299 * raw.data[i] + 0.587 * raw.data[i + 1] + 0.114 * raw.data[i + 2];
+};
+// The step of `raw` at (x, y), down its column (`down`) or along its row, `reach` px each way:
+// { width, at }, its 10 % to 90 % width and its 50 % point's px (null where it is no step:
+// under 20 levels), each the crossing nearest (x, y).
+function stepAt(raw, x, y, reach, down) {
+  const [from, to] = down ? [Math.max(0, y - reach), Math.min(raw.height, y + reach)] : [Math.max(0, x - reach), Math.min(raw.width, x + reach)];
+  const vs = [];
+  for (let i = from; i < to; i++) vs.push(down ? lum(raw, x, i) : lum(raw, i, y));
+  const [lo, hi] = [Math.min(...vs), Math.max(...vs)];
+  if (hi - lo < 20) return null;
+  const mid = (down ? y : x) - from;
+  const crossing = (f) => {
+    const v = lo + f * (hi - lo);
+    let best = null;
+    for (let i = 0; i < vs.length - 1; i++) {
+      if ((vs[i] - v) * (vs[i + 1] - v) <= 0 && vs[i] !== vs[i + 1]) {
+        const p = i + (v - vs[i]) / (vs[i + 1] - vs[i]);
+        if (best === null || Math.abs(p - mid) < Math.abs(best - mid)) best = p;
+      }
+    }
+    return best;
+  };
+  const [a, b, half] = [crossing(0.1), crossing(0.9), crossing(0.5)];
+  return a === null || b === null || half === null ? null : { width: Math.abs(b - a), at: from + half };
+}
+// The photo's steps on a viewShot: its bottom edge a third across (columns -40 to 40 px of
+// it), the band's down there, and the step across (rows 40 to 120 px above the band), each the
+// median of its 11 reads; and where the layout has them, on the shot's px as stepAt counts
+// them (a px's middle at +0.5).
+async function photoEdges() {
+  const shot = await viewShot();
+  const c = (await state()).outputContentRect;
+  const [bottom, band] = [(c.y + c.height) * shot.k, (c.y + (c.height * (BAR_PHOTO.height - BAR_BAND)) / BAR_PHOTO.height) * shot.k];
+  const [third, across] = [(c.x + c.width / 3) * shot.k, (c.x + (c.width * BAR_STEP_X) / BAR_PHOTO.width) * shot.k];
+  const median = (reads) => {
+    const got = reads.filter(Boolean);
+    const of = (key) => got.map((r) => r[key]).sort((a, b) => a - b)[Math.floor(got.length / 2)];
+    return got.length === reads.length ? { width: round(of("width"), 3), at: round(of("at"), 3) } : { width: null, at: null, reads: reads.length - got.length };
+  };
+  const reads = (read) => Array.from({ length: 11 }, (_, i) => read(i));
+  const [col, rows] = [Math.round(third), [Math.round(bottom), Math.round(band)]];
+  return {
+    bottom: median(reads((i) => stepAt(shot.raw, col - 40 + 8 * i, rows[0], 60, true))),
+    band: median(reads((i) => stepAt(shot.raw, col - 40 + 8 * i, rows[1], 60, true))),
+    across: median(reads((i) => stepAt(shot.raw, Math.round(across), rows[1] - 40 - 8 * i, 60, false))),
+    layout: { bottom: round(bottom - 0.5, 3), band: round(band - 0.5, 3), across: round(across - 0.5, 3) },
+  };
+}
+// The view panned (two wheel events whose sideways parts cancel, the editor's pan) till the
+// photo's bottom edge, a third across, is at `at` (page px), within a css px.
+async function bringEdgeTo(at) {
+  for (let i = 0; i < 60; i++) {
+    const vp = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+    const c = (await state()).outputContentRect;
+    const [dx, dy] = [at.x - (vp.x + c.x + c.width / 3), at.y - (vp.y + c.y + c.height)];
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) break;
+    await ctx.window.mouse.move(at.x, at.y);
+    const wheel = async (wx, wy) => {
+      await ctx.window.mouse.wheel(wx, wy);
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    };
+    const [mx, my] = [Math.max(-100, Math.min(100, dx)), Math.max(-100, Math.min(100, dy))];
+    if (Math.abs(my) >= 0.5) {
+      await wheel(Math.abs(my), -my / 2);
+      await wheel(-Math.abs(my), -my / 2);
+    }
+    if (Math.abs(mx) >= 0.5) await wheel(-mx, 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+}
+
+test("13b: in a frame past its caps, what is seen is drawn at the stage's density: the bar's edge sharp, a text a piece over it, a pan past its margin drawn once still", async () => {
+  test.setTimeout(240_000);
+  let framed = null;
+  const opened = async () => {
+    await open(photos.midCamera, "frame", { record: true });
+    await expect.poll(async () => {
+      await backdoor("applyFramePreset", "bar-id");
+      return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+    }, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+    await openTool(ctx.window, "text");
+    framed = (await state()).layers.filter((l) => l.fromPreset);
+  };
+  await opened();
+  await stageSettled();
+  // The zoom: the first of FRAMED_ZOOMS × the fit (the view's scale no more than 20) at which
+  // the artboard's canvas is stretched FRAMED_STRETCH × or more.
+  const fit = await state();
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const fitScale = fit.viewTransform?.scale ?? 1;
+  const stretchAt = (z) => {
+    const by = Math.min(20, fitScale * z) / fitScale;
+    const rect = { width: fit.outputRect.width * by, height: fit.outputRect.height * by };
+    return (rect.width * dpr) / backingPast(rect, dpr)[0];
+  };
+  const z = FRAMED_ZOOMS.find((at) => stretchAt(at) >= FRAMED_STRETCH);
+  note("13b: the fit, the zoom read at and the stretch there", { fitScale: round(fitScale, 3), dpr, artboard: [round(fit.outputRect.width * dpr), round(fit.outputRect.height * dpr)], stretch: FRAMED_ZOOMS.map((at) => [at, round(stretchAt(at), 3)]), zoom: z });
+  expect(z, `a zoom of ${FRAMED_ZOOMS.join(" or ")} × the fit stretching the artboard's canvas ${FRAMED_STRETCH} × or more`).toBeDefined();
+  const zoom = Math.min(20, fitScale * z);
+
+  // A text past its cap in the frame, on the photo: a piece, sharp, over the window.
+  await pastTheCap((k) => [glyphsText("past", k), ...framed], null, { opened: () => undefined, zoom });
+  await stageSettled();
+  let plan = await backdoor("getPlanCanvas");
+  const out = (await state()).outputRect;
+  const stretch = round((out.width * dpr) / plan.width, 3);
+  note("13b: zoomed in, the artboard's canvas, its stretch and the window", { backing: [plan.width, plan.height], stretch, window: plan.window, windowDraws: plan.windowDraws });
+  expect(stretch, "the artboard's canvas stretched").toBeGreaterThanOrEqual(FRAMED_STRETCH);
+  expect(plan.window, "the window drawn for what is seen").toEqual(expect.objectContaining({ settled: true }));
+  await expectPiece("past", "in a frame, zoomed in");
+  await expectSharp("past", "glyphs", "in a frame, zoomed in");
+
+  // The photo's bottom edge on the bar at the stage's middle: as sharp as on the screen's px;
+  // the window hidden, the canvas stretched, not. Its steps in it where the canvas under the
+  // window has them.
+  await putLayers(framed);
+  const clear = await stageClear();
+  await bringEdgeTo({ x: clear.x + clear.width / 2, y: clear.y + clear.height / 2 });
+  await stageSettled();
+  plan = await backdoor("getPlanCanvas");
+  expect(plan.window, "the window drawn for what is seen at the edge").toEqual(expect.objectContaining({ settled: true }));
+  const sharp = await photoEdges();
+  const hide = (hidden) => ctx.window.evaluate((h) => {
+    for (const el of document.querySelectorAll("canvas[data-plan-window]")) el.style.visibility = h ? "hidden" : "";
+  }, hidden);
+  let soft;
+  try {
+    await hide(true);
+    soft = await photoEdges();
+  } finally {
+    await hide(false);
+  }
+  note("13b: the photo's bottom edge on the bar and its steps, with the window and without (the screen's px: the 10 % to 90 % width and the 50 % point, the medians)", { sharp, soft, window: plan.window });
+  for (const edge of ["bottom", "band", "across"]) {
+    expect(sharp[edge].width, `the ${edge} step with the window`).not.toBe(null);
+    expect(soft[edge].width, `the ${edge} step without it`).not.toBe(null);
+  }
+  expect(sharp.bottom.width, "the bottom edge with the window").toBeLessThanOrEqual(BAR_EDGE);
+  expect(soft.bottom.width, "the bottom edge without it, its canvas stretched").toBeGreaterThan(BAR_EDGE);
+  for (const edge of ["band", "across"]) {
+    expect(Math.abs(sharp[edge].at - soft[edge].at), `the ${edge} step where the canvas under the window has it`).toBeLessThanOrEqual(BAR_AT);
+  }
+
+  // A pan past its margin (256 px of the screen's: 600 here): at once neither the window nor
+  // the canvas under it drawn, the window not drawn for what is seen; once still, the window
+  // drawn once, the canvas not.
+  const before = await backdoor("getPlanCanvas");
+  const atOnce = await ctx.window.evaluate(async (by) => {
+    const view = document.querySelector("[data-editor-viewport]").getBoundingClientRect();
+    const [x, y] = [view.left + view.width / 2, view.top + view.height / 2];
+    document.elementFromPoint(x, y).dispatchEvent(new WheelEvent("wheel", {
+      deltaX: by / window.devicePixelRatio, deltaY: 0, clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+    }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.__afterframeTest.getPlanCanvas();
+  }, 600);
+  await stageSettled();
+  const after = await backdoor("getPlanCanvas");
+  const counts = (p) => ({ draws: p.draws, windowDraws: p.windowDraws, window: p.window });
+  note("13b: a pan past the window's margin: before, at once and once still", { before: counts(before), atOnce: counts(atOnce), after: counts(after) });
+  expect(atOnce.windowDraws, "at once: the window not drawn").toBe(before.windowDraws);
+  expect(atOnce.window?.settled, "at once: the window not drawn for what is seen").toBe(false);
+  expect(after.windowDraws, "once still: the window drawn once").toBe(before.windowDraws + 1);
+  expect(after.window?.settled).toBe(true);
+  expect(after.draws, "the canvas under it not drawn for a pan").toBe(before.draws);
 });
 
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
@@ -2101,7 +2314,7 @@ async function installStageReader() {
         lattice: s.stageLattice, stageRect: s.stageRect, outputRect: s.outputRect, scale: s.viewTransform?.scale ?? 1,
         painted: box(r), backing: canvases[0] ? [canvases[0].width, canvases[0].height] : null,
         layers: lc && {
-          view: lc.view, rasters: lc.rasters, draws: lc.draws, transformed: lc.transformed, settled: lc.settled,
+          view: lc.view, rasters: lc.rasters, draws: lc.draws, transformed: lc.transformed, settled: lc.settled, density: lc.density,
           words: lc.nodes.find((n) => n.id === "words")?.box ?? null, nodes: lc.nodes.length,
         },
         hit: box(hit), plan: t.getPlanCanvas(),
@@ -2338,6 +2551,19 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
   // Past the caps (4096 px a side, 16 MP) below the photo's own width: 6000 × 4000 in a solid
   // margin. Zoomed to 70 % of its width, then in steps to 99 %: the native plan each time (W
   // its own), not on a lattice, and the frame's picture not drawn again (its canvas at the cap).
+  // Over it its window (R5's C6), drawn for what is seen, exactly where the canvas is stretched
+  // and the layer canvas's density more than 2 % above the canvas's px a css px (stageWindow.js's
+  // WINDOW_GAIN): at every step here (each at least 4400 px wide; a width the window is not
+  // drawn at, 4096 to 4178 px, is narrower than a zoom lands within; stageWindow.test.js).
+  const windowed = (step) => {
+    const full = [Math.max(1, Math.round(step.outputRect.width * step.dpr)), Math.max(1, Math.round(step.outputRect.height * step.dpr))];
+    const stretched = step.backing[0] !== full[0] || step.backing[1] !== full[1];
+    return stretched && step.layers.density > 1.02 * (step.backing[0] / step.outputRect.width);
+  };
+  const windowProblems = (what, step) => {
+    if (!!step.plan.window !== windowed(step)) return [`${what}: the window ${step.plan.window ? "drawn" : "not drawn"}, the canvas ${step.backing.join(" × ")} for ${round(step.outputRect.width * step.dpr)} px at a density of ${step.layers.density}`];
+    return step.plan.window && !step.plan.window.settled ? [`${what}: the window not drawn for what is seen`] : [];
+  };
   {
     const big = path.join(tmp, "big.png");
     await sharp({ create: { width: 6000, height: 4000, channels: 3, background: { r: MID, g: MID, b: MID } } }).png().toFile(big);
@@ -2356,14 +2582,17 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     };
     const first = await toWidth(4400);
     const own = first.lattice?.W;
-    const steps = [{ at: 4400, W: own, exact: first.lattice?.exact, backing: first.backing, draws: first.plan.draws }];
+    const windowOf = (step) => step.plan.window && { width: round(step.plan.window.width), height: round(step.plan.window.height), settled: step.plan.window.settled, draws: step.plan.windowDraws };
+    const steps = [{ at: 4400, W: own, exact: first.lattice?.exact, backing: first.backing, draws: first.plan.draws, window: windowOf(first) }];
     if (first.lattice?.exact !== false) problems.push(`past the caps: on a lattice at ${first.lattice?.W}`);
+    problems.push(...windowProblems("past the caps at 4400", first));
     for (const share of [0.7, 0.8, 0.9, 0.99]) {
       const step = await toWidth(own * share);
-      steps.push({ at: Math.round(step.outputRect.width * step.dpr), W: step.lattice?.W, exact: step.lattice?.exact, backing: step.backing, draws: step.plan.draws });
+      steps.push({ at: Math.round(step.outputRect.width * step.dpr), W: step.lattice?.W, exact: step.lattice?.exact, backing: step.backing, draws: step.plan.draws, window: windowOf(step) });
       if (step.lattice?.exact !== false) problems.push(`past the caps at ${share}: on a lattice`);
       if (step.lattice?.W !== own) problems.push(`past the caps at ${share}: a plan ${step.lattice?.W} wide, not the native ${own}`);
       if (step.plan.draws !== first.plan.draws) problems.push(`past the caps at ${share}: the frame's picture drawn ${step.plan.draws - first.plan.draws} times`);
+      problems.push(...windowProblems(`past the caps at ${share}`, step));
     }
     readings.pastCaps = { own, steps };
   }
