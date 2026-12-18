@@ -1485,28 +1485,41 @@ async function layerShot({ captured = null } = {}) {
   return { lc, shot, at, seen: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
 }
 const shotOf = ({ shot, at }, area) => crop(shot.raw, { x: at.x + area.x, y: at.y + area.y, w: area.width, h: area.height });
+// What of layerShot's `seen` is on the output (the layer canvas's `target`), INSET px in.
+function onTarget({ lc, seen }) {
+  const t = lc.target;
+  const x0 = Math.max(seen.x, Math.ceil(t.x) + INSET);
+  const y0 = Math.max(seen.y, Math.ceil(t.y) + INSET);
+  const x1 = Math.min(seen.x + seen.width, Math.floor(t.x + t.width) - INSET);
+  const y1 = Math.min(seen.y + seen.height, Math.floor(t.y + t.height) - INSET);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
 
 // Node `id` on the stage against its reference over what is seen of the layer canvas, held to
-// PAST_LIMIT[kind]; the capped reference past PAST_BITE.
-async function expectSharp(id, kind, what) {
+// PAST_LIMIT[kind]; the capped reference past PAST_BITE. `pastCap` false: a node within its cap,
+// whose capped reference is the reference itself, so there is none; `onOutput`: only what is
+// seen of the output (the layer canvas's `target`), INSET px in, where the photo does not fill
+// the stage (13c's, at the fit).
+async function expectSharp(id, kind, what, { pastCap = true, onOutput = false } = {}) {
   await settle();
   const view = await layerShot();
-  const stage = shotOf(view, view.seen);
-  const whole = await stageLayer(view.seen, { id });
-  const capped = await stageLayer(view.seen, { id, capped: true });
+  const area = onOutput ? onTarget(view) : view.seen;
+  const stage = shotOf(view, area);
+  const whole = await stageLayer(area, { id });
+  const capped = pastCap ? await stageLayer(area, { id, capped: true }) : null;
   const ground = groundOf(stage, whole);
   const limit = limitOf(`13 ${what} (${kind})`, PAST_LIMIT[kind]);
-  const [got, bite] = [pastApart(stage, whole, ground, limit.level), pastApart(stage, capped, ground, limit.level)];
-  const shown = (r) => ({ mean: round(r.mean, 3), within: round(r.within * 100, 3), over8: round(r.over8 * 100, 4), dx: round(r.dx, 2), dy: round(r.dy, 2) });
+  const [got, bite] = [pastApart(stage, whole, ground, limit.level), capped && pastApart(stage, capped, ground, limit.level)];
+  const shown = (r) => r && ({ mean: round(r.mean, 3), within: round(r.within * 100, 3), over8: round(r.over8 * 100, 4), dx: round(r.dx, 2), dy: round(r.dy, 2) });
   note(`13 ${what} (${kind}): the stage against the node drawn whole (mean level, % within ${limit.level}, % off by more than 8, ink centroid dx, dy px), and against it capped; the ground, the px read`, {
-    stage: shown(got), capped: shown(bite), ground, px: got.px, area: view.seen,
+    stage: shown(got), capped: shown(bite), ground, px: got.px, area,
   });
   expect(got.mean, `${what}: the mean difference`).toBeLessThanOrEqual(limit.mean);
   expect(got.within, `${what}: the share within ${limit.level} levels`).toBeGreaterThanOrEqual(limit.within);
   expect(got.over8, `${what}: the share off by more than 8 levels`).toBeLessThanOrEqual(limit.over8);
   expect(Math.abs(got.dx), `${what}: the ink's centroid across`).toBeLessThanOrEqual(limit.centroid);
   expect(Math.abs(got.dy), `${what}: and down`).toBeLessThanOrEqual(limit.centroid);
-  expect(bite.over8, `${what}: the capped whole (the stage before C6) off by more than 8 levels`).toBeGreaterThanOrEqual(PAST_BITE);
+  if (bite) expect(bite.over8, `${what}: the capped whole (the stage before C6) off by more than 8 levels`).toBeGreaterThanOrEqual(PAST_BITE);
 }
 
 // A sideways scroll by `px` of the screen's (whole px: nothing behind the subject made again
@@ -1951,6 +1964,165 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
   expect(after.windowDraws, "once still: the window drawn once").toBe(before.windowDraws + 1);
   expect(after.window?.settled).toBe(true);
   expect(after.draws, "the canvas under it not drawn for a pan").toBe(before.draws);
+});
+
+// ── 13c: a viewport of up to 24 MP at its dpr (R5's C6c) ─────────────────────
+
+// The layer canvas is drawn at the screen's density up to LAYER_CANVAS_PIXELS of the stage's
+// viewport and lower past it (stageLattice.js layerDensityOf: dpr × √(24 MP / ((w·dpr + 1)
+// (h·dpr + 1))), w × h the viewport's css px): 24 MP since R5's C6c (the owner's 「提到 2400
+// 万」, 2026-12-18), 16 MP before. In a frame the stage is on the export's lattice only where
+// the layer canvas is at the screen's density (EditorOverlay's latticeOn), its window over the
+// artboard past the caps; a window, as a piece, stays within PICTURE_PIXELS. Read with the page
+// emulated by CDP (Emulation.setDeviceMetricsOverride, as C6's measure and the bench's WINDOW
+// do), inside whatever window the run has, at DPR 2: BIG.within, a Studio Display at "More
+// Space" full screen, and BIG.past, past 24 MP. Read (C6c, 2026-12-18, in the default, CI's,
+// 684's, the layers panel's and the mini's windows alike): BIG.within's viewport 3200 × 1756 css,
+// 22.487 MP at DPR 2, 6.3 % under 24 MP (C6's measure's 3200 × 1900 was 23.8 MP, 0.8 % under:
+// not used), the layer canvas 6401 × 3513 at 2; BIG.past's 3600 × 2156, 31.058 MP, 29 % over,
+// the layer canvas 6331 × 3792 at 1.7581 (at 16 MP it was 1.4355; a bite at 32 MP gives 2).
+const LAYER_CANVAS_PIXELS = 24e6;
+const PICTURE_PIXELS = 16e6; // canvasHelpers.js MAX_CANVAS_PIXELS: a piece's, a window's
+const BIG = { within: { width: 3200, height: 1800 }, past: { width: 3600, height: 2200 } };
+// 13b's photo (6000 px wide) in bar-id on BIG.within: at the fit W 3867 × 3038, not past the
+// caps. WITHIN_CAPS_W: past them (4096 px a side) with what is seen of it within PICTURE_PIXELS
+// at DPR 2: its window read 4300 × 3379 at 2 (14.5 MP, 9 % under; zoomAt lands within 2 %, 4387
+// × 3447 at most, 15.1 MP). PAST_VIEW_W: what is seen of it past PICTURE_PIXELS (5800 wide, past
+// the viewport's 3512 px high), its window within them at the density that fits, C6c's known
+// limit: read 5081 × 3128 at 1.781 (15.89 MP; 5120 × 3101 at 1.766 with the layers panel
+// open), 1.12× soft. Both below the photo's own width, so on the lattice.
+const WITHIN_CAPS_W = 4300;
+const PAST_VIEW_W = 5800;
+
+async function emulateBig(cdp, { width, height }) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+  await ctx.window.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && devicePixelRatio === 2, [width, height], { timeout: 10_000 });
+}
+// The stage's viewport, css px, and its px at the page's dpr as layerDensityOf counts them.
+async function viewportPx() {
+  const vp = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  return { width: vp.width, height: vp.height, dpr, px: (vp.width * dpr + 1) * (vp.height * dpr + 1) };
+}
+// The framed window's canvas: its backing and its px a css px, or null where there is none.
+const planWindow = () => ctx.window.evaluate(() => {
+  const el = document.querySelector("canvas[data-plan-window]");
+  if (!el || getComputedStyle(el).display === "none") return null;
+  const box = el.getBoundingClientRect();
+  return { width: el.width, height: el.height, density: el.width / box.width };
+});
+// 13b's photo in bar-id, in the text tool, the stage read by installStageReader.
+async function openFramedBig() {
+  await open(photos.midCamera, "frame", { record: true });
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", "bar-id");
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  await openTool(ctx.window, "text");
+  await installStageReader();
+  await stageSettled();
+}
+
+test("13c: on a viewport of up to 24 MP at its dpr the layers are at the screen's density, a text at the fit sharp, a frame on the lattice with its window past the caps; past 24 MP lower, as layerDensityOf says", async () => {
+  test.setTimeout(300_000);
+  // The window's own density, before the page is emulated at DPR 2.
+  const ownDpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const readings = { ownDpr };
+  const problems = [];
+  try {
+    await emulateBig(cdp, BIG.within);
+    await open(photos.mid);
+    // Within 24 MP: the layer canvas at DPR 2, its backing the viewport's; a text at the fit
+    // (not past its cap) drawn as the node drawn whole at the stage's density is.
+    const within = await viewportPx();
+    readings.within = { page: BIG.within, viewport: [within.width, within.height], MP: round(within.px / 1e6, 3), under24: `${round((1 - within.px / LAYER_CANVAS_PIXELS) * 100, 2)} %` };
+    expect(within.dpr).toBe(2);
+    expect(within.px, "the stage's viewport within 24 MP at its dpr").toBeLessThanOrEqual(LAYER_CANVAS_PIXELS);
+    await putLayers([glyphsText("fit", 1)]);
+    let lc = await layerCanvas();
+    readings.within.layerCanvas = { backing: [lc.width, lc.height], density: lc.density, node: nodesOf(lc, "fit")[0] };
+    expect(lc.density, "the layer canvas at the screen's density").toBe(2);
+    expect([lc.width, lc.height], "its backing the viewport's at it").toEqual([Math.ceil(within.width * 2 + 1), Math.ceil(within.height * 2 + 1)]);
+    expect(nodesOf(lc, "fit")[0], "the text drawn whole, within its cap").toEqual(expect.objectContaining({ drawn: true, fits: true, cut: false }));
+    // Read off the screen where the window's own density is the page's, 2: in a window forced
+    // to 1 (CI's, 684's) capturePage copies it at 1 (3200 × 1800 for the page's 6400 × 3600),
+    // and CDP's Page.captureScreenshot at 2 has the stage half a device px off (read in CI's
+    // window: the ink's centroid 0.44, 0.49 px off, 0.11 % of px off by more than 8 levels). Held
+    // to 13's glyphs limits: read mean 0, all within 2 levels, none off by more than 8, in the
+    // default window (either way of reading), with the layers panel open and in the mini's.
+    if (ownDpr === 2) await expectSharp("fit", "glyphs", "13c, at the fit on 3200 × 1800 at DPR 2", { pastCap: false, onOutput: true });
+    else note("13c: the text at the fit not read off the screen", `the window's own density is ${ownDpr}`);
+
+    // In a frame: on the export's lattice at the fit (W the artboard's width on the screen's px,
+    // the frame's canvas W × H where stageRect has it, the layer canvas's view that box); past
+    // the caps with all of it on the stage, windowed, its window drawn at DPR 2 for what is seen;
+    // past PICTURE_PIXELS of it seen, a window within PICTURE_PIXELS (at the density that fits:
+    // C6c's known limit, read).
+    await openFramedBig();
+    const onLattice = (what, now, { windowed }) => {
+      const L = now.lattice;
+      if (!L?.exact || L.windowed !== windowed) return problems.push(`${what}: not on the export's lattice${windowed ? " past the caps" : ""} (${JSON.stringify(L)})`);
+      const W = Math.round(now.outputRect.width * now.dpr);
+      if (L.W !== W) problems.push(`${what}: W ${L.W}, the artboard ${W} screen px wide`);
+      if (now.layers.density !== 2) problems.push(`${what}: the layer canvas at ${now.layers.density}`);
+      if (now.canvases !== 1) problems.push(`${what}: ${now.canvases} canvases paint the artboard`);
+      if (!windowed && (now.backing[0] !== L.W || now.backing[1] !== L.H)) problems.push(`${what}: the frame's canvas ${now.backing.join(" × ")}, not ${L.W} × ${L.H}`);
+      const box = pageBox(now);
+      for (const side of ["x", "y", "width", "height"]) {
+        if (!(Math.abs(now.painted[side] - box[side]) <= 1e-3)) problems.push(`${what}: the frame's canvas ${side} ${now.painted[side]}, stageRect's ${box[side]}`);
+        if (!(Math.abs(now.layers.view[side] - box[side]) <= 1e-3)) problems.push(`${what}: the layer canvas's view ${side} ${now.layers.view[side]}, stageRect's ${box[side]}`);
+      }
+      return null;
+    };
+    let now = await stageNow();
+    readings.framedFit = { W: now.lattice?.W, H: now.lattice?.H, windowed: now.lattice?.windowed, backing: now.backing, window: await planWindow() };
+    onLattice("framed, at the fit", now, { windowed: false });
+    if (now.plan.window) problems.push("framed, at the fit: a window over a canvas not stretched");
+    const at = await middleOfStage();
+    const toWidth = async (W) => {
+      const s = await stageNow();
+      await zoomAt(at, s.scale * (W / (s.outputRect.width * s.dpr)));
+      await stageSettled();
+      return stageNow();
+    };
+    now = await toWidth(WITHIN_CAPS_W);
+    let win = await planWindow();
+    readings.framedPastCaps = { W: now.lattice?.W, H: now.lattice?.H, windowed: now.lattice?.windowed, backing: now.backing, window: win, settled: now.plan.window?.settled };
+    onLattice(`framed, past the caps at ${WITHIN_CAPS_W}`, now, { windowed: true });
+    if (!now.plan.window?.settled || !win) problems.push(`framed, past the caps at ${WITHIN_CAPS_W}: the window not drawn for what is seen`);
+    // Its box read to a 64th of a css px: its density to 1e-5 (read 2).
+    else if (Math.abs(win.density - 2) > 1e-3) problems.push(`framed, past the caps at ${WITHIN_CAPS_W}: the window at ${win.density} px a css px, not 2`);
+    now = await toWidth(PAST_VIEW_W);
+    win = await planWindow();
+    readings.framedPastView = { W: now.lattice?.W, H: now.lattice?.H, windowed: now.lattice?.windowed, window: win, settled: now.plan.window?.settled };
+    onLattice(`framed, past the caps at ${PAST_VIEW_W}`, now, { windowed: true });
+    if (!now.plan.window?.settled || !win) problems.push(`framed, past the caps at ${PAST_VIEW_W}: the window not drawn for what is seen`);
+    else if (win.width * win.height > PICTURE_PIXELS) problems.push(`framed, past the caps at ${PAST_VIEW_W}: the window ${win.width} × ${win.height}, past 16 MP`);
+
+    // Past 24 MP: the layer canvas lower, at what layerDensityOf gives; in a frame no lattice.
+    await emulateBig(cdp, BIG.past);
+    await open(photos.mid);
+    const past = await viewportPx();
+    const lower = 2 * Math.sqrt(LAYER_CANVAS_PIXELS / past.px);
+    readings.past = { page: BIG.past, viewport: [past.width, past.height], MP: round(past.px / 1e6, 3), density: lower };
+    expect(past.px, "the stage's viewport past 24 MP at its dpr").toBeGreaterThan(LAYER_CANVAS_PIXELS);
+    await putLayers([glyphsText("fit", 1)]);
+    lc = await layerCanvas();
+    readings.past.layerCanvas = { backing: [lc.width, lc.height], density: lc.density };
+    expect(lc.density, "past 24 MP: the layer canvas at layerDensityOf's density").toBeCloseTo(lower, 9);
+    expect(lc.density, "below the screen's").toBeLessThan(2);
+    await openFramedBig();
+    now = await stageNow();
+    readings.past.framed = { lattice: now.lattice, density: now.layers.density, window: await planWindow() };
+    if (now.lattice !== null) problems.push(`past 24 MP, framed: on a lattice (${JSON.stringify(now.lattice)})`);
+    if (Math.abs(now.layers.density - lower) > 1e-9) problems.push(`past 24 MP, framed: the layer canvas at ${now.layers.density}, not ${lower}`);
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await cdp.detach();
+  }
+  note("13c: the viewports (css px, MP at DPR 2), the layer canvas and the frame at each", readings);
+  expect(problems).toEqual([]);
 });
 
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
