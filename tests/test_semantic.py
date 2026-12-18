@@ -139,12 +139,27 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("INSERT INTO raw_pairs(image_asset_id,raw_asset_id) VALUES ('a','b')")
         self.assertEqual(semantic.search(self.db, "orange"), ["a", "c"])
         self.assertEqual(semantic.status(self.db, True)["total"], 2)
+        self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
         self.db.execute("UPDATE raw_pairs SET state='split'")
         preview.unlink()
         self.assertIn("b", semantic.search(self.db, "orange"))
         self.db.execute("UPDATE assets SET fingerprint='changed' WHERE asset_id='b'")
         self.assertNotIn("b", semantic.search(self.db, "orange"))
         self.assertEqual(self.index()["unavailable"], 1)
+
+    def test_eligible_raw_waiting_for_thumbnail_and_job_markers(self):
+        self.make_raw()
+        self.db.execute("DELETE FROM preview_entries WHERE asset_id='b'")
+        info = semantic.status(self.db, True, changes=True)
+        self.assertEqual(info["waitingForPreview"], 1)
+        self.assertEqual(info["sources"], [None])
+        for kind in ("watched_scan", "preview"):
+            create_job(self.db, kind)
+            self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [None])
+        pending = create_job(self.db, "import")["job_id"]
+        self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [[pending, "queued"]])
+        upsert_preview_entry(self.db, "b", "preview", "previews/b.jpg", 60, 40, "ready")
+        self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
 
     def test_raw_thumbnail_must_stay_in_catalog_and_not_change_during_inference(self):
         preview = self.make_raw()

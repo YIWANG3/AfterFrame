@@ -129,6 +129,54 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
   }
 });
 
+test("automatic indexing is opt-in per library and picks up a new RAW without a second full pass", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-auto" });
+  const { app, window: w, userDataDir, catalogDir, mcpPort } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    const toggle = w.getByTestId("semantic-auto").getByRole("switch");
+    const index = w.getByTestId("semantic-index");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(index).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    const folder = path.join(userDataDir, "new-raw");
+    fs.mkdirSync(folder);
+    fs.copyFileSync(path.join(__dirname, "fixtures/raw/luna-evening.dng"), path.join(folder, "next.dng"));
+    expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 45_000 });
+    const db = path.join(catalogDir, "catalog.sqlite3");
+    expect(sqlite(db, "SELECT group_concat(n, ',') FROM (SELECT json_extract(result_json, '$.indexed') n FROM jobs WHERE job_type='semantic' ORDER BY rowid)")).toBe("13,1");
+    // Recreate a RAW that missed its thumbnail during import. The gallery
+    // fills it on demand without creating another import or preview job.
+    const raw = path.join(folder, "next.dng");
+    const id = sqlite(db, "SELECT asset_id FROM assets WHERE stem='next' AND asset_type='raw'");
+    expect(id).toBeTruthy();
+    sqlite(db, `DELETE FROM asset_semantic WHERE asset_id='${id}';
+      DELETE FROM preview_entries WHERE asset_id='${id}' AND kind='preview';`);
+    const waiting = await w.evaluate(() => window.mediaWorkspace.semanticStatus(true));
+    expect(waiting.waitingForPreview).toBe(1);
+    const repaired = await w.evaluate((file) => window.mediaWorkspace.ensurePreviews([file]), raw);
+    expect(repaired.generated).toBe(1);
+    await expect.poll(() => sqlite(db, `SELECT count(*) FROM asset_semantic WHERE asset_id='${id}'`),
+      { timeout: 45_000 }).toBe("1");
+    await expect.poll(() => sqlite(db, "SELECT count(*) FROM jobs WHERE job_type='semantic' AND status='succeeded'"),
+      { timeout: 30_000 }).toBe("3");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 30_000 });
+    if (shot) await w.screenshot({ path: path.join(shot, "automatic.png") });
+    await index.getByRole("button", { name: "Clear index" }).click();
+    await w.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(index).toContainText("Indexed 0 of 14");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("a standalone RAW with a thumbnail is eligible even with its original offline", async () => {
   test.setTimeout(120_000);
   const { app, window: w, userDataDir, catalogDir, mcpPort } = await launchApp({

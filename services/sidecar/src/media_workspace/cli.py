@@ -694,6 +694,7 @@ def build_parser() -> argparse.ArgumentParser:
     semantic.add_argument("--job-id", required=True)
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
+    semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
     subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
@@ -1725,7 +1726,7 @@ def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
-        data = semantic.status(connection, args.counts, args.probe)
+        data = semantic.status(connection, args.counts, args.probe, args.changes)
     elif args.command == "semantic-search":
         data = {"ids": semantic.search(connection, sys.stdin.buffer.read(4097).decode("utf-8"))}
     elif args.command == "clear-semantic-index":

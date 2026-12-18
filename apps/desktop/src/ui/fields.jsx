@@ -18,11 +18,12 @@ export const FIELD_SIZE = {
 export const FIELD_CHROME =
   "bg-[var(--fill-2)] text-text outline-none placeholder:text-muted2/60 focus:shadow-[inset_0_0_0_1px_var(--fill-3)] focus-within:shadow-[inset_0_0_0_1px_var(--fill-3)] disabled:opacity-50";
 
-export function Toggle({ on, onChange, disabled }) {
+export function Toggle({ on, onChange, disabled, label }) {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={!!on}
       disabled={disabled}
       onClick={() => onChange?.(!on)}

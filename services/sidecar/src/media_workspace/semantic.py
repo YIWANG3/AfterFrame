@@ -31,17 +31,20 @@ FILES = (
     ("onnx/model_uint8.onnx", 190213447, "af7e63ff546c8c0dc8aab1b35b81e0ef30ddcd4a2c2c6789a2c1f024e0416107"),
     ("tokenizer.json", 439124, "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839"),
 )
-_SCOPE = f"""
+_VISIBLE = f"""
     FROM image_lookup_registry AS registry
     JOIN assets ON assets.asset_id=registry.image_asset_id
     LEFT JOIN asset_semantic s ON s.asset_id=assets.asset_id AND s.model=?
         AND s.fingerprint=assets.fingerprint AND s.file_size=assets.file_size AND s.modified_time=assets.modified_time
-    WHERE {_status_clause("all")} AND (
+    WHERE {_status_clause("all")}
+"""
+_RAW_READY = """(s.asset_id IS NOT NULL OR EXISTS (
+    SELECT 1 FROM preview_entries p WHERE p.asset_id=assets.asset_id AND p.kind='preview'
+        AND p.status='ready' AND p.relative_path!=''
+))"""
+_SCOPE = _VISIBLE + f""" AND (
         (assets.asset_type='image' AND lower(assets.extension) NOT IN ({','.join('?' for _ in RAW_EXTENSIONS)}))
-        OR (assets.asset_type='raw' AND (s.asset_id IS NOT NULL OR EXISTS (
-            SELECT 1 FROM preview_entries p WHERE p.asset_id=assets.asset_id AND p.kind='preview'
-                AND p.status='ready' AND p.relative_path!=''
-        )))
+        OR (assets.asset_type='raw' AND {_RAW_READY})
     )
 """
 _PARAMS = (MODEL, *sorted(RAW_EXTENSIONS))
@@ -56,7 +59,7 @@ def _linked(directory: Path) -> bool:
     return directory.is_symlink() or (hasattr(directory, "is_junction") and directory.is_junction())
 
 
-def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) -> dict[str, Any]:
+def status(connection: sqlite3.Connection, counts: bool, probe: bool = False, changes: bool = False) -> dict[str, Any]:
     available = all(find_spec(module) for module in ("onnxruntime", "tokenizers"))
     if probe:
         # Packaged smoke test only. find_spec cannot detect missing DLLs.
@@ -71,7 +74,19 @@ def status(connection: sqlite3.Connection, counts: bool, probe: bool = False) ->
         installed = False
     info = {"available": available, "installed": installed, "present": os.path.lexists(directory),
             "revision": REVISION, "files": FILES}
+    if changes:
+        # A durable, cheap trigger. Never send a whole import payload or
+        # rescan the catalog on every job exit, including our own.
+        # A watched scan only discovers files. Its subsequent import is the
+        # change. The preview job rebuilds JPEG/HD tiers, not RAW thumbnails.
+        source = connection.execute(
+            "SELECT job_id, status FROM jobs WHERE job_type='import' ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        info["sources"] = [list(source) if source else None]
     if counts:
+        info["waitingForPreview"] = connection.execute(
+            "SELECT count(*) " + _VISIBLE + f" AND assets.asset_type='raw' AND NOT {_RAW_READY}", (MODEL,)
+        ).fetchone()[0]
         row = connection.execute("SELECT count(*) AS total, count(s.asset_id) AS indexed " + _SCOPE, _PARAMS).fetchone()
         info.update(dict(row))
         info["stored"] = connection.execute("SELECT count(*) FROM asset_semantic").fetchone()[0]

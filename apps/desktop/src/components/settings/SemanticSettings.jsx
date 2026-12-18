@@ -5,7 +5,7 @@ import api from "../../api";
 import useSemanticStatus from "../../hooks/useSemanticStatus";
 import { ConfirmAction, ModelItem, TransferButton } from "./ModelItem";
 import { ErrorNote } from "./PeopleSettings";
-import { FieldRow, SecondaryButton } from "./SettingsPrimitives";
+import { FieldRow, SecondaryButton, Toggle } from "./SettingsPrimitives";
 
 const refresh = () => window.dispatchEvent(new Event("semantic:changed"));
 
@@ -78,6 +78,14 @@ export default function SemanticSettings({ catalogPath }) {
             {stored > 0 && <SecondaryButton disabled={!!busy || job?.active} onClick={() => run("clear")}>{t("clear")}</SecondaryButton>}
           </div>
         </FieldRow>
+      )}
+      {available && installed && (
+        <FieldRow data-testid="semantic-auto" label={t("auto")} hint={t("autoHint")}>
+          <Toggle label={t("auto")} on={!!info.auto} disabled={!!busy || (!info.auto && !!job?.active)} onChange={(on) => run(on ? "auto-on" : "auto-off")} />
+        </FieldRow>
+      )}
+      {installed && info.waitingForPreview > 0 && (
+        <p className="pb-3 text-[11px] text-muted">{t("waiting", { total: info.waitingForPreview })}</p>
       )}
       {confirm && (
         <ConfirmAction message={t(confirm === "clear" ? "confirmClear" : "confirmRemove")}
