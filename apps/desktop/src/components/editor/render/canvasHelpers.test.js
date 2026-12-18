@@ -3,12 +3,29 @@ import {
   buildTransformedCanvas, cutRotatedCrop,
   decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
-  normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
+  hexToRgba, normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
 import { getNormalizedCrop } from "../imageMath";
 import { panCrop, straighten, zoomCrop } from "../state/cropGestures";
 import { createOverlayLayer } from "../textState";
 import { geometryFromLegacy, makeFrames, rasterize } from "../../../../shared/editGeometry.mjs";
+
+describe("hexToRgba", () => {
+  it("reads a hex colour at the alpha given", () => {
+    expect(hexToRgba("#ff8000", 0.5)).toBe("rgba(255,128,0,0.5)");
+    expect(hexToRgba("ffffff")).toBe("rgba(255,255,255,1)");
+  });
+  // The Ghost preset's fill (textState.js): hollow letters, at whatever opacity the fill has.
+  it("is no colour at all for \"transparent\", at any alpha", () => {
+    expect(hexToRgba("transparent")).toBe("rgba(0,0,0,0)");
+    expect(hexToRgba("transparent", 1)).toBe("rgba(0,0,0,0)");
+    expect(hexToRgba("transparent", 0.4)).toBe("rgba(0,0,0,0)");
+  });
+  it("is black at the alpha given where there is no colour", () => {
+    expect(hexToRgba(undefined, 0.6)).toBe("rgba(0,0,0,0.6)");
+    expect(hexToRgba("", 1)).toBe("rgba(0,0,0,1)");
+  });
+});
 
 describe("parseCssColor", () => {
   it("reads rgba() strings into hex + alpha", () => {
