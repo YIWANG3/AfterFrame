@@ -1236,3 +1236,124 @@ test("20: a text whose fill is \"transparent\" (the Ghost preset's) keeps its st
   expect(nearBlack(left), "its letters not black once left").toBe(0);
   expect(apart.max, "left as it was").toBe(0);
 });
+
+// ── 21: a caret taken past the view's edge scrolls nothing ───────────────────
+
+// The editor's view (data-editor-viewport) was overflow: hidden, which the browser still
+// scrolls to bring a caret into view: zoomed in, the caret taken past the view's right edge
+// (End, then a key) scrolled it, the floating panel and the rail went off the screen with the
+// stage, and the layer canvas (drawn for the view where it is) with them: none of the words
+// was seen, typed in, left or panned, until the editor was closed (R5's review, 2026-12-18:
+// the view scrolled 2586 css px in the default window, its white px 550972 before, 0 typed
+// in; `main` scrolled it too, its words in the DOM going along). It is overflow: clip from
+// then on, as body is: nothing scrolls, where the view is is the pan's alone. Read before,
+// typed in and left: what is scrolled anywhere on the page, and the page itself; the panel's
+// and the rail's corners; the view's canvases' boxes. And the stage's px (the view but the
+// floating panel): typed in, a key added and taken back with the caret past the edge, as
+// before; left, as before.
+async function placesOf() {
+  return ctx.window.evaluate(() => {
+    const scrolled = [...document.querySelectorAll("*")].filter((el) => el.scrollLeft || el.scrollTop).map((el) => {
+      const data = [...el.attributes].filter(({ name }) => name.startsWith("data-")).map(({ name }) => name).join(" ");
+      return `${el.tagName.toLowerCase()} [${data}] ${el.scrollLeft},${el.scrollTop}`;
+    });
+    const box = (el) => { const r = el?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100) : null; };
+    // The panel's and the rail's corners (the panel's sections, and so its height, are the
+    // text's while it is typed in).
+    const corner = (el) => box(el)?.slice(0, 2) ?? null;
+    return {
+      scrolled, page: [scrollX, scrollY],
+      panel: corner(document.querySelector('[data-editor-wheel-scope="panel"]')),
+      rail: corner(document.querySelector('[data-editor-wheel-scope="toolbar"]')),
+      canvases: [...document.querySelectorAll("[data-editor-viewport] canvas")].map(box),
+    };
+  });
+}
+// The view's middle (page px), and a sideways wheel over the view moving what it shows `dx`
+// css px to the right.
+const viewMiddle = async () => {
+  const view = await ctx.window.locator("[data-editor-viewport]").first().boundingBox();
+  return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+};
+async function panBy(dx) {
+  await ctx.window.evaluate((d) => {
+    document.querySelector("[data-editor-viewport]").dispatchEvent(new WheelEvent("wheel", { deltaX: -d, deltaY: 0, bubbles: true, cancelable: true, composed: true }));
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, dx);
+}
+const whiteOf = ({ data }) => {
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 225) n += 1;
+  return n;
+};
+
+test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls nothing: the panel, the rail and the words stay where they are, typed in and left", async () => {
+  test.setTimeout(120_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const dpr = await dprOf();
+  // Its line about 0.6 of the photo's width (0.2 to 0.8), so at 10× of the fit about six times
+  // the photo's width at the fit: from where a pan can bring its start into the view to well
+  // past the view's right edge, in any window.
+  await putLayers([text("t", { text: "Hamburgefonstiv", fontSize: 144, x: 0.5 })]);
+  await settled();
+  // Zoomed in 10× (the wheel's zoom keeps the view's middle where it is), then panned (a
+  // sideways wheel) until its first letters are in the view, past the layers panel where it is
+  // open: the rest of the line past the view's right edge.
+  await zoomAt(await viewMiddle(), 10);
+  const view = await ctx.window.locator("[data-editor-viewport]").first().boundingBox();
+  const panel = ctx.window.locator('[data-editor-wheel-scope="layers"]');
+  const layers = (await panel.count()) ? await panel.first().boundingBox() : null;
+  const from = Math.max(view.x, layers && layers.x < view.x + view.width / 2 ? layers.x + layers.width : view.x) + 100;
+  for (let i = 0; i < 40; i++) {
+    const { x } = await hitBox("t");
+    if (Math.abs(x - from) < 40) break;
+    await panBy(Math.max(-400, Math.min(400, from - x)));
+  }
+  await still();
+  const zoomed = await hitBox("t");
+  note("21 zoomed", { zoomed, view, layers, transform: (await state()).viewTransform });
+  expect(Math.abs(zoomed.x - from), "its first letters in the view").toBeLessThan(40);
+  expect(zoomed.x + zoomed.width, "its end past the view's right edge").toBeGreaterThan(view.x + view.width);
+  const at = { x: zoomed.x + 0.02 * zoomed.width, y: zoomed.y + zoomed.height / 2 };
+  const places = await placesOf();
+  // What is read of the stage: the view from the layers panel (where it is open) to the
+  // floating panel, whose sections are the text's while it is typed in.
+  const stage = { x: from - 100, y: view.y, width: places.panel[0] - 8 - (from - 100), height: view.height };
+  const seen = await shot(stage);
+  note(`21 before (dpr ${dpr})`, { ...places, white: whiteOf(seen), view, stage, line: zoomed });
+  expect(whiteOf(seen), "its words seen").toBeGreaterThan(0);
+  try {
+    await caretHidden(true);
+    // Typed into where it is seen (a locator's click would bring its middle into view).
+    await ctx.window.mouse.dblclick(at.x, at.y);
+    await expect(editorOf("t")).toBeFocused();
+    await ctx.window.keyboard.press("End");
+    await ctx.window.keyboard.type("Y");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect((await layerCanvas()).drafts).toEqual({ t: "HamburgefonstivY" });
+    const typing = await placesOf();
+    note("21 typed in", typing);
+    expect(typing, "typed in, the caret past the view's edge: nothing scrolled, nothing moved").toEqual(places);
+    // Taken back (the box's middle is its place: a key added moves the line by half of it),
+    // the caret still past the edge: the words drawn while typed in as they were before.
+    await ctx.window.keyboard.press("Backspace");
+    await settled();
+    const typed = await shot(stage);
+    const drawn = difference(seen, typed);
+    note("21 typed and taken back, against before (RGB)", { ...(await placesOf()), white: whiteOf(typed), mean: round(drawn.mean, 4), max: drawn.max, drafts: (await layerCanvas()).drafts });
+    expect(await placesOf(), "taken back: nothing scrolled, nothing moved").toEqual(places);
+    expect(drawn.max, "its words drawn while typed in, as before").toBe(0);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
+  await still();
+  const left = await shot(stage);
+  const apart = difference(seen, left);
+  note("21 left against before (RGB)", { ...(await placesOf()), mean: round(apart.mean, 4), max: apart.max, white: whiteOf(left) });
+  expect(await placesOf(), "left: nothing scrolled, nothing moved").toEqual(places);
+  expect(apart.max, "left as it was").toBe(0);
+});
