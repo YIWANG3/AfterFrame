@@ -1,13 +1,14 @@
 """Compare offline description ranking on repository fixtures with pinned local weights."""
-import subprocess
 from collections import Counter, defaultdict
-from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image, ImageOps
 
 from media_workspace import semantic
+from media_workspace.catalog import CatalogPaths
+from media_workspace.preview_service import PreviewService
 
 DESKTOP = Path(__file__).resolve().parents[2] / "apps" / "desktop"
 FIXTURES = DESKTOP / "e2e" / "fixtures"
@@ -25,6 +26,21 @@ CASES = [
     ("luna-evening", "黄昏河边的布鲁克林大桥", "Brooklyn Bridge at dusk"),
     ("mimi_01 mimi_02 mimi_03 mimi_04", "布偶猫", "a ragdoll cat"),
 ]
+LOCAL_CASES = [
+    ("帮我找几张海狮挤在一起的照片", "sealions_01"),
+    ("我想搜一下浮标，不是狗", "sealions_01"),
+    ("相册里有没有灯光亮起来的铁塔", "IMG_0695-Enhanced-NR-3"),
+    ("帮我找画框里的油画", "B0016108"),
+    ("请给我找一张月亮下的高楼", "0Y1A6707-9"),
+    ("找出海边的桥", "luna-evening"),
+    ("Can you find the three people posing together?", "group_rooftop"),
+    ("I'd like to see the Brooklyn Bridge at sunset", "luna-evening"),
+    ("Show me cats without dogs", "larry_01 mimi_01 mimi_02 mimi_03 mimi_04"),
+    ("I remember a photo of a very tall building in the daytime", "luna-morning"),
+    ("Please find me a picture of the painting in its frame", "B0016108"),
+    ("Find the photograph with a dog, not a cat", "bo_01 bo_02"),
+]
+
 MISSING = ["雪山下的湖泊", "水下的海龟", "盘子里的披萨", "白色婚纱", "滑雪的人", "开满樱花的公园",
            "snowy mountains over a lake", "a sea turtle underwater", "pizza on a plate",
            "a white wedding dress", "a person skiing", "a park with cherry blossoms"]
@@ -36,10 +52,13 @@ def photos():
             with Image.open(path) as im:
                 im.draft("RGB", (1024, 1024))
                 yield path.stem, ImageOps.exif_transpose(im).convert("RGB")
-    for path in sorted((FIXTURES / "raw").glob("*.dng")):
-        preview = subprocess.check_output([DESKTOP / "native/exiftool/exiftool", "-b", "-PreviewImage", path])
-        with Image.open(BytesIO(preview)) as im:
-            yield path.stem, im.convert("RGB")
+    with TemporaryDirectory() as directory:
+        service = PreviewService(CatalogPaths(Path(directory)))
+        for path in sorted((FIXTURES / "raw").glob("*.dng")):
+            preview = service.output_path(path.stem, "preview")
+            service._render_raw(path, preview, "preview", {})
+            with Image.open(preview) as im:
+                yield path.stem, ImageOps.exif_transpose(im).convert("RGB")
 
 
 def queries():
@@ -52,6 +71,8 @@ def queries():
         for query in (zh, en):
             for request in requests(query):
                 yield "ask-en" if query.isascii() else "ask-zh", request, names.split()
+    for phrase, names in LOCAL_CASES:
+        yield "varied", phrase, names.split()
     for query in MISSING:
         for phrase in (query, *requests(query)):
             yield "missing", phrase, []
@@ -74,7 +95,9 @@ def vectors(encoder):
     for name, image in photos():
         # Simulate a burst with a small crop and an alternate resolution.
         w, h = image.size
-        for variant in (image, image.crop((w // 20, h // 20, w, h)), ImageOps.contain(image, (512, 512))):
+        small = image.copy()
+        small.thumbnail((320, 320))
+        for variant in (image, image.crop((w // 20, h // 20, w, h)), small):
             matrix.append(np.frombuffer(encoder.image(variant), dtype="<f2"))
             names.append(name)
     matrix = np.asarray(matrix, dtype=np.float32)
@@ -105,12 +128,16 @@ def measure():
                 counts["first"] += int(bool(top) and top[0] in targets)
                 counts["top10"] += int(hit)
                 counts["wrong"] += len(set(top).difference(targets))
+                counts["misses"] += int(bool(targets) and not hit)
+                distinct = list(dict.fromkeys(names[i] for i in order
+                                               if not strong or float(scores[i]) >= semantic._STRONG_COSINE))
+                counts["unique"] += int(bool(set(distinct[:10]).intersection(targets)))
                 counts["empty"] += int(not top)
                 if strong and ((targets and not hit) or (not targets and top)):
                     print("check strong:", mode, query, "=>", top)
-    print("group    input     strong   queries  first  top10  wrong  empty")
+    print("group    input     strong   queries  first  top10 misses unique  wrong  empty")
     for (group, mode, strong), counts in totals.items():
-        values = (counts[k] for k in ("queries", "first", "top10", "wrong", "empty"))
+        values = (counts[k] for k in ("queries", "first", "top10", "misses", "unique", "wrong", "empty"))
         print(f"{group:8} {mode:9} {str(strong):6}", *(f"{value:6}" for value in values))
 
 

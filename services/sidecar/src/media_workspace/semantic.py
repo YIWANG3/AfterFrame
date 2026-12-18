@@ -335,13 +335,13 @@ _EN_REQUEST = re.compile(
 _EN_PHOTOS = re.compile(
     r"(?:me\s+)?(?:(?:all|some|a)\s+)?(?:my\s+)?(?:photos?|pictures?|images?)\s+of\s+", re.IGNORECASE,
 )
-_ZH_REQUEST = re.compile(
-    r"(?:(?:能不能|能否|可以)?请?(?:帮我|给我|为我|我想)(?:查找|搜索|搜一下|找一找|找)|"
-    r"请?(?:查找|搜一下|找一下|找一找|找(?=一张|几张|图库|相册)))"
-    r"(?:一下)?\s*"
+# Short Chinese requests already work well. Only trim explicit library
+# preambles. Keep 出 in 出租车 and quantifiers inside 所有人 or 一张张.
+_ZH_LIBRARY_REQUEST = re.compile(
+    r"(?:能不能|能否|可以)?请?(?:帮我|给我|为我|我想)?(?:查找|搜索|搜一下|找一找|找一下|找)\s*"
+    r"在?(?:我的)?(?:图库|相册)[里中]的?\s*"
+    r"(?:(?:所有|全部)(?:的|(?!\s*[人物权制者]))|一张(?!张)|几张)?\s*"
 )
-_ZH_LIBRARY = re.compile(r"^在?(?:我的)?(?:图库|相册)[里中]的?(?:(?:所有|全部)的?)?")
-_ZH_PHOTOS = re.compile(r"的(?:照片|相片|图片|图)$")
 
 
 def _visual_query(scene: str) -> str:
@@ -349,16 +349,14 @@ def _visual_query(scene: str) -> str:
     text = scene.rstrip("？?！!。 ")
     if match := _EN_REQUEST.match(text):
         photos = _EN_PHOTOS.match(text, match.end())
+        # “Find” alone does not necessarily introduce a photo request.
+        if not photos and match.group().rstrip().lower().endswith("find"):
+            return scene
         subject = text[(photos or match).end():]
-    elif match := _ZH_REQUEST.match(text):
-        subject = text[match.end():]
-        # “找出…的照片” is a common request. A bare “出” may start a
-        # description like “出海的船”. Keep quantifiers such as “所有人”.
-        if text[:match.end()].endswith("找") and subject.startswith("出") and _ZH_PHOTOS.search(subject):
-            subject = subject[1:]
-        subject = _ZH_LIBRARY.sub("", subject, count=1)
-        subject = re.sub(r"^(?:一张|几张|全部的|所有的)\s*", "", subject)
-        subject = _ZH_PHOTOS.sub("", subject).strip()
+    elif match := _ZH_LIBRARY_REQUEST.match(text):
+        # Retain a photo noun. A bare fragment can fall below the strong
+        # cutoff, and the subject might be a picture (画框里的照片).
+        subject = re.sub(r"的(?:照片|相片)$", "的图片", text[match.end():])
     else:
         return scene
     return subject if any(char.isalnum() for char in subject) else scene

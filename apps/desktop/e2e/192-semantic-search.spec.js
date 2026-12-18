@@ -97,9 +97,26 @@ test("conversational descriptions keep the user's wording and find the same subj
       const result = await callToolOk(mcpPort, "search_assets", { semantic });
       return result.assets.map((asset) => asset.stem);
     };
-    const direct = await rank("蓝色夜空下的铁塔");
+    const direct = await rank("蓝色夜空下的铁塔的图片");
     expect(direct[0]).toContain("IMG_0695");
     expect(await rank("能不能帮我找一下图库里所有蓝色夜空下的铁塔的照片？")).toEqual(direct);
+
+    // The bare “海上的浮标” falls just below the strong cutoff with the
+    // pinned weights. A conversational request must retain the photo cue.
+    const folder = path.join(userDataDir, "buoy");
+    fs.mkdirSync(folder);
+    fs.copyFileSync(path.join(__dirname, "fixtures", "pet-images", "sealions_01.jpg"), path.join(folder, "buoy.jpg"));
+    expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+    await settings(w);
+    await w.getByRole("button", { name: "Update index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 14 of 14", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    await w.getByTestId("semantic-open").click();
+    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
+    await dialog.getByRole("textbox").fill("能不能帮我找一下图库里所有海上的浮标的照片？");
+    await dialog.getByRole("textbox").press("Enter");
+    await expect(galleryCards(w).first()).toContainText("buoy", { timeout: 30_000 });
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches");
   } finally {
     await closeApp(app, userDataDir);
   }
@@ -180,6 +197,8 @@ test("description filters narrow the index and can be bypassed or used without a
     await input.fill("in 1991 rated 5 stars");
     await input.press("Enter");
     await expect(dialog.getByRole("alert")).toContainText("No indexed photos match");
+    await input.fill("Could you please show me all my photos from 2025?");
+    await expect(dialog).toContainText("newest first");
     await input.fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
     await expect(dialog).toContainText("newest first");
     await input.press("Enter");
