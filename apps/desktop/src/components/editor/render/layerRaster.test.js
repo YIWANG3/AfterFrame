@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { beginLayer, drawWash, finishLayer, pictureOf, rasterLayer } from "./layerRaster";
+import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer } from "./layerRaster";
 import { GRADIENT_ANGLE, createDefaultLayer, createOverlayLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
 
@@ -194,5 +194,168 @@ describe("beginLayer, rasterLayer and finishLayer", () => {
         : { x: at.x, y: at.y, width: pw, height: ph };
       expect(box).toEqual(drawn);
     }
+  });
+});
+
+// R5's C6: the stage's compositor draws a node past its cap as a cut of its picture, a piece
+// of the view, at the stage's density; its stand-in, the whole made smaller, laid out to scale.
+describe("a cut, a stand-in's layout and pictureBox (the stage's, R5's C6)", () => {
+  // The calls on a raster's own canvas (and its gradients), the canvas and gradients named
+  // as any, without the canvas's size: what it drew and how.
+  const drawnOn = (log, canvas) => {
+    const made = new Set(log.filter(([on, method]) => on === `${canvas}.ctx` && method === "createLinearGradient").map(([, , id]) => id));
+    return log.filter(([on]) => on === `${canvas}.ctx` || made.has(on))
+      .map((entry) => entry.map((v) => (typeof v !== "string" ? v : /^g\d+$/.test(v) ? "a gradient" : v.replace(/^c\d+\.ctx$/, "it"))));
+  };
+  const raster = (layer, options = {}) => {
+    const { r, ctx, pictures } = recording();
+    const head = beginLayer(ctx, layer, W, layer.x * W, layer.y * H);
+    const from = r.log.length;
+    const made = rasterLayer(layer, W, { ...head, pictures, press: false, ...options });
+    return { made, log: since(r, from), name: r.nameOf(made.picture), head, pictures };
+  };
+  const since = (r, from) => JSON.parse(JSON.stringify(r.log.slice(from)));
+  const TEXTS = {
+    solid: text({ text: "Solid\nlines", fontSize: 80 }),
+    gradient: text({ text: "Grad", fillMode: "gradient", gradientFrom: "#ff0000", gradientTo: "#0000ff", gradientAngle: 30 }),
+    stroke: text({ text: "Stroke", strokeEnabled: true, strokeWidth: 4, strokeMode: "gradient", strokeGradFrom: "#00ff00", strokeGradTo: "#000000" }),
+    spaced: text({ text: "Spaced", tracking: 0.2, align: "left" }),
+    rules: text({ text: "Ruled\ntwice", underline: true, strikethrough: true, align: "right" }),
+    turned: text({ text: "Turned", rotation: 30 }),
+  };
+
+  for (const [name, layer] of Object.entries(TEXTS)) {
+    it(`draws a cut of a text with the whole's calls after one whole px translate: ${name}`, () => {
+      const whole = raster(layer);
+      const { width, height } = whole.made.picture;
+      for (const cut of [{ x: 7, y: 3, width: 40, height: 20 }, { x: -30, y: -12, width: width + 60, height: height + 24 }]) {
+        const piece = raster(layer, { cut });
+        expect([piece.made.picture.width, piece.made.picture.height]).toEqual([cut.width, cut.height]);
+        const [first, ...rest] = drawnOn(piece.log, piece.name).filter(([, method]) => method !== "getContext");
+        expect(first).toEqual(["it", "translate", -cut.x, -cut.y]);
+        expect(rest).toEqual(drawnOn(whole.log, whole.name).filter(([, method]) => method !== "getContext"));
+        expect(rest.some(([, method]) => method === "fillText")).toBe(true);
+        // Never pressed; where it is, and the box of the whole's.
+        expect(piece.made).toMatchObject({ cut, below: null, pad: 0, k: 1, at: whole.made.at, box: whole.made.box });
+      }
+    });
+  }
+
+  it("draws a cut of a text with a glow and a shadow unpressed, the shadows left for the stage", () => {
+    const layer = text({ text: "Lit", ...glow, ...shadow });
+    const piece = raster(layer, { cut: { x: 0, y: 0, width: 10, height: 10 }, press: true });
+    expect(piece.made.shadows.length).toBe(3);
+    expect(piece.made.below).toBe(null);
+    expect(piece.log.some(([, key]) => key === "shadowBlur")).toBe(false);
+  });
+
+  it("draws a cut of a sticker, its outline and picture moved by the cut on a canvas its size, with no transform", () => {
+    const layer = sticker({ outlineWidth: 12, outlineColor: "#ff8800" });
+    const whole = raster(layer);
+    const cut = { x: 9, y: -5, width: 30, height: 25 };
+    const piece = raster(layer, { cut });
+    expect([piece.made.picture.width, piece.made.picture.height]).toEqual([cut.width, cut.height]);
+    expect(piece.log.some(([, method]) => ["translate", "scale", "setTransform", "rotate"].includes(method))).toBe(false);
+    const draws = (log) => log.filter(([, method]) => method === "drawImage" || method === "fillRect");
+    // The tint over all of the mask (its size the canvas's), the stamps and the picture moved.
+    const moved = draws(whole.log).map(([, method, src, ...args]) => {
+      if (method === "fillRect") return [method, src, args[0]];
+      return src === "sticker" ? [method, src, args[0] - cut.x, args[1] - cut.y, ...args.slice(2)] : [method, "mask", ...args];
+    });
+    const got = draws(piece.log).map(([, method, src, ...args]) => (method === "fillRect" ? [method, src, args[0]] : [method, src === "sticker" ? src : "mask", ...args]));
+    expect(got).toEqual(moved);
+    // Its outline's mask, the canvas's size.
+    const masks = piece.log.filter(([on, side, v]) => /^c\d+$/.test(on) && on !== piece.name && side === "width" && v > 0).map(([, , v]) => v);
+    expect(masks).toEqual([cut.width]);
+  });
+
+  it("gives the canvas rasterLayer makes, and its corner: pictureBox", () => {
+    for (const layer of [...Object.values(TEXTS), sticker({}), sticker({ outlineWidth: 12 }), text({ text: "Lit", ...glow, ...shadow })]) {
+      for (const layout of [null, "exact"]) {
+        const { made, head, pictures } = raster(layer, { layout });
+        const box = pictureBox(layer, W, { measured: head.measured, picture: pictureOf(layer, pictures), layout });
+        expect({ width: box.width, height: box.height, at: box.at }).toEqual({ width: made.picture.width, height: made.picture.height, at: made.at });
+      }
+    }
+  });
+
+  it("lays a text out to scale where asked: baselines neither floored nor rounded, the same at any density but for the scale", () => {
+    const layer = text({ text: "One\ntwo\nthree", fontSize: 53, lineHeight: 1.37 });
+    const { r, ctx } = recording();
+    const at = (Wd) => {
+      const head = beginLayer(ctx, layer, Wd, 0, 0);
+      return { head, page: pictureBox(layer, Wd, head), exact: pictureBox(layer, Wd, { ...head, layout: "exact" }) };
+    };
+    const { head } = at(W);
+    const { lines, lineH, ascent, descent } = head.measured;
+    expect(lineBaselines(lines.length, lineH, ascent, descent, { exact: true }))
+      .toEqual([0, 1, 2].map((i) => i * lineH + (lineH - (ascent + descent)) / 2 + ascent));
+    expect(lineBaselines(lines.length, lineH, ascent, descent)).toEqual(head.measured.baselines);
+    // The glyphs' origins about the place, at a target `Wd` wide, as rasterLayer puts them.
+    const origins = (Wd, layout) => {
+      const head2 = beginLayer(ctx, layer, Wd, 0, 0);
+      const from = r.log.length;
+      const made = rasterLayer(layer, Wd, { ...head2, press: false, layout });
+      const name = r.nameOf(made.picture);
+      return r.log.slice(from).filter(([on, method]) => on === `${name}.ctx` && method === "fillText").map(([, , , x, y]) => [made.at.x + x, made.at.y + y]);
+    };
+    const big = 9 * W + 17;
+    const stage = origins(big, null);
+    const standIn = origins(W, "exact").map(([x, y]) => [(x * big) / W, (y * big) / W]);
+    // Across: the same where the text is, at any density.
+    stage.forEach(([x], i) => expect(standIn[i][0]).toBeCloseTo(x, 6));
+    // Down: moved by the first line's difference, the first the stage's to 1e-6, the others
+    // within a px (the stage's own rounding of each line).
+    const delta = at(big).page.baseline - (at(W).exact.baseline * big) / W;
+    expect(standIn[0][1] + delta).toBeCloseTo(stage[0][1], 6);
+    stage.forEach(([, y], i) => expect(Math.abs(standIn[i][1] + delta - y)).toBeLessThanOrEqual(1));
+    expect(at(W).page.baseline).toBeCloseTo(-head.measured.th / 2 + head.measured.baselines[0], 9);
+  });
+
+  it("draws a cut where that part of the whole would be: on the whole px the whole goes on, stretched too, and gives the whole's corner", () => {
+    const layer = text({ text: "Cut", x: 0.40013, y: 0.5507 });
+    const [px, py] = [layer.x * W, layer.y * H];
+    const placed = (options, stretch) => {
+      const { r, ctx, pictures } = recording();
+      const head = beginLayer(ctx, layer, W, px, py);
+      const made = rasterLayer(layer, W, { ...head, pictures, press: false, ...options });
+      const from = r.log.length;
+      const corner = finishLayer(ctx, made, layer, px, py, { stretch });
+      const draw = r.log.slice(from).find(([on, method]) => on === "c0.ctx" && method === "drawImage");
+      return { corner, at: draw.slice(3, 5), scale: r.log.slice(from).find(([, method]) => method === "scale") ?? null };
+    };
+    const cut = { x: 5, y: -3, width: 12, height: 9 };
+    for (const stretch of [1, 2.5]) {
+      const whole = placed({}, stretch);
+      const piece = placed({ cut }, stretch);
+      expect(piece.corner).toEqual(whole.corner);
+      expect(piece.at).toEqual([whole.at[0] + cut.x, whole.at[1] + cut.y]);
+      expect(piece.scale).toEqual(whole.scale);
+    }
+    // On a whole px of the target, unstretched.
+    const { corner } = placed({ cut }, 1);
+    expect(Number.isInteger(Math.round((px + corner.x) * 1e6) / 1e6)).toBe(true);
+  });
+
+  it("draws a picture of the whole under a cut where the cut is not, by an even-odd clip, as large as it is given", () => {
+    const layer = text({ text: "Under" });
+    const { r, ctx, pictures } = recording();
+    const [px, py] = [layer.x * W, layer.y * H];
+    const head = beginLayer(ctx, layer, W, px, py);
+    const cut = { x: 10, y: 4, width: 30, height: 20 };
+    const piece = rasterLayer(layer, W, { ...head, pictures, press: false, cut });
+    const whole = rasterLayer(layer, W / 4, { ...beginLayer(ctx, layer, W / 4, px, py), pictures, press: false });
+    const from = r.log.length;
+    finishLayer(ctx, piece, layer, px, py, { stretch: 2, under: { raster: whole, stretch: 8 } });
+    const calls = r.log.slice(from).filter(([on]) => on === "c0.ctx").map(([, method, ...args]) => [method, ...args]);
+    const methods = calls.map(([method]) => method);
+    expect(methods).toEqual(["globalAlpha", "scale", "save", "beginPath", "rect", "rect", "clip", "scale", "drawImage", "restore", "drawImage", "restore"]);
+    // The cut's rect, where it is drawn after, is the hole.
+    const hole = calls.filter(([method]) => method === "rect")[1].slice(1);
+    const drawn = calls.filter(([method]) => method === "drawImage").at(-1).slice(2, 4);
+    expect(hole).toEqual([...drawn, cut.width, cut.height]);
+    expect(calls.find(([method]) => method === "clip")).toEqual(["clip", "evenodd"]);
+    expect(calls.filter(([method]) => method === "scale")[1]).toEqual(["scale", 4, 4]);
+    expect(calls.filter(([method]) => method === "drawImage")[0]).toEqual(["drawImage", r.nameOf(whole.picture), whole.at.x, whole.at.y]);
   });
 });

@@ -41,11 +41,22 @@ export const TEXT_RENDERING = "geometricPrecision";
  * baseline on a whole pixel. Px from the block's top, of the size the font was measured at:
  * the page does this in device px, with the font at its device size (R5's C0, W1: 0 of
  * 2016 lines a device px off on the Mac, where the same in css px put half the lines at
- * dpr 2 one or two off).
+ * dpr 2 one or two off). `exact`: neither floored nor rounded, to scale (laidOut's).
  */
-export function lineBaselines(count, lineH, ascent, descent) {
-  const half = Math.floor((lineH - (ascent + descent)) / 2);
-  return Array.from({ length: count }, (_, i) => Math.round(i * lineH + half + ascent));
+export function lineBaselines(count, lineH, ascent, descent, { exact = false } = {}) {
+  const half = (lineH - (ascent + descent)) / 2;
+  if (exact) return Array.from({ length: count }, (_, i) => i * lineH + half + ascent);
+  return Array.from({ length: count }, (_, i) => Math.round(i * lineH + Math.floor(half) + ascent));
+}
+
+// A text's measures laid out as the page does (lineBaselines), or, `layout` "exact", to
+// scale: its baselines neither floored nor rounded, so that the same text at another
+// density is the same picture made larger (the stage's stand-in, R5's C6: its shadows put
+// under the glyphs drawn at the stage's density). Nothing else of it changes.
+function laidOut(measured, layout) {
+  if (layout !== "exact") return measured;
+  const { lines, lineH, ascent, descent } = measured;
+  return { ...measured, baselines: lineBaselines(lines.length, lineH, ascent, descent, { exact: true }) };
 }
 
 // The whole pixel nearest a place, the place settled to a millionth of a px first. A
@@ -202,9 +213,10 @@ export function beginLayer(ctx, layer, W, px, py, { measured = null } = {}) {
   return { attrs, font: ctx.font, letterSpacing, measured: text };
 }
 
-// A raster's shadows pressed under its picture (pressShadows), unless `press` is false.
+// A raster's shadows pressed under its picture (pressShadows), unless `press` is false or
+// it is a cut (its shadows are the stage's compositor's to put under it: R5's C6).
 function pressed(raster, attrs, press) {
-  if (!raster.shadows.length || !press) return { ...raster, below: null, pad: 0, k: 1, attrs };
+  if (!raster.shadows.length || !press || raster.cut) return { ...raster, below: null, pad: 0, k: 1, attrs };
   return { ...raster, ...pressShadows(raster.picture, raster.shadows, attrs), attrs };
 }
 
@@ -251,6 +263,25 @@ function boxWith(at, width, height, shadows) {
 }
 
 /**
+ * The canvas rasterLayer draws a layer's glyphs (or a sticker with its outline) on, without
+ * drawing it: `width` × `height`, `at` its corner about the layer's place, in the layer's
+ * own px before it is turned (an unturned text's is put on a whole pixel: up to half a px off
+ * it); and a text's first baseline about its place, `baseline` (null for a sticker). Of
+ * `measured` (a text's, measureText's) or `picture` (a sticker's, pictureOf's), laid out as
+ * `layout` says (rasterLayer's). The stage's compositor cuts a node past its cap out of it
+ * (R5's C6): its shadows' box (layerBox) is larger, and this is not to be had back of that.
+ */
+export function pictureBox(layer, W, { measured, picture, layout } = {}) {
+  if (layer.type === "sticker") {
+    const { at, offW, offH } = stickerGeometry(layer, W, picture);
+    return { width: offW, height: offH, at, baseline: null };
+  }
+  const laid = laidOut(measured, layout);
+  const { at, offW, offH } = textGeometry(layer, W, laid);
+  return { width: offW, height: offH, at, baseline: -laid.th / 2 + laid.baselines[0] };
+}
+
+/**
  * Where what rasterLayer makes of a layer draws, about its place, in the layer's own px
  * before it is turned (an unturned text's is put on a whole pixel: up to half a px off
  * it): its picture with its shadows. Not a text's background (textBackgroundBox): that is
@@ -258,13 +289,9 @@ function boxWith(at, width, height, shadows) {
  * `picture` (a sticker's, pictureOf's).
  */
 export function layerBox(layer, W, { measured, picture } = {}) {
+  const { at, width, height } = pictureBox(layer, W, { measured, picture });
   const scale = W / 1920;
-  if (layer.type === "sticker") {
-    const { at, offW, offH } = stickerGeometry(layer, W, picture);
-    return boxWith(at, offW, offH, stickerShadows(layer, scale));
-  }
-  const { at, offW, offH } = textGeometry(layer, W, measured);
-  return boxWith(at, offW, offH, textShadows(layer, scale));
+  return boxWith(at, width, height, layer.type === "sticker" ? stickerShadows(layer, scale) : textShadows(layer, scale));
 }
 
 /**
@@ -288,14 +315,18 @@ export function textFill(layer) {
 // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
 // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
 // from the stroke ring alone (a hollow shape).
-function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
+function rasterText(layer, W, { font, letterSpacing, attrs, measured: given, press, cut, layout }) {
   const scale = W / 1920;
   const fontSize = layer.fontSize * scale;
+  const measured = laidOut(given, layout);
   const { lines, lineWidths, tw, th, alignOffsetX, baselines } = measured;
   const { strokeLW, padTop, offW, offH, offX, at } = textGeometry(layer, W, measured);
 
-  const off = scratchCanvasWith(attrs, offW, offH);
+  // A cut (R5's C6): a canvas its size, the whole's px moved onto it by whole px; every
+  // other call the whole's.
+  const off = scratchCanvasWith(attrs, cut?.width ?? offW, cut?.height ?? offH);
   const offCtx = off.getContext("2d");
+  if (cut) offCtx.translate(-cut.x, -cut.y);
   offCtx.font = font;
   offCtx.textAlign = layer.align;
   offCtx.textBaseline = "alphabetic";
@@ -353,18 +384,20 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured, press }) {
   // The offscreen goes at `at`: the block's middle on the layer's place (finishLayer puts
   // an unturned one on a whole pixel of the target).
   const shadows = textShadows(layer, scale);
-  return pressed({ kind: "text", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W, measured }, attrs, press);
+  return pressed({ kind: "text", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W, measured: given, ...(cut && { cut }) }, attrs, press);
 }
 
 // Composite outline + sticker onto an offscreen canvas first, so the glow
 // and the shadow are those of the COMBINED silhouette (not separate halos).
-function rasterSticker(layer, W, { attrs, pictures, press, scratches }) {
+function rasterSticker(layer, W, { attrs, pictures, press, scratches, cut }) {
   const img = pictureOf(layer, pictures);
   if (!img) return null;
   const { widthPx, heightPx, outlinePx, rim, offW, offH, at } = stickerGeometry(layer, W, img);
-  const off = scratchCanvasWith(attrs, offW, offH);
+  // A cut (R5's C6): a canvas its size, the picture moved onto it; not by a transform, the
+  // outline's mask being as large as the canvas.
+  const off = scratchCanvasWith(attrs, cut?.width ?? offW, cut?.height ?? offH);
   const offCtx = off.getContext("2d");
-  drawOutlined(offCtx, img, { x: rim, y: rim, width: widthPx, height: heightPx }, {
+  drawOutlined(offCtx, img, { x: rim - (cut?.x ?? 0), y: rim - (cut?.y ?? 0), width: widthPx, height: heightPx }, {
     px: outlinePx,
     color: hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100),
     scratch: (width, height) => {
@@ -374,7 +407,7 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches }) {
     },
   });
   const shadows = stickerShadows(layer, W / 1920);
-  return pressed({ kind: "sticker", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W }, attrs, press);
+  return pressed({ kind: "sticker", picture: off, at, shadows, box: boxWith(at, offW, offH, shadows), W, ...(cut && { cut }) }, attrs, press);
 }
 
 /**
@@ -387,11 +420,15 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches }) {
  * @param {object} head  { font, letterSpacing, attrs, measured } (a text's), { attrs };
  *   and `pictures`, path → picture, for a sticker; `press`; `scratches`, an array: the
  *   canvases a sticker's outline was drawn on are put in it, for the caller to let go of
- *   (the stage's compositor: each as large as the picture, kept till a GC otherwise)
+ *   (the stage's compositor: each as large as the picture, kept till a GC otherwise).
+ *   The stage's compositor's alone (R5's C6), the file's drawing never passes them:
+ *   `cut` { x, y, width, height }, whole px of the picture's canvas (pictureBox's), past it
+ *   too: only that part of it, on a canvas its size, never pressed (`cut` in what it gives);
+ *   `layout` "exact", a text laid out to scale (laidOut)
  */
-export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null } = {}) {
-  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches });
-  return rasterText(layer, W, { font, letterSpacing, attrs, measured, press });
+export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null, cut = null, layout = null } = {}) {
+  if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
+  return rasterText(layer, W, { font, letterSpacing, attrs, measured, press, cut, layout });
 }
 
 /**
@@ -404,8 +441,12 @@ export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pi
  * (a picture kept, until one at this size is made). Returns where the picture's corner went
  * about the layer's place, in its own px before it is stretched: raster.at, an unturned
  * text's moved to the whole pixel (the stage's layer canvas reports the box drawn by it).
+ * The stage's compositor's alone (R5's C6), the file's drawing never passes them: a cut
+ * (raster.cut, rasterLayer's) is drawn where that part of the whole picture would be, its
+ * shadows in it; `under` { raster, stretch }, a picture of the whole drawn first where the
+ * cut is not (an even-odd clip), `stretch` as large about the place.
  */
-export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1 } = {}) {
+export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1, under = null } = {}) {
   if (raster.kind === "text") ctx.globalAlpha = layer.opacity / 100;
   let { x, y } = raster.at;
   if (stretch !== 1) {
@@ -414,7 +455,11 @@ export function finishLayer(ctx, raster, layer, px, py, { release = false, stret
     x = wholePixel(px + x) - px;
     y = wholePixel(py + y) - py;
   }
-  if (!raster.shadows.length) {
+  if (raster.cut) {
+    const at = { x: x + raster.cut.x, y: y + raster.cut.y, width: raster.cut.width, height: raster.cut.height };
+    if (under) drawAround(ctx, under.raster, under.stretch / stretch, at);
+    ctx.drawImage(raster.picture, at.x, at.y);
+  } else if (!raster.shadows.length) {
     ctx.drawImage(raster.picture, x, y);
   } else if (raster.below) {
     drawPressed(ctx, raster.picture, raster, x, y, { release });
@@ -423,4 +468,22 @@ export function finishLayer(ctx, raster, layer, px, py, { release = false, stret
   }
   ctx.restore();
   return { x, y };
+}
+
+// `raster` drawn `k` times as large about the place (ctx's px those of the cut drawn after
+// it), where `rect` (the cut, there) is not: nothing drawn twice, so that the layer's
+// opacity is right on both.
+function drawAround(ctx, raster, k, rect) {
+  const { x, y } = raster.at;
+  const { width, height } = raster.picture;
+  const x0 = Math.min(x * k, rect.x) - 1, y0 = Math.min(y * k, rect.y) - 1;
+  const x1 = Math.max((x + width) * k, rect.x + rect.width) + 1, y1 = Math.max((y + height) * k, rect.y + rect.height) + 1;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.rect(rect.x, rect.y, rect.width, rect.height);
+  ctx.clip("evenodd");
+  ctx.scale(k, k);
+  ctx.drawImage(raster.picture, x, y);
+  ctx.restore();
 }
