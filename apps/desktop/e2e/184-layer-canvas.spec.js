@@ -1878,6 +1878,23 @@ async function bringEdgeTo(at) {
   }
 }
 
+// The zoom 13b reads at, from the fit: the first of FRAMED_ZOOMS × the fit (the view's scale no
+// more than 20) at which the artboard's canvas is stretched FRAMED_STRETCH × or more.
+async function framedZoom(what) {
+  const fit = await state();
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const fitScale = fit.viewTransform?.scale ?? 1;
+  const stretchAt = (z) => {
+    const by = Math.min(20, fitScale * z) / fitScale;
+    const rect = { width: fit.outputRect.width * by, height: fit.outputRect.height * by };
+    return (rect.width * dpr) / backingPast(rect, dpr)[0];
+  };
+  const z = FRAMED_ZOOMS.find((at) => stretchAt(at) >= FRAMED_STRETCH);
+  note(`${what}: the fit, the zoom read at and the stretch there`, { fitScale: round(fitScale, 3), dpr, artboard: [round(fit.outputRect.width * dpr), round(fit.outputRect.height * dpr)], stretch: FRAMED_ZOOMS.map((at) => [at, round(stretchAt(at), 3)]), zoom: z });
+  expect(z, `a zoom of ${FRAMED_ZOOMS.join(" or ")} × the fit stretching the artboard's canvas ${FRAMED_STRETCH} × or more`).toBeDefined();
+  return { dpr, z, zoom: Math.min(20, fitScale * z) };
+}
+
 test("13b: in a frame past its caps, what is seen is drawn at the stage's density: the bar's edge sharp, a text a piece over it, a pan past its margin drawn once still", async () => {
   test.setTimeout(240_000);
   let framed = null;
@@ -1893,20 +1910,7 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
   };
   await opened();
   await stageSettled();
-  // The zoom: the first of FRAMED_ZOOMS × the fit (the view's scale no more than 20) at which
-  // the artboard's canvas is stretched FRAMED_STRETCH × or more.
-  const fit = await state();
-  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
-  const fitScale = fit.viewTransform?.scale ?? 1;
-  const stretchAt = (z) => {
-    const by = Math.min(20, fitScale * z) / fitScale;
-    const rect = { width: fit.outputRect.width * by, height: fit.outputRect.height * by };
-    return (rect.width * dpr) / backingPast(rect, dpr)[0];
-  };
-  const z = FRAMED_ZOOMS.find((at) => stretchAt(at) >= FRAMED_STRETCH);
-  note("13b: the fit, the zoom read at and the stretch there", { fitScale: round(fitScale, 3), dpr, artboard: [round(fit.outputRect.width * dpr), round(fit.outputRect.height * dpr)], stretch: FRAMED_ZOOMS.map((at) => [at, round(stretchAt(at), 3)]), zoom: z });
-  expect(z, `a zoom of ${FRAMED_ZOOMS.join(" or ")} × the fit stretching the artboard's canvas ${FRAMED_STRETCH} × or more`).toBeDefined();
-  const zoom = Math.min(20, fitScale * z);
+  const { dpr, zoom } = await framedZoom("13b");
 
   // A text past its cap in the frame, on the photo: a piece, sharp, over the window.
   await pastTheCap((k) => [glyphsText("past", k), ...framed], null, { opened: () => undefined, zoom });
@@ -2035,6 +2039,27 @@ async function openFramedBig() {
   await stageSettled();
 }
 
+// What of a stage (installStageReader's) is off the export's lattice, at DPR 2, as 13c reads it:
+// W the artboard's width on the screen's px (windowed past the caps or not, as asked), the
+// layer canvas at 2, one canvas painting the artboard, at the fit its backing W × H, the frame's
+// canvas and the layer canvas's view where stageRect has the box. None where it is on it.
+function offLattice(what, now, { windowed }) {
+  const L = now.lattice;
+  if (!L?.exact || L.windowed !== windowed) return [`${what}: not on the export's lattice${windowed ? " past the caps" : ""} (${JSON.stringify(L)})`];
+  const problems = [];
+  const W = Math.round(now.outputRect.width * now.dpr);
+  if (L.W !== W) problems.push(`${what}: W ${L.W}, the artboard ${W} screen px wide`);
+  if (now.layers.density !== 2) problems.push(`${what}: the layer canvas at ${now.layers.density}`);
+  if (now.canvases !== 1) problems.push(`${what}: ${now.canvases} canvases paint the artboard`);
+  if (!windowed && (now.backing[0] !== L.W || now.backing[1] !== L.H)) problems.push(`${what}: the frame's canvas ${now.backing.join(" × ")}, not ${L.W} × ${L.H}`);
+  const box = pageBox(now);
+  for (const side of ["x", "y", "width", "height"]) {
+    if (!(Math.abs(now.painted[side] - box[side]) <= 1e-3)) problems.push(`${what}: the frame's canvas ${side} ${now.painted[side]}, stageRect's ${box[side]}`);
+    if (!(Math.abs(now.layers.view[side] - box[side]) <= 1e-3)) problems.push(`${what}: the layer canvas's view ${side} ${now.layers.view[side]}, stageRect's ${box[side]}`);
+  }
+  return problems;
+}
+
 test("13c: on a viewport of up to 24 MP at its dpr the layers are at the screen's density, a text at the fit sharp, a frame on the lattice with its window past the caps; past 24 MP lower, as layerDensityOf says", async () => {
   test.setTimeout(300_000);
   // The window's own density, before the page is emulated at DPR 2.
@@ -2072,21 +2097,7 @@ test("13c: on a viewport of up to 24 MP at its dpr the layers are at the screen'
     // past PICTURE_PIXELS of it seen, a window within PICTURE_PIXELS (at the density that fits:
     // C6c's known limit, read).
     await openFramedBig();
-    const onLattice = (what, now, { windowed }) => {
-      const L = now.lattice;
-      if (!L?.exact || L.windowed !== windowed) return problems.push(`${what}: not on the export's lattice${windowed ? " past the caps" : ""} (${JSON.stringify(L)})`);
-      const W = Math.round(now.outputRect.width * now.dpr);
-      if (L.W !== W) problems.push(`${what}: W ${L.W}, the artboard ${W} screen px wide`);
-      if (now.layers.density !== 2) problems.push(`${what}: the layer canvas at ${now.layers.density}`);
-      if (now.canvases !== 1) problems.push(`${what}: ${now.canvases} canvases paint the artboard`);
-      if (!windowed && (now.backing[0] !== L.W || now.backing[1] !== L.H)) problems.push(`${what}: the frame's canvas ${now.backing.join(" × ")}, not ${L.W} × ${L.H}`);
-      const box = pageBox(now);
-      for (const side of ["x", "y", "width", "height"]) {
-        if (!(Math.abs(now.painted[side] - box[side]) <= 1e-3)) problems.push(`${what}: the frame's canvas ${side} ${now.painted[side]}, stageRect's ${box[side]}`);
-        if (!(Math.abs(now.layers.view[side] - box[side]) <= 1e-3)) problems.push(`${what}: the layer canvas's view ${side} ${now.layers.view[side]}, stageRect's ${box[side]}`);
-      }
-      return null;
-    };
+    const onLattice = (what, now, how) => problems.push(...offLattice(what, now, how));
     let now = await stageNow();
     readings.framedFit = { W: now.lattice?.W, H: now.lattice?.H, windowed: now.lattice?.windowed, backing: now.backing, window: await planWindow() };
     onLattice("framed, at the fit", now, { windowed: false });
@@ -2198,6 +2209,138 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
     await cdp.detach();
   }
   await backdoor("setTestLayers", []);
+});
+
+// ── 13e and 13f: the window while a panel's slider is dragged (R5's C6d) ──────
+
+// While a change is on its way from the panel (a slider dragged, a number scrubbed: no step yet,
+// editHistory.isOnItsWay), the framed window at most WINDOW_DEFER_GAIN denser than the canvas
+// under it (stageWindow.js windowPutOff; the lead's decision of 2026-12-18 on C6c's review,
+// S2 #2) is not drawn: hidden, the canvas under it, drawn at each step, seen; drawn once, at
+// once, when the release makes the step, on the lattice again. Read at C6d (eb69689a): at the
+// fit on 3200 × 1900 css at DPR 2 (BIG.within's 1800 has no window) its 4106 × 3226 px a
+// 1.0024 × denser than the 4096 × 3218 under it (blur-card's 1.0066), at C6c drawn at each of a
+// drag's steps (106 a drag, frame p95 16.8 ms against 10.1 at 16 MP). A denser one is drawn at
+// each step as before (73feb68d): zoomed in past the caps it is 1.65 to 4.15 × denser in the
+// default window, 1.34 to 2.68 in CI's, and hidden the artboard is seen as much softer (13b).
+// A change made a step at once (a click, an undo) draws it at once.
+const WINDOW_DEFER_GAIN = 1.25; // stageWindow.js
+const DEFERRED = { width: 3200, height: 1900 };
+// The framed window's px a css px over the canvas's under it, read off the page.
+const windowGain = () => ctx.window.evaluate(() => {
+  const density = (el) => el.width / el.getBoundingClientRect().width;
+  return density(document.querySelector("canvas[data-plan-window]")) / density(document.querySelector("canvas[data-plan-canvas]"));
+});
+const twoFrames = () => ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+// A panel's slider (its range input) dragged by the pointer: pressed at `from` of its width (its
+// value there, the drag's first step), moved `by` css px `steps` times; `read()` two frames after
+// the press and each move, and two frames after it is let go.
+async function dragSlider(testId, read, { from = 0.25, steps = 5, by = 8 } = {}) {
+  const box = await ctx.window.getByTestId(testId).boundingBox();
+  const at = { x: box.x + box.width * from, y: box.y + box.height / 2 };
+  await ctx.window.mouse.move(at.x, at.y);
+  await ctx.window.mouse.down();
+  await twoFrames();
+  const during = [await read()];
+  for (let i = 1; i <= steps; i++) {
+    await ctx.window.mouse.move(at.x + i * by, at.y);
+    await twoFrames();
+    during.push(await read());
+  }
+  await ctx.window.mouse.up();
+  await twoFrames();
+  return { during, atRelease: await read() };
+}
+// 13b's photo in bar-id, in the frame tool (its panel's sliders), the stage read by
+// installStageReader.
+async function openFramedPanel() {
+  await open(photos.midCamera, "frame", { record: true });
+  await expect.poll(async () => {
+    await backdoor("applyFramePreset", "bar-id");
+    return (await backdoor("getDocument")).artboards[0].children.some((node) => node.id === "frame");
+  }, { timeout: 30_000 }).toBe(true);
+  await expect(ctx.window.getByTestId("frame-photo-radius")).toBeVisible();
+  await installStageReader();
+  await stageSettled();
+}
+const readDrag = async () => ({ plan: await backdoor("getPlanCanvas"), radius: (await state()).canvasPhoto?.radius, shown: await planWindow() });
+const strictlyUp = (values) => values.every((v, i) => i === 0 || v > values[i - 1]);
+
+test("13e: at the fit past the caps a panel's slider dragged does not draw the window: hidden, drawn once at its release, on the lattice; a click and an undo draw it at once", async () => {
+  test.setTimeout(240_000);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const problems = [];
+  try {
+    await emulateBig(cdp, DEFERRED);
+    await openFramedPanel();
+    let now = await stageNow();
+    problems.push(...offLattice("at the fit", now, { windowed: true }));
+    const gain = await windowGain();
+    const before = now.plan;
+    note("13e: at the fit on 3200 × 1900 at DPR 2, the window and its gain", { lattice: now.lattice, window: before.window, gain: round(gain, 4), win: await planWindow() });
+    expect(before.window, "a window at the fit, drawn for what is seen").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    expect(gain, "the window a little denser than the canvas under it").toBeLessThanOrEqual(WINDOW_DEFER_GAIN);
+
+    // The corners' slider dragged: at each step the canvas under it drawn, the window not and
+    // hidden; at its release drawn once, at once, shown, and once settled no more.
+    const { during, atRelease } = await dragSlider("frame-photo-radius", readDrag);
+    await stageSettled();
+    now = await stageNow();
+    const counts = (r) => ({ radius: r.radius, draws: r.plan.draws, windowDraws: r.plan.windowDraws, hidden: r.plan.window?.hidden, shown: !!r.shown });
+    note("13e: the slider dragged, at each step, at its release and once settled", { before: { draws: before.draws, windowDraws: before.windowDraws }, during: during.map(counts), atRelease: counts(atRelease), settled: { draws: now.plan.draws, windowDraws: now.plan.windowDraws, window: now.plan.window } });
+    expect(strictlyUp(during.map((r) => r.radius)), `the corners at each step: ${during.map((r) => r.radius)}`).toBe(true);
+    expect(strictlyUp([before.draws, ...during.map((r) => r.plan.draws)]), "the canvas under the window drawn at each step").toBe(true);
+    expect(during.map((r) => r.plan.windowDraws), "the window not drawn at any step").toEqual(during.map(() => before.windowDraws));
+    expect(during.map((r) => [r.plan.window?.hidden, r.shown]), "the window hidden at each step").toEqual(during.map(() => [true, null]));
+    expect(atRelease.plan.windowDraws, "at its release the window drawn once").toBe(before.windowDraws + 1);
+    expect(atRelease.plan.window, "at once, for what is seen, shown").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    expect(now.plan.windowDraws, "once settled, no more").toBe(before.windowDraws + 1);
+    problems.push(...offLattice("after the drag", now, { windowed: true }));
+    const win = await planWindow();
+    if (!win || Math.abs(win.density - 2) > 1e-3) problems.push(`after the drag: the window ${JSON.stringify(win)}, not at 2 px a css px`);
+
+    // A click on a background (a step made at once) and its undo: each draws the window at once,
+    // two frames after, well inside RESIZE_SETTLE_MS (150 ms).
+    const bg = (await state()).canvasBg?.color === "#000000" ? "#ffffff" : "#000000";
+    const atOnce = (how) => ctx.window.evaluate(async ({ how: what, bg: color }) => {
+      if (what === "click") document.querySelector(`[data-bg-color="${color}"]`).click();
+      else window.__afterframeTest.undo();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.__afterframeTest.getPlanCanvas();
+    }, { how, bg });
+    const clicked = await atOnce("click");
+    const undone = await atOnce("undo");
+    note("13e: a background clicked and undone, two frames after each", { bg, clicked: { windowDraws: clicked.windowDraws, window: clicked.window }, undone: { windowDraws: undone.windowDraws, window: undone.window } });
+    expect(clicked.windowDraws, "a click: the window drawn at once").toBe(before.windowDraws + 2);
+    expect(clicked.window).toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    expect(undone.windowDraws, "an undo: the window drawn at once").toBe(before.windowDraws + 3);
+    expect(undone.window).toEqual(expect.objectContaining({ settled: true, hidden: false }));
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await cdp.detach();
+  }
+  expect(problems).toEqual([]);
+});
+
+test("13f: zoomed in past the caps (13b's zoom) a panel's slider dragged draws the window at each step, shown", async () => {
+  test.setTimeout(240_000);
+  await openFramedPanel();
+  const { zoom } = await framedZoom("13f");
+  await zoomAt(await middleOfStage(), zoom);
+  await stageSettled();
+  const gain = await windowGain();
+  const before = await backdoor("getPlanCanvas");
+  expect(before.window, "a window drawn for what is seen").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+  expect(gain, "the window much denser than the canvas under it").toBeGreaterThan(WINDOW_DEFER_GAIN);
+  const { during, atRelease } = await dragSlider("frame-photo-radius", readDrag);
+  await stageSettled();
+  const settled = await backdoor("getPlanCanvas");
+  const counts = (r) => ({ radius: r.radius, windowDraws: r.plan.windowDraws, hidden: r.plan.window?.hidden, settled: r.plan.window?.settled });
+  note("13f: zoomed in, the gain, the slider dragged at each step, at its release and once settled", { gain: round(gain, 4), before: before.windowDraws, during: during.map(counts), atRelease: counts(atRelease), settled: settled.windowDraws });
+  expect(strictlyUp(during.map((r) => r.radius)), `the corners at each step: ${during.map((r) => r.radius)}`).toBe(true);
+  expect(during.map((r) => r.plan.windowDraws), "the window drawn once at each step").toEqual(during.map((_, i) => before.windowDraws + i + 1));
+  expect(during.map((r) => [r.plan.window?.settled, r.plan.window?.hidden, !!r.shown]), "shown, for what is seen, at each step").toEqual(during.map(() => [true, false, true]));
+  expect([atRelease.plan.windowDraws, settled.windowDraws], "its release changes nothing on it").toEqual([before.windowDraws + during.length, before.windowDraws + during.length]);
 });
 
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
