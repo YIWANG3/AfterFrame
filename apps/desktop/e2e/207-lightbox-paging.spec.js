@@ -1,0 +1,104 @@
+const fs = require("node:fs");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const { launchApp, closeApp, galleryCards, importAndWait } = require("./helpers/app");
+const { cloneAssets } = require("./helpers/clone-assets");
+const { writeSyntheticDng } = require("./helpers/images");
+
+const preview = "[data-lightbox-layer=preview]";
+const detail = "[data-lightbox-layer=detail]";
+
+// Sample at the DOM commit of each step. Polling between keydowns from
+// Playwright can take longer than the gap between two deliberate single steps.
+async function hold(window, count, release) {
+  return window.evaluate(async ({ count, release, preview, detail }) => {
+    const samples = [];
+    const send = (type) => window.dispatchEvent(new KeyboardEvent(type, {
+      key: "ArrowRight", code: "ArrowRight", repeat: type === "keydown", bubbles: true, cancelable: true,
+    }));
+    for (let i = 0; i < count; i++) {
+      const before = document.querySelector(preview);
+      await new Promise((resolve) => {
+        const observer = new MutationObserver(() => {
+          const image = document.querySelector(preview);
+          if (!image || image === before) return;
+          observer.disconnect();
+          samples.push({ name: image.alt, src: image.src, detail: !!document.querySelector(detail) });
+          resolve();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        send("keydown");
+      });
+    }
+    if (release) send("keyup");
+    return samples;
+  }, { count, release, preview, detail });
+}
+
+test("held arrows advance every preview and only mount detail for the landing photo", async () => {
+  const stems = Array.from({ length: 9 }, (_, i) => "page-" + i);
+  const { app, window, userDataDir } = await launchApp({
+    testName: "lightbox-paging", lightboxGpu: false,
+    prepareCatalog: (dir) => { cloneAssets(dir, stems); },
+  });
+  try {
+    await window.getByPlaceholder("Search", { exact: true }).fill("page-");
+    await expect(galleryCards(window).first()).toHaveAttribute("data-asset-id", /^image_page_/);
+    await galleryCards(window).first().dblclick();
+    await expect(window.locator(detail)).toBeVisible();
+    await window.keyboard.press("ArrowRight");
+    await expect(window.locator(detail)).toBeVisible();
+    for (const release of [true, false]) {
+      // A lost keyup must not leave the lightbox on the thumbnail.
+      const steps = await hold(window, 3, release);
+      expect(new Set(steps.map((step) => step.name)).size).toBe(3);
+      for (const step of steps) {
+        expect(step.src).toMatch(/(\/|%5C)previews(\/|%5C)/i);
+        expect(step.detail).toBe(false);
+      }
+      await expect(window.locator(detail)).toBeVisible();
+      expect(decodeURIComponent(await window.locator(detail).getAttribute("src"))).toContain(steps.at(-1).name);
+    }
+    await window.keyboard.press("Escape");
+    await expect(window.locator(preview)).toHaveCount(0);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("skipped RAWs do not queue HD work and the current RAW still gets sharp", async () => {
+  test.setTimeout(90_000);
+  const { app, window, userDataDir, mcpPort } = await launchApp({
+    testName: "lightbox-paging-raw", catalogFixture: "empty", lightboxGpu: false,
+  });
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    for (let i = 0; i < 7; i++) {
+      await writeSyntheticDng(path.join(dir, "frame-" + i + ".dng"), { width: 2048 + 16 * i });
+    }
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:ensure-hd-previews";
+      const ensure = ipcMain._invokeHandlers.get(channel);
+      globalThis.rawRequests = [];
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, (event, paths) => {
+        globalThis.rawRequests.push(...paths);
+        return ensure(event, paths);
+      });
+    });
+    await galleryCards(window).first().dblclick();
+    const hd = window.locator("[data-lightbox-viewport] img[src*='previews-hd']");
+    await expect(hd).toBeVisible({ timeout: 15_000 });
+    const steps = await hold(window, 5, true);
+    await expect(hd).toBeVisible({ timeout: 15_000 });
+    const requested = await app.evaluate(() => globalThis.rawRequests);
+    const names = requested.map((file) => path.parse(file).name);
+    expect(names).toContain(steps.at(-1).name);
+    // The immediate neighbours of either endpoint may be prefetched.
+    for (const step of steps.slice(1, -2)) expect(names).not.toContain(step.name);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

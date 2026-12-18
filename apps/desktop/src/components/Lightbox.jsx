@@ -197,6 +197,7 @@ export default function Lightbox({
   open,
   items,
   currentIndex,
+  deferDetail = false,
   catalogKey = null,
   proofMode,
   onToggleProof,
@@ -278,25 +279,31 @@ export default function Lightbox({
 
   const clampedIndex = Math.max(0, Math.min(currentIndex, Math.max((items?.length || 1) - 1, 0)));
   const currentItem = items?.[clampedIndex] || null;
-  // RAW HD previews are made on demand: this photo's at once, its neighbours'
-  // once the index has held still, so stepping back and forth stays sharp
-  // without queueing one for every photo passed on the way.
+  // While paging, keep the base image moving. Drop the previous RAW demand
+  // and wait to request detail until we know which photo the user kept.
+  const thumbnail = currentItem?.image_preview_path || currentItem?.preview_path || currentItem?.raw_preview_path;
+  const previewOnly = deferDetail && Boolean(thumbnail);
   const onDemandHd = useOnDemandHdPreview({
     current: currentItem,
     prefetch: [items?.[clampedIndex + 1], items?.[clampedIndex - 1]],
-    enabled: open,
+    enabled: open && !previewOnly,
     catalogKey,
   });
   const { baseSources: sources, detailPath } = useMemo(
     () => buildLightboxSources(currentItem, { onDemandHd }),
     [currentItem, onDemandHd],
   );
-  const imagePath = sources[sourceIndex] || null;
+  // An already generated RAW HD normally comes first, and can be several
+  // thousand pixels wide. Its temporary thumbnail is outside the fallback
+  // sequence: never skip the HD if that thumbnail happens to be corrupt.
+  const temporaryRaw = previewOnly && currentItem.asset_type === "raw" &&
+    (currentItem.preview_hd_path || currentItem.image_preview_hd_path);
+  const imagePath = temporaryRaw ? thumbnail : sources[sourceIndex] || null;
   const imageRevision = currentItem?.modified_time || currentItem?.image_metadata?.modified_time;
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
-  const hasDetail = Boolean(detailPath && detailPath !== imagePath);
-  const rawHd = currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
+  const hasDetail = !previewOnly && Boolean(detailPath && detailPath !== imagePath);
+  const rawHd = !previewOnly && currentItem?.asset_type === "raw" && currentItem.exists_on_disk !== false
     ? onDemandHd || currentItem.preview_hd_path || currentItem.image_preview_hd_path
     : null;
   // A photo's original is drawn on the GPU where it can be (Mac, Apple silicon,
@@ -1084,7 +1091,7 @@ export default function Lightbox({
                 src={imageUrl}
                 alt={currentItem.stem || ""}
                 onLoad={handleImageLoad}
-                onError={handleImageError}
+                onError={temporaryRaw ? undefined : handleImageError}
                 draggable={false}
                 decoding="async"
                 className="absolute left-0 top-0 max-w-none select-none"
