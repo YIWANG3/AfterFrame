@@ -7,7 +7,8 @@
 //   layers-zoom-5x, -20x, layers-zoom-50, window-wheel, -framed (G5); layers-zoom-1.5x (reported: in a
 //   frame the zoom that stays on the export's lattice, R5's C5b); layers-100 (G6); text-resize, text-rotate,
 //   sticker-rotate (G15); type-stage-fx (G16); tool-switch crop-text, crop-frame with 10
-//   layers (G17); layers-open (G9); layers-mem (G13).
+//   layers (G17); layers-open (G9); layers-mem (G13); past the cap (R5's C6, its plan's
+//   section 5): layers-pan-20x, framed-pan-10x (G4), layers-drag-20x (G3).
 // "Drawn" is read from the stage: until R5 the layers are the DOM's and getLayerCanvas() is
 // null (its numbers are then null too); from R5's C4 on, its draws, rasters and
 // occlusionBuilds.
@@ -24,7 +25,8 @@ const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 const ALL = [
   "type-stage", "type-panel", "layers-drag-10", "layers-drag-30", "layers-drag-10-plain", "layers-pan", "layers-zoom-1.5x", "layers-zoom-5x",
   "layers-zoom-20x", "layers-zoom-50", "window-wheel", "window-wheel-framed", "layers-100", "text-resize", "text-rotate",
-  "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem",
+  "sticker-rotate", "type-stage-fx", "tool-switch", "layers-open", "layers-mem", "layers-pan-20x", "layers-drag-20x",
+  "framed-pan-10x",
 ];
 const ONLY = process.env.ONLY ? process.env.ONLY.split(",") : ALL;
 const REPS = Number(process.env.REPS || 5);
@@ -44,30 +46,61 @@ const state = (window) => api(window, "getState");
 // furthest from the middle are made at half the density), how many nodes are drawn below
 // the densest one's density by more than a quarter (belowFull: at half for the cache's cap,
 // or at what fits a picture's size cap, 4096 px or 16 MP), and the backing's bytes
-// (width × height × 4).
+// (width × height × 4). Each a segment's difference, as they were before R5's C6.
+// From C6 (its plan's section 5; null each on a build without them): the pieces and
+// stand-ins made (pieceRasters, standInRasters: in `rasters` too) and the framed stage's
+// window drawn (windowDraws, getPlanCanvas's; the photo's picture under it is `draws`), each
+// a difference too; and, as they are at the segment's end, not differences (END): how many
+// nodes drawn are drawn below 0.75 × the stage's W, the output's width on the layer canvas
+// (view.width × density; `drawnBelowFull`: from C6 a node past its cap is drawn at W once
+// settled, before C6 at the density it fits at, stretched), the pieces and stand-ins kept,
+// the smallest margin about a piece drawn (device px), and whether the last compose was over
+// the cache's cap (`overBudgetEnd`, 1 or 0).
+const END = ["drawnBelowFull", "pieces", "standIns", "margin", "overBudgetEnd"];
 const layerCounts = (window) => window.evaluate(() => {
   const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
+  const plan = window.__afterframeTest.getPlanCanvas?.() ?? null;
   const widths = (c?.nodes ?? []).map((node) => node.density).filter((w) => w != null);
   const most = widths.length ? Math.max(...widths) : null;
+  const W = c?.view ? c.view.width * c.density : null;
+  const drawn = (c?.nodes ?? []).filter((node) => node.drawn && node.density != null);
   return {
     rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null, bytes: c?.bytes ?? null,
     overBudget: c ? !!c.overBudget : null, belowFull: c ? widths.filter((w) => w < most * 0.75).length : null,
     backingBytes: c ? c.width * c.height * 4 : null,
+    pieceRasters: c?.pieceRasters ?? null, standInRasters: c?.standInRasters ?? null, windowDraws: plan?.windowDraws ?? null,
+    drawnBelowFull: W ? drawn.filter((node) => node.density < 0.75 * W).length : null,
+    pieces: c?.pieces ?? null, standIns: c?.standIns ?? null, margin: c?.margin ?? null, overBudgetEnd: c ? Number(!!c.overBudget) : null,
   };
 });
-const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] == null || b[k] == null ? null : a[k] - b[k]]));
+const minus = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, END.includes(k) ? a[k] : a[k] == null || b[k] == null ? null : a[k] - b[k]]));
+
+// The counters while a gesture went on (R5's C6 rows, `during`), read as it ends (the
+// frames sample() waits for, then the counters cost() and counted() read: a few tens of ms):
+// what was made, drawn and built in it, each `during…`; `duringAtMs`, ms from its last wheel
+// or pointer event (noteInput) to this read. A piece is made once the view has been still
+// 150 ms (C6's still rule), so under 150 none of the settle's is in them.
+const DURING = ["rasters", "layerDraws", "occlusionBuilds", "pieceRasters", "standInRasters", "windowDraws"];
+async function duringCounts(window, l0) {
+  const now = await layerCounts(window);
+  const atMs = await window.evaluate(() => (window.__lastInput == null ? null : Math.round(performance.now() - window.__lastInput)));
+  const counts = DURING.map((k) => [`during${k[0].toUpperCase()}${k.slice(1)}`, now[k] == null || l0[k] == null ? null : now[k] - l0[k]]);
+  return { ...Object.fromEntries(counts), duringAtMs: atMs };
+}
 
 // One segment REPS times: its cost (main-thread ms per event, frames, long tasks), the
 // stage's draws of the photo, the layer canvas's counters; the median after. `before`
-// runs before each, untimed (what the segment starts from), `after` after each.
-async function segment(label, { cdp, window }, fn, events, { before = null, after = null } = {}) {
+// runs before each, untimed (what the segment starts from), `after` after each; `during`,
+// the layer canvas's counters as the gesture ends too (duringCounts).
+async function segment(label, { cdp, window }, fn, events, { before = null, after = null, during = false } = {}) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
     if (before) await before(rep);
     const l0 = await layerCounts(window);
     const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
+    const mid = during ? await duringCounts(window, l0) : null;
     const extra = after ? await after(rep) : null;
-    runs.push({ ...out, draws, readbacks: readbacks.total, ...minus(await layerCounts(window), l0), ...extra });
+    runs.push({ ...out, draws, readbacks: readbacks.total, ...minus(await layerCounts(window), l0), ...mid, ...extra });
     console.log("layers", label, `rep ${rep + 1}/${REPS}`, fmt(runs.at(-1)));
     await pause(400);
   }
@@ -273,21 +306,34 @@ async function noteWheels(window) {
   });
 }
 
+// When the page's last wheel or pointer event came (performance.now()'s clock): the C6 rows'
+// reads as a gesture ends (duringCounts) and a drag's settle. Installed for those rows only,
+// which run after every other (a listener on each pointer event is a cost of its own).
+async function noteInput(window) {
+  await window.evaluate(() => {
+    if (window.__lastInput !== undefined) return;
+    window.__lastInput = null;
+    const note = (e) => { window.__lastInput = e.timeStamp; };
+    for (const type of ["wheel", "pointerdown", "pointermove", "pointerup"]) addEventListener(type, note, { capture: true, passive: true });
+  });
+}
+
 // Until the stage is settled: the photo's picture (getPlanCanvas) and, from R5's C4 on, the
-// layer canvas (getLayerCanvas), from now; ms from the last wheel event (noteWheels) to the
-// first frame it is settled in, or null after 10 s.
-async function untilSettled(window) {
-  return window.evaluate(() => new Promise((resolve) => {
+// layer canvas (getLayerCanvas), from now; ms from the last wheel event (noteWheels; or from
+// the last of `clock`'s, "__lastInput": noteInput) to the first frame it is settled in, or
+// null after 10 s.
+async function untilSettled(window, clock = "__lastWheel") {
+  return window.evaluate((from) => new Promise((resolve) => {
     const t0 = performance.now();
     const tick = () => {
       const plan = window.__afterframeTest.getPlanCanvas?.();
       const layers = window.__afterframeTest.getLayerCanvas?.();
-      if (plan?.settled !== false && (layers == null || layers.settled)) return resolve(Math.round(performance.now() - window.__lastWheel));
+      if (plan?.settled !== false && (layers == null || layers.settled)) return resolve(Math.round(performance.now() - window[from]));
       if (performance.now() - t0 > 10000) return resolve(null);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-  }));
+  }), clock);
 }
 
 // The `ms` after a wheeled gesture stops (G4 to G6), from now (a few tens of ms after its
@@ -473,6 +519,163 @@ async function typeStage(ctx, label, id) {
       return r;
     },
   });
+}
+
+// ── Past the cap (R5's C6) ───────────────────────────────────────────────────
+
+// The gestures: layers-pan's sideways wheel (12 css px a notch, 8 ms apart), 60 notches one
+// way, the next run back (so a run ends past the pieces' 256 device px from where it began,
+// and one piece a node is made once still); layers-drag-10's wiggle.
+const PAN = { notches: 60, by: 12 };
+const DRAG = { dx: 140, dy: 70 };
+const CAP = 4096; // a picture's longest side (canvasHelpers.js MAX_CANVAS_EDGE)
+const PIECE_MARGIN = 256; // device px about what is seen (stageWindow.js VIEW_MARGINS[0])
+
+// A band of yellow with blue squares, 3200 × 200: a wide sticker, so that one past the cap
+// across is a thin band of the view, not all of it.
+async function widePicture() {
+  const squares = Array.from({ length: 16 }, (_, i) => `<rect x="${i * 200 + 50}" y="50" width="100" height="100" fill="#3060d0"/>`).join("");
+  const png = await sharp({ create: { width: 3200, height: 200, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: Buffer.from(`<svg width="3200" height="200"><rect x="0" y="20" width="3200" height="160" rx="40" fill="#f0c020"/>${squares}</svg>`) }])
+    .png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+// The three nodes of the C6 rows, each `k` times its size here and its middle at `y` of the
+// photo's height (across, the photo's middle): a wide sticker with an outline behind the
+// subject (the depth field's edge across it: drawn behind it from its piece), a text with a
+// hard shadow (Riso's, textState.js: pressed for each piece) and the bench's text with its
+// soft shadow, glow and stroke (`fx`'s: its glow and shadow from its stand-in), on top; each
+// a long line, so that the three with their stand-ins keep within the cache's cap (R5's
+// plan 2.9: over it the farthest from the middle go to half the density) in a larger window
+// too.
+function pastCapLayers(picture, k, y) {
+  const s = k.fx;
+  return [
+    {
+      id: "c6-sticker", type: "sticker", stickerPath: picture, naturalWidth: 3200, naturalHeight: 200, scale: 0.5 * k.sticker,
+      x: 0.5, y: y.sticker, rotation: 0, opacity: 100, zPosition: 0.5, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100,
+      shadow: false, glow: false,
+    },
+    {
+      ...TEXT, id: "c6-hard", text: "A hard shadow, pressed for each piece", x: 0.5, y: y.hard, fontSize: 200 * k.hard, fillColor: "#fffdf5",
+      shadow: true, shadowColor: "#e03616", shadowOpacity: 90, shadowX: 5 * k.hard, shadowY: 5 * k.hard, shadowBlur: 0,
+    },
+    {
+      ...TEXT, id: "c6-fx", text: "Past the cap, drawn sharp at any zoom", x: 0.5, y: y.fx, fontSize: 200 * s, ...SHADOW, ...GLOW, ...STROKE,
+      shadowX: SHADOW.shadowX * s, shadowY: SHADOW.shadowY * s, shadowBlur: SHADOW.shadowBlur * s, glowBlur: GLOW.glowBlur * s,
+      strokeWidth: STROKE.strokeWidth * s,
+    },
+  ];
+}
+const PAST_IDS = ["c6-sticker", "c6-hard", "c6-fx"];
+
+// Until the stage is settled (untilSettled), up to 15 s; whether it was.
+async function settledSoon(window) {
+  for (let i = 0; i < 3; i++) if ((await untilSettled(window)) != null) return true;
+  return false;
+}
+// The layer canvas's nodes by id, and its W (as layerCounts reads it) and density.
+const layerNodes = (window) => window.evaluate(() => {
+  const c = window.__afterframeTest.getLayerCanvas();
+  return { W: c.view.width * c.density, density: c.density, nodes: Object.fromEntries(c.nodes.map((node) => [node.id, node])) };
+});
+// The ids of the nodes drawn (seen) in the last compose.
+const seenIds = async (window) => Object.values((await layerNodes(window)).nodes).filter((node) => node.drawn).map((node) => node.id).sort();
+
+// The photo open in FRAME with the depth field, zoomed in `times` the fit (as far as it goes:
+// in blur-card about 16), with the three nodes past the cap laid out on the stage's px (W) so
+// the same three are seen through the whole gesture: each as wide as the stage, `reach` (the
+// gesture's travel, device px) twice and the margin both sides, and at least 1.25 × CAP;
+// across the photo's middle, which the wheel zooms about; one above another, the text with
+// effects a quarter down the stage, the sticker in its middle, the hard shadow three
+// quarters down. Sized and placed from a first try at the bench's sizes, at the same zoom:
+// how wide each is drawn, and how far apart two texts 1 % of the photo's height apart are
+// drawn; then the editor is closed (the layer canvas lets go of all it made) and opened
+// again, so what it keeps is of the three nodes alone. Returns what it laid out.
+async function pastCapStaged(window, photo, picture, { times, reach, depth }) {
+  const zoomed = async () => {
+    await staged(window, photo, [], { depth });
+    const vp = await window.locator("[data-editor-viewport='true']").boundingBox();
+    await window.mouse.move(vp.x + vp.width / 2, vp.y + vp.height / 2);
+    await wheelIn(window, times);
+    await pause(800);
+    await settledSoon(window);
+    return vp;
+  };
+  const vp = await zoomed();
+  const s = await state(window);
+  const dpr = await window.evaluate(() => devicePixelRatio);
+  const stage = { x: vp.x + (s.stageBounds.left ?? 0), y: vp.y, width: s.stageBounds.width, height: s.stageBounds.height };
+  const framed = s.layers.filter((l) => l.fromPreset);
+  const put = async (layers) => {
+    await api(window, "setTestLayers", [...framed, ...layers]);
+    await api(window, "selectLayers", []);
+    await window.evaluate(() => document.fonts.ready.then(() => undefined));
+    await api(window, "waitForRender");
+    await pause(400);
+    await settledSoon(window);
+  };
+  const middle = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  await put(pastCapLayers(picture, { fx: 1, hard: 1, sticker: 1 }, { fx: 0.5, hard: 0.51, sticker: 0.5 }));
+  const first = (await layerNodes(window)).nodes;
+  const unseen = PAST_IDS.filter((id) => !first[id]?.box);
+  if (unseen.length) throw new Error(`past the cap: ${unseen.join(", ")} not drawn at the first try's sizes`);
+  const want = Math.max(1.25 * CAP, stage.width * dpr + 2 * reach + 2 * PIECE_MARGIN) * 1.1;
+  const k = Object.fromEntries(Object.entries({ fx: "c6-fx", hard: "c6-hard", sticker: "c6-sticker" }).map(([name, id]) => [name, want / (first[id].box.width * dpr)]));
+  const [fx0, hard0] = [middle(first["c6-fx"].box), middle(first["c6-hard"].box)];
+  const perShare = (hard0.y - fx0.y) / 0.01;
+  const yAt = (share) => 0.5 + (stage.y + stage.height * share - fx0.y) / perShare;
+  const firstZoom = await zoomNow(window);
+  await closeEd(window);
+  await zoomed();
+  const again = await zoomNow(window);
+  if (Math.abs(again / firstZoom - 1) > 1e-3) console.log("layers", "past the cap: zoomed to", again, "not", firstZoom, "the second time");
+  await put(pastCapLayers(picture, k, { fx: yAt(0.25), sticker: yAt(0.5), hard: yAt(0.75) }));
+  // Across: the sticker's middle to the stage's (the zoom keeps the photo's middle about the
+  // output's, which the panels can leave off the stage's), by sideways wheels.
+  for (let i = 0; i < 30; i++) {
+    const dx = stage.x + stage.width / 2 - middle(await hitBox(window, "c6-sticker")).x;
+    if (Math.abs(dx) < 2) break;
+    await window.mouse.wheel(-Math.max(-100, Math.min(100, dx)), 0);
+    await pause(16);
+  }
+  await window.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+  await pause(400);
+  await settledSoon(window);
+  const { W, density, nodes } = await layerNodes(window);
+  const counts = await layerCounts(window);
+  const laid = {
+    zoom: +(await zoomNow(window)).toFixed(3), W: Math.round(W), density, want: Math.round(want), reach,
+    nodes: PAST_IDS.map((id) => {
+      const n = nodes[id];
+      return n && {
+        id, drawn: n.drawn, fits: n.fits ?? null, cut: n.cut ?? null, covered: n.covered ?? null, density: n.density,
+        box: n.box && [n.box.width * dpr, n.box.height * dpr].map(Math.round), middle: n.box && Object.values(middle(n.box)).map(Math.round),
+      };
+    }),
+    stageMiddle: [stage.x + stage.width / 2, stage.y + stage.height / 2].map(Math.round),
+    overBudget: counts.overBudgetEnd, bytes: counts.bytes, pieces: counts.pieces, standIns: counts.standIns, drawnBelowFull: counts.drawnBelowFull,
+  };
+  // On a build with pieces (C6 on), each should be past its cap (fits false) and drawn.
+  const off = laid.nodes.filter((n) => !n || !n.drawn || n.fits === true).map((n) => n?.id ?? "missing");
+  if (off.length) console.log("layers", "past the cap: not drawn, or not past the cap", JSON.stringify(off));
+  return { laid, stage };
+}
+
+// A point on the text `id`'s hit box where the pointer takes it, inside the stage: the middle
+// of what of its box the stage shows, or along its middle row.
+async function grabOn(window, id, stage) {
+  const b = await hitBox(window, id);
+  const x0 = Math.max(b.x, stage.x);
+  const x1 = Math.min(b.x + b.width, stage.x + stage.width);
+  const y = (Math.max(b.y, stage.y) + Math.min(b.y + b.height, stage.y + stage.height)) / 2;
+  for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+    const x = x0 + (x1 - x0) * f;
+    const hit = await window.evaluate(({ px, py, layerId }) => !!document.elementFromPoint(px, py)?.closest(`[data-editor-layer-wrapper='${layerId}']`), { px: x, py: y, layerId: id });
+    if (hit) return { x, y };
+  }
+  throw new Error(`layers-drag-20x: no point of ${id} on the stage takes the pointer`);
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────
@@ -817,6 +1020,54 @@ async function main() {
         await wiggle(window, middleOf(await hitBox(window, id)), 140, 70, 1);
         await pause(1500);
         console.log("layers", "layers-mem drag-30", `rep ${rep + 1}/${REPS}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)), ...(await canvasMemory(window)) }));
+        await closeEd(window);
+      }
+    }
+
+    // Past the cap (R5's C6): three nodes past it seen through the whole gesture
+    // (pastCapStaged), in FRAME with the depth field, so that what is read is pieces of the
+    // same nodes cut again, not nodes first seen. layers-pan-20x and framed-pan-10x: a
+    // sideways wheel at 20 (16 in blur-card) and 10 times, one way and the next run back;
+    // framed-pan-10x at the zoom 184 #13b reads the framed window at (both draw one past the
+    // caps); layers-drag-20x: the text with effects dragged, layers-drag-10's wiggle. Each run
+    // reads its counters as the gesture ends too (duringCounts), whether the same nodes were
+    // seen at its start and end (`sameSeen`), and the window's last draw (`windowMs`, where
+    // it was drawn in the run). After every other segment: noteInput listens to each pointer
+    // event from here on.
+    const pastRows = [["layers-pan-20x", 20, "pan"], ["layers-drag-20x", 20, "drag"], ["framed-pan-10x", 10, "pan"]];
+    if (pastRows.some(([label]) => wants(label))) {
+      await noteInput(window);
+      const wide = await widePicture();
+      const dpr = await window.evaluate(() => devicePixelRatio);
+      for (const [label, times, gesture] of pastRows) {
+        if (!wants(label)) continue;
+        const reach = gesture === "pan" ? PAN.notches * PAN.by * dpr : Math.hypot(DRAG.dx, DRAG.dy) * dpr;
+        const { laid, stage } = await pastCapStaged(window, row(STEM), wide, { times, reach, depth });
+        console.log("layers", label, "laid out", fmt(laid));
+        let [seen0, windows0, way] = [null, null, 1];
+        const before = async (rep) => {
+          way = rep % 2 ? -1 : 1;
+          seen0 = await seenIds(window);
+          windows0 = (await api(window, "getPlanCanvas")).windowDraws ?? null;
+        };
+        const ended = async () => {
+          const seen = await seenIds(window);
+          const plan = await api(window, "getPlanCanvas");
+          const drew = windows0 != null && plan.windowDraws > windows0;
+          return { zoom: +(await zoomNow(window)).toFixed(3), seen: seen.length, sameSeen: seen.join() === seen0.join(), window: !!plan.window, windowMs: drew ? +plan.lastWindowMs.toFixed(2) : null };
+        };
+        if (gesture === "pan") {
+          await segment(label, env, async () => {
+            for (let i = 0; i < PAN.notches; i++) { await window.mouse.wheel(way * PAN.by, 0); await pause(8); }
+          }, PAN.notches, { during: true, before, after: async () => ({ ...(await afterStop(env)), ...(await ended()) }) });
+        } else {
+          const grab = await grabOn(window, "c6-fx", stage);
+          await segment(label, env, () => wiggle(window, grab, DRAG.dx, DRAG.dy, 1), 120, {
+            during: true, before,
+            // `grabbed`: the drag took the text (a press on it selects it).
+            after: async () => ({ settledMs: await untilSettled(window, "__lastInput"), ...(await ended()), grabbed: (await state(window)).selectedIds.includes("c6-fx") }),
+          });
+        }
         await closeEd(window);
       }
     }

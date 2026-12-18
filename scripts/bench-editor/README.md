@@ -70,6 +70,12 @@ ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
 - `tool-switch crop-text`、`crop-frame`：10 个图层时裁剪 ↔ 文字、裁剪 ↔ 边框，到舞台画好。
 - `layers-open`：`loadDocument` 一份 10 个图层的文档，到舞台画好（编辑不落盘，重开照片没有图层，所以用后门交文档）。
 - `layers-mem`：30 个图层拖过一个之后渲染进程和 GPU 进程的内存；放大到 20 倍后的那一行由 `layers-zoom-20x` 打（`ONLY=layers-mem` 也跑它）。
+- 过了上限的计数（R5 的 C6，计划 `c6-plan.md` 第 5 节；没有这些的构建是 null）：每段另报 `pieceRasters`、`standInRasters`（做的块和替身，也算在 `rasters` 里）和 `windowDraws`（有边框、画板过了画布上限时视口那张画布画了几次，`getPlanCanvas()` 的；它下面的底图照旧是 `draws`），和上面几个一样是这一段的差；下面几样是这一段结束时的样子，不是差：`drawnBelowFull`（画出来的节点里密度低于舞台的 W 的 0.75 倍的个数，W 是输出在图层画布上的宽，`getLayerCanvas()` 的 `view.width × density`：C6 起过了上限的节点停下后按 W 画，之前按放得下的密度拉伸）、`pieces`、`standIns`（留着的块和替身）、`margin`（画出来的块四周最小的边距，设备像素）、`overBudgetEnd`（最后一次合成超没超缓存的上限，1 或 0）。`bytes`、`overBudget`、`belowFull`、`backingBytes` 照旧是差。
+- `layers-pan-20x`、`framed-pan-10x`、`layers-drag-20x`（C6）：`FRAME` 上加深度图，三个过了上限的节点：一张宽贴纸在主体后面（深度的边横过它）、一个硬阴影的字（Riso 的，每块单独压）、一个 `fx` 那样带阴影、发光、描边的字（发光和阴影从替身来），都是长长的一行，按放大以后舞台的设备像素定大小：每个都比舞台的宽、两倍手势的行程和两边 256 px 的边距加起来还宽，至少 1.25 × 4096，从手势的第一下到最后一下看得见的都是这三个（读的是同一批节点重新裁，不是第一次看到）；上下错开，三个加上替身在缓存的上限以内（三个占满视口时离中间最远的降一半密度，计划 2.9）。大小和位置先在同一个倍数下按 bench 的字号试一次，量每个画出来多宽、照片高度上隔 1% 的两个字在屏幕上隔多远，然后关掉编辑器再打开（图层画布放掉试的那次做的图），放大到同一个倍数再摆好。开头打一行 `laid out`：倍数、W、每个节点的设备像素框、`fits`（false 是过了上限）、`cut`、`covered`、密度、`bytes`、`overBudget`。
+  - `layers-pan-20x`：放大到 20 倍（`blur-card` 上到 16 倍左右），横向滚轮 60 下（`layers-pan` 的每下 12 css px、隔 8 ms），下一次反过来；每次都过了块的边距，停 150 ms 后每个节点做一块新的。`framed-pan-10x`：同一个手势在 10 倍（184 第 13b 条读边框视口那张画布的倍数）。两段的画板在 `blur-card` 上都过了画布上限，都有视口那张画布。
+  - `layers-drag-20x`：20 倍下拖那个带效果的字，`layers-drag-10` 的来回（140、70 css px），抓在舞台露出来的那一段字的中间；`grabbed` 是拖完那个字选中了（按下去抓到了它）。
+  - 每次另报手势刚结束时的计数：`duringRasters`、`duringLayerDraws`、`duringOcclusionBuilds`、`duringPieceRasters`、`duringStandInRasters`、`duringWindowDraws`，`duringAtMs` 是这时离最后一个滚轮或指针事件多少 ms（一块要视图停 150 ms 才做，小于 150 就说明停下以后做的不在里面；底图的 `draws` 本来就只数手势里的）；开头和结尾看得见的是不是同一批节点（`sameSeen`、`seen`）；视口那张画布在不在（`window`）、这一次最后画它的主线程毫秒数（`windowMs`，这一次画过才有）。平移的两段照别的滚轮段报停下后的三样（`afterStop`），拖动的报 `settledMs`（从最后一个指针事件到画好）。
+  - 这三段在别的段之后跑：从这里起每个滚轮和指针事件多一个记时间的监听（`noteInput`）。
 
 `pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js` 和 `layers.js` 共用。
 
