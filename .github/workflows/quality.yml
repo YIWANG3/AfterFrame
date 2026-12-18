@@ -250,6 +250,14 @@ jobs:
       # failed every nightly for days (CI's 1024-px display) without a PR
       # ever running it. The nightly (e2e-nightly.yml) runs the same suite
       # with coverage and the people model.
+      # The real cursor goes to the menu bar, where no test window can be.
+      # Left inside the windows, it gets the pages leave and move events at its
+      # own position whenever another window opens or closes above them, and the
+      # lightbox's bars hid under Playwright's resting pointer (22, 86 and 195 on
+      # the mini, whose three workers' windows lie on top of each other). It
+      # matters less on GitHub's Macs, one window at a time, and costs nothing.
+      - name: Park the cursor
+        run: osascript -l JavaScript .github/scripts/park-cursor.js
       - name: Run Electron E2E
         run: npm run e2e:only --prefix apps/desktop -- --shard=${{ matrix.shard }}/${{ needs.route.outputs.total }} ${{ needs.route.outputs.args }}
       - name: Upload E2E failure diagnostics
