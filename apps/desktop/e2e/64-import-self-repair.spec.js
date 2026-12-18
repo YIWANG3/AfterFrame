@@ -100,6 +100,77 @@ test("while an import runs, the cards still waiting for their thumbnails are not
   }
 });
 
+// The window learns that an import runs from its job poll, a quarter of a
+// second and more after the import has started: an import an agent or a
+// watched folder started, or one whose answer reaches the window late. On
+// CI (2026-12-18) the test above refreshed the grid in that time, with the
+// import's first photos in it, and the gallery made their thumbnails beside
+// the import's. Here the window is kept from knowing of the import until it
+// has asked for those thumbnails, which are not made beside the import either.
+test("an import the window doesn't know of yet gets no thumbnail pass beside it either", async () => {
+  test.setTimeout(180_000);
+  const dir = await makeImportDir("unseen", { tiffs: 120, raws: 6 });
+  await ctx.app.evaluate(({ ipcMain }) => {
+    // The import starts; its answer to the window waits until released.
+    const startChannel = "workspace:import-start";
+    const start = ipcMain._invokeHandlers.get(startChannel);
+    const held = new Promise((resolve) => { globalThis.__releaseImportStart = resolve; });
+    ipcMain.removeHandler(startChannel);
+    ipcMain.handle(startChannel, async (event, options) => {
+      const status = await start(event, options);
+      await held;
+      return status;
+    });
+    globalThis.__restoreImportStart = () => {
+      globalThis.__releaseImportStart();
+      ipcMain.removeHandler(startChannel);
+      ipcMain.handle(startChannel, start);
+    };
+    // The gallery's requests for missing thumbnails, counted.
+    globalThis.__thumbnailRequests = 0;
+    const ensureChannel = "workspace:ensure-previews";
+    const ensure = ipcMain._invokeHandlers.get(ensureChannel);
+    ipcMain.removeHandler(ensureChannel);
+    ipcMain.handle(ensureChannel, (event, paths) => {
+      globalThis.__thumbnailRequests += 1;
+      return ensure(event, paths);
+    });
+  });
+  try {
+    const started = Date.now();
+    await importThroughToolbar(ctx.app, ctx.window, [dir]);
+    await expect.poll(async () => (await rowsUnder(dir)).filter((row) => !row.preview).length, { timeout: 60_000, intervals: [200] })
+      .toBeGreaterThan(0);
+    expect(await importStatus()).toBe("running");
+    // The grid with the import's first photos, before the window knows of it:
+    // the gallery asks for their thumbnails.
+    await ctx.window.evaluate(() => window.__afterframeTest.refresh());
+    await expect(cardsUnder(dir).first()).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.__thumbnailRequests), { timeout: 10_000 }).toBeGreaterThan(0);
+    // Told of the import by that answer, the window shows them as on their way.
+    await expect(cardsUnder(dir).locator("[data-preview-pending='true']").first()).toBeVisible({ timeout: 10_000 });
+    await ctx.app.evaluate(() => globalThis.__restoreImportStart());
+    await expect.poll(importStatus, { timeout: 150_000, intervals: [200] }).toBe("succeeded");
+    // Nothing repaired them, and no thumbnail pass of the gallery's own ran
+    // beside the import's.
+    expect(repairsSince(started)).toEqual([]);
+    expect(ownProcess.filter((entry) => entry.at >= started && entry.line.includes("generate-previews")).map((entry) => entry.line)).toEqual([]);
+
+    // The import made every thumbnail, and the cards show them.
+    const rows = await rowsUnder(dir);
+    expect(rows).toHaveLength(126);
+    expect(rows.filter((row) => !row.preview || !fs.existsSync(row.preview)).map((row) => row.path)).toEqual([]);
+    const cards = cardsUnder(dir);
+    await expect(cards.locator("[data-preview-pending='true']")).toHaveCount(0, { timeout: 15_000 });
+    await expect(cards.filter({ hasText: "No preview" })).toHaveCount(0, { timeout: 15_000 });
+    await expect(cards.first().locator("img")).toHaveJSProperty("complete", true);
+    expect(await cards.first().locator("img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  } finally {
+    await ctx.app.evaluate(() => globalThis.__restoreImportStart?.()).catch(() => {});
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
 // The other half: thumbnails nothing is going to make. An import cancelled
 // while it reads its first batch leaves those photos in the catalog without
 // thumbnails (the 0.5.8 report cancelled one at 68/75). The gallery makes
