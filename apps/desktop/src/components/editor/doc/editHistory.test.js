@@ -1230,6 +1230,62 @@ describe("the mark that says the photo is edited", () => {
   });
 });
 
+// What the stage's window is put off by (R5's C6d): a change on its way from the panel.
+describe("a change on its way", () => {
+  const onItsWay = () => h.isOnItsWay(h.live);
+  const corners = (radius) => ({ ...h.state, canvas: { ...h.state.canvas, photo: { radius, shadow: 0 } } });
+
+  it("is none where no photo is open, nor for one nothing was done to", () => {
+    expect(onItsWay()).toBe(false);
+    h.end();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is a slider's drag until its release makes the step, and none once undone or redone", () => {
+    for (const radius of [4, 9, 13]) {
+      h.apply(corners(radius));
+      expect(onItsWay()).toBe(true);
+    }
+    h.record(corners(13));
+    expect(onItsWay()).toBe(false);
+    h.undo();
+    expect(onItsWay()).toBe(false);
+    h.apply(corners(20));
+    expect(onItsWay()).toBe(true);
+    h.redo();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is none where the release changed nothing, though no step was made", () => {
+    const [at, began] = [h.index, h.state];
+    h.apply(corners(9));
+    h.apply(began);
+    h.record(began);
+    expect([h.index, h.live.doc === h.steps[at].doc, onItsWay()]).toEqual([at, false, false]);
+  });
+
+  it.each([
+    ["a document's command shown live", () => h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
+    ["a camera's slider", () => {
+      h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+      h.setMockup({ radius: 9 }, { live: true });
+    }],
+    ["a run of layer edits", () => h.commitLayersCoalesced([text("a")], "a:size")],
+  ])("is %s, until it is a step", (_what, edit) => {
+    edit();
+    expect(onItsWay()).toBe(true);
+    h.commitCurrent();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is none for a step made at once: a command, a template", () => {
+    h.command((doc) => setSliceCount(doc, 2, h.layoutOf(doc)));
+    expect(onItsWay()).toBe(false);
+    h.applyTemplate(builtin("bar-id"));
+    expect(onItsWay()).toBe(false);
+  });
+});
+
 describe("the crop tool's zoom", () => {
   // Last seen: also while what is on the photo, or its LUT, is another already.
   it("that a layer or the LUT is changed at is the step's whose crop it is", () => {

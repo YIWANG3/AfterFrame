@@ -227,7 +227,7 @@ export default function EditorOverlay({
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
-    edit, editRef, geometryRef, edited: editIsEdited,
+    edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
     editorState, editorStateRef,
     layers, layersRef,
     layout: editLayout, layoutRef, offBoard, offBoardRef,
@@ -1873,6 +1873,7 @@ export default function EditorOverlay({
                     stage
                     size={viewportSize}
                     settled={latticeOn ? stageSettled : undefined}
+                    onItsWay={onItsWay}
                     onDraw={countPlanDraw}
                   />
                 )}

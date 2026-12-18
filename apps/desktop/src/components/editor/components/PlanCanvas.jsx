@@ -27,7 +27,7 @@ import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
 import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
-import { WINDOW_LIMIT, artboardDeviceBox, windowCovers, windowOf } from "../render/stageWindow";
+import { WINDOW_LIMIT, artboardDeviceBox, windowCovers, windowOf, windowPutOff } from "../render/stageWindow";
 import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
 import { fontLoaded } from "../fontFaces";
 
@@ -90,6 +90,9 @@ function useBackingReleased(canvasRef) {
  *   settled      artboard, R5's C5b: undefined, drawn at a new size once it has been still
  *                RESIZE_SETTLE_MS; false (a zoom, the stage's width not yet applied), not
  *                drawn at a new size, stretched; true, drawn at it at once
+ *   onItsWay     artboard, on the stage, R5's C6d: a change on its way, no step yet (a panel's
+ *                slider dragged, a number scrubbed: useEditDocument's `onItsWay`); its window,
+ *                where windowPutOff says, is not drawn till it is a step
  *   onDraw(ms)   told of each draw and how long it took
  *   ref          gets { canvas, mode, drawn() }, what is on the canvas, for the test api:
  *     drawn()  null before anything is; { mode, key, tier, lutId, width, height, settled }
@@ -101,7 +104,7 @@ export default function PlanCanvas({ mode = "artboard", ref, ...props }) {
   return mode === "photo" ? <PhotoCanvas ref={ref} {...props} /> : <FramedCanvas ref={ref} {...props} />;
 }
 
-function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = null, stage = false, size = null, settled, onDraw, ref }) {
+function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = null, stage = false, size = null, settled, onItsWay = false, onDraw, ref }) {
   const canvasRef = useRef(null);
   const windowRef = useRef(null);
   const { plan, draft, camera } = view;
@@ -138,10 +141,15 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   // the lattice (an exact box) the file at its width, whatever the canvas's density. Drawn at
   // once for what it shows; for a size, when the canvas would be (`settled`); for a pan past
   // its margin, once that has been still RESIZE_SETTLE_MS. Meanwhile stretched and moved with
-  // the artboard.
+  // the artboard. Put off while a change is on its way from the panel where it is little
+  // denser than the canvas under it (R5's C6d, windowPutOff): not drawn, and hidden while it
+  // shows what is no more, the canvas under it, drawn at each change, seen; drawn at once when
+  // the change is a step (the drag let go of), in the commit that makes it.
+  const underDensity = backing.W / rect.width;
   const want = stage && size && !view.alone && plan?.size && rect.width > 0 && rect.height > 0 ? windowOf({
-    rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity: backing.W / rect.width, stretched, always: !!rect.exact,
+    rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity, stretched, always: !!rect.exact,
   }) : null;
+  const putOff = windowPutOff(want, underDensity, onItsWay);
   const winKeys = want && { content: [view.keys.content, paletteKey].join("|"), size: `${want.box.width}x${want.box.height}@${want.density}` };
 
   // What drawFramed draws of a view (`of`): its plan, the photo, its camera and the palette's
@@ -213,10 +221,12 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     onDraw?.(performance.now() - began, "window");
   }
   // Where the window's canvas goes: its rect of the box it was drawn for, put on the artboard's
-  // box now (each side by its own, as the canvas under it is stretched over it, and LayerCanvas).
+  // box now (each side by its own, as the canvas under it is stretched over it, and LayerCanvas);
+  // and hidden while it is put off with what is no more on it (R5's C6d).
   function placeWindow() {
     const canvas = windowRef.current;
     if (!canvas || !want) return;
+    canvas.style.display = putOff && windowStale() ? "none" : "";
     const drawn = winDrawnRef.current?.canvas === canvas ? winDrawnRef.current : { win: want, box: want.box, density: want.density };
     const d = drawn.density;
     const box = artboardDeviceBox(rect, corner, d);
@@ -262,13 +272,14 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     return () => clearTimeout(timer);
   }, [keys.size, settled]);
   // The window: what it shows at once; a size as the canvas's; a place once still (and a size
-  // with nothing to say when it has settled); neither while `settled` is false. Its own timer,
-  // cleared when it is taken down.
+  // with nothing to say when it has settled); neither while `settled` is false, nor while it is
+  // put off (R5's C6d): then at once when it no longer is. Its own timer, cleared when it is
+  // taken down.
   const seenKey = want?.seen ? `${want.seen.x},${want.seen.y},${want.seen.width},${want.seen.height}` : "";
   const windowed = !!want;
   useLayoutEffect(() => {
     const stale = latest.current.windowStale();
-    if (!stale || (stale !== "content" && settled === false)) return undefined;
+    if (!stale || putOff || (stale !== "content" && settled === false)) return undefined;
     if (stale === "content" || (stale === "size" && settled === true)) {
       latest.current.drawWindow();
       return undefined;
@@ -277,7 +288,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
       if (latest.current.windowStale()) latest.current.drawWindow();
     }, RESIZE_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [winKeys?.content, image, winKeys?.size, seenKey, settled, windowed]);
+  }, [winKeys?.content, image, winKeys?.size, seenKey, settled, windowed, putOff]);
   useLayoutEffect(() => {
     placeWindow();
   });
@@ -290,11 +301,13 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
       const canvas = canvasRef.current;
       if (!drawn || !canvas) return null;
       const { keys: now, settled: stage, want: shown, windowStale: stale } = latest.current;
-      // The window's box on the page (css px), and whether it is drawn for now.
+      // The window's box on the page (css px), whether it is drawn for now, and whether it is
+      // hidden (put off, R5's C6d).
       const css = winCssRef.current;
       const parent = windowRef.current?.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const win = shown && css && {
         x: parent.left + css.left, y: parent.top + css.top, width: css.width, height: css.height, settled: !stale() && stage !== false,
+        hidden: windowRef.current?.style.display === "none",
       };
       return {
         mode: "artboard", key: drawn.key, tier: drawn.tier, lutId: drawn.lutId,

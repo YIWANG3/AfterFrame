@@ -640,6 +640,63 @@ describe("past its caps, on the stage", () => {
     expect(handle.current.drawn().window).toMatchObject({ settled: true });
   });
 
+  // R5's C6d: while a change is on its way from the panel (a slider dragged: `onItsWay`), a
+  // window at most WINDOW_DEFER_GAIN denser than the canvas under it is put off.
+  it("is put off while a change is on its way where it is little denser than the canvas under it: hidden, drawn once it is a step", async () => {
+    // On the lattice at 4120 px across, on a canvas of 4096: 1.006 × as dense.
+    const rect = { x: -500, y: -300, width: 2060, height: 1716 };
+    await show({ rect, contentRect: { x: -450, y: -250, width: 1700, height: 1000 }, lattice: true, settled: true });
+    await wait(150);
+    const [atFirst, under] = [composedOn(win()).length, composedOn(underlay()).length];
+    expect(win().style.display).toBe("");
+    expect(handle.current.drawn().window).toMatchObject({ settled: true, hidden: false });
+    // On its way with nothing it shows changed (a layer dragged): as it was.
+    await show({ onItsWay: true });
+    await wait(1000);
+    expect([composedOn(win()).length, win().style.display]).toEqual([atFirst, ""]);
+    // A slider's steps: the canvas under it drawn at each, the window neither, hidden.
+    for (const radius of [10, 20, 30]) {
+      await show({ photoStyle: { radius } });
+      expect(composedOn(win())).toHaveLength(atFirst);
+      expect(win().style.display).toBe("none");
+    }
+    expect(composedOn(underlay())).toHaveLength(under + 3);
+    expect(handle.current.drawn()).toMatchObject({ settled: false, window: { settled: false, hidden: true } });
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(atFirst);
+    // Its release, a step: drawn once, at once, shown.
+    await show({ onItsWay: false });
+    expect(composedOn(win())).toHaveLength(atFirst + 1);
+    expect(last()).toMatchObject({ W: 4120, photoStyle: { radius: 30 } });
+    expect(win().style.display).toBe("");
+    expect(handle.current.drawn()).toMatchObject({ settled: true, window: { settled: true, hidden: false } });
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(atFirst + 1);
+    // A change made a step at once (a click, a preset, an undo): drawn at once.
+    await show({ photoStyle: { radius: 40 } });
+    expect(composedOn(win())).toHaveLength(atFirst + 2);
+    expect(win().style.display).toBe("");
+  });
+
+  it("is drawn at each change on its way where it is denser: zoomed in past the caps", async () => {
+    // 1.17 × as dense at 4 × (2 px a css px over 4096 / 2400): put off; 2.34 × at 8 ×: not.
+    await show({ ...view(4, -500, -300), settled: true });
+    await wait(150);
+    await show({ onItsWay: true, photoStyle: { radius: 10 } });
+    expect(win().style.display).toBe("none");
+    await show({ ...view(8, -1500, -1000), onItsWay: false, photoStyle: null });
+    await wait(150);
+    const atFirst = composedOn(win()).length;
+    for (const [i, radius] of [10, 20, 30].entries()) {
+      await show({ onItsWay: true, photoStyle: { radius } });
+      expect(composedOn(win())).toHaveLength(atFirst + i + 1);
+      expect(win().style.display).toBe("");
+    }
+    expect(handle.current.drawn()).toMatchObject({ settled: true, window: { settled: true, hidden: false } });
+    await show({ onItsWay: false });
+    expect(composedOn(win())).toHaveLength(atFirst + 3);
+  });
+
   it("is taken down below its caps, and its backing let go of", async () => {
     await show(view(4, -500, -300));
     await wait(150);

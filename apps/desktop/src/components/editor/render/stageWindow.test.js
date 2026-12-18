@@ -2,7 +2,7 @@
 // and the artboard's box on the layer canvas's px.
 
 import { describe, expect, it } from "vitest";
-import { VIEW_MARGINS, WINDOW_GAIN, artboardDeviceBox, pieceWithin, windowCovers, windowOf } from "./stageWindow";
+import { VIEW_MARGINS, WINDOW_DEFER_GAIN, WINDOW_GAIN, artboardDeviceBox, pieceWithin, windowCovers, windowOf, windowPutOff } from "./stageWindow";
 
 // What is seen, 1000 × 800 px at the density asked, and `m` px about it.
 const seenAt = (k = 1) => (d, m) => ({ x: -m, y: -m, width: Math.ceil(1000 * k * (d / 100)) + 2 * m, height: Math.ceil(800 * k * (d / 100)) + 2 * m });
@@ -125,5 +125,26 @@ describe("the framed artboard's window past its caps", () => {
     }
     expect(windowCovers(null, drawn.seen)).toBe(false);
     expect(windowCovers(null, null)).toBe(true);
+  });
+});
+
+// R5's C6d: while a change is on its way from the panel, a window little denser than the canvas
+// under it is put off (the fit on a large screen); a denser one (zoomed in past the caps) is not.
+describe("a window put off while a change is on its way", () => {
+  it("is one at most WINDOW_DEFER_GAIN denser than the canvas under it, while a change is on its way", () => {
+    expect(WINDOW_DEFER_GAIN).toBe(1.25);
+    // At the fit: 3200 × 1900 css at DPR 2 (4123 px on 4096), 3600 × 2200 (1.758 over 1.691).
+    expect(windowPutOff({ density: 2 }, 4096 / 2061.5, true)).toBe(true);
+    expect(windowPutOff({ density: 1.7581 }, 4096 / 2421.6, true)).toBe(true);
+    expect(windowPutOff({ density: 2 }, 2 / 1.25, true)).toBe(true);
+    // Zoomed in past the caps: CI's at 10× (1.34), this Mac's at 4× (1.66).
+    expect(windowPutOff({ density: 2 }, 2 / 1.2501, true)).toBe(false);
+    expect(windowPutOff({ density: 1 }, 0.7461, true)).toBe(false);
+    expect(windowPutOff({ density: 2 }, 1.2058, true)).toBe(false);
+  });
+
+  it("is none with no change on its way, nor without a window", () => {
+    expect(windowPutOff({ density: 2 }, 4096 / 2061.5, false)).toBe(false);
+    expect(windowPutOff(null, 1, true)).toBe(false);
   });
 });
