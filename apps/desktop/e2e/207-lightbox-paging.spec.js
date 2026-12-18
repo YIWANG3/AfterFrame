@@ -10,11 +10,11 @@ const detail = "[data-lightbox-layer=detail]";
 
 // Sample at the DOM commit of each step. Polling between keydowns from
 // Playwright can take longer than the gap between two deliberate single steps.
-async function hold(window, count, release) {
-  return window.evaluate(async ({ count, release, preview, detail }) => {
+async function hold(window, count, release, key = "ArrowRight") {
+  return window.evaluate(async ({ count, release, key, preview, detail }) => {
     const samples = [];
     const send = (type) => window.dispatchEvent(new KeyboardEvent(type, {
-      key: "ArrowRight", code: "ArrowRight", repeat: type === "keydown", bubbles: true, cancelable: true,
+      key, code: key, repeat: type === "keydown", bubbles: true, cancelable: true,
     }));
     for (let i = 0; i < count; i++) {
       const before = document.querySelector(preview);
@@ -32,7 +32,7 @@ async function hold(window, count, release) {
     }
     if (release) send("keyup");
     return samples;
-  }, { count, release, preview, detail });
+  }, { count, release, key, preview, detail });
 }
 
 test("held arrows advance every preview and only mount detail for the landing photo", async () => {
@@ -91,6 +91,7 @@ test("skipped RAWs do not queue HD work and the current RAW still gets sharp", a
     await galleryCards(window).first().dblclick();
     const hd = window.locator("[data-lightbox-viewport] img[src*='previews-hd']");
     await expect(hd).toBeVisible({ timeout: 15_000 });
+    const first = await window.locator(preview).getAttribute("alt");
     const steps = await hold(window, 5, true);
     await expect(hd).toBeVisible({ timeout: 15_000 });
     const requested = await app.evaluate(() => globalThis.rawRequests);
@@ -98,6 +99,19 @@ test("skipped RAWs do not queue HD work and the current RAW still gets sharp", a
     expect(names).toContain(steps.at(-1).name);
     // The immediate neighbours of either endpoint may be prefetched.
     for (const step of steps.slice(1, -2)) expect(names).not.toContain(step.name);
+
+    // Reopen with HD paths already in the catalog. Even a cached HD must
+    // not replace the small preview mid-burst. Check the reverse direction.
+    await window.keyboard.press("Escape");
+    await window.reload();
+    await galleryCards(window).nth(5).dblclick();
+    await expect(hd).toBeVisible({ timeout: 15_000 });
+    const back = await hold(window, 5, true, "ArrowLeft");
+    for (const step of back) expect(step.src).toMatch(/(\/|%5C)previews(\/|%5C)/i);
+    await expect(window.locator(preview)).toHaveAttribute("alt", first);
+    await expect(window.locator(detail)).toHaveAttribute("src", /previews-hd/, { timeout: 15_000 });
+    await expect(hd).toBeVisible({ timeout: 15_000 });
+    await expect(window.locator(preview)).toHaveAttribute("src", back.at(-1).src);
   } finally {
     await closeApp(app, userDataDir);
   }

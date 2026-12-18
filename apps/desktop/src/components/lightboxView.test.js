@@ -65,6 +65,18 @@ describe("lightbox source selection", () => {
     });
   });
 
+  it("keeps a paged RAW's HD as a detail layer and fallback even when offline", () => {
+    const raw = { asset_type: "raw", preview_hd_path: "cached.jpg", exists_on_disk: false };
+    expect(buildLightboxSources({ ...raw, preview_path: "small.jpg" }, { layerRawHd: true })).toEqual({
+      baseSources: ["small.jpg", "cached.jpg"],
+      detailPath: "cached.jpg",
+    });
+    expect(buildLightboxSources(raw, { layerRawHd: true })).toEqual({
+      baseSources: ["cached.jpg"],
+      detailPath: null,
+    });
+  });
+
   it("layers a RAW's on-demand HD preview over its thumbnail, like an original", () => {
     const raw = {
       asset_type: "raw",

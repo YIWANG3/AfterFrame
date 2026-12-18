@@ -271,6 +271,7 @@ export default function Lightbox({
   const [loadState, setLoadState] = useState("loading");
   const [showLoadingText, setShowLoadingText] = useState(false);
   const [sourceIndex, setSourceIndex] = useState(0);
+  const [pagedRawId, setPagedRawId] = useState(null);
   // The original the GPU layer couldn't draw; an <img> shows it.
   const [gpuFailedUrl, setGpuFailedUrl] = useState(null);
   // H.264 proxy fallback for videos Chromium can't decode (e.g. 10-bit HEVC).
@@ -289,16 +290,14 @@ export default function Lightbox({
     enabled: open && !previewOnly,
     catalogKey,
   });
+  // Keep a paged RAW's thumbnail mounted while its cached HD decodes on
+  // keyup. Replacing the base would leave a blank frame and reset zoom.
+  const layerRawHd = previewOnly || (pagedRawId != null && pagedRawId === currentItem?.asset_id);
   const { baseSources: sources, detailPath } = useMemo(
-    () => buildLightboxSources(currentItem, { onDemandHd }),
-    [currentItem, onDemandHd],
+    () => buildLightboxSources(currentItem, { onDemandHd, layerRawHd }),
+    [currentItem, onDemandHd, layerRawHd],
   );
-  // An already generated RAW HD normally comes first, and can be several
-  // thousand pixels wide. Its temporary thumbnail is outside the fallback
-  // sequence: never skip the HD if that thumbnail happens to be corrupt.
-  const temporaryRaw = previewOnly && currentItem.asset_type === "raw" &&
-    (currentItem.preview_hd_path || currentItem.image_preview_hd_path);
-  const imagePath = temporaryRaw ? thumbnail : sources[sourceIndex] || null;
+  const imagePath = sources[sourceIndex] || null;
   const imageRevision = currentItem?.modified_time || currentItem?.image_metadata?.modified_time;
   const imageUrl = imagePath ? localFileUrl(imagePath, imageRevision) : null;
   const detailUrl = detailPath ? localFileUrl(detailPath, imageRevision) : null;
@@ -580,6 +579,7 @@ export default function Lightbox({
     setLoadState("loading");
     setShowLoadingText(false);
     setSourceIndex(0);
+    setPagedRawId(previewOnly && currentItem?.asset_type === "raw" ? currentItem.asset_id : null);
     activePointerIdRef.current = null;
     setDragging(false);
   }
@@ -595,6 +595,7 @@ export default function Lightbox({
   useEffect(() => {
     if (!open) {
       setMonochrome(false);
+      setPagedRawId(null);
       if (paintFrameRef.current) cancelAnimationFrame(paintFrameRef.current);
       paintFrameRef.current = 0;
       if (detailSettleTimerRef.current) {
@@ -1091,7 +1092,7 @@ export default function Lightbox({
                 src={imageUrl}
                 alt={currentItem.stem || ""}
                 onLoad={handleImageLoad}
-                onError={temporaryRaw ? undefined : handleImageError}
+                onError={handleImageError}
                 draggable={false}
                 decoding="async"
                 className="absolute left-0 top-0 max-w-none select-none"

@@ -23,7 +23,7 @@ export function rawRegion(view, size, viewport, margin = 0) {
 // `onDemandHd`: a RAW's HD preview made while it was open (useOnDemandHdPreviews).
 // It arrives after the thumbnail is up, so it joins as the detail layer, the way
 // an image's original does, rather than replacing the view under the user.
-export function buildLightboxSources(item, { onDemandHd = null } = {}) {
+export function buildLightboxSources(item, { onDemandHd = null, layerRawHd = false } = {}) {
   if (!item || item.asset_type === "audio") return { baseSources: [], detailPath: null };
 
   const isRaw = item.asset_type === "raw";
@@ -36,10 +36,12 @@ export function buildLightboxSources(item, { onDemandHd = null } = {}) {
     item.raw_preview_path,
   ];
   const hdPreviews = [item.preview_hd_path, item.image_preview_hd_path];
-  // Normal images intentionally use the smallest preview while the user is
-  // moving the view. RAW has no browser-decodable original, so keep its HD
-  // preview first or it would never regain full detail after interaction.
-  const previewSources = isRaw
+  // A RAW usually opens straight on its cached HD. After a burst, keep
+  // the thumbnail as the base and layer the HD like an on-demand preview.
+  // Leave the HD in the fallback order in case the thumbnail is broken.
+  const cachedDetail = isRaw && layerRawHd ? hdPreviews.find(Boolean) : null;
+  const detail = cachedDetail || original;
+  const previewSources = isRaw && !cachedDetail
     ? [...hdPreviews, ...smallPreviews]
     : [...smallPreviews, ...hdPreviews];
   const baseSources = [...new Set([...previewSources, original].filter(Boolean))];
@@ -48,7 +50,7 @@ export function buildLightboxSources(item, { onDemandHd = null } = {}) {
     baseSources,
     // The original loads alongside the small interaction layer and is hidden
     // while the view moves. With no preview it remains the single base layer.
-    detailPath: original && baseSources[0] !== original ? original : null,
+    detailPath: detail && baseSources[0] !== detail ? detail : null,
   };
 }
 
