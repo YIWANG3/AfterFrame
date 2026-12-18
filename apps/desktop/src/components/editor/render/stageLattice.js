@@ -14,10 +14,17 @@ import { planDocument } from "./renderPlan";
  *  the framed canvas's size, the layer canvas's zoom, the stage's width (useStageWidth). */
 export const RESIZE_SETTLE_MS = 150;
 
-/** Past this many px the layer canvas is drawn at a lower density (R5's plan 4.1: 2560 ×
- *  1440 at DPR 2 is 14.7 MP): of the viewport, a budget apart from canvasHelpers'
- *  MAX_CANVAS_PIXELS, which is each picture's and the artboard's. */
-export const LAYER_CANVAS_PIXELS = 16e6;
+/** Past this many px the layer canvas is drawn at a lower density: of the viewport, a budget
+ *  apart from canvasHelpers' MAX_CANVAS_PIXELS, which is each picture's, each piece's of the
+ *  view and the artboard's and its window's (they stay within 16 MP). 24 MP since R5's C6c (the
+ *  owner's 「提到 2400 万」, 2026-12-18; 16 MP before, R5's plan 4.1): the editor full screen on
+ *  a 6K Pro Display XDR at DPR 2 (a viewport of about 19.5 MP) or a Studio Display at "More
+ *  Space" (about 22.2 MP) is drawn at the screen's density, and the framed stage is on the
+ *  export's lattice there; an 8K at DPR 2 (about 32 MP) is still drawn lower. The cost is only
+ *  there: the backing 78 or 89 MB, not 64 (R5's C6 plan; read at C6c on a page emulated at
+ *  DPR 2, 30 layers in a frame: 79.4 MB at 3008 × 1692 css, 89.9 MB at 3200 × 1800, 64.0 at
+ *  16 MP, and all the page's canvases 19 and 32 MiB more). */
+export const LAYER_CANVAS_PIXELS = 24e6;
 
 /** The stage's width in the screen's px: the output's box on screen (css px) at `dpr`. */
 export const stageWidthOf = (rect, dpr) => Math.round(rect.width * dpr);

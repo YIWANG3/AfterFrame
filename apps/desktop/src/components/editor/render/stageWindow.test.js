@@ -101,7 +101,8 @@ describe("the framed artboard's window past its caps", () => {
     expect(windowOf({ ...PAST, stretched: false })).toBe(null);
     expect(windowOf({ ...PAST, stretched: false, always: true })).toBe(null);
     expect(WINDOW_GAIN).toBe(1.02);
-    // A stage past the layer canvas's budget at the fit: 1.641 px a css px over 1.995.
+    // A stage past the layer canvas's budget at the fit: 1.641 px a css px over 1.995 (C6's
+    // measure, 3200 × 1900 css at DPR 2 with the 16 MP budget before C6c).
     const dense = { ...PAST, density: 1.641, underDensity: 1.995 };
     expect(windowOf(dense)).toBe(null);
     expect(windowOf({ ...dense, always: true })).toMatchObject({ density: 1.641 });

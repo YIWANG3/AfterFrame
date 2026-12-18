@@ -100,14 +100,25 @@ describe("where the framed stage is drawn", () => {
 });
 
 describe("the layer canvas's density", () => {
-  it("is the screen's up to its budget, lower past it", () => {
-    expect(LAYER_CANVAS_PIXELS).toBe(16e6);
+  // 24 MP of viewport since R5's C6c (16 MP before): the editor full screen on a 6K XDR or a
+  // Studio Display at "More Space", at DPR 2, is at the screen's density; an 8K's is not.
+  it("is the screen's up to its budget, 24 MP of the viewport, lower past it", () => {
+    expect(LAYER_CANVAS_PIXELS).toBe(24e6);
     expect(layerDensityOf({ width: 1440, height: 889 }, 2)).toBe(2);
     expect(layerDensityOf({ width: 2560, height: 1440 }, 2)).toBe(2); // 14.75 MP
     expect(layerDensityOf({ width: 1024, height: 681 }, 1)).toBe(1);
-    // 3008 × 1692 at 2: (6017 × 3385) px, 20.37 MP, so 2 × √(16 / 20.37).
-    expect(layerDensityOf({ width: 3008, height: 1692 }, 2)).toBeCloseTo(2 * Math.sqrt(16e6 / (6017 * 3385)), 12);
-    expect(layerDensityOf({ width: 3008, height: 1692 }, 2)).toBeCloseTo(1.7726, 3);
+    // 3008 × 1692 at 2 (the XDR's whole screen): (6017 × 3385) px, 20.37 MP. At 16 MP it was
+    // 2 × √(16 / 20.37) = 1.7726.
+    expect(layerDensityOf({ width: 3008, height: 1692 }, 2)).toBe(2);
+    // 3200 × 1800 at 2 (More Space's whole screen): (6401 × 3601) px, 23.05 MP; 1.6663 at 16 MP.
+    expect(layerDensityOf({ width: 3200, height: 1800 }, 2)).toBe(2);
+    // Up to 24 MP and past it by a row: (6401 × 3749) px is 23.997 MP, (6401 × 3751) 24.010.
+    expect(layerDensityOf({ width: 3200, height: 1874 }, 2)).toBe(2);
+    expect(layerDensityOf({ width: 3200, height: 1875 }, 2)).toBeCloseTo(2 * Math.sqrt(24e6 / (6401 * 3751)), 12);
+    expect(layerDensityOf({ width: 3200, height: 1875 }, 2)).toBeLessThan(2);
+    // 3600 × 2200 at 2: (7201 × 4401) px, 31.69 MP, so 2 × √(24 / 31.69).
+    expect(layerDensityOf({ width: 3600, height: 2200 }, 2)).toBeCloseTo(2 * Math.sqrt(24e6 / (7201 * 4401)), 12);
+    expect(layerDensityOf({ width: 3600, height: 2200 }, 2)).toBeCloseTo(1.7405, 3);
   });
 });
 

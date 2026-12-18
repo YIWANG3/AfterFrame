@@ -55,7 +55,8 @@ export const WINDOW_LIMIT = Object.freeze({ area: MAX_CANVAS_PIXELS, edge: MAX_C
 
 /** How much denser than the artboard's stretched canvas a window must be to be drawn over it:
  *  a window no sharper than what is under it is not drawn (a viewport past the layer canvas's
- *  budget at the fit: 1.641 against 1.995 px a css px, C6's measure). */
+ *  budget at the fit: 1.641 against 1.995 px a css px, C6's measure at 3200 × 1900 css, DPR 2,
+ *  with the 16 MP budget before R5's C6c; now a viewport past 24 MP). */
 export const WINDOW_GAIN = 1.02;
 
 /**
