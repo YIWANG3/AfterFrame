@@ -53,6 +53,7 @@ export const CORE_IPC_METHODS = [
   ["getAssetDetailById", "workspace:detail-by-id", 1],
   ["ensureHdPreviews", "workspace:ensure-hd-previews", 1],
   ["ensurePreviews", "workspace:ensure-previews", 1],
+  ["rawZoomRegion", "workspace:raw-zoom-region", 1],
   ["rawEditSource", "workspace:raw-edit-source", 1],
   ["renditionInfo", "workspace:rendition-info", 1],
   ["refreshAssets", "workspace:refresh-assets", 1],
