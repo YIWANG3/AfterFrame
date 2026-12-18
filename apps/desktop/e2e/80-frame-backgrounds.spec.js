@@ -99,6 +99,39 @@ test.describe("Frame backgrounds made from the photo", () => {
       await toasts.first().getByRole("button", { name: "Dismiss" }).click();
     }
   };
+  // Once a frame drawn after all that was asked before it is on the screen: capturePage()
+  // copies the last frame the compositor drew, and the page can be well ahead of it (see
+  // 59-scroll-edge-blur). A stamp in the page's corner, off `view` (what is read next), in
+  // a colour the one before had not, and captures of it until one shows it: frames only
+  // move forward, so the next capture has every change made before the stamp. GitHub's
+  // macOS VM (2026-12-17) failed the text background's case with the box a read with the
+  // text's handles on gives: its rotate knob and corner handles taken in with what
+  // differed, and that box's corner on neither (0 apart). Reproduced on a Mac with its GPU
+  // slowed, the page had the text deselected, its background drawn and the layer canvas
+  // settled while the capture still had the handles.
+  let stamps = 0;
+  const STAMPS = [[255, 0, 0], [0, 0, 255]];
+  const stamped = async (view) => {
+    const colour = STAMPS[stamps++ % STAMPS.length];
+    await window.evaluate((rgb) => {
+      let stamp = document.getElementById("frame-stamp");
+      if (!stamp) {
+        stamp = document.createElement("div");
+        stamp.id = "frame-stamp";
+        stamp.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;z-index:2147483647;pointer-events:none";
+        document.body.append(stamp);
+      }
+      stamp.style.background = `rgb(${rgb.join(",")})`;
+    }, colour);
+    const stamp = window.locator("#frame-stamp");
+    const [s, v] = [await stamp.boundingBox(), await view.boundingBox()];
+    expect(s.x >= v.x + v.width || s.x + s.width <= v.x || s.y >= v.y + v.height || s.y + s.height <= v.y, "the stamp off what is read").toBe(true);
+    await expect.poll(async () => {
+      const { channels } = await sharp(await captureElement(app, window, stamp)).stats();
+      return channels.slice(0, 3).every(({ mean }, c) => Math.abs(mean - colour[c]) < 60);
+    }, { message: "a frame with the stamp on the screen", timeout: 10_000 }).toBe(true);
+  };
+  const unstamp = () => window.evaluate(() => document.getElementById("frame-stamp")?.remove());
 
   test("photo colours: a margin appears, the top takes the photo's top colour, the bottom its bottom colour", async () => {
     await window.locator('[data-bg-mode="palette"]').click();
@@ -187,15 +220,20 @@ test.describe("Frame backgrounds made from the photo", () => {
     const id = (await window.evaluate(() => window.__afterframeTest.addTextLayer("ROUND"))).id;
     await clearToasts();
     // The stage as the layer canvas draws it (R5's C4), the text not selected nor hovered:
-    // its pixels, and its px per css px.
+    // its pixels, and its px per css px. Read once the screen shows it: the selection's
+    // handles gone from the page first (waitForRender waits on the edit, and the selection
+    // is not of it), then a frame drawn after that (stamped).
     const stage = async () => {
       await window.evaluate(() => window.__afterframeTest.selectLayers([]));
       await window.mouse.move(2, 2);
       await window.evaluate(() => window.__afterframeTest.waitForRender());
       await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.settled)) ?? true).toBe(true);
+      await expect(window.locator("[data-selection-handle]"), "the text's handles gone").toHaveCount(0);
       const view = window.locator("[data-editor-viewport='true']");
+      await stamped(view);
       const at = await view.boundingBox();
       const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      await unstamp();
       return { data, info, at, k: info.width / at.width, pixel: (x, y) => [0, 1, 2].map((c) => data[(y * info.width + x) * info.channels + c]) };
     };
     const select = () => window.evaluate((given) => window.__afterframeTest.selectLayers([given]), id);
