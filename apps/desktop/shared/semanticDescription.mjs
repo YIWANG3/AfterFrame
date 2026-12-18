@@ -182,8 +182,12 @@ export function parseDescription(input, facets = {}, now = new Date()) {
     break;
   }
   if (!labels.length) return null;
-  scene = scene.replace(/^\s*(?:(?:帮我|请|找出|找一下|查找|找|给我|\b(?:show me|find|show)\b)\s*)+/i, "")
-    .replace(/\b(?:my\s+)?(?:photos?|images?|pictures?)\b(?:\s+of\b)?|\btaken\b/gi, " ")
+  // With recognized filters the UI must decide whether there is any
+  // scene left before offering strong matches. Drop the whole request
+  // so “could you please show me all my photos from 2025” is date-only.
+  scene = scene.replace(/^\s*(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:show me|find|search for|i(?:['’]d like| want) to see)\s+/i, "")
+    .replace(/^\s*(?:(?:帮我|请|找出(?=\s|一张|几张)|找一下|查找|找|给我|\bshow\b)\s*)+/i, "")
+    .replace(/\b(?:(?:all|some|a)\s+)?(?:my\s+)?(?:photos?|images?|pictures?)\b(?:\s+of\b)?|\btaken\b/gi, " ")
     .replace(/(?:拍摄的?|拍的|照片|相片|图片)/g, " ")
     .replace(/[\s,，、。！？!?()（）]+/g, " ").trim()
     .replace(/^(?:的\s*|\b(?:and|with)\b\s*)+|(?:\s*的|\s*\b(?:and|with)\b)+$/gi, "").trim();
