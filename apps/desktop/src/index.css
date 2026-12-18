@@ -56,6 +56,11 @@
   --blur: blur(20px) saturate(1.4);
 }
 :root {
+  --motion-feedback: 120ms;
+  --motion-surface: 150ms;
+  --motion-strip: 200ms;
+  --motion-drawer: 220ms;
+  --motion-enter: cubic-bezier(.3, .7, .2, 1);
   --sidebar-width: 220px;
   --inspector-width: 280px;
   /* 界面缩放就是页面缩放(electron/uiScale.js):CSS 像素跟着缩放,macOS 画的红绿灯不跟。
@@ -63,6 +68,19 @@
   --ui-zoom: 1;
   --pt: calc(1px / var(--ui-zoom));
 }
+
+/* Leave no transform behind once the panel is interactive. */
+@keyframes popover-in {
+  from { opacity: 0; scale: .965; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes dialog-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .motion-popover { animation: popover-in var(--motion-surface) var(--motion-enter); }
+  .motion-dialog { animation: dialog-in var(--motion-surface) ease-out; }
+}
+.motion-from-right { transform-origin: calc(100% - 16px) top; }
+.motion-from-left { transform-origin: 16px top; }
 
 :root[data-theme="light"] {
   color-scheme: light;
@@ -454,7 +472,7 @@ select {
   content: ""; position: absolute; left: 50%; top: 24px; bottom: 24px;
   width: 2px; transform: translateX(-50%); border-radius: 999px;
   background: rgb(var(--text-color) / .3); opacity: 0;
-  transition: opacity .12s ease;
+  transition: opacity var(--motion-feedback) ease;
 }
 .pane-resize-handle[data-dragging="true"]::before { opacity: 1; }
 
@@ -762,7 +780,7 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border { border-color: transparent; background: transparent; border-radius: 8px; padding: 8px 10px; }
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border:hover { border-color: transparent; background: var(--fill); }
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border[class*="accent-color)/0.38"] { background: var(--fill-2); }
-[data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border .ml-2.flex.shrink-0 { opacity: 0; transition: opacity .12s; }
+[data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border .ml-2.flex.shrink-0 { opacity: 0; transition: opacity var(--motion-feedback); }
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border:hover .ml-2.flex.shrink-0,
 [data-editor-wheel-scope="panel"] [role="button"].w-full.rounded-lg.border:focus-within .ml-2.flex.shrink-0 { opacity: 1; }
 [data-editor-wheel-scope="panel"] .space-y-2 > [role="button"] + [role="button"] { margin-top: 2px; }
@@ -904,7 +922,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
    card the full preview can shrink without a rectangle of sharper pixels. */
 [data-photo-motion="return"] [data-lightbox-photo="zoomed"] [data-lightbox-layer="gpu"] { opacity: 0; }
 /* 进灯箱时胶片条从窗口底边滑上来;12px 是它离底边的距离。只在打开时放一次。 */
-.lightbox-filmstrip { animation: lightbox-filmstrip-in 200ms cubic-bezier(.3, .7, .2, 1) backwards; }
+.lightbox-filmstrip { animation: lightbox-filmstrip-in var(--motion-strip) var(--motion-enter) backwards; }
 @keyframes lightbox-filmstrip-in { from { transform: translateY(calc(100% + 12px)); } }
 @media (prefers-reduced-motion: reduce) { .lightbox-filmstrip { animation: none; } }
 .fixed.inset-0[data-layer="lightbox"] > [data-lightbox-viewport] { z-index: 1; margin-right: var(--lightbox-info, 0px); overflow: visible; }
@@ -1098,14 +1116,14 @@ html[data-compact] .noise-overlay > .grid > aside.border-r {
   position: fixed; inset: 0 auto 0 0; z-index: 210; width: min(304px, 84vw);
   background: rgb(var(--chrome-bg)); margin: 0; border-radius: 0 18px 18px 0; clip-path: inset(0 round 0 18px 18px 0);
   transform: translateX(-100%); visibility: hidden;
-  transition: transform 220ms cubic-bezier(.3, .7, .2, 1), visibility 0s 220ms;
+  transition: transform var(--motion-drawer) var(--motion-enter), visibility 0s var(--motion-drawer);
 }
 html[data-compact] .noise-overlay > .grid[data-drawer="open"] > aside.border-r { transform: none; visibility: visible; transition-delay: 0s; }
 /* 横着拿的手机放不下整条侧栏 */
 html[data-compact] .noise-overlay > .grid > aside.border-r > nav { overflow-y: auto; overscroll-behavior: contain; }
 .compact-scrim {
   position: fixed; inset: 0; z-index: 200; background: rgb(0 0 0 / .55); touch-action: none;
-  opacity: 0; visibility: hidden; transition: opacity 220ms ease-out, visibility 0s 220ms;
+  opacity: 0; visibility: hidden; transition: opacity var(--motion-drawer) ease-out, visibility 0s var(--motion-drawer);
 }
 [data-drawer="open"] > .compact-scrim { opacity: 1; visibility: visible; transition-delay: 0s; }
 @media (prefers-reduced-motion: reduce) {

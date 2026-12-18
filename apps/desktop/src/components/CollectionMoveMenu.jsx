@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Album, CornerDownRight } from "lucide-react";
 import { Z } from "../ui";
+import { menuOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { canDropInto, flattenForPicker } from "./folderTree";
 
@@ -32,7 +33,7 @@ export default function CollectionMoveMenu({ position, collections, sourceIds, o
     </button>
   );
   return createPortal(
-    <div ref={ref} data-testid={testId} className="fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, zIndex: Z.popover }}>
+    <div ref={ref} data-testid={testId} className="motion-popover fixed w-[240px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, transformOrigin: menuOrigin(position.x, position.y, left, top), zIndex: Z.popover }}>
       <div className="popover-scroll max-h-[300px] overflow-y-auto">
         {row("root", 0, <CornerDownRight className="h-3.5 w-3.5 shrink-0 text-muted2" />, t("folders.topLevel"), () => onPick(null), "root")}
         {options.map(({ folder, depth }) => row(
