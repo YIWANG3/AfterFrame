@@ -190,6 +190,8 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
   // LUT tool grades Apple's rendering of the RAW, without the camera's look
   // (docs/lut-plan.md). { path, full, renderer } or null when there is no RAW
   // to read; renderer is "image-io" / "libraw" for a render, null for the HD.
+  const region = require("../rawZoomRegion").createRawZoomRegion({ platform, nativeBin, commands, getUserDataPath });
+  ipcMain.handle("workspace:raw-zoom-region", withCatalog(getCatalogState, null, (_event, options) => region(options)));
   ipcMain.handle("workspace:raw-edit-source", (_event, options) => rawEditSource(options));
 
   ipcMain.handle("workspace:open-external", (_event, url) => {

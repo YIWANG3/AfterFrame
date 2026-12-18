@@ -45,6 +45,7 @@ function createTaskStarters({
   onImportStarted = () => {},
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
+  onSemanticIdle = () => {},
   pinRepaintInput = () => {},
   getCatalogPath = () => null,
 }) {
@@ -267,7 +268,7 @@ function createTaskStarters({
     return { ...formatJobStatus(job), missing: status?.missing || 0 };
   }
 
-  // Manual requests only. Reject a second request explicitly, rather than
+  // Reject a second request explicitly, rather than
   // pretending its selection was added to the running (or paused) job.
   // A catalog switch waits only for the queued-row → spawn handoff.
   // Detached jobs in previous catalogs still use the shared model.
@@ -283,7 +284,11 @@ function createTaskStarters({
         const child = launchSidecarJob(jobArgv.semanticJob({ jobId: job.job_id }));
         if (child) {
           semanticWorkers.add(child);
-          const release = () => semanticWorkers.delete(child);
+          const release = () => {
+            // A worker left in the previous catalog does not send a normal
+            // job-exit event to the new one. Wake its pending auto pass too.
+            if (semanticWorkers.delete(child) && semanticWorkers.size === 0) onSemanticIdle();
+          };
           child.once("close", release);
           // Failure to spawn has no pid. A later error (e.g. failure to
           // signal a live worker) must keep the model protected until close.
@@ -299,10 +304,13 @@ function createTaskStarters({
     }
   }
 
-  async function startSemanticTask(checkCatalog) {
-    if ((await latestJobStatus("semantic")).active) return { busy: true };
+  async function startSemanticTask(checkCatalog, { auto = false } = {}) {
+    if ((await latestJobStatus("semantic")).active || semanticLaunch) return { busy: true };
     checkCatalog();
-    return formatJobStatus(await launchSemantic(() => createJob("semantic", {})));
+    return formatJobStatus(await launchSemantic(() => {
+      checkCatalog();
+      return createJob("semantic", {}, { priority: auto ? PRIORITY.auto : PRIORITY.user });
+    }));
   }
 
   let startingOcr = false;

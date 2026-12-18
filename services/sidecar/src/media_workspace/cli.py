@@ -190,6 +190,7 @@ def _annotation_from_row(row) -> dict | None:
 # and every click waited behind it (docs/review/2026-12-05-前后台资源争用梳理.md,
 # B10).
 def _add_live_refresh_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--packed-index", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--gallery-index", action="store_true", help="Return lightweight gallery rows in browse order")
     parser.add_argument("--full-window", type=int, nargs=2, metavar=("START", "COUNT"), default=None,
                         help="Whole rows only for the COUNT rows from START (0 = the first row of this answer); the others carry their asset_id alone, with id_only: true")
@@ -691,10 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     semantic = subparsers.add_parser("run-semantic-job", parents=[common])
     semantic.add_argument("--job-id", required=True)
+    subparsers.add_parser("semantic-vocabulary", parents=[common])
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
+    semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
-    subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and search options (view, intent, strongOnly) on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1720,17 +1724,42 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+# A scoped query may carry a large set of gallery IDs. Bound the one-shot
+# process input even when the CLI is used outside the desktop app.
+_MAX_SEMANTIC_INPUT = 16 * 1024 * 1024
+
+
+def _read_semantic_scope(stream):
+    raw = stream.read(_MAX_SEMANTIC_INPUT + 1)
+    if len(raw) > _MAX_SEMANTIC_INPUT:
+        raise ValueError("Semantic search scope too large")
+    payload = json.loads(raw)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("query"), str)
+            or not isinstance(payload.get("scope"), dict)):
+        raise ValueError("Invalid semantic search scope")
+    return payload["query"], payload["scope"]
+
+
 def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
-        data = semantic.status(connection, args.counts, args.probe)
+        data = semantic.status(connection, args.counts, args.probe, args.changes)
+    elif args.command == "semantic-vocabulary":
+        data = semantic.vocabulary(connection)
     elif args.command == "semantic-search":
-        data = {"ids": semantic.search(connection, sys.stdin.buffer.read(4097).decode("utf-8"))}
+        if args.scoped:
+            try:
+                query, scope = _read_semantic_scope(sys.stdin.buffer)
+            except ValueError as error:
+                parser.error(str(error))
+        else:
+            query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
+        data = semantic.search_result(connection, query, scope=scope)
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:
-        data = semantic.run_job(connection, args.job_id)
+        data = semantic.run_job(connection, args.job_id, catalog)
     print(json.dumps(data))
     return 0
 
@@ -1950,7 +1979,28 @@ def _index_row(row, catalog) -> dict:
     return data
 
 
-def _browse_payload(browse, catalog, args) -> list[dict]:
+def _packed_index(rows, catalog) -> dict:
+    """A whole gallery index crosses both process boundaries as one string.
+    Send column names just once. Keep path handling here, including Windows.
+    """
+    if not rows:
+        return {"fields": [], "rows": []}
+    fields = list(rows[0].keys())
+    preview = fields.index("preview_relative_path")
+    source = fields.index("image_path")
+    fields[preview] = "preview_path"
+    fields.append("source_local")
+    packed = []
+    for row in rows:
+        values = list(row)
+        relative = values[preview]
+        values[preview] = str(catalog.root / relative) if relative else None
+        values.append(is_local_path(values[source]))
+        packed.append(values)
+    return {"fields": fields, "rows": packed}
+
+
+def _browse_payload(browse, catalog, args) -> list[dict] | dict:
     """Return a page in browse order, optionally with a window of whole cards.
 
     Outside that window return IDs for reuse, or compact rows for a new
@@ -1971,6 +2021,8 @@ def _browse_payload(browse, catalog, args) -> list[dict]:
             else {"asset_id": row["asset_id"], "id_only": True}
             for row in rows
         ]
+    elif args.gallery_index and getattr(args, "packed_index", False):
+        return _packed_index(rows, catalog)
     elif args.gallery_index:
         payload = [_index_row(row, catalog) for row in rows]
     else:
@@ -2639,6 +2691,7 @@ COMMAND_HANDLERS = {
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
     "run-semantic-job": _cmd_semantic,
+    "semantic-vocabulary": _cmd_semantic,
     "semantic-status": _cmd_semantic,
     "semantic-search": _cmd_semantic,
     "clear-semantic-index": _cmd_semantic,

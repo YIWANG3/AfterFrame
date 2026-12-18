@@ -103,3 +103,19 @@ test("Verify asks about the photos given, patiently when told to, or about the w
     ["verify-assets", "--scope", "all", "--asset-id", "a", "--asset-id", "b", "--patient"],
   ]);
 });
+
+test("only whole gallery indexes opt into unparsed text across the desktop bridge", async () => {
+  const normal = async () => [];
+  const commands = createSidecarCommands(normal, normal, async (argv) => {
+    assert.ok(argv.includes("--gallery-index") && argv.includes("--packed-index"));
+    return "packed";
+  });
+  const options = { galleryIndex: true, packedIndex: true, limit: -1 };
+  const empty = createSidecarCommands(normal, normal, async () => "");
+  assert.deepEqual(await empty.browseImages(options), []);
+  assert.equal(await commands.browseImages(options), "packed");
+  assert.equal(await commands.browseCollection("trip", options), "packed");
+  assert.deepEqual(await commands.browseImages({ galleryIndex: true }), []);
+  assert.deepEqual(await commands.browseImages({ ...options, fullWindow: { start: 2, count: 3 } }), []);
+  assert.deepEqual(await commands.browseImages({ ...options, ids: ["one"] }), []);
+});

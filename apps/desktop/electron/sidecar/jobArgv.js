@@ -202,7 +202,14 @@ function peopleIndexJob({ jobId, modelId, modelVersion, modelPath, compiledModel
   return argv;
 }
 
+// Only these image analyses know how to yield between independent photos.
+// The detached workers never need stdin for their own input.
+function canYieldToBrowsing(command) {
+  return ["run-colors-job", "run-visual-job", "run-semantic-job", "run-local-ocr-job"].includes(command[0]);
+}
+
 module.exports = {
+  canYieldToBrowsing,
   enrichmentJob,
   importJob,
   previewJob,

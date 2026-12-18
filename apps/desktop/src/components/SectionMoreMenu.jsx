@@ -29,7 +29,7 @@ export default function SectionMoreMenu({ testId, sort = null, items = [] }) {
         <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-30 mt-1 w-[184px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" data-section-more-menu="true">
+        <div className="motion-popover motion-from-right absolute right-0 top-full z-30 mt-1 w-[184px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" data-section-more-menu="true">
           {sort && (
             <div data-testid={sort.testId} className="pb-1">
               <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-muted2">{t("sidebar.sortBy")}</div>

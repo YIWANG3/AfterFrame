@@ -79,7 +79,7 @@ export default function Modal({
       {card ? (
         <div
           {...cardProps}
-          className={cx(size, "overflow-hidden rounded-xl border border-border/60 bg-chrome shadow-overlay", className)}
+          className={cx(size, "motion-dialog overflow-hidden rounded-xl border border-border/60 bg-chrome shadow-overlay", className)}
         >
           {children}
         </div>

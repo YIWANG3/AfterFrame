@@ -207,9 +207,10 @@ const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
 // edges) is blended in that space and capturePage gives it back as sRGB, so an edge's
 // colour on a screenshot was the launch's: R5's e2e 184 "11 with no frame" read the stage's
 // magenta ink 160 css px wide on P3 and 162 on sRGB in CI's window (DPR 1), the layer
-// canvas's own pixels 162 in both. Every spec launches so; 127's Display P3 photo is inside
-// sRGB's gamut (#c040c0 in P3 is sRGB-linear 0.634, 0.031, 0.564), so nothing it compares
-// is clipped. Only on macOS, where it was needed (above): on Windows CI's runners (software
+// canvas's own pixels 162 in both. Every spec launches so (main's opt-in srgbScreenshot of
+// #658, the same flag for 04-sticker and 173 alone, is this for all); 127's Display P3
+// photo is inside sRGB's gamut (#c040c0 in P3 is sRGB-linear 0.634, 0.031, 0.564), so
+// nothing it compares is clipped. Only on macOS, where it was needed (above): on Windows CI's runners (software
 // compositing) the run that launched with it (49821400628, 2026-12-16) took 55 minutes a
 // shard or was cancelled at 75, failing specs far from the editor (imports, splits,
 // settings), where a shard takes about 16 and the run before it passed those specs.

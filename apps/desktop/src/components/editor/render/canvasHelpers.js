@@ -15,9 +15,12 @@ export const MAX_CANVAS_EDGE = 4096;
 export const MAX_CANVAS_PIXELS = 16e6;
 
 export function hexToRgba(hex, alpha = 1) {
-  // "transparent" is a legal fillColor (see textState presets); parsing it as
-  // hex would yield rgba(NaN,…), which the browser silently drops.
-  if (!hex || hex === "transparent") return `rgba(0,0,0,${alpha})`;
+  // "transparent" is a legal fillColor (the Ghost preset, textState.js): no colour at
+  // any alpha. Parsed as hex it would be rgba(NaN,…), which the browser drops; black at
+  // `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters black on the stage
+  // and in the saved file.
+  if (hex === "transparent") return "rgba(0,0,0,0)";
+  if (!hex) return `rgba(0,0,0,${alpha})`;
   const h = String(hex).replace("#", "");
   const r = parseInt(h.substring(0, 2), 16);
   const g = parseInt(h.substring(2, 4), 16);

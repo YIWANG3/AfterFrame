@@ -32,6 +32,7 @@ from .ai_repaint import (
     run_openai_repaint,
     run_openai_text_image,
 )
+from .analysis_pacing import AnalysisPacer
 from .catalog import ensure_catalog
 from .config import Thresholds
 from .db import (
@@ -1445,9 +1446,11 @@ def run_colors_job(connection, catalog_path: Path, job_id: str, *, limit: int | 
     def work(progress: ProgressCallback) -> dict[str, Any]:
         rows = list_assets_missing_colors(connection, limit=limit, force=force)
         total = len(rows)
+        pacer = AnalysisPacer()
         analyzed = failed = 0
         reported_at = time.monotonic()
         for index, row in enumerate(rows, start=1):
+            pacer.before_photo()
             # One asset per commit: the extraction is the cost, and a write
             # transaction held across a batch kept the resident sidecar (which
             # writes on some reads) waiting for seconds at a time.
@@ -1486,9 +1489,11 @@ def run_visual_job(
         try:
             rows = list_assets_missing_visual(connection, embedding_model=analyzer.embedding_model, limit=limit, force=force)
             total = len(rows)
+            pacer = AnalysisPacer()
             analyzed = failed = 0
             reported_at = time.monotonic()
             for index, row in enumerate(rows, start=1):
+                pacer.before_photo()
                 if analyzer.analyze(row["asset_id"], row["asset_type"], catalog.root / row["relative_path"]):
                     analyzed += 1
                 else:

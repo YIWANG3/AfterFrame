@@ -201,7 +201,9 @@ test("semantic launch covers the queued handoff, then tracks workers after a cat
   let release;
   const queued = new Promise((resolve) => { release = resolve; });
   const workers = [];
+  let idle = 0;
   const tasks = starters({
+    onSemanticIdle: () => { idle++; },
     getCatalogPath: () => catalog,
     commands: {
       latestJob: async () => null,
@@ -238,8 +240,11 @@ test("semantic launch covers the queued handoff, then tracks workers after a cat
   workers[1].worker.pid = 123;
   workers[1].worker.emit("error", new Error("signal failed"));
   assert.equal(tasks.semanticInUse(), true);
+  assert.equal(idle, 0);
   workers[1].worker.emit("close");
   assert.equal(tasks.semanticInUse(), false);
+  assert.equal(idle, 1);
   workers[0].worker.emit("close");
   assert.equal(tasks.semanticInUse(), false);
+  assert.equal(idle, 1);
 });

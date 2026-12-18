@@ -502,7 +502,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       const pageLimit = preserveView ? Math.max(PAGE_SIZE, browserOffset) : PAGE_SIZE;
       const { search, base } = searchScopeOf(target);
       const activeFilters = target.filters && Object.keys(target.filters).length ? target.filters : undefined;
-      const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters };
+      const options = { offset: nextOffset, search, sort: target.sort || undefined, filters: activeFilters, packedIndex: true };
       const browse = (read) => target.collectionId
         ? api.browseCollection(target.collectionId, {
           ...options, includeDescendants: target.includeDescendants !== false, ...read,
@@ -684,6 +684,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       setLastAgentChange({ scope: scope_, ids: payload?.ids || null, at: Date.now() });
     }
     if (scope_ === "jobs") {
+      if (payload.jobType === "semantic") window.dispatchEvent(new Event("semantic:changed"));
       if (payload.importFailed) pushToast?.({ title: t("importStartFailed"), tone: "error", ttl: 6000 });
       // Agent started/cancelled a background job — wake the polling loop so
       // JobDock picks it up (it self-stops when no jobs are known active).
@@ -1035,9 +1036,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A reference is a temporary view. Keep only its small thumbnail and the
   // ordered result IDs, never the original bytes. Replacing the reference
   // keeps the same way back instead of building a stack of thumbnails.
-  function showReference({ ids, thumbnail, vision, description }, personGroup) {
+  function showReference({ ids, thumbnail, vision, description, metadataOnly, strongOnly }, personGroup) {
     const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: typedQuery }, personGroup };
-    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description }, searchOrigin });
+    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description, metadataOnly, strongOnly }, searchOrigin });
   }
 
   // Open the gallery as a fresh destination: collection, status, query and
@@ -1285,6 +1286,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     },
     query: typedQuery,
     mapSearch: searchScopeOf(scope, typedQuery),
+    semanticScope: isNarrowedScope({ ...scope, query: typedQuery })
+      ? { ...facetScopeOf(scope), ...searchScopeOf(scope, typedQuery), similarTo: scope.similarTo }
+      : null,
     // Never offer to widen a provisional miss. The database may yet return
     // an alias or a match outside the pages in memory.
     searchPending: typedQuery.trim() !== scope.query.trim(),

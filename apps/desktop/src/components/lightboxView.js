@@ -8,6 +8,18 @@ export function needsRawDetail(width, height, hd, scale, density) {
   return edge > 0 && edge < raw * 0.98 && raw * scale * density > edge;
 }
 
+// One native-pixel patch, with room for a short drag. Drop it rather than
+// expose a seam between the camera JPEG and the locally developed picture.
+export function rawRegion(view, size, viewport, margin = 0) {
+  if (!view || !size || !viewport || !(view.scale > 0)) return null;
+  const { scale, tx, ty } = view;
+  const x = Math.max(0, Math.floor((-tx - margin) / scale));
+  const y = Math.max(0, Math.floor((-ty - margin) / scale));
+  const w = Math.min(size.width, Math.ceil((viewport.clientWidth - tx + margin) / scale)) - x;
+  const h = Math.min(size.height, Math.ceil((viewport.clientHeight - ty + margin) / scale)) - y;
+  return w > 0 && h > 0 && w * h <= 12_000_000 ? { x, y, w, h } : null;
+}
+
 // `onDemandHd`: a RAW's HD preview made while it was open (useOnDemandHdPreviews).
 // It arrives after the thumbnail is up, so it joins as the detail layer, the way
 // an image's original does, rather than replacing the view under the user.

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import { Z } from "../../ui";
+import { popoverOrigin } from "../../ui/surfaces";
 import useDismiss from "../../ui/useDismiss";
 
 // Shared popover shell. The panel is portaled to <body> and fixed-positioned
@@ -33,7 +34,9 @@ export default function Popover({ label, active, summary, children, width = 220,
       if (h && top + h > window.innerHeight - 8) {
         top = r.top - 4 - h >= 8 ? r.top - 4 - h : Math.max(8, window.innerHeight - 8 - h);
       }
-      setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+      const transformOrigin = popoverOrigin(r, left, top);
+      setPos((prev) => (prev.left === left && prev.top === top && prev.transformOrigin === transformOrigin
+        ? prev : { left, top, transformOrigin }));
     }
     place();
     const observer = panelRef.current ? new ResizeObserver(place) : null;
@@ -62,8 +65,8 @@ export default function Popover({ label, active, summary, children, width = 220,
         <div
           ref={panelRef}
           data-popover-panel="true"
-          className="fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
-          style={{ left: pos.left, top: pos.top, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
+          className="motion-popover fixed rounded-lg border border-border/60 bg-chrome p-2 shadow-overlay"
+          style={{ ...pos, width: width === "auto" ? undefined : width, zIndex: Z.popover }}
         >
           {typeof children === "function" ? children(() => setOpen(false)) : children}
         </div>,

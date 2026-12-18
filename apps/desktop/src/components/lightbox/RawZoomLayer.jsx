@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import api from "../../api";
 import { localFileUrl } from "../../utils/format";
-import { needsRawDetail } from "../lightboxView";
+import { needsRawDetail, rawRegion } from "../lightboxView";
 import LargeImageLayer from "./LargeImageLayer";
 import { drawsOnGpu } from "./largeImage";
 
@@ -18,11 +18,20 @@ export default function RawZoomLayer({ ref, item, hdPath, hdRef, viewRef, viewpo
   const [ready, setReady] = useState(false);
   const [preview, setPreview] = useState(false);
   const [gpuFailed, setGpuFailed] = useState(false);
+  const [patch, setPatch] = useState(null);
+  const patchRef = useRef(null);
   const gpuRef = useRef(null);
   const imageRef = useRef(null);
   const timer = useRef(null);
   const raw = item.image_path;
   const { width, height } = item.image_metadata || {};
+
+  const { width: displayWidth, height: displayHeight } = size;
+
+  function showFull() {
+    setPatch(null);
+    setReady(true);
+  }
 
   // Compare *display* pixels against the decoded HD (sometimes the base,
   // sometimes a late detail layer). Never start a render from a thumbnail.
@@ -30,6 +39,14 @@ export default function RawZoomLayer({ ref, item, hdPath, hdRef, viewRef, viewpo
     const view = viewRef.current;
     if (!view) return;
     gpuRef.current?.paint();
+    if (patch && patchRef.current) {
+      const visible = rawRegion(view, size, viewportRef.current);
+      const covers = visible && visible.x >= patch.x && visible.y >= patch.y
+        && visible.x + visible.w <= patch.x + patch.w && visible.y + visible.h <= patch.y + patch.h;
+      patchRef.current.style.visibility = covers ? "visible" : "hidden";
+      const left = view.tx + patch.x * view.scale, top = view.ty + patch.y * view.scale;
+      patchRef.current.style.transform = `translate3d(${left}px, ${top}px, 0) scale(${view.scale})`;
+    }
     if (imageRef.current) {
       imageRef.current.style.transform = `translate3d(${view.tx}px, ${view.ty}px, 0) scale(${view.scale})`;
     }
@@ -39,6 +56,7 @@ export default function RawZoomLayer({ ref, item, hdPath, hdRef, viewRef, viewpo
       if (wanted) {
         setReady(false);
         setWanted(false);
+        setPatch(null);
         setPreview(false);
         // A drive may have been reconnected since the last attempt.
         setPath(undefined);
@@ -63,13 +81,31 @@ export default function RawZoomLayer({ ref, item, hdPath, hdRef, viewRef, viewpo
   useEffect(() => {
     if (!wanted || path !== undefined) return undefined;
     let cancelled = false;
+    let pending;
     previous = previous.then(async () => {
       if (cancelled) return;
+      if (api.platform === "darwin" && api.has("rawZoomRegion")) {
+        const bounds = { width: displayWidth, height: displayHeight };
+        const region = rawRegion(viewRef.current, bounds, viewportRef.current, 160);
+        if (region && region.w * region.h < displayWidth * displayHeight / 2) {
+          pending = crypto.randomUUID();
+          api.rawZoomRegion({ requestId: pending, assetId: item.asset_id, path: raw, ...bounds, ...region })
+            .then((src) => { if (!cancelled && src) setPatch({ ...region, src }); })
+            .catch(() => {}) // The regular full render is independent.
+            .finally(() => { pending = null; });
+        }
+      }
       const result = await api.rawEditSource({ path: raw, hdPath, width, height, forZoom: true });
-      if (!cancelled) setPath(result?.full ? result.path : null);
-    }).catch(() => { if (!cancelled) setPath(null); });
-    return () => { cancelled = true; };
-  }, [wanted, raw, hdPath, width, height, path]);
+      if (!cancelled) {
+        if (!result?.full) setPatch(null);
+        setPath(result?.full ? result.path : null);
+      }
+    }).catch(() => { if (!cancelled) { setPatch(null); setPath(null); } });
+    return () => {
+      cancelled = true;
+      if (pending) api.rawZoomRegion({ cancel: pending }).catch(() => {});
+    };
+  }, [wanted, raw, hdPath, width, height, path, item.asset_id, displayWidth, displayHeight, viewRef, viewportRef]);
 
   if (!wanted) return null;
   const full = ready && path && !preview;
@@ -79,20 +115,25 @@ export default function RawZoomLayer({ ref, item, hdPath, hdRef, viewRef, viewpo
     : full ? t("lightbox.rawShowPreview") : t("lightbox.rawShowFull");
   return (
     <>
+      {loading && patch && (
+        <img ref={patchRef} data-lightbox-layer="raw-region" src={patch.src} alt="" draggable={false}
+          onLoad={paint} className="pointer-events-none absolute left-0 top-0 max-w-none select-none"
+          style={{ width: patch.w, height: patch.h, transformOrigin: "0 0", visibility: "hidden" }} />
+      )}
       {path && (
         <div className="pointer-events-none absolute inset-0" hidden={preview} data-lightbox-layer="raw">
           {!gpuFailed && drawsOnGpu(item, path, { renderedRaw: true }) ? (
             <LargeImageLayer
               ref={gpuRef} path={path} layerKey={path} viewportRef={viewportRef}
               getView={() => viewRef.current} getSize={() => size}
-              onReady={() => setReady(true)} onFail={() => setGpuFailed(true)}
+              onReady={showFull} onFail={() => setGpuFailed(true)}
             />
           ) : (
             <img
               ref={imageRef} src={localFileUrl(path)} alt="" aria-hidden="true"
               draggable={false} decoding="async" className="absolute left-0 top-0 max-w-none select-none"
               style={{ width: size.width, height: size.height, transformOrigin: "0 0", visibility: ready ? "visible" : "hidden" }}
-              onLoad={() => { paint(); setReady(true); }} onError={() => setPath(null)}
+              onLoad={() => { paint(); showFull(); }} onError={() => { setPatch(null); setPath(null); }}
             />
           )}
         </div>

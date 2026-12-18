@@ -102,7 +102,18 @@ test("the pointer at a bar or an arrow brings the bars out; back on the photo th
   await toCenter();
   await hidden();
 
-  await w().mouse.move(f.left + f.width / 2, f.bottom - 12);
+  // The hidden attribute flips before the fade ends. Start the next
+  // hover with the bottom bar fully hidden, just like the top one.
+  await expect(zoomRow()).toHaveCSS("opacity", "0");
+  const toBottomEdge = () => w().mouse.move(f.left + f.width / 2, f.bottom - 12);
+  await toBottomEdge();
+  await shown();
+  // Move from the filmstrip's exact lower edge (12px margin) to the
+  // revealed zoom row, then check the fully visible bar at the edge too.
+  await zoomRow().hover();
+  await expect(zoomRow()).toHaveCSS("opacity", "1");
+  await toBottomEdge();
+  await nextFrame();
   await shown();
   await expect(zoomRow()).toHaveCSS("opacity", "1");
   await toCenter();

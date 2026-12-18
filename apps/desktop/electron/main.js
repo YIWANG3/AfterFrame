@@ -215,7 +215,10 @@ const stopResidentSidecar = sidecarTransport.stopResident;
 
 // Domain-verb command layer — the only place argv is assembled. IPC handlers
 // and MCP tools both receive this instead of building commands by hand.
-const sidecarCommands = createSidecarCommands(sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot);
+const sidecarCommands = createSidecarCommands(
+  sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot, sidecarTransport.callAsync,
+  (run, thumbnails) => semantic.watchMedia(run, thumbnails),
+);
 
 // Image write-back with the original's EXIF/XMP, and the background-task
 // starters — see ./imageMetadata.js and ./tasks.js. Both reach the ipc/mcp
@@ -244,6 +247,7 @@ const tasks = createTaskStarters({
   onImportStarted: () => services.pipeline?.importStarted(),
   deferUntilImportsEnd: (type, options) => services.pipeline?.deferUntilImportsEnd(type, options),
   onJobResumed: (jobId) => services.pipeline?.jobResumed(jobId),
+  onSemanticIdle: () => services.pipeline?.requestSweep(),
   pinRepaintInput: heldOriginals.pin,
 });
 
@@ -373,6 +377,7 @@ services.set("pipeline", createImportPipeline({
   tasks,
   people: services.people,
   annotation: services.annotation,
+  semantic,
   readAppSettings,
   getCatalogPath: catalog.path,
   announce: (jobId, jobType) => {
@@ -481,7 +486,7 @@ app.whenReady().then(async () => {
 
   // media:// (images; HEIF, PSD and TIFF originals rendered to JPEG on the
   // fly by transcodeToJpeg above) — see ./media/protocol.js.
-  registerMediaProtocol({ protocol, net, allowlist: media, transcodeToJpeg });
+  registerMediaProtocol({ protocol, net, allowlist: media, transcodeToJpeg, noteMediaRead: sidecarTransport.noteMediaRead });
   // Up to 0.5.14 the renders lived in the temp folder, which Windows never empties.
   fs.rm(path.join(os.tmpdir(), "afterframe-heic-cache"), { recursive: true, force: true }, () => {});
   // Compiled copies of the face, pet and depth models that the native helpers

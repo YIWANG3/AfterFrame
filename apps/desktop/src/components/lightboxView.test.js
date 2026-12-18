@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildLightboxSources, compareSource, needsRawDetail, resolveLightboxLogicalSize } from "./lightboxView";
+import { buildLightboxSources, compareSource, needsRawDetail, rawRegion, resolveLightboxLogicalSize } from "./lightboxView";
 
 it("waits until the displayed RAW outgrows its HD, including on a Retina display", () => {
   const hd = { naturalWidth: 2918, naturalHeight: 3888 };
@@ -119,4 +119,15 @@ describe("compareSource", () => {
     expect(compareSource({ asset_type: "image", image_path: "/p/d.jpg", exists_on_disk: false, image_preview_path: "/c/previews/d.jpg" })).toBe("/c/previews/d.jpg");
     expect(compareSource(null)).toBeNull();
   });
+});
+
+it("clips the temporary RAW patch to upright pixels and caps the memory budget", () => {
+  const photo = { width: 8750, height: 11664 };
+  const box = { clientWidth: 1200, clientHeight: 900 };
+  expect(rawRegion({ scale: 1, tx: 80, ty: -11000 }, photo, box, 160))
+    .toEqual({ x: 0, y: 10840, w: 1280, h: 824 });
+  expect(rawRegion({ scale: 2, tx: -1001, ty: -101 }, photo, box))
+    .toEqual({ x: 500, y: 50, w: 601, h: 451 });
+  expect(rawRegion({ scale: 0.2, tx: 0, ty: 0 }, photo, box)).toBeNull();
+  expect(rawRegion({ scale: 1, tx: 1500, ty: 0 }, photo, box)).toBeNull();
 });

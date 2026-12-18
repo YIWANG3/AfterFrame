@@ -380,6 +380,26 @@ export function unchangedGalleryRows(items, changes) {
   return known;
 }
 
+// The desktop sidecar's packed index has the same fields as its regular
+// --gallery-index output. Materialize it only in the renderer, after checking
+// that the user has not already switched views. Web and paged reads use arrays.
+function unpackIndex(text) {
+  const { fields, rows } = JSON.parse(text);
+  if (!rows.length) return [];
+  const width = fields.indexOf("width");
+  const height = fields.indexOf("height");
+  const capture = fields.indexOf("meta_capture_time");
+  const plain = fields.map((_, i) => i).filter((i) => i !== width && i !== height && i !== capture);
+  return rows.map((values) => {
+    const item = {};
+    for (const i of plain) item[fields[i]] = values[i];
+    item.exists_on_disk = !!item.exists_on_disk;
+    item.image_metadata = { width: values[width], height: values[height], capture_time: values[capture] };
+    item.indexed = true;
+    return item;
+  });
+}
+
 // The first zoom reads the index. A refresh keeps its order complete at
 // either size, but only cards on screen need full rows. With a known set
 // of changes, ask for IDs everywhere else, then fill new and changed rows.
@@ -395,8 +415,9 @@ export async function readGalleryRows(browse, { limit, pageSize, expanded, dense
       fullWindow = { start: 0, count: 0 };
     }
   }
-  const page = await browse({ limit: expanded ? -1 : limit, galleryIndex: expanded && !reuse, fullWindow });
+  const result = await browse({ limit: expanded ? -1 : limit, galleryIndex: expanded && !reuse, fullWindow });
   if (!isCurrent()) return null;
+  const page = typeof result === "string" ? unpackIndex(result) : result;
   const complete = page.filter((row) => !row.indexed && !row.id_only);
   const served = page.length; // Advance even when a photo disappears between reads.
   if (!reuse || !fullWindow) return { rows: page, served, complete };

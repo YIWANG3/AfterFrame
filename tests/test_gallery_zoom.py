@@ -84,6 +84,15 @@ class GalleryZoomTest(unittest.TestCase):
 
         args = SimpleNamespace(ids=None, gallery_index=True, full_window=None, limit=180, offset=0)
         compact = _browse_payload(browse, self.catalog, args)
+        args.packed_index = True
+        packed = _browse_payload(browse, self.catalog, args)
+        for values, expected in zip(packed["rows"], compact, strict=True):
+            item = dict(zip(packed["fields"], values, strict=True))
+            item["image_metadata"] = {"width": item.pop("width"), "height": item.pop("height"),
+                                      "capture_time": item.pop("meta_capture_time")}
+            item["indexed"] = True
+            self.assertEqual(item, expected)
+        args.packed_index = False
         self.assertFalse(compact[1]["source_local"])
         self.assertIsNone(compact[1]["preview_path"])
         args.gallery_index = False

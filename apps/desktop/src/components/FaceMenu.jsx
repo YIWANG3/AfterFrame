@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { menuOrigin } from "../ui/surfaces";
 import useDismiss from "../ui/useDismiss";
 import { Z } from "../ui";
 import { createPortal } from "react-dom";
@@ -10,7 +11,7 @@ export default function FaceMenu({ position, items, onClose, testId }) {
   const left = Math.min(position.x, window.innerWidth - 228);
   const top = Math.min(position.y, window.innerHeight - items.length * 30 - 16);
   return createPortal(
-    <div ref={ref} data-testid={testId} className="fixed w-[220px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, zIndex: Z.popover }}>
+    <div ref={ref} data-testid={testId} className="motion-popover fixed w-[220px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ left, top, transformOrigin: menuOrigin(position.x, position.y, left, top), zIndex: Z.popover }}>
       {items.map(({ key, icon: Icon, label, onClick, danger = false }) => (
         <button
           key={key}

@@ -5,17 +5,30 @@ const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, galleryCards } = require("./helpers/app");
 const { sqlite } = require("./helpers/sqlite");
 
+// Cross the drag threshold, then go straight to the end of the text.
+// On parallel Mac runs long drags can stop at an intermediate glyph.
+// Let Chromium paint the selection before releasing the button.
+async function dragTo(w, x, y, steps = 2) {
+  await w.mouse.down();
+  try {
+    await w.mouse.move(x, y, { steps });
+    await w.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  } finally {
+    await w.mouse.up();
+  }
+}
+
 async function dragText(w, element) {
   await expect(element).toBeVisible();
   await element.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-  const { left, right, y } = await element.evaluate((el) => {
+  const { left, right, y, steps } = await element.evaluate((el) => {
     if (el.matches("input, textarea")) {
       const box = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       const y = el.matches("textarea")
         ? box.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2
         : box.top + box.height / 2;
-      return { left: box.left + parseFloat(style.paddingLeft), right: box.right - 8, y };
+      return { left: box.left + parseFloat(style.paddingLeft), right: box.right - 8, y, steps: 8 };
     }
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -25,9 +38,7 @@ async function dragText(w, element) {
     return { left: box.left, right: Math.min(box.right, box.left + 90), y: box.top + box.height / 2 };
   });
   await w.mouse.move(left + 1, y);
-  await w.mouse.down();
-  await w.mouse.move(right - 1, y, { steps: 8 });
-  await w.mouse.up();
+  await dragTo(w, right - 1, y, steps);
   return element.evaluate((el) => el.matches("input, textarea")
     ? el.value.slice(el.selectionStart, el.selectionEnd)
     : window.getSelection().toString());
@@ -139,9 +150,7 @@ test("details copy as text in both panels, with normal clicks and photo copy pre
     const from = await folder.boundingBox();
     const to = await source.boundingBox();
     await w.mouse.move(from.x + 2, from.y + from.height / 2);
-    await w.mouse.down();
-    await w.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 12 });
-    await w.mouse.up();
+    await dragTo(w, to.x + to.width - 2, to.y + to.height / 2, 12);
     const selectedText = () => w.evaluate(() => window.getSelection().toString());
     expect(await selectedText()).toContain(await folder.innerText());
     expect(await selectedText()).toContain("001-red.jpg");

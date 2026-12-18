@@ -1,9 +1,9 @@
-// App-wide (catalog-independent) settings the Settings window reads and
-// writes: the cache folders it can open, preview generation, the user's
-// keyboard shortcuts and whether the menu shows them as accelerators.
+// Settings for preview generation, caches, shortcuts and menu accelerators,
+// plus a read-only view of the active catalog and shared files.
 
 const path = require("node:path");
 const fs = require("node:fs");
+const { createStorageReader } = require("../catalogStorage");
 const { sanitizeOverrides: sanitizeShortcutOverrides } = require("../../shared/shortcuts.mjs");
 
 // The caches a user may want to clear by hand, under userData.
@@ -23,11 +23,15 @@ function register({
   ipcMain,
   shell,
   getUserDataPath,
+  catalog,
   readAppSettings,
   updateAppSettings,
   platform = process.platform,
   appShell: { installMenu, setMenuAccelerators },
 }) {
+  const storage = createStorageReader(() => catalog.path(), getUserDataPath, cacheDirs);
+  ipcMain.handle("app:catalog-storage", storage);
+
   // Open an app cache directory in Finder / Explorer (for manual cleanup).
   ipcMain.handle("app:open-cache-dir", (_event, kind) => {
     const dir = cacheDirs(getUserDataPath())[kind];

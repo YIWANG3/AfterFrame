@@ -61,6 +61,11 @@ test("zooming a RAW past its embedded preview reveals full detail at the same po
 
     // A decode started on this photo may finish after the user zooms out.
     await app.evaluate(({ ipcMain }) => {
+      // A deterministic patch keeps this race independent of the test
+      // machine's installed camera decoders and whether its cache is warm.
+      ipcMain.removeHandler("workspace:raw-zoom-region");
+      ipcMain.handle("workspace:raw-zoom-region", () =>
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==");
       const render = ipcMain._invokeHandlers.get("workspace:raw-edit-source");
       ipcMain.removeHandler("workspace:raw-edit-source");
       ipcMain.handle("workspace:raw-edit-source", async (...args) => {
@@ -72,8 +77,20 @@ test("zooming a RAW past its embedded preview reveals full detail at the same po
     await viewport.dblclick();
     await expect(toggle).toHaveText("Developing RAW…");
     await expect.poll(() => app.evaluate(() => !!globalThis.finishZoom)).toBe(true);
+    const patch = viewport.locator("[data-lightbox-layer=raw-region]");
+    if (process.platform === "darwin") {
+      await expect(patch).toBeVisible();
+      const box = await viewport.boundingBox();
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await window.mouse.move(center.x, center.y);
+      await window.mouse.down();
+      await window.mouse.move(center.x + 250, center.y, { steps: 5 });
+      await window.mouse.up();
+      await expect(patch).toBeHidden();
+    }
     await viewport.dblclick();
     await expect(toggle).toHaveCount(0);
+    await expect(patch).toHaveCount(0);
     await app.evaluate(() => globalThis.finishZoom());
 
     // If a drive goes away after the HD loaded, never claim it is full detail.
