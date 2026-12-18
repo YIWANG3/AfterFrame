@@ -2,8 +2,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer } from "./layerRaster";
-import { GRADIENT_ANGLE, createDefaultLayer, createOverlayLayer } from "../textState";
+import { beginLayer, drawWash, finishLayer, lineBaselines, pictureBox, pictureOf, rasterLayer, textFill } from "./layerRaster";
+import { GRADIENT_ANGLE, PRESETS, applyPreset, createDefaultLayer, createOverlayLayer } from "../textState";
+import { parseCssColor } from "./canvasHelpers";
 import { recorder } from "./testing/recordingContext";
 
 // What drawLayersOnCanvas drew at R5's C1, call by call, for each kind of layer: R5's C2
@@ -110,6 +111,49 @@ describe("a gradient that says no angle", () => {
     expect(GRADIENT_ANGLE).toBe(90);
     expect(drawnWith(none)).toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: GRADIENT_ANGLE })));
     expect(drawnWith(none)).not.toEqual(drawnWith(text({ text: "Fade", ...fields, [angle]: 30 })));
+  });
+});
+
+// textFill is how rasterText paints a text's fill, and editedLook decides by it (R5's C5c):
+// the colour "transparent" (the Ghost preset's fill) is painted clear at any opacity since
+// main's #662 (hexToRgba), so textFill gives it none, or a typed Ghost lost its stroke too.
+describe("textFill, a text's fill as rasterText paints it", () => {
+  const ghost = applyPreset(text({ text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
+
+  it("gives the colour \"transparent\" an opacity of 0 whatever it is given, solid or a gradient's end; any other its own, 100 where it has none", () => {
+    expect([ghost.fillColor, ghost.fillOpacity]).toEqual(["transparent", 100]);
+    expect(textFill(ghost)).toEqual({ gradient: false, stops: [{ color: "transparent", opacity: 0 }] });
+    expect(textFill({ type: "text", fillColor: "transparent" }).stops).toEqual([{ color: "transparent", opacity: 0 }]);
+    expect(textFill(text({ fillColor: "#ffffff", fillOpacity: 40 })).stops).toEqual([{ color: "#ffffff", opacity: 40 }]);
+    expect(textFill({ type: "text", fillColor: "#ffffff" }).stops).toEqual([{ color: "#ffffff", opacity: 100 }]);
+    expect(textFill({ type: "text" }).stops).toEqual([{ color: undefined, opacity: 100 }]);
+    expect(textFill(text({ fillMode: "gradient", gradientFrom: "transparent", gradientTo: "#d2a05a", gradientToOpacity: 70 }))).toEqual({
+      gradient: true, stops: [{ color: "transparent", opacity: 0 }, { color: "#d2a05a", opacity: 70 }],
+    });
+  });
+
+  // What the offscreen's fill is set to before its glyphs: a colour, or a gradient's stops.
+  const fillPainted = (log) => {
+    const glyphs = log.findIndex(([, method]) => method === "fillText");
+    const [, , style] = log.slice(0, glyphs).filter(([on, key]) => on !== "c0.ctx" && key === "fillStyle").at(-1);
+    return /^g\d+$/.test(style) ? log.filter(([on, method]) => on === style && method === "addColorStop").map(([, , , color]) => color) : [style];
+  };
+
+  it("is what rasterText paints: each stop at the opacity textFill gives it, \"transparent\" clear", () => {
+    const cases = [
+      [ghost, ["rgba(0,0,0,0)"]],
+      [text({ text: "Half", fillMode: "gradient", gradientFrom: "transparent", gradientTo: "#d2a05a", gradientToOpacity: 70 }), ["rgba(0,0,0,0)", "rgba(210,160,90,0.7)"]],
+      [text({ text: "Both", fillMode: "gradient", gradientFrom: "transparent", gradientTo: "transparent" }), ["rgba(0,0,0,0)", "rgba(0,0,0,0)"]],
+      [text({ text: "White", fillColor: "#ffffff", fillOpacity: 60 }), ["rgba(255,255,255,0.6)"]],
+      [text({ text: "Black", fillColor: undefined }), ["rgba(0,0,0,1)"]],
+    ];
+    for (const [layer, painted] of cases) {
+      const { r, ctx, pictures, from } = recording();
+      drawLayersOnCanvas(ctx, W, H, [layer], pictures);
+      const seen = fillPainted(r.log.slice(from));
+      expect(seen, layer.text).toEqual(painted);
+      expect(seen.map((color) => Math.round(parseCssColor(color).opacity * 1000) / 10), layer.text).toEqual(textFill(layer).stops.map(({ opacity }) => opacity));
+    }
   });
 });
 

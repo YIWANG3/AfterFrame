@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CLEAR_FILL_MOST, editedLook, fillNearlyClear } from "./editedLook";
-import { createDefaultLayer } from "../textState";
+import { applyPreset, createDefaultLayer, PRESETS } from "../textState";
 
 // A text with every effect on: a shadow, a glow and a stroke (and a gradient stroke's
 // fields), over a solid fill, a background, an underline and a strike-through.
@@ -80,5 +80,55 @@ describe("editedLook (R5's C5c)", () => {
   it("gives a nearly clear text with a stroke and no shadow or glow as it is: nothing taken off", () => {
     const ghost = full({ fillOpacity: 0, shadow: false, glow: false });
     expect(editedLook(ghost)).toBe(ghost);
+  });
+
+  // The colour "transparent" (the Ghost preset's fill, textState.js) is painted clear at any
+  // opacity since main's #662 (hexToRgba): nearly clear, as layerRaster's textFill reads it, or
+  // a typed Ghost would show nothing of its words (its fill clear, its stroke taken off).
+  it("keeps the stroke of a solid fill whose colour is \"transparent\", at an opacity of 100 or none; its shadow and glow off", () => {
+    for (const fillOpacity of [100, undefined, 50]) {
+      const layer = full({ fillColor: "transparent", fillOpacity });
+      const look = editedLook(layer);
+      expect(fillNearlyClear(layer), `fillOpacity ${fillOpacity}`).toBe(true);
+      expect([look.shadow, look.glow, look.strokeEnabled], `fillOpacity ${fillOpacity}`).toEqual([false, false, true]);
+    }
+    // The preset as a text is given it: no shadow, no glow, so nothing taken off.
+    const ghost = applyPreset(createDefaultLayer({ id: "g", text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
+    expect([ghost.fillColor, ghost.fillOpacity, ghost.strokeEnabled, ghost.shadow, !!ghost.glow]).toEqual(["transparent", 100, true, false, false]);
+    expect(fillNearlyClear(ghost)).toBe(true);
+    expect(editedLook(ghost)).toBe(ghost);
+  });
+
+  it("reads a gradient's end whose colour is \"transparent\" as clear: with an opaque end it is not nearly clear, both ends so it is", () => {
+    const gradient = (gradientFrom, gradientTo, more = {}) => full({
+      fillMode: "gradient", fillColor: "#ffffff", fillOpacity: 100, gradientFrom, gradientTo, gradientFromOpacity: 100, gradientToOpacity: 100, ...more,
+    });
+    const cases = [
+      ["transparent", "#ffffff", {}, false], ["#ffffff", "transparent", {}, false],
+      ["transparent", "transparent", {}, true],
+      ["transparent", "transparent", { gradientFromOpacity: undefined, gradientToOpacity: undefined }, true],
+      ["transparent", "#ffffff", { gradientToOpacity: 10 }, true], ["transparent", "#ffffff", { gradientToOpacity: 11 }, false],
+      // A solid fill's colour is not the gradient's.
+      ["#ffffff", "#000000", { fillColor: "transparent" }, false],
+    ];
+    for (const [from, to, more, kept] of cases) {
+      const layer = gradient(from, to, more);
+      const what = `gradient ${from} → ${to} ${JSON.stringify(more)}`;
+      expect(fillNearlyClear(layer), what).toBe(kept);
+      expect(editedLook(layer).strokeEnabled, what).toBe(kept);
+    }
+    // Nor are a gradient's ends a solid fill's.
+    expect(fillNearlyClear(full({ fillMode: "solid", fillColor: "#ffffff", gradientFrom: "transparent", gradientTo: "transparent" }))).toBe(false);
+  });
+
+  it("reads an opaque fill as before: a colour, or none (drawn black), at an opacity of 100 or none", () => {
+    for (const fillColor of ["#ffffff", "#000000", undefined, ""]) {
+      for (const fillOpacity of [100, undefined]) {
+        const layer = full({ fillColor, fillOpacity });
+        const what = `${JSON.stringify(fillColor)} at ${fillOpacity}`;
+        expect(fillNearlyClear(layer), what).toBe(false);
+        expect(editedLook(layer).strokeEnabled, what).toBe(false);
+      }
+    }
   });
 });

@@ -14,18 +14,26 @@ const PREVIEW_MAX_EDGE = 2200;
 export const MAX_CANVAS_EDGE = 4096;
 export const MAX_CANVAS_PIXELS = 16e6;
 
+/** The alpha hexToRgba paints `color` at when asked for `alpha`, on the scale it is given
+ *  in (0 to 1, or a layer's 0 to 100): none for "transparent", else `alpha`. What decides
+ *  by how clear a colour is drawn reads it here (layerRaster's textFill, R5), so that it
+ *  and the paint agree. */
+export function paintedAlpha(color, alpha) {
+  return color === "transparent" ? 0 : alpha;
+}
+
 export function hexToRgba(hex, alpha = 1) {
   // "transparent" is a legal fillColor (the Ghost preset, textState.js): no colour at
-  // any alpha. Parsed as hex it would be rgba(NaN,…), which the browser drops; black at
-  // `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters black on the stage
-  // and in the saved file.
-  if (hex === "transparent") return "rgba(0,0,0,0)";
-  if (!hex) return `rgba(0,0,0,${alpha})`;
+  // any alpha (paintedAlpha). Parsed as hex it would be rgba(NaN,…), which the browser
+  // drops; black at `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters
+  // black on the stage and in the saved file.
+  const a = paintedAlpha(hex, alpha);
+  if (!hex || hex === "transparent") return `rgba(0,0,0,${a})`;
   const h = String(hex).replace("#", "");
   const r = parseInt(h.substring(0, 2), 16);
   const g = parseInt(h.substring(2, 4), 16);
   const b = parseInt(h.substring(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
+  return `rgba(${r},${g},${b},${a})`;
 }
 
 // Parse a CSS color (#rgb / #rrggbb / #rrggbbaa / rgb() / rgba()) into

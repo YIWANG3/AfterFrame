@@ -22,7 +22,7 @@
 // Units are the target's px; a layer's places are fractions of the target, its sizes
 // against a target 1920 px wide (drawables.js).
 
-import { angledGradientAbout, drawScrim, hexToRgba, scratchCanvasWith } from "./canvasHelpers";
+import { angledGradientAbout, drawScrim, hexToRgba, paintedAlpha, scratchCanvasWith } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase } from "../textState";
 import { drawPressed, pressShadows, pressedBox, stickerShadows, textShadows } from "./layerShadows";
@@ -301,20 +301,17 @@ export function shadowsOf(layer, W) {
 
 /**
  * A text's fill as rasterText paints it: a gradient's two ends (`gradient`) or its one
- * colour, each `{ color, opacity }`, its opacity 0 to 100 (100 where it has none). The one
- * reading of it: editedLook's fillNearlyClear reads how clear it is drawn here.
+ * colour, each `{ color, opacity }`, its opacity 0 to 100 as it is painted: the layer's (100
+ * where it has none), and none for the colour "transparent" (the Ghost preset's fill), which
+ * hexToRgba paints clear at any alpha (its paintedAlpha). The one reading of it: editedLook's
+ * fillNearlyClear reads how clear it is drawn here.
  */
 export function textFill(layer) {
+  const stop = (color, opacity) => ({ color, opacity: paintedAlpha(color, opacity ?? 100) });
   if (layer.fillMode === "gradient") {
-    return {
-      gradient: true,
-      stops: [
-        { color: layer.gradientFrom, opacity: layer.gradientFromOpacity ?? 100 },
-        { color: layer.gradientTo, opacity: layer.gradientToOpacity ?? 100 },
-      ],
-    };
+    return { gradient: true, stops: [stop(layer.gradientFrom, layer.gradientFromOpacity), stop(layer.gradientTo, layer.gradientToOpacity)] };
   }
-  return { gradient: false, stops: [{ color: layer.fillColor, opacity: layer.fillOpacity ?? 100 }] };
+  return { gradient: false, stops: [stop(layer.fillColor, layer.fillOpacity)] };
 }
 
 // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
