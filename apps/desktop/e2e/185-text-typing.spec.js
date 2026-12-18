@@ -11,8 +11,9 @@
 // no frame shows the words as they were once it is done, a text pinned at its right grows
 // to its left, and a text ending in a line break has a box as tall as the canvas draws it.
 // ⌘Z takes back the typing whole also where the page measures the words at each key (13).
-// From R5's C5c (14 to 17) a text typed in is drawn without its shadow, glow and stroke until
-// it is done, as Sketch does (a clear fill keeps its stroke), in a frame too.
+// From R5's C5c (14 to 18) a text typed in is drawn without its shadow, glow and stroke until
+// it is done, as Sketch does (a clear fill keeps its stroke), in a frame too, and one changed
+// meanwhile (an agent, a panel number scrubbed) is drawn once it is done.
 // R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
@@ -285,7 +286,7 @@ const around = (a, b, pad) => {
 // 4.3's looks: Inter in the middle, the Typewriter preset (textState's PRESETS), all caps, two
 // lines to the right, turned, Playfair Display, Caveat. Each: [what, its fields, typed]. None
 // has a shadow, a glow or a stroke: from R5's C5c those are not drawn while it is typed in
-// (14 to 17).
+// (14 to 18).
 const LOOKS = [
   ["Inter, centred", { text: "Hello", fontFamily: "Inter" }, " world"],
   ["Typewriter", {
@@ -870,7 +871,7 @@ test("13: ⌘Z while typing in a frame's EXIF line, measured at each key, takes 
   expect(await steps()).toEqual(before);
 });
 
-// ── 14 to 17: a text typed in drawn without its effects (R5's C5c) ───────────────
+// ── 14 to 18: a text typed in drawn without its effects (R5's C5c) ───────────────
 
 // The owner's decision of 2026-12-16 (「打字的时候可以完全不用显示效果，确认了再显示？」, its
 // details as Sketch and Figma have them): from the moment a text is typed in until it is done,
@@ -1019,8 +1020,9 @@ test("16: effects turned on while a text is typed in are in the document at once
     await caretHidden(true);
     await typeIn("t");
     await ctx.window.keyboard.type(" world");
-    // As an undo, a redo or an agent (MCP) would: the text keeps the focus (a click on the
-    // panel's switch takes it, which ends the typing).
+    // As an agent (MCP) would: the text keeps the focus. A click on the panel's switch takes
+    // it, which ends the typing; a panel number scrubbed does not (18). ⌘Z and ⇧⌘Z are the
+    // editor's own while it is typed in (they take back its words, 1).
     await backdoor("setTestLayers", [{ ...plain, ...FX }]);
     await ctx.window.mouse.move(2, 2);
     await settled();
@@ -1078,4 +1080,49 @@ test("17: in a frame (bar-id, on the export's lattice) too: without them while t
   } finally {
     await caretHidden(false);
   }
+});
+
+test("18: a panel number scrubbed while a text is typed in (its stroke's width) keeps it typed in: in the document at once, drawn once it is left", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await putLayers([fxText("t")]);
+  await still();
+  const area = await fxArea("t");
+  const before = await inkAt("18 before", area);
+  allThere(before, "before");
+  // The Stroke section's width: a field scrubbed by a drag (ui/NumberInput's), whose press
+  // leaves the focus where it is.
+  const width = ctx.window.locator('[data-editor-section="Stroke"] input[type="number"]').first();
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    await ctx.window.keyboard.type(" world");
+    await width.scrollIntoViewIfNeeded();
+    await expect(width).toHaveValue(String(FX.strokeWidth));
+    const box = await width.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await ctx.window.mouse.move(x, y);
+    await ctx.window.mouse.down();
+    await ctx.window.mouse.move(x + 12, y, { steps: 12 });
+    await ctx.window.mouse.up();
+    await expect(editorOf("t"), "still typed in").toBeFocused();
+    expect((await layerOf("t")).strokeWidth, "the document has it at once").toBe(FX.strokeWidth + 12);
+    // The keys still go to the editor.
+    await ctx.window.keyboard.type("!");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect((await layerCanvas()).drafts).toEqual({ t: "Hello world!" });
+    expect(await inkAt("18 scrubbed while typed in", area), "not drawn while typed in").toEqual(NONE);
+    // Left with Escape: its words as they were, its stroke as scrubbed.
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
+  expect(await layerOf("t")).toMatchObject({ text: "Hello", strokeWidth: FX.strokeWidth + 12 });
+  await still();
+  const left = await inkAt("18 left", area);
+  allThere(left, "left");
+  expect(left.stroke, "drawn with its stroke as scrubbed: wider than before").toBeGreaterThan(before.stroke);
 });
