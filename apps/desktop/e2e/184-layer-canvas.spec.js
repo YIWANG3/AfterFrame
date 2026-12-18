@@ -1577,6 +1577,18 @@ test("13 (turned): past the cap, a text turned 30° is a piece of the view, shar
   await backdoor("setTestLayers", []);
 });
 
+// The Riso preset (textState.js PRESETS): a near-white fill over a hard red shadow, 5, 5, no
+// blur, too sharp to come from the stand-in (R5's C6 path 2: pressed for each piece). Its
+// shadow at W is as sharp as its glyphs: the glyphs' limits over both.
+const RISO = { fillColor: "#fffdf5", shadow: true, shadowColor: "#e03616", shadowOpacity: 90, shadowX: 5, shadowY: 5, shadowBlur: 0 };
+test("13 (Riso): past the cap, a text with a hard shadow is a piece of the view, its shadow pressed for it: sharp zoomed in", async () => {
+  test.setTimeout(180_000);
+  await pastTheCap((k) => [glyphsText("past", k, { ...RISO, shadowX: 5 * k, shadowY: 5 * k })]);
+  await expectPiece("past", "Riso, zoomed in");
+  await expectSharp("past", "glyphs", "Riso, zoomed in");
+  await backdoor("setTestLayers", []);
+});
+
 // A sticker drawn as many px as its picture has (PAST_W / W of the stage's width), so that
 // neither the reference nor the stage draws it larger than it is: a checker of 80 px squares,
 // 6400 × 1600, with a white outline 24 px wide. Past the cap whole by 1.58.
