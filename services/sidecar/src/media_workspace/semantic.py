@@ -9,6 +9,7 @@ import hashlib
 import heapq
 import json
 import os
+import re
 import sqlite3
 from functools import cache
 from importlib.util import find_spec
@@ -324,6 +325,35 @@ def _within_view(connection: sqlite3.Connection, scope: dict) -> tuple[str, list
     )""", params
 
 
+# Strip a request only at the start. Words like "photo", "show" and
+# "找" inside the scene can themselves describe what is in the picture.
+_EN_REQUEST = re.compile(
+    r"(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:show\s+me|find(?:\s+me)?|search\s+for|i(?:['’]d\s+like|\s+want)\s+to\s+see)\s+",
+    re.IGNORECASE,
+)
+_EN_PHOTOS = re.compile(r"(?:(?:all|some|a)\s+)?(?:my\s+)?(?:photos?|pictures?|images?)\s+of\s+", re.IGNORECASE)
+_ZH_REQUEST = re.compile(
+    r"(?:(?:能不能|能否|可以)?请?(?:帮我|给我|为我|我想)(?:查找|搜索|搜|找一找|找出?)|"
+    r"请?(?:查找|搜一下|找一下|找一找|找出|找(?=一张|几张|所有|全部|图库|相册)))"
+    r"(?:一下)?\s*(?:在?(?:我的)?(?:图库|相册)[里中]的?)?(?:所有的?|全部的?|一张|几张)?\s*"
+)
+_ZH_PHOTOS = re.compile(r"的(?:照片|相片|图片|图)$")
+
+
+def _visual_query(scene: str) -> str:
+    """Keep the subject within CLIP's token budget without changing the displayed query or filters."""
+    text = scene.rstrip("？?！!。 ")
+    if match := _EN_REQUEST.match(text):
+        photos = _EN_PHOTOS.match(text, match.end())
+        subject = text[(photos or match).end():]
+    elif match := _ZH_REQUEST.match(text):
+        subject = _ZH_PHOTOS.sub("", text[match.end():]).strip()
+    else:
+        return scene
+    return subject if any(char.isalnum() for char in subject) else scene
+
+
 def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
     return search_result(connection, query, scope=scope)["ids"]
 
@@ -371,7 +401,7 @@ def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | N
         if not first:
             return {"ids": [], "hasIndex": has_index(), "scored": False}
         scored = False
-        target = Encoder().text(scene)
+        target = Encoder().text(_visual_query(scene))
 
         def scores():
             nonlocal scored

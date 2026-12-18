@@ -72,6 +72,39 @@ test("strong matches can be empty and the wider search remains available", async
   }
 });
 
+test("conversational descriptions keep the user's wording and find the same subject offline", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-phrasing" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    const request = "Could you please show me all my pictures of a self portrait of Van Gogh?";
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    await dialog.getByRole("checkbox", { name: "Only show strong matches" }).check();
+    await dialog.getByRole("textbox").fill(request);
+    await dialog.getByRole("textbox").press("Enter");
+    await expect(w.getByTestId("gallery-title")).toHaveText("“" + request + "”", { timeout: 30_000 });
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches");
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    const rank = async (semantic) => {
+      const result = await callToolOk(mcpPort, "search_assets", { semantic });
+      return result.assets.map((asset) => asset.stem);
+    };
+    const direct = await rank("蓝色夜空下的铁塔");
+    expect(direct[0]).toContain("IMG_0695");
+    expect(await rank("能不能帮我找一下图库里所有蓝色夜空下的铁塔的照片？")).toEqual(direct);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("keyword search still works with no model and a failed or cancelled offline import leaves no weights", async () => {
   const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "semantic-absent" });
   try {
