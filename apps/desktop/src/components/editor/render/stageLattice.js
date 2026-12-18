@@ -18,12 +18,16 @@ export const RESIZE_SETTLE_MS = 150;
  *  apart from canvasHelpers' MAX_CANVAS_PIXELS, which is each picture's, each piece's of the
  *  view and the artboard's and its window's (they stay within 16 MP). 24 MP since R5's C6c (the
  *  owner's 「提到 2400 万」, 2026-12-18; 16 MP before, R5's plan 4.1): the editor full screen on
- *  a 6K Pro Display XDR at DPR 2 (a viewport of about 19.5 MP) or a Studio Display at "More
- *  Space" (about 22.2 MP) is drawn at the screen's density, and the framed stage is on the
- *  export's lattice there; an 8K at DPR 2 (about 32 MP) is still drawn lower. The cost is only
- *  there: the backing 78 or 89 MB, not 64 (R5's C6 plan; read at C6c on a page emulated at
- *  DPR 2, 30 layers in a frame: 79.4 MB at 3008 × 1692 css, 89.9 MB at 3200 × 1800, 64.0 at
- *  16 MP, and all the page's canvases 19 and 32 MiB more). */
+ *  a 6K Pro Display XDR at DPR 2 (a viewport of about 19.8 MP) or a Studio Display at "More
+ *  Space" (about 22.5 MP, 6.3 % under 24) is drawn at the screen's density, and the framed
+ *  stage is on the export's lattice there; an 8K at DPR 2 (about 32 MP) is still drawn lower.
+ *  The cost is on viewports past 16 MP at their DPR only: the backing up to 96 MB, not 64 (read
+ *  at C6c on a page emulated at DPR 2, 30 layers in a frame: 79.4 MB at 3008 × 1692 css, 89.9
+ *  MB at 3200 × 1800, and all the page's canvases 19 and 32 MiB more; 96.0 MB at 3600 × 2200,
+ *  as at any viewport at or past 24 MP). There the pictures, made at the screen's density, take
+ *  more of the compositor's maxBytes, and a framed artboard at the fit past 4096 px wide on the
+ *  lattice, or off it past 24 MP, gets a window over it (PlanCanvas): R5's PR says what that
+ *  costs. */
 export const LAYER_CANVAS_PIXELS = 24e6;
 
 /** The stage's width in the screen's px: the output's box on screen (css px) at `dpr`. */
