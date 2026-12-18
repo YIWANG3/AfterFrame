@@ -471,6 +471,89 @@ describe("LayerCanvas", () => {
     // The canvas's corner: the stage's (0.25, 10) moved to the next whole screen px (0.5, 10).
     expect(nodes).toEqual([{ id: "t", drawn: true, occluded: false, density: 1200, box: { x: 200.5, y: 160, width: 40, height: 20 } }]);
   });
+  // R5's C6: a node past its cap is a piece made once what it needs has stood still; the
+  // compositor says how long that is (stillIn), by the clock the canvas gives it (view.now).
+  describe("a piece waiting to be still", () => {
+    it("gives the compositor the draw's clock, draws again once stillIn has passed, not settled meanwhile", async () => {
+      const nodes = [{ id: "t", layer: text }];
+      const from = performance.now();
+      await show({ nodes });
+      expect(views()[0].now).toBe(from);
+      comp.answer({ stillIn: 120 });
+      await show({ nodes, rect: { x: 120.3, y: 50.2, width: 600.4, height: 400.3 } });
+      expect(views()[1].now).toBe(from);
+      expect(handle.stats().settled).toBe(false);
+      comp.answer({ stillIn: 0 });
+      await wait(119);
+      expect(views()).toHaveLength(2);
+      await wait(1);
+      expect(views()).toHaveLength(3);
+      expect(views()[2].now).toBe(from + 120);
+      expect(handle.stats().settled).toBe(true);
+      await wait(500);
+      expect(views()).toHaveLength(3);
+    });
+
+    it("draws again at the later of stillIn and what is held, on one timer", async () => {
+      const at = (scale) => [{ id: "s", layer: outlined(scale) }];
+      await show({ nodes: at(0.2) });
+      // Held 150 ms (a sticker with an outline resized), a piece waiting 60: once, at 150.
+      comp.answer({ stillIn: 60 });
+      await show({ nodes: at(0.25), resizing: "s" });
+      comp.answer({ stillIn: 0 });
+      await wait(149);
+      expect(views()).toHaveLength(2);
+      await wait(1);
+      expect(views()).toHaveLength(3);
+      expect(views()[2].hold).toBe(null);
+      // A piece waiting 140 with nothing held for longer: at 140.
+      comp.answer({ stillIn: 140 });
+      await show({ nodes: at(0.25), rect: { x: 130.3, y: 50.2, width: 600.4, height: 400.3 } });
+      comp.answer({ stillIn: 0 });
+      await wait(139);
+      expect(views()).toHaveLength(4);
+      await wait(1);
+      expect(views()).toHaveLength(5);
+      await wait(300);
+      expect(views()).toHaveLength(5);
+    });
+
+    it("mounted again at once (StrictMode), sets its timer again from the compose of the second mount", async () => {
+      comp.answer({ stillIn: 100 });
+      await show({ nodes: [{ id: "t", layer: text }] }, true);
+      const composed = views().length;
+      expect(handle.stats().settled).toBe(false);
+      comp.answer({ stillIn: 0 });
+      await wait(99);
+      expect(views()).toHaveLength(composed);
+      await wait(1);
+      expect(views()).toHaveLength(composed + 1);
+      expect(handle.stats().settled).toBe(true);
+    });
+
+    it("says each node's piece (where it is in css px of the page), whether drawn from one, covered, its stand-in and whether it fits; and the compositor's counts of them", async () => {
+      comp.answer({
+        nodes: [{
+          id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 },
+          piece: { x: 100, y: 60, width: 1000, height: 600 }, cut: true, covered: false, standIn: "drawn", fits: false,
+        }, { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0, y: 0, width: 10, height: 10 }, piece: null, cut: false, covered: null, standIn: null, fits: true }],
+        pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1,
+      });
+      await show({ nodes: [{ id: "t", layer: text }, { id: "u", layer: { ...text, id: "u" } }] });
+      const stats = handle.stats();
+      expect(stats.nodes).toEqual([
+        {
+          id: "t", drawn: true, occluded: false, density: 1200, box: { x: 200.5, y: 160, width: 40, height: 20 },
+          piece: { x: 50.5, y: 40, width: 500, height: 300 }, cut: true, covered: false, standIn: "drawn", fits: false,
+        },
+        { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0.5, y: 10, width: 5, height: 5 }, piece: null, cut: false, covered: null, standIn: null, fits: true },
+      ]);
+      expect(stats).toMatchObject({ pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1 });
+      // The output's box as composed, in the canvas's px.
+      expect(stats.target).toEqual({ x: 200, y: 100, width: 1201, height: 801 });
+    });
+  });
+
   // R5's C5: the text typed in.
   describe("the text typed in", () => {
     const translateOf = (el) => el.style.translate.split(" ").map((v) => Number.parseFloat(v));

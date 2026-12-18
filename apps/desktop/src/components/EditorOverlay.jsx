@@ -396,8 +396,10 @@ export default function EditorOverlay({
   // kept from one tool to the next (G17) as LayerCanvas comes and goes, the stickers' from
   // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
   // unmounted: in the next task, so that StrictMode's mounting it again keeps them.
+  // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
+  // zoom.
   const layerCompositorRef = useRef(null);
-  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache });
+  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache, pieces: true });
   const layerCompositor = layerCompositorRef.current;
   useEffect(() => {
     if (!open) layerCompositor.release();

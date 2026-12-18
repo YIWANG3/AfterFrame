@@ -397,7 +397,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
  *   ref         gets { canvas, stats(), trace(on), draft(id, text, from) }: stats() is
  *               getLayerCanvas's (`view`: the output's box as it is drawn, on the page, css
- *               px; not settled while `settled` is false); draft() the words typed in text
+ *               px; `target`: that box as it was composed, in the canvas's px; not settled
+ *               while `settled` is false); draft() the words typed in text
  *               `id` drawn now (null: the document's again; `from` as the compositor's
  *               setDraft has it); trace(true)
  *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
@@ -421,9 +422,11 @@ export function LayerCanvas({
   // `settled` as the last draw had it: its turning true is the zoom's end (R5's C5b).
   const settledRef = useRef(settled);
   // The draw once what is held has been still (settle), the next frame's while there are
-  // pictures still to make (frame), until when the output's size is held (zoomUntil), and
-  // until when it is panned (panUntil: the compositor's `panning`).
-  const timers = useRef({ settle: null, frame: null, zoomUntil: 0, panUntil: 0 });
+  // pictures still to make (frame), until when the output's size is held (zoomUntil), until
+  // when it is panned (panUntil: the compositor's `panning`), and until when what heldNow
+  // holds is (heldUntil: the settle draw is at the later of that and the compositor's
+  // stillIn, one timer, R5's C6).
+  const timers = useRef({ settle: null, frame: null, zoomUntil: 0, panUntil: 0, heldUntil: 0 });
   // When each node's size last changed, for those held while it does: id → [size, at].
   const sizes = useRef(new Map());
   const loading = useRef(new Set());
@@ -518,6 +521,7 @@ export function LayerCanvas({
       }
     }
     for (const id of [...sizes.current.keys()]) if (!seen.has(id)) sizes.current.delete(id);
+    timers.current.heldUntil = now + wait;
     if (wait > 0) later(wait);
     return all ? true : held.size ? held : null;
   }
@@ -562,11 +566,15 @@ export function LayerCanvas({
     const depthOn = depth && {
       field: depth.field, feather: depth.feather, placement: depth.placement, ...depthOnTarget(depth, depth.planSize, view.width, view.height),
     };
+    // `now`: the clock the compositor's still rule counts by (R5's C6), this draw's.
     const { rasters } = compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
-      panning: now < timers.current.panUntil, editing: typed,
+      panning: now < timers.current.panUntil, editing: typed, now,
     });
-    const { queued, waiting, nodes: drawn, drafts } = compositor.stats();
+    const { queued, waiting, nodes: drawn, drafts, stillIn = 0 } = compositor.stats();
+    // A piece waits for what it needs to stand still (R5's C6): drawn again once it has, or
+    // once what is held is no longer, the later (`later` keeps one timer).
+    if (stillIn > 0) later(Math.max(stillIn, timers.current.heldUntil - now));
     const trace = traceRef.current;
     if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;
     else if (trace) {
@@ -708,11 +716,14 @@ export function LayerCanvas({
       return {
         draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
         settled: stats.settled && !holding && latest.current?.settled !== false,
-        view: onPage(drawn.view) || null,
+        view: onPage(drawn.view) || null, target: drawn.view ? { ...drawn.view } : null,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
         provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
-        nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded }) => ({
-          id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded,
+        // Past the cap (R5's C6; a compositor without `pieces` has none of these).
+        pieces: stats.pieces, pieceBytes: stats.pieceBytes, standIns: stats.standIns, standInBytes: stats.standInBytes,
+        margin: stats.margin, stillIn: stats.stillIn, pieceRasters: stats.pieceRasters, standInRasters: stats.standInRasters,
+        nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, piece, cut, covered, standIn, fits }) => ({
+          id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, piece: onPage(piece), cut, covered, standIn, fits,
         })),
       };
     },

@@ -288,6 +288,53 @@ async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.
   }
 }
 
+// The stage's layer `id` drawn again on a canvas of its own, `area` of the layer canvas
+// ({ x, y, width, height }, its whole px), the output where the stage's layer canvas last
+// composed it (getLayerCanvas's `target`), at its density, as the stage would draw it with
+// all the room it wants (R5's C6: a node past its cap the whole at that density, not a
+// piece): by a compositor of its own (budget and bytes Infinity, no pieces; maxSide and
+// maxPixels Infinity, or the stage's with `capped`: the whole at the density it fits at,
+// stretched, as before C6), let go of after. Not behind the subject (no depth), not as
+// typed in (no draft). One node at a time: a whole past the cap can be 60 MP.
+// { width, height, png } (base64).
+async function renderStageLayers(h, area, { id, capped }) {
+  const stage = h.layerCanvasRef?.current?.stats() ?? null;
+  if (!stage?.target) throw new Error("renderStageLayers: the layer canvas has not drawn");
+  if (stage.transformed) throw new Error("renderStageLayers: the layer canvas is stretched by CSS (a zoom not settled)");
+  const nodes = (h.layerNodes ?? []).filter((node) => node.id === id);
+  if (!nodes.length) throw new Error(`renderStageLayers: no layer ${id} on the stage`);
+  const layers = nodes.map(({ layer }) => layer);
+  const pictures = new Map(h.stickerImageCache ?? []);
+  await within(
+    Promise.all([loadLayerFonts(layers), loadStickers(layers, pictures)]),
+    LAYERS_LOADED_MS, `renderStageLayers: the layer's font or picture had not loaded after ${LAYERS_LOADED_MS} ms`,
+  );
+  const canvas = document.createElement("canvas");
+  canvas.width = area.width;
+  canvas.height = area.height;
+  try {
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const { target } = stage;
+    const compositor = createLayerCompositor({
+      pictures, budgetMs: Infinity, maxBytes: Infinity, ...(capped ? {} : { maxSide: Infinity, maxPixels: Infinity }),
+    });
+    try {
+      compositor.compose(ctx, nodes, {
+        x: target.x - area.x, y: target.y - area.y, width: target.width, height: target.height,
+        area: { x: 0, y: 0, width: area.width, height: area.height }, depth: null,
+      });
+    } finally {
+      compositor.dispose();
+    }
+    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
+    return { width: canvas.width, height: canvas.height, png: base64Of(bytes) };
+  } finally {
+    releaseCanvasImage(canvas);
+  }
+}
+
 // The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt). In
 // a frame, as the stage draws it: the document's view plan at the photo's own size (scale
 // 1), stretched to `scale` of it (a plan at `scale` puts each margin and the photo on whole
@@ -979,7 +1026,14 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // size, the bytes of the pictures kept, how many of them were made before their font
     // had loaded (provisional); and of the last compose, each node in the order
     // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
-    // in css px of the page, a wash's what it covers); and
+    // in css px of the page, a wash's what it covers);
+    // `target`, the output's box as last composed in the canvas's px (renderStageLayers's);
+    // past the cap (R5's C6), pieces, pieceBytes, standIns, standInBytes (those kept),
+    // margin (the smallest about a piece drawn), stillIn (ms until a piece waiting for what
+    // it needs to stand still is made), pieceRasters, standInRasters (made so far), and each
+    // node's piece (where the piece drawn is, css px of the page), cut (drawn from one),
+    // covered (one covers what is seen at its density), standIn ("made", "drawn" or null)
+    // and fits (no cap at its density); and
     // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
     // layers go by the layout). Null while there is none (a tool that does not edit layers).
     getLayerCanvas: () => {
@@ -1024,6 +1078,9 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // (getLastEncode).
     // `width` (in a frame, the scale null): the stage at that width, as it draws it (previewAt).
     renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null, width = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at, width }),
+    // The stage's layer `id` drawn again over `area` of its layer canvas, uncapped, or with
+    // the stage's caps (`capped`): { width, height, png } (renderStageLayers; R5's C6).
+    renderStageLayers: (area, { id, capped = false } = {}) => renderStageLayers(h, area, { id, capped }),
     // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
     getWorkerReads: () => readsInWorker(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
