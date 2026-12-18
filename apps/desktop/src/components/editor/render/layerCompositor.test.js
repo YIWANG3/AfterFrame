@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { STICKER_KEY, TEXT_KEY, createLayerCompositor } from "./layerCompositor";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { layerBox, measureText, pictureBox, rasterLayer, setTextHead, textFont } from "./layerRaster";
+import { layerBox, measureText, pictureBox, rasterLayer, setTextHead, shadowsOf, textFont } from "./layerRaster";
+import { pressedBox } from "./layerShadows";
 import { buildDepthOcclusion } from "./depthProjection";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
@@ -1493,12 +1494,62 @@ describe("past the cap, a piece of the view (R5's C6)", () => {
     expect(log.some(([on, method]) => on === `${piece}.ctx` && ["translate", "scale", "setTransform"].includes(method))).toBe(false);
   });
 
-  it("a hard shadow past the cap is the whole at the density it fits at, as before (path 2 not made yet)", () => {
+  // Path 2: a glow or shadow too sharp at the stand-in's density (blurOf under 2 px there).
+  const riso = { shadow: true, shadowX: 5, shadowY: 5, shadowBlur: 0, shadowColor: "#e03616", shadowOpacity: 90 };
+  // The piece and the glyphs pressed for it (both rasterLayer's cuts), and the draw of their
+  // glow and shadows under the piece's glyphs.
+  function pressedFor(log) {
+    const [[piece, need], [pressed, reach]] = [...piecesIn(log)];
+    const calls = log.filter(([on]) => on === `${piece}.ctx`);
+    const at = calls.findIndex(([, method, v]) => method === "globalCompositeOperation" && v === "destination-over");
+    const under = calls.slice(at).find(([, method]) => method === "drawImage");
+    return { piece, need, pressed, reach, under };
+  }
+
+  it("presses a hard shadow for its piece: the glyphs of its need and the whole's pad about it at W, their shadow alone drawn one to one under the piece's glyphs", () => {
     const s = setup({ pieces: true });
-    compose(s, [node(big({ shadow: true, shadowX: 5, shadowY: 5, shadowBlur: 0, shadowColor: "#e03616", shadowOpacity: 90 }))], viewOf());
-    expect(s.comp.stats().nodes[0]).toMatchObject({ cut: false, fits: false, standIn: null });
-    expect(s.comp.stats().nodes[0].density).toBeLessThan(W);
-    expect(s.comp.stats()).toMatchObject({ pieceRasters: 0, standInRasters: 0, rasters: 1 });
+    const layer = big(riso);
+    const from = s.r.log.length;
+    compose(s, [node(layer)], viewOf());
+    const log = since(s.r, from);
+    expect(s.comp.stats().nodes[0]).toMatchObject({ drawn: true, cut: true, covered: true, fits: false, standIn: "made", density: W });
+    expect(s.comp.stats()).toMatchObject({ pieceRasters: 1, standInRasters: 1, settled: true });
+    const { G } = boxesOf(layer);
+    const { pad } = pressedBox(G.width, G.height, shadowsOf(layer, W));
+    const { need, reach, under } = pressedFor(log);
+    expect(need).toEqual(needOf(layer, viewOf(), AREA, 256));
+    expect(reach).toEqual({ x: Math.floor(need.x - pad), y: Math.floor(need.y - pad), width: Math.ceil(need.x + need.width + pad) - Math.floor(need.x - pad), height: Math.ceil(need.y + need.height + pad) - Math.floor(need.y - pad) });
+    // One to one, at the pressed glyphs' corner less the pad, in the piece's px.
+    const [ew, eh] = sizeOf(log, under[2]);
+    expect(under.slice(3)).toEqual([reach.x - pad - need.x, reach.y - pad - need.y, ew, eh]);
+    // Its glyphs, pressed, let go of.
+    expect(released(log, under[2])).toBe(true);
+  });
+
+  it("presses a glow beside a hard shadow, its need and pad past maxPixels, at the density they fit at: laid out to scale, drawn as large as W / it, moved down by the first baseline's difference", () => {
+    const s = setup({ pieces: true, maxPixels: 2.5e6 });
+    const layer = big({ ...riso, glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 30, glowIntensity: 2, fontSize: 2001 });
+    const from = s.r.log.length;
+    compose(s, [node(layer)], viewOf());
+    const log = since(s.r, from);
+    expect(s.comp.stats().nodes[0]).toMatchObject({ cut: true, covered: true, density: W });
+    const { G } = boxesOf(layer);
+    const { pad } = pressedBox(G.width, G.height, shadowsOf(layer, W));
+    const { need, under } = pressedFor(log);
+    const ws = Math.floor(W * Math.sqrt(2.5e6 / ((need.width + 2 * pad) * (need.height + 2 * pad))) * 64) / 64;
+    expect(ws).toBeLessThan(W);
+    const f = W / ws;
+    const [ew, eh] = sizeOf(log, under[2]);
+    expect(under[5]).toBeCloseTo(ew * f, 6);
+    expect(under[6]).toBeCloseTo(eh * f, 6);
+    // Down by δ: W's first baseline less the one laid out to scale at ws, as large as W.
+    const c = document.createElement("canvas").getContext("2d");
+    const exact = pictureBox(layer, ws, { measured: measureText(c, layer, setTextHead(c, layer, ws).fontSize), layout: "exact" });
+    const delta = G.baseline - exact.baseline * f;
+    expect(Math.abs(delta)).toBeGreaterThan(0);
+    const { pad: padS } = pressedBox(exact.width, exact.height, shadowsOf(layer, ws));
+    const cutY = Math.max(0, Math.floor((G.at.y + need.y - pad) / f - exact.at.y));
+    expect(under[4]).toBeCloseTo((exact.at.y + cutY - padS) * f - G.at.y - need.y + delta, 6);
   });
 
   it("over budget: the seen nodes furthest from the middle at half the density, settled, nothing made after, no stand-in of a seen node let go of", () => {

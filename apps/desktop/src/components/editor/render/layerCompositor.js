@@ -61,8 +61,7 @@
 // gesture). A piece is made once what it needs has stood still RESIZE_SETTLE_MS by
 // `view.now` (stats().stillIn: how long until then); a draft's at once. A node whose glow
 // or shadows are too sharp to come from the stand-in (blurOf under SHARP_BLUR_PX at its
-// density: a hard shadow) is drawn as the whole at the density it fits at, as without
-// pieces.
+// density: a hard shadow) has them pressed for each piece (pressUnder).
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
@@ -697,14 +696,13 @@ export function createLayerCompositor({
 
   // A node past its cap at W drawn as a piece: its glyph canvas there (pictureBox), its
   // reach (`extent`, layerBox's), what it is measured with (`head`), whether it has glow or
-  // shadows, and its stand-in's density and bytes. Null where its glow or shadows are too
-  // sharp at the stand-in's density to be drawn from it (a hard shadow: drawn as the whole
-  // at the density it fits at).
+  // shadows, whether they are too sharp at the stand-in's density to be drawn from it
+  // (`hard`: pressed for each piece), and its stand-in's density and bytes.
   function cutOf(layer, W, head, extent, picture) {
     const effects = shadowsOf(layer, W).length > 0;
     const { d: standInD, bytes: standInBytes } = standInOf(layer, W, extent, picture, effects);
-    if (effects && blurOf(shadowsOf(layer, standInD)) < SHARP_BLUR_PX) return null;
-    return { W, head, glyph: pictureBox(layer, W, { measured: head.measured, picture }), extent, effects, standInD, standInBytes };
+    const hard = effects && blurOf(shadowsOf(layer, standInD)) < SHARP_BLUR_PX;
+    return { W, head, glyph: pictureBox(layer, W, { measured: head.measured, picture }), extent, effects, hard, standInD, standInBytes };
   }
   // The same at a density `d` a piece is made at where it is too large at W (kept by its key).
   function geometryAt(layer, d, picture) {
@@ -770,26 +768,24 @@ export function createLayerCompositor({
   }
 
   // A node's piece made: what of its glyph canvas at `d` its need holds (rasterLayer's cut),
-  // its stand-in's glow and shadows drawn under the glyphs (destination-over), d / the
+  // its glow and shadows drawn under the glyphs (destination-over): its stand-in's, d / the
   // stand-in's density as large, placed by the node's px and a text's moved down by its first
   // baseline's difference (the stand-in laid out to scale, the glyphs as the page lays them
-  // out). Its piece of before let go of: one a node.
+  // out); or, too sharp for that, pressed for it (pressUnder). Its piece of before let go of:
+  // one a node.
   function makePiece(item, attrs) {
-    const { layer, id, d, need, standIn, cut: { head, glyph } } = item;
+    const { layer, id, d, need, standIn, geometry, cut: { head, glyph } } = item;
     const scratches = [];
     const raster = rasterLayer(layer, d, { ...head, attrs, pictures, scratches, cut: need });
     for (const canvas of scratches) releaseCanvasImage(canvas);
-    if (raster.shadows.length) {
+    if (raster.shadows.length && geometry.hard) pressUnder(item, raster.picture, attrs);
+    else if (raster.shadows.length) {
       const { raster: s, W: ds, baseline } = standIn;
       const f = d / ds;
       const dy = glyph.baseline === null ? 0 : glyph.baseline - baseline * f;
-      const px = raster.picture.getContext("2d");
-      px.save();
-      px.setTransform(1, 0, 0, 1, 0, 0);
-      px.globalCompositeOperation = "destination-over";
-      px.imageSmoothingQuality = "high";
-      px.drawImage(s.effects, (s.at.x - s.pad) * f - glyph.at.x - need.x, (s.at.y - s.pad) * f - glyph.at.y - need.y + dy, (s.effects.width / s.k) * f, (s.effects.height / s.k) * f);
-      px.restore();
+      drawUnder(raster.picture, s.effects, {
+        x: (s.at.x - s.pad) * f - glyph.at.x - need.x, y: (s.at.y - s.pad) * f - glyph.at.y - need.y + dy, width: (s.effects.width / s.k) * f, height: (s.effects.height / s.k) * f,
+      });
     }
     rasters += 1;
     pieceRasters += 1;
@@ -805,6 +801,51 @@ export function createLayerCompositor({
     });
     pieceOf.set(id, entry);
     return entry;
+  }
+
+  // A piece's glow and shadows alone (`effects`) drawn under its glyphs at `rect` (its px).
+  function drawUnder(piece, effects, rect) {
+    const px = piece.getContext("2d");
+    px.save();
+    px.setTransform(1, 0, 0, 1, 0, 0);
+    px.globalCompositeOperation = "destination-over";
+    px.imageSmoothingQuality = "high";
+    px.drawImage(effects, rect.x, rect.y, rect.width, rect.height);
+    px.restore();
+  }
+  // A piece's glow and shadows too sharp to come from its stand-in (a hard shadow), pressed
+  // for it: what of the glyph canvas its need and the whole's pad about it hold (so that what
+  // casts a shadow into the need is there), at `d`, or where that is past maxPixels at the
+  // density it fits at, laid out to scale and a text's moved down by its first baseline's
+  // difference (as a stand-in's); its glow and shadows alone (pressEffects) drawn under the
+  // piece's glyphs, d / that as large. Returns that density.
+  function pressUnder(item, piece, attrs) {
+    const { layer, d, need, cut: { head, glyph } } = item;
+    const { pad } = pressedBox(glyph.width, glyph.height, shadowsOf(layer, d));
+    const reach = { x: need.x - pad, y: need.y - pad, width: need.width + 2 * pad, height: need.height + 2 * pad };
+    const ws = Math.max(1 / 64, Math.min(d, Math.floor(d * Math.sqrt(maxPixels / areaOfRect(reach)) * 64) / 64));
+    const scaled = ws !== d;
+    const f = d / ws;
+    const headS = scaled ? headOf(layer, ws) : head;
+    const box = scaled ? pictureBox(layer, ws, { measured: headS.measured, picture: item.picture, layout: "exact" }) : glyph;
+    // The reach in the glyph canvas's px at ws, whole px, within it.
+    const x0 = Math.max(0, Math.floor((glyph.at.x + reach.x) / f - box.at.x));
+    const y0 = Math.max(0, Math.floor((glyph.at.y + reach.y) / f - box.at.y));
+    const x1 = Math.min(box.width, Math.ceil((glyph.at.x + reach.x + reach.width) / f - box.at.x));
+    const y1 = Math.min(box.height, Math.ceil((glyph.at.y + reach.y + reach.height) / f - box.at.y));
+    if (x1 <= x0 || y1 <= y0) return ws;
+    const cut = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    const scratches = [];
+    const glyphs = rasterLayer(layer, ws, { ...headS, attrs, pictures, press: false, scratches, cut, layout: scaled ? "exact" : null });
+    for (const canvas of scratches) releaseCanvasImage(canvas);
+    const fx = pressEffects(glyphs.picture, glyphs.shadows, attrs);
+    const dy = scaled && glyph.baseline !== null ? glyph.baseline - box.baseline * f : 0;
+    drawUnder(piece, fx.effects, {
+      x: (box.at.x + cut.x - fx.pad) * f - glyph.at.x - need.x, y: (box.at.y + cut.y - fx.pad) * f - glyph.at.y - need.y + dy,
+      width: (fx.effects.width / fx.k) * f, height: (fx.effects.height / fx.k) * f,
+    });
+    for (const canvas of [glyphs.picture, fx.below, fx.effects]) releaseCanvasImage(canvas);
+    return ws;
   }
 
   // A node's picture made: rasterLayer, pressed. Only what placing it draws from is kept:
