@@ -136,6 +136,9 @@ class SemanticTests(unittest.TestCase):
             ("找一张画框里的照片的图片", "画框里的照片"),
             ("Could you please show me all my pictures of a self portrait of Van Gogh?", "a self portrait of Van Gogh"),
             ("FIND ME photos of a dog without a collar", "a dog without a collar"),
+            ("Find me on a beach", "me on a beach"),
+            ("帮我找所有人都微笑的照片", "所有人都微笑"),
+            ("帮我找出海的船", "出海的船"),
             ("Show me a photo of a photo of a cat", "a photo of a cat"),
             ("Please search for a sign that says show me", "a sign that says show me"),
         ):
@@ -144,7 +147,7 @@ class SemanticTests(unittest.TestCase):
                 self.encoder.text.assert_called_with(subject)
 
     def test_unprompted_and_ambiguous_descriptions_are_preserved(self):
-        for scene in ("找工作", "搜索引擎", "别帮我找猫", "请帮我找一张", "找不到家的狗", "旧照片",
+        for scene in ("找工作", "找出海的船", "搜索引擎", "别帮我找猫", "请帮我找一张", "找不到家的狗", "旧照片",
                       "a photo of a dog", "the show must go on", "finder", "don't show me dogs", "show me 🎞"):
             self.assertEqual(semantic._visual_query(scene), scene)
 
