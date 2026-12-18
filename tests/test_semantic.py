@@ -79,6 +79,28 @@ class SemanticTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
+    def test_description_filters_intersect_before_ranking_and_only_encode_the_scene(self):
+        from media_workspace.db.locations import set_manual_asset_location
+        self.index()
+        set_manual_asset_location(self.db, "a", 47.37, 8.54)
+        self.db.execute("""UPDATE assets SET app_rating=5, metadata_json=json_set(
+            coalesce(metadata_json, '{}'), '$.camera_make', 'Hasselblad AB',
+            '$.capture_time', '2025-03-15T10:42:00') WHERE asset_id IN ('a', 'b')""")
+        filters = {"country": "CH", "rating_min": 4, "date_from": "2025-01-01", "date_to": "2025-12-31"}
+        intent = {"filters": filters, "make": "Hasselblad", "scene": "雪山日落"}
+        self.assertEqual(semantic.search(self.db, "去年在瑞士用哈苏拍的四星以上雪山日落", scope={"intent": intent}), ["a"])
+        self.encoder.text.assert_called_once_with("雪山日落")
+        self.factory.reset_mock()
+        for key, value in (("country", "JP"), ("date_to", "2024-12-31"), ("rating_max", 3), ("asset_type", "raw")):
+            changed = {**intent, "filters": {**filters, key: value}}
+            self.assertEqual(semantic.search(self.db, "sunset", scope={"intent": changed}), [])
+        self.assertEqual(semantic.search(self.db, "sunset", scope={"intent": {**intent, "make": "Canon"}}), [])
+        self.db.execute("""UPDATE assets SET metadata_json=json_set(metadata_json, '$.capture_time', '2025-05-04')
+                           WHERE asset_id='b'""")
+        self.assertEqual(semantic.search(self.db, "Hasselblad", scope={"intent": {
+            "make": "Hasselblad", "scene": ""}}), ["b", "a"])
+        self.factory.assert_not_called()
+
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",

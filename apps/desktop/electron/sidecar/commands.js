@@ -814,13 +814,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
     cancelSemanticQueries() {
       for (const controller of searches) controller.abort();
     },
-    async semanticSearch(query, signal) {
+    async semanticSearch(query, signal, scope) {
       if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
       const controller = new AbortController();
       searches.add(controller);
       try {
-        return await callJsonOneShot(["semantic-search"], 45_000, {
-          input: Buffer.from(query.trim(), "utf8"), background: true,
+        // Keep both the description and private view data off the command line.
+        const input = Buffer.from(scope ? JSON.stringify({ query: query.trim(), scope }) : query.trim(), "utf8");
+        return await callJsonOneShot(scope ? ["semantic-search", "--scoped"] : ["semantic-search"], 45_000, {
+          input, background: true,
           signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
         });
       } finally {

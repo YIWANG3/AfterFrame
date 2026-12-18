@@ -695,7 +695,8 @@ def build_parser() -> argparse.ArgumentParser:
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
-    subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and gallery scope on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1727,7 +1728,12 @@ def _cmd_semantic(args, connection, catalog, parser):
     if args.command == "semantic-status":
         data = semantic.status(connection, args.counts, args.probe)
     elif args.command == "semantic-search":
-        data = {"ids": semantic.search(connection, sys.stdin.buffer.read(4097).decode("utf-8"))}
+        if args.scoped:
+            payload = json.load(sys.stdin.buffer)
+            query, scope = payload["query"], payload["scope"]
+        else:
+            query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
+        data = {"ids": semantic.search(connection, query, scope=scope)}
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:

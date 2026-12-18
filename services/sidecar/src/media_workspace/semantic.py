@@ -11,6 +11,7 @@ import os
 import sqlite3
 from functools import cache
 from importlib.util import find_spec
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from PIL import Image, ImageOps
 
 from .catalog import CatalogPaths
 from .db.browse import _status_clause
+from .db.facets import _facet_clauses
 from .file_types import is_raw_file
 from .formats import RAW_EXTENSIONS
 from .local_image_job import run_local_image_job
@@ -221,18 +223,47 @@ def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) 
                                lambda asset_id, _: _index(connection, asset_id, encoder, catalog))
 
 
-def search(connection: sqlite3.Connection, query: str) -> list[str]:
+def _description_conditions(intent: dict) -> tuple[str, list]:
+    allowed = {"date_from", "date_to", "rating_min", "rating_max", "asset_type", "country", "city", "camera", "lens"}
+    filters = {k: v for k, v in intent.get("filters", {}).items() if k in allowed}
+    condition, values = _facet_clauses(filters)
+    if make := intent.get("make"):
+        # Same precedence as db.browse.camera_makes. A model can contain the
+        # brand even if neither file provides the separate EXIF make.
+        condition += """
+            AND instr(lower(COALESCE(
+                (SELECT NULLIF(TRIM(json_extract(raw.metadata_json, '$.camera_make')), '')
+                 FROM assets raw WHERE raw.asset_id=registry.raw_asset_id),
+                NULLIF(TRIM(json_extract(assets.metadata_json, '$.camera_make')), ''),
+                assets.meta_camera_model
+            )), lower(?)) > 0"""
+        values.append(make)
+    return " " + condition, values
+
+
+def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
+    intent = (scope or {}).get("intent") or {}
+    scene = intent.get("scene", query).strip()
+    if len(scene) > 512:
+        raise ValueError("Invalid scene")
+    condition, values = _description_conditions(intent)
+    if not scene:
+        return [row[0] for row in connection.execute(
+            "SELECT assets.asset_id " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition
+            + " ORDER BY assets.meta_capture_time DESC, assets.asset_id LIMIT 100", (*_PARAMS, *values))]
+    rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition,
+                              (*_PARAMS, *values))
+    first = rows.fetchmany(512)
+    if not first:
         return []
-    target = Encoder().text(query.strip())
-    rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
+    target = Encoder().text(scene)
 
     def scores():
-        while batch := rows.fetchmany(512):
+        for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
             valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
             if not valid:
                 continue

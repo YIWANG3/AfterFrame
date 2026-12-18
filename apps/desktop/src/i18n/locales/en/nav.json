@@ -1,5 +1,10 @@
 {
   "semantic": {
+    "applyFilters": "Apply recognized filters",
+    "scene": "Scene · {{scene}}",
+    "latest": "Show up to 100 indexed photos, newest first.",
+    "timeOrder": "Newest first",
+    "emptyFilters": "No indexed photos match these filters. Try unchecking the filters.",
     "title": "Search by meaning",
     "placeholder": "Try “sea lions on a buoy”",
     "hint": "Search indexed photos on this device in Chinese or English. The closest 100 images can include unrelated photos.",

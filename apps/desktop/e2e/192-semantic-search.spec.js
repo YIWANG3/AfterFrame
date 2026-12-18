@@ -54,6 +54,57 @@ test("keyword search still works with no model and a failed or cancelled offline
   }
 });
 
+test("description filters narrow the index and can be bypassed or used without a scene", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({
+    testName: "semantic-filters",
+    prepareCatalog(dir) {
+      sqlite(path.join(dir, "catalog.sqlite3"), `UPDATE assets SET app_rating=5,
+        metadata_json=json_set(coalesce(metadata_json, '{}'), '$.camera_make', 'Hasselblad AB',
+          '$.capture_time', '2025-05-04T10:20:00') WHERE stem LIKE 'IMG_0695%'`);
+    },
+  });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const input = dialog.getByRole("textbox");
+    const toggle = dialog.getByRole("checkbox", { name: "Apply recognized filters" });
+    await input.fill("2025年用哈苏拍的四星以上的蓝色夜空下的铁塔");
+    await expect(dialog).toContainText("Scene · 蓝色夜空下的铁塔");
+    await expect(dialog).toContainText("≥4★");
+    await toggle.uncheck();
+    await expect(dialog).not.toContainText("≥4★");
+    await toggle.check();
+    if (shot) await w.screenshot({ path: path.join(shot, "language.png") });
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    // The fixture already includes a newer five-star Hasselblad photo of a framed portrait.
+    await expect(galleryCards(w)).toHaveCount(2);
+    await expect(galleryCards(w).first()).toContainText("IMG_0695");
+    await expect(galleryCards(w).last()).toContainText("B0016108");
+    await w.getByTestId("semantic-open").click();
+    await input.fill("in 1991 rated 5 stars");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match");
+    await input.fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
+    await expect(dialog).toContainText("newest first");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first");
+    await expect(galleryCards(w)).toHaveCount(2);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await expect(galleryCards(w).last()).toContainText("IMG_0695");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("local indexing, ranked Chinese and English search, return, incremental refresh and removal", async () => {
   test.skip(!weights, "Supply the optional model folder to run real offline inference.");
   test.setTimeout(120_000);
