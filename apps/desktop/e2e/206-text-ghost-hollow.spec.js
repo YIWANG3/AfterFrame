@@ -7,8 +7,12 @@
 // The stage is read off its pixels (R5): R5 draws a text on the layer canvas, through the
 // save's own drawing (layerRaster), and its DOM keeps only a hit box whose words are
 // transparent, so main's reading of the letters' -webkit-text-stroke under
-// [data-editor-layer-wrapper] found no element there (null). What it held is held on what the
-// stage shows: a white outline and no letter filled black, where the photo had neither.
+// [data-editor-layer-wrapper] found no element there (null). What it held (no fill, a white
+// stroke) is held on what the stage shows: a white outline and no letter filled black, where
+// the photo had neither; and hollow letters: the text's area the same, px for px, as with a
+// fill drawn clear by its opacity (white at 0), on the stage and in the save's drawing. A fill
+// of any other colour shows in Ghost's letters and fails that, white too (which the outline's
+// count would take for more outline: 57955 white px in the default window, not 14742).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -17,7 +21,8 @@ const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
-const { readRaw, crop } = require("./helpers/pixels");
+const { readRaw, crop, difference } = require("./helpers/pixels");
+const { previewRaw } = require("./helpers/parity");
 
 const W = 1600;
 const H = 1000;
@@ -77,11 +82,16 @@ async function windowShot(app, page) {
   }
 }
 
-// Of `shot`, the px of `area` (css px of the page), whole px about it; and how many of them are
-// white (each channel over 225: the stroke) and near black (each under 30: a fill).
-function whiteAndBlack(shot, area) {
+// Of `shot`, the px of `area` (css px of the page), whole px about it.
+function pxOf(shot, area) {
   const [x, y] = [Math.floor(area.x * shot.k), Math.floor(area.y * shot.k)];
-  const px = crop(shot, { x, y, w: Math.ceil((area.x + area.width) * shot.k) - x, h: Math.ceil((area.y + area.height) * shot.k) - y });
+  return crop(shot, { x, y, w: Math.ceil((area.x + area.width) * shot.k) - x, h: Math.ceil((area.y + area.height) * shot.k) - y });
+}
+
+// Of `shot`, how many px of `area` are white (each channel over 225: the stroke) and near black
+// (each under 30: a fill).
+function whiteAndBlack(shot, area) {
+  const px = pxOf(shot, area);
   let [white, black] = [0, 0];
   for (let i = 0; i < px.data.length; i += 4) {
     const [r, g, b] = [px.data[i], px.data[i + 1], px.data[i + 2]];
@@ -89,6 +99,16 @@ function whiteAndBlack(shot, area) {
     if (Math.max(r, g, b) < 30) black++;
   }
   return { white, black, px: px.width * px.height };
+}
+
+// Every toast on the window (a save's) dismissed by its own button, tried again until none is
+// left (one may go by itself meanwhile); failing after 10 s with what was last wrong.
+async function dismissToasts(page) {
+  const toasts = page.getByTestId("toast-card");
+  await expect(async () => {
+    if (await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 1_000 });
+    await expect(toasts).toHaveCount(0, { timeout: 500 });
+  }, "every toast dismissed").toPass({ timeout: 10_000 });
 }
 
 test.beforeAll(async () => {
@@ -126,8 +146,7 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   // On the stage: the text's area, its hit box and its stroke about it (2 of 1920 px, on the
   // output's css width) and a css px more, with nothing selected, hovered or held: a white
   // outline and no letter filled black, where the photo had neither before the text.
-  const toasts = window.getByTestId("toast-card");
-  for (let n = await toasts.count(); n > 0; n = await toasts.count()) await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  await dismissToasts(window);
   await still(window);
   const box = await window.locator(`[data-editor-layer-wrapper="${ghost.id}"] > div`).first().boundingBox();
   const stroke = (ghost.strokeWidth * (await window.evaluate(() => window.__afterframeTest.getState().outputRect.width))) / 1920;
@@ -140,6 +159,29 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   expect([was.white, was.black], "the photo there before the text: no white, no near black").toEqual([0, 0]);
   expect(now.white, "its white outline on the stage").toBeGreaterThan(STAGE_WHITE);
   expect(now.black, "no letter filled black on the stage").toBe(0);
+
+  // Hollow: in Ghost's place the same text with its fill drawn clear by its opacity (white at
+  // 0; nothing in it reads "transparent"), the rest of the document Ghost's, as one step. The
+  // text's area on the stage, and the save's drawing (renderPreviewAt), are then Ghost's, px
+  // for px: the photo through its letters, whatever colour a fill of them would be. Then that
+  // step undone, Ghost's document as it was, for the file's check.
+  const docOf = () => window.evaluate(() => window.__afterframeTest.getDocument());
+  const ghostDoc = await docOf();
+  const clearDoc = structuredClone(ghostDoc);
+  const nodeOf = (nodes) => nodes.map((node) => (node.id === ghost.id ? node : nodeOf(node.children ?? []))).find(Boolean);
+  Object.assign(nodeOf(clearDoc.artboards[0].children), { fillColor: "#ffffff", fillOpacity: 0 });
+  const drawnGhost = await previewRaw(window, 1, { layers: true });
+  await window.evaluate((doc) => window.__afterframeTest.loadDocument(doc), clearDoc);
+  await expect.poll(docOf).toEqual(clearDoc);
+  await still(window);
+  const stageClear = await windowShot(ctx.app, window);
+  const drawnClear = await previewRaw(window, 1, { layers: true });
+  const [onStage, drawn] = [difference(pxOf(stageGhost, area), pxOf(stageClear, area)), difference(drawnGhost, drawnClear)];
+  console.log(`[206] Ghost against a clear fill: ${JSON.stringify({ stage: onStage, drawn: { ...drawn, size: [drawnGhost.width, drawnGhost.height] } })}`);
+  expect(onStage.max, "hollow on the stage: as a fill drawn clear").toBe(0);
+  expect(drawn.max, "hollow in the save's drawing: as a fill drawn clear").toBe(0);
+  await window.evaluate(() => window.__afterframeTest.undo());
+  await expect.poll(docOf).toEqual(ghostDoc);
 
   // In the saved file: what the text changed, black (its letters filled) and white (its outline).
   const saved = path.join(tmp, "ghost.png");
@@ -158,7 +200,9 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   console.log(`[206] Ghost saved: ${JSON.stringify({ changed, black, white })}`);
   // Read 2026-12-18, the default window and 1024 x 681 alike: changed 17043, black 0, white
   // 10136. With the letters filled black (main's hexToRgba before): black 36470, white 2262
-  // (the fill drawn over the stroke's inner half).
+  // (the fill drawn over the stroke's inner half). On R5 (its C1 draws a text's file a little
+  // otherwise), the same day: changed 17398, black 0, white 10244 in the default, 1024 x 681,
+  // 1024 x 684 and layers-panel windows; filled black, black 35231, white 3455.
   expect(white, "its white outline is in the file").toBeGreaterThan(1000);
   expect(black, "no letter filled black").toBe(0);
 });
