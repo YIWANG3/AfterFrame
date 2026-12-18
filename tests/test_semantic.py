@@ -79,6 +79,28 @@ class SemanticTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
+    def test_semantic_scope_input_must_be_bounded_and_structured(self):
+        from io import BytesIO
+
+        from media_workspace import cli
+        for raw in (b"[]", b"{}", b'{"scope":[],"query":"a"}', b'{"scope":{},"query":9}'):
+            with self.assertRaises(ValueError):
+                cli._read_semantic_scope(BytesIO(raw))
+        payload = b'{"scope":{"strongOnly":true},"query":"cat"}'
+        self.assertEqual(cli._read_semantic_scope(BytesIO(payload)), ("cat", {"strongOnly": True}))
+        with patch.object(cli, "_MAX_SEMANTIC_INPUT", 20), self.assertRaisesRegex(ValueError, "too large"):
+            cli._read_semantic_scope(BytesIO(payload))
+
+    def test_strong_only_keeps_the_rank_and_can_return_no_matches(self):
+        self.index()
+        self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
+                            [(vector(4, 9), "a"), (vector(4, 10), "b"), (vector(9, 1), "c")])
+        self.assertEqual(semantic.search(self.db, "橙色"), ["c", "a", "b"])
+        self.assertEqual(semantic.search(self.db, "橙色", scope={"strongOnly": True}), ["c", "a"])
+        self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 1),))
+        self.assertEqual(semantic.search(self.db, "orange", scope={"strongOnly": True}), [])
+        self.assertEqual(semantic.search(self.db, "orange"), ["a", "b", "c"])
+
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",

@@ -27,6 +27,9 @@ from .metadata import iso_mtime, quick_fingerprint
 # downloads, custom code, pickle deserialization or model discovery.
 REVISION = "f26904860903e70e050b8f48255e5f48401816e9"
 MODEL = f"chinese-clip-b16-u8:{REVISION}:1"
+# A conservative cosine floor for the pinned Chinese-CLIP weights. Revisit
+# when the model or preprocessing changes. This is not a probability.
+_STRONG_COSINE = 0.40
 FILES = (
     ("onnx/model_uint8.onnx", 190213447, "af7e63ff546c8c0dc8aab1b35b81e0ef30ddcd4a2c2c6789a2c1f024e0416107"),
     ("tokenizer.json", 439124, "7dfbf1966ebf99d471c3796e9b457329d2b2182b817e144f1e904b957745c839"),
@@ -221,13 +224,14 @@ def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) 
                                lambda asset_id, _: _index(connection, asset_id, encoder, catalog))
 
 
-def search(connection: sqlite3.Connection, query: str) -> list[str]:
+def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
     if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
         return []
+    strong_only = (scope or {}).get("strongOnly") is True
     target = Encoder().text(query.strip())
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
 
@@ -242,6 +246,8 @@ def search(connection: sqlite3.Connection, query: str) -> list[str]:
                 dots = matrix @ target
             for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
                 if np.isfinite(norm) and norm > 0:
-                    yield (-float(dot / norm), key)
+                    similarity = float(dot / norm)
+                    if not strong_only or similarity >= _STRONG_COSINE:
+                        yield (-similarity, key)
 
     return [key for _, key in heapq.nsmallest(100, scores())]

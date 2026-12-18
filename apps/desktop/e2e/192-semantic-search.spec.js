@@ -25,6 +25,53 @@ async function pick(app, w, folder) {
   await model.getByRole("button", { name: "Import folder…", exact: true }).click();
 }
 
+test("strong matches can be empty and the wider search remains available", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-strong" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.keyboard.press("Escape");
+    const open = w.getByTestId("semantic-open");
+    const dialog = w.getByTestId("semantic-dialog");
+    const input = dialog.getByRole("textbox");
+    const toggle = dialog.getByRole("checkbox", { name: "Only show strong matches" });
+    await open.click();
+    await expect(toggle).not.toBeChecked();
+    await toggle.check();
+    await input.fill("梵高自画像");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos", { timeout: 30_000 });
+    await w.keyboard.press("Escape");
+    await settings(w);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    await open.click();
+    await toggle.check();
+    await input.fill("梵高自画像");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await open.click();
+    await expect(toggle).toBeChecked();
+    await input.fill("snowy mountains over a lake");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No strong matches", { timeout: 30_000 });
+    if (shot) await w.screenshot({ path: path.join(shot, "relevance.png") });
+    await toggle.uncheck();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(13);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("keyword search still works with no model and a failed or cancelled offline import leaves no weights", async () => {
   const { app, window: w, catalogDir, userDataDir } = await launchApp({ testName: "semantic-absent" });
   try {

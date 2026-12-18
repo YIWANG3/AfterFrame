@@ -1035,9 +1035,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // A reference is a temporary view. Keep only its small thumbnail and the
   // ordered result IDs, never the original bytes. Replacing the reference
   // keeps the same way back instead of building a stack of thumbnails.
-  function showReference({ ids, thumbnail, vision, description }, personGroup) {
+  function showReference({ ids, thumbnail, vision, description, strongOnly }, personGroup) {
     const searchOrigin = scope.reference && canReturn ? origin : { scope: { ...scope, query: typedQuery }, personGroup };
-    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description }, searchOrigin });
+    goTo({ base: { visual_ids: ids }, reference: { thumbnail, vision, description, strongOnly }, searchOrigin });
   }
 
   // Open the gallery as a fresh destination: collection, status, query and

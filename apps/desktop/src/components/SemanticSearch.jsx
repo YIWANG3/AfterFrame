@@ -5,7 +5,7 @@ import api from "../api";
 import { Button, Modal, Spinner } from "../ui";
 import { TOP_LAYER_ATTR } from "../utils/topLayer";
 
-export default function SemanticSearch({ catalogPath, initial, onClose, onFound }) {
+export default function SemanticSearch({ catalogPath, initial, initialStrong = false, onClose, onFound }) {
   const { t } = useTranslation("nav", { keyPrefix: "semantic" });
   const active = useRef(null);
   function cancel() {
@@ -18,6 +18,7 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
     cancel();
     onClose();
   }
+  const [strongOnly, setStrongOnly] = useState(initialStrong);
   const [description, setDescription] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -30,10 +31,13 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
     setBusy(true);
     setError(null);
     try {
-      const { ids } = await api.semanticSearch({ id, catalogPath, query });
+      const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: strongOnly ? { strongOnly } : undefined });
       if (active.current !== id) return;
-      if (ids.length) onFound({ ids, description: query });
-      else setError("empty");
+      if (ids.length) onFound({ ids, description: query, strongOnly });
+      else if (strongOnly) {
+        const status = await api.semanticStatus(true).catch(() => null);
+        if (active.current === id) setError(status?.indexed === 0 ? "empty" : "emptyStrong");
+      } else setError("empty");
     } catch {
       if (active.current === id) setError("error");
     } finally {
@@ -67,7 +71,12 @@ export default function SemanticSearch({ catalogPath, initial, onClose, onFound 
             {busy ? <Spinner className="h-4 w-4" /> : t("submit")}
           </Button>
         </div>
-        <p className="mt-3 text-[11px] leading-relaxed text-muted">{t("hint")}</p>
+        <label className="mt-3 flex items-center gap-2 text-xs text-text">
+          <input type="checkbox" className="accent-accent" checked={strongOnly} disabled={busy}
+            onChange={(event) => { setStrongOnly(event.target.checked); setError(null); }} />
+          {t("strongOnly")}
+        </label>
+        <p className="mt-3 text-[11px] leading-relaxed text-muted">{t(strongOnly ? "strongHint" : "hint")}</p>
         {error && <p role="alert" className="mt-2 text-xs text-rose-500">{t(error)}</p>}
       </div>
     </Modal>

@@ -695,7 +695,8 @@ def build_parser() -> argparse.ArgumentParser:
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
-    subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and gallery scope on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1721,13 +1722,36 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+# A scoped query may carry a large set of gallery IDs. Bound the one-shot
+# process input even when the CLI is used outside the desktop app.
+_MAX_SEMANTIC_INPUT = 16 * 1024 * 1024
+
+
+def _read_semantic_scope(stream):
+    raw = stream.read(_MAX_SEMANTIC_INPUT + 1)
+    if len(raw) > _MAX_SEMANTIC_INPUT:
+        raise ValueError("Semantic search scope too large")
+    payload = json.loads(raw)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("query"), str)
+            or not isinstance(payload.get("scope"), dict)):
+        raise ValueError("Invalid semantic search scope")
+    return payload["query"], payload["scope"]
+
+
 def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
         data = semantic.status(connection, args.counts, args.probe)
     elif args.command == "semantic-search":
-        data = {"ids": semantic.search(connection, sys.stdin.buffer.read(4097).decode("utf-8"))}
+        if args.scoped:
+            try:
+                query, scope = _read_semantic_scope(sys.stdin.buffer)
+            except ValueError as error:
+                parser.error(str(error))
+        else:
+            query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
+        data = {"ids": semantic.search(connection, query, scope=scope)}
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:
