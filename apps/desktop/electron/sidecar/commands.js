@@ -815,6 +815,9 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
       for (const controller of searches) controller.abort();
     },
     async semanticSearch(query, signal, scope) {
+      if (scope !== undefined && (!scope || typeof scope !== "object" || Array.isArray(scope) ||
+          Object.keys(scope).some((key) => key !== "strongOnly") ||
+          ("strongOnly" in scope && typeof scope.strongOnly !== "boolean"))) throw new Error("Invalid semantic search scope");
       if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
       const controller = new AbortController();
       searches.add(controller);

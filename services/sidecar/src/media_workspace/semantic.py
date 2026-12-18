@@ -11,6 +11,7 @@ import os
 import sqlite3
 from functools import cache
 from importlib.util import find_spec
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -225,29 +226,43 @@ def run_job(connection: sqlite3.Connection, job_id: str, catalog: CatalogPaths) 
 
 
 def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
+    return search_result(connection, query, scope=scope)["ids"]
+
+
+def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> dict:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
         raise ValueError("Invalid description")
-    if not connection.execute("SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone():
-        return []
-    strong_only = (scope or {}).get("strongOnly") is True
-    target = Encoder().text(query.strip())
+    if scope is not None and (not isinstance(scope, dict) or scope.keys() - {"strongOnly"}
+                              or not isinstance(scope.get("strongOnly", False), bool)):
+        raise ValueError("Invalid semantic search scope")
+    strong_only = (scope or {}).get("strongOnly", False)
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL", _PARAMS)
+    try:
+        first = rows.fetchmany(512)
+        if not first:
+            return {"ids": [], "hasIndex": False, "scored": False}
+        scored = False
+        target = Encoder().text(query.strip())
 
-    def scores():
-        while batch := rows.fetchmany(512):
-            valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
-            if not valid:
-                continue
-            matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
-            with np.errstate(invalid="ignore"):
-                norms = np.linalg.norm(matrix, axis=1)
-                dots = matrix @ target
-            for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
-                if np.isfinite(norm) and norm > 0:
-                    similarity = float(dot / norm)
-                    if not strong_only or similarity >= _STRONG_COSINE:
-                        yield (-similarity, key)
+        def scores():
+            nonlocal scored
+            for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
+                valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
+                if not valid:
+                    continue
+                matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
+                with np.errstate(invalid="ignore"):
+                    norms = np.linalg.norm(matrix, axis=1)
+                    dots = matrix @ target
+                for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
+                    if np.isfinite(norm) and norm > 0 and np.isfinite(dot):
+                        scored = True
+                        similarity = float(dot / norm)
+                        if not strong_only or similarity >= _STRONG_COSINE:
+                            yield (-similarity, key)
 
-    return [key for _, key in heapq.nsmallest(100, scores())]
+        return {"ids": [key for _, key in heapq.nsmallest(100, scores())], "hasIndex": True, "scored": scored}
+    finally:
+        rows.close()

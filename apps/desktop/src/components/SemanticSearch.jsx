@@ -31,13 +31,10 @@ export default function SemanticSearch({ catalogPath, initial, initialStrong = f
     setBusy(true);
     setError(null);
     try {
-      const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: strongOnly ? { strongOnly } : undefined });
+      const { ids, scored } = await api.semanticSearch({ id, catalogPath, query, scope: strongOnly ? { strongOnly } : undefined });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query, strongOnly });
-      else if (strongOnly) {
-        const status = await api.semanticStatus(true).catch(() => null);
-        if (active.current === id) setError(status?.indexed === 0 ? "empty" : "emptyStrong");
-      } else setError("empty");
+      else setError(strongOnly && scored ? "emptyStrong" : "empty");
     } catch {
       if (active.current === id) setError("error");
     } finally {

@@ -91,6 +91,14 @@ class SemanticTests(unittest.TestCase):
         with patch.object(cli, "_MAX_SEMANTIC_INPUT", 20), self.assertRaisesRegex(ValueError, "too large"):
             cli._read_semantic_scope(BytesIO(payload))
 
+    def test_strong_search_reports_empty_index_and_rejects_bad_options(self):
+        self.assertEqual(semantic.search_result(self.db, "sky", scope={"strongOnly": True}),
+                         {"ids": [], "hasIndex": False, "scored": False})
+        for scope in ({"strong_only": True}, {"strongOnly": 1}, {"strongOnly": "true"}, []):
+            with self.assertRaises(ValueError):
+                semantic.search(self.db, "sky", scope=scope)
+        self.factory.assert_not_called()
+
     def test_strong_only_keeps_the_rank_and_can_return_no_matches(self):
         self.index()
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",
@@ -100,6 +108,9 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 1),))
         self.assertEqual(semantic.search(self.db, "orange", scope={"strongOnly": True}), [])
         self.assertEqual(semantic.search(self.db, "orange"), ["a", "b", "c"])
+        self.assertTrue(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
+        self.db.execute("UPDATE asset_semantic SET vector=?", (vector(0, 0),))
+        self.assertFalse(semantic.search_result(self.db, "orange", scope={"strongOnly": True})["scored"])
 
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()
