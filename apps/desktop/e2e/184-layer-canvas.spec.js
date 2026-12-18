@@ -1302,7 +1302,13 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
 const PAST_W = 18800;
 const ZOOMED = 10;
 const PIECE_MARGIN = 256; // the stage's px about what it shows (stageWindow.js VIEW_MARGINS[0])
-const LAYER_BYTES = 96 * 2 ** 20; // the stage's compositor's maxBytes
+// The stage's compositor's maxBytes on a layer canvas of up to LAYER_BYTES_PIXELS; past that as
+// much more as the canvas is larger, up to 24 MP (13c's LAYER_CANVAS_PIXELS): layerBytesOf, of
+// getLayerCanvas's backing (R5's C6d, stageLattice.js layerCacheBytesOf). LAYER_BYTES in every
+// window but 13d's emulated page: the layer canvas is about 5 MP in the default one.
+const LAYER_BYTES = 96 * 2 ** 20;
+const LAYER_BYTES_PIXELS = 16e6;
+const layerBytesOf = (lc) => (LAYER_BYTES * Math.min(LAYER_CANVAS_PIXELS, Math.max(LAYER_BYTES_PIXELS, lc.width * lc.height))) / LAYER_BYTES_PIXELS;
 // Measured at C6's step 0 (2026-12-17, this Mac; the default window's, 684's and the layers
 // panel's view of the text's middle, its left end and a glyph's edge), per px the largest
 // channel's difference:
@@ -1357,7 +1363,7 @@ async function pastTheCap(make, before = null, { opened = () => open(photos.mid)
   const lc = await layerCanvas();
   expect(lc.overBudget, "the layer canvas within its budget").toBe(false);
   expect(lc.failed, "its nodes had").toBe(false);
-  expect(lc.bytes, "what it keeps within its bytes").toBeLessThanOrEqual(LAYER_BYTES);
+  expect(lc.bytes, "what it keeps within its bytes").toBeLessThanOrEqual(layerBytesOf(lc));
   return { lc, W, k };
 }
 
@@ -1482,28 +1488,35 @@ async function layerShot({ captured = null } = {}) {
   const [x0, y0] = [Math.max(0, -at.x, onCanvas(clear.x, canvasBox.x)) + INSET, Math.max(0, -at.y, onCanvas(clear.y, canvasBox.y)) + INSET];
   const x1 = Math.min(lc.width, shot.raw.width - at.x, onCanvas(clear.x + clear.width, canvasBox.x)) - INSET;
   const y1 = Math.min(lc.height, shot.raw.height - at.y, onCanvas(clear.y + clear.height, canvasBox.y)) - INSET;
-  return { lc, shot, at, seen: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
+  return { lc, shot, at, canvasBox, seen: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
 }
 const shotOf = ({ shot, at }, area) => crop(shot.raw, { x: at.x + area.x, y: at.y + area.y, w: area.width, h: area.height });
-// What of layerShot's `seen` is on the output (the layer canvas's `target`), INSET px in.
-function onTarget({ lc, seen }) {
-  const t = lc.target;
+// What of layerShot's `seen` is in `t` (a rect of the layer canvas's px), INSET px in: the output
+// (the layer canvas's `target`) or a node's block (blockOnCanvas).
+function seenIn({ seen }, t) {
   const x0 = Math.max(seen.x, Math.ceil(t.x) + INSET);
   const y0 = Math.max(seen.y, Math.ceil(t.y) + INSET);
   const x1 = Math.min(seen.x + seen.width, Math.floor(t.x + t.width) - INSET);
   const y1 = Math.min(seen.y + seen.height, Math.floor(t.y + t.height) - INSET);
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
+// Node `id`'s block (getLayerCanvas's `box`, css px of the page) on the layer canvas, its px.
+function blockOnCanvas({ lc, canvasBox }, id) {
+  const { box } = nodesOf(lc, id)[0];
+  const d = lc.density;
+  return { x: (box.x - canvasBox.x) * d, y: (box.y - canvasBox.y) * d, width: box.width * d, height: box.height * d };
+}
 
 // Node `id` on the stage against its reference over what is seen of the layer canvas, held to
 // PAST_LIMIT[kind]; the capped reference past PAST_BITE. `pastCap` false: a node within its cap,
 // whose capped reference is the reference itself, so there is none; `onOutput`: only what is
 // seen of the output (the layer canvas's `target`), INSET px in, where the photo does not fill
-// the stage (13c's, at the fit).
-async function expectSharp(id, kind, what, { pastCap = true, onOutput = false } = {}) {
+// the stage (13c's, at the fit); `onBlock`: only what is seen of the node's block, INSET px in,
+// where another node is drawn beside it (13d's: an opaque sticker over a text).
+async function expectSharp(id, kind, what, { pastCap = true, onOutput = false, onBlock = false } = {}) {
   await settle();
   const view = await layerShot();
-  const area = onOutput ? onTarget(view) : view.seen;
+  const area = onBlock ? seenIn(view, blockOnCanvas(view, id)) : onOutput ? seenIn(view, view.lc.target) : view.seen;
   const stage = shotOf(view, area);
   const whole = await stageLayer(area, { id });
   const capped = pastCap ? await stageLayer(area, { id, capped: true }) : null;
@@ -1605,7 +1618,7 @@ for (const kind of ["glyphs", "effects"]) {
     expect(done.pieceRasters, "once still: one piece made").toBe(before.pieceRasters + 1);
     await expectPiece("past", "once still after a pan past the margin");
     await expectSharp("past", kind, "once still after a pan past the margin");
-    expect(done.bytes).toBeLessThanOrEqual(LAYER_BYTES);
+    expect(done.bytes).toBeLessThanOrEqual(layerBytesOf(done));
     await backdoor("setTestLayers", []);
   });
 }
@@ -1658,8 +1671,7 @@ test("13 (Riso): past the cap, a text with a hard shadow is a piece of the view,
 // neither the reference nor the stage draws it larger than it is: a checker of 80 px squares,
 // 6400 × 1600, with a white outline 24 px wide. Past the cap whole by 1.58.
 const CHECKER = { width: 6400, height: 1600, square: 80 };
-async function checkerSticker() {
-  const { width, height, square } = CHECKER;
+async function checkerSticker({ width, height, square } = CHECKER) {
   const px = Buffer.alloc(width * height * 3);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -1764,7 +1776,7 @@ test("13 (behind the subject): past the cap, a text behind the subject is cut to
   expect(done.occlusionBuilds, "past the margin: one built, once its piece is made").toBe(before.occlusionBuilds + 1);
   expect(done.pieceRasters).toBe(before.pieceRasters + 1);
   expect(nodesOf(done, "past")[0]).toEqual(expect.objectContaining({ drawn: true, occluded: true, cut: true, covered: true }));
-  expect(done.bytes).toBeLessThanOrEqual(LAYER_BYTES);
+  expect(done.bytes).toBeLessThanOrEqual(layerBytesOf(done));
   expect(start.overBudget).toBe(false);
   await backdoor("setTestLayers", []);
 });
@@ -2123,6 +2135,69 @@ test("13c: on a viewport of up to 24 MP at its dpr the layers are at the screen'
   }
   note("13c: the viewports (css px, MP at DPR 2), the layer canvas and the frame at each", readings);
   expect(problems).toEqual([]);
+});
+
+// 13d (R5's C6d; the lead's decision of 2026-12-18 on C6c's review, S2 #1): past 16 MP of
+// viewport the compositor keeps as much more as the layer canvas is larger (layerBytesOf), so
+// that what C6c makes at the screen's density there is not halved beside a piece. On BIG.within
+// at 4× the fit: 13's text past its cap at the middle (its piece within PICTURE_PIXELS at the
+// stage's density, about 63 MB, and its stand-in, about 16 MB), and over it, its bottom
+// STICKER_GAP px above the text's middle so that it is what is furthest from the middle, an
+// opaque sticker drawn one to one (13 (sticker)'s checker, STICKER_13D's px with a 24 px outline:
+// about 44.6 MB). What is seen needs more than LAYER_BYTES and less than the 22.5 MP layer
+// canvas's budget (134.9 MiB). With LAYER_BYTES (C6c's, the bite) the sticker is made at half the
+// density: over budget, and 2× soft on the screen. Read where the window's own density is 2, as
+// 13c reads (only its block, INSET px in: the text is under its edge). Read at C6d (default
+// window, 6401 × 3513, 22.487 MP): kept 122.82 MiB of 134.92 (the piece 58.37, its stand-in
+// 15.25), not over budget, the sticker at W (19443.712); on the screen against it drawn whole:
+// mean 0, 100 % within 2 levels, none off by more than 8 (PAST_LIMIT.glyphs: 0.5, 99.5 %,
+// 0.01 %). The bite, the compose's budget maxBytes (96 MiB): over budget (pastTheCap fails);
+// without the counters' checks, kept 90.9, the sticker at W / 2 (9721.856), on the screen mean
+// 2.436, 85.5 % within 2, 4.96 % off by more than 8.
+const STICKER_13D = { width: 3600, height: 3000, square: 80 };
+const STICKER_GAP = 256;
+
+test("13d: past 16 MP of viewport the compositor keeps more: beside a text past its cap at 4× the fit, a sticker at the screen's density, none halved", async () => {
+  test.setTimeout(300_000);
+  const ownDpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const picture = await checkerSticker(STICKER_13D);
+  const readings = { ownDpr };
+  try {
+    await emulateBig(cdp, BIG.within);
+    // The output's height in the stage's px at k (mid's photo, 1600 × 1000).
+    const outputH = (k) => (PAST_W / k) * (1000 / 1600);
+    const { lc } = await pastTheCap((k) => [glyphsText("past", k), {
+      id: "stk", type: "sticker", stickerPath: picture, naturalWidth: STICKER_13D.width, naturalHeight: STICKER_13D.height,
+      scale: (STICKER_13D.width / PAST_W) * k, x: 0.5, y: 0.5 - (STICKER_13D.height / 2 + STICKER_GAP) / outputH(k),
+      rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 24, outlineColor: "#ffffff", outlineOpacity: 100,
+    }], null, { zoom: 4 });
+    const MiB = (v) => round(v / 2 ** 20, 2);
+    const [sticker] = nodesOf(lc, "stk");
+    readings.layerCanvas = {
+      backing: [lc.width, lc.height], MP: round((lc.width * lc.height) / 1e6, 3), density: lc.density, W: lc.target.width,
+      zoom: round((await state()).viewTransform?.scale ?? 1, 3), keptMiB: MiB(lc.bytes), budgetMiB: MiB(layerBytesOf(lc)),
+      pieceMiB: MiB(lc.pieceBytes), standInMiB: MiB(lc.standInBytes), overBudget: lc.overBudget,
+    };
+    readings.sticker = { density: sticker?.density, fits: sticker?.fits, box: sticker?.box && Object.fromEntries(Object.entries(sticker.box).map(([k, v]) => [k, round(v)])) };
+    note("13d: the layer canvas (its backing, MP, density, W at 4×; MiB kept, its budget, of pieces and stand-ins) and the sticker", readings);
+    expect(lc.density, "the layer canvas at the screen's density").toBe(2); // read 2 (13c's)
+    // None halved (the compositor's counters): the text's piece and the sticker at the stage's
+    // density (read W, 19443.712; the bite's W / 2).
+    await expectPiece("past", "13d, the text past its cap at 4× on 3200 × 1800 at DPR 2");
+    expect(sticker, "the sticker drawn whole at the stage's density, not half").toEqual(expect.objectContaining({
+      drawn: true, cut: false, fits: true, density: lc.target.width,
+    }));
+    // What it keeps within the layer canvas's budget (pastTheCap's) and past LAYER_BYTES: held by
+    // the budget past 16 MP (read 122.82 MiB of 134.92; the bite's 90.9, over budget).
+    expect(lc.bytes, "what it keeps past 96 MiB").toBeGreaterThan(LAYER_BYTES);
+    if (ownDpr === 2) await expectSharp("stk", "glyphs", "13d, the sticker beside a text past its cap at 4× on 3200 × 1800 at DPR 2", { pastCap: false, onBlock: true });
+    else note("13d: the sticker not read off the screen", `the window's own density is ${ownDpr}`);
+  } finally {
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await cdp.detach();
+  }
+  await backdoor("setTestLayers", []);
 });
 
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
