@@ -1301,7 +1301,7 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
 // glow and shadow), its reach within 12000 px a side and 64 MP (the reference pressed at k 1).
 const PAST_W = 18800;
 const ZOOMED = 10;
-const PIECE_MARGIN = 256; // the stage's px about what it shows (layerCompositor.js NEAR)
+const PIECE_MARGIN = 256; // the stage's px about what it shows (stageWindow.js VIEW_MARGINS[0])
 const LAYER_BYTES = 96 * 2 ** 20; // the stage's compositor's maxBytes
 // Measured at C6's step 0 (2026-12-17, this Mac; the default window's, 684's and the layers
 // panel's view of the text's middle, its left end and a glyph's edge), per px the largest
@@ -1310,7 +1310,12 @@ const LAYER_BYTES = 96 * 2 ** 20; // the stage's compositor's maxBytes
 //   within 2 levels; read 0 to 5 px of 0.65 M to 4.9 M off by more than 8 (max 24).
 // - with its glow and shadow (the stand-in's, drawn W / d_s as large under the glyphs):
 //   2 × the worst reading, mean 0.307 → 0.614 level and p995 3 → 99.5 % within 6 levels;
-//   the ink's centroid within 1 device px each way (read 0.88 at most).
+//   the ink's centroid within 1 device px each way (read 0.88 at most; in runs 0.89 in the
+//   default window, and in C6's review 0.95 in one of 1512 × 945 and 0.94 in the mini's
+//   1440 × 920, both at dpr 2). That centroid is of the whole's ink, glyphs and all: it does
+//   not see the glow and shadow 2 px off (moved by the first baseline's difference, 1.95 px
+//   here: with that move left out it read within 0.2 px of these). The compositor's unit
+//   tests hold where they go.
 // - both: at most 0.01 % of px off by more than 8 levels (path 1 read ≤ 0.00015 %).
 // The bite: the capped whole off by more than 8 levels on at least PAST_BITE of px (read
 // 0.25 % to 1.20 %). Its mean (0.16 to 0.58) and p995 (4 to 31) cannot be 2 × outside the
@@ -1322,7 +1327,11 @@ const PAST_LIMIT = {
 };
 const PAST_BITE = 2e-4;
 // Read at once after a pan past the piece's margin, the soft stand-in where the last piece is
-// not: its ink (px more than 16 levels off the ground) within a quarter of the reference's.
+// not: its ink (px more than 16 levels off the ground) within a quarter of the reference's,
+// that it is drawn there at all. Read within 1.1 % (C6b, 1bc6bcd7: 56258 / 55648 glyphs and
+// 322389 / 322756 effects in the default window, 38977 / 38637 and 116668 / 116121 at 684,
+// 174813 / 174601 and 237809 / 235801 in the panel's); how sharp it is, the soft stand-in's,
+// is not held here.
 const STAND_IN_INK = 0.25;
 
 const effectsText = (id, k, rest = {}) => text(id, {
@@ -1593,6 +1602,30 @@ test("13 (turned): past the cap, a text turned 30° is a piece of the view, shar
   await pastTheCap((k) => [glyphsText("past", k, { rotation: 30 })]);
   await expectPiece("past", "turned, zoomed in", { turned: true });
   await expectSharp("past", "glyphs", "turned, zoomed in");
+  await backdoor("setTestLayers", []);
+});
+
+// A face that has not loaded when a node past its cap is first drawn: its piece laid out by
+// what is measured once it has (C6's review, skeptic 1: Inter 900 put in past the cap read a
+// mean of 6.36 levels against the whole and its ink's centroid 34 px up, settled, its glyph
+// canvas and baselines those of the face that stood in). Inter 300, which nothing else here
+// uses.
+const LATE_PAST = { fontFamily: "Inter", fontWeight: 300 };
+test("13 (late face): past the cap, a text whose face comes late is measured again when it comes, sharp once settled", async () => {
+  test.setTimeout(180_000);
+  const face = `${LATE_PAST.fontWeight} 90px "${LATE_PAST.fontFamily}"`;
+  const { k } = await pastTheCap((at) => [glyphsText("past", at)]);
+  expect(await ctx.window.evaluate((f) => document.fonts.check(f), face), "the face not loaded yet").toBe(false);
+  // In its place, a node of its own (firstDrawn waits for its id to be drawn).
+  const first = await firstDrawn(glyphsText("late", k, LATE_PAST), face);
+  await expect.poll(() => ctx.window.evaluate((f) => document.fonts.check(f), face), { timeout: 10_000 }).toBe(true);
+  await settle();
+  note("13 (late face): first drawn (pictures kept made in the face standing in, whether its face had loaded when that was read)", first && { provisional: first.provisional, loaded: first.loaded });
+  expect(first, "drawn").not.toBe(null);
+  expect(first.provisional, "first made in the face standing in").toBeGreaterThan(0);
+  expect((await layerCanvas()).provisional, "none kept of the face that stood in").toBe(0);
+  await expectPiece("late", "its face come late");
+  await expectSharp("late", "glyphs", "its face come late");
   await backdoor("setTestLayers", []);
 });
 
@@ -2560,8 +2593,9 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
   // and windowed, the frame's canvas there the plan at the photo's own size at the caps, the
   // same at each step and not drawn again, and the layer canvas's view the same box. Over it
   // its window (R5's C6), on the lattice drawn whatever its density, for what is seen at each
-  // step; off it exactly where the canvas is stretched and the layer canvas's density more
-  // than 2 % above the canvas's px a css px (stageWindow.js's WINDOW_GAIN).
+  // step; off it (past its own width, at 9000) exactly where the canvas is stretched and the
+  // layer canvas's density more than 2 % above the canvas's px a css px (stageWindow.js's
+  // WINDOW_GAIN): read drawn and settled there in every window.
   const windowWanted = (step) => {
     if (step.lattice?.exact) return true;
     const full = [Math.max(1, Math.round(step.outputRect.width * step.dpr)), Math.max(1, Math.round(step.outputRect.height * step.dpr))];
@@ -2596,6 +2630,7 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
     const beyond = await toWidth(9000);
     const own = { W: beyond.lattice?.W, H: beyond.lattice?.H };
     if (beyond.lattice?.exact !== false) problems.push(`past its own width at 9000: on a lattice at ${beyond.lattice?.W}`);
+    problems.push(...windowProblems("past its own width at 9000", beyond));
     const ownBacking = backingPast({ width: own.W, height: own.H }, 1);
     const first = await toWidth(4400);
     const pastCaps = (what, step) => {

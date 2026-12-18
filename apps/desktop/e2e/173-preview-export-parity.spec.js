@@ -1318,6 +1318,10 @@ test("15: in a frame past the caps, the stage is the file at its width", async (
   });
   expect(grid.mean, "mean").toBeLessThan(LATTICE_FILE.mean);
   expect(grid.max, "max").toBeLessThan(LATTICE_FILE.max);
+  // Its worst row too (read 0.04 to 0.05): a window drawn as soft as the canvas under it went
+  // under the cells' max in the panel's window (1.8), its worst row 23.01 (C6's review,
+  // skeptic 3).
+  expect(rows.shown, "its worst row").toBeLessThan(LATTICE_FILE.max);
   expect(rows.alone, "with the window hidden, the frame's canvas stretched alone: its worst row").toBeGreaterThan(LATTICE_FILE.max);
 });
 
