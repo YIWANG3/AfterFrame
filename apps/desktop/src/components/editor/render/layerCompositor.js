@@ -537,8 +537,7 @@ export function createLayerCompositor({
         extent = layerBox(layer, W, { measured: head.measured, picture: item.picture });
         const { width: w, height: h } = extent;
         const fit = Math.min(1, maxSide / Math.max(w, h), Math.sqrt(maxPixels / (w * h)));
-        // Past its cap, a piece of the view (R5's C6) unless its glow or shadows can't come
-        // from its stand-in.
+        // Past its cap, a piece of the view (R5's C6), when asked.
         const geometry = fit < 1 && pieces && !capped ? cutOf(layer, W, head, extent, item.picture) : null;
         if (geometry) {
           if (cuts.size > 4096) cuts.clear();
