@@ -6,7 +6,7 @@ import { boardOf, patchBoard, photoOf } from "../doc/commands";
 import { createTransition } from "../doc/transition";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS } from "./canvasHelpers";
 import { planDocument, stageOwnWidthOf } from "./renderPlan";
-import { LAYER_CANVAS_PIXELS, latticeWidthOf, layerDensityOf, parentCornerOf, stageBoxOf, stagePlanOf, stageWidthOf } from "./stageLattice";
+import { LAYER_CANVAS_PIXELS, latticeStretched, latticeWidthOf, layerDensityOf, parentCornerOf, stageBoxOf, stagePlanOf, stageWidthOf } from "./stageLattice";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
 
 const plan = (w, h) => ({ size: { w, h } });
@@ -22,30 +22,36 @@ describe("the stage's width", () => {
 
 describe("the width a stage's plan is made at", () => {
   it("is none without one, and none at or past the photo's own width", () => {
-    expect(latticeWidthOf(null, { ownW: 2400, aL: 0.74 })).toBeNull();
-    expect(latticeWidthOf(undefined, { ownW: 2400, aL: 0.74 })).toBeNull();
-    expect(latticeWidthOf(2400, { ownW: 2400, aL: 0.74 })).toBeNull();
-    expect(latticeWidthOf(2401, { ownW: 2400, aL: 0.74 })).toBeNull();
-    expect(latticeWidthOf(2399, { ownW: 2400, aL: 0.74 })).toBe(2399);
-    expect(latticeWidthOf(1871, { aL: 0.74 })).toBe(1871);
-    // Nothing to plan without a layout's shape, nor at no width.
-    expect(latticeWidthOf(1871, { ownW: 2400 })).toBeNull();
-    expect(latticeWidthOf(0, { ownW: 2400, aL: 0.74 })).toBeNull();
+    expect(latticeWidthOf(null, { ownW: 2400 })).toBeNull();
+    expect(latticeWidthOf(undefined, { ownW: 2400 })).toBeNull();
+    expect(latticeWidthOf(2400, { ownW: 2400 })).toBeNull();
+    expect(latticeWidthOf(2401, { ownW: 2400 })).toBeNull();
+    expect(latticeWidthOf(2399, { ownW: 2400 })).toBe(2399);
+    expect(latticeWidthOf(1871)).toBe(1871);
+    expect(latticeWidthOf(0, { ownW: 2400 })).toBeNull();
   });
 
-  it("is none where the lattice would be past the canvas's caps, on either side or in all", () => {
+  // R5's C6b-2: past the canvas's caps the lattice too, what is seen of it drawn one to one
+  // (PlanCanvas's window); until C6 none there.
+  it("is the width past the canvas's caps too, on either side or in all", () => {
     expect(MAX_CANVAS_EDGE).toBe(4096);
     expect(MAX_CANVAS_PIXELS).toBe(16e6);
-    // Landscape: the width is the longer side.
-    expect(latticeWidthOf(4096, { ownW: 6000, aL: 0.5 })).toBe(4096);
-    expect(latticeWidthOf(4097, { ownW: 6000, aL: 0.5 })).toBeNull();
-    // A 2x3 portrait at 2800: up to 4201 high, past 4096 though the width is not.
-    expect(latticeWidthOf(2800, { ownW: 4000, aL: 1.5 })).toBeNull();
-    expect(latticeWidthOf(2730, { ownW: 4000, aL: 1.5 })).toBe(2730); // 4096 high at most
-    expect(latticeWidthOf(2731, { ownW: 4000, aL: 1.5 })).toBeNull(); // 4097
+    for (const W of [4096, 4097, 5999]) expect(latticeWidthOf(W, { ownW: 6000 })).toBe(W);
+    expect(latticeWidthOf(2800, { ownW: 4000 })).toBe(2800);
+    expect(latticeWidthOf(4000, { ownW: 6000 })).toBe(4000);
+  });
+});
+
+describe("whether the lattice's canvas is stretched", () => {
+  it("is past the framed canvas's caps: either side past 4096 px, or past 16 MP", () => {
+    expect(latticeStretched({ w: 4096, h: 2048 })).toBe(false);
+    expect(latticeStretched({ w: 4097, h: 2048 })).toBe(true);
+    // A 2x3 portrait: its height the longer side.
+    expect(latticeStretched({ w: 2730, h: 4096 })).toBe(false);
+    expect(latticeStretched({ w: 2731, h: 4097 })).toBe(true);
     // Square: 3999 × 4000 = 15.996 MP is under, 4000 × 4001 over.
-    expect(latticeWidthOf(3999, { ownW: 6000, aL: 1 })).toBe(3999);
-    expect(latticeWidthOf(4000, { ownW: 6000, aL: 1 })).toBeNull();
+    expect(latticeStretched({ w: 3999, h: 4000 })).toBe(false);
+    expect(latticeStretched({ w: 4000, h: 4001 })).toBe(true);
   });
 });
 
@@ -59,7 +65,7 @@ describe("where the framed stage is drawn", () => {
     expect(stageBoxOf(rect, plan(1871, 1385), 2, { on: true }).height).toBe(692.5);
   });
 
-  it("is the box itself where it is not: off, another width (a zoom), past the caps", () => {
+  it("is the box itself where it is not: off, another width (a zoom)", () => {
     for (const [p, on, why] of [
       [plan(1871, 1383), false, "off"],
       [plan(1870, 1383), true, "another width"],
@@ -68,14 +74,20 @@ describe("where the framed stage is drawn", () => {
     ]) {
       expect(stageBoxOf(rect, p, 2, { on }), why).toBe(rect);
     }
-    // Past the caps: the longer side, a portrait plan's height, the pixels.
-    const wide = { x: 0, y: 0, width: 2100, height: 1000 };
-    expect(stageBoxOf(wide, plan(4200, 2000), 2, { on: true })).toBe(wide);
-    const tall = { x: 0, y: 0, width: 1400, height: 2100 };
-    expect(stageBoxOf(tall, plan(2800, 4200), 2, { on: true })).toBe(tall);
-    const square = { x: 0, y: 0, width: 2000.25, height: 2000.25 };
-    expect(stageBoxOf(square, plan(4001, 4001), 2, { on: true })).toBe(square);
     expect(stageBoxOf(null, plan(1, 1), 2, { on: true })).toBeNull();
+  });
+
+  // R5's C6b-2: until C6 the box itself there.
+  it("is exact past the caps too, and windowed: the longer side, a portrait plan's height, the pixels", () => {
+    const wide = { x: 0.3, y: 0, width: 2100, height: 1000 };
+    expect(stageBoxOf(wide, plan(4200, 2000), 2, { on: true })).toEqual({ x: 0.5, y: 0, width: 2100, height: 1000, W: 4200, H: 2000, exact: true, windowed: true });
+    const tall = { x: 0, y: 0, width: 1400, height: 2100 };
+    expect(stageBoxOf(tall, plan(2800, 4200), 2, { on: true })).toMatchObject({ exact: true, windowed: true, H: 4200 });
+    const square = { x: 0, y: 0, width: 2000.25, height: 2000.25 };
+    expect(stageBoxOf(square, plan(4001, 4001), 2, { on: true })).toMatchObject({ exact: true, windowed: true });
+    // Within them, not windowed.
+    expect(stageBoxOf(square, plan(4001, 3999), 2, { on: true })).not.toHaveProperty("windowed");
+    expect(stageBoxOf({ x: 0, y: 0, width: 2048, height: 1000 }, plan(4096, 2000), 2, { on: true })).not.toHaveProperty("windowed");
   });
 
   // The box on screen has the preview's shape (a 3000 × 2000 photo's preview is 2200 × 1467),

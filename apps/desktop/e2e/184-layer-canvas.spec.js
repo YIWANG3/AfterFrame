@@ -2290,11 +2290,13 @@ test("16: on a photo 41 px wide in a frame, its hot zone, a wash on it and where
 // and there, the layer canvas's view the same box. It settles on that lattice 150 ms after a
 // zoom, a window resize or the layers panel moved the artboard (useStageWidth); while the
 // gesture goes on both canvases are stretched onto the layout's box by one map and nothing is
-// made. A pan keeps W. Past the photo's own width, or past 4096 px a side or 16 MP, the stage
-// is today's stretch (owner's Q4, until C6). Read here, in css px of the page, by a reader
-// put on the page once: the frame's canvas's box and backing, the layer canvas's view and
-// counts, the stage's lattice, and `c`, where the viewport's corner is off the screen's px
-// (0 in the windows the specs run in; at a UI zoom it need not be).
+// made. A pan keeps W. Past the photo's own width the stage is today's stretch (owner's Q4);
+// past 4096 px a side or 16 MP below it, the lattice too (R5's C6b-2; until C6 today's
+// stretch), what is seen of it drawn by the frame's window. Read here, in css px of the page,
+// by a reader put on the page once: the frame's canvas's box and backing, the layer canvas's
+// view and counts, the stage's lattice, the frame's window, and `c`, where the viewport's
+// corner is off the screen's px (0 in the windows the specs run in; at a UI zoom it need not
+// be).
 async function installStageReader() {
   await ctx.window.evaluate(() => {
     window.__stageNow = async () => {
@@ -2549,19 +2551,22 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
   }
 
   // Past the caps (4096 px a side, 16 MP) below the photo's own width: 6000 × 4000 in a solid
-  // margin. Zoomed to 70 % of its width, then in steps to 99 %: the native plan each time (W
-  // its own), not on a lattice, and the frame's picture not drawn again (its canvas at the cap).
-  // Over it its window (R5's C6), drawn for what is seen, exactly where the canvas is stretched
-  // and the layer canvas's density more than 2 % above the canvas's px a css px (stageWindow.js's
-  // WINDOW_GAIN): at every step here (each at least 4400 px wide; a width the window is not
-  // drawn at, 4096 to 4178 px, is narrower than a zoom lands within; stageWindow.test.js).
-  const windowed = (step) => {
+  // margin. Its own width read past it (not on a lattice there); then zoomed to 4400 px, and in
+  // steps to 70 % to 99 % of its own width. On the export's lattice at each (R5's C6b-2; until
+  // C6 the native plan, not on a lattice): W the artboard's on the screen's px, stageRect exact
+  // and windowed, the frame's canvas there the plan at the photo's own size at the caps, the
+  // same at each step and not drawn again, and the layer canvas's view the same box. Over it
+  // its window (R5's C6), on the lattice drawn whatever its density, for what is seen at each
+  // step; off it exactly where the canvas is stretched and the layer canvas's density more
+  // than 2 % above the canvas's px a css px (stageWindow.js's WINDOW_GAIN).
+  const windowWanted = (step) => {
+    if (step.lattice?.exact) return true;
     const full = [Math.max(1, Math.round(step.outputRect.width * step.dpr)), Math.max(1, Math.round(step.outputRect.height * step.dpr))];
     const stretched = step.backing[0] !== full[0] || step.backing[1] !== full[1];
     return stretched && step.layers.density > 1.02 * (step.backing[0] / step.outputRect.width);
   };
   const windowProblems = (what, step) => {
-    if (!!step.plan.window !== windowed(step)) return [`${what}: the window ${step.plan.window ? "drawn" : "not drawn"}, the canvas ${step.backing.join(" × ")} for ${round(step.outputRect.width * step.dpr)} px at a density of ${step.layers.density}`];
+    if (!!step.plan.window !== windowWanted(step)) return [`${what}: the window ${step.plan.window ? "drawn" : "not drawn"}, the canvas ${step.backing.join(" × ")} for ${round(step.outputRect.width * step.dpr)} px at a density of ${step.layers.density}`];
     return step.plan.window && !step.plan.window.settled ? [`${what}: the window not drawn for what is seen`] : [];
   };
   {
@@ -2580,21 +2585,40 @@ test("17: in a frame, the stage is drawn on the file's lattice at the width it h
       await stageSettled();
       return stageNow();
     };
-    const first = await toWidth(4400);
-    const own = first.lattice?.W;
     const windowOf = (step) => step.plan.window && { width: round(step.plan.window.width), height: round(step.plan.window.height), settled: step.plan.window.settled, draws: step.plan.windowDraws };
-    const steps = [{ at: 4400, W: own, exact: first.lattice?.exact, backing: first.backing, draws: first.plan.draws, window: windowOf(first) }];
-    if (first.lattice?.exact !== false) problems.push(`past the caps: on a lattice at ${first.lattice?.W}`);
-    problems.push(...windowProblems("past the caps at 4400", first));
+    const stepOf = (step) => ({
+      at: Math.round(step.outputRect.width * step.dpr), W: step.lattice?.W, exact: step.lattice?.exact, windowed: step.lattice?.windowed,
+      backing: step.backing, draws: step.plan.draws, window: windowOf(step),
+    });
+    const beyond = await toWidth(9000);
+    const own = { W: beyond.lattice?.W, H: beyond.lattice?.H };
+    if (beyond.lattice?.exact !== false) problems.push(`past its own width at 9000: on a lattice at ${beyond.lattice?.W}`);
+    const ownBacking = backingPast({ width: own.W, height: own.H }, 1);
+    const first = await toWidth(4400);
+    const pastCaps = (what, step) => {
+      const L = step.lattice;
+      if (!L?.exact || !L.windowed) return problems.push(`${what}: not on the export's lattice past the caps (${JSON.stringify(L)})`);
+      const W = Math.round(step.outputRect.width * step.dpr);
+      if (L.W !== W) problems.push(`${what}: W ${L.W}, the artboard ${W} screen px wide`);
+      if (step.canvases !== 1) problems.push(`${what}: ${step.canvases} canvases paint the artboard`);
+      if (step.backing[0] !== ownBacking[0] || step.backing[1] !== ownBacking[1]) problems.push(`${what}: the frame's canvas ${step.backing.join(" × ")}, not ${ownBacking.join(" × ")}, its own ${own.W} × ${own.H} at the caps`);
+      if (step.plan.draws !== first.plan.draws) problems.push(`${what}: the frame's picture drawn ${step.plan.draws - first.plan.draws} times`);
+      const box = pageBox(step);
+      for (const side of ["x", "y", "width", "height"]) {
+        if (!(Math.abs(step.painted[side] - box[side]) <= 1e-3)) problems.push(`${what}: the frame's canvas ${side} ${step.painted[side]}, stageRect's ${box[side]}`);
+        if (!(Math.abs(step.layers.view[side] - box[side]) <= 1e-3)) problems.push(`${what}: the layer canvas's view ${side} ${step.layers.view[side]}, stageRect's ${box[side]}`);
+      }
+      problems.push(...windowProblems(what, step));
+      return null;
+    };
+    const steps = [stepOf(first)];
+    pastCaps("past the caps at 4400", first);
     for (const share of [0.7, 0.8, 0.9, 0.99]) {
-      const step = await toWidth(own * share);
-      steps.push({ at: Math.round(step.outputRect.width * step.dpr), W: step.lattice?.W, exact: step.lattice?.exact, backing: step.backing, draws: step.plan.draws, window: windowOf(step) });
-      if (step.lattice?.exact !== false) problems.push(`past the caps at ${share}: on a lattice`);
-      if (step.lattice?.W !== own) problems.push(`past the caps at ${share}: a plan ${step.lattice?.W} wide, not the native ${own}`);
-      if (step.plan.draws !== first.plan.draws) problems.push(`past the caps at ${share}: the frame's picture drawn ${step.plan.draws - first.plan.draws} times`);
-      problems.push(...windowProblems(`past the caps at ${share}`, step));
+      const step = await toWidth(own.W * share);
+      steps.push(stepOf(step));
+      pastCaps(`past the caps at ${share}`, step);
     }
-    readings.pastCaps = { own, steps };
+    readings.pastCaps = { own, ownBacking, beyond: stepOf(beyond), steps };
   }
 
   // From the crop tool, which has no lattice, to the text tool: on the lattice of the box

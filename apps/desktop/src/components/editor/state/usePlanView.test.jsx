@@ -200,13 +200,27 @@ describe("in a frame", () => {
     }
   });
 
-  it("where the lattice could be past the canvas's caps is the plan at the photo's own size", async () => {
+  // R5's C6b-2: until C6 the plan at the photo's own size there, and nothing under it.
+  it("past the canvas's caps is the lattice's, and under it the plan at the photo's own size, the same at every width", async () => {
     const s1 = { w: 6000, h: 4000 };
+    const own = planDocument(entry.doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: s1 } });
     await show({ s1, width: 4096 });
     expect(view.plan.size.w).toBe(4096);
+    expect(view.under).toBe(null);
     await show({ s1, width: 4097 });
-    expect(view.plan).toEqual(planDocument(entry.doc, layout, { kind: "view", scale: 1 }, { sources: { [sid]: s1 } }));
-    expect(view.plan.size.w).toBe(6000);
+    expect(view.plan).toEqual(stagePlanOf(entry.doc, layout, { sources: { [sid]: s1 }, W: 4097 }));
+    expect(view.plan.size.w).toBe(4097);
+    expect(view.under.plan).toEqual(own);
+    const { content } = view.under.keys;
+    expect(content).not.toBe(view.keys.content);
+    await show({ s1, width: 5000 });
+    expect(view.plan.size.w).toBe(5000);
+    expect(view.under.keys.content).toBe(content);
+    expect(view.under).toMatchObject({ draft: props.draft, camera: view.camera });
+    // At or past the photo's own width, its plan alone.
+    await show({ s1, width: 6000 });
+    expect(view.plan).toEqual(own);
+    expect(view.under).toBe(null);
   });
 
   it("keeps the last good plan where the plan at a width throws", async () => {

@@ -350,9 +350,9 @@ async function renderStageLayers(h, area, { id, capped }) {
 // (drawLayersAt); none by default.
 // `width` (in a frame, `scale` null; R5's C5b): the stage at that width on the screen's px, as
 // it draws it: the export's lattice at that width (stagePlanOf, the plan a save at it makes),
-// its px one to one, with the layers drawn on that plan; at or past the photo's own width,
-// or where that lattice would be past the canvas's caps (latticeWidthOf), the plan at the
-// photo's own size stretched to that width, as `scale` is.
+// its px one to one, with the layers drawn on that plan, past the canvas's caps too (R5's
+// C6b-2); at or past the photo's own width (latticeWidthOf), the plan at the photo's own size
+// stretched to that width, as `scale` is.
 // `at` (no frame): { x, y, width, height }, the output where the stage has it on the
 // screen's px (R5's C4b, audit R5H-1): its corner a part of a px past the canvas's, x and y
 // in [0, 1), its size of the screen's px. The canvas is as large as reaches its far edge, the
@@ -385,7 +385,7 @@ async function previewAt(h, asked, { tier, raw, layers = false, at = null, width
   if (wide !== null) {
     if (!sources || !layout?.photo) throw new Error("renderPreviewAt: the artboard has no size yet");
     const ownW = stageOwnWidthOf(doc, layout, sources[photoOf(doc).source.sid]);
-    const plan = stagePlanOf(doc, layout, { sources, W: latticeWidthOf(wide, { ownW, aL: layout.size.h / layout.size.w }) });
+    const plan = stagePlanOf(doc, layout, { sources, W: latticeWidthOf(wide, { ownW }) });
     if (plan.size.w !== wide) return previewAt(h, wide / plan.size.w, { tier, raw, layers, at });
     const canvas = drawFramedAt(h, plan, { W: plan.size.w, H: plan.size.h }, tier);
     if (!layers) return canvas;
@@ -837,11 +837,13 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         outputContentRect: h.screenOutputView?.contentRect || null,
         // Where the output is drawn on the stage (R5's C5b): in a frame on the export's lattice
         // `exact`, { x, y, width, height, W, H, exact: true }, W × H the screen's px of the
-        // plan, its corner on the parent's px grid; else, and during a zoom, outputRect.
+        // plan, its corner on the parent's px grid, and `windowed: true` past the canvas's caps
+        // (C6b-2); else, and during a zoom, outputRect.
         stageRect: h.stageRect ?? null,
         // In a frame with the lattice on: { W, H } the stage's plan's size, `density` the
-        // layer canvas's, `exact` (stageRect is), `settled` (the stage's width is the box's
-        // now), `width` the width it is planned at (useStageWidth's); null with it off.
+        // layer canvas's, `exact` (stageRect is), `windowed` (stageRect is past the caps),
+        // `settled` (the stage's width is the box's now), `width` the width it is planned at
+        // (useStageWidth's); null with it off.
         stageLattice: h.stageLattice ? { ...h.stageLattice } : null,
         viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,

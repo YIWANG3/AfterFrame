@@ -129,14 +129,15 @@ const plainOf = (key, photo = { width: 1000, height: 600, of: key }) => ({
 
 // The view plan of an artboard of the shape `rect` shows, the photo where `contentRect`
 // has it on it (not their size on screen: a plan is the same for any zoom), with the
-// background, the photo's style and the camera given; at 2400 px across. `drawn` false:
-// nothing around the photo (the split tool's stand-in of a photo without a frame).
+// background, the photo's style and the camera given; at `w` px across, 2400 (the photo's own
+// size) unless said. `drawn` false: nothing around the photo (the split tool's stand-in of a
+// photo without a frame).
 const near = (v) => Math.round(v * 1e6) / 1e6;
-function planOf({ rect, contentRect, bg, photoStyle, mockup, drawn = true }) {
-  const k = 2400 / rect.width;
+function planOf({ rect, contentRect, bg, photoStyle, mockup, drawn = true, w = 2400 }) {
+  const k = w / rect.width;
   const asset = mockup ? cameras.assets[mockup.id] : null;
   return {
-    size: { w: 2400, h: near(rect.height * k) },
+    size: { w, h: near(rect.height * k) },
     fill: { drawn, bg },
     ops: [
       ...(asset ? [{ op: "camera", spec: mockup, asset }] : []),
@@ -153,14 +154,24 @@ let container;
 let strict;
 let handle;
 let props;
+// The background of the plan at the photo's own size under the lattice's past the caps: the
+// same, marked, so that what is drawn of which is seen.
+const under = (bg) => bg && { ...bg, under: true };
 // The props of before the plan (a background, a style, a camera and the draft given
-// one by one), as usePlanView makes them into a view.
+// one by one), as usePlanView makes them into a view. `lattice`: on the export's lattice
+// (R5's C5b), the plan at the box's width in the screen's px and the box exact
+// (stageBoxOf's), `taller` px more high than the box (a lattice's roundings); past the caps
+// (C6b-2) with the plan at the photo's own size `under` it, 6000 px across.
 const show = (patch = {}) => {
   props = { ...props, ...patch };
-  const { contentDims, bg, photoStyle, mockup, plain, drawn, paletteRead = true, ...rest } = props;
-  const view = framedViewOf(planOf({ ...props }), { draft: plain, contentDims });
+  const { contentDims, bg, photoStyle, mockup, plain, drawn, paletteRead = true, lattice = false, taller = 0, rect, ...rest } = props;
+  const dpr = window.devicePixelRatio;
+  const plan = planOf({ ...props, ...(lattice && { w: Math.round(rect.width * dpr) }) });
+  if (lattice) plan.size.h += taller;
+  const box = lattice ? stageBoxOf(rect, plan, dpr, { on: true }) : rect;
+  const view = framedViewOf(plan, { draft: plain, contentDims, underPlan: box?.windowed ? planOf({ ...props, bg: under(bg), w: 6000 }) : null });
   const palette = { key: `palette:${plain.key}:${paletteRead}`, ready: paletteRead, get: paletteRead ? plain.palette : () => null };
-  const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} {...rest} />;
+  const artboard = <PlanCanvas ref={handle} mode="artboard" view={view} palette={palette} rect={box} {...rest} />;
   return act(async () => root.render(strict ? <StrictMode>{artboard}</StrictMode> : artboard));
 };
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -579,6 +590,50 @@ describe("past its caps, on the stage", () => {
     expect(handle.current.drawn().settled).toBe(true);
     // The canvas under it: drawn for what it shows, not for a pan.
     expect(composedOn(underlay())).toHaveLength(under + 1);
+  });
+
+  // R5's C6b-2: the stage the file at its width past the caps too.
+  it("on the lattice: the canvas under it the plan at the photo's own size, not drawn again for a zoom; it the lattice's", async () => {
+    await show({ ...view(4, -500, -300), lattice: true, settled: true });
+    // At its own px within the caps: 6000 × 5000 at 0.68.
+    expect(composedOn(underlay())).toEqual([["compose", 1200, 1000], ["compose", 4096, 3413]]);
+    expect(composed.at(-2)).toMatchObject({ W: 4096, H: 3413, bg: under({ color: "#fff" }) });
+    expect(composedOn(win())).toEqual([["compose", 4800, 4000]]);
+    expect(last()).toMatchObject({ W: 4800, H: 4000, bg: { color: "#fff" } });
+    expect(handle.current.drawn()).toMatchObject({ settled: true, width: 4096, window: { settled: true } });
+    // A zoom's settle: the lattice at 5280, the canvas under it as it was.
+    await show({ ...view(4.4, -550, -330), settled: true });
+    await wait(1000);
+    expect(composedOn(underlay())).toHaveLength(2);
+    expect(composedOn(win())).toEqual([["compose", 4800, 4000], ["compose", 5280, 4400]]);
+    expect(last()).toMatchObject({ W: 5280, H: 4400, bg: { color: "#fff" } });
+    // The lattice a px higher, as from one width to the next: 3414 of the box's px at the
+    // caps, the canvas under it still the plan at the photo's own size's 3413.
+    await show({ taller: 1 });
+    await wait(1000);
+    expect(composedOn(win())).toEqual([["compose", 4800, 4000], ["compose", 5280, 4400], ["compose", 5280, 4401]]);
+    expect(composedOn(underlay())).toHaveLength(2);
+    expect([underlay().width, underlay().height]).toEqual([4096, 3413]);
+    // For what it shows, both.
+    await show({ bg: { color: "#eee" } });
+    expect(composedOn(underlay())).toHaveLength(3);
+    expect(composedOn(win())).toHaveLength(4);
+    expect(composed.slice(-2).map(({ bg }) => bg)).toEqual([under({ color: "#eee" }), { color: "#eee" }]);
+  });
+
+  it("on the lattice, is drawn where it would be no denser than the canvas under it", async () => {
+    // 2060 css px across: the canvas at 4096 of 4120, 1.988 of its px a css px against the
+    // window's 2, under 2 %.
+    const rect = { x: -500, y: -300, width: 2060, height: 1716 };
+    await show({ rect, contentRect: { x: -450, y: -250, width: 1700, height: 1000 } });
+    await wait(1000);
+    expect(win()).toBe(null);
+    expect(canvas.width).toBe(4096);
+    await show({ lattice: true });
+    await wait(150);
+    expect(composedOn(win())).toEqual([["compose", 4120, 3432]]);
+    expect(composedOn(underlay()).at(-1)).toEqual(["compose", 4096, 3412]);
+    expect(handle.current.drawn().window).toMatchObject({ settled: true });
   });
 
   it("is taken down below its caps, and its backing let go of", async () => {

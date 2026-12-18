@@ -3,9 +3,11 @@
 //
 // In a frame ("artboard"): the document's own view plan at the stage's width (`width`, R5's
 // C5b: the export's lattice at the artboard's width on screen, drawn one to one), or, without
-// one, past the photo's own width or past the canvas's caps, at the photo's own size (scale
-// 1), drawn stretched to the canvas; from the draft, the photo as it is seen (useStageDraft's
-// get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
+// one or past the photo's own width, at the photo's own size (scale 1), drawn stretched to the
+// canvas; past the canvas's caps (R5's C6b-2) the lattice's and, `under`, the plan at the
+// photo's own size, what the canvas stretched under the window is drawn of (the same at every
+// width: not drawn again for a zoom); from the draft, the photo as it is seen
+// (useStageDraft's get()). Without one, and in the crop, sticker and AI tools ("photo"): the whole photo
 // turned and mirrored (photoView.js), drawn 1:1 from the picture pickPicture picks; the
 // crop, the angle, the zoom and the pan are the CSS's. There the same plan is made where it
 // is asked for (`planned`: the layers and the window are placed by it, R5's 4.1), not drawn.
@@ -22,7 +24,7 @@ import { mockupRotation } from "../render/mockupLayout";
 import { pickPicture } from "../render/pickPicture";
 import { imageOf, planDocument, stageOwnWidthOf } from "../render/renderPlan";
 import { roiRectInS2n, sourceId } from "../render/roiRaster";
-import { latticeWidthOf, stagePlanOf } from "../render/stageLattice";
+import { latticeStretched, latticeWidthOf, stagePlanOf } from "../render/stageLattice";
 import { photoOf } from "../doc/commands";
 import { photoViewOf } from "../doc/photoView";
 
@@ -57,17 +59,20 @@ export function cameraOf(plan, contentDims) {
 }
 
 /**
- * A framed view of `plan`: { plan, draft, photo: null, camera, keys, ready, failed, alone }.
- * `draft` is useStageDraft's (key, tier, lutId, get()). `alone`: the plan is the photo's
- * alone, in place of the document's that failed with none before it (丙 18): it is drawn
- * where the layout has the photo, and nothing is placed by it.
+ * A framed view of `plan`: { plan, draft, photo: null, camera, keys, ready, failed, alone,
+ * under }. `draft` is useStageDraft's (key, tier, lutId, get()). `alone`: the plan is the
+ * photo's alone, in place of the document's that failed with none before it (丙 18): it is
+ * drawn where the layout has the photo, and nothing is placed by it. `under`: past the
+ * canvas's caps, the framed view of the plan at the photo's own size (`underPlan`), what the
+ * canvas under the window is drawn of; else null.
  */
-export function framedViewOf(plan, { draft, contentDims = null, failed = false, alone = false }) {
+export function framedViewOf(plan, { draft, contentDims = null, failed = false, alone = false, underPlan = null }) {
   const camera = cameraOf(plan, contentDims);
   return {
     mode: "artboard", plan, draft, photo: null, camera, alone,
     keys: { content: framedKeyOf(plan, draft?.key ?? null, camera) },
     ready: !!(plan?.size && draft?.key), failed,
+    under: underPlan ? framedViewOf(underPlan, { draft, contentDims }) : null,
   };
 }
 
@@ -117,8 +122,8 @@ export function photoKeyOf(photo, turn) {
  *   strength   the LUT's
  *   width      "artboard": the width the stage is planned at (useStageWidth's, the screen's
  *              px), or null for the photo's own size: so too at or past the photo's own
- *              width and where the lattice could be past the canvas's caps (latticeWidthOf)
- * @returns {{ mode, plan, draft, photo, camera, keys, ready, failed, alone }}
+ *              width (latticeWidthOf)
+ * @returns {{ mode, plan, draft, photo, camera, keys, ready, failed, alone, under }}
  */
 export function usePlanView({
   mode, active = true, planned: asked = true, item = null, doc, layout, s1, draft = null, contentDims = null, pictures = null, strength = 1,
@@ -136,15 +141,19 @@ export function usePlanView({
   const goodRef = useRef({ item: null, plan: null, warned: false });
   // By the photo's sides: a new object of the same size is the same plan.
   const [w, h] = [s1?.w, s1?.h];
-  // The width the plan is made at: none past the photo's own (a zoom there makes no new plan)
-  // nor where the lattice could not be drawn one to one.
+  // The width the plan is made at: none past the photo's own (a zoom there makes no new plan).
   const atWidth = framed && width !== null;
   const ownW = useMemo(() => (atWidth && doc && w && h && layout ? stageOwnWidthOf(doc, layout, { w, h }) : null), [atWidth, doc, layout, w, h]);
-  const wKey = framed && layout?.size ? latticeWidthOf(width, { ownW, aL: layout.size.h / layout.size.w }) : null;
+  const wKey = framed ? latticeWidthOf(width, { ownW }) : null;
   const planned = useMemo(() => {
     if (!making || !doc || !w || !h || !layout) return { plan: null, failed: false };
     try {
-      return { plan: stagePlanOf(doc, layout, { sources: { [sid]: { w, h } }, W: wKey }), failed: false };
+      const sources = { [sid]: { w, h } };
+      const atW = stagePlanOf(doc, layout, { sources, W: wKey });
+      // Past the canvas's caps, the plan at the photo's own size too: its keys are the same
+      // at every width, so the canvas under the window is not drawn again for a zoom.
+      const under = wKey !== null && latticeStretched(atW.size) ? stagePlanOf(doc, layout, { sources, W: null }) : null;
+      return { plan: atW, under, failed: false };
     } catch (error) {
       return { plan: null, failed: true, error };
     }
@@ -167,13 +176,13 @@ export function usePlanView({
   } else if (plan) {
     good.plan = plan;
   }
-  if (!active) return { mode, plan: null, draft: null, photo: null, camera: null, keys: { content: null }, ready: false, failed: false, alone: false };
-  if (framed) return framedViewOf(plan, { draft, contentDims, failed: planned.failed, alone });
+  if (!active) return { mode, plan: null, draft: null, photo: null, camera: null, keys: { content: null }, ready: false, failed: false, alone: false, under: null };
+  if (framed) return framedViewOf(plan, { draft, contentDims, failed: planned.failed, alone, underPlan: planned.failed ? null : planned.under });
   const photo = pictures ? photoPictureOf(pictures, strength) : null;
   return {
     mode, plan, draft: null, photo, camera: null,
     keys: { content: photoKeyOf(photo, photoView?.key ?? "") },
-    ready: !!photo, failed: planned.failed, alone,
+    ready: !!photo, failed: planned.failed, alone, under: null,
   };
 }
 

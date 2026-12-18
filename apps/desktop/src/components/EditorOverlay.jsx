@@ -919,7 +919,8 @@ export default function EditorOverlay({
   // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
   const splitView = usePlanView(planViewOf("artboard", tool === "split"));
   // Where the output is drawn on the stage: on the lattice, the plan's px on the screen's
-  // (exact); else, and during a zoom, the layout's box on screen (screenOutputRect itself).
+  // (exact), past the canvas's caps too (windowed, R5's C6b-2); else, and during a zoom, the
+  // layout's box on screen (screenOutputRect itself).
   // What is drawn or placed on the output goes by it; the keyboard's nudge, the layout's
   // own fractions, by screenOutputRect.
   const stageRect = stageBoxOf(screenOutputRect, stageView.plan, dpr, { on: latticeOn && !stageView.alone });
@@ -1348,7 +1349,7 @@ export default function EditorOverlay({
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
-    stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, settled: stageSettled, width: stageW } : null,
+    stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,

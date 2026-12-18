@@ -73,7 +73,8 @@ function useBackingReleased(canvasRef) {
  *                plan's px, one to one on the screen's
  *   contentRect  artboard: the photo on screen, as the layout has it, where a plan of the
  *                photo alone is drawn (usePlanView's `alone`)
- *   view         usePlanView's { plan, draft, photo, camera, keys }
+ *   view         usePlanView's { plan, draft, photo, camera, keys, under }: past its caps on the
+ *                lattice the canvas is drawn of `under`, its window of the plan (R5's C6b-2)
  *   palette      { key, ready, get() } the colours of a palette background (丙 9), given:
  *                not read off the draft. Asked for only where the background is made of
  *                them; until they are read nothing new is drawn (what is drawn comes in
@@ -112,9 +113,17 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   const dpr = useDevicePixelRatio();
   // A plan of the photo alone has nothing around it: it is the photo where the layout has it.
   const rect = view.alone && contentRect ? contentRect : artboardRect;
-  const backing = artboardBacking({ rect, dpr });
+  // Past its caps the canvas is drawn smaller and stretched. On the lattice there (R5's C6b-2)
+  // it is drawn of the plan at the photo's own size (`view.under`), at its own px within the
+  // caps: the same at every width, so not drawn again for a zoom (the lattice's height, a px
+  // more or less from one width to the next, would change its size by one).
+  const under = view.under ?? view;
+  const backing = view.under ? artboardBacking({ rect: { width: under.plan.size.w, height: under.plan.size.h } }) : artboardBacking({ rect, dpr });
+  const full = [Math.max(1, Math.round(rect.width * dpr)), Math.max(1, Math.round(rect.height * dpr))];
+  const stretched = backing.W !== full[0] || backing.H !== full[1];
+  const paletteKey = usesPalette ? palette.key : "";
   const keys = {
-    content: [view.keys.content, usesPalette ? palette.key : ""].join("|"),
+    content: [under.keys.content, paletteKey].join("|"),
     size: `${backing.W}x${backing.H}`,
   };
 
@@ -125,19 +134,20 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
 
   // The window (R5's C6, the plan's 2.13): on the stage, where the canvas is stretched past its
   // caps, what of the artboard is seen and a margin about it, on a canvas of its own over it
-  // at the layer canvas's density, on the layer canvas's px (windowOf). Drawn at once for what
-  // it shows; for a size, when the canvas would be (`settled`); for a pan past its margin, once
-  // that has been still RESIZE_SETTLE_MS. Meanwhile stretched and moved with the artboard.
-  const full = rect ? [Math.max(1, Math.round(rect.width * dpr)), Math.max(1, Math.round(rect.height * dpr))] : null;
-  const want = stage && size && full && !view.alone && plan?.size && rect.width > 0 && rect.height > 0 ? windowOf({
-    rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity: backing.W / rect.width,
-    stretched: backing.W !== full[0] || backing.H !== full[1],
+  // at the layer canvas's density, on the layer canvas's px (windowOf), of the view's plan: on
+  // the lattice (an exact box) the file at its width, whatever the canvas's density. Drawn at
+  // once for what it shows; for a size, when the canvas would be (`settled`); for a pan past
+  // its margin, once that has been still RESIZE_SETTLE_MS. Meanwhile stretched and moved with
+  // the artboard.
+  const want = stage && size && !view.alone && plan?.size && rect.width > 0 && rect.height > 0 ? windowOf({
+    rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity: backing.W / rect.width, stretched, always: !!rect.exact,
   }) : null;
-  const winKeys = want && { content: keys.content, size: `${want.box.width}x${want.box.height}@${want.density}` };
+  const winKeys = want && { content: [view.keys.content, paletteKey].join("|"), size: `${want.box.width}x${want.box.height}@${want.density}` };
 
-  // What drawFramed draws: the plan, the photo, the camera and the palette's colours.
-  const frameOf = (photo) => ({
-    plan, draft: photo, camera: asset && { asset, spec: camera.spec, image }, palette: usesPalette ? palette.get() : undefined,
+  // What drawFramed draws of a view (`of`): its plan, the photo, its camera and the palette's
+  // colours.
+  const frameOf = (of, photo) => ({
+    plan: of.plan, draft: photo, camera: asset && { asset, spec: of.camera.spec, image }, palette: usesPalette ? palette.get() : undefined,
   });
 
   const drawnRef = useRef(null); // what is on the canvas: { keys, image, key, tier, lutId, content }
@@ -157,7 +167,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     ctx.clearRect(0, 0, W, H);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    const content = drawFramed(ctx, { ...frameOf(photo), backing: { W, H } });
+    const content = drawFramed(ctx, { ...frameOf(under, photo), backing: { W, H } });
     drawnRef.current = { keys, image, key: draft.key, tier: draft.tier, lutId: draft.lutId, content };
     onDraw?.(performance.now() - began);
   }
@@ -195,7 +205,7 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     ctx.setTransform(1, 0, 0, 1, -x, -y);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    drawFramed(ctx, { ...frameOf(photo), backing: { W: box.width, H: box.height } });
+    drawFramed(ctx, { ...frameOf(view, photo), backing: { W: box.width, H: box.height } });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     winDrawnRef.current = { canvas, keys: winKeys, image, win: { x, y, width, height }, box, density: want.density };
     placeWindow();
