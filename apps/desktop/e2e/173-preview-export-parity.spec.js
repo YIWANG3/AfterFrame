@@ -1288,10 +1288,20 @@ test("15: in a frame past the caps, the stage is the file at its width", async (
     const y1 = Math.min(Math.floor(((3 * height) / 4) * k), origin.y + L.H - 2);
     return { screen: await toRaw(shot.extract({ left: x0, top: y0, width: x1 - x0, height: y1 - y0 })), inFile: { x: x0 - origin.x, y: y0 - origin.y, w: x1 - x0, h: y1 - y0 } };
   };
+  // The window hidden or shown, and a frame drawn so before the screenshot (capturePage
+  // copies the last frame: in a whole run it copied one with the window still shown).
+  const hide = (hidden) => ctx.window.evaluate((h) => {
+    document.querySelector("canvas[data-plan-window]").style.visibility = h ? "hidden" : "";
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve))));
+  }, hidden);
   const shown = await read();
-  await ctx.window.evaluate(() => { document.querySelector("canvas[data-plan-window]").style.visibility = "hidden"; });
-  const alone = await read();
-  await ctx.window.evaluate(() => { document.querySelector("canvas[data-plan-window]").style.visibility = ""; });
+  let alone;
+  try {
+    await hide(true);
+    alone = await read();
+  } finally {
+    await hide(false);
+  }
   const doc = await backdoor("getDocument");
   doc.artboards[0].export.scale = { mode: "width", px: L.W };
   await backdoor("loadDocument", doc);

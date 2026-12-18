@@ -1872,8 +1872,11 @@ test("13b: in a frame past its caps, what is seen is drawn at the stage's densit
   plan = await backdoor("getPlanCanvas");
   expect(plan.window, "the window drawn for what is seen at the edge").toEqual(expect.objectContaining({ settled: true }));
   const sharp = await photoEdges();
+  // A frame drawn so before the screenshot: capturePage copies the last frame (173 #15 in a
+  // whole run copied one with the window still shown).
   const hide = (hidden) => ctx.window.evaluate((h) => {
     for (const el of document.querySelectorAll("canvas[data-plan-window]")) el.style.visibility = h ? "hidden" : "";
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve))));
   }, hidden);
   let soft;
   try {
