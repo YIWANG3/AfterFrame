@@ -1,14 +1,39 @@
+const { kindOf } = require("../../shared/formats.mjs");
 const model = require("../semanticModel");
 const { requireCatalogPath, withCatalog } = require("./guard");
 
 function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, catalog: { state }, commands, tasks,
-  readCatalogSettings, updateCatalogSettings, services }, fetchFile) {
+  readCatalogSettings, updateCatalogSettings, services, agentBridge }, fetchFile) {
   const target = model.directory(getUserDataPath());
   const current = () => requireCatalogPath(state);
   let transfer = null;
   let changing = false;
   const preference = (path) => readCatalogSettings?.(path)?.semanticAuto;
   const setAuto = (enabled, path) => updateCatalogSettings(() => ({ semanticAuto: enabled ? { enabled } : null }), path);
+
+  // A thumbnail repaired in the gallery or via MCP has no jobs row. Record
+  // the change in its own catalog, even if another one is now on screen.
+  async function watchMedia(run, thumbnails) {
+    const path = state().currentCatalogPath;
+    const result = await run();
+    const changed = thumbnails
+      ? result?.generated > 0 && thumbnails.some((file) => kindOf(file) === "raw")
+      : result?.refreshed > 0;
+    if (!path || !changed) return result;
+    try {
+      if (preference(path)?.enabled) {
+        await updateCatalogSettings(({ semanticAuto: auto }) => auto?.enabled
+          ? { semanticAuto: { ...auto, media: (auto.media || 0) + 1 } } : {}, path);
+      }
+      if (state().currentCatalogPath === path) {
+        services.pipeline.requestSweep();
+        agentBridge.broadcastCatalogChanged("jobs", { jobType: "semantic" });
+      }
+    } catch (error) {
+      console.warn("[semantic] could not schedule updated photos:", error.message);
+    }
+    return result;
+  }
 
   // The import pipeline serializes sweeps, including in the absence of a window.
   // Acknowledging the source jobs at launch keeps a cancelled or failed pass
@@ -24,15 +49,17 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     check();
     if (!info.installed || !info.available || !info.sources ||
         info.sources.some((job) => job && ["running", "queued", "paused"].includes(job[1]))) return;
-    const token = JSON.stringify(info.sources);
+    const token = JSON.stringify([info.sources, pref.media || 0]);
     if (pref.after === token) return;
     const { indexed, total } = await commands.semanticStatus(true);
     check();
     const status = indexed < total ? await tasks.startSemanticTask(check, { auto: true }) : null;
-    if (status?.busy || current() !== path) return;
-    await updateCatalogSettings((settings) => settings.semanticAuto?.enabled
-      ? { semanticAuto: { enabled: true, after: token } } : {}, path);
-    return status;
+    if (status?.busy) return;
+    // A handoff may complete just as the user switches catalogs. Acknowledge
+    // the original source, but never announce its job in the new catalog.
+    await updateCatalogSettings(({ semanticAuto: auto }) => auto?.enabled
+      ? { semanticAuto: { ...auto, after: token } } : {}, path);
+    return state().currentCatalogPath === path ? status : null;
   }
 
   ipcMain.handle("workspace:semantic-status", withCatalog(state, null, async (_event, counts) => {
@@ -95,13 +122,14 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
         check();
         await setAuto(enabled, catalogPath);
         check();
-        if (enabled) services.pipeline.requestSweep();
         return;
       }
       if (action === "clear") {
-        if (preference(catalogPath)?.enabled) await setAuto(false, catalogPath);
+        if ((await tasks.latestJobStatus("semantic")).active) throw new Error("Index in use");
         check();
-        return await commands.clearSemanticIndex();
+        const result = await commands.clearSemanticIndex();
+        if (preference(catalogPath)?.enabled) await setAuto(false, catalogPath);
+        return result;
       }
       if (action === "index" && manifest.installed && manifest.available) return await tasks.startSemanticTask(check);
       if (action === "remove") {
@@ -131,9 +159,12 @@ function register({ ipcMain, dialog, shell, getMainWindow, getUserDataPath, cata
     } finally {
       changing = false;
       transfer = null;
+      // A sweep may have arrived during a model install or a catalog switch.
+      const path = state().currentCatalogPath;
+      if (path && preference(path)?.enabled) services.pipeline.requestSweep();
     }
   });
-  return { catchUp, cancelTransfer: () => transfer?.controller.abort() };
+  return { catchUp, watchMedia, cancelTransfer: () => transfer?.controller.abort() };
 }
 
 module.exports = { register };

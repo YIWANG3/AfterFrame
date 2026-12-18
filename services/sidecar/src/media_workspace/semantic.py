@@ -77,14 +77,12 @@ def status(connection: sqlite3.Connection, counts: bool, probe: bool = False, ch
     if changes:
         # A durable, cheap trigger. Never send a whole import payload or
         # rescan the catalog on every job exit, including our own.
-        sources = []
-        for kind in ("import", "watched_scan", "preview"):
-            source = connection.execute(
-                "SELECT job_id, status FROM jobs WHERE job_type=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                (kind,),
-            ).fetchone()
-            sources.append(list(source) if source else None)
-        info["sources"] = sources
+        # A watched scan only discovers files. Its subsequent import is the
+        # change. The preview job rebuilds JPEG/HD tiers, not RAW thumbnails.
+        source = connection.execute(
+            "SELECT job_id, status FROM jobs WHERE job_type='import' ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        info["sources"] = [list(source) if source else None]
     if counts:
         info["waitingForPreview"] = connection.execute(
             "SELECT count(*) " + _VISIBLE + f" AND assets.asset_type='raw' AND NOT {_RAW_READY}", (MODEL,)

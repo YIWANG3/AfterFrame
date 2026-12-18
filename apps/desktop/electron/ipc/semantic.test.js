@@ -50,7 +50,7 @@ test("reject removal while another catalog uses the model, and discard status ac
 
 test("auto indexing waits for sources, acknowledges each batch once and rechecks the catalog", async () => {
   let settings = {};
-  let sources = [null, null, null];
+  let sources = [null];
   let starts = 0, sweeps = 0, busy = false;
   const handlers = {};
   const state = { currentCatalogPath: "A", catalogHasDb: () => true };
@@ -58,7 +58,8 @@ test("auto indexing waits for sources, acknowledges each batch once and rechecks
     semanticStatus: async () => ({ installed: true, available: true, sources, total: 4, indexed: 3 }),
     clearSemanticIndex: async () => {},
   };
-  const { catchUp } = register({
+  const { catchUp, watchMedia } = register({
+    agentBridge: { broadcastCatalogChanged() {} },
     ipcMain: { handle: (key, fn) => { handlers[key] = fn; } },
     getUserDataPath: () => "fake", catalog: { state: () => state }, commands,
     readCatalogSettings: () => settings,
@@ -87,7 +88,7 @@ test("auto indexing waits for sources, acknowledges each batch once and rechecks
   await catchUp();
   await catchUp();
   assert.equal(starts, 1);
-  sources = [["a", "running"], null, null];
+  sources = [["a", "running"]];
   await catchUp();
   assert.equal(starts, 1);
   sources[0][1] = "succeeded";
@@ -97,9 +98,20 @@ test("auto indexing waits for sources, acknowledges each batch once and rechecks
   await catchUp();
   await catchUp();
   assert.equal(starts, 2);
-  sources[2] = ["p", "succeeded"];
+  // Direct thumbnail repair has no job row. A JPEG or a skipped RAW
+  // does not invalidate the acknowledged pass.
+  await watchMedia(async () => ({ generated: 1 }), ["bird.jpg"]);
+  await watchMedia(async () => ({ generated: 0 }), ["bird.3FR"]);
+  await catchUp();
+  assert.equal(starts, 2);
+  await watchMedia(async () => ({ generated: 1 }), ["bird.3FR"]);
+  await catchUp();
   await catchUp();
   assert.equal(starts, 3);
+  commands.clearSemanticIndex = async () => { throw new Error("Index in use"); };
+  await assert.rejects(action("clear"), /in use/);
+  assert.equal(settings.semanticAuto.enabled, true);
+  commands.clearSemanticIndex = async () => {};
   const pending = catchUp();
   state.currentCatalogPath = "B";
   await assert.rejects(pending, /changed/);
@@ -108,6 +120,31 @@ test("auto indexing waits for sources, acknowledges each batch once and rechecks
   assert.equal(settings.semanticAuto, null);
   await catchUp();
   assert.equal(starts, 3);
+});
+
+test("auto indexing records a completed handoff in the original catalog without broadcasting across catalogs", async () => {
+  const state = { currentCatalogPath: "A", catalogHasDb: () => true };
+  const settings = { A: { semanticAuto: { enabled: true } }, B: {} };
+  let starts = 0;
+  const { catchUp } = register({
+    ipcMain: { handle() {} }, getUserDataPath: () => "fake", catalog: { state: () => state },
+    commands: { semanticStatus: async () => ({ installed: true, available: true, sources: [null], total: 1, indexed: 0 }) },
+    readCatalogSettings: (path) => settings[path],
+    updateCatalogSettings: async (fn, path) => { Object.assign(settings[path], fn(settings[path])); },
+    tasks: {
+      semanticInUse: () => false,
+      startSemanticTask: async () => {
+        state.currentCatalogPath = "B";
+        return { jobId: ++starts };
+      },
+    },
+  });
+  assert.equal(await catchUp(), null);
+  assert.ok(settings.A.semanticAuto.after);
+  assert.deepEqual(settings.B, {});
+  state.currentCatalogPath = "A";
+  await catchUp();
+  assert.equal(starts, 1);
 });
 
 test("MCP keeps the requested status and filters on ranked IDs, with no preview leak after switching", async () => {

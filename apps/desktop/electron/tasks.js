@@ -45,6 +45,7 @@ function createTaskStarters({
   onImportStarted = () => {},
   deferUntilImportsEnd = null,
   onJobResumed = () => {},
+  onSemanticIdle = () => {},
   pinRepaintInput = () => {},
   getCatalogPath = () => null,
 }) {
@@ -283,7 +284,11 @@ function createTaskStarters({
         const child = launchSidecarJob(jobArgv.semanticJob({ jobId: job.job_id }));
         if (child) {
           semanticWorkers.add(child);
-          const release = () => semanticWorkers.delete(child);
+          const release = () => {
+            // A worker left in the previous catalog does not send a normal
+            // job-exit event to the new one. Wake its pending auto pass too.
+            if (semanticWorkers.delete(child) && semanticWorkers.size === 0) onSemanticIdle();
+          };
           child.once("close", release);
           // Failure to spawn has no pid. A later error (e.g. failure to
           // signal a live worker) must keep the model protected until close.

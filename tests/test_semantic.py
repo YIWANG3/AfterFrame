@@ -152,9 +152,12 @@ class SemanticTests(unittest.TestCase):
         self.db.execute("DELETE FROM preview_entries WHERE asset_id='b'")
         info = semantic.status(self.db, True, changes=True)
         self.assertEqual(info["waitingForPreview"], 1)
-        self.assertEqual(info["sources"], [None, None, None])
-        pending = create_job(self.db, "preview")["job_id"]
-        self.assertEqual(semantic.status(self.db, False, changes=True)["sources"][2], [pending, "queued"])
+        self.assertEqual(info["sources"], [None])
+        for kind in ("watched_scan", "preview"):
+            create_job(self.db, kind)
+            self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [None])
+        pending = create_job(self.db, "import")["job_id"]
+        self.assertEqual(semantic.status(self.db, False, changes=True)["sources"], [[pending, "queued"]])
         upsert_preview_entry(self.db, "b", "preview", "previews/b.jpg", 60, 40, "ready")
         self.assertEqual(semantic.status(self.db, True)["waitingForPreview"], 0)
 

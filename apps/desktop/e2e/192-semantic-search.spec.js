@@ -151,6 +151,22 @@ test("automatic indexing is opt-in per library and picks up a new RAW without a 
     await expect(index).toContainText("Indexed 14 of 14", { timeout: 45_000 });
     const db = path.join(catalogDir, "catalog.sqlite3");
     expect(sqlite(db, "SELECT group_concat(n, ',') FROM (SELECT json_extract(result_json, '$.indexed') n FROM jobs WHERE job_type='semantic' ORDER BY rowid)")).toBe("13,1");
+    // Recreate a RAW that missed its thumbnail during import. The gallery
+    // fills it on demand without creating another import or preview job.
+    const raw = path.join(folder, "next.dng");
+    const id = sqlite(db, "SELECT asset_id FROM assets WHERE stem='next' AND asset_type='raw'");
+    expect(id).toBeTruthy();
+    sqlite(db, `DELETE FROM asset_semantic WHERE asset_id='${id}';
+      DELETE FROM preview_entries WHERE asset_id='${id}' AND kind='preview';`);
+    const waiting = await w.evaluate(() => window.mediaWorkspace.semanticStatus(true));
+    expect(waiting.waitingForPreview).toBe(1);
+    const repaired = await w.evaluate((file) => window.mediaWorkspace.ensurePreviews([file]), raw);
+    expect(repaired.generated).toBe(1);
+    await expect.poll(() => sqlite(db, `SELECT count(*) FROM asset_semantic WHERE asset_id='${id}'`),
+      { timeout: 45_000 }).toBe("1");
+    await expect.poll(() => sqlite(db, "SELECT count(*) FROM jobs WHERE job_type='semantic' AND status='succeeded'"),
+      { timeout: 30_000 }).toBe("3");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 30_000 });
     if (shot) await w.screenshot({ path: path.join(shot, "automatic.png") });
     await index.getByRole("button", { name: "Clear index" }).click();
     await w.getByRole("button", { name: "Confirm", exact: true }).click();
