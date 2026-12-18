@@ -1127,3 +1127,56 @@ test("18: a panel number scrubbed while a text is typed in (its stroke's width) 
   allThere(left, "left");
   expect(left.stroke, "drawn with its stroke as scrubbed: wider than before").toBeGreaterThan(before.stroke);
 });
+
+// ── 19: a text past the cap typed in (R5's C6) ───────────────────────────────
+
+// From R5's C6 a text past the stage's cap (4096 px a side or 16 MP at the stage's density) is
+// drawn as a piece of the view at that density. Typed in, zoomed in 10×, its words are a
+// draft: at each key a piece made at once at the stage's density whatever the budget,
+// covering what is seen; no stand-in made for them (a draft drawn without a shadow or a glow,
+// as C5c draws a text typed in, has none) and settled without one; the caret between the
+// glyphs the canvas draws, by 12's measure.
+test("19: a text past the cap typed in at 10× is a piece at the stage's density at each key, the caret between its glyphs", async () => {
+  test.setTimeout(120_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const dpr = await dprOf();
+  const limit = caretLimit(dpr);
+  // 1000 px of the stage's at 10× of the fit: its line about 8000 px long, past 4096.
+  const fit = (await state()).outputRect.width * dpr;
+  const layer = text("t", { text: "Hamburgefonstiv", align: "left", fontSize: (1000 * 1920) / (10 * fit), x: 0.25 });
+  await putLayers([layer]);
+  await settled();
+  await typeIn("t");
+  const was = await hitBox("t");
+  await zoomAt({ x: was.x + was.width * 0.8, y: was.y + was.height / 2 }, 10);
+  await ctx.window.mouse.move(2, 2);
+  await settled();
+  await expect(editorOf("t"), "still typed in after the zoom").toBeFocused();
+  const start = await layerCanvas();
+  const [first] = start.nodes.filter(({ id }) => id === "t");
+  expect(first, "zoomed in, a piece at the stage's density").toEqual(expect.objectContaining({ drawn: true, cut: true, covered: true, density: start.target.width }));
+  const readings = [];
+  let words = layer.text;
+  for (const key of [" ", "t", "y", "p", "e", "d"]) {
+    await ctx.window.keyboard.type(key);
+    words += key;
+    await settled();
+    const lc = await layerCanvas();
+    const [node] = lc.nodes.filter(({ id }) => id === "t");
+    readings.push({ key, cut: node.cut, covered: node.covered, density: node.density, W: lc.target.width, standIn: node.standIn, standIns: lc.standInRasters - start.standInRasters });
+    expect(lc.drafts, `"${key}": the words typed`).toEqual({ t: words });
+    expect(node, `"${key}": a piece of what is seen at the stage's density, no stand-in for the draft`).toEqual(expect.objectContaining({
+      drawn: true, cut: true, covered: true, density: lc.target.width, standIn: null, fits: false,
+    }));
+    expect(lc.standInRasters, `"${key}": no stand-in made`).toBe(start.standInRasters);
+  }
+  note(`19 (dpr ${dpr}): per key, drawn from a piece, covered, its density and the stage's W, its stand-in, stand-ins made`, readings);
+  const worst = worstOf(await caretsOf("t", layer));
+  note(`19 the caret (dpr ${dpr}, W ${start.target.width})`, worst);
+  if (limit !== null) expect(worst.dx, "the caret along the line from the glyphs drawn (css px)").toBeLessThanOrEqual(limit);
+  expect(worst.top, "and up").toBeLessThanOrEqual(1 / dpr);
+  expect(worst.bottom, "and down").toBeLessThanOrEqual(1 / dpr);
+  await ctx.window.keyboard.press("Escape");
+  await expect(editorOf("t")).toHaveCount(0);
+});

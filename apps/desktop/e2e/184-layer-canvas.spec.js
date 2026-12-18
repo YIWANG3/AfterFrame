@@ -8,7 +8,9 @@
 // 12), what the layer canvas makes and when: a drag makes nothing, a resize what its
 // sizes need, a node changing hands is drawn once where its hit box is at every frame, a
 // sticker or a font that comes late is drawn when it comes, and a pan makes nothing again
-// of what is behind the subject.
+// of what is behind the subject. From C6 (13), a text or a sticker past the stage's cap is a
+// piece of the view at the stage's density: sharp zoomed in, soft only where a pan has just
+// uncovered, sharp again once still, one piece a drag or a pan past its margin.
 // R5's plan numbered this spec 180 (180 to 183 were taken on main since).
 //
 // What each check is read against (R5's C4b, audit R5H-6). The layer canvas draws with the
@@ -19,9 +21,10 @@
 //   the hit boxes and the layout, or against itself), 3's file, 4 and 7 (against the file);
 // - the compositor's drawing against itself (renderPreviewAt): 3's plan, 11 (both), 14, 15's
 //   words and 16, where a fault common to the stage and the save's plan drawn so would not
-//   show; their file's side is 173's, 3's and 7's;
+//   show; their file's side is 173's, 3's and 7's; and 13's sharpness, against the node
+//   drawn whole by a compositor of its own (renderStageLayers), its bite the same capped;
 // - what the compositor says of itself (getLayerCanvas, traceLayerCanvas, getLayerMask: its
-//   counts, its boxes, the mask it hid by): 8, 9, 10, 11's counts, 12 and 12b.
+//   counts, its boxes, the mask it hid by): 8, 9, 10, 11's counts, 12, 12b and 13's.
 //
 // Read off screenshots (webContents.capturePage, helpers/screenshot.js), in the screen's
 // pixels; each number measured goes into the test's annotations and to stdout.
@@ -35,7 +38,7 @@ const { launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDoc
 const { captureElement } = require("./helpers/screenshot");
 const { registerPhoto } = require("./helpers/slices");
 const { laplacianRms, previewRaw, resizedRaw } = require("./helpers/parity");
-const { crop, inkApart, nearOnTheRight } = require("./helpers/pixels");
+const { crop, inkApart, nearOnTheRight, readRaw } = require("./helpers/pixels");
 
 // libvips keeps a file it has read open: on Windows the app then cannot write that name.
 sharp.cache(false);
@@ -180,10 +183,11 @@ async function settle() {
 const hitBox = (id) => ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
 
 // The editor's viewport as a screenshot: RGBA, `k` its px per css px, `box` where it is.
-async function viewShot() {
+// `captured`: captureElement's.
+async function viewShot({ captured = null } = {}) {
   const view = ctx.window.locator("[data-editor-viewport]");
   const box = await view.boundingBox();
-  const { data, info } = await sharp(await captureElement(ctx.app, ctx.window, view)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(await captureElement(ctx.app, ctx.window, view, { captured })).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { raw: { data, width: info.width, height: info.height }, k: info.width / box.width, box };
 }
 
@@ -1255,6 +1259,436 @@ test("12b: a pan by a part of a px makes what is behind the subject again once i
   }
   note("12b: per sideways scroll (css px), the hit box moved by, made again, each pair's block x off the twin's (the screen's px)", readings);
   expect(readings.some(({ moved }) => Math.abs(moved - Math.round(moved)) > 0.1), "a pan by a part of a screen px").toBe(true);
+  await backdoor("setTestLayers", []);
+});
+
+// ── 13: past the cap, a piece of the view (R5's C6) ──────────────────────────
+
+// From R5's C6 a text or a sticker past the stage's cap (4096 px a side or 16 MP at the
+// stage's density: MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS) is drawn as a piece of the view at that
+// density over its stand-in, not as the whole at the density it fits at, stretched. Each step
+// is a fresh document of one node, zoomed ZOOMED times about it, and each reads first that the
+// layer canvas is not over its budget. Read against the same node drawn whole at the stage's
+// density by a compositor of its own (renderStageLayers: the same calls, uncapped), over the
+// layer canvas's px; the bite, the same with the stage's caps: the stretched whole the stage
+// drew before C6 (what the compositor says of itself against its own drawing, as 8 to 12).
+//
+// The geometry is fixed in the stage's px (W: the output's width on the layer canvas at the
+// zoom used). The text "Effects", Inter 700, is fontSize 200 of a stage 18800 px wide (10× of
+// the default window's fit), its glow and shadow 184's (16 × 2; 0, 4, 8) at that size: its
+// glyphs' canvas 6752 × 2377 px, its reach 8634 × 4259 (C6's step 0, plans.local/r5/
+// c6-notes.md). Every size is scaled by PAST_W / W, so the node is as many px in every window
+// and the limits below hold in each: past the cap whole by 1.65 (glyphs) and 2.11 (with its
+// glow and shadow), its reach within 12000 px a side and 64 MP (the reference pressed at k 1).
+const PAST_W = 18800;
+const ZOOMED = 10;
+const PIECE_MARGIN = 256; // the stage's px about what it shows (layerCompositor.js NEAR)
+const LAYER_BYTES = 96 * 2 ** 20; // the stage's compositor's maxBytes
+// Measured at C6's step 0 (2026-12-17, this Mac; the default window's, 684's and the layers
+// panel's view of the text's middle, its left end and a glyph's edge), per px the largest
+// channel's difference:
+// - glyphs only (the same calls at another whole px): the plan's mean ≤ 0.5 level and 99.5 %
+//   within 2 levels; read 0 to 5 px of 0.65 M to 4.9 M off by more than 8 (max 24).
+// - with its glow and shadow (the stand-in's, drawn W / d_s as large under the glyphs):
+//   2 × the worst reading, mean 0.307 → 0.614 level and p995 3 → 99.5 % within 6 levels;
+//   the ink's centroid within 1 device px each way (read 0.88 at most).
+// - both: at most 0.01 % of px off by more than 8 levels (path 1 read ≤ 0.00015 %).
+// The bite: the capped whole off by more than 8 levels on at least PAST_BITE of px (read
+// 0.25 % to 1.20 %). Its mean (0.16 to 0.58) and p995 (4 to 31) cannot be 2 × outside the
+// mean and 99.5 % limits: most of a node's reach is flat ink or a smooth blur, where a
+// stretched picture is as right as a sharp one; it is wrong at the glyphs' edges.
+const PAST_LIMIT = {
+  glyphs: { darwin: { mean: 0.5, level: 2, within: 0.995, over8: 1e-4, centroid: Infinity } },
+  effects: { darwin: { mean: 0.614, level: 6, within: 0.995, over8: 1e-4, centroid: 1 } },
+};
+const PAST_BITE = 2e-4;
+// Read at once after a pan past the piece's margin, the soft stand-in where the last piece is
+// not: its ink (px more than 16 levels off the ground) within a quarter of the reference's.
+const STAND_IN_INK = 0.25;
+
+const effectsText = (id, k, rest = {}) => text(id, {
+  text: "Effects", fontWeight: 700, fontSize: 200 * k, x: 0.5, y: 0.5, ...glowOf(16 * k, 2), ...shadowOf(0, 4 * k, 8 * k), ...rest,
+});
+const glyphsText = (id, k, rest = {}) => text(id, { text: "Effects", fontWeight: 700, fontSize: 200 * k, x: 0.5, y: 0.5, ...rest });
+
+// A fresh document on the mid grey photo (`before` done on it first) with the layers
+// `make(k)` gives, k = PAST_W / W at the zoom used, zoomed ZOOMED times about the first's
+// middle: { lc, W, k }.
+async function pastTheCap(make, before = null) {
+  await open(photos.mid);
+  if (before) await before();
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const guess = PAST_W / (ZOOMED * (await state()).outputRect.width * dpr);
+  const first = make(guess);
+  await putLayers(first);
+  const hit = await hitBox(first[0].id);
+  await zoomAt({ x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 }, ZOOMED);
+  const W = (await layerCanvas()).target.width;
+  const k = PAST_W / W;
+  await putLayers(make(k));
+  const lc = await layerCanvas();
+  expect(lc.overBudget, "the layer canvas within its budget").toBe(false);
+  expect(lc.failed, "its nodes had").toBe(false);
+  expect(lc.bytes, "what it keeps within its bytes").toBeLessThanOrEqual(LAYER_BYTES);
+  return { lc, W, k };
+}
+
+// A node past its cap drawn from a piece of what is seen and PIECE_MARGIN about it at the
+// stage's density, with its stand-in made. The piece (where it is drawn, the box round it
+// turned) covers the layer canvas where the node reaches; unturned, past it by at most the
+// margin (and the px each way the piece is rounded out by), and as much as the view has
+// moved since it was made (`moved`, the stage's px: a pan within the margin).
+async function expectPiece(id, what, { turned = false, moved = 0 } = {}) {
+  const lc = await layerCanvas();
+  const [node] = nodesOf(lc, id);
+  const box = await ctx.window.locator("canvas[data-layer-canvas]").boundingBox();
+  expect(node, `${what}: a piece at the stage's density (W ${lc.target.width})`).toEqual(expect.objectContaining({
+    drawn: true, cut: true, covered: true, standIn: "made", fits: false, density: lc.target.width,
+  }));
+  const reach = (PIECE_MARGIN + 2 + Math.abs(moved)) / lc.density + 0.01;
+  const p = node.piece;
+  const past = { left: box.x - p.x, top: box.y - p.y, right: p.x + p.width - box.x - box.width, bottom: p.y + p.height - box.y - box.height };
+  note(`13 ${what}: the piece past the layer canvas's sides (css px)`, Object.fromEntries(Object.entries(past).map(([k, v]) => [k, round(v)])));
+  for (const [side, by] of Object.entries(past)) {
+    if (!turned) expect(by, `${what}: the piece past the layer canvas's ${side} by at most its margin (css px)`).toBeLessThanOrEqual(reach);
+  }
+  return { lc, node };
+}
+
+// The reference: node `id` drawn by renderStageLayers over `area` of the layer canvas.
+async function stageLayer(area, options) {
+  const { png } = await backdoor("renderStageLayers", area, options);
+  return readRaw(Buffer.from(png, "base64"));
+}
+// The ground the photo is under the node: each channel's most common value of the stage's px
+// where the reference has nothing.
+// The photo's grey (MID) where there are none.
+function groundOf(stage, ref) {
+  const counts = [0, 1, 2].map(() => new Uint32Array(256));
+  let bare = 0;
+  for (let i = 0; i < stage.width * stage.height; i++) {
+    if (ref.data[i * 4 + 3] !== 0) continue;
+    bare += 1;
+    for (let c = 0; c < 3; c++) counts[c][stage.data[i * 4 + c]] += 1;
+  }
+  return bare ? counts.map((h) => h.indexOf(Math.max(...h))) : [MID, MID, MID];
+}
+// The stage's px against a reference drawn over `ground`: per px the largest channel's
+// difference; the mean of every channel's (levels), the share within `level`, the share off by
+// more than 8, and how far apart their ink's centroids are (|px − ground| of each, device px).
+function pastApart(stage, ref, ground, level) {
+  const n = stage.width * stage.height;
+  let [sum, within, over8] = [0, 0, 0];
+  const centre = [[0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < n; i++) {
+    const a = ref.data[i * 4 + 3] / 255;
+    const [x, y] = [i % stage.width, Math.floor(i / stage.width)];
+    let [most, inkS, inkR] = [0, 0, 0];
+    for (let c = 0; c < 3; c++) {
+      const r = Math.round(ref.data[i * 4 + c] * a + ground[c] * (1 - a));
+      const s = stage.data[i * 4 + c];
+      const d = Math.abs(s - r);
+      sum += d;
+      most = Math.max(most, d);
+      inkS += Math.abs(s - ground[c]);
+      inkR += Math.abs(r - ground[c]);
+    }
+    if (most <= level) within += 1;
+    if (most > 8) over8 += 1;
+    for (const [j, w] of [[0, inkS], [1, inkR]]) {
+      centre[j][0] += w * x;
+      centre[j][1] += w * y;
+      centre[j][2] += w;
+    }
+  }
+  const [s, r] = centre.map(([cx, cy, w]) => [cx / w, cy / w]);
+  return { mean: sum / (3 * n), within: within / n, over8: over8 / n, dx: s[0] - r[0], dy: s[1] - r[1], px: n };
+}
+// Px of `raw` (over `ground`) more than 16 levels off it on a channel; `ref` drawn over it.
+function inkCount(raw, ground, over = false) {
+  let count = 0;
+  for (let i = 0; i < raw.width * raw.height; i++) {
+    const a = over ? raw.data[i * 4 + 3] / 255 : 1;
+    let off = 0;
+    for (let c = 0; c < 3; c++) off = Math.max(off, Math.abs(Math.round(raw.data[i * 4 + c] * a + ground[c] * (1 - a)) - ground[c]));
+    if (off > 16) count += 1;
+  }
+  return count;
+}
+
+// What of the viewport is the stage's (css px of the page): left of the tool's panel and rail
+// and right of the layers panel (or its button), which are over it, CHROME_SHADOW clear of
+// their shadows (read: the panel's shades the stage up to 41 screen px, 20.5 css px, left of
+// its box in the default window).
+const CHROME_SHADOW = 40;
+function stageClear() {
+  return ctx.window.evaluate((shade) => {
+    const view = document.querySelector("[data-editor-viewport]");
+    const childOf = (el) => {
+      let at = el;
+      while (at && at.parentElement !== view) at = at.parentElement;
+      return at;
+    };
+    const v = view.getBoundingClientRect();
+    const right = childOf(document.querySelector("[data-editor-panel]"))?.getBoundingClientRect();
+    const left = (document.querySelector('[data-testid="layers-panel"]') ?? document.querySelector('[data-testid="layers-panel-open"]'))?.getBoundingClientRect();
+    const x0 = left ? Math.max(v.left, left.right + shade) : v.left;
+    const x1 = right ? Math.min(v.right, right.left - shade) : v.right;
+    return { x: x0, y: v.top, width: x1 - x0, height: v.height };
+  }, CHROME_SHADOW);
+}
+
+// The layer canvas as the screen shows it: the shot, where the canvas's corner is on it (its
+// px), and the part of the canvas seen, INSET px in from what of the viewport is the stage's
+// ({ x, y, width, height }, the canvas's px). `captured`: viewShot's.
+async function layerShot({ captured = null } = {}) {
+  const lc = await layerCanvas();
+  const shot = await viewShot({ captured });
+  const canvasBox = await ctx.window.locator("canvas[data-layer-canvas]").boundingBox();
+  const clear = await stageClear();
+  expect(lc.density, "the layer canvas one to one on the screen's px").toBe(lc.dpr);
+  // captureElement crops the window's capture at the viewport's box, floored to its px; the
+  // canvas's corner is on a whole px of it.
+  const at = { x: Math.round(canvasBox.x * lc.dpr) - Math.floor(shot.box.x * lc.dpr), y: Math.round(canvasBox.y * lc.dpr) - Math.floor(shot.box.y * lc.dpr) };
+  const onCanvas = (v, from) => Math.round((v - from) * lc.dpr);
+  const [x0, y0] = [Math.max(0, -at.x, onCanvas(clear.x, canvasBox.x)) + INSET, Math.max(0, -at.y, onCanvas(clear.y, canvasBox.y)) + INSET];
+  const x1 = Math.min(lc.width, shot.raw.width - at.x, onCanvas(clear.x + clear.width, canvasBox.x)) - INSET;
+  const y1 = Math.min(lc.height, shot.raw.height - at.y, onCanvas(clear.y + clear.height, canvasBox.y)) - INSET;
+  return { lc, shot, at, seen: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } };
+}
+const shotOf = ({ shot, at }, area) => crop(shot.raw, { x: at.x + area.x, y: at.y + area.y, w: area.width, h: area.height });
+
+// Node `id` on the stage against its reference over what is seen of the layer canvas, held to
+// PAST_LIMIT[kind]; the capped reference past PAST_BITE.
+async function expectSharp(id, kind, what) {
+  await settle();
+  const view = await layerShot();
+  const stage = shotOf(view, view.seen);
+  const whole = await stageLayer(view.seen, { id });
+  const capped = await stageLayer(view.seen, { id, capped: true });
+  const ground = groundOf(stage, whole);
+  const limit = limitOf(`13 ${what} (${kind})`, PAST_LIMIT[kind]);
+  const [got, bite] = [pastApart(stage, whole, ground, limit.level), pastApart(stage, capped, ground, limit.level)];
+  const shown = (r) => ({ mean: round(r.mean, 3), within: round(r.within * 100, 3), over8: round(r.over8 * 100, 4), dx: round(r.dx, 2), dy: round(r.dy, 2) });
+  note(`13 ${what} (${kind}): the stage against the node drawn whole (mean level, % within ${limit.level}, % off by more than 8, ink centroid dx, dy px), and against it capped; the ground, the px read`, {
+    stage: shown(got), capped: shown(bite), ground, px: got.px, area: view.seen,
+  });
+  expect(got.mean, `${what}: the mean difference`).toBeLessThanOrEqual(limit.mean);
+  expect(got.within, `${what}: the share within ${limit.level} levels`).toBeGreaterThanOrEqual(limit.within);
+  expect(got.over8, `${what}: the share off by more than 8 levels`).toBeLessThanOrEqual(limit.over8);
+  expect(Math.abs(got.dx), `${what}: the ink's centroid across`).toBeLessThanOrEqual(limit.centroid);
+  expect(Math.abs(got.dy), `${what}: and down`).toBeLessThanOrEqual(limit.centroid);
+  expect(bite.over8, `${what}: the capped whole (the stage before C6) off by more than 8 levels`).toBeGreaterThanOrEqual(PAST_BITE);
+}
+
+// A sideways scroll by `px` of the screen's (whole px: nothing behind the subject made again
+// for a part of one, 12b), dispatched on the viewport's middle with the pointer left where it
+// is; the layer canvas read two frames after, before it has been still 150 ms.
+function panAndRead(px) {
+  return ctx.window.evaluate(async (by) => {
+    const view = document.querySelector("[data-editor-viewport]").getBoundingClientRect();
+    const [x, y] = [view.left + view.width / 2, view.top + view.height / 2];
+    const from = performance.now();
+    document.elementFromPoint(x, y).dispatchEvent(new WheelEvent("wheel", {
+      deltaX: by / window.devicePixelRatio, deltaY: 0, clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+    }));
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { lc: window.__afterframeTest.getLayerCanvas(), ms: performance.now() - from };
+  }, px);
+}
+
+for (const kind of ["glyphs", "effects"]) {
+  test(`13 (${kind}): past the cap, a text is a piece of the view: sharp zoomed in, soft only where a pan has just uncovered, sharp again once still`, async () => {
+    test.setTimeout(240_000);
+    const make = (k) => [(kind === "effects" ? effectsText : glyphsText)("past", k)];
+    const { lc: start } = await pastTheCap(make);
+    await expectPiece("past", "zoomed in");
+    await expectSharp("past", kind, "zoomed in");
+    // A pan within the piece's margin: nothing made, still covered.
+    const within = await panAndRead(120);
+    await settle();
+    const after = await layerCanvas();
+    const moved = after.target.x - start.target.x;
+    note(`13 (${kind}): a pan within the margin, the output moved by (the stage's px), pieces made`, { moved, pieceRasters: after.pieceRasters - start.pieceRasters, ms: round(within.ms) });
+    expect(Math.abs(moved), "the view moved, within the margin").toBeGreaterThan(5);
+    expect(Math.abs(moved)).toBeLessThan(PIECE_MARGIN);
+    expect(after.pieceRasters, "a pan within the margin: no piece made").toBe(start.pieceRasters);
+    await expectPiece("past", "panned within the margin", { moved });
+    // Past it: at once the last piece and, where it is not, the stand-in; then a piece made
+    // once still. Read off the screen while nothing has been made (pieceRasters as the window's
+    // picture was taken as before the pan), the pan tried again the other way if the shot came
+    // late. Far enough that what the last piece does not cover reaches 200 px into what of the
+    // stage is seen (the layers panel open over its left: 624 px of it in that window).
+    const { seen } = await layerShot();
+    const far = PIECE_MARGIN + seen.x + 64 + 256;
+    let caught = null;
+    const tries = [];
+    for (const by of [-far, 2 * far, -2 * far]) {
+      const before = await layerCanvas();
+      const read = await panAndRead(by);
+      let late = null;
+      const view = await layerShot({ captured: async () => { late = await layerCanvas(); } });
+      const [node] = nodesOf(read.lc, "past");
+      tries.push({ by, ms: round(read.ms), made: late.pieceRasters - before.pieceRasters, covered: node.covered });
+      if (late.pieceRasters === before.pieceRasters && !nodesOf(late, "past")[0].covered) {
+        caught = { before, read, view, node };
+        break;
+      }
+      await settle();
+    }
+    note(`13 (${kind}): pans past the margin read at once (the stage's px; ms to the read; pieces made by the shot's end)`, tries);
+    expect(caught, "a shot taken before the piece was made").not.toBe(null);
+    const { before, read, view, node } = caught;
+    expect(read.lc.pieceRasters, "at once: no piece made").toBe(before.pieceRasters);
+    expect(read.lc.settled, "at once: not settled").toBe(false);
+    expect(node, "at once: the last piece and the stand-in drawn").toEqual(expect.objectContaining({ drawn: true, cut: true, covered: false, standIn: "drawn" }));
+    // Where the last piece is not: the stand-in's ink within a quarter of the reference's.
+    const box = await ctx.window.locator("canvas[data-layer-canvas]").boundingBox();
+    const toCanvas = (x) => Math.round((x - box.x) * view.lc.density);
+    const [p0, p1] = [toCanvas(node.piece.x), toCanvas(node.piece.x + node.piece.width)];
+    const [left, right] = [Math.min(p0, view.seen.x + view.seen.width) - view.seen.x, view.seen.x + view.seen.width - Math.max(p1, view.seen.x)];
+    const strip = left >= right
+      ? { x: view.seen.x, y: view.seen.y, width: left, height: view.seen.height }
+      : { x: Math.max(p1, view.seen.x), y: view.seen.y, width: right, height: view.seen.height };
+    expect(strip.width, "a strip the last piece does not cover").toBeGreaterThan(16);
+    await settle();
+    const ref = await stageLayer(strip, { id: "past" });
+    const shown = shotOf(view, strip);
+    const ground = groundOf(shown, ref);
+    const ink = { stage: inkCount(shown, ground), reference: inkCount(ref, ground, true) };
+    note(`13 (${kind}): at once, the ink of the strip the last piece does not cover (the stand-in) and of the reference there`, { ...ink, strip });
+    expect(ink.reference, "the reference has ink there").toBeGreaterThan(500);
+    expect(Math.abs(ink.stage - ink.reference) / ink.reference, "the stand-in's ink there").toBeLessThanOrEqual(STAND_IN_INK);
+    // Once still: one piece more, covered and sharp.
+    const done = await layerCanvas();
+    expect(done.pieceRasters, "once still: one piece made").toBe(before.pieceRasters + 1);
+    await expectPiece("past", "once still after a pan past the margin");
+    await expectSharp("past", kind, "once still after a pan past the margin");
+    expect(done.bytes).toBeLessThanOrEqual(LAYER_BYTES);
+    await backdoor("setTestLayers", []);
+  });
+}
+
+test("13 (turned): past the cap, a text turned 30° is a piece of the view, sharp zoomed in", async () => {
+  test.setTimeout(180_000);
+  await pastTheCap((k) => [glyphsText("past", k, { rotation: 30 })]);
+  await expectPiece("past", "turned, zoomed in", { turned: true });
+  await expectSharp("past", "glyphs", "turned, zoomed in");
+  await backdoor("setTestLayers", []);
+});
+
+// A sticker drawn as many px as its picture has (PAST_W / W of the stage's width), so that
+// neither the reference nor the stage draws it larger than it is: a checker of 80 px squares,
+// 6400 × 1600, with a white outline 24 px wide. Past the cap whole by 1.58.
+const CHECKER = { width: 6400, height: 1600, square: 80 };
+async function checkerSticker() {
+  const { width, height, square } = CHECKER;
+  const px = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const v = (Math.floor(x / square) + Math.floor(y / square)) % 2 ? 0x30 : 0xe0;
+      px.fill(v, (y * width + x) * 3, (y * width + x) * 3 + 3);
+    }
+  }
+  const png = await sharp(px, { raw: { width, height, channels: 3 } }).png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+test("13 (sticker): past the cap, a sticker with an outline is a piece of the view, sharp zoomed in", async () => {
+  test.setTimeout(180_000);
+  const picture = await checkerSticker();
+  await pastTheCap((k) => [{
+    id: "past", type: "sticker", stickerPath: picture, naturalWidth: CHECKER.width, naturalHeight: CHECKER.height,
+    scale: (CHECKER.width / PAST_W) * k, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1,
+    outlineWidth: 24, outlineColor: "#ffffff", outlineOpacity: 100,
+  }]);
+  await expectPiece("past", "a sticker, zoomed in");
+  await expectSharp("past", "glyphs", "a sticker, zoomed in");
+  await backdoor("setTestLayers", []);
+});
+
+test("13 (dragged): past the cap, a text dragged by hand makes no piece while it moves and one once still, its block where its hit box is", async () => {
+  test.setTimeout(180_000);
+  const { lc: start } = await pastTheCap((k) => [glyphsText("past", k)]);
+  await expectPiece("past", "before the drag");
+  const view = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const from = { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+  const hit0 = await hitBox("past");
+  const [node0] = nodesOf(start, "past");
+  // Past the piece's margin: 400 of the screen's px.
+  const by = 400 / start.dpr;
+  await backdoor("traceLayerCanvas", true);
+  await ctx.window.mouse.move(from.x, from.y);
+  await ctx.window.mouse.down();
+  await ctx.window.mouse.move(from.x + by, from.y + by / 4, { steps: 12 });
+  await ctx.window.mouse.up();
+  await ctx.window.mouse.move(2, 2);
+  await settle();
+  const composes = await backdoor("traceLayerCanvas", false);
+  const now = await layerCanvas();
+  const [node] = nodesOf(now, "past");
+  const hit = await hitBox("past");
+  // Each compose's pictures made, and how long after the compose before it.
+  const steps = composes.map(({ rasters, time }, i) => ({
+    made: rasters - (i ? composes[i - 1].rasters : start.rasters), after: i ? round(time - composes[i - 1].time, 1) : null,
+  }));
+  const off = { x: round(node.box.x - node0.box.x - (hit.x - hit0.x), 3), y: round(node.box.y - node0.box.y - (hit.y - hit0.y), 3) };
+  note("13 (dragged): per compose, pictures made and ms after the one before; the block's move from the hit box's (css px)", { steps, off, moved: [round(hit.x - hit0.x), round(hit.y - hit0.y)] });
+  expect(hit.x - hit0.x, "dragged past the margin").toBeGreaterThan((PIECE_MARGIN + 16) / start.dpr);
+  // A piece only once what it needs has been still STILL_MS: not while it moves.
+  for (const [i, { made, after }] of steps.entries()) {
+    if (made > 0) expect(after, `compose ${i}: a piece made only after ${STILL_MS} ms still`).toBeGreaterThanOrEqual(STILL_MS - 1);
+  }
+  expect(now.rasters - start.rasters, "one piece made (its stand-in the one it had)").toBe(1);
+  expect(now.pieceRasters - start.pieceRasters).toBe(1);
+  await expectPiece("past", "once still after the drag");
+  for (const [axis, d] of Object.entries(off)) expect(Math.abs(d), `its block moved as its hit box, ${axis}`).toBeLessThanOrEqual(1 / start.dpr + 0.01);
+  await backdoor("setTestLayers", []);
+});
+
+test("13 (behind the subject): past the cap, a text behind the subject is cut to the piece; a pan within the margin builds none, one past it builds one once still", async () => {
+  test.setTimeout(180_000);
+  const field = await nearOnTheRight(FIELD);
+  const { lc: start } = await pastTheCap((k) => [glyphsText("past", k, { zPosition: 0.5 })], () => backdoor("loadTestDepth", field));
+  await expect.poll(async () => !!(await backdoor("getLayerMask", "past")), { timeout: 15_000 }).toBe(true);
+  await settle();
+  const first = await layerCanvas();
+  expect(nodesOf(first, "past")[0], "drawn behind the subject from its piece").toEqual(expect.objectContaining({
+    drawn: true, occluded: true, cut: true, covered: true, standIn: "made", density: first.target.width,
+  }));
+  const readings = [];
+  const within = await panAndRead(120);
+  await settle();
+  const afterWithin = await layerCanvas();
+  readings.push({ pan: 120, builds: afterWithin.occlusionBuilds - first.occlusionBuilds, pieces: afterWithin.pieceRasters - first.pieceRasters, ms: round(within.ms) });
+  expect(afterWithin.occlusionBuilds, "a pan within the margin: none built").toBe(first.occlusionBuilds);
+  // Past it, read at once while its piece waits (tried again the other way if the read came
+  // after the piece was made: 150 ms still), and once still.
+  let caught = null;
+  for (const by of [-700, 1400, -1400]) {
+    const before = await layerCanvas();
+    const past = await panAndRead(by);
+    await settle();
+    const done = await layerCanvas();
+    readings.push({
+      pan: by, atOnce: past.lc.occlusionBuilds - before.occlusionBuilds, builds: done.occlusionBuilds - before.occlusionBuilds,
+      pieces: done.pieceRasters - before.pieceRasters, ms: round(past.ms), covered: nodesOf(past.lc, "past")[0].covered,
+    });
+    if (past.lc.pieceRasters === before.pieceRasters) {
+      caught = { before, atOnce: past.lc, done };
+      break;
+    }
+  }
+  note("13 (behind the subject): per pan (the screen's px), occluded pictures built at once and once still, pieces made", readings);
+  expect(caught, "a read before the piece was made").not.toBe(null);
+  const { before, atOnce, done } = caught;
+  expect(nodesOf(atOnce, "past")[0], "at once: drawn behind the subject, not covered").toEqual(expect.objectContaining({ drawn: true, occluded: true, covered: false }));
+  expect(atOnce.occlusionBuilds, "at once: none built while its piece waits").toBe(before.occlusionBuilds);
+  expect(done.occlusionBuilds, "past the margin: one built, once its piece is made").toBe(before.occlusionBuilds + 1);
+  expect(done.pieceRasters).toBe(before.pieceRasters + 1);
+  expect(nodesOf(done, "past")[0]).toEqual(expect.objectContaining({ drawn: true, occluded: true, cut: true, covered: true }));
+  expect(done.bytes).toBeLessThanOrEqual(LAYER_BYTES);
+  expect(start.overBudget).toBe(false);
   await backdoor("setTestLayers", []);
 });
 

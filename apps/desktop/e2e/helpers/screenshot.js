@@ -4,7 +4,10 @@ const sharp = require("sharp");
 // in our transparent macOS Electron window. Polling locator.screenshot() makes
 // the entire app visibly flicker. Capture the existing full surface through
 // Electron, then crop the pixels without changing what the window displays.
-async function captureElement(app, page, locator) {
+// `captured`: called once the window's picture is taken and before it is encoded (which
+// takes a while), to read what the page had then (184 #13: whether a picture the stage
+// makes 150 ms after a pan had been made by the shot).
+async function captureElement(app, page, locator, { captured = null } = {}) {
   await locator.waitFor({ state: "visible" });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const box = await locator.boundingBox();
@@ -16,8 +19,20 @@ async function captureElement(app, page, locator) {
   const browserWindow = await app.browserWindow(page);
   let dataUrl;
   try {
-    dataUrl = await browserWindow.evaluate(async (win) =>
-      (await win.webContents.capturePage()).toDataURL());
+    if (captured) {
+      await browserWindow.evaluate(async (win) => {
+        globalThis.__e2eCapture = await win.webContents.capturePage();
+      });
+      await captured();
+      dataUrl = await browserWindow.evaluate(() => {
+        const image = globalThis.__e2eCapture;
+        delete globalThis.__e2eCapture;
+        return image.toDataURL();
+      });
+    } else {
+      dataUrl = await browserWindow.evaluate(async (win) =>
+        (await win.webContents.capturePage()).toDataURL());
+    }
   } finally {
     await browserWindow.dispose();
   }
