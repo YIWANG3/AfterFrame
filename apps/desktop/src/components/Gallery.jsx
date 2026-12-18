@@ -187,7 +187,8 @@ export default function Gallery({
   // thumbnail pass, a thumbnail that failed): made where missing, in the
   // background. Not while an import runs: its own pass is on the way. This
   // runs when a browse lands, never when the import ends, so it sees what the
-  // import made. Two passes an asset, as for the repairs above.
+  // import made. Two passes an asset, as for the repairs above; one put off
+  // for an import the window had not heard of yet (ipc/browse.js) is none.
   const thumbnailsRef = useRef({ attempts: new Map(), inFlight: new Set() });
   const importRunningRef = useRef(importRunning);
   importRunningRef.current = importRunning;
@@ -205,6 +206,9 @@ export default function Gallery({
       inFlight.add(id);
     }
     void Promise.resolve(ensureThumbnailsRef.current?.(ids))
+      .then((outcome) => {
+        if (outcome?.importing) for (const id of ids) attempts.set(id, Math.max(0, (attempts.get(id) || 0) - 1));
+      })
       .finally(() => { for (const id of ids) inFlight.delete(id); });
   }, [items]);
 

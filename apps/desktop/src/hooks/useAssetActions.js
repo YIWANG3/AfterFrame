@@ -86,6 +86,12 @@ export default function useAssetActions({ workspaceRef, itemById, pushToast }) {
       } catch {
         return; // the pass failed: the cards go on saying "No preview"
       }
+      // An import runs that the window hadn't heard of yet: its own pass
+      // makes these. The job poll learns of it now, and this was no try.
+      if (result?.importing) {
+        workspaceRef.current?.pokeJobs?.({ jobId: result.importing, jobType: "import" });
+        return { importing: true };
+      }
       if (Number(result?.generated || 0) + Number(result?.skipped || 0) > 0) {
         await workspaceRef.current.refreshAll({ preserveView: true });
       }
