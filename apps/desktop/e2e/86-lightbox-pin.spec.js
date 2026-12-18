@@ -102,6 +102,9 @@ test("the pointer at a bar or an arrow brings the bars out; back on the photo th
   await toCenter();
   await hidden();
 
+  // The hidden attribute flips before the fade ends. Start the next
+  // hover with the bottom bar fully hidden, just like the top one.
+  await expect(zoomRow()).toHaveCSS("opacity", "0");
   await w().mouse.move(f.left + f.width / 2, f.bottom - 12);
   await shown();
   await expect(zoomRow()).toHaveCSS("opacity", "1");
