@@ -127,15 +127,18 @@ function planTierOf(h) {
 // What getPlanCanvas says of it: how many times it was drawn and how long the last draw
 // took (EditorOverlay's planDrawsRef: each PlanCanvas on the stage tells of its draws), the
 // tier, what is drawn (the picture's key, the draft's in a frame), whether that is what was
-// last asked of it, the size of the canvas, and whether a plan threw and the last good one
-// is drawn (usePlanView).
+// last asked of it (and of its window), the size of the canvas, and whether a plan threw and
+// the last good one is drawn (usePlanView). In a frame past its caps (R5's C6) the window's
+// draws apart (`windowDraws`, `lastWindowMs`), and the window, where one is: its box on the
+// page (css px) and whether it is drawn for what is seen ({ x, y, width, height, settled }).
 function planCanvasOf(h) {
-  const { draws, lastDrawMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null };
+  const { draws, lastDrawMs, windowDraws, lastWindowMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null };
   const failed = !!h.planView?.failed;
   const drawn = seenPlan(h);
-  if (!drawn) return { draws, lastDrawMs, tier: null, key: null, settled: false, width: null, height: null, failed };
+  const counts = { draws, lastDrawMs, windowDraws, lastWindowMs };
+  if (!drawn) return { ...counts, tier: null, key: null, settled: false, width: null, height: null, window: null, failed };
   const { tier, key, settled, width, height } = drawn;
-  return { draws, lastDrawMs, tier, key, settled, width, height, failed };
+  return { ...counts, tier, key, settled, width, height, window: drawn.window ?? null, failed };
 }
 
 // The bytes of a file, as base64: what leaves the page as a string.

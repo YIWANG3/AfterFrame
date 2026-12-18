@@ -195,10 +195,13 @@ export default function EditorOverlay({
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   // How many times the photo's picture on the stage was drawn, and how long the last
   // draw took: each PlanCanvas of the stage's (the test api's getPlanCanvas, which the
-  // benchmarks read).
-  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null });
-  const countPlanDraw = useCallback((ms) => {
-    planDrawsRef.current = { draws: planDrawsRef.current.draws + 1, lastDrawMs: ms };
+  // benchmarks read); and the framed artboard's window past its caps apart (R5's C6).
+  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null });
+  const countPlanDraw = useCallback((ms, which) => {
+    const was = planDrawsRef.current;
+    planDrawsRef.current = which === "window"
+      ? { ...was, windowDraws: was.windowDraws + 1, lastWindowMs: ms }
+      : { ...was, draws: was.draws + 1, lastDrawMs: ms };
   }, []);
   // The stage's picture of the photo (PlanCanvas), whichever is mounted, for the test api.
   const planCanvasRef = useRef(null);

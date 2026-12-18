@@ -820,22 +820,27 @@ describe("the thumbnails made", () => {
 
 describe("the stage's picture of the photo", () => {
   it("getPlanCanvas is the photo's canvas without a frame, the raster or the preview drawn on it, with the draws counted", () => {
-    const draws = { planDrawsRef: ref({ draws: 3, lastDrawMs: 2.5 }) };
+    const counted = { draws: 3, lastDrawMs: 2.5, windowDraws: 0, lastWindowMs: null };
+    const draws = { planDrawsRef: ref(counted) };
     expect(photo(draws).getPlanCanvas())
-      .toEqual({ draws: 3, lastDrawMs: 2.5, tier: "roi", key: "box", settled: true, width: 1200, height: 350, failed: false });
+      .toEqual({ ...counted, tier: "roi", key: "box", settled: true, width: 1200, height: 350, window: null, failed: false });
     expect(photo({ ...draws, drawn: { ...PREVIEW_DRAWN, settled: false } }).getPlanCanvas())
-      .toEqual({ draws: 3, lastDrawMs: 2.5, tier: "preview", key: "preview|1", settled: false, width: 2200, height: 1100, failed: false });
+      .toEqual({ ...counted, tier: "preview", key: "preview|1", settled: false, width: 2200, height: 1100, window: null, failed: false });
     // The split tool: the photo's canvas is there, hidden.
     const hidden = photo({ drawn: PREVIEW_DRAWN, style: { visibility: "hidden" } });
     expect(hidden.getPlanCanvas())
-      .toEqual({ draws: 0, lastDrawMs: null, tier: null, key: null, settled: false, width: null, height: null, failed: false });
+      .toEqual({ draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null, tier: null, key: null, settled: false, width: null, height: null, window: null, failed: false });
     // A plan that threw: the last good one is drawn.
     expect(photo({ planView: { failed: true } }).getPlanCanvas()).toMatchObject({ tier: "roi", failed: true });
   });
 
-  it("getPlanCanvas is the artboard as it is drawn in a frame, nothing before it is", () => {
-    expect(artboard().getPlanCanvas())
-      .toEqual({ draws: 0, lastDrawMs: null, tier: "preview", key: "plain", settled: true, width: 1200, height: 1000, failed: false });
+  it("getPlanCanvas is the artboard as it is drawn in a frame, nothing before it is, and its window past its caps", () => {
+    expect(artboard().getPlanCanvas()).toEqual({
+      draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null, tier: "preview", key: "plain", settled: true, width: 1200, height: 1000,
+      window: null, failed: false,
+    });
+    const window = { x: 10, y: 20, width: 300, height: 200, settled: false };
+    expect(artboard({ ...DRAWN, settled: false, window }).getPlanCanvas()).toMatchObject({ settled: false, window });
     expect(artboard({ ...DRAWN, tier: "roi", settled: false }).getPlanCanvas()).toMatchObject({ tier: "roi", settled: false });
     expect(artboard(null).getPlanCanvas()).toMatchObject({ tier: null, key: null, settled: false, width: null });
   });

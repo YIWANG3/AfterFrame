@@ -12,7 +12,12 @@ import { framedViewOf, photoKeyOf } from "../state/usePlanView";
 import PlanCanvas, { PlanDepthMap } from "./PlanCanvas";
 
 const composed = vi.hoisted(() => []);
-vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
+vi.mock("../render/composeArtboard", () => ({
+  composeArtboard: (ctx, options) => {
+    composed.push(options);
+    ctx.canvas.ops?.push(["compose", options.W, options.H]);
+  },
+}));
 // The depth map's draws: [the field, where it is placed, the matrix, the canvas's size].
 const depthDraws = vi.hoisted(() => []);
 vi.mock("../render/depthProjection", () => ({
@@ -33,10 +38,11 @@ const load = (id) => act(async () => {
   (cameras.waiting[id] || []).splice(0).forEach((resolve) => resolve(cameras.loaded[id]));
 });
 
-// Just enough of a document for react-dom to build a canvas in; `canvas` is it, and
-// `sizes` the ones it was given. `parentAt`, the page corner of the canvas's parent, or null
-// for none; `parentReads`, how often it was read.
+// Just enough of a document for react-dom to build a canvas in; `canvas` is it (the last
+// built: `canvases` are all), and `sizes` the ones it was given. `parentAt`, the page corner
+// of the canvas's parent, or null for none; `parentReads`, how often it was read.
 let canvas;
+let canvases;
 let sizes;
 let parentAt;
 let parentReads;
@@ -73,11 +79,17 @@ function fakeCanvas(document) {
       },
     });
   }
-  // What is drawn on it: the pictures, with the alpha and the compositing of each.
+  // What is drawn on it: the pictures, with the alpha and the compositing of each; and its
+  // transforms, clears and compositions (`ops`), in order.
   node.drawn = [];
+  node.ops = [];
   const ctx = {
     canvas: node, globalAlpha: 1, globalCompositeOperation: "source-over",
-    setTransform() {}, clearRect() { node.drawn = []; },
+    setTransform(...m) { node.ops.push(["setTransform", ...m]); },
+    clearRect(...r) {
+      node.drawn = [];
+      node.ops.push(["clearRect", ...r]);
+    },
     drawImage(picture) { node.drawn.push([picture.of, ctx.globalAlpha, ctx.globalCompositeOperation]); },
   };
   node.getContext = () => ctx;
@@ -85,6 +97,7 @@ function fakeCanvas(document) {
     node.parentElement = { getBoundingClientRect: () => { parentReads += 1; return { left: parentAt.x, top: parentAt.y }; } };
   }
   canvas = node;
+  canvases.push(node);
   return node;
 }
 function stubDocument() {
@@ -156,6 +169,7 @@ const last = () => composed.at(-1);
 beforeEach(() => {
   vi.useFakeTimers();
   composed.length = 0;
+  canvases = [];
   sizes = [];
   queries = [];
   parentAt = null;
@@ -456,6 +470,142 @@ describe("on the stage's lattice", () => {
     expect(last()).toMatchObject({ W: 1200, H: 999 });
     expect(canvas.style).toMatchObject({ left: "10.5px", top: "20px", width: "600px", height: "499.5px" });
   });
+});
+
+// The framed artboard past its caps on the stage (R5's C6, the plan's 2.13): its canvas
+// stretched (4096 px across at 4× here), what of it is on the stage and 256 px about it drawn
+// over it on a canvas of its own at the screen's density, from its corner on the artboard as
+// large as its box, by the same composition. A stage of 1000 × 700 css px at a density of 2.
+describe("past its caps, on the stage", () => {
+  const STAGE = { width: 1000, height: 700 };
+  const underlay = () => canvases.find((c) => c.attributes["data-plan-canvas"]);
+  const win = () => canvases.filter((c) => c.attributes["data-plan-window"]).at(-1) ?? null;
+  const composedOn = (c) => c.ops.filter(([op]) => op === "compose");
+  const cssOf = (c) => Object.fromEntries(["left", "top", "width", "height"].map((side) => [side, parseFloat(c.style[side])]));
+  let draws;
+  beforeEach(async () => {
+    draws = [];
+    await show({ stage: true, size: STAGE, onDraw: (ms, which) => draws.push(which ?? "artboard") });
+  });
+
+  it("is none where the artboard's canvas is not stretched, nor for the split tool's stand-in", async () => {
+    expect(win()).toBe(null);
+    await show({ ...view(4, -500, -300), stage: false });
+    await wait(150);
+    expect(win()).toBe(null);
+    expect(canvas.width).toBe(4096);
+    await show({ stage: true });
+    expect(win()).not.toBe(null);
+  });
+
+  it("is drawn once still 150 ms: cleared at identity, then the plan from its corner on the artboard as large as its box", async () => {
+    await show(view(4, -500, -300));
+    expect(handle.current.drawn()).toMatchObject({ settled: false, window: { settled: false } });
+    await wait(149);
+    expect(composedOn(win())).toEqual([]);
+    await wait(1);
+    // The box at -1000, -600, 4800 × 4000 px; the stage from 0 to 2000 × 1400 on the canvas.
+    expect([win().width, win().height]).toEqual([2512, 1912]);
+    expect(win().ops).toEqual([
+      ["setTransform", 1, 0, 0, 1, 0, 0], ["clearRect", 0, 0, 2512, 1912], ["setTransform", 1, 0, 0, 1, -744, -344],
+      ["compose", 4800, 4000], ["setTransform", 1, 0, 0, 1, 0, 0],
+    ]);
+    expect(last()).toMatchObject({ W: 4800, H: 4000, contentRect: { x: 400, y: 400, width: 4000, height: 2400 }, short: 2400 });
+    expect(cssOf(win())).toEqual({ left: -128, top: -128, width: 1256, height: 956 });
+    // Under it the canvas, drawn at its size as it was: stretched.
+    expect([underlay().width, underlay().height]).toEqual([4096, 3413]);
+    expect(composedOn(underlay()).map(([, W]) => W)).toEqual([1200, 4096]);
+    expect(draws).toEqual(["artboard", "artboard", "window"]);
+    expect(handle.current.drawn()).toMatchObject({
+      settled: true, width: 4096, window: { x: -128, y: -128, width: 1256, height: 956, settled: true },
+    });
+    // The one stage's picture: the window says so of itself only.
+    expect(canvases.filter((c) => c.attributes["data-plan-canvas"])).toHaveLength(1);
+    expect(win().attributes).not.toHaveProperty("data-plan-canvas");
+    expect(win().attributes).not.toHaveProperty("data-plan-tier");
+    expect(win().className || win().attributes.class).toContain("pointer-events-none");
+    await wait(1000);
+    expect(draws).toHaveLength(3);
+  });
+
+  it("on the lattice, is not drawn at a new size while not settled, stretched with the canvas; settled, at once", async () => {
+    await show({ ...view(4, -500, -300), settled: true });
+    expect(composedOn(win())).toHaveLength(1);
+    await show({ ...view(4.4, -550, -330), settled: false });
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(1);
+    expect(handle.current.drawn()).toMatchObject({ settled: false, window: { settled: false } });
+    // Its box 1.1 × as large: the window with it, each side by its own.
+    expect(cssOf(win())).toEqual({ left: (-1100 + 744 * 1.1) / 2, top: (-660 + 344 * 1.1) / 2, width: (2512 * 1.1) / 2, height: (1912 * 1.1) / 2 });
+    await show({ settled: true });
+    expect(composedOn(win())).toHaveLength(2);
+    expect(last()).toMatchObject({ W: 5280, H: 4400 });
+    expect(handle.current.drawn()).toMatchObject({ settled: true, window: { settled: true } });
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(2);
+    // Nor for a pan past its margin while not settled; once settled, when that has been still.
+    await show({ ...view(4.4, -800, -330), settled: false });
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(2);
+    await show({ settled: true });
+    await wait(149);
+    expect(composedOn(win())).toHaveLength(2);
+    await wait(1);
+    expect(composedOn(win())).toHaveLength(3);
+  });
+
+  it("again at once for what it shows; for a pan past its margin once still 150 ms; a pan within it moves it", async () => {
+    await show(view(4, -500, -300));
+    await wait(150);
+    const [atFirst, under] = [composedOn(win()).length, composedOn(underlay()).length];
+    await show({ bg: { color: "#eee" } });
+    expect(composedOn(win())).toHaveLength(atFirst + 1);
+    expect(composedOn(underlay())).toHaveLength(under + 1);
+    // 200 px of the screen: within the 256 about it.
+    await show(view(4, -600, -300));
+    await wait(1000);
+    expect(composedOn(win())).toHaveLength(atFirst + 1);
+    expect(cssOf(win())).toMatchObject({ left: -228, top: -128 });
+    expect(handle.current.drawn().settled).toBe(true);
+    // 400 px: past it.
+    await show(view(4, -700, -300));
+    expect(handle.current.drawn()).toMatchObject({ settled: false, window: { settled: false } });
+    await wait(149);
+    expect(composedOn(win())).toHaveLength(atFirst + 1);
+    await wait(1);
+    expect(composedOn(win())).toHaveLength(atFirst + 2);
+    expect(win().ops.at(-3)).toEqual(["setTransform", 1, 0, 0, 1, -1144, -344]);
+    expect(cssOf(win())).toMatchObject({ left: -128, top: -128 });
+    expect(handle.current.drawn().settled).toBe(true);
+    // The canvas under it: drawn for what it shows, not for a pan.
+    expect(composedOn(underlay())).toHaveLength(under + 1);
+  });
+
+  it("is taken down below its caps, and its backing let go of", async () => {
+    await show(view(4, -500, -300));
+    await wait(150);
+    const was = win();
+    await show(view(1));
+    await wait(150);
+    expect(canvases.filter((c) => c.attributes["data-plan-window"] && c.width > 0)).toEqual([]);
+    expect([was.width, was.height]).toEqual([0, 0]);
+    expect(handle.current.drawn()).not.toHaveProperty("window");
+  });
+});
+
+// StrictMode's second mount keeps what is drawn, and the timer it set again draws it.
+it.each([["plain", false], ["StrictMode", true]])("the window past its caps is drawn, and its backing let go of once it is unmounted (%s)", async (_, isStrict) => {
+  strict = isStrict;
+  await show({ ...view(4, -500, -300), stage: true, size: { width: 1000, height: 700 } });
+  const win = canvases.find((c) => c.attributes["data-plan-window"]);
+  await wait(150);
+  expect(win.ops.filter(([op]) => op === "compose")).toHaveLength(1);
+  expect([win.width, win.height]).toEqual([2512, 1912]);
+  expect(handle.current.drawn().window.settled).toBe(true);
+  await act(async () => root.render(null));
+  await wait(1000);
+  expect([win.width, win.height]).toEqual([0, 0]);
+  expect(win.ops.filter(([op]) => op === "compose")).toHaveLength(1);
 });
 
 describe("its corner", () => {

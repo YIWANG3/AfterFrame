@@ -4,6 +4,8 @@
 // its cap (layerCompositor.js) and the framed artboard past its caps (PlanCanvas's window)
 // are cut by one rule, and the artboard is put on the layer canvas's px by one rule. Pure.
 
+import { MAX_CANVAS_PIXELS } from "./canvasHelpers";
+
 /** The margins a piece of the view is made with about what is seen, in the target's px: the
  *  first whose piece is within the pixels it may have (the plan's 4.8, risk 8: 256, less
  *  where that is too large, none at the last). */
@@ -42,4 +44,49 @@ export function artboardDeviceBox(rect, corner, density) {
     x: Math.round((rect.x - corner.x) * density), y: Math.round((rect.y - corner.y) * density),
     width: Math.max(1, Math.round(rect.width * density)), height: Math.max(1, Math.round(rect.height * density)),
   };
+}
+
+/** How much denser than the artboard's stretched canvas a window must be to be drawn over it:
+ *  a window no sharper than what is under it is not drawn (a viewport past the layer canvas's
+ *  budget at the fit: 1.641 against 1.995 px a css px, C6's measure). */
+export const WINDOW_GAIN = 1.02;
+
+/**
+ * The framed artboard's window (R5's C6, the plan's 2.13): where the canvas the artboard is
+ * drawn on is stretched (`stretched`: artboardBacking's caps, 4096 px a side and 16 MP), what
+ * of the artboard is on the stage (`viewport`, its css size, the canvases' parent) and a margin
+ * about it is drawn over it at the layer canvas's `density`, as a node past its cap is
+ * (pieceWithin: 256 to 0 px about it, then a lower density, within `maxPixels`). In whole px of
+ * the artboard's box at that density (artboardDeviceBox's: `rect`, `corner`), from its corner.
+ * None where the canvas is not stretched, nor where the window is not WINDOW_GAIN denser than
+ * it (`underDensity`, its px a css px), unless `always` (on the export's lattice the stage is
+ * the file at its width, however dense the canvas under it is).
+ * @returns {null | { box, density, margin, x, y, width, height, seen }} `seen`: what of the
+ *   artboard is on the stage (no margin), null where none is (then the window is 0 × 0)
+ */
+export function windowOf({ rect, corner, viewport, density, underDensity, stretched, always = false, maxPixels = MAX_CANVAS_PIXELS }) {
+  if (!stretched || !(always || density > WINDOW_GAIN * underDensity)) return null;
+  // The stage from the canvas's corner, `m` px about it, on the box at `d`.
+  const cut = (box, d, m) => {
+    const x0 = Math.max(0, Math.floor(-corner.x * d - m - box.x));
+    const y0 = Math.max(0, Math.floor(-corner.y * d - m - box.y));
+    const x1 = Math.min(box.width, Math.ceil((viewport.width - corner.x) * d + m - box.x));
+    const y1 = Math.min(box.height, Math.ceil((viewport.height - corner.y) * d + m - box.y));
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
+  };
+  let box = null;
+  const { d, m, need } = pieceWithin(density, maxPixels, (dAt, mAt) => {
+    box = artboardDeviceBox(rect, corner, dAt);
+    return cut(box, dAt, mAt);
+  });
+  const seen = need && m !== 0 ? cut(box, d, 0) : need;
+  return { box, density: d, margin: m, ...(need ?? { x: 0, y: 0, width: 0, height: 0 }), seen };
+}
+
+/** Whether a window drawn (`drawn`, its rect of the artboard's px) holds `seen` (its rect,
+ *  or null for none), on a box of the same size and density. */
+export function windowCovers(drawn, seen) {
+  if (!seen) return true;
+  return !!drawn && seen.x >= drawn.x && seen.y >= drawn.y
+    && seen.x + seen.width <= drawn.x + drawn.width && seen.y + seen.height <= drawn.y + drawn.height;
 }
