@@ -1722,6 +1722,22 @@ def _cmd_color_status(args, connection, catalog, parser):
     return 0
 
 
+# A scoped query may carry a large set of gallery IDs. Bound the one-shot
+# process input even when the CLI is used outside the desktop app.
+_MAX_SEMANTIC_INPUT = 16 * 1024 * 1024
+
+
+def _read_semantic_scope(stream):
+    raw = stream.read(_MAX_SEMANTIC_INPUT + 1)
+    if len(raw) > _MAX_SEMANTIC_INPUT:
+        raise ValueError("Semantic search scope too large")
+    payload = json.loads(raw)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("query"), str)
+            or not isinstance(payload.get("scope"), dict)):
+        raise ValueError("Invalid semantic search scope")
+    return payload["query"], payload["scope"]
+
+
 def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
@@ -1729,11 +1745,13 @@ def _cmd_semantic(args, connection, catalog, parser):
         data = semantic.status(connection, args.counts, args.probe)
     elif args.command == "semantic-search":
         if args.scoped:
-            payload = json.load(sys.stdin.buffer)
-            query, scope = payload["query"], payload["scope"]
+            try:
+                query, scope = _read_semantic_scope(sys.stdin.buffer)
+            except ValueError as error:
+                parser.error(str(error))
         else:
             query, scope = sys.stdin.buffer.read(4097).decode("utf-8"), None
-        data = {"ids": semantic.search(connection, query, scope=scope)}
+        data = semantic.search_result(connection, query, scope=scope)
     elif args.command == "clear-semantic-index":
         data = semantic.clear(connection)
     else:

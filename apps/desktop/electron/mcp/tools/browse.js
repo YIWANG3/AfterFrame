@@ -2,7 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
-const { ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
+const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
 const VIEW_EDGE_PX = 384;
@@ -129,9 +129,14 @@ module.exports = (ctx) => {
         let base;
         if (args.semantic !== undefined) {
           if (args.similar_to) throw new Error("Choose semantic or similar_to");
-          const model = await commands.semanticStatus();
+          if (typeof args.semantic !== "string" || !args.semantic.trim() || args.semantic.length > 512) {
+            throw new Error("Invalid description");
+          }
+          const needsSweep = asksForMissing({ status: args.status, filters });
+          const model = await commands.semanticStatus(needsSweep);
           if (!model.available || !model.installed) throw new Error("Set up local semantic search in Settings > Local Models first");
           checkCatalog();
+          if (needsSweep && model.indexed === 0) throw new Error("Index images in Settings > Local Models first");
         }
         // A folder on disk is a place to search in, not a condition a smart
         // collection keeps, so it is search_assets' alone (db/folders.py).
@@ -154,13 +159,9 @@ module.exports = (ctx) => {
         if (args.semantic !== undefined) {
           const scope = { status: args.status || "all", search: args.query ? String(args.query) : undefined, filters };
           const scoped = scope.status !== "all" || scope.search || Object.keys(filters).length > 0;
-          const { ids } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
+          const { ids, hasIndex } = await commands.semanticSearch(args.semantic, undefined, scoped ? scope : undefined);
           checkCatalog();
-          if (!ids.length) {
-            const indexed = scoped && (await commands.semanticStatus(true)).indexed;
-            checkCatalog();
-            if (!indexed) throw new Error("Index images in Settings > Local Models first");
-          }
+          if (!ids.length && !hasIndex) throw new Error("Index images in Settings > Local Models first");
           base = { visual_ids: ids };
         }
         const matches = await commands.browseImages({

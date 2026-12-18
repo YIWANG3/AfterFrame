@@ -31,10 +31,10 @@ export default function SemanticSearch({ catalogPath, initial, scope, onClose, o
     setBusy(true);
     setError(null);
     try {
-      const { ids } = await api.semanticSearch({ id, catalogPath, query, scope: within ? scope : undefined });
+      const { ids, hasIndex } = await api.semanticSearch({ id, catalogPath, query, scope: within ? scope : undefined });
       if (active.current !== id) return;
       if (ids.length) onFound({ ids, description: query });
-      else setError(within && scope ? "emptyScope" : "empty");
+      else setError(within && scope && hasIndex ? "emptyScope" : "empty");
     } catch {
       if (active.current === id) setError("error");
     } finally {

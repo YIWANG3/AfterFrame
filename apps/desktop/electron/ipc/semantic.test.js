@@ -24,7 +24,10 @@ test("descriptions use stdin, and a late cancel cannot kill a replacement search
   });
   const { call, sender } = setup(commands);
   const query = "浮标上的海狮";
-  const first = call("semantic-search", { id: "1", query, catalogPath: "A" });
+  const scope = { filters: { country: "CH" }, search: "rain" };
+  const first = call("semantic-search", { id: "1", query, catalogPath: "A", scope });
+  assert.deepEqual(calls[0].argv, ["semantic-search", "--scoped"]);
+  assert.deepEqual(JSON.parse(calls[0].input.toString()), { query, scope });
   const next = call("semantic-search", { id: "2", query, catalogPath: "A" });
   await assert.rejects(first, /aborted/);
   call("cancel-semantic", "1");
@@ -78,10 +81,15 @@ test("an empty scoped search distinguishes a missing index from no eligible phot
   let indexed = 0;
   const commands = {
     semanticStatus: async (counts) => ({ available: true, installed: true, indexed: counts ? indexed : undefined }),
-    semanticSearch: async () => ({ ids: [] }),
+    semanticSearch: async () => ({ ids: [], hasIndex: indexed > 0 }),
     browseImages: async ({ base }) => { assert.deepEqual(base.visual_ids, []); return []; },
   };
   const search = browse({ commands, requireCatalog: () => "A" }).find((tool) => tool.name === "search_assets").handler;
+  let sweeps = 0;
+  commands.verifyAssets = async () => { sweeps++; };
+  await assert.rejects(search({ semantic: " ", status: "missing" }), /Invalid description/);
+  await assert.rejects(search({ semantic: "tower", status: "missing" }), /Index images/);
+  assert.equal(sweeps, 0);
   const args = { semantic: "tower", query: "night" };
   await assert.rejects(search(args), /Index images/);
   indexed = 1;

@@ -251,6 +251,10 @@ def _within_view(connection: sqlite3.Connection, scope: dict) -> tuple[str, list
 
 
 def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> list[str]:
+    return search_result(connection, query, scope=scope)["ids"]
+
+
+def search_result(connection: sqlite3.Connection, query: str, *, scope: dict | None = None) -> dict:
     import numpy as np
 
     if not query.strip() or len(query) > 512:
@@ -258,22 +262,29 @@ def search(connection: sqlite3.Connection, query: str, *, scope: dict | None = N
     condition, values = _within_view(connection, scope) if scope else ("", [])
     rows = connection.execute("SELECT assets.asset_id, s.vector " + _SCOPE + " AND s.asset_id IS NOT NULL" + condition,
                               (*_PARAMS, *values))
-    first = rows.fetchmany(512)
-    if not first:
-        return []
-    target = Encoder().text(query.strip())
+    try:
+        first = rows.fetchmany(512)
+        if not first:
+            # Only a scoped miss needs to distinguish a library without an
+            # index. Keep this on the same cancellable sidecar connection.
+            has_index = bool(scope and connection.execute(
+                "SELECT 1 " + _SCOPE + " AND s.asset_id IS NOT NULL LIMIT 1", _PARAMS).fetchone())
+            return {"ids": [], "hasIndex": has_index}
+        target = Encoder().text(query.strip())
 
-    def scores():
-        for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
-            valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
-            if not valid:
-                continue
-            matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
-            with np.errstate(invalid="ignore"):
-                norms = np.linalg.norm(matrix, axis=1)
-                dots = matrix @ target
-            for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
-                if np.isfinite(norm) and norm > 0:
-                    yield (-float(dot / norm), key)
+        def scores():
+            for batch in chain([first], iter(lambda: rows.fetchmany(512), [])):
+                valid = [(key, blob) for key, blob in batch if isinstance(blob, bytes) and len(blob) == 1024]
+                if not valid:
+                    continue
+                matrix = np.frombuffer(b"".join(blob for _, blob in valid), dtype="<f2").reshape(-1, 512).astype(np.float32)
+                with np.errstate(invalid="ignore"):
+                    norms = np.linalg.norm(matrix, axis=1)
+                    dots = matrix @ target
+                for (key, _), dot, norm in zip(valid, dots, norms, strict=True):
+                    if np.isfinite(norm) and norm > 0:
+                        yield (-float(dot / norm), key)
 
-    return [key for _, key in heapq.nsmallest(100, scores())]
+        return {"ids": [key for _, key in heapq.nsmallest(100, scores())], "hasIndex": True}
+    finally:
+        rows.close()
