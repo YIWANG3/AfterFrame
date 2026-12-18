@@ -79,6 +79,37 @@ class SemanticTests(unittest.TestCase):
         self.factory.assert_not_called()
         self.assertEqual(len(list_image_assets(self.db, "all")), 3)
 
+    def test_scope_precedes_limit_and_intersects_nested_collections_and_filters(self):
+        self.index()
+        self.db.executescript("""
+            INSERT INTO collections (collection_id, name, kind) VALUES ('root', 'Root', 'manual');
+            INSERT INTO collections (collection_id, name, kind, parent_collection_id)
+                VALUES ('sub', 'Sub', 'manual', 'root');
+            INSERT INTO collection_items (collection_id, asset_id) VALUES ('sub','c'), ('root','b');
+            UPDATE assets SET app_rating=5 WHERE asset_id='c';
+        """)
+        self.db.execute("UPDATE asset_semantic SET vector=? WHERE asset_id='c'", (vector(0, 1),))
+        for i in range(101):
+            key = f"extra-{i}"
+            self.db.execute("""
+                INSERT INTO assets (asset_id,asset_type,canonical_path,stem,normalized_stem,stem_key,extension,
+                                    fingerprint,file_size,modified_time)
+                SELECT ?,asset_type,?, ?,?,?,extension,fingerprint,file_size,modified_time FROM assets WHERE asset_id='a'
+            """, (key, key, key, key, key))
+            self.db.execute("""INSERT INTO image_lookup_registry (image_path,image_asset_id,match_status,resolver_version)
+                              VALUES (?,?,'unmatched','test')""", (key, key))
+            self.db.execute("""INSERT INTO asset_semantic (asset_id,model,vector,fingerprint,file_size,modified_time)
+                SELECT ?,model,vector,fingerprint,file_size,modified_time FROM asset_semantic WHERE asset_id='a'""", (key,))
+        self.assertNotIn("c", semantic.search(self.db, "orange"))
+        self.assertEqual(semantic.search_result(self.db, "orange", scope={"search": "no-such-file"}),
+                         {"ids": [], "hasIndex": True})
+        view = {"collectionId": "root", "base": {"status": "rated"}}
+        self.assertEqual(semantic.search(self.db, "orange", scope=view), ["c"])
+        self.assertEqual(semantic.search(self.db, "orange", scope={**view, "includeDescendants": False}), [])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"base": {"visual_ids": []}}), [])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"collectionId": "root", "search": "c.png"}), ["c"])
+        self.assertEqual(semantic.search(self.db, "orange", scope={"filters": {"in_collection": "sub"}}), ["c"])
+
     def test_cosine_rank_invalid_rows_and_reference_order(self):
         self.index()
         self.db.executemany("UPDATE asset_semantic SET vector=? WHERE asset_id=?",

@@ -210,3 +210,52 @@ test("a standalone RAW with a thumbnail is eligible even with its original offli
     await closeApp(app, userDataDir);
   }
 });
+
+test("current view and MCP rank within the scope before taking the nearest 100", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-scope" });
+  const { app, window: w, catalogDir, userDataDir } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    // Put 101 copies of the top hit ahead of the photo in our keyword view.
+    const { cloneAssets } = require("./helpers/clone-assets");
+    const tower = sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT stem FROM assets WHERE stem LIKE 'IMG_0695%' LIMIT 1");
+    cloneAssets(catalogDir, Array.from({ length: 101 }, (_, i) => "towercopy" + i), { source: tower });
+    sqlite(path.join(catalogDir, "catalog.sqlite3"), `
+      INSERT INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time)
+      SELECT a.asset_id, s.model, s.vector, a.fingerprint, a.file_size, a.modified_time
+      FROM assets a CROSS JOIN asset_semantic s JOIN assets t ON t.asset_id=s.asset_id
+      WHERE a.stem LIKE 'towercopy%' AND t.stem LIKE 'IMG_0695%';
+    `);
+    const semantic = "蓝色夜空下的铁塔";
+    const global = await callToolOk(ctx.mcpPort, "search_assets", { semantic, limit: 100 });
+    expect(global.assets).toHaveLength(100);
+    expect(global.assets.some((a) => a.stem === "001-red")).toBe(false);
+    const scoped = await callToolOk(ctx.mcpPort, "search_assets", { semantic, query: "001-red" });
+    expect(scoped.assets.map((a) => a.stem)).toEqual(["001-red"]);
+    const keyword = w.locator("[data-toolbar-search]");
+    await keyword.fill("001-red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
+    await expect(within).not.toBeChecked();
+    await within.check();
+    await dialog.getByRole("textbox").fill(semantic);
+    if (shot) await w.screenshot({ path: path.join(shot, "scope.png") });
+    await dialog.getByRole("button", { name: "Search" }).click();
+    await expect(w.getByTestId("reference-ranking")).toBeVisible({ timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("001-red");
+    await w.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(keyword).toHaveValue("001-red");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
