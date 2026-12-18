@@ -89,7 +89,7 @@ async function writeGreys(file, { width = 1600, height = 1000, exif = null } = {
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-preview-parity-"));
-  ctx = await launchApp({ testName: "preview-export-parity" });
+  ctx = await launchApp({ testName: "preview-export-parity", srgbScreenshot: true });
   const made = {
     o1: ["o1.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
     o3: ["o3.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 3 })],

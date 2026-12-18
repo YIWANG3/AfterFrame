@@ -389,3 +389,17 @@ test("reference image bytes travel only on the short-lived worker's stdin", asyn
   child.emit("close", 0);
   assert.deepEqual(await pending, { ids: ["a"] });
 });
+
+test("media bursts signal analysis once, never imports, and tolerate an exiting worker", () => {
+  const { transport, children } = harness();
+  const jobs = require("./jobArgv");
+  for (const job of [jobs.colorsJob, jobs.visualJob, jobs.semanticJob, jobs.localOcrJob]) {
+    transport.launchJob(job({ jobId: "test" }));
+  }
+  transport.launchJob(["run-import-job"]);
+  transport.noteMediaRead();
+  transport.noteMediaRead();
+  assert.deepEqual(children.map((child) => child.stdin.readableLength), [1, 1, 1, 1, 0]);
+  children[0].stdin.emit("error", new Error("EPIPE"));
+  for (const child of children) child.emit("close", 0);
+});

@@ -94,7 +94,7 @@ function createTranscoder({ cacheDir, convert = sipsToJpeg, quality = TRANSCODE_
 // Must run after app.whenReady(). `allowlist` is ./allowlist.js;
 // `transcodeToJpeg` is createTranscoder's, its cacheDir under the allowlist.
 // main.js makes the one transcoder, which the MCP's crop_assets cuts from too.
-function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg }) {
+function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg, noteMediaRead }) {
   protocol.handle("media", async (request) => {
     // Strip any ?query — the renderer appends a cache-bust token (?r=…) to force
     // an <img> reload after a preview file is regenerated in place; it's not part
@@ -106,6 +106,7 @@ function registerMediaProtocol({ protocol, net, allowlist, transcodeToJpeg }) {
       console.warn("[media] blocked path outside allowlist:", resolved);
       return new Response("forbidden", { status: 403 });
     }
+    noteMediaRead?.();
     if (TRANSCODE_RE.test(resolved) && await originals.statOrNull(resolved)) {
       const jpeg = await transcodeToJpeg(resolved);
       if (jpeg) return net.fetch(pathToFileURL(jpeg).toString());

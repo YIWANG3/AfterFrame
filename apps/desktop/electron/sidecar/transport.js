@@ -8,6 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { spawnSafely } = require("../spawnSafely");
+const { canYieldToBrowsing } = require("./jobArgv");
 const { LANES, laneOf } = require("./lanes");
 
 // Every sidecar process: UTF-8 on its pipes whatever the system code page
@@ -464,10 +465,37 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     };
   }
 
+  // One byte per burst of actual media requests. No polling, catalog writes
+  // or renderer round trips, and a stalled worker must never block a photo.
+  const analysisInputs = new Set();
+  let nextPulse = 0;
+  function noteMediaRead() {
+    if (!analysisInputs.size) return;
+    const now = performance.now();
+    if (now < nextPulse) return;
+    nextPulse = now + 200;
+    for (const input of analysisInputs) {
+      if (input.writable && !input.writableLength) input.write(".");
+    }
+  }
+
   function spawnDetachedSidecar(command) {
     const { sanitized, secretEnv } = extractSecretEnv(command);
     const { cmd, args, env } = sidecarCommand(sanitized);
-    const child = trackProcess(startProcess(cmd, args, { cwd: rootDir, env: { ...env, ...secretEnv }, detached: true, stdio: "ignore", ...HIDDEN }), getCatalogPath(), true);
+    const paced = canYieldToBrowsing(command);
+    const jobEnv = { ...env, ...secretEnv };
+    if (paced) jobEnv.AFTERFRAME_BROWSE_PIPE = "1";
+    const child = trackProcess(startProcess(cmd, args, {
+      cwd: rootDir, env: jobEnv, detached: true, stdio: paced ? ["pipe", "ignore", "ignore"] : "ignore", ...HIDDEN,
+    }), getCatalogPath(), true);
+    if (paced && child.stdin) {
+      const input = child.stdin;
+      analysisInputs.add(input);
+      const forget = () => analysisInputs.delete(input);
+      input.on("error", forget); // A job can exit between the check and the write.
+      child.once("close", forget);
+      input.unref?.(); // Detached analysis must not keep the app alive.
+    }
     // A job is background work. Below normal priority (nice 10 off Windows),
     // the window and the resident sidecar, which the user is waiting on, get
     // the CPU first while it runs; on an idle machine it runs as fast as
@@ -492,7 +520,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
   function launchSidecarJob(command) {
     const catalogPath = getCatalogPath();
     const generation = generationOf(catalogPath);
-    // Runners are detached with stdio ignored, so this line is the only
+    // Runners are detached with output ignored, so this line is the only
     // record of what was launched (e2e app-logs, user bug reports).
     console.log("[sidecar:job]", redactCommand(command));
     const child = spawnDetachedSidecar(command);
@@ -536,6 +564,7 @@ function createSidecarTransport({ rootDir, sidecarSrc, semanticDir, isPackaged, 
     callJsonAsync: callSidecarJsonAsync,
     callJsonOneShot: callSidecarJsonOneShot,
     launchJob: launchSidecarJob,
+    noteMediaRead,
     onJobExit,
     stopResident: () => stopResidentSidecar(),
     withCatalogPaused,

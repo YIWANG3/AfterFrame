@@ -112,6 +112,8 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  * @param {"none"|"stub"|"real"} [opts.petModel="none"] - the bundled pet model
  *   (docs/pet-recognition-design.md), the same three ways; "real" =
  *   native/PetEmbedding.mlpackage.
+ * @param {boolean} [opts.srgbScreenshot=false] - compare fixed sRGB fixtures
+ *   against a Mac compositor targeting the same profile on every display.
  * @param {object} [opts.env] - extra environment for the app, e.g. { TZ }.
  * @param {"open"|"collapsed"|null} [opts.layersPanel="collapsed"] - the editor's layers
  *   panel as the user left it (the editor.layersPanel preference), written once the app
@@ -200,7 +202,7 @@ const E2E_DPR = (() => {
 })();
 const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, srgbScreenshot = false, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
@@ -288,12 +290,16 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     env.MEDIA_WORKSPACE_CATALOG = workCatalog;
   }
 
+  const args = [...DENSITY_ARGS];
+  // On wide-gamut displays the compositor can blend a translucent overlay
+  // in the display profile before capturePage converts the pixels back.
+  if (srgbScreenshot && process.platform === "darwin") args.push("--force-color-profile=srgb");
   const app = await electron.launch({
     // Exercise the actual .app / ASAR when requested, including packaged
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
-      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...DENSITY_ARGS] }
-      : { args: [...DENSITY_ARGS, REPO_DESKTOP_DIR] }),
+      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args }
+      : { args: [...args, REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });
