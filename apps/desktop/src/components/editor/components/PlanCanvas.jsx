@@ -27,6 +27,7 @@ import { loadStickers } from "../render/stickerPictures";
 import { loadLayerFonts } from "../render/drawLayers";
 import { textFace } from "../render/layerCompositor";
 import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
+import { artboardDeviceBox } from "../render/stageWindow";
 import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
 import { fontLoaded } from "../fontFaces";
 
@@ -454,14 +455,11 @@ export function LayerCanvas({
   }
 
   // The output's box on the canvas: in a frame its corner and size on whole px, as the
-  // artboard's; else as the photo's.
+  // artboard's (artboardDeviceBox, the framed artboard's window's rule); else as the photo's.
   function viewOf(place) {
     const d = place.density;
-    const at = { x: (rect.x - place.x) * d, y: (rect.y - place.y) * d, width: rect.width * d, height: rect.height * d };
-    if (!wholePx) return { ...at, width: Math.max(1e-3, at.width), height: Math.max(1e-3, at.height) };
-    return {
-      x: Math.round(at.x), y: Math.round(at.y), width: Math.max(1, Math.round(at.width)), height: Math.max(1, Math.round(at.height)),
-    };
+    if (wholePx) return artboardDeviceBox(rect, place, d);
+    return { x: (rect.x - place.x) * d, y: (rect.y - place.y) * d, width: Math.max(1e-3, rect.width * d), height: Math.max(1e-3, rect.height * d) };
   }
 
   function later(ms) {

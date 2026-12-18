@@ -67,6 +67,7 @@ import { affine } from "../../../../shared/editGeometry.mjs";
 import { MAX_CANVAS_EDGE, MAX_CANVAS_PIXELS, releaseCanvasImage, scratchCanvasWith, scrimCoverageRect } from "./canvasHelpers";
 import { blurOf, pressEffects, pressedBox } from "./layerShadows";
 import { RESIZE_SETTLE_MS } from "./stageLattice";
+import { pieceWithin } from "./stageWindow";
 import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
@@ -95,11 +96,10 @@ const bytesOf = (canvas) => (canvas ? canvas.width * canvas.height * 4 : 0);
 // as long as what is kept has room for it with what is seen.
 const NEAR = 256;
 const near = (v) => Math.round(v * 1e6) / 1e6;
-// Past the cap (R5's C6): the margins a piece is made with about what is on ctx, the first
-// whose piece is within maxPixels; a stand-in's most, a side and in all (two canvases of half
-// that with glow or shadows: what is drawn in motion, and those alone); and the narrowest
-// blur, px at the stand-in's density, its glow and shadows are drawn from it with.
-const MARGINS = [NEAR, 128, 64, 0];
+// Past the cap (R5's C6): a stand-in's most, a side and in all (two canvases of half that with
+// glow or shadows: what is drawn in motion, and those alone); and the narrowest blur, px at
+// the stand-in's density, its glow and shadows are drawn from it with. The margins a piece is
+// made with about what is on ctx are stageWindow.js's (VIEW_MARGINS, pieceWithin).
 export const STAND_IN_EDGE = 4096;
 export const STAND_IN_PIXELS = 4e6;
 export const SHARP_BLUR_PX = 2;
@@ -572,18 +572,12 @@ export function createLayerCompositor({
     // ctx (covered); its stand-in if made; where it draws on ctx and its bytes, as settle's.
     function settleCut(item, W, geometry) {
       const { layer, id } = item;
-      let d = W, at = geometry, m = 0, need = null;
-      for (m of MARGINS) {
-        need = needOf(item, geometry, W, m);
-        if (areaOfRect(need) <= maxPixels) break;
-      }
-      // At a lower density its need is a px or two more than that density's share (whole px
-      // and the px each way): lowered again till it fits.
-      for (let tries = 0; areaOfRect(need) > maxPixels && d > 1 / 64 && tries < 8; tries += 1) {
-        d = Math.max(1 / 64, Math.min(d - 1 / 64, Math.floor(d * Math.sqrt(maxPixels / areaOfRect(need)) * 64) / 64));
-        at = geometryAt(layer, d, item.picture);
-        need = needOf(item, at, d, 0);
-      }
+      // `at`: the glyph canvas and reach at the density the last need was asked at.
+      let at = geometry;
+      const { d, m, need } = pieceWithin(W, maxPixels, (dAt, mAt) => {
+        at = dAt === W ? geometry : geometryAt(layer, dAt, item.picture);
+        return needOf(item, at, dAt, mAt);
+      });
       const need0 = m === 0 ? need : needOf(item, at, d, 0);
       const key = keyOf(layer, d);
       const had = pieceOf.get(id);
