@@ -692,11 +692,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     semantic = subparsers.add_parser("run-semantic-job", parents=[common])
     semantic.add_argument("--job-id", required=True)
+    subparsers.add_parser("semantic-vocabulary", parents=[common])
     semantic_status_parser = subparsers.add_parser("semantic-status", parents=[common])
     semantic_status_parser.add_argument("--counts", action="store_true")
+    semantic_status_parser.add_argument("--changes", action="store_true")
     semantic_status_parser.add_argument("--probe", action="store_true", help="Import the packaged CPU runtime")
     semantic_search = subparsers.add_parser("semantic-search", parents=[common], help="Rank indexed images by the description on stdin")
-    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and optional strongOnly filter on stdin")
+    semantic_search.add_argument("--scoped", action="store_true", help="Read a JSON description and search options (view, intent, strongOnly) on stdin")
     subparsers.add_parser("clear-semantic-index", parents=[common])
 
     ocr = subparsers.add_parser("run-local-ocr-job", parents=[common])
@@ -1742,7 +1744,9 @@ def _cmd_semantic(args, connection, catalog, parser):
     from . import semantic
 
     if args.command == "semantic-status":
-        data = semantic.status(connection, args.counts, args.probe)
+        data = semantic.status(connection, args.counts, args.probe, args.changes)
+    elif args.command == "semantic-vocabulary":
+        data = semantic.vocabulary(connection)
     elif args.command == "semantic-search":
         if args.scoped:
             try:
@@ -2687,6 +2691,7 @@ COMMAND_HANDLERS = {
     "color-status": _cmd_color_status,
     "run-people-index-job": _cmd_run_people_index_job,
     "run-semantic-job": _cmd_semantic,
+    "semantic-vocabulary": _cmd_semantic,
     "semantic-status": _cmd_semantic,
     "semantic-search": _cmd_semantic,
     "clear-semantic-index": _cmd_semantic,

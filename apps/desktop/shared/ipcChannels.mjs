@@ -150,6 +150,7 @@ export const CORE_IPC_METHODS = [
   ["startPreviewGeneration", "workspace:preview-start", 1],
   ["getColorsStatus", "workspace:colors-status", 0],
   ["startColorAnalysis", "workspace:colors-start", 1],
+  ["semanticVocabulary", "workspace:semantic-vocabulary", 1],
   ["semanticStatus", "workspace:semantic-status", 1],
   ["semanticAction", "workspace:semantic-action", 1],
   ["semanticSearch", "workspace:semantic-search", 1],

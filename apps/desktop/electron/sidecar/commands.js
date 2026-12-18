@@ -45,7 +45,7 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
 
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
-function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
+function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, watchMedia = (run) => run()) {
   // Avoid cloning and freezing tens of thousands of nested objects through
   // Electron's context bridge. Windowed reads can mix complete and compact rows.
   function gallery(argv, { fullWindow, ids, galleryIndex, packedIndex }) {
@@ -419,7 +419,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
     ensurePreviews(paths) {
       const argv = ["generate-previews", "--kind", "preview"];
       for (const p of paths) argv.push("--path", String(p));
-      return callJsonOneShot(argv, 300_000, { background: true });
+      return watchMedia(() => callJsonOneShot(argv, 300_000, { background: true }), paths);
     },
 
     // Force-regenerate 512px thumbnails for specific source files. --force so a
@@ -427,7 +427,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
     regeneratePreviews(paths, kind = "preview") {
       const argv = ["generate-previews", "--kind", String(kind), "--force"];
       for (const p of paths) argv.push("--path", String(p));
-      return callJson(argv);
+      return kind === "preview" ? watchMedia(() => callJson(argv), paths) : callJson(argv);
     },
 
     // Re-read source metadata and force-regenerate previews for existing assets.
@@ -435,7 +435,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
     refreshAssets(paths) {
       const argv = ["refresh-assets"];
       for (const p of paths) argv.push("--path", String(p));
-      return callJson(argv);
+      return watchMedia(() => callJson(argv));
     },
 
     // A photo the editor wrote over its own file. `asWas`: a copy of the file
@@ -804,8 +804,11 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
 
     // How many photos have their look-alike hash (and feature print), and
     // how many still need one.
-    semanticStatus(counts = false) {
-      return callJson(["semantic-status", ...(counts ? ["--counts"] : [])]);
+    semanticVocabulary() {
+      return callJson(["semantic-vocabulary"]);
+    },
+    semanticStatus(counts = false, changes = false) {
+      return callJson(["semantic-status", ...(counts ? ["--counts"] : []), ...(changes ? ["--changes"] : [])]);
     },
     clearSemanticIndex() {
       return callJson(["clear-semantic-index"]);
@@ -816,7 +819,8 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
     },
     async semanticSearch(query, signal, scope) {
       if (scope !== undefined && (!scope || typeof scope !== "object" || Array.isArray(scope) ||
-          Object.keys(scope).some((key) => key !== "strongOnly") ||
+          Object.keys(scope).some((key) => !["status", "search", "filters", "base", "collectionId", "includeDescendants",
+            "similarTo", "intent", "strongOnly"].includes(key)) ||
           ("strongOnly" in scope && typeof scope.strongOnly !== "boolean"))) throw new Error("Invalid semantic search scope");
       if (typeof query !== "string" || !query.trim() || query.length > 512) throw new Error("Invalid description");
       const controller = new AbortController();
@@ -824,6 +828,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText) {
       try {
         // Keep both the description and private view data off the command line.
         const input = Buffer.from(scope ? JSON.stringify({ query: query.trim(), scope }) : query.trim(), "utf8");
+        if (input.byteLength > 16 * 1024 * 1024) throw new Error("Semantic search scope too large");
         return await callJsonOneShot(scope ? ["semantic-search", "--scoped"] : ["semantic-search"], 45_000, {
           input, background: true,
           signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,

@@ -101,6 +101,64 @@ test("keyword search still works with no model and a failed or cancelled offline
   }
 });
 
+test("description filters narrow the index and can be bypassed or used without a scene", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({
+    testName: "semantic-filters",
+    prepareCatalog(dir) {
+      sqlite(path.join(dir, "catalog.sqlite3"), `UPDATE assets SET app_rating=5,
+        metadata_json=json_set(coalesce(metadata_json, '{}'), '$.camera_make', 'Hasselblad AB',
+          '$.camera_model', 'Fixture X2D', '$.capture_time', '2025-05-04T10:20:00') WHERE stem LIKE 'IMG_0695%'`);
+    },
+  });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    await w.locator("[data-toolbar-search]").fill("red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).not.toContainText("IMG_0695");
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const input = dialog.getByRole("textbox");
+    const toggle = dialog.getByRole("checkbox", { name: "Apply recognized filters" });
+    // The camera isn't in the narrowed view. It still belongs to the library.
+    await input.fill("用哈苏 Fixture X2D拍的照片");
+    await expect(dialog.getByTestId("semantic-filters")).toContainText("Fixture X2D");
+    await expect(dialog).toContainText("newest first");
+    await input.fill("2025年用哈苏拍的四星以上的蓝色夜空下的铁塔");
+    await expect(dialog).toContainText("Scene · 蓝色夜空下的铁塔");
+    await expect(dialog).toContainText("≥4★");
+    await toggle.uncheck();
+    await expect(dialog).not.toContainText("≥4★");
+    await toggle.check();
+    if (shot) await w.screenshot({ path: path.join(shot, "language.png") });
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("By meaning", { timeout: 30_000 });
+    // The fixture already includes a newer five-star Hasselblad photo of a framed portrait.
+    await expect(galleryCards(w)).toHaveCount(2);
+    await expect(galleryCards(w).first()).toContainText("IMG_0695");
+    await expect(galleryCards(w).last()).toContainText("B0016108");
+    await w.getByTestId("semantic-open").click();
+    await input.fill("in 1991 rated 5 stars");
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match");
+    await input.fill("Photos shot on a Hasselblad in 2025 rated 5 stars");
+    await expect(dialog).toContainText("newest first");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first");
+    await expect(galleryCards(w)).toHaveCount(2);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await expect(galleryCards(w).last()).toContainText("IMG_0695");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("local indexing, ranked Chinese and English search, return, incremental refresh and removal", async () => {
   test.skip(!weights, "Supply the optional model folder to run real offline inference.");
   test.setTimeout(120_000);
@@ -176,6 +234,54 @@ test("local indexing, ranked Chinese and English search, return, incremental ref
   }
 });
 
+test("automatic indexing is opt-in per library and picks up a new RAW without a second full pass", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-auto" });
+  const { app, window: w, userDataDir, catalogDir, mcpPort } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    const toggle = w.getByTestId("semantic-auto").getByRole("switch");
+    const index = w.getByTestId("semantic-index");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(index).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    const folder = path.join(userDataDir, "new-raw");
+    fs.mkdirSync(folder);
+    fs.copyFileSync(path.join(__dirname, "fixtures/raw/luna-evening.dng"), path.join(folder, "next.dng"));
+    expect((await importAndWait(mcpPort, { image_dirs: [folder] })).status).toBe("succeeded");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 45_000 });
+    const db = path.join(catalogDir, "catalog.sqlite3");
+    expect(sqlite(db, "SELECT group_concat(n, ',') FROM (SELECT json_extract(result_json, '$.indexed') n FROM jobs WHERE job_type='semantic' ORDER BY rowid)")).toBe("13,1");
+    // Recreate a RAW that missed its thumbnail during import. The gallery
+    // fills it on demand without creating another import or preview job.
+    const raw = path.join(folder, "next.dng");
+    const id = sqlite(db, "SELECT asset_id FROM assets WHERE stem='next' AND asset_type='raw'");
+    expect(id).toBeTruthy();
+    sqlite(db, `DELETE FROM asset_semantic WHERE asset_id='${id}';
+      DELETE FROM preview_entries WHERE asset_id='${id}' AND kind='preview';`);
+    const waiting = await w.evaluate(() => window.mediaWorkspace.semanticStatus(true));
+    expect(waiting.waitingForPreview).toBe(1);
+    const repaired = await w.evaluate((file) => window.mediaWorkspace.ensurePreviews([file]), raw);
+    expect(repaired.generated).toBe(1);
+    await expect.poll(() => sqlite(db, `SELECT count(*) FROM asset_semantic WHERE asset_id='${id}'`),
+      { timeout: 45_000 }).toBe("1");
+    await expect.poll(() => sqlite(db, "SELECT count(*) FROM jobs WHERE job_type='semantic' AND status='succeeded'"),
+      { timeout: 30_000 }).toBe("3");
+    await expect(index).toContainText("Indexed 14 of 14", { timeout: 30_000 });
+    if (shot) await w.screenshot({ path: path.join(shot, "automatic.png") });
+    await index.getByRole("button", { name: "Clear index" }).click();
+    await w.getByRole("button", { name: "Confirm", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(index).toContainText("Indexed 0 of 14");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
 test("a standalone RAW with a thumbnail is eligible even with its original offline", async () => {
   test.setTimeout(120_000);
   const { app, window: w, userDataDir, catalogDir, mcpPort } = await launchApp({
@@ -205,6 +311,105 @@ test("a standalone RAW with a thumbnail is eligible even with its original offli
     await expect(galleryCards(w).first()).toContainText("alone");
     expect(sqlite(path.join(catalogDir, "catalog.sqlite3"),
       "SELECT COUNT(*) FROM preview_entries WHERE kind='preview-hd'")).toBe("0");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("current view and MCP rank within the scope before taking the nearest 100", async () => {
+  test.skip(!weights, "Requires the optional offline model.");
+  test.setTimeout(120_000);
+  const ctx = await launchApp({ testName: "semantic-scope" });
+  const { app, window: w, catalogDir, userDataDir } = ctx;
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByRole("button", { name: "Build index" }).click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    // Put 101 copies of the top hit ahead of the photo in our keyword view.
+    const { cloneAssets } = require("./helpers/clone-assets");
+    const tower = sqlite(path.join(catalogDir, "catalog.sqlite3"), "SELECT stem FROM assets WHERE stem LIKE 'IMG_0695%' LIMIT 1");
+    cloneAssets(catalogDir, Array.from({ length: 101 }, (_, i) => "towercopy" + i), { source: tower });
+    sqlite(path.join(catalogDir, "catalog.sqlite3"), `
+      INSERT INTO asset_semantic (asset_id, model, vector, fingerprint, file_size, modified_time)
+      SELECT a.asset_id, s.model, s.vector, a.fingerprint, a.file_size, a.modified_time
+      FROM assets a CROSS JOIN asset_semantic s JOIN assets t ON t.asset_id=s.asset_id
+      WHERE a.stem LIKE 'towercopy%' AND t.stem LIKE 'IMG_0695%';
+    `);
+    const semantic = "蓝色夜空下的铁塔";
+    const global = await callToolOk(ctx.mcpPort, "search_assets", { semantic, limit: 100 });
+    expect(global.assets).toHaveLength(100);
+    expect(global.assets.some((a) => a.stem === "001-red")).toBe(false);
+    const scoped = await callToolOk(ctx.mcpPort, "search_assets", { semantic, query: "001-red" });
+    expect(scoped.assets.map((a) => a.stem)).toEqual(["001-red"]);
+    const keyword = w.locator("[data-toolbar-search]");
+    await keyword.fill("001-red");
+    await expect(galleryCards(w)).toHaveCount(1);
+    await w.getByTestId("semantic-open").click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
+    await expect(within).not.toBeChecked();
+    await within.check();
+    await dialog.getByRole("textbox").fill(semantic);
+    if (shot) await w.screenshot({ path: path.join(shot, "scope.png") });
+    await dialog.getByRole("button", { name: "Search" }).click();
+    await expect(w.getByTestId("reference-ranking")).toBeVisible({ timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("001-red");
+    await w.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(keyword).toHaveValue("001-red");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("automatic indexing, current view, description filters and strong matches work together", async () => {
+  test.skip(!weights, "Supply the optional model folder to run real offline inference.");
+  test.setTimeout(120_000);
+  const { app, window: w, userDataDir } = await launchApp({ testName: "semantic-integrated" });
+  try {
+    await expect(galleryCards(w).first()).toBeVisible();
+    await settings(w);
+    await pick(app, w, weights);
+    await w.getByTestId("semantic-auto").getByRole("switch").click();
+    await expect(w.getByTestId("semantic-index")).toContainText("Indexed 13 of 13", { timeout: 45_000 });
+    await w.keyboard.press("Escape");
+    const keyword = w.locator("[data-toolbar-search]");
+    await keyword.fill("B0016108");
+    await expect(galleryCards(w)).toHaveCount(1);
+    const open = w.getByTestId("semantic-open");
+    await open.click();
+    const dialog = w.getByTestId("semantic-dialog");
+    const within = dialog.getByRole("checkbox", { name: "Search only in the current view" });
+    const strong = dialog.getByRole("checkbox", { name: "Only show strong matches" });
+    const input = dialog.getByRole("textbox");
+    await within.check();
+    await input.fill("2025年用佳能拍的五星照片");
+    await expect(strong).toHaveCount(0);
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No indexed photos match these filters. Try widening the search", { timeout: 30_000 });
+    await input.fill("2025年用佳能拍的五星城市天际线");
+    await strong.check();
+    await input.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText("No strong matches in this selection", { timeout: 30_000 });
+    await input.fill("2025年用哈苏拍的四星以上的梵高自画像");
+    await expect(dialog).toContainText("Scene · 梵高自画像");
+    await expect(strong).toBeChecked();
+    if (shot) await w.screenshot({ path: path.join(shot, "combined.png") });
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Strong matches", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("B0016108");
+    await w.getByRole("button", { name: "Back to previous search" }).click();
+    await expect(keyword).toHaveValue("B0016108");
+    await open.click();
+    await input.fill("2025年用佳能拍的五星照片");
+    await input.press("Enter");
+    await expect(w.getByTestId("reference-ranking")).toHaveText("Newest first", { timeout: 30_000 });
+    await expect(galleryCards(w)).toHaveCount(1);
+    await expect(galleryCards(w).first()).toContainText("0Y1A6707");
   } finally {
     await closeApp(app, userDataDir);
   }
