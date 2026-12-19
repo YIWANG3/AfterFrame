@@ -73,6 +73,8 @@ export function layerCut(picture, place, target, { reach = 0, limit = layerCanva
   const right = Math.min(picture.width, Math.ceil(Math.max(...xs) + grow));
   const bottom = Math.min(picture.height, Math.ceil(Math.max(...ys) + grow));
   const cut = { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+  // None of it on the target is nothing to draw, however long the band it would be.
+  if (isEmptyCut(cut)) return cut;
   if (!fitsCanvas({ w: cut.width, h: cut.height }, limit)) throw new LayerTooLarge(cut);
   return cut;
 }

@@ -39,6 +39,11 @@ describe("the part of a layer's picture that is drawn", () => {
   it("is nothing where none of it is on the target", () => {
     const below = layerCut({ x: -35000, y: -300, width: 70000, height: 600 }, { ...PLACE, y: 5000 }, TARGET);
     expect(isEmptyCut(below)).toBe(true);
+    // Nothing, not LayerTooLarge, where the band it would be along the target is past a
+    // canvas's edge: a target 65,535 px wide, the line far below it.
+    const band = layerCut({ x: -35000, y: -300, width: 70000, height: 600 }, { x: 32767.5, y: 5000, rotation: 0 }, { width: 65535, height: 4 });
+    expect(band).toEqual({ x: 2231, y: 0, width: 65538, height: 0 });
+    expect(isEmptyCut(band)).toBe(true);
     expect(isEmptyCut(null)).toBe(false);
     expect(isEmptyCut({ x: 0, y: 0, width: 1, height: 1 })).toBe(false);
   });
