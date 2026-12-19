@@ -1,5 +1,6 @@
 // Where a layer is hidden behind the photo's nearer parts, on whatever shows
-// the photo: the preview's CSS mask, the saved file, the debug map.
+// the photo: the stage's layer canvas (layerCompositor.js), the saved file, the
+// debug map.
 //
 // The depth field belongs to the photo's own pixels (S1 in
 // shared/editGeometry.mjs). It is put there by `placement`, then goes with the
@@ -17,13 +18,6 @@
 
 import { IN_MEMORY } from "./canvasHelpers";
 import { affine, placementForField } from "../../../../shared/editGeometry.mjs";
-
-// The preview mask's longest edge. It is encoded into a data URL each time the
-// geometry changes.
-const MASK_MAX_EDGE = 1024;
-// Mask px per field px: finer than that shows nothing more of the field (what
-// is not the field, the edge of a margin, does need more).
-const MASK_PER_FIELD_PX = 2;
 
 // How many occlusions of one field are kept: one per zPosition in use, and a
 // few to spare while a slider moves.
@@ -99,82 +93,6 @@ export function depthMatrixForOutput({ frames, contentRect: { x, y, width, heigh
   return affine.mul(affine.translate(x, y), affine.scale(width / s3.w, height / s3.h), frames.M("S1", "S3"));
 }
 
-// For a key: the same for the same picture, whatever float noise it came with.
-// Rounded twice, so that noise does not decide an exact half either.
-const rounded = (value) => Math.round(Math.round(value * 1e6) / 100) / 1e4;
-// A size in px, in the same way.
-const pixels = (value) => Math.max(1, Math.round(Math.round(value * 1e6) / 1e6));
-// Whether `outer` is longer than `inner`, by more than float noise.
-const longer = (outer, inner) => outer - inner > outer * 1e-6;
-
-// M(the plan's px → a target's px), the photo's `place` on the plan being `rect`
-// ({ x, y, width, height }) on the target.
-function onto(place, rect) {
-  return affine.mul(
-    affine.translate(rect.x, rect.y),
-    affine.scale(rect.width / place.w, rect.height / place.h),
-    affine.translate(-place.x, -place.y),
-  );
-}
-
-/**
- * The mask over `view.rect` (what is stretched over a layer's wrapper), as
- * projectDepthMask's arguments and a key for what it would draw. The depth is
- * where the document's own plan draws the photo (R4's C7): on the lattice of
- * its pixels in the file, as the save masks it, put on the view by the photo's
- * box there.
- * @param matrix  the plan's M(S1 → its px) of the photo (image.source.matrix),
- *   of the document itself: a view at scale 1, which is the export at its own
- *   size; not the stage's plan, which may be another document's
- * @param place  the photo's box on that plan, { x, y, w, h } (image.place)
- * @param s1  the size of the photo's pixels it was planned for, { w, h }
- * @param view  an output view (imageMath.getOutputView): `rect` is all of it,
- *   `contentRect` where the content is, which `place` is put on. Not the one
- *   the view's own pan and zoom went through: those move and stretch the mask
- *   with its layer.
- * @param field { fw, fh }: no more px than show all of the field, so a tight
- *   crop makes a small mask, unless there is a margin: its edge is in the mask
- *   too, and has to be sharp.
- * @returns {{ width, height, matrix, clip, placement, key }} clip: the content
- *   in the mask's px, null when it is all of the mask
- */
-export function depthMaskForView({ matrix: planned, place, s1, view, field, maxEdge = MASK_MAX_EDGE }) {
-  const { rect, contentRect } = view;
-  // The photo's px in one of the plan's, along each of its axes: the content's
-  // (S3) px are the photo's own, which the plan draws place.w × place.h.
-  const back = affine.invert(planned);
-  const photoPx = [Math.hypot(back[0], back[3]), Math.hypot(back[1], back[4])];
-  // The whole rect in the photo's px, and how many field px one of those holds
-  // along the axis that has more of them.
-  const w = (rect.width * place.w * photoPx[0]) / contentRect.width;
-  const h = (rect.height * place.h * photoPx[1]) / contentRect.height;
-  const density = Math.max(field.fw / s1.w, field.fh / s1.h);
-  const margin = longer(rect.width, contentRect.width) || longer(rect.height, contentRect.height);
-  const scale = Math.min(maxEdge / Math.max(w, h), margin ? Infinity : MASK_PER_FIELD_PX * density);
-  const width = pixels(w * scale);
-  const height = pixels(h * scale);
-
-  // Stretched over rect, so that is what a mask px is a fraction of.
-  const kx = width / rect.width;
-  const ky = height / rect.height;
-  const content = {
-    x: (contentRect.x - rect.x) * kx,
-    y: (contentRect.y - rect.y) * ky,
-    width: contentRect.width * kx,
-    height: contentRect.height * ky,
-  };
-  const matrix = affine.mul(onto(place, content), planned);
-  const clip = margin ? content : null;
-  // From the photo's fractions, not its px: 1e-4 of a factor is most of a px
-  // at the far end of a big photo.
-  const norm = affine.mul(matrix, affine.scale(s1.w, s1.h));
-  const key = [
-    width, height, ...norm.slice(0, 6).map(rounded),
-    ...(clip ? [clip.x, clip.y, clip.width, clip.height].map(rounded) : []),
-  ].join();
-  return { width, height, matrix, clip, placement: depthPlacement(field, s1), key };
-}
-
 /** Takes away what is hidden of what is on `ctx`, and leaves all the rest as
  *  it is: outside `clip` ({ x, y, width, height }, ctx px) nothing is hidden. */
 export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = null, quality = "high") {
@@ -193,9 +111,27 @@ export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = nu
   ctx.restore();
 }
 
-/** The same as a picture of its own, for a CSS mask: white, opaque where a
- *  layer shows and transparent where it is hidden. Kept in memory, where its
- *  pixels can be read without waiting for the GPU. */
+/**
+ * Takes away what the depth hides of a layer behind the subject, drawn on `ctx` alone: the one
+ * way the save (executors/canvas2d.js paintLayers, on a canvas the target's size) and the
+ * layer canvas (layerCompositor.js, on one the node's box's size) do it (R5's C4b, audit
+ * R5H-17). `hid`: { field, z, feather, placement, matrix, clip }, the occlusion of the field
+ * at depth z (buildDepthOcclusion) put on the target by the field's placement and the plan's
+ * depth matrix and clip, in the target's px; (ox, oy): where the target's (0, 0) is on ctx.
+ */
+export function occludeOn(ctx, { field, z, feather, placement, matrix, clip = null }, ox = 0, oy = 0) {
+  const moved = ox !== 0 || oy !== 0;
+  applyDepthOcclusion(
+    ctx, buildDepthOcclusion(field, z, feather), placement,
+    moved ? affine.mul(affine.translate(ox, oy), matrix) : matrix,
+    clip && moved ? { ...clip, x: clip.x + ox, y: clip.y + oy } : clip,
+  );
+}
+
+/** The same as a picture of its own: white, opaque where a layer shows and
+ *  transparent where it is hidden, drawn as applyDepthOcclusion draws it on the
+ *  layer canvas and in a save (the test api's getLayerMask). Kept in memory,
+ *  where its pixels can be read without waiting for the GPU. */
 export function projectDepthMask(occlusion, placement, matrix, { width, height }, clip = null) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -203,9 +139,7 @@ export function projectDepthMask(occlusion, placement, matrix, { width, height }
   const ctx = canvas.getContext("2d", IN_MEMORY);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, width, height);
-  // One is made at each step of a margin's slider, and drawing it, on the CPU,
-  // takes twice as long with "high".
-  applyDepthOcclusion(ctx, occlusion, placement, matrix, clip, "medium");
+  applyDepthOcclusion(ctx, occlusion, placement, matrix, clip);
   return canvas;
 }
 

@@ -14,7 +14,10 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt } = require("./lib");
+const {
+  DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, counted, medianOf, fmt, pause, wiggle, cost, openRow, closeEd, memory,
+  installCanvasRegistry, canvasMemory,
+} = require("./lib");
 const { launchApp, closeApp, callTool } = helpers;
 const sharp = require(path.join(DESKTOP, "node_modules/sharp"));
 
@@ -23,44 +26,7 @@ const STEM = process.env.STEM || "p45";
 const REPS = Number(process.env.REPS || 1);
 // What the save section writes: jpg, or webp, png (the extension picks the encoding).
 const FORMAT = process.env.FORMAT || "jpg";
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const state = (w) => w.evaluate(() => window.__afterframeTest.getState());
-
-async function wiggle(window, at, dx, dy, rounds = 2, steps = 60) {
-  await window.mouse.move(at.x, at.y);
-  await window.mouse.down();
-  for (let r = 0; r < rounds; r++) for (const sign of [1, -1]) for (let i = 1; i <= steps; i++) {
-    const k = i / steps;
-    const f = sign > 0 ? k : 1 - k;
-    await window.mouse.move(at.x + dx * f, at.y + dy * f);
-    await pause(8);
-  }
-  await window.mouse.up();
-}
-
-// Main-thread time spent during fn, from CDP's cumulative counters.
-// `events`: how many fn sends, or a function that says it once fn is done.
-async function cost(cdp, window, fn, events) {
-  const read = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
-  const a = await read();
-  const s = await sample(window, fn);
-  const b = await read();
-  const ms = (k) => Math.round((b[k] - a[k]) * 1000);
-  const task = ms("TaskDuration");
-  const n = typeof events === "function" ? events() : events;
-  return { wallMs: s.wallMs, frames: s.frames, taskMs: task, scriptMs: ms("ScriptDuration"), layoutMs: ms("LayoutDuration"), styleMs: ms("RecalcStyleDuration"), events: n, perEventMs: n ? +(task / n).toFixed(2) : null, p95: s.p95 && +s.p95.toFixed(1), max: s.max && +s.max.toFixed(1), over33: s.over33, longtasks: s.longtasks, longestTask: s.longestTask, loaf: s.loaf.map((l) => `${l.dur}ms(block ${l.block}) ${l.scripts.join(" ; ")}`).slice(0, 3) };
-}
-
-async function openRow(window, row) {
-  await window.evaluate((item) => window.__afterframeTest.openEditor(item), row);
-  await window.waitForFunction(() => window.__afterframeTest.getEditReady?.() === true, null, { timeout: 30000 });
-  await pause(1500);
-}
-async function closeEd(window) {
-  await window.evaluate(() => window.__afterframeTest.closeEditor());
-  await window.waitForFunction(() => !window.__afterframeTest.getEditorOpen(), null, { timeout: 10000 });
-  await pause(800);
-}
 
 function cubeText(n, f) {
   const rows = [];
@@ -86,6 +52,7 @@ async function main() {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-perfout-"));
   const ctx = await launchApp({ testName: "perf-deep" });
   const { app, window } = ctx;
+  await installCanvasRegistry(window);
   const cdp = await window.context().newCDPSession(window);
   await cdp.send("Performance.enable");
   try {
@@ -324,23 +291,34 @@ async function main() {
 // One drag segment REPS times: its cost (main-thread ms per event, frames, long tasks),
 // the stage's draws and the main-thread readbacks; the median after. `after` runs after
 // each, untimed (what puts back what the next one starts from).
+// The layer canvas's counters (getLayerCanvas; null each until R5's C4): the pictures made,
+// the composes and the occluded pictures made so far, the bytes its pictures keep and its
+// backing's (width × height × 4).
+const layerCounts = (window) => window.evaluate(() => {
+  const c = window.__afterframeTest.getLayerCanvas?.() ?? null;
+  return {
+    rasters: c?.rasters ?? null, layerDraws: c?.draws ?? null, occlusionBuilds: c?.occlusionBuilds ?? null,
+    bytes: c?.bytes ?? null, backingBytes: c ? c.width * c.height * 4 : null,
+  };
+});
+const since = (a, b) => (a == null || b == null ? null : a - b);
+
 async function segment(label, { cdp, window }, fn, events, after = null) {
   const runs = [];
   for (let rep = 0; rep < REPS; rep++) {
+    const l0 = await layerCounts(window);
     const { out, draws, readbacks } = await counted(window, () => cost(cdp, window, fn, events));
-    runs.push({ ...out, draws, readbacks: readbacks.total });
+    const l1 = await layerCounts(window);
+    runs.push({
+      ...out, draws, readbacks: readbacks.total, rasters: since(l1.rasters, l0.rasters), layerDraws: since(l1.layerDraws, l0.layerDraws),
+      occlusionBuilds: since(l1.occlusionBuilds, l0.occlusionBuilds),
+    });
     console.log("drags", label, REPS > 1 ? `rep ${rep + 1}/${REPS}` : "", fmt(runs.at(-1)));
     if (after) await after(rep);
     await pause(400);
   }
   if (runs.length > 1) console.log("drags", label, "median", fmt(medianOf(runs)));
   return runs;
-}
-
-// The renderer's and the GPU process's memory now (workingSetSize, MB).
-async function memory(app) {
-  const m = await metrics(app);
-  return { tabMB: m.filter((x) => x.type === "Tab").map((x) => x.mb), gpuMB: m.filter((x) => x.type === "GPU").map((x) => x.mb) };
 }
 
 // A range input dragged back and forth over half its width, from a fifth of the way in.
@@ -409,9 +387,13 @@ async function drags({ app, window, cdp, row, userDataDir }) {
   const text = (await state(window)).layers.find((l) => l.type === "text" && l.fromPreset && l.text);
   if (!text) throw new Error("bar-id has no words on this photo (make-photos.js gives them a camera)");
   const at0 = text && { x: text.x, y: text.y };
-  // Its words: a template's text's wrapper is as large as the artboard, and its middle is
-  // on the photo (which a drag there pans).
-  const words = () => window.locator(`[data-editor-layer-wrapper='${text.id}']`).getByText(text.text, { exact: true }).boundingBox();
+  // Its hit box (the wrapper's first child): a template's text's wrapper is as large as the
+  // artboard, and its middle is on the photo (which a drag there pans). The box of the
+  // words, whichever draws them (the DOM until R5, the layer canvas after).
+  const words = () => window.locator(`[data-editor-layer-wrapper='${text.id}'] > div`).first().boundingBox();
+  // Until R5 the words are the DOM's: the hit box is theirs (as this segment read it before).
+  const dom = await window.locator(`[data-editor-layer-wrapper='${text.id}']`).getByText(text.text, { exact: true }).boundingBox().catch(() => null);
+  console.log("drags", "text-drag", "hit box", fmt(await words()), "the DOM's words", fmt(dom));
   await seg("text-drag", async () => {
     const b = await words();
     await wiggle(window, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, 140, 20, 1);
@@ -474,7 +456,7 @@ async function drags({ app, window, cdp, row, userDataDir }) {
     }, () => events, async (rep) => {
       console.log("drags", `sticker-outline-wheel-${times}x`, `rep ${rep + 1}`, "events", events, "zoom", await zoom());
       await pause(1500);
-      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt(await memory(app)));
+      console.log("drags", `sticker-outline-mem-${times}x`, `rep ${rep + 1}`, fmt({ ...(await memory(app)), ...(await layerCounts(window)), ...(await canvasMemory(window)) }));
       for (let i = 0; i < 400 && (await zoom()) > 1.01; i++) { await window.mouse.wheel(0, 40); await pause(8); }
       await pause(600);
     });

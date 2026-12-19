@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { env } from "node:process";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { drawLayersOnCanvas } from "./drawLayers";
-import { OFFSETS, OUTLINE_STAMPS, drawOutline, outlineBacking, outlinePad, outlinePxAt } from "./stickerOutline";
+import { OFFSETS, OUTLINE_STAMPS, outlinePad, outlinePxAt } from "./stickerOutline";
 import { recorder } from "./testing/recordingContext";
 import { bakeOutline } from "../../../../features/sticker/renderer/bakeOutline";
 
@@ -111,50 +111,5 @@ describe("the outline", () => {
     expect(outlinePxAt(8, 200, 100)).toBe(16);
     expect(outlinePxAt(8, 50, 100)).toBe(4);
     expect([outlinePxAt(0, 200, 100), outlinePxAt(undefined, 200, 100), outlinePxAt(-3, 200, 100)]).toEqual([0, 0, 0]);
-  });
-
-  it("alone, as the stage has it, is the save's without the picture over it", () => {
-    const r = recorder();
-    const canvas = r.document.createElement("canvas");
-    canvas.width = 120;
-    canvas.height = 90;
-    const ctx = canvas.getContext("2d");
-    const at = r.log.length;
-    drawOutline(ctx, r.picture("sticker", 64, 48), { x: 20, y: 21, width: 80, height: 60 }, { px: 6, color: "rgba(255,0,0,0.5)" });
-    const calls = r.log.slice(at);
-    expect(calls.slice(0, 24)).toEqual(OFFSETS.map(({ dx, dy }) => ["c0.ctx", "drawImage", "sticker", 20 + dx * 6, 21 + dy * 6, 80, 60]));
-    expect(calls.slice(24)).toEqual([
-      ["c0.ctx", "globalCompositeOperation", "source-in"],
-      ["c0.ctx", "fillStyle", "rgba(255,0,0,0.5)"],
-      ["c0.ctx", "fillRect", 0, 0, 120, 90],
-      ["c0.ctx", "globalCompositeOperation", "source-over"],
-    ]);
-    const none = r.log.length;
-    drawOutline(ctx, r.picture("sticker", 64, 48), { x: 20, y: 21, width: 80, height: 60 }, { px: 0, color: "#fff" });
-    expect(r.log.length).toBe(none);
-  });
-});
-
-describe("the stage's canvas for an outline", () => {
-  it("has the screen's pixels, with room for the outline", () => {
-    const made = outlineBacking({ width: 100, height: 50, outlineWidth: 8, pictureWidth: 400, dpr: 2 });
-    // The picture 200 px wide on it, the outline 8 × 200 / 400 = 4 px: room of 8.
-    expect(made).toEqual({ W: 216, H: 116, scale: 2, pad: 8, px: 4, box: { x: 8, y: 8, width: 200, height: 100 } });
-  });
-
-  it("is no more than 4096 px on a side, nor 16 MP, and stretched past that", () => {
-    const long = outlineBacking({ width: 6000, height: 500, outlineWidth: 64, pictureWidth: 600, dpr: 2 });
-    expect(long.W).toBeLessThanOrEqual(4096);
-    expect(long.W).toBeGreaterThan(4000);
-    expect(long.scale).toBeLessThan(1);
-    expect(long.px).toBeCloseTo(outlinePxAt(64, 6000 * long.scale, 600), 9);
-    expect(long.box.width).toBeCloseTo(6000 * long.scale, 9);
-    const large = outlineBacking({ width: 4000, height: 4000, outlineWidth: 64, pictureWidth: 600, dpr: 2 });
-    expect(large.W * large.H).toBeLessThanOrEqual(16e6);
-    expect(large.W * large.H).toBeGreaterThan(15.8e6);
-  });
-
-  it("has the room for an outline round a picture of next to no size", () => {
-    expect(outlineBacking({ width: 0.1, height: 0.1, outlineWidth: 0, pictureWidth: 600 })).toMatchObject({ W: 9, H: 9, pad: 4, px: 0 });
   });
 });

@@ -298,16 +298,13 @@ test.describe("Sticker outlines, on screen and in the file", () => {
     return { mean: sum / drawn, drawn };
   };
 
-  // At 1024 × 684 with the layers panel open, outline-40-natural-off reads 10.4 to 10.6
-  // (R4's C1 to C4, at a density of 2; the default window, and CI's at 1, pass). As R4's
-  // C2 found it, Chromium puts the sticker's <img> and the outline's canvas under it on
-  // device pixels each on its own, and on that stage they land a pixel apart, which on a
-  // thin sticker is most of what is drawn. R5 draws the layers from the plan, on one
-  // canvas, which ends it. Only there.
-  const narrowWithPanel = process.env.AFTERFRAME_E2E_WINDOW === "1024x684" && process.env.AFTERFRAME_E2E_LAYERS_PANEL === "open";
+  // Until R5's C4, at 1024 × 684 with the layers panel open, outline-40-natural-off read
+  // 10.4 to 10.6 (R4's C1 to C4, at a density of 2) and was expected to fail there: Chromium
+  // put the sticker's <img> and the outline's canvas under it on device pixels each on its
+  // own, and on that stage they landed a pixel apart. From C4 the layer canvas draws both
+  // from the plan, as the file does.
   for (const layer of OUTLINED) {
     test(layer.id, async () => {
-      test.fail(narrowWithPanel && layer.id === "outline-40-natural-off", "1024 × 684 with the layers panel: the sticker and its outline on device pixels apart, until R5");
       const { mean } = apart(layer);
       test.info().annotations.push({ type: "mean difference", description: String(mean) });
       expect(mean).toBeLessThan(6);

@@ -17,6 +17,20 @@ export function nodeSize(node, { measure, aspect = 1 }) {
   return { w, h: w / aspect };
 }
 
+/**
+ * How far across the layout moves a text pinned to its left or right, and not turned, as its
+ * words become `text`: it keeps that edge (placedCentre's), and its middle moves by half what
+ * its width does. In R; 0 for one pinned to its middle, or turned (it grows from its middle).
+ * The words typed in it are drawn there before they are in it (R5's C5: EditorOverlay's).
+ */
+export function pinnedShift(node, text, { measure }) {
+  const edge = node?.place?.h?.edge;
+  if ((edge !== "left" && edge !== "right") || node.rotation) return 0;
+  const typed = { ...node, text };
+  const parent = { x: 0, y: 0, w: 1, h: 1 }; // the shift is the same in any
+  return placedCentre(typed, nodeSize(typed, { measure }), parent).x - placedCentre(node, nodeSize(node, { measure }), parent).x;
+}
+
 /** Where the pins of a node w × h put its centre, in the rectangle it is placed in. */
 export function placedCentre({ place, rotation }, { w, h }, parent) {
   const { ew, eh } = extent(w, h, rotation);

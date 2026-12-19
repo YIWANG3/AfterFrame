@@ -208,7 +208,7 @@ let photos;
 async function launch(testName) {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "af-sticker-")));
   photos = {};
-  ctx = await launchApp({ testName, srgbScreenshot: true });
+  ctx = await launchApp({ testName });
 }
 async function quit() {
   if (ctx) await closeApp(ctx.app, ctx.userDataDir);

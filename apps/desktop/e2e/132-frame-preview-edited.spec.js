@@ -220,11 +220,24 @@ function cells(at) {
   }
   return means;
 }
-function expectAlike(a, b, label) {
+async function expectAlike(a, b, label) {
   const [one, other] = [cells(a), cells(b)];
   const off = one.map((v, i) => Math.abs(v - other[i]));
+  // Where it is most off, and both pictures' cells, to be seen when it fails on a machine
+  // of CI's only.
+  const most = Math.max(...off);
+  const cell = Math.floor(off.indexOf(most) / 3);
+  const rgb = (means) => means.slice(cell * 3, cell * 3 + 3).map((v) => Math.round(v)).join(",");
+  const where = `cell (${cell % CELLS}, ${Math.floor(cell / CELLS)}) of ${CELLS}: ${rgb(one)} for ${rgb(other)}`;
+  if (most >= 24) {
+    for (const [name, means] of [["first", one], ["second", other]]) {
+      const png = await sharp(Buffer.from(means.map((v) => Math.round(v))), { raw: { width: CELLS, height: CELLS, channels: 3 } })
+        .resize(CELLS * 8, CELLS * 8, { kernel: "nearest" }).png().toBuffer();
+      await test.info().attach(`${label}, ${name}`, { body: png, contentType: "image/png" });
+    }
+  }
   expect(off.reduce((sum, d) => sum + d, 0) / off.length, `${label}: how far off`).toBeLessThan(4);
-  expect(Math.max(...off), `${label}: how far off at most`).toBeLessThan(24);
+  expect(most, `${label}: how far off at most, ${where}`).toBeLessThan(24);
 }
 
 // A point of the photo, as fractions of the whole artboard.
@@ -326,11 +339,24 @@ for (const [name, steps] of [
       }, { message: "fitted to the stage" }).toBe(94);
       const drawn = await shown();
       const onScreen = await captureComposed(ctx.app, ctx.window);
-      expect((await state()).layers).toEqual([]);
+      const { layers, stageLattice } = await state();
+      expect(layers).toEqual([]);
+      // In a frame the stage is the file saved at the artboard's width on screen (R5's C5b,
+      // the export's lattice at W), so that is the file it is held to. A file at another
+      // width is laid out on whole px of its own: on CI's window, where the stack's artboard
+      // is 167 px wide, the turned photo's edge read 26.4 off in a cell against the file at
+      // its default size, and 4.06 against the file at W (one 268 px wide, 14.2 from it).
+      if (stageLattice?.exact) {
+        const doc = await ctx.window.evaluate(() => window.__afterframeTest.getDocument());
+        doc.artboards[0].export.scale = { mode: "width", px: stageLattice.W };
+        await ctx.window.evaluate((d) => window.__afterframeTest.loadDocument(d), doc);
+        await settled();
+      }
       const file = await saved(`whole-${template}-${steps.length}`);
+      if (stageLattice?.exact) expect([file.width, file.height], `${template}: the file at the stage's width`).toEqual([stageLattice.W, stageLattice.H]);
       expect(drawn.width / drawn.height).toBeCloseTo(file.width / file.height, 2);
-      expectAlike(drawn.at, file.at, `${template}, as drawn`);
-      expectAlike(onScreen, file.at, `${template}, on screen`);
+      await expectAlike(drawn.at, file.at, `${template}, as drawn`);
+      await expectAlike(onScreen, file.at, `${template}, on screen`);
     }
   });
 }
@@ -533,7 +559,7 @@ test.describe("under a LUT", () => {
     }
     const graded = await shown();
     const file = await saved("lut-camera");
-    expectAlike(graded.at, file.at, "the camera");
+    await expectAlike(graded.at, file.at, "the camera");
     const point = inContent(await state());
     for (const fy of [0.3, 0.7]) expect(distance(graded.at(...point(0.5, fy)), file.at(...point(0.5, fy))), `at ${fy}`).toBeLessThanOrEqual(8);
     // Around it nothing is graded.
@@ -566,7 +592,7 @@ test.describe("under a LUT", () => {
         expect(share(color, y0, y1), `${where}, not graded`).toBeLessThan(0.002);
       }
     }
-    expectAlike(graded.at, (await saved("lut-stack")).at, "the stack");
+    await expectAlike(graded.at, (await saved("lut-stack")).at, "the stack");
   });
 
   test("the templates' thumbnails are of the graded photo, until the LUT is undone", async () => {

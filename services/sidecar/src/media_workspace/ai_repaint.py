@@ -859,11 +859,18 @@ def run_mock_text_image(output_path: Path, prompt: str) -> RepaintResult:
         text = prompt.split("「", 1)[1].split("」", 1)[0]
     text = (text or "mock").strip()[:16]
 
+    # The same kind of picture on every system: a line of words 160 px high, as wide as
+    # they are. Pillow's own font at that size where the system has none of these (it
+    # draws a box for a Chinese character); its default, 10 px, made a sticker about as
+    # tall as wide.
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None
     for candidate in (
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/Helvetica.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/simsun.ttc",
     ):
         try:
             font = ImageFont.truetype(candidate, 160)
@@ -871,7 +878,7 @@ def run_mock_text_image(output_path: Path, prompt: str) -> RepaintResult:
         except OSError:
             continue
     if font is None:
-        font = ImageFont.load_default()
+        font = ImageFont.load_default(size=160)
 
     img = Image.new("RGB", (1536, 512), "white")
     draw = ImageDraw.Draw(img)

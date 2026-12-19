@@ -267,8 +267,7 @@ function layOut(board, layout, context) {
   // is not at hand.
   function withWords(node) {
     if (node.type !== "text" || !node.bind) return node;
-    const words = context.wordsOf(node);
-    texts[node.id] = env.exif?.[context.sidOf(node.bind.from)] ? inFont(words, node.fontFamily, env) : words;
+    texts[node.id] = boundTextOf(node, context.sidOf(node.bind.from), env);
     return { ...node, text: texts[node.id] };
   }
 
@@ -382,6 +381,23 @@ function layOut(board, layout, context) {
  *   logos: as env.logoImage takes them; fonts: text layers as drawLayers.loadLayerFonts
  *   takes them; mockups: their ids (mockups.loadMockupImage); stickers: sources
  */
+/**
+ * The words a text bound to a photo's data is laid out with (`texts`): what the photo's
+ * EXIF says, in the text's font, where it is at hand, else the last known. What is
+ * attached to the photo is read with these too (boardTransition.js layoutOf, review N43).
+ * @param {object} node  a text node with a `bind`
+ * @param {string} sid  the photo's it is bound to
+ */
+/** The source a bound text's data is read from (`bind.from`: an image's id, or "driver",
+ *  the default, for the artboard's driver, `driver`'s id): its sid of `sids`, { [imageId]:
+ *  sid }. One rule for the layout's and the attached texts' (boardTransition.js). */
+export const boundSidOf = (from, driver, sids) => sids?.[(from ?? "driver") === "driver" ? driver : from];
+
+export function boundTextOf(node, sid, env) {
+  const words = env.exif?.[sid] ? boundWords(node.bind, env, sid) : node.bind.resolved ?? node.text;
+  return env.exif?.[sid] ? inFont(words, node.fontFamily, env) : words;
+}
+
 export function needsResources(doc, env) {
   const [board] = doc.artboards;
   const context = contextOf(doc, env);
@@ -451,7 +467,7 @@ function contextOf(doc, env) {
   const isShown = (id) => id === undefined || (nodes.get(id).visible !== false && isShown(groups.get(id)));
   const sids = {};
   for (const node of nodes.values()) if (node.type === "image" && node.source?.kind === "source") sids[node.id] = node.source.sid;
-  const sidOf = (from) => sids[(from ?? "driver") === "driver" ? board.driver : from];
+  const sidOf = (from) => boundSidOf(from, board.driver, sids);
 
   // A shape of no size is a square.
   const soundSize = (size) => (size?.w >= LEAST && size.h >= LEAST ? { w: size.w, h: size.h } : { w: 1, h: 1 });

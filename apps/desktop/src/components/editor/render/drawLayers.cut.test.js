@@ -66,10 +66,15 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
   }
 
   // 260 characters at 120 on 8000 px (500.00000000000006 px, 8000 / 1920 of 120): a block
-  // 71,500.00000000001 wide, its canvas 71,509 × 608 (4 px a side, 0.6 em and 4 px above
-  // and below), its corner at (-35754.5, -304) about the layer's place.
+  // 71,500.00000000001 wide, its canvas 71,509 × 608 (4 px a side; the line's box, 600, and
+  // 4 px above and below: the recorder's font box, 0.92 up and 0.24 down, is within it), its
+  // corner at (-35754.5, -304) about the layer's place (layerRaster's pictureBox). Unturned,
+  // it is drawn on a whole pixel of the target (finishLayer): at x -35754. Its baseline is
+  // 469 down the block (lineBaselines: 9 of the leading floored, 460 up), 473 on its canvas.
   const red = (rest) => createDefaultLayer({ text: "W".repeat(260), fontFamily: "Inter", fillColor: "#ff0000", ...rest });
   const BLOCK = { x: -35754.5, y: -304, width: 71509, height: 608 };
+  const ON_PIXEL = -35754;
+  const BASELINE = 473;
 
   it("draws a line too long for a canvas as the part on the target: every canvas fits, the glyphs land", () => {
     const { made, log, onTarget, error } = drawn(red(), 8000, 1536);
@@ -79,9 +84,9 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect([...made]).toEqual([["c1", { width: 8003, height: 608 }]]);
     expect(movedBy(log)).toEqual([[-31753, 0]]);
     // The glyphs where they were on the whole block, and that part of it where it was.
-    expect(log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 35754.5, 304]]);
-    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", BLOCK.x + 31753, -304]);
-    expectCovers({ whole: BLOCK, at: [BLOCK.x + 31753, -304, 8003, 608], place: [4000, 768, 0], W: 8000, H: 1536 });
+    expect(log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 35754.5, BASELINE]]);
+    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", ON_PIXEL + 31753, -304]);
+    expectCovers({ whole: BLOCK, at: [ON_PIXEL + 31753, -304, 8003, 608], place: [4000, 768, 0], W: 8000, H: 1536 });
   });
 
   it("the same turned 30 degrees, and with a glow and a shadow cast from what is drawn", () => {
@@ -176,7 +181,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     const { made, onTarget } = drawn(red({ bgMode: "solid", bgColor: "#000000" }), 8000, 1536);
     expect(onTarget.map(([, m]) => m).filter((m) => m === "fill" || m === "drawImage")).toEqual(["fill", "drawImage"]);
     expect(made.get("c1")).toEqual({ width: 8003, height: 608 });
-    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", BLOCK.x + 31753, -304]);
+    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", ON_PIXEL + 31753, -304]);
   });
 
   // A text of several lines past the limit is cut the same way: its block is the lines'.
@@ -187,30 +192,33 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect([...made]).toEqual([["c1", { width: 8003, height: 1208 }]]);
     expect(movedBy(log)).toEqual([[-31753, 0]]);
     expect(log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([
-      ["c1.ctx", "fillText", "W".repeat(260), 35754.5, 304], ["c1.ctx", "fillText", "W".repeat(100), 35754.5, 904],
+      ["c1.ctx", "fillText", "W".repeat(260), 35754.5, BASELINE], ["c1.ctx", "fillText", "W".repeat(100), 35754.5, BASELINE + 600],
     ]);
-    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", BLOCK.x + 31753, -604]);
+    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", ON_PIXEL + 31753, -604]);
   });
 
-  // A line set left or right has its block on one side of its place (drawTextLayer's
-  // alignOffsetX less the glyphs' room): its corner 35,746 px right of it set left, 107,255
-  // left of it set right. Each is placed here so that the target is inside its block.
+  // A line set left or right has its block about its place as a centred one's (R5's C1),
+  // its glyphs from the block's left edge or to its right one (layerRaster's textGeometry):
+  // its corner at -35,754 set left and -35,755 set right (the block's middle on the place,
+  // 4 px of room left of the first glyph or right of the last), each on a whole pixel. Each
+  // is placed 10,000 px left of the target's middle, so that the target is inside its
+  // block, off its middle: both moved by -41,753, their glyphs at 4 and at 71,505.
   it("cuts a line set left or right where its block is", () => {
-    const left = drawn(red({ align: "left", x: -8.4375 }), 8000, 1536); // its place at -67,500
+    const left = drawn(red({ align: "left", x: -0.75 }), 8000, 1536); // its place at -6,000
     expect(left.error).toBe(null);
     expect([...left.made]).toEqual([["c1", { width: 8003, height: 608 }]]);
-    expect(movedBy(left.log)).toEqual([[-31752, 0]]);
-    expect(left.log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 4, 304]]);
-    expect(left.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", expect.closeTo(35746 + 31752, 6), -304]);
-    expectCovers({ whole: { ...BLOCK, x: 35746 }, at: [35746 + 31752, -304, 8003, 608], place: [-67500, 768, 0], W: 8000, H: 1536 });
+    expect(movedBy(left.log)).toEqual([[-41753, 0]]);
+    expect(left.log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 4, BASELINE]]);
+    expect(left.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -35754 + 41753, -304]);
+    expectCovers({ whole: { ...BLOCK, x: -35754 }, at: [-35754 + 41753, -304, 8003, 608], place: [-6000, 768, 0], W: 8000, H: 1536 });
 
-    const right = drawn(red({ align: "right", x: 9.4375 }), 8000, 1536); // its place at 75,500
+    const right = drawn(red({ align: "right", x: -0.75 }), 8000, 1536);
     expect(right.error).toBe(null);
-    expect([...right.made]).toEqual([["c1", { width: 8002, height: 608 }]]);
-    expect(movedBy(right.log)).toEqual([[-31754, 0]]);
-    expect(right.log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 71505, 304]]);
-    expect(right.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", expect.closeTo(-107255 + 31754, 6), -304]);
-    expectCovers({ whole: { ...BLOCK, x: -107255 }, at: [-107255 + 31754, -304, 8002, 608], place: [75500, 768, 0], W: 8000, H: 1536 });
+    expect([...right.made]).toEqual([["c1", { width: 8003, height: 608 }]]);
+    expect(movedBy(right.log)).toEqual([[-41753, 0]]);
+    expect(right.log.filter(([on, m]) => on === "c1.ctx" && m === "fillText")).toEqual([["c1.ctx", "fillText", "W".repeat(260), 71505, BASELINE]]);
+    expect(right.onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -35755 + 41753, -304]);
+    expectCovers({ whole: { ...BLOCK, x: -35755 }, at: [-35755 + 41753, -304, 8003, 608], place: [-6000, 768, 0], W: 8000, H: 1536 });
   });
 
   // A part on the target that is past it as well: LayerTooLarge, and nothing drawn on the
@@ -229,7 +237,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect(text.error).toBeInstanceOf(LayerTooLarge);
     expect(text.error.cut).toEqual({ x: 31753, y: 0, width: 8003, height: 608 });
     expect(text.made.size).toBe(0);
-    const calls = text.onTarget.map(([, m]) => m).filter((m) => !["font", "textAlign", "textBaseline", "letterSpacing"].includes(m));
+    const calls = text.onTarget.map(([, m]) => m).filter((m) => !["font", "textAlign", "textBaseline", "textRendering", "letterSpacing"].includes(m));
     expect(calls).toEqual(["save", "translate", "restore"]);
   });
 
@@ -238,7 +246,7 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     const { made, log, onTarget } = drawn(red({ text: "W".repeat(128) }), 8000, 1536);
     expect([...made]).toEqual([["c1", { width: 35209, height: 608 }]]);
     expect(movedBy(log)).toEqual([]);
-    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -17604.5, -304]);
+    expect(onTarget).toContainEqual(["c0.ctx", "drawImage", "c1", -17604, -304]); // -17604.5 on a whole pixel
     const sticker = drawn({ id: "s", type: "sticker", stickerPath: "p", scale: 1.5, x: 0.5, y: 0.5, opacity: 100, rotation: 0, outlineWidth: 0 }, 8000, 1536, { p: [64, 96] });
     expect([...sticker.made]).toEqual([["c1", { width: 12008, height: 18008 }]]);
     expect(sticker.log).toContainEqual(["c1.ctx", "drawImage", "p", 4, 4, 12000, 18000]);

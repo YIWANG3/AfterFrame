@@ -12,7 +12,7 @@
 // its own, and hands on what was drawn.
 
 import { affine, d4Matrix, makeFrames, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
-import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
+import { depthPlacement, occludeOn } from "../depthProjection";
 import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
@@ -362,7 +362,9 @@ function paintPlain(ctx, plan, image, picture, strength) {
 }
 
 // In the order they are drawn. One behind the subject is drawn alone first, and what the
-// photo's nearer parts hide of it taken away there; the margins are in front of it.
+// photo's nearer parts hide of it taken away there; the margins are in front of it. Each by
+// drawLayersOnCanvas (pictures.drawLayersToCtx): layerRaster's beginLayer, rasterLayer and
+// finishLayer one after the other, nothing kept (R5's C2).
 function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
   const { size } = plan;
   const behind = image.masks?.depth;
@@ -382,7 +384,7 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     }
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
-    applyDepthOcclusion(aloneCtx, buildDepthOcclusion(depth, layer.zPosition, behind.feather), placement, behind.matrix, behind.clip);
+    occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
     ctx.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
   }

@@ -7,7 +7,7 @@
 // Blur radii: drop-shadow() takes the standard deviation itself, text-shadow
 // and the canvas's shadowBlur twice that. `std` here is the deviation, in px.
 
-import { hexToRgba, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
+import { hexToRgba, releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
 
 const glowShadows = (layer, scale) => {
   if (!layer.glow) return [];
@@ -61,39 +61,108 @@ export function shadowScale(w, h) {
 }
 
 /**
- * Draw `picture` (a canvas) at (x, y) of ctx with its shadows under it. ctx's
- * transform and globalAlpha apply to the whole.
- * @param {Array<{ x: number, y: number, std: number, color: string }>} shadows
+ * The canvas pressShadows makes of a picture `width` × `height` with `shadows`: `pad` px
+ * larger all round, `k` times as large (shadowScale), W × H px. Where what it makes draws,
+ * without making it (layerRaster's layerBox; R5's C4b, audit R5D-13).
+ * @returns {{ pad: number, k: number, W: number, H: number }}
  */
-export function drawWithShadows(ctx, picture, x, y, shadows) {
-  if (shadows.length === 0) {
-    ctx.drawImage(picture, x, y);
-    return;
-  }
+export function pressedBox(width, height, shadows) {
   const pad = shadowReach(shadows);
-  const w = picture.width + 2 * pad, h = picture.height + 2 * pad;
+  const w = width + 2 * pad, h = height + 2 * pad;
   const k = shadowScale(w, h);
+  return { pad, k, W: Math.max(1, Math.ceil(w * k)), H: Math.max(1, Math.ceil(h * k)) };
+}
+
+/**
+ * `picture` (a canvas) with its shadows under it, on a canvas of its own (`below`), `pad`
+ * px larger all round and `k` times as large (shadowScale). Draws on nothing but canvases
+ * it makes, kept where a context of `attrs` (getContextAttributes()'s) is: one in memory,
+ * or not. The first half of drawing a picture with its shadows; drawPressed is the other
+ * (R5's C2: the stage keeps what is pressed and only draws it; layerRaster.js).
+ * @param {Array<{ x: number, y: number, std: number, color: string }>} shadows
+ * @returns {{ below: HTMLCanvasElement, pad: number, k: number }}
+ */
+export function pressShadows(picture, shadows, attrs) {
+  let { pad, k, blank, below } = pressing(picture, shadows, attrs);
+  for (const s of shadows) {
+    const next = cast(blank, below, s, k);
+    releaseCanvasImage(below);
+    below = next;
+  }
+  return { below, pad, k };
+}
+
+/**
+ * What pressShadows presses under `picture`, without it (R5's C6): `effects`, its glow and
+ * shadows alone, each pass's shadow cast from what pressShadows casts it from (the picture
+ * with the passes before), pass by pass: `below` is `picture` over `effects`. Each shadow
+ * is cast by that drawn as far left of its canvas as the canvas is wide, the shadow as far
+ * right of it, so that only the shadow falls on it. The stage puts `effects` under a cut of
+ * a node's picture made at another density (layerCompositor.js). `below`, `pad`, `k` as
+ * pressShadows'.
+ * @returns {{ below: HTMLCanvasElement, effects: HTMLCanvasElement, pad: number, k: number }}
+ */
+export function pressEffects(picture, shadows, attrs) {
+  let { pad, k, W, blank, below } = pressing(picture, shadows, attrs);
+  let effects = null;
+  for (const s of shadows) {
+    const fell = cast(blank, below, s, k, W);
+    if (effects) {
+      const fx = fell.getContext("2d");
+      fx.shadowColor = "rgba(0, 0, 0, 0)";
+      fx.drawImage(effects, 0, 0);
+      releaseCanvasImage(effects);
+    }
+    effects = fell;
+    const next = cast(blank, below, s, k);
+    releaseCanvasImage(below);
+    below = next;
+  }
+  return { below, effects, pad, k };
+}
+
+/** The narrowest of `shadows`' blurs, its standard deviation in px; 0 where one is hard (no
+ *  blur), Infinity for none. */
+export function blurOf(shadows) {
+  return Math.min(...shadows.map((s) => s.std));
+}
+
+// The canvases pressShadows and pressEffects press on: blank ones pressedBox's size, and the
+// first with the picture on it, `pad` in and `k` times as large.
+function pressing(picture, shadows, attrs) {
+  const { pad, k, W, H } = pressedBox(picture.width, picture.height, shadows);
   const blank = () => {
-    const c = scratchCanvas(ctx, Math.max(1, Math.ceil(w * k)), Math.max(1, Math.ceil(h * k)));
+    const c = scratchCanvasWith(attrs, W, H);
     const cx = c.getContext("2d");
     cx.imageSmoothingQuality = "high";
     return c;
   };
-  let below = blank();
+  const below = blank();
   below.getContext("2d").drawImage(picture, pad * k, pad * k, picture.width * k, picture.height * k);
-  for (const s of shadows) {
-    const next = blank();
-    const nx = next.getContext("2d");
-    nx.shadowColor = s.color;
-    nx.shadowBlur = 2 * s.std * k;
-    nx.shadowOffsetX = s.x * k;
-    nx.shadowOffsetY = s.y * k;
-    nx.drawImage(below, 0, 0);
-    releaseCanvasImage(below);
-    below = next;
-  }
+  return { pad, k, W, blank, below };
+}
+
+// One pass: `below` with the shadow `s` cast under it (k times as large) on a blank canvas;
+// drawn `far` px to the left with its shadow as far to the right, the shadow alone.
+function cast(blank, below, s, k, far = 0) {
+  const next = blank();
+  const nx = next.getContext("2d");
+  nx.shadowColor = s.color;
+  nx.shadowBlur = 2 * s.std * k;
+  nx.shadowOffsetX = s.x * k + far;
+  nx.shadowOffsetY = s.y * k;
+  nx.drawImage(below, 0 - far, 0);
+  return next;
+}
+
+/**
+ * What pressShadows made of `picture`, drawn at (x, y) of ctx: `picture` over it, sharp,
+ * where it was made smaller and is drawn opaque. ctx's transform and globalAlpha apply to
+ * the whole. `release`: `below` let go of after.
+ */
+export function drawPressed(ctx, picture, { below, pad, k }, x, y, { release = false } = {}) {
   ctx.drawImage(below, 0, 0, below.width, below.height, x - pad, y - pad, below.width / k, below.height / k);
   // Made smaller, the picture itself went soft with its shadows: over it, sharp.
   if (k < 1 && ctx.globalAlpha === 1) ctx.drawImage(picture, x, y);
-  releaseCanvasImage(below);
+  if (release) releaseCanvasImage(below);
 }

@@ -112,8 +112,6 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  * @param {"none"|"stub"|"real"} [opts.petModel="none"] - the bundled pet model
  *   (docs/pet-recognition-design.md), the same three ways; "real" =
  *   native/PetEmbedding.mlpackage.
- * @param {boolean} [opts.srgbScreenshot=false] - compare fixed sRGB fixtures
- *   against a Mac compositor targeting the same profile on every display.
  * @param {object} [opts.env] - extra environment for the app, e.g. { TZ }.
  * @param {"open"|"collapsed"|null} [opts.layersPanel="collapsed"] - the editor's layers
  *   panel as the user left it (the editor.layersPanel preference), written once the app
@@ -201,8 +199,37 @@ const E2E_DPR = (() => {
   return Number(value);
 })();
 const DENSITY_ARGS = E2E_DPR ? [`--force-device-scale-factor=${E2E_DPR}`] : [];
+// Every launch composites in sRGB, the colours of the files and the pictures the specs
+// compare a screenshot with. Without it Chromium takes the screen's profile, and on a Mac
+// with a wide-gamut screen not the same one each launch (2026-12-16, a Mac with two
+// screens: often sRGB in a Playwright worker's first launch and Display P3 in its later
+// ones, but not always so). What is drawn over the photo (the layer canvas's anti-aliased
+// edges) is blended in that space and capturePage gives it back as sRGB, so an edge's
+// colour on a screenshot was the launch's: R5's e2e 184 "11 with no frame" read the stage's
+// magenta ink 160 css px wide on P3 and 162 on sRGB in CI's window (DPR 1), the layer
+// canvas's own pixels 162 in both. Every spec launches so (main's opt-in srgbScreenshot of
+// #658, the same flag for 04-sticker and 173 alone, is this for all); 127's Display P3
+// photo is inside sRGB's gamut (#c040c0 in P3 is sRGB-linear 0.634, 0.031, 0.564), so
+// nothing it compares is clipped. Only on macOS, where it was needed (above): on Windows CI's runners (software
+// compositing) the run that launched with it (49821400628, 2026-12-16) took 55 minutes a
+// shard or was cancelled at 75, failing specs far from the editor (imports, splits,
+// settings), where a shard takes about 16 and the run before it passed those specs.
+const COLOR_ARGS = process.platform === "darwin" ? ["--force-color-profile=srgb"] : [];
+// AFTERFRAME_E2E_GPU=software: every launch composites without the GPU, as CI's Windows
+// runners do (gpu_compositing "disabled_software", which 184's limitOf reads), for running
+// locally the readings a software rasteriser gives (R5's C5b). A stand-in: Windows's own
+// numbers come from CI. On a Mac the colour flag above stays: without it a launch on a P3
+// screen blends in P3, which CI's sRGB displays do not.
+const E2E_GPU = (() => {
+  const value = process.env.AFTERFRAME_E2E_GPU;
+  if (!value) return null;
+  if (value !== "software") throw new Error(`AFTERFRAME_E2E_GPU is software, not ${value}`);
+  return value;
+})();
+const GPU_ARGS = E2E_GPU === "software" ? ["--disable-gpu", "--disable-gpu-compositing"] : [];
+const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS, ...GPU_ARGS];
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, srgbScreenshot = false, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
@@ -290,22 +317,22 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
     env.MEDIA_WORKSPACE_CATALOG = workCatalog;
   }
 
-  const args = [...DENSITY_ARGS];
-  // On wide-gamut displays the compositor can blend a translucent overlay
-  // in the display profile before capturePage converts the pixels back.
-  if (srgbScreenshot && process.platform === "darwin") args.push("--force-color-profile=srgb");
   const app = await electron.launch({
     // Exercise the actual .app / ASAR when requested, including packaged
     // Worker URLs and sidecar resources rather than only dist on disk.
     ...(process.env.AFTERFRAME_E2E_EXECUTABLE
-      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args }
-      : { args: [...args, REPO_DESKTOP_DIR] }),
+      ? { executablePath: path.resolve(process.env.AFTERFRAME_E2E_EXECUTABLE), args: [...LAUNCH_ARGS] }
+      : { args: [...LAUNCH_ARGS, REPO_DESKTOP_DIR] }),
     cwd: REPO_DESKTOP_DIR,
     env,
   });
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
   await waitForAppMounted(window);
+  if (E2E_GPU === "software") {
+    const { gpu_compositing: compositing } = await app.evaluate(({ app: electronApp }) => electronApp.getGPUFeatureStatus());
+    if (compositing !== "disabled_software") throw new Error(`AFTERFRAME_E2E_GPU=software: the launch composites "${compositing}", not "disabled_software"`);
+  }
   if (layersPanel !== null) {
     // Read as the editor opens, so it holds from the first photo on.
     await window.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [LAYERS_PANEL_PREF, layersPanel]);
@@ -642,6 +669,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

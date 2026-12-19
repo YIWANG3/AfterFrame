@@ -11,18 +11,24 @@
 // bytes as they were.
 //
 // An 8000 × 1536 grey photo: a text of 120 is 500 px tall in the file, a W of Inter about
-// 505 px wide, so 30 of them are a canvas about 15,150 px wide, 128 of them 64,621 (both
-// fit) and 152 of them 76,738 (it does not). All are centred, and their counts even, so
-// the file shows the same W's of each. Chromium draws the glyphs of a canvas over 16,384 px
-// wide a little differently (128 W's have about 2% more red than 30 or 32 do, 34 about 1%
-// more), so the part of the 152 that is drawn is held to the 30's, drawn as the part is,
-// and pixel by pixel. Not to the same pixels: their glyphs land on their canvases at other
-// fractions of a px (4.36 px in, 4.01), and the 30's canvas, 15,143 px wide, is drawn half
-// a px off and smoothed, which puts many of their edges' pixels apart in red: 23,618 px
-// over 32, 2,731 over 64, 10 over 96, 2 over 112 and none over 128 (on a Mac, in the default
-// window and CI's, the agent's files the same). Drawn a px off, the part has as much red
-// and its glyphs as much ink, but 11,597 px are over 128 apart. A sticker of one colour
-// covers the file wherever its part lands: one of four is held to where its middle is.
+// 505 px wide, so 22 of them are a canvas 11,104 px wide, 128 of them 64,621 (both fit) and
+// 152 of them 76,738 (it does not). All are centred, and their counts even, so the file
+// shows the same W's of each. Chromium draws the glyphs of a canvas over 16,384 px wide a
+// little differently (128 W's have about 1% more red than 22 or 30 do), so the part of the
+// 152 that is drawn is held to the 22's, drawn as the part is, and pixel by pixel. R5 (C1)
+// puts an unturned text's canvas on a whole pixel of the file, and the part where its whole
+// would be: a centred canvas an odd number of px wide is moved half a px. The 22's and the
+// 152's are even, their glyphs in the same place: 364 px over 32 apart in red, none over 64
+// (on a Mac, in the default window and CI's, the agent's files the same). Those of 24 to 32
+// W's and of 128 are odd (30's: 15,143 px), their glyphs half a px right of the 152's: 2,788
+// px over 128 apart (52,403 over 32, 28,822 over 64 and 96). Before R5 the 30's was held
+// to: drawn on its half pixel and smoothed, none over 128. The 22's and the 152's canvases
+// are measured as the file measures them and held to the same parity first: the 152's line,
+// 76,729.98 px on a Mac, is 0.02 px short of an odd canvas, and a platform that measured it
+// 0.02 px longer would move the 152's part half a px and not the 22's. Drawn a px off, the
+// part has as much red and its glyphs as much ink, but 31,150 px are over 128 apart. A
+// sticker of one colour covers the file wherever its part lands: one of four is held to
+// where its middle is.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -86,6 +92,23 @@ async function redOf(file) {
   console.log(`${path.basename(file)}: ${JSON.stringify(out)}`);
   return { ...out, data };
 }
+
+// The canvas a line of `count` W's (text()'s, on the 8000 px photo) is drawn on, as the
+// file measures it: its width in the text's font, size 500 and geometricPrecision
+// (layerRaster's setTextHead), and 4 px each side, whole px up (its textGeometry). An odd
+// one is moved half a px; the padding, whole px each side, does not change which it is.
+const canvasOf = (count) => ctx.window.evaluate(async (n) => {
+  const font = 'normal 400 500px "Inter", sans-serif';
+  await document.fonts.load(font);
+  const c = document.createElement("canvas").getContext("2d");
+  c.font = font;
+  c.textAlign = "center";
+  c.textBaseline = "alphabetic";
+  c.textRendering = "geometricPrecision";
+  c.letterSpacing = "0px";
+  const line = c.measureText("W".repeat(n)).width;
+  return { line, width: Math.ceil(line + 8) };
+}, count);
 
 // Of two files the same size (redOf's): how many pixels' red is more than 128 apart.
 function apart(a, b) {
@@ -183,20 +206,25 @@ test("a line of text longer than a canvas is wide is in the file, as one that is
   await openEditorOn(ctx.window, photos.wide, "text");
   await put(text("W".repeat(128)));
   const fits = await redOf(await saveTo("w128.png"));
-  await put(text("W".repeat(30)));
-  const short = await redOf(await saveTo("w30.png"));
+  await put(text("W".repeat(22)));
+  const short = await redOf(await saveTo("w22.png"));
   await put(text("W".repeat(152)));
   const long = await redOf(await saveTo("w152.png"));
   expect([long.width, long.height]).toEqual([W, H]);
-  // Before: 0 red in the 152's file (the 128's had 995,569).
+  // Before: 0 red in the 152's file (the 128's has 984,634).
   expect(fits.red).toBeGreaterThan(500_000);
   expect(long.red).toBeGreaterThan(500_000);
-  expect(Math.abs(long.red - short.red) / short.red, `${long.red} red px in the 152's, ${short.red} in the 30's`).toBeLessThan(0.01);
-  expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the 152's, ${short.ink} in the 30's`).toBeLessThan(0.01);
+  // The 22's is a reference only where its canvas and the 152's are on the same fraction
+  // of a px (on a Mac 11,104 and 76,738 px, both even).
+  const [c22, c152] = [await canvasOf(22), await canvasOf(152)];
+  console.log(`canvases: the 22's ${c22.width} px (its line ${c22.line}), the 152's ${c152.width} (${c152.line})`);
+  expect(c22.width % 2, `the 22's canvas ${c22.width} px wide, the 152's ${c152.width}: one odd, one even, the 22's is no reference for the 152's part here`).toBe(c152.width % 2);
+  expect(Math.abs(long.red - short.red) / short.red, `${long.red} red px in the 152's, ${short.red} in the 22's`).toBeLessThan(0.01);
+  expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the 152's, ${short.ink} in the 22's`).toBeLessThan(0.01);
   // The same glyphs in the same places: a part a px off has as much red, not in the same px.
   const off = apart(long, short);
-  console.log(`w152 against w30: ${off} px apart`);
-  expect(off, `${off} px of the 152's apart from the 30's`).toBeLessThan(short.red * 0.001);
+  console.log(`w152 against w22: ${off} px apart`);
+  expect(off, `${off} px of the 152's apart from the 22's`).toBeLessThan(short.red * 0.001);
   await close();
 });
 
@@ -287,7 +315,7 @@ test("the artboard's slices and an agent's edit have the layer too", async () =>
   }
   await close();
 
-  // edit_asset: the same sticker from its file, and the same lines of 152 W's and of 30.
+  // edit_asset: the same sticker from its file, and the same lines of 152 W's and of 22.
   const id = await assetIdOf(photos.wide);
   const agentSticker = await callToolOk(ctx.mcpPort, "edit_asset", {
     asset_id: id, layers: [{ type: "sticker", path: stickerFile, x: 0.5, y: 0.5, scale: 2 }], format: "png",
@@ -296,18 +324,18 @@ test("the artboard's slices and an agent's edit have the layer too", async () =>
   const agentText = async (count) => redOf((await callToolOk(ctx.mcpPort, "edit_asset", {
     asset_id: id, layers: [{ type: "text", text: "W".repeat(count), x: 0.5, y: 0.5, size: 120 / 1920, font: "Inter", color: "#ff0000" }], format: "png",
   })).path);
-  const short = await agentText(30);
+  const short = await agentText(22);
   const long = await agentText(152);
   // Before: 0 red in the 152's.
   expect(long.red).toBeGreaterThan(500_000);
-  expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the agent's 152, ${short.ink} in its 30`).toBeLessThan(0.01);
+  expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the agent's 152, ${short.ink} in its 22`).toBeLessThan(0.01);
   const off = apart(long, short);
-  console.log(`the agent's w152 against its w30: ${off} px apart`);
-  expect(off, `${off} px of the agent's 152 apart from its 30`).toBeLessThan(short.red * 0.001);
+  console.log(`the agent's w152 against its w22: ${off} px apart`);
+  expect(off, `${off} px of the agent's 152 apart from its 22`).toBeLessThan(short.red * 0.001);
 });
 
 // The limit a layer's picture is held to lowered to 4 million px: the 152 W's part on the
-// file, 8003 × 608, is past it too.
+// file, 8002 × 608, is past it too.
 test("a layer too large to draw even in part: the save says so and writes nothing, Overwrite leaves the photo as it was", async () => {
   test.setTimeout(180_000);
   const before = hashOf(photos.wide);

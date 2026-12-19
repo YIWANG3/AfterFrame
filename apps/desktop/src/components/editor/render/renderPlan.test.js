@@ -20,7 +20,7 @@ import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
 import { contentRect, previewContentRect } from "./renderContent";
-import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, planRegion, savedScaleOf } from "./renderPlan";
+import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
@@ -255,6 +255,82 @@ describe("a document's render plan", () => {
         }
       });
     }
+
+    // At a width (R5's C5b: the framed stage at the artboard's width on screen, in its px):
+    // what a save at that width (Export size, a width) plans, field for field but the target
+    // and that nothing is encoded; at the photo's own width or past it, its own (the view at
+    // scale 1). Every document of the corpus, at ten widths short of its own and two past.
+    const SHORT = [0.97, 0.9, 0.81, 0.73, 0.6, 0.47, 0.33, 0.21, 0.12, 0.05];
+    for (const [group, make] of Object.entries({ ...GROUPS, ...marginGroups() })) {
+      it(`at a width is the export saved at that width: ${group}`, () => {
+        for (const entry of make()) {
+          const layout = transitionOf(entry).layoutOf(entry.doc);
+          const sources = sourcesOf(entry);
+          const own = stageOwnWidthOf(entry.doc, layout, entry.s1);
+          expect(own, entry.name).toBeGreaterThan(0);
+          let compared = 0;
+          for (const width of [...new Set(SHORT.map((f) => Math.max(1, Math.floor(own * f))))]) {
+            const at = `${entry.name} at ${width} of ${own}`;
+            const view = () => planDocument(entry.doc, layout, { kind: "view", width }, { sources });
+            const doc = patchBoard(entry.doc, { export: { ...boardOf(entry.doc).export, scale: { mode: "width", px: width } } });
+            let saved;
+            try {
+              saved = planDocument(doc, layout, EXPORT, { sources });
+            } catch (error) {
+              // Too thin to be drawn that small: the view says so as the save does.
+              expect(view, at).toThrow(error.message);
+              continue;
+            }
+            const { target, encode, ...drawn } = view();
+            const { target: _export, encode: _file, ...asSaved } = saved;
+            expect(target, at).toEqual({ kind: "view", width });
+            expect(encode, at).toBeNull();
+            expect(drawn, at).toEqual(asSaved);
+            // Never capped below the own width (the plan's 2b): the lattice is that wide.
+            expect(drawn.size.w, at).toBe(width);
+            compared += 1;
+          }
+          // Not only widths too thin to draw: most of the ten are planned.
+          expect(compared, entry.name).toBeGreaterThanOrEqual(5);
+          for (const width of [own, own + 13]) {
+            const at = `${entry.name} at ${width}, its own ${own}`;
+            const { target, ...drawn } = planDocument(entry.doc, layout, { kind: "view", width }, { sources });
+            const { target: _one, ...asOwn } = planDocument(entry.doc, layout, { kind: "view", scale: 1 }, { sources });
+            expect(target, at).toEqual({ kind: "view", width });
+            expect(drawn, at).toEqual(asOwn);
+          }
+        }
+      });
+    }
+
+    it("at a width is a whole number of px, 1 or more, and not a scale too", () => {
+      const entry = named("frame/bar-id/3x2");
+      const layout = transitionOf(entry).layoutOf(entry.doc);
+      const sources = sourcesOf(entry);
+      for (const [target, refused] of [
+        [{ kind: "view", width: 0 }, /a width of whole px, 1 or more, not 0/],
+        [{ kind: "view", width: 1.5 }, /not 1.5/],
+        [{ kind: "view", width: Number.NaN }, /not null/],
+        [{ kind: "view", width: null }, /not null/],
+        [{ kind: "view", width: 900, scale: 1 }, /at a width or at a scale, not both/],
+      ]) {
+        expect(() => planDocument(entry.doc, layout, target, { sources }), JSON.stringify(target)).toThrow(refused);
+      }
+      expect(planDocument(entry.doc, layout, { kind: "view", width: 1 }, { sources }).size.w).toBe(1);
+    });
+
+    // Where the photo's own lattice is not known (no pixels), a width is not what the document
+    // asks: the photo's own, as at scale 1 (savedInR would read the document's export).
+    it("at a width without the photo's pixels is the photo's own, never the document's export", () => {
+      const entry = named("frame/bar-id/3x2");
+      const doc = patchBoard(entry.doc, { export: { ...boardOf(entry.doc).export, scale: { mode: "long-edge", px: 900 } } });
+      const layout = transitionOf(entry).layoutOf(doc);
+      const { target: _w, ...drawn } = planDocument(doc, layout, { kind: "view", width: 700 }, { sources: {} });
+      const { target: _s, ...asOwn } = planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: {} });
+      expect(drawn.exportScale).toEqual({ mode: "native" });
+      expect(drawn).toEqual(asOwn);
+      expect(stageOwnWidthOf(doc, layout, null)).toBeNull();
+    });
 
     // The corpus saves every document at the photo's own size; one saved at a width or a long
     // edge is seen at the photo's own size all the same, not at the size it is saved at.
