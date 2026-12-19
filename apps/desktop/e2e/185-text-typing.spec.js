@@ -15,6 +15,9 @@
 // it is done, as Sketch does (a clear fill keeps its stroke), in a frame too, and one changed
 // meanwhile (an agent, a panel number scrubbed) is drawn once it is done. A fill whose colour
 // is "transparent" (the Ghost preset's) is a clear one: it keeps its stroke too (20).
+// Chromium ends the typing its ⌘Z takes back whole when any node is taken out of the page, the
+// editor's or not: 1 and 13 type once the jobs registering a photo starts are over and the
+// window is done with them (jobsTakenIn).
 // R5's plan numbered this spec 181 (180 to 183 were taken on main since).
 
 const fs = require("node:fs");
@@ -63,6 +66,7 @@ test.beforeAll(async () => {
     const meta = (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), framedPhoto))?.image_metadata;
     return !!meta?.camera_model && !!meta.lens_model;
   }, { timeout: 20_000 }).toBe(true);
+  await jobsTakenIn();
 });
 
 test.afterAll(async () => {
@@ -98,6 +102,35 @@ const steps = async () => {
   return { historyIndex, historyLength };
 };
 const wordsOf = async () => (await state()).layers.find(({ id }) => id === "words").text;
+
+// The jobs registering a photo starts (its colours, its look-alikes) over, and the window done
+// with them: nothing taken out of the page for QUIET_MS. The window's poll of the jobs (every
+// 1.2 s) takes the gallery toolbar's count of them and the job dock's card out of the page once
+// they are over, and Chromium ends the typing its ⌘Z takes back whole when any node is taken
+// out of the page, the editor's or not (FrameSelection::NodeWillBeRemoved, as 52b80d4e found
+// for the text measurer): landing while 1 typed (GitHub's macos-15 at 16beb98b, 87 ms a key),
+// ⌘Z took back the "d" alone, "Hello worl". The gallery's and Chromium's, as on main, not what
+// 1 and 13 hold: they type once it is over. QUIET_MS is past the poll's period, its IPC slow on
+// a VM.
+const QUIET_MS = 2500;
+async function jobsTakenIn() {
+  await expect.poll(() => ctx.window.evaluate(async () => (await window.mediaWorkspace.getActiveJobs()).length), {
+    timeout: 60_000, message: "the jobs registering the photos started, over",
+  }).toBe(0);
+  const quiet = await ctx.window.evaluate((ms) => new Promise((resolve) => {
+    const start = performance.now();
+    const done = (ok) => { observer.disconnect(); clearTimeout(timer); clearTimeout(cap); resolve(ok ? Math.round(performance.now() - start) : null); };
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record) => record.removedNodes.length)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => done(true), ms);
+    });
+    let timer = setTimeout(() => done(true), ms);
+    const cap = setTimeout(() => done(false), 30_000);
+    observer.observe(document, { childList: true, subtree: true });
+  }), QUIET_MS);
+  expect(quiet, `nothing taken out of the page for ${QUIET_MS} ms within 30 s`).not.toBeNull();
+}
 
 // Double-clicked to type into: its words are all selected (TextEditor), the caret then
 // put after them.
@@ -858,6 +891,7 @@ test("13: ⌘Z while typing in a frame's EXIF line, measured at each key, takes 
   await backdoor("selectLayers", []);
   await ctx.window.mouse.move(2, 2);
   await settled();
+  await jobsTakenIn(); // those 12's photo started
   const before = await steps();
   await typeIn(id);
   const words = () => editorOf(id).evaluate((el) => el.textContent);
