@@ -105,13 +105,29 @@ describe("historyKey", () => {
 
 describe("deletesByWordOrLine", () => {
   const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
-  it("on a Mac, Backspace or Delete with ⌥ or ⌘ (measured over a selection: ⌥⌫, ⌥⌦, ⌘⌫), not with Ctrl", () => {
-    for (const [k, mods] of [["Backspace", { altKey: true }], ["Delete", { altKey: true }], ["Backspace", { metaKey: true }], ["Delete", { metaKey: true }], ["Backspace", { altKey: true, shiftKey: true }]]) {
+  it("on a Mac, Backspace or Delete with ⌥ (Ctrl too) or with ⌘ and no Ctrl: AppKit's deleteWordBackward:, deleteWordForward: and deleteToBeginningOfLine: (measured over a selection: ⌥⌫, ⌃⌥⌫, ⌥⌦, ⌘⌫, ⇧ with each), not Ctrl+⌫", () => {
+    // StandardKeyBinding.dict: "~^?" and "~^^?" (⌥⌫, ⌃⌥⌫) deleteWordBackward:, ⌥⌦ deleteWordForward:,
+    // "@^?" (⌘⌫) deleteToBeginningOfLine:; Playwright's macEditingCommands the same, ⇧ with each
+    // (the verify round's probe 970: K1, K2, K7, K10, K11, K19). ⌃⌥⌦, ⌥⌘⌫ and ⌘⌦ (⇧ or ⌥ too)
+    // are bound to nothing and delete nothing (K3 to K6, K14): counted, they change nothing.
+    for (const [k, mods] of [
+      ["Backspace", { altKey: true }], ["Delete", { altKey: true }], ["Backspace", { metaKey: true }], ["Delete", { metaKey: true }],
+      ["Backspace", { altKey: true, shiftKey: true }], ["Delete", { altKey: true, shiftKey: true }], ["Backspace", { metaKey: true, shiftKey: true }],
+      ["Backspace", { ctrlKey: true, altKey: true }], ["Backspace", { ctrlKey: true, altKey: true, shiftKey: true }],
+      ["Delete", { ctrlKey: true, altKey: true }], ["Backspace", { altKey: true, metaKey: true }],
+    ]) {
       expect(deletesByWordOrLine(key(k, mods), true), `${JSON.stringify(mods)} ${k}`).toBe(true);
     }
-    // Typing over a selection, as Chromium has it (the fifth review's R5, R7, W6): a plain
-    // Backspace or Delete, Ctrl+H, Ctrl+D; and Ctrl+⌫, a Mac's delete by character.
-    for (const [k, mods] of [["Backspace"], ["Delete"], ["Backspace", { shiftKey: true }], ["h", { ctrlKey: true }], ["d", { ctrlKey: true }], ["k", { ctrlKey: true }], ["Backspace", { ctrlKey: true }], ["Backspace", { ctrlKey: true, altKey: true }], ["a", { altKey: true }]]) {
+    // Typing over a selection, as Chromium has it (the fifth review's R5, R7, W6; 970's K8, K13,
+    // K15 to K18): a plain Backspace or Delete, Ctrl+H, Ctrl+D; and Ctrl+⌫ (⇧ too), a Mac's delete
+    // by character. Ctrl+⌘⌫ and Ctrl+⌦ are bound to nothing. Ctrl+K is no key of these: its delete
+    // says deleteHardLineForward, which `begin` takes as one over a selection by itself. ⌃⌥H is
+    // deleteWordBackward: too ("~^H"), not counted: Playwright cannot send it (not measured).
+    for (const [k, mods] of [
+      ["Backspace"], ["Delete"], ["Backspace", { shiftKey: true }], ["h", { ctrlKey: true }], ["d", { ctrlKey: true }], ["k", { ctrlKey: true }],
+      ["Backspace", { ctrlKey: true }], ["Backspace", { ctrlKey: true, shiftKey: true }], ["Backspace", { ctrlKey: true, metaKey: true }],
+      ["Delete", { ctrlKey: true }], ["h", { ctrlKey: true, altKey: true }], ["a", { altKey: true }],
+    ]) {
       expect(deletesByWordOrLine(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(false);
     }
   });
@@ -235,9 +251,11 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
   // a node Chromium took out as it made it (an emptied box's <br>), which ends the step it went
   // on with, not one it began. `wordKey`: a key that deletes by word or line made it; over a
   // selection that is no typing action (a DeleteSelectionCommand: a step of its own, none open
-  // after), though it says a delete by character.
+  // after), though it says a delete by character. A delete to a paragraph's end (Ctrl+K) over a
+  // selection is one too, and says so (deleteHardLineForward).
   const change = (inputType, op, { byKey = true, input = true, takenOut = false, wordKey = false } = {}) => {
-    const selectionDeleted = wordKey && box.anchor != null && box.anchor !== box.caret;
+    const overRange = box.anchor != null && box.anchor !== box.caret;
+    const selectionDeleted = overRange && (wordKey || /^deleteHardLine/.test(inputType));
     runs.begin(inputType, byKey, told(), wordKey);
     const byWordOrLine = /^delete(Word|SoftLine|HardLine)/.test(inputType);
     const goesOn = open && !selectionDeleted && !byWordOrLine && (inputType !== "deleteContentBackward" || open.last === "backward");
@@ -267,6 +285,8 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     forwardDelete() { change("deleteContentForward", { at: box.caret, removed: box.text[box.caret], inserted: "" }); return p; },
     // ⌥⌫ at the caret: TypingCommand's, its step open after (the key a word delete's).
     wordBackspace() { const at = wordStart(); change("deleteWordBackward", { at, removed: box.text.slice(at, box.caret), inserted: "" }, { wordKey: true }); return p; },
+    // A Mac's Ctrl+K at the caret: TypingCommand's too, to the paragraph's end.
+    killToEnd() { change("deleteHardLineForward", { at: box.caret, removed: box.text.slice(box.caret), inserted: "" }); return p; },
     // A selection made by a key (⇧⌥← from the end: anchor the end): Chromium ends its typing step,
     // and the box sees the caret read differently.
     select(anchor, focus) {
@@ -280,7 +300,7 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     // The selection deleted by a key, which says deleteContentBackward or deleteContentForward
     // either way: a plain Backspace or Delete (Ctrl+H, Ctrl+D) is typing over it
     // (TypingCommand::DeleteKeyPressed: its step open after), a key that deletes by word or line
-    // (⌥⌫, ⌥⌦, ⌘⌫) is not.
+    // (⌥⌫, ⌃⌥⌫, ⌥⌦, ⌘⌫) is not. Ctrl+K's says deleteHardLineForward, and is not either.
     deleteSelection(inputType, { wordKey = false } = {}) {
       const from = Math.min(box.anchor, box.caret);
       const to = Math.max(box.anchor, box.caret);
@@ -466,6 +486,40 @@ describe("createTypingRuns: the loop against Chromium's stack", () => {
     expect(r.undo()).toBe("Hello big ");
     expect(r.undo()).toBe("Hello big world");
     expect(r.field.undone).toBe(0);
+  });
+
+  it("a delete to a paragraph's end over a selection (a Mac's Ctrl+K, deleteHardLineForward) is one too: the letter after it, or the word typed back, is a run of its own (the verify round's K12, K20)", () => {
+    // K12: " big world", ⇧⌥← ("world"), Ctrl+K, "x": Chromium's [" big world"] [Ctrl+K] [x].
+    const p = page("Hello").type(" big world").select(15, 10).deleteSelection("deleteHardLineForward").type("x");
+    expect(p.box.text).toBe("Hello big x");
+    expect(p.undo()).toBe("Hello big ");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello big world");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.redo()).toBe("Hello big world");
+    expect(p.redo()).toBe("Hello big ");
+    expect(p.redo()).toBe("Hello big x");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+    // K20: the word typed back, the words from before the delete again: one press each.
+    const q = page("Hello").type(" big world").select(15, 10).deleteSelection("deleteHardLineForward").type("world");
+    expect(q.box.text).toBe("Hello big world");
+    expect(q.undo()).toBe("Hello big ");
+    expect(q.steps).toEqual(["undo"]);
+    expect(q.undo()).toBe("Hello big world");
+    expect(q.undo()).toBe("Hello");
+    expect(q.undo()).toBe("Hello");
+    expect(q.field).toEqual({ undone: 0, redone: 0 });
+    // At a caret it is TypingCommand's, a step of its own open after: the letter goes on with it.
+    const r = page("Hello").type(" big world").move(10).killToEnd().type("x");
+    expect(r.box.text).toBe("Hello big x");
+    expect(r.undo()).toBe("Hello big world");
+    expect(r.steps).toEqual(["undo"]);
+    expect(r.undo()).toBe("Hello");
+    expect(r.undo()).toBe("Hello");
+    expect(r.field).toEqual({ undone: 0, redone: 0 });
   });
 
   it("a plain Backspace or Delete over a selection is typing: the Backspace after a Backspace, and the letter after a Delete, go on with it as Chromium's step does, so no run begins inside it (the fifth review's R5, R7, W6)", () => {
@@ -874,5 +928,178 @@ describe("attachTypingUndo", () => {
       expect(listening.size, ua).toBe(0);
       expect(observers.map((o) => o.on), ua).toEqual([false]);
     }
+  });
+
+  // A box in a Blink page on a Mac, its listeners called by hand with events as Chromium sends
+  // them (`isTrusted`), and Chromium's undo stack as the box's words before each step: `step()`
+  // begins one, `execCommand` takes one back or puts it back and fires its input at the box. Under
+  // the box's steps, one of another field's (typed in first): its undo fires its input there. No
+  // Selection API (each keyed change at a caret the box cannot see is a run of its own).
+  const FIELD = Symbol("the field's step");
+  const blinkBox = (words) => {
+    const listeners = new Map();
+    const el = { textContent: words, contains: () => false };
+    const field = { undone: 0 };
+    const undos = [FIELD];
+    const redos = [];
+    const fire = (type, props = {}) => {
+      const e = {
+        type, target: el, isTrusted: true, cancelable: true, isComposing: false, defaultPrevented: false,
+        key: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...props,
+      };
+      for (const fn of [...(listeners.get(type) ?? [])]) fn(e);
+      return e;
+    };
+    const doc = {
+      activeElement: el,
+      addEventListener: (type, fn) => { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+      removeEventListener: (type, fn) => listeners.get(type)?.delete(fn),
+      execCommand(command) {
+        const [from, to] = command === "undo" ? [undos, redos] : [redos, undos];
+        if (!from.length) return false;
+        const inputType = command === "undo" ? "historyUndo" : "historyRedo";
+        const top = from.pop();
+        if (top === FIELD) {
+          to.push(FIELD);
+          field.undone += command === "undo" ? 1 : -1;
+          fire("input", { inputType, cancelable: false, target: {} });
+          return true;
+        }
+        to.push(el.textContent);
+        el.textContent = top;
+        fire("input", { inputType, cancelable: false });
+        return true;
+      },
+      defaultView: {
+        navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", platform: "MacIntel" },
+        MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+      },
+    };
+    el.ownerDocument = doc;
+    const b = {
+      el, field, fire,
+      step() { undos.push(el.textContent); redos.length = 0; return b; },
+      // One change: its beforeinput (unless `announced` is false), the words, its input.
+      change(inputType, to, { isComposing = false, announced = true } = {}) {
+        if (announced) fire("beforeinput", { inputType, isComposing });
+        el.textContent = to;
+        fire("input", { inputType, isComposing, cancelable: false });
+        return b;
+      },
+      key(key, mods = {}) { fire("keydown", { key, ...mods }); return b; },
+      keyUp(key) { fire("keyup", { key }); return b; },
+      // A letter typed: its keydown, a step of Chromium's of its own, its change, its keyup.
+      letter(ch) { return b.key(ch).step().change("insertText", el.textContent + ch).keyUp(ch); },
+      press(key, mods = {}) { b.key(key, mods); fire("keyup", { key }); return el.textContent; },
+      undo() { return b.press("z", { metaKey: true }); },
+      redo() { return b.press("z", { metaKey: true, shiftKey: true }); },
+      // Edit › Undo: its beforeinput historyUndo, then Chromium's own undo unless that was cancelled.
+      menuUndo() {
+        if (!fire("beforeinput", { inputType: "historyUndo" }).defaultPrevented) doc.execCommand("undo");
+        return el.textContent;
+      },
+    };
+    return b;
+  };
+
+  it("an IME's composition that Chromium ends with no compositionend (⌥⌫ while it composes, CDP's IME): the box goes on hearing its changes, ⌘Z takes back each of Chromium's steps and ⇧⌘Z puts them back (the verify round's I1, E5)", () => {
+    const b = blinkBox("Hello");
+    const detach = attachTypingUndo(b.el);
+    // "ni" composed: Chromium's step [" ni"].
+    b.step();
+    b.fire("compositionstart", { data: "" });
+    b.change("insertCompositionText", "Hello n", { isComposing: true });
+    b.change("insertCompositionText", "Hello ni", { isComposing: true });
+    // ⌥⌫ while it composes: its keydown says so, its beforeinput and input do not, and no
+    // compositionend comes. Then the commit, an insertText no key made, and "x": Chromium's
+    // [⌥⌫ and "你"] ["x"].
+    b.key("Backspace", { altKey: true, isComposing: true });
+    b.step().change("deleteWordBackward", "Hello ");
+    b.keyUp("Backspace");
+    b.change("insertText", "Hello 你");
+    // The next key goes down with no composition (isComposing false): it is over, and the
+    // menu's undo is the box's again (while one composes it does nothing).
+    b.letter("x");
+    expect(b.menuUndo(), "Edit › Undo").toBe("Hello 你");
+    expect(b.redo()).toBe("Hello 你x");
+    expect(b.undo()).toBe("Hello 你");
+    expect(b.undo(), "d60778d3 heard nothing after ⌥⌫: there its floor moved to \"Hello 你\"").toBe("Hello ni");
+    expect(b.undo()).toBe("Hello");
+    expect(b.undo(), "the floor").toBe("Hello");
+    expect(b.redo()).toBe("Hello ni");
+    expect(b.redo()).toBe("Hello 你");
+    expect(b.redo()).toBe("Hello 你x");
+    // E5: one ⌘Z, a letter typed, then three ⌘Z and two ⇧⌘Z.
+    expect(b.undo()).toBe("Hello 你");
+    b.letter("y");
+    expect(b.undo()).toBe("Hello 你");
+    expect(b.undo()).toBe("Hello ni");
+    expect(b.undo()).toBe("Hello");
+    expect(b.redo()).toBe("Hello ni");
+    expect(b.redo()).toBe("Hello 你");
+    expect(b.field.undone).toBe(0);
+    detach();
+  });
+
+  it("a composition that ends as usual is as before: ⌘Z while it composes does nothing, and its words are heard at compositionend", () => {
+    const b = blinkBox("Hello");
+    const detach = attachTypingUndo(b.el);
+    b.step();
+    b.fire("compositionstart", { data: "" });
+    b.change("insertCompositionText", "Hello ni", { isComposing: true });
+    expect(b.press("z", { metaKey: true, isComposing: true }), "⌘Z while it composes").toBe("Hello ni");
+    b.change("insertCompositionText", "Hello 你", { isComposing: true });
+    b.fire("compositionend", { data: "你", isTrusted: false });
+    b.letter("x");
+    expect(b.undo()).toBe("Hello 你");
+    expect(b.undo()).toBe("Hello");
+    expect(b.undo()).toBe("Hello");
+    expect(b.field.undone).toBe(0);
+    detach();
+  });
+
+  it("a ⌫ inside a composition that goes on (CDP's IME: it takes the \"i\" of \"ni\", the commit then replaces the \"n\"): heard as a change, the composition a change again after it, each of Chromium's steps a press (the loop's L6)", () => {
+    const b = blinkBox("Hello");
+    const detach = attachTypingUndo(b.el);
+    b.step();
+    b.fire("compositionstart", { data: "" });
+    b.change("insertCompositionText", "Hello n", { isComposing: true });
+    b.change("insertCompositionText", "Hello ni", { isComposing: true });
+    // Chromium's [" ni"] [⌫ and the commit] ["x"]: its beforeinput and input say no composition,
+    // and the composition goes on after it.
+    b.key("Backspace", { isComposing: true });
+    b.step().change("deleteContentBackward", "Hello n");
+    b.keyUp("Backspace");
+    b.change("insertCompositionText", "Hello 你", { isComposing: true });
+    b.fire("compositionend", { data: "你", isTrusted: false });
+    b.letter("x");
+    expect(b.undo()).toBe("Hello 你");
+    expect(b.undo(), "ending the composition at the ⌫ left its commit unheard: a floor there").toBe("Hello ni");
+    expect(b.undo(), "d60778d3 never heard the ⌫: its floor moved to \"Hello ni\"").toBe("Hello");
+    expect(b.undo(), "the floor").toBe("Hello");
+    expect(b.redo()).toBe("Hello ni");
+    expect(b.redo()).toBe("Hello 你");
+    expect(b.redo()).toBe("Hello 你x");
+    expect(b.field.undone).toBe(0);
+    detach();
+  });
+
+  it("a change with no beforeinput that ends a composition is heard with it (one snapshot of both: the composition's words are never seen), and what comes after is heard", () => {
+    const b = blinkBox("Hello");
+    const detach = attachTypingUndo(b.el);
+    b.step();
+    b.fire("compositionstart", { data: "" });
+    b.change("insertCompositionText", "Hello ni", { isComposing: true });
+    b.step().change("deleteContentBackward", "Hello n", { announced: false });
+    b.letter("x");
+    expect(b.undo()).toBe("Hello n");
+    // Chromium's next step lands on the composition's words, which the box never saw: they
+    // become its floor, and no step more is taken (the field kept).
+    expect(b.undo()).toBe("Hello ni");
+    expect(b.undo()).toBe("Hello ni");
+    expect(b.field.undone).toBe(0);
+    detach();
   });
 });

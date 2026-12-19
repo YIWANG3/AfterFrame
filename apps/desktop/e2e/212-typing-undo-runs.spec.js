@@ -7,18 +7,19 @@
 // that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the gallery's Search, the
 // text panel's textarea, any field typed in first), moved the focus there and closed the box (15:
 // with the panel's textarea, steps of the edit too). Now one press takes back a run of typing, and
-// a run begins only where Chromium ends its step (4, 5, 8, 17 to 20, 23, 27): a caret that reads
-// differently (even back), or a key that ends the step where the caret stays (a Mac's End, ⌘→,
-// Ctrl+E, ↓ at the end, ⇧ with them); a Backspace after typing; a delete by word or line, and the
-// change after one over a selection (27: no typing step of Chromium's is open after it); the
-// first keys or IME word after an IME's commit or an insertText no key made. A key or a click that
-// leaves the caret where it is, a forward Delete after typing, a Backspace after a word delete or
-// after a plain Backspace over a selection, an IME's word over a range it selects go on, as in
-// Chromium, so a press does not take a step past the run's start, the field's, where the floor's
-// words come back inside Chromium's step (8, 17, 18, 23, 27). With nothing of its own left it
-// does nothing (1, 8 to 18, 21 to 25, 27; 14: a key that changes nothing is no step to take back;
-// 22: a long session, back to where the box began; 25: a long text past what the box keeps, its
-// redo kept).
+// a run begins only where Chromium ends its step (4, 5, 8, 17 to 20, 23, 27, 28): a caret that
+// reads differently (even back), or a key that ends the step where the caret stays (a Mac's End,
+// ⌘→, Ctrl+E, ↓ at the end, ⇧ with them); a Backspace after typing; a delete by word or line, and
+// the change after one over a selection (27: no typing step of Chromium's is open after it, ⌃⌥⌫'s
+// and Ctrl+K's too); the first keys or IME word after an IME's commit or an insertText no key made
+// (28: also after a word or line delete ends a composition with no compositionend). A key or a
+// click that leaves the caret where it is, a forward Delete after typing, a Backspace after a word
+// delete or after a plain Backspace over a selection, an IME's word over a range it selects go on,
+// as in Chromium, so a press does not take a step past the run's start, the field's, where the
+// floor's words come back inside Chromium's step (8, 17, 18, 23, 27). With nothing of its own left
+// it does nothing (1, 8 to 18, 21 to 25, 27, 28; 14: a key that changes nothing is no step to take
+// back; 22: a long session, back to where the box began; 25: a long text past what the box keeps,
+// its redo kept).
 // Edit › Redo still works (3, 12, 13): Chromium's own undo still takes every step. Chromium sends no
 // beforeinput for some steps (one with two Backspaces in it), so the keys are taken as they go down
 // (7), and Edit › Undo of such a step is Chromium's, the box going on from where it left it (13).
@@ -920,14 +921,30 @@ test("27: a delete by word or line over a selection is a step of Chromium's own 
     await press(WORD_FORWARD);
     await type("x");
   }, "Hello big x", back("Hello big x"));
-  // A Mac's ⌘⌫, a delete to the line's start (W4).
   if (process.platform === "darwin") {
+    // A Mac's ⌘⌫, a delete to the line's start (W4).
     await underField("a word selected, ⌘⌫, then ⌫", async () => {
       await type(" big world");
       await press(SELECT_WORD_BACK);
       await press("Meta+Backspace");
       await press("Backspace");
     }, "Hello big", back("Hello big"));
+    // ⌃⌥⌫, AppKit's deleteWordBackward: as ⌥⌫ is (the verify round's K19; one ⌘Z took the last
+    // two on d60778d3).
+    await underField("a word selected, ⌃⌥⌫, then ⌫", async () => {
+      await type(" big world");
+      await press(SELECT_WORD_BACK);
+      await press("Control+Alt+Backspace");
+      await press("Backspace");
+    }, "Hello big", back("Hello big"));
+    // Ctrl+K, a delete to the paragraph's end: over a selection it says deleteHardLineForward and
+    // is a DeleteSelectionCommand too (K12; one ⌘Z took the last two on d60778d3).
+    await underField("a word selected, Ctrl+K, then x", async () => {
+      await type(" big world");
+      await press(SELECT_WORD_BACK);
+      await press("Control+k");
+      await type("x");
+    }, "Hello big x", back("Hello big x"));
   }
   // A plain ⌫ over it is typing (TypingCommand::DeleteKeyPressed), and the ⌫ after it goes on:
   // one step of Chromium's (the fifth review's W6 and R5). A run begun at the second ⌫ would be
@@ -938,4 +955,67 @@ test("27: a delete by word or line over a selection is a step of Chromium's own 
     await press("Backspace");
     await press("Backspace");
   }, "Hello big", [[UNDO, "Hello big world"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello big world"], [REDO, "Hello big"], [REDO, "Hello big"]]);
+});
+
+// ── a delete while an IME composes (the verify round's I1, I2, I5; the loop's L6) ─────────────
+
+test("28: a delete while an IME composes is heard, whether Chromium ends the composition with no compositionend (⌥⌫, ⌘⌫) or it goes on (⌫): ⌘Z takes back each of Chromium's steps and ⇧⌘Z puts them back, the field kept", async () => {
+  test.skip(process.platform !== "darwin", "a Mac's ⌥⌫ and ⌘⌫ while composing (not run elsewhere)");
+  await withText();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const compose = async () => {
+    for (const s of ["n", "ni"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+  };
+  // " big world", "ni" composing, ⌥⌫ (it takes "worldni"), "你" committed (an insertText: no
+  // composition is left), "x": Chromium's [" big world" and "ni"] [⌥⌫ and "你"] ["x"]. On
+  // d60778d3 the box heard nothing after ⌥⌫: one ⌘Z took "x", the next ones nothing.
+  await underField("ni composing, ⌥⌫, 你, x", async () => {
+    await type(" big world");
+    await compose();
+    await press("Alt+Backspace");
+    await cdp.send("Input.insertText", { text: "你" });
+    await type("x");
+  }, "Hello big 你x", [
+    [UNDO, "Hello big 你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
+    [REDO, "Hello big worldni"], [REDO, "Hello big 你"], [REDO, "Hello big 你x"],
+  ]);
+  // ⌘⌫ there takes the whole line.
+  await underField("ni composing, ⌘⌫, 你, x", async () => {
+    await type(" big world");
+    await compose();
+    await press("Meta+Backspace");
+    await cdp.send("Input.insertText", { text: "你" });
+    await type("x");
+  }, "你x", [
+    [UNDO, "你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
+    [REDO, "Hello big worldni"], [REDO, "你"], [REDO, "你x"],
+  ]);
+  // The word composed over "world" (selected by ⇧⌥←), then ⌥⌫, "你", ⌫: Chromium's
+  // [" big world"] ["ni" over "world"] [⌥⌫ and "你"] [⌫].
+  await underField("ni over world, ⌥⌫, 你, ⌫", async () => {
+    await type(" big world");
+    await press(SELECT_WORD_BACK);
+    await compose();
+    await press("Alt+Backspace");
+    await cdp.send("Input.insertText", { text: "你" });
+    await press("Backspace");
+  }, "Hello big ", [
+    [UNDO, "Hello big 你"], [UNDO, "Hello big ni"], [UNDO, "Hello big world"], [UNDO, "Hello"], [UNDO, "Hello"],
+    [REDO, "Hello big world"], [REDO, "Hello big ni"], [REDO, "Hello big 你"], [REDO, "Hello big "],
+  ]);
+  // A plain ⌫ there takes the "i" and the composition goes on: the commit replaces the "n" and
+  // a compositionend comes. Chromium's [" big world" and "ni"] [⌫ and "你"] ["x"]; its
+  // beforeinput and input say no composition either way, so ending the composition at them left
+  // the commit unheard (a floor at "Hello big world你").
+  await underField("ni composing, ⌫, 你, x", async () => {
+    await type(" big world");
+    await compose();
+    await press("Backspace");
+    await cdp.send("Input.insertText", { text: "你" });
+    await type("x");
+  }, "Hello big world你x", [
+    [UNDO, "Hello big world你"], [UNDO, "Hello big worldni"], [UNDO, "Hello"], [UNDO, "Hello"],
+    [REDO, "Hello big worldni"], [REDO, "Hello big world你"], [REDO, "Hello big world你x"],
+  ]);
+  await cdp.detach();
 });

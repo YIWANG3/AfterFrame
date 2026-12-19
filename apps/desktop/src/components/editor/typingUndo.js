@@ -45,6 +45,8 @@ const isTyping = (type) => TYPING.has(type) || isDelete(type);
 // A delete by word or line (⌥⌫, ⌥⌦, ⌘⌫, Ctrl+K; Ctrl+Backspace off a Mac): always a step of
 // Chromium's own (TypingCommand: only a delete by character is added to an open step).
 const byWordOrLine = (type) => /^delete(Word|SoftLine|HardLine)(Backward|Forward)$/.test(type);
+// A delete to a paragraph's end or start (a Mac's Ctrl+K): it says so over a selection too.
+const byParagraph = (type) => /^deleteHardLine(Backward|Forward)$/.test(type);
 const isBackwardDelete = (type) => /^delete\w*Backward$/.test(type || "");
 
 // What the last change left, for the rule: a run is open (that change was typing), where it
@@ -70,11 +72,12 @@ const CLOSED = Object.freeze({ open: false, caret: null, lastType: null, moved: 
  * to it; measured, a composition's). A drag-move's drop goes on with its delete: Chromium makes
  * the two one step (Editor::AppliedEditing; read in its source, not run). A delete by word or
  * line never goes on, nor does a paste, another drop, a cut or a replacement (each a run of its
- * own). Nor does anything after a delete by word or line over a selection (⌥⌫, ⌥⌦ or ⌘⌫ over
- * one): Chromium makes it no typing step but a DeleteSelectionCommand, and leaves none open,
- * though its inputType says a delete by character; `begin` closes the run after it
- * (deletesByWordOrLine). A plain Backspace or Delete over one (Ctrl+H and Ctrl+D too) is typing,
- * and goes on as any delete does (measured for Backspace, Delete and Ctrl+H).
+ * own). Nor does anything after a delete by word or line over a selection (⌥⌫, ⌃⌥⌫, ⌥⌦, ⌘⌫ or
+ * Ctrl+K over one): Chromium makes it no typing step but a DeleteSelectionCommand, and leaves
+ * none open, though its inputType says a delete by character (Ctrl+K's says deleteHardLineForward);
+ * `begin` closes the run after it (deletesByWordOrLine, byParagraph). A plain Backspace or Delete
+ * over one (Ctrl+H and Ctrl+D too) is typing, and goes on as any delete does (measured for
+ * Backspace, Delete and Ctrl+H).
  * @param {typeof CLOSED} run what the last change left
  * @param {{ inputType: string, sel: { start: number, end: number } | null, byKey?: boolean }} change
  *   the change about to be made, the selection it is made at, and whether a key made it
@@ -299,13 +302,18 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       settle();
       // After an undo or a redo the run is closed (walk, followed), so the rule begins one.
       const before = read();
-      // Such a key's delete of a selection: no typing step of Chromium's is open after it (a
-      // DeleteSelectionCommand), though it says a delete by character (measured: ⌥⌫, ⌥⌦, ⌘⌫).
-      // One that says a delete by word or line is left open, as TypingCommand's at a caret is
-      // (the safe way where Chromium saw no selection: closing a run it goes on with could
-      // begin one inside its step).
-      const selectionDeleted = byWordKey && !!before.sel && before.sel.start !== before.sel.end
-        && (inputType === "deleteContentBackward" || inputType === "deleteContentForward");
+      // A delete of a selection that is no typing step of Chromium's (a DeleteSelectionCommand:
+      // none is open after it). Chromium runs a typing step over a selection only for a delete by
+      // character (Editor::DeleteWithDirection, is_typing_action), so this is one that a word or
+      // line delete key made, though it says a delete by character (measured: ⌥⌫, ⌃⌥⌫, ⌥⌦,
+      // ⌘⌫), or one that says a delete to a paragraph's end or start (measured: Ctrl+K's
+      // deleteHardLineForward). A deleteWord or deleteSoftLine report is left open: over a
+      // selection those keys say deleteContent (measured), so Chromium saw a caret there, and
+      // TypingCommand's step at a caret stays open (closing a run it goes on with could begin one
+      // inside its step).
+      const overRange = !!before.sel && before.sel.start !== before.sel.end;
+      const selectionDeleted = overRange && (byParagraph(inputType)
+        || (byWordKey && (inputType === "deleteContentBackward" || inputType === "deleteContentForward")));
       // A drag-move's drop is in its delete's step whatever was taken out between them.
       const dropped = run.lastType === "deleteByDrag" && inputType === "insertFromDrop";
       pending = {
@@ -424,20 +432,27 @@ export function endsStepInPlace(e, mac) {
 }
 
 /**
- * Whether a key going down deletes by word or line: on a Mac, Backspace or Delete with ⌥ or ⌘
- * (⌥⌫, ⌥⌦, ⌘⌫; not with Ctrl, a Mac's Ctrl+⌫ deletes by character); elsewhere Ctrl+Backspace
- * or Ctrl+Delete (Chromium's DeleteWordBackward and DeleteWordForward). Over a selection
- * Chromium deletes it as no typing action (Editor::DeleteWithDirection, is_typing_action false:
- * a DeleteSelectionCommand) and leaves no typing step open, though its beforeinput says
- * deleteContentBackward or deleteContentForward (measured on a Mac for ⌥⌫, ⌥⌦ and ⌘⌫; read in
- * Chromium's source elsewhere).
+ * Whether a key going down deletes by word or line: on a Mac, Backspace or Delete with ⌥ (Ctrl
+ * too) or with ⌘ and no Ctrl; elsewhere Ctrl+Backspace or Ctrl+Delete (Chromium's
+ * DeleteWordBackward and DeleteWordForward). Over a selection Chromium deletes it as no typing
+ * action (Editor::DeleteWithDirection, is_typing_action false: a DeleteSelectionCommand) and
+ * leaves no typing step open, though its beforeinput says deleteContentBackward or
+ * deleteContentForward (measured on a Mac; read in Chromium's source elsewhere).
+ * On a Mac these are AppKit's bindings (StandardKeyBinding.dict; Playwright's macEditingCommands
+ * has the same, ⇧ with each): ⌥⌫ and ⌃⌥⌫ deleteWordBackward:, ⌥⌦ deleteWordForward:, ⌘⌫
+ * deleteToBeginningOfLine: (each measured over a selection, with ⇧ too). ⌃⌥⌦, ⌥⌘⌫ and ⌘⌦ (⇧ or
+ * ⌥ with ⌘⌦ too) are bound to nothing and delete nothing (measured as Playwright sends them), so
+ * counting them changes nothing. Not Ctrl+⌫ (⇧ too): deleteBackwardByDecomposingPreviousCharacter:,
+ * a delete by character, typing over a selection (measured). Not ⌃⌥H either, deleteWordBackward:
+ * too ("~^H"), which Playwright cannot send: over a selection its run goes on, two of Chromium's
+ * steps in one press (not measured).
  * @param {{ key?: string, ctrlKey: boolean, metaKey: boolean, altKey: boolean }} e
  * @param {boolean} mac
  * @returns {boolean}
  */
 export function deletesByWordOrLine(e, mac) {
   if (e.key !== "Backspace" && e.key !== "Delete") return false;
-  return mac ? (e.altKey || e.metaKey) && !e.ctrlKey : e.ctrlKey && !e.altKey && !e.metaKey;
+  return mac ? e.altKey || (e.metaKey && !e.ctrlKey) : e.ctrlKey && !e.altKey && !e.metaKey;
 }
 
 // Blink's (Chrome, Edge, Electron): what this follows is Chromium's (its typing steps, its
@@ -482,7 +497,15 @@ export function attachTypingUndo(el) {
   };
   const runs = createTypingRuns({ read: () => readBox(el), step });
   const focused = () => doc.activeElement === el;
+  // An IME composes in the box: from its compositionstart to its compositionend, or to the first
+  // key that goes down with no composition (Chromium's keydown says so: isComposing). Chromium can
+  // end one with no compositionend (CDP's IME: ⌥⌫, ⌃⌥⌫ or ⌘⌫ while "ni" is composed deletes it,
+  // and the commit then comes as an insertText; measured. A Mac's own IME mostly takes those keys
+  // itself while it has marked text: not known whether a user gets there).
   let composing = false;
+  // While it composes: the composition's change is in flight (begun at its compositionstart, or
+  // at its next update after a change of another kind).
+  let composed = false;
   // A key of endsStepInPlace's, gone down: counted once it is through, unless it was cancelled
   // (Chromium then did nothing for it).
   let inPlace = null;
@@ -531,12 +554,19 @@ export function attachTypingUndo(el) {
     focusin(e) {
       if (e.target !== el) return;
       composing = false;
+      composed = false;
       runs.reset();
       forget();
     },
     // Only what the user does: Chromium does nothing for a script's events.
     keydown(e) {
       if (!focused() || !e.isTrusted) return;
+      // No composition now: one Chromium ended with no compositionend is over (what it left was
+      // heard, below), and the key is the box's again.
+      if (composing && !e.isComposing) {
+        composing = false;
+        composed = false;
+      }
       const history = historyKey(e, mac);
       if (history) {
         e.preventDefault();
@@ -579,8 +609,26 @@ export function attachTypingUndo(el) {
         forget();
         return;
       }
-      if (e.target !== el || composing || e.isComposing) return;
-      caret();
+      if (e.target !== el) return;
+      if (composing && e.inputType === "insertCompositionText") {
+        // The composition's words are taken at its compositionend. One that goes on after a
+        // change of another kind (below) is a change again from here (CDP's IME: ⌫ while "ni" is
+        // composed takes the "i", and the commit then replaces the "n"; measured).
+        if (!composed) {
+          runs.begin("insertCompositionText", true, takenOutSince());
+          composed = true;
+        }
+        return;
+      }
+      if (e.isComposing) return;
+      if (composing) {
+        // A change of another kind while an IME composes (⌫, ⌥⌫ or ⌘⌫ there, CDP's; and the
+        // commit after one that ended it): heard as any change, the composition's words, as they
+        // are until now, recorded first. Chromium's step for it is its own (measured).
+        runs.settle();
+        composed = false;
+        forget(); // those taken out while it composed
+      } else caret();
       runs.begin(e.inputType, keyed, takenOutSince(), wordKey);
       keyed = false;
       wordKey = false;
@@ -591,7 +639,7 @@ export function attachTypingUndo(el) {
       if (HISTORY.has(e.inputType)) {
         runs.followed(e.inputType === "historyUndo" ? -1 : 1);
         forget();
-      } else if (!composing && !e.isComposing) {
+      } else if (!e.isComposing && !(composing && e.inputType === "insertCompositionText")) {
         // Taken out since its beforeinput: delivered by now (another beforeinput listener's,
         // before Chromium made the change), or still queued (Chromium's, as it made it: this
         // listener is the first script after).
@@ -599,6 +647,10 @@ export function attachTypingUndo(el) {
         const during = anyTakenOut(observer.takeRecords());
         takenOut = false;
         runs.changed({ before, during });
+        // One with no beforeinput while an IME composes (none measured) is recorded with the
+        // composition in flight: one snapshot, the words after both. The composition's own are
+        // none the box knows, so a step that lands on them makes them the floor (no step more).
+        composed = false;
       }
     },
     compositionstart(e) {
@@ -608,6 +660,7 @@ export function attachTypingUndo(el) {
       clearTimeout(commitTimer);
       runs.begin("insertCompositionText", true, takenOutSince());
       composing = true;
+      composed = true;
     },
     // Not looked at for isTrusted: Chromium's own, a commit's, is not (measured). So one a page
     // script dispatches while an IME composes is taken for the commit too: the words the IME
@@ -617,6 +670,7 @@ export function attachTypingUndo(el) {
       if (e.target !== el || !composing) return;
       forget(); // those taken out while it composed
       composing = false;
+      composed = false;
       // Its words are in by now; the snapshot a task on, or as the next change begins if
       // that comes first (its beforeinput can run before this timer).
       clearTimeout(commitTimer);
