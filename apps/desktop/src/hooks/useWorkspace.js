@@ -148,6 +148,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // Numbers every loadedBrowse set. The rendered loadedBrowse carries its
   // number, so a reveal can tell whether the last one set has been drawn.
   const loadedBrowseTokenRef = useRef(0);
+  // What goes with the last loadedBrowse set: its rows, and how far into its
+  // scope they reach (`offset`). They are set in the same batch, and React
+  // draws them later; until it has, a reveal reads them here instead of the
+  // last render's. `rows` is a function, so an appended page is only joined
+  // to the rows before it when a reveal asks; it returns null while the rows
+  // are still to come (revealAssets).
+  const loadedRowsRef = useRef(null);
   // A reveal in flight owns the gallery: background catalog-changed refreshes
   // must not supersede it mid-way ("Selected N photos" with nothing selected).
   // User scope changes still win — they go through the effect, not this gate.
@@ -297,6 +304,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   const [indexedScope, setIndexedScope] = useState(null);
   const indexedKey = useMemo(() => indexedScope && scopeKeyOf(indexedScope), [indexedScope]);
   const [loadedBrowse, setLoadedBrowse] = useState(null);
+  // Sets loadedBrowse, numbered, and notes the rows that go with it.
+  function noteLoadedBrowse(key, query, rows, offset) {
+    loadedRowsRef.current = { query, rows, offset };
+    setLoadedBrowse({ key, query, token: ++loadedBrowseTokenRef.current });
+  }
   const projecting = typedQuery.trim() !== (loadedBrowse?.query ?? "");
   const filteredItems = useMemo(() => projecting
     ? filterItemsByQuery(items, typedQuery) : items, [items, typedQuery, projecting]);
@@ -550,7 +562,13 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
-      setLoadedBrowse({ key, query: target.query.trim(), token: ++loadedBrowseTokenRef.current });
+      // An append can't start while a browse's rows wait to be drawn (its
+      // guard reads browserLoading), and a later browse supersedes it: the
+      // rows it joins are the drawn ones.
+      const drawnRows = itemsRef.current;
+      const rows = append ? null : appendPage([], payload);
+      noteLoadedBrowse(key, target.query.trim(),
+        append ? () => appendPage(drawnRows, payload) : () => rows, nextOffset + served);
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
@@ -559,7 +577,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
         setItems((current) => appendPage(current, payload));
       } else {
         // An appended page cannot satisfy pending changes on earlier pages.
-        setItems(appendPage([], payload));
+        setItems(rows);
         pendingChangesRef.current = new Set();
         const activeSelectedId = selectedAssetIdRef.current;
         // The pin (relatedSelectionRef) is cleared by the next ordinary gallery
@@ -745,10 +763,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
 
   // A reveal loads a destination itself, then installs it as the scope: the
   // loaded key is set first so the browse effect sees "already showing this".
-  function installLoadedScope(next, { keepRows = false } = {}) {
+  // `rows`: the rows the grid shows from now on, set in the same batch, and
+  // `offset`, how far into the scope they reach; null when they come later.
+  function installLoadedScope(next, { keepRows = false, rows = null, offset = 0 } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(null);
-    setLoadedBrowse({ key: loadedScopeRef.current, query: next.query.trim(), token: ++loadedBrowseTokenRef.current });
+    noteLoadedBrowse(loadedScopeRef.current, next.query.trim(), () => rows, offset);
     setTypedQuery(next.query);
     replaceScope(next);
   }
@@ -802,23 +822,31 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       let target = inAllAssets ? allAssets : startScope;
       // Centred, so the photos before it are on screen as well as after it.
       const request = { assetId, navigationId, center: inAllAssets };
-      // The rows read below (items, filteredItems, browserOffset) are the last
-      // render's, but loadBrowser sets loadedScopeRef as a browse lands, before
-      // the render that draws it. A click in between took the old rows for the
-      // new browse's: a version clicked as a search landed was "already
-      // loaded", and the search's first page then replaced the rows it was
-      // in. The key can't tell: a Refresh, or a search cleared before its
-      // answer came, lands with the key already drawn. loadBrowser sets
-      // loadedBrowse in the same batch as the rows, so they are the loaded
-      // browse's only when the rendered loadedBrowse is the last one set.
-      const sameLoadedScope = loadedScopeRef.current === scopeKeyOf(target)
-        && loadedBrowse?.token === loadedBrowseTokenRef.current;
+      // The rows read below must be the last loadedBrowse set's. loadBrowser
+      // sets loadedScopeRef, loadedBrowse and the rows as a browse lands, and
+      // React draws them later, from a Scheduler task: input comes first. A
+      // click in between took the last render's rows (items, filteredItems,
+      // browserOffset) for the landed browse's: a version clicked as a search
+      // landed was "already loaded", and the search's first page then
+      // replaced the rows it was in. The key can't tell (a Refresh, or a
+      // search cleared before its answer came, lands with the key already
+      // drawn); the number can. Until the last one set is drawn, its rows are
+      // in loadedRowsRef.
+      const drawn = (loadedBrowse?.token ?? 0) === loadedBrowseTokenRef.current;
+      const queued = drawn ? null : loadedRowsRef.current;
+      const loadedItems = drawn ? items : queued.rows();
+      const loadedOffset = drawn ? browserOffset : queued.offset;
+      const sameLoadedScope = loadedScopeRef.current === scopeKeyOf(target) && loadedItems != null;
       // Going to All Assets, a search still in its debounce only narrows the
       // loaded page locally: the photo is loaded, and the box must clear.
-      const shown = inAllAssets ? items : filteredItems;
-      if (sameLoadedScope && shown.some((item) => item.asset_id === assetId)) {
+      const shown = () => {
+        if (inAllAssets) return loadedItems;
+        if (drawn) return filteredItems;
+        return typedQuery.trim() === queued.query ? loadedItems : filterItemsByQuery(loadedItems, typedQuery);
+      };
+      if (sameLoadedScope && shown().some((item) => item.asset_id === assetId)) {
         log("already loaded");
-        if (inAllAssets) installLoadedScope(target, { keepRows: true });
+        if (inAllAssets) installLoadedScope(target, { keepRows: true, rows: loadedItems, offset: loadedOffset });
         setRevealAssetRequest(request);
         return;
       }
@@ -834,18 +862,18 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       }
       if (location.index == null) throw new Error(t("relatedAsset.missing"));
       const limit = Math.ceil((location.index + 1) / PAGE_SIZE) * PAGE_SIZE;
-      const offset = resetScope || !sameLoadedScope ? 0 : browserOffset;
+      const offset = resetScope || !sameLoadedScope ? 0 : loadedOffset;
       const count = Math.max(0, limit - offset);
       const payload = count === 0 ? [] : target.collectionId
         ? await api.browseCollection(target.collectionId, { limit: count, offset, search: asQuery(target).search, filters: target.filters, sort: target.sort || undefined, includeDescendants: target.includeDescendants !== false })
         : await api.browseImages({ ...asQuery(target), limit: count, offset });
       log("page fetched", `count=${count} offset=${offset} got=${payload.length}`);
       if (!isCurrent()) { log("superseded after page"); return; }
-      const nextItems = appendPage(offset === 0 ? [] : items, payload);
+      const nextItems = appendPage(offset === 0 ? [] : loadedItems, payload);
       if (!nextItems.some((item) => item.asset_id === assetId)) throw new Error(t("relatedAsset.missing"));
       // Either way the scope the grid now shows becomes THE scope — including
       // the absorbed search text, so the box and the grid agree.
-      installLoadedScope(target);
+      installLoadedScope(target, { rows: nextItems, offset: offset + payload.length });
       if (resetScope) pushToast?.({ title: t("relatedAsset.showingAll"), ttl: 4000 });
       seedAnnotations(payload);
       seedTags(payload);
@@ -1138,7 +1166,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     // carrying them across catalogs yields empty or nonsense views. The sort
     // goes back to the remembered one.
     const fresh = startScope();
-    installLoadedScope(fresh);
+    installLoadedScope(fresh, { rows: [] });
     setItems([]);
     setDetail(null);
     sourceCheckQueueRef.current.clear();
