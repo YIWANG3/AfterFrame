@@ -27,6 +27,7 @@ import { saveDocument } from "../render/saveDocument";
 import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OverwriteRefused } from "../overwriteRefused";
+import { LayerTooLarge } from "../render/layerCut";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 import { fileName } from "../../../utils/format";
 import { filesReplaced } from "../../../utils/replacedFiles";
@@ -132,8 +133,12 @@ export function useEditorSave({
     try {
       await write();
     } catch (error) {
-      const refused = error instanceof OverwriteRefused && t(`overlay.overwriteRefused.${error.reason}`);
-      say(t("overlay.saveFailed"), refused || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
+      // A text or a sticker whose part on the file is past what a canvas draws: nothing was
+      // written (render/layerCut.js). Over the photo it is at the photo's own size, which
+      // leaves the layer to be made smaller; a Save As may be saved smaller too.
+      const said = error instanceof OverwriteRefused ? t(`overlay.overwriteRefused.${error.reason}`)
+        : error instanceof LayerTooLarge ? t(kind === "overwrite" ? "overlay.layerTooLargeFullSize" : "overlay.layerTooLarge") : null;
+      say(t("overlay.saveFailed"), said || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
     } finally {
       setSaving(null);
     }
