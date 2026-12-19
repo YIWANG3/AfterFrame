@@ -49,12 +49,15 @@ export const LAYER_CACHE_PIXELS = 16e6;
  * MB, and a sticker beside it: the cache 88.2 MB, over budget, the sticker made at half the
  * density, 2× soft on the screen, where 16 MP read 97.3 MB and 1.186×; 3200 × 1900 alike, 89.2 MB
  * and 2×, 98.5 MB and 1.219×). The cost is on viewports past 16 MP at their DPR only, where the
- * nodes seen and near need more than 96 MiB: at most 48 MiB more (at 24 MP). Read at C6d (A B B
- * A against R5's eb69689a, DPR 2 emulated): that probe kept 126.1 MiB, not 84.1, at 3200 × 1800
- * css (the sticker whole, and the stand-in of a text near the view made ahead) and 130.6, not
- * 85.1, at 3200 × 1900, all the page's canvases as much more after a GC (+42.0, +45.5 MiB);
+ * nodes seen and near need more than 96 MiB: the budget at most 48 MiB more (at 24 MP); what is
+ * kept can grow by more than that, where 96 MiB had halved it to under 96. Read at C6d (A B B A
+ * against R5's eb69689a, DPR 2 emulated): that probe kept 126.1 MiB, not 84.1, at 3200 × 1800
+ * css at 4× (the sticker whole, and the stand-in of a text near the view made ahead) and 130.6,
+ * not 85.1, at 3200 × 1900, all the page's canvases as much more after a GC (+42.0, +45.5 MiB);
  * framed, +15.4 and +17.3; G13's 30 layers in a frame at the fit, nothing; the renderer's and
- * GPU's working sets within their spread.
+ * GPU's working sets within their spread. One run a side at C6d's check: 150.4 MB kept, not 89.8,
+ * at 3600 × 2200 at 4× (+57.8 MiB); at 10× all the page's canvases +14.9 to +66.8 MiB (3008 ×
+ * 1692 to 3600 × 2200).
  */
 export function layerCacheBytesOf(px, bytes = LAYER_CACHE_BYTES) {
   return (bytes * Math.min(LAYER_CANVAS_PIXELS, Math.max(LAYER_CACHE_PIXELS, px))) / LAYER_CACHE_PIXELS;

@@ -129,7 +129,8 @@ describe("the framed artboard's window past its caps", () => {
 });
 
 // R5's C6d: while a change is on its way from the panel, a window little denser than the canvas
-// under it is put off (the fit on a large screen); a denser one (zoomed in past the caps) is not.
+// under it is put off (the fit on a large screen, or zoomed in just past the caps on any); a
+// denser one (zoomed in further) is not.
 describe("a window put off while a change is on its way", () => {
   it("is one at most WINDOW_DEFER_GAIN denser than the canvas under it, while a change is on its way", () => {
     expect(WINDOW_DEFER_GAIN).toBe(1.25);
@@ -137,6 +138,8 @@ describe("a window put off while a change is on its way", () => {
     expect(windowPutOff({ density: 2 }, 4096 / 2061.5, true)).toBe(true);
     expect(windowPutOff({ density: 1.7581 }, 4096 / 2421.6, true)).toBe(true);
     expect(windowPutOff({ density: 2 }, 2 / 1.25, true)).toBe(true);
+    // Zoomed in just past the caps: this Mac's window at 2.9 × the fit (4915 px on 4096).
+    expect(windowPutOff({ density: 2 }, 4096 / 2457.5, true)).toBe(true);
     // Zoomed in past the caps: CI's at 10× (1.34), this Mac's at 4× (1.66).
     expect(windowPutOff({ density: 2 }, 2 / 1.2501, true)).toBe(false);
     expect(windowPutOff({ density: 1 }, 0.7461, true)).toBe(false);

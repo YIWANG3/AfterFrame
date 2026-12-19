@@ -93,25 +93,31 @@ export function windowOf({ rect, corner, viewport, density, underDensity, stretc
 
 /** How much denser than the canvas under it (its px a css px over the canvas's) a window may
  *  be and still be put off while a change is on its way from the panel (R5's C6d, the lead's
- *  decision of 2026-12-18 on C6c's review, S2 #2). Read 2026-12-18 at eb69689a, the stage
- *  framed (blur-card, bar-id), on the lattice: at the fit 1.002 to 1.007 at 3200 × 1900 css
- *  (DPR 2, by CDP), 1.035 to 1.039 at 3600 × 2200; zoomed in past the caps 1.65 at 4 × the fit
- *  and 4.13 at 10 × in this Mac's window (1440 × 891, DPR 2), 1.34 at 10 × and 2.68 at 20 × in
- *  CI's (1024 × 681, DPR 1; at 4 × no window). The window hidden, 13b's bottom edge on the bar
- *  read (the screen's px, 10 % to 90 %; with it 0.8 to 1.6 by its phase): 1.60 at 1.25, 1.60 at
- *  1.34, 1.86 at 1.5, 1.60 at 1.65, in both windows. Hence 1.25: the fit with room (a wide
- *  artboard's, or one past 24 MP of viewport's, is a little more), within what an edge on the
- *  screen's px reads, below the first zoom in past the caps (1.34), drawn at each change as
- *  before (73feb68d). */
+ *  decision of 2026-12-18 on C6c's review, S2 #2: the fit put off, a window much denser drawn at
+ *  each change, the line between them by the readings). By how much denser, not by the fit: the
+ *  gain grows with the zoom from 1 where the artboard passes the caps, so on every screen a
+ *  window just past them is put off too (this Mac's window, 1440 × 891 at DPR 2, from 2.42 × to
+ *  3.03 × the fit; CI's, 1024 × 681 at DPR 1, from 7.46 × to 9.33 ×; 184 #13g). Read at
+ *  eb69689a, bar-id and blur-card on the lattice: at the fit 1.002 to 1.007 at 3200 × 1900 css
+ *  (DPR 2, by CDP), 1.035 to 1.039 at 3600 × 2200. The window hidden, 13b's bottom edge on the
+ *  bar (the screen's px, 10 % to 90 %; 0.8 with the window, on a px's edge), read at C6d's
+ *  review (30467980, gains 1.005 to 1.15 by 0.005, 1.2, 1.25, 1.34, in both windows): at most
+ *  1.6 at every gain to 1.34, as at the fit (1.45 on 3200 × 1900); by its phase 0.83 to 0.99 at
+ *  its best to 1.05, 1.25 to 1.47 to 1.12, 1.45 and more past; 1.86 at 1.5 (C6d). So to 1.34
+ *  hidden is within 13b's sharp edge (BAR_EDGE, 1.65), no softer at its worst than at the fit;
+ *  at 1.5 it is not. Hence 1.25, with room below that; a window denser is drawn at each change
+ *  as before (73feb68d): zoomed in to 4 × the fit in this Mac's window (1.65), to 10 × in CI's
+ *  (1.34). */
 export const WINDOW_DEFER_GAIN = 1.25;
 
 /**
  * Whether the window `win` (windowOf's) is put off (R5's C6d): while a change is on its way
- * (`onItsWay`: a panel's slider dragged or a number scrubbed, no step yet), where it is at most
- * WINDOW_DEFER_GAIN denser than the canvas under it (`underDensity`, its px a css px, as
- * windowOf's). Then it is not drawn at each change, and hidden while it shows what is no more:
- * the canvas under it, drawn at each change, is seen; drawn once the change is a step. A denser
- * one is drawn at each change as before: hidden, the artboard would be seen that much softer.
+ * (`onItsWay`: a panel's slider dragged, a number scrubbed or typed, no step yet), where it is
+ * at most WINDOW_DEFER_GAIN denser than the canvas under it (`underDensity`, its px a css px,
+ * as windowOf's). Then it is not drawn at each change, and hidden while it shows what is no more:
+ * the canvas under it, drawn at each change, is seen; drawn once the change is a step, or once
+ * what it shows has been still (PlanCanvas). A denser one is drawn at each change as before:
+ * hidden, the artboard would be seen that much softer.
  */
 export function windowPutOff(win, underDensity, onItsWay) {
   return !!win && !!onItsWay && win.density <= WINDOW_DEFER_GAIN * underDensity;

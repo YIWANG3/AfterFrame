@@ -263,7 +263,8 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
     /** Whether a { doc } is another edit than the current step's: what a drag shows on its way
      *  (apply, applyDoc, a live setMockup: a panel's slider or a number scrubbed, until its
-     *  release makes the step), or a run of edits that is no step yet. Not where its release
+     *  release makes the step; a number typed, until Enter or a blur), or a run of edits that is
+     *  no step yet. Not where its release
      *  changed nothing (push made no step). */
     isOnItsWay: ({ doc }) => index >= 0 && doc !== head().doc && !docEquals(doc, head().doc),
 

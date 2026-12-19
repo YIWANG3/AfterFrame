@@ -91,8 +91,9 @@ function useBackingReleased(canvasRef) {
  *                RESIZE_SETTLE_MS; false (a zoom, the stage's width not yet applied), not
  *                drawn at a new size, stretched; true, drawn at it at once
  *   onItsWay     artboard, on the stage, R5's C6d: a change on its way, no step yet (a panel's
- *                slider dragged, a number scrubbed: useEditDocument's `onItsWay`); its window,
- *                where windowPutOff says, is not drawn till it is a step
+ *                slider dragged, a number scrubbed or typed: useEditDocument's `onItsWay`); its
+ *                window, where windowPutOff says, is not drawn till it is a step or what it
+ *                shows has been still RESIZE_SETTLE_MS
  *   onDraw(ms)   told of each draw and how long it took
  *   ref          gets { canvas, mode, drawn() }, what is on the canvas, for the test api:
  *     drawn()  null before anything is; { mode, key, tier, lutId, width, height, settled }
@@ -142,9 +143,11 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   // once for what it shows; for a size, when the canvas would be (`settled`); for a pan past
   // its margin, once that has been still RESIZE_SETTLE_MS. Meanwhile stretched and moved with
   // the artboard. Put off while a change is on its way from the panel where it is little
-  // denser than the canvas under it (R5's C6d, windowPutOff): not drawn, and hidden while it
-  // shows what is no more, the canvas under it, drawn at each change, seen; drawn at once when
-  // the change is a step (the drag let go of), in the commit that makes it.
+  // denser than the canvas under it (R5's C6d, windowPutOff): not drawn while the change
+  // moves, and hidden while it shows what is no more, the canvas under it, drawn at each
+  // change, seen; drawn at once when the change is a step (the drag let go of), in the commit
+  // that makes it, or once what it shows has been still RESIZE_SETTLE_MS (a pointer held still,
+  // a number typed in a field still focused: no step yet, and none known to be coming).
   const underDensity = backing.W / rect.width;
   const want = stage && size && !view.alone && plan?.size && rect.width > 0 && rect.height > 0 ? windowOf({
     rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity, stretched, always: !!rect.exact,
@@ -272,15 +275,15 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
     return () => clearTimeout(timer);
   }, [keys.size, settled]);
   // The window: what it shows at once; a size as the canvas's; a place once still (and a size
-  // with nothing to say when it has settled); neither while `settled` is false, nor while it is
-  // put off (R5's C6d): then at once when it no longer is. Its own timer, cleared when it is
-  // taken down.
+  // with nothing to say when it has settled); neither while `settled` is false. While it is put
+  // off (R5's C6d) any of them once still, as a place: then at once when it no longer is. Its
+  // own timer, cleared when it is taken down and at each change it is to show.
   const seenKey = want?.seen ? `${want.seen.x},${want.seen.y},${want.seen.width},${want.seen.height}` : "";
   const windowed = !!want;
   useLayoutEffect(() => {
     const stale = latest.current.windowStale();
-    if (!stale || putOff || (stale !== "content" && settled === false)) return undefined;
-    if (stale === "content" || (stale === "size" && settled === true)) {
+    if (!stale || (stale !== "content" && settled === false)) return undefined;
+    if (!putOff && (stale === "content" || (stale === "size" && settled === true))) {
       latest.current.drawWindow();
       return undefined;
     }
