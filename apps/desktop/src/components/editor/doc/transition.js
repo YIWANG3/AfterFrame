@@ -259,9 +259,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  commands change those. `carried`: the crop carried over to another rendition of the
    *  photo (useCarriedCrop), which cuts the same of the picture: the camera's margins stay
    *  as they are. The document still has the old rendition's shape, so a unit worked out
-   *  now would be neither's. */
-  function writeState(doc, given, head = null, { carried = false } = {}) {
-    const cameraPad = carried ? (out) => turned(out, doc, head) : (out) => turned(cameraPadOf(out, doc, head), doc, head);
+   *  now would be neither's. `from`: the document a drag of the crop began on, which gives
+   *  the state it began with again and again (useCropTool). */
+  function writeState(doc, given, head = null, { carried = false, from = null } = {}) {
+    const cameraPad = carried ? (out) => turned(out, doc, head) : (out, at = doc) => turned(cameraPadOf(out, at, head), doc, head);
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.lut === was.lut) return cameraPad(out, doc, head);
@@ -279,8 +280,12 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     });
     // The margins as they are, or as they were at the current step (a drag of the crop
     // gives the state it began with again and again), are none the user gave.
-    const isOwnPad = known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad));
-    return isOwnPad ? cameraPad(written, doc, head) : turned(written, doc, head);
+    if (known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad))) return cameraPad(written);
+    // Nor are those of the document the drag began on, which neither has any more: a move
+    // after the first has them live for another crop, and an undo or a redo in the middle
+    // of the drag puts another step under it. They are worked out from that document.
+    const isDrags = !carried && !!from && padEquals(now.canvas.pad, slotsOf(from).canvas.pad);
+    return isDrags ? cameraPad(written, from) : turned(written, doc, head);
   }
 
   // The fields of a layer's node that `now` has otherwise than `was`; the others are
