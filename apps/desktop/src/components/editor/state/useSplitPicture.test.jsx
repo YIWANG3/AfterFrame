@@ -112,6 +112,46 @@ describe("what it is drawn from", () => {
     }
   });
 
+  // e2e 164's case on black margins: a straight crop of a photo of 2400 × 1600, margins of
+  // 0.12. The stage is the export planned at its own size, each margin and the photo rounded
+  // again there (latticeOf's shrink), as designed, not the file's box made its size, which
+  // falls between px. At every long edge from 300 to 3000 px its photo is the crop's own size
+  // times the scale, rounded, and each edge of its box is within PLACED px of the file's box
+  // made the stage's size, each axis by its own ratio: at most 1.0096 (the right edge, asked
+  // 2902: 2901 × 1743), so 1 px is too tight and 1.01 is the smallest bound this sweep allows;
+  // 0.761 at 939 × 565 (a 1440 × 920 window at 1x). 164 holds the stage it draws to the same
+  // PLACED.
+  it("in a frame, has the photo the crop's size, rounded, its edges within 1.01 px of the file's box made its size, from 300 to 3000 px", () => {
+    const PLACED = 1.01;
+    const s1 = { w: 2400, h: 1600 };
+    const crop = { cx: 0.4723, cy: 0.5131, w: 0.5371, h: 0.4419 };
+    const history = createEditHistory({ get: () => ({ zoom: 1 }), set: () => {} }, { env: () => ENV });
+    history.setPhoto({ s1, source: { assetId: 1, path: "/a.jpg" }, slices: null });
+    history.setBaseline(BASE_STATE);
+    const pad = { top: 0.12, right: 0.12, bottom: 0.12, left: 0.12 };
+    history.record({ ...BASE_STATE, crop, canvas: { ...BASE_STATE.canvas, pad, bg: { mode: "solid", color: "#000000" } } });
+    const doc = history.live.doc;
+    const layout = layoutOf(doc);
+    const { sid } = photoOf(doc).source;
+    const file = planDocument(doc, layout, { kind: "export", native: true }, { sources: { [sid]: s1 } });
+    const at = imageOf(file).place;
+    // The file 164 saves, and the photo's box in it.
+    expect([file.size, at]).toEqual([{ w: 1459, h: 877 }, { x: 85, y: 85, w: 1289, h: 707 }]);
+    const missized = [];
+    const misplaced = [];
+    for (let long = 300; long <= 3000; long++) {
+      const { plan, scale } = stagePlanOf(doc, layout, { long, preview: PREVIEW, source: { width: s1.w, height: s1.h } });
+      const p = imageOf(plan).place;
+      const size = [Math.round(crop.w * s1.w * scale), Math.round(crop.h * s1.h * scale)];
+      if (p.w !== size[0] || p.h !== size[1]) missized.push({ long, place: p, size });
+      const [kx, ky] = [plan.size.w / file.size.w, plan.size.h / file.size.h];
+      const edges = [p.x - at.x * kx, p.y - at.y * ky, p.x + p.w - (at.x + at.w) * kx, p.y + p.h - (at.y + at.h) * ky];
+      if (edges.some((d) => Math.abs(d) > PLACED)) misplaced.push({ long, size: plan.size, place: p, edges });
+    }
+    expect(missized).toEqual([]);
+    expect(misplaced).toEqual([]);
+  });
+
   it("is nothing without a size", () => {
     const doc = opened();
     expect(stagePlanOf(doc, layoutOf(doc), { long: 0, preview: PREVIEW })).toBeNull();
