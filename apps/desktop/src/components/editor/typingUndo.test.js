@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachTypingUndo, createTypingRuns, endsStepInPlace, goesOnWithRun, historyKey } from "./typingUndo";
+import { attachTypingUndo, createTypingRuns, deletesByWordOrLine, endsStepInPlace, goesOnWithRun, historyKey } from "./typingUndo";
 
 describe("goesOnWithRun (the narrow rule)", () => {
   const open = { open: true, caret: 5, lastType: "insertText", moved: false, afterCommit: false };
@@ -44,6 +44,12 @@ describe("goesOnWithRun (the narrow rule)", () => {
     for (const type of ["insertFromPaste", "insertFromDrop", "insertReplacementText", "insertTranspose", "deleteByCut", "deleteByDrag", "historyUndo"]) {
       expect(goesOnWithRun(open, at(type)), type).toBe(false);
     }
+    // ⌥⌫ over a selection: a DeleteSelectionCommand, no typing step open after it (begin closes
+    // the run), though it says deleteContentBackward (the fifth review's R8, W1, W3, W4, W8).
+    const afterSelectionDeleted = { ...open, open: false, lastType: "deleteContentBackward" };
+    expect(goesOnWithRun(afterSelectionDeleted, at("deleteContentBackward")), "a Backspace after a word delete over a selection").toBe(false);
+    expect(goesOnWithRun(afterSelectionDeleted, at("insertText")), "a letter after one").toBe(false);
+    expect(goesOnWithRun({ ...afterSelectionDeleted, lastType: "deleteContentForward" }, at("insertText")), "a letter after ⌥⌦ over one").toBe(false);
   });
   it("an IME's word, and an insertText no key made, go on at the selection the IME set, the caret not moved: Chromium's step goes on over it (TypingCommand::InsertText)", () => {
     // The fourth review's 982: "l", Delete, then a composition replacing "lo" (3 to 5): one step
@@ -97,6 +103,30 @@ describe("historyKey", () => {
   });
 });
 
+describe("deletesByWordOrLine", () => {
+  const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+  it("on a Mac, Backspace or Delete with ⌥ or ⌘ (measured over a selection: ⌥⌫, ⌥⌦, ⌘⌫), not with Ctrl", () => {
+    for (const [k, mods] of [["Backspace", { altKey: true }], ["Delete", { altKey: true }], ["Backspace", { metaKey: true }], ["Delete", { metaKey: true }], ["Backspace", { altKey: true, shiftKey: true }]]) {
+      expect(deletesByWordOrLine(key(k, mods), true), `${JSON.stringify(mods)} ${k}`).toBe(true);
+    }
+    // Typing over a selection, as Chromium has it (the fifth review's R5, R7, W6): a plain
+    // Backspace or Delete, Ctrl+H, Ctrl+D; and Ctrl+⌫, a Mac's delete by character.
+    for (const [k, mods] of [["Backspace"], ["Delete"], ["Backspace", { shiftKey: true }], ["h", { ctrlKey: true }], ["d", { ctrlKey: true }], ["k", { ctrlKey: true }], ["Backspace", { ctrlKey: true }], ["Backspace", { ctrlKey: true, altKey: true }], ["a", { altKey: true }]]) {
+      expect(deletesByWordOrLine(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(false);
+    }
+  });
+  it("elsewhere Ctrl+Backspace and Ctrl+Delete, Chromium's own (not measured)", () => {
+    expect(deletesByWordOrLine(key("Backspace", { ctrlKey: true }), false)).toBe(true);
+    expect(deletesByWordOrLine(key("Delete", { ctrlKey: true }), false)).toBe(true);
+    for (const [k, mods] of [["Backspace"], ["Delete"], ["Backspace", { altKey: true }], ["Backspace", { metaKey: true }], ["Backspace", { ctrlKey: true, altKey: true }], ["h", { ctrlKey: true }]]) {
+      expect(deletesByWordOrLine(key(k, mods), false), `${JSON.stringify(mods || {})} ${k}`).toBe(false);
+    }
+  });
+  it("a keydown with no key (autofill's) is none", () => {
+    expect(deletesByWordOrLine({ ctrlKey: false, metaKey: false, altKey: true, shiftKey: false }, true)).toBe(false);
+  });
+});
+
 describe("endsStepInPlace", () => {
   const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
   it("on a Mac, the keys measured to end Chromium's typing step where the caret stays", () => {
@@ -142,6 +172,9 @@ describe("endsStepInPlace", () => {
   it("off a Mac, none (not measured: such a key's two steps are taken in one press, never more)", () => {
     for (const k of ["End", "Home", "ArrowDown", "ArrowUp", "PageDown"]) expect(endsStepInPlace(key(k), false), k).toBe(false);
     expect(endsStepInPlace(key("e", { ctrlKey: true }), false)).toBe(false);
+  });
+  it("a keydown with no key (autofill's) is none, and does not throw", () => {
+    expect(endsStepInPlace({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }, true)).toBe(false);
   });
 });
 
@@ -200,11 +233,14 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
   };
   // One change as the page makes it: its beforeinput, Chromium's step, its input. `takenOut`:
   // a node Chromium took out as it made it (an emptied box's <br>), which ends the step it went
-  // on with, not one it began.
-  const change = (inputType, op, { byKey = true, input = true, takenOut = false } = {}) => {
-    runs.begin(inputType, byKey, told());
+  // on with, not one it began. `wordKey`: a key that deletes by word or line made it; over a
+  // selection that is no typing action (a DeleteSelectionCommand: a step of its own, none open
+  // after), though it says a delete by character.
+  const change = (inputType, op, { byKey = true, input = true, takenOut = false, wordKey = false } = {}) => {
+    const selectionDeleted = wordKey && box.anchor != null && box.anchor !== box.caret;
+    runs.begin(inputType, byKey, told(), wordKey);
     const byWordOrLine = /^delete(Word|SoftLine|HardLine)/.test(inputType);
-    const goesOn = open && !byWordOrLine && (inputType !== "deleteContentBackward" || open.last === "backward");
+    const goesOn = open && !selectionDeleted && !byWordOrLine && (inputType !== "deleteContentBackward" || open.last === "backward");
     if (!goesOn) newStep();
     open.last = /^delete\w*Backward$/.test(inputType) ? "backward" : inputType.startsWith("delete") ? "forward" : "insert";
     apply(op);
@@ -213,7 +249,7 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     box.anchor = null;
     open.selAfter = selOf();
     const made = open;
-    if (takenOut && goesOn) open = null;
+    if ((takenOut && goesOn) || selectionDeleted) open = null;
     if (input) runs.changed({ during: takenOut });
     return made;
   };
@@ -229,7 +265,28 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     type(s, how) { for (const ch of s) change("insertText", { at: box.caret, removed: "", inserted: ch }, how); return p; },
     backspace(how) { change("deleteContentBackward", { at: box.caret - 1, removed: box.text[box.caret - 1], inserted: "" }, how); return p; },
     forwardDelete() { change("deleteContentForward", { at: box.caret, removed: box.text[box.caret], inserted: "" }); return p; },
-    wordBackspace() { const at = wordStart(); change("deleteWordBackward", { at, removed: box.text.slice(at, box.caret), inserted: "" }); return p; },
+    // ⌥⌫ at the caret: TypingCommand's, its step open after (the key a word delete's).
+    wordBackspace() { const at = wordStart(); change("deleteWordBackward", { at, removed: box.text.slice(at, box.caret), inserted: "" }, { wordKey: true }); return p; },
+    // A selection made by a key (⇧⌥← from the end: anchor the end): Chromium ends its typing step,
+    // and the box sees the caret read differently.
+    select(anchor, focus) {
+      open = null;
+      box.anchor = anchor;
+      box.caret = focus;
+      runs.settle();
+      runs.caretAt({ start: Math.min(anchor, focus), end: Math.max(anchor, focus) });
+      return p;
+    },
+    // The selection deleted by a key, which says deleteContentBackward or deleteContentForward
+    // either way: a plain Backspace or Delete (Ctrl+H, Ctrl+D) is typing over it
+    // (TypingCommand::DeleteKeyPressed: its step open after), a key that deletes by word or line
+    // (⌥⌫, ⌥⌦, ⌘⌫) is not.
+    deleteSelection(inputType, { wordKey = false } = {}) {
+      const from = Math.min(box.anchor, box.caret);
+      const to = Math.max(box.anchor, box.caret);
+      change(inputType, { at: from, removed: box.text.slice(from, to), inserted: "" }, { wordKey });
+      return p;
+    },
     // A caret key or a click: Chromium ends its typing step. The box sees the caret read
     // differently (as each key goes down and comes up, and as the selection changes); where it
     // stays, a key that ends the step there (End at the end) tells it (endsStepInPlace).
@@ -376,6 +433,62 @@ describe("createTypingRuns: the loop against Chromium's stack", () => {
     expect(p.steps).toEqual(["redo"]);
     expect(p.redo()).toBe("Hello ");
     expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("a delete by word or line over a selection is a step of Chromium's own with none open after: the Backspace or the letter after it is a run of its own, one ⌘Z each (the fifth review's R8, W1, W3, W4)", () => {
+    // R8: " big world", ⇧⌥← ("world", 15 to 10), ⌥⌫, ⌫: Chromium's [" big world"] [⌥⌫] [⌫].
+    const p = page("Hello").type(" big world").select(15, 10).deleteSelection("deleteContentBackward", { wordKey: true }).backspace();
+    expect(p.box.text).toBe("Hello big");
+    expect(p.undo()).toBe("Hello big ");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello big world");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.redo()).toBe("Hello big world");
+    expect(p.redo()).toBe("Hello big ");
+    expect(p.redo()).toBe("Hello big");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+    // W3: ⌥⌦ over it (deleteContentForward), then "x"; W1: ⌥⌫, then "x".
+    for (const type of ["deleteContentForward", "deleteContentBackward"]) {
+      const q = page("Hello").type(" big world").select(15, 10).deleteSelection(type, { wordKey: true }).type("x");
+      expect(q.box.text, type).toBe("Hello big x");
+      expect(q.undo(), type).toBe("Hello big ");
+      expect(q.steps, type).toEqual(["undo"]);
+      expect(q.undo(), type).toBe("Hello big world");
+      expect(q.undo(), type).toBe("Hello");
+      expect(q.field, type).toEqual({ undone: 0, redone: 0 });
+    }
+    // W8: ⌥⌫, a Delete that changes nothing, ⌫: the run stays closed over it.
+    const r = page("Hello").type(" big world").select(15, 10).deleteSelection("deleteContentBackward", { wordKey: true })
+      .noop("deleteContentForward").backspace();
+    expect(r.undo()).toBe("Hello big ");
+    expect(r.undo()).toBe("Hello big world");
+    expect(r.field.undone).toBe(0);
+  });
+
+  it("a plain Backspace or Delete over a selection is typing: the Backspace after a Backspace, and the letter after a Delete, go on with it as Chromium's step does, so no run begins inside it (the fifth review's R5, R7, W6)", () => {
+    // R5 and W6 (Ctrl+H): "abc", ⇧← ×3, ⌫, ⌫, "oabc": [abc] [⌫ ⌫ oabc], the run's start's words
+    // back at its end.
+    const p = page("Hello").type("abc").select(8, 5).deleteSelection("deleteContentBackward").backspace().type("oabc");
+    expect(p.box.text).toBe("Helloabc");
+    expect(p.undo()).toBe("Helloabc");
+    expect(p.steps, "Chromium's one step").toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+    expect(p.redo()).toBe("Helloabc");
+    expect(p.redo()).toBe("Helloabc");
+    expect(p.steps).toEqual(["redo"]);
+    // R7: "abc", ⇧← ×3, Delete, "x", ⌫: [abc] [Delete x] [⌫].
+    const q = page("Hello").type("abc").select(8, 5).deleteSelection("deleteContentForward").type("x").backspace();
+    expect(q.undo()).toBe("Hellox");
+    expect(q.undo()).toBe("Helloabc");
+    expect(q.steps).toEqual(["undo"]);
+    expect(q.undo()).toBe("Hello");
+    expect(q.field.undone).toBe(0);
   });
 
   it("a key that ends Chromium's step where the caret stays (End at the end) ends the run there", () => {

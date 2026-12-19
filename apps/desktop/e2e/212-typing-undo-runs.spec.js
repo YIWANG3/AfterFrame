@@ -7,16 +7,18 @@
 // that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the gallery's Search, the
 // text panel's textarea, any field typed in first), moved the focus there and closed the box (15:
 // with the panel's textarea, steps of the edit too). Now one press takes back a run of typing, and
-// a run begins only where Chromium ends its step (4, 5, 8, 17 to 20, 23): a caret that reads
+// a run begins only where Chromium ends its step (4, 5, 8, 17 to 20, 23, 27): a caret that reads
 // differently (even back), or a key that ends the step where the caret stays (a Mac's End, ⌘→,
-// Ctrl+E, ↓ at the end, ⇧ with them); a Backspace after typing; a delete by word or line; the
+// Ctrl+E, ↓ at the end, ⇧ with them); a Backspace after typing; a delete by word or line, and the
+// change after one over a selection (27: no typing step of Chromium's is open after it); the
 // first keys or IME word after an IME's commit or an insertText no key made. A key or a click that
-// leaves the caret where it is, a forward Delete after typing, a Backspace after a word delete, an
-// IME's word over a range it selects go on, as in Chromium, so a press does not take a step past
-// the run's start, the field's, where the floor's words come back inside Chromium's step (8, 17,
-// 18, 23). With nothing of its own left it does nothing (1, 8 to 18, 21 to 25; 14: a key that
-// changes nothing is no step to take back; 22: a long session, back to where the box began; 25: a
-// long text past what the box keeps, its redo kept).
+// leaves the caret where it is, a forward Delete after typing, a Backspace after a word delete or
+// after a plain Backspace over a selection, an IME's word over a range it selects go on, as in
+// Chromium, so a press does not take a step past the run's start, the field's, where the floor's
+// words come back inside Chromium's step (8, 17, 18, 23, 27). With nothing of its own left it
+// does nothing (1, 8 to 18, 21 to 25, 27; 14: a key that changes nothing is no step to take back;
+// 22: a long session, back to where the box began; 25: a long text past what the box keeps, its
+// redo kept).
 // Edit › Redo still works (3, 12, 13): Chromium's own undo still takes every step. Chromium sends no
 // beforeinput for some steps (one with two Backspaces in it), so the keys are taken as they go down
 // (7), and Edit › Undo of such a step is Chromium's, the box going on from where it left it (13).
@@ -49,8 +51,11 @@ const press = (key) => ctx.window.keyboard.press(key);
 const type = (s) => ctx.window.keyboard.type(s);
 const UNDO = "ControlOrMeta+z";
 const REDO = "ControlOrMeta+Shift+z";
-// A delete of the word before the caret: ⌥⌫ on a Mac, Ctrl+Backspace elsewhere.
+// A delete of the word before the caret: ⌥⌫ on a Mac, Ctrl+Backspace elsewhere; after it, ⌥⌦ and
+// Ctrl+Delete. The word before the caret selected: ⇧⌥←, Ctrl+⇧←.
 const WORD_BACK = process.platform === "darwin" ? "Alt+Backspace" : "Control+Backspace";
+const WORD_FORWARD = process.platform === "darwin" ? "Alt+Delete" : "Control+Delete";
+const SELECT_WORD_BACK = process.platform === "darwin" ? "Alt+Shift+ArrowLeft" : "Control+Shift+ArrowLeft";
 const note = (s) => console.log(`[212] ${s}`);
 // Something taken out of the page away from the box, as a job's card going is.
 const removeANode = () => ctx.window.evaluate(() => document.body.appendChild(document.createElement("i")).remove());
@@ -892,4 +897,45 @@ test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's st
   await expectBox(typed, before, "⇧⌘Z, three steps");
   expect(await drawn(), "⇧⌘Z: the draft").toBe(typed);
   expect(await apartFromWhole(), "⇧⌘Z: the line shaped whole").toBeLessThan(0.01);
+});
+
+// ── a delete by word or line over a selection (the fifth review's S1) ──────────────────────
+
+test("27: a delete by word or line over a selection is a step of Chromium's own with none open after it: the ⌫ or the letter after it is a run of its own; after a plain ⌫ over one, the ⌫ goes on, as in Chromium", async () => {
+  await withText();
+  // " big world", "world" selected (10 to 15), deleted by word (its beforeinput says
+  // deleteContentBackward), ⌫: Chromium's [" big world"] [the delete] [⌫] (the fifth review's
+  // R8; one ⌘Z took the last two on 99f95c0f).
+  const back = (typed) => [[UNDO, "Hello big "], [UNDO, "Hello big world"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello big world"], [REDO, "Hello big "], [REDO, typed]];
+  await underField("a word selected, deleted by word, then ⌫", async () => {
+    await type(" big world");
+    await press(SELECT_WORD_BACK);
+    await press(WORD_BACK);
+    await press("Backspace");
+  }, "Hello big", back("Hello big"));
+  // Forward (deleteContentForward), then a letter (W3).
+  await underField("a word selected, deleted by word forward, then x", async () => {
+    await type(" big world");
+    await press(SELECT_WORD_BACK);
+    await press(WORD_FORWARD);
+    await type("x");
+  }, "Hello big x", back("Hello big x"));
+  // A Mac's ⌘⌫, a delete to the line's start (W4).
+  if (process.platform === "darwin") {
+    await underField("a word selected, ⌘⌫, then ⌫", async () => {
+      await type(" big world");
+      await press(SELECT_WORD_BACK);
+      await press("Meta+Backspace");
+      await press("Backspace");
+    }, "Hello big", back("Hello big"));
+  }
+  // A plain ⌫ over it is typing (TypingCommand::DeleteKeyPressed), and the ⌫ after it goes on:
+  // one step of Chromium's (the fifth review's W6 and R5). A run begun at the second ⌫ would be
+  // one inside that step.
+  await underField("a word selected, ⌫, then ⌫", async () => {
+    await type(" big world");
+    await press(SELECT_WORD_BACK);
+    await press("Backspace");
+    await press("Backspace");
+  }, "Hello big", [[UNDO, "Hello big world"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello big world"], [REDO, "Hello big"], [REDO, "Hello big"]]);
 });

@@ -16,12 +16,12 @@
 // Chromium's steps begin: at a run's start, and after a node taken out of the page (a
 // MutationObserver), so each step is looked for where it should land, its words the check.
 // After each step the box must have had an input of it and nothing else, and its words must be
-// some it had since it got the focus. The loop never takes a step at the words the box got the
-// focus with, and a change no input made (a script's) becomes that floor. A run begins only
-// where Chromium ends its step (goesOnWithRun, endsStepInPlace): one that began inside a step of
-// Chromium's could have the loop take a step past the run, another field's, where that step
-// brings back words the box had at the run's start (locate). That step is seen and the loop
-// stops, but it was taken.
+// some it had since it got the focus. The loop never takes a step at the floor (where the box
+// was as it got the focus), and a change no input made (a script's) becomes that floor. A run
+// begins only where Chromium ends its step (goesOnWithRun, endsStepInPlace, deletesByWordOrLine):
+// one that began inside a step of Chromium's could have the loop take a step past the run,
+// another field's, where that step brings back words the box had at the run's start (locate).
+// That step is seen and the loop stops, but it was taken.
 // What starts one:
 // - The keys, as they go down: ⌘Z and ⇧⌘Z on a Mac (the Edit menu's), Ctrl+Z, Ctrl+Y and
 //   Ctrl+Shift+Z elsewhere (Chromium's own). Cancelled there, Chromium never runs its undo.
@@ -32,8 +32,10 @@
 // Where a press can still reach another field: Edit › Undo / Redo of such a step of a field's
 // (Chromium's own); a run start the box has where Chromium's step goes on, when that step brings
 // back the words of the run's start (a caret a script moved, End or Home on a page that scrolls,
-// a change with no beforeinput: none measured to do it); and a drop from another field, one step
-// of Chromium's over both (not run). Only in Blink: Safari's and Firefox's undo were not checked.
+// a change with no beforeinput, a Mac's press-and-hold accent picked by its number key if that
+// is a key's insertText over the range the input method set: none measured to do it); and a drop
+// from another field, one step of Chromium's over both (not run). Only in Blink: Safari's and
+// Firefox's undo were not checked.
 
 const HISTORY = new Set(["historyUndo", "historyRedo"]);
 // A yank (a Mac's Ctrl+Y) is typed in as an insertText is (Editor::InsertTextWithoutSendingTextEvent).
@@ -68,7 +70,11 @@ const CLOSED = Object.freeze({ open: false, caret: null, lastType: null, moved: 
  * to it; measured, a composition's). A drag-move's drop goes on with its delete: Chromium makes
  * the two one step (Editor::AppliedEditing; read in its source, not run). A delete by word or
  * line never goes on, nor does a paste, another drop, a cut or a replacement (each a run of its
- * own).
+ * own). Nor does anything after a delete by word or line over a selection (⌥⌫, ⌥⌦ or ⌘⌫ over
+ * one): Chromium makes it no typing step but a DeleteSelectionCommand, and leaves none open,
+ * though its inputType says a delete by character; `begin` closes the run after it
+ * (deletesByWordOrLine). A plain Backspace or Delete over one (Ctrl+H and Ctrl+D too) is typing,
+ * and goes on as any delete does (measured for Backspace, Delete and Ctrl+H).
  * @param {typeof CLOSED} run what the last change left
  * @param {{ inputType: string, sel: { start: number, end: number } | null, byKey?: boolean }} change
  *   the change about to be made, the selection it is made at, and whether a key made it
@@ -287,11 +293,19 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   return {
     reset,
     // A change about to be made (its beforeinput, or an IME's compositionstart), whether a key
-    // made it, and whether a node was taken out of the page since the change before.
-    begin(inputType, byKey, takenOut = false) {
+    // made it, whether a node was taken out of the page since the change before, and whether a
+    // key that deletes by word or line made it (deletesByWordOrLine).
+    begin(inputType, byKey, takenOut = false, byWordKey = false) {
       settle();
       // After an undo or a redo the run is closed (walk, followed), so the rule begins one.
       const before = read();
+      // Such a key's delete of a selection: no typing step of Chromium's is open after it (a
+      // DeleteSelectionCommand), though it says a delete by character (measured: ⌥⌫, ⌥⌦, ⌘⌫).
+      // One that says a delete by word or line is left open, as TypingCommand's at a caret is
+      // (the safe way where Chromium saw no selection: closing a run it goes on with could
+      // begin one inside its step).
+      const selectionDeleted = byWordKey && !!before.sel && before.sel.start !== before.sel.end
+        && (inputType === "deleteContentBackward" || inputType === "deleteContentForward");
       // A drag-move's drop is in its delete's step whatever was taken out between them.
       const dropped = run.lastType === "deleteByDrag" && inputType === "insertFromDrop";
       pending = {
@@ -303,7 +317,7 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
         prev: run,
       };
       closed = false;
-      run = { ...CLOSED, open: isTyping(inputType), lastType: inputType };
+      run = { ...CLOSED, open: isTyping(inputType) && !selectionDeleted, lastType: inputType };
     },
     // A change's input, and whether a node was taken out since it began: before Chromium made
     // it (another beforeinput listener's: Chromium's step ended before it) or as Chromium made
@@ -404,8 +418,26 @@ const MAC_IN_PLACE = new Set([
  */
 export function endsStepInPlace(e, mac) {
   if (!mac) return false;
-  const name = `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.metaKey ? "Meta+" : ""}${e.shiftKey ? "Shift+" : ""}${e.key.length === 1 ? e.key.toLowerCase() : e.key}`;
+  const key = e.key ?? "";
+  const name = `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.metaKey ? "Meta+" : ""}${e.shiftKey ? "Shift+" : ""}${key.length === 1 ? key.toLowerCase() : key}`;
   return MAC_IN_PLACE.has(name);
+}
+
+/**
+ * Whether a key going down deletes by word or line: on a Mac, Backspace or Delete with ⌥ or ⌘
+ * (⌥⌫, ⌥⌦, ⌘⌫; not with Ctrl, a Mac's Ctrl+⌫ deletes by character); elsewhere Ctrl+Backspace
+ * or Ctrl+Delete (Chromium's DeleteWordBackward and DeleteWordForward). Over a selection
+ * Chromium deletes it as no typing action (Editor::DeleteWithDirection, is_typing_action false:
+ * a DeleteSelectionCommand) and leaves no typing step open, though its beforeinput says
+ * deleteContentBackward or deleteContentForward (measured on a Mac for ⌥⌫, ⌥⌦ and ⌘⌫; read in
+ * Chromium's source elsewhere).
+ * @param {{ key?: string, ctrlKey: boolean, metaKey: boolean, altKey: boolean }} e
+ * @param {boolean} mac
+ * @returns {boolean}
+ */
+export function deletesByWordOrLine(e, mac) {
+  if (e.key !== "Backspace" && e.key !== "Delete") return false;
+  return mac ? (e.altKey || e.metaKey) && !e.ctrlKey : e.ctrlKey && !e.altKey && !e.metaKey;
 }
 
 // Blink's (Chrome, Edge, Electron): what this follows is Chromium's (its typing steps, its
@@ -470,6 +502,9 @@ export function attachTypingUndo(el) {
   // typing, one without (an IME's commit, a tool's) is not. Cleared by that change or by the
   // key coming up, not by a timer: a key's input can come after a timer queued before it.
   let keyed = false;
+  // A key that deletes by word or line went down (deletesByWordOrLine), cleared as `keyed` is.
+  // Kept apart from it: ⌘⌫ is one, and ⌘ clears `keyed`.
+  let wordKey = false;
   let commitTimer = null;
   // A node taken out of the page ends Chromium's typing step (FrameSelection::NodeWillBeRemoved),
   // but not while an IME composes (TypingCommand::CloseTypingIfNeeded keeps it then), and none
@@ -514,9 +549,11 @@ export function attachTypingUndo(el) {
       if (!e.isComposing && endsStepInPlace(e, mac)) inPlace = e;
       // Not a shortcut (⌘, or Ctrl without Alt: Ctrl+Alt is AltGr's letters on Windows).
       keyed = !e.isComposing && !e.metaKey && !(e.ctrlKey && !e.altKey);
+      wordKey = !e.isComposing && deletesByWordOrLine(e, mac);
     },
     keyup() {
       keyed = false;
+      wordKey = false;
       if (focused()) caret();
     },
     // A click: the caret as it comes up (a click away and back is two moves before the first
@@ -544,8 +581,9 @@ export function attachTypingUndo(el) {
       }
       if (e.target !== el || composing || e.isComposing) return;
       caret();
-      runs.begin(e.inputType, keyed, takenOutSince());
+      runs.begin(e.inputType, keyed, takenOutSince(), wordKey);
       keyed = false;
+      wordKey = false;
     },
     input(e) {
       if (!focused() || e.target !== el || stepping || !e.isTrusted) return;
