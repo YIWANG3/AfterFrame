@@ -143,10 +143,17 @@ async function put(layer) {
   await backdoor("waitForRender");
 }
 
+// The card a Save As puts up once it is done, naming its file (58's). It comes after the
+// gallery's refresh, which the save does not wait for (App's onSaveComplete): a test that
+// went on once the file was there dismissed the cards before this one came, and it was up
+// for its 20 s where there was to be none (main at 4196db78, 199 on a Mac runner).
+const savedCard = (file) => toast(/^Saved/).filter({ hasText: path.basename(file) });
+
 async function saveTo(name) {
   const file = path.join(tmp, name);
   await backdoor("saveAs", file);
   await expect.poll(() => fs.existsSync(file), { timeout: 30_000 }).toBe(true);
+  await expect(savedCard(file)).toHaveCount(1, { timeout: 30_000 });
   await expect(toast("Save failed")).toHaveCount(0);
   return file;
 }
