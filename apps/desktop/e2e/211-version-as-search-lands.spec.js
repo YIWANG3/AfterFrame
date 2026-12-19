@@ -24,7 +24,7 @@
 const { test, expect } = require("@playwright/test");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { launchApp, closeApp } = require("./helpers/app");
+const { launchApp, closeApp, showContactSheet } = require("./helpers/app");
 const { devPython } = require("../electron/sidecar/transport");
 
 // The app on the version-navigation catalog, its browse handler wrapped:
@@ -228,10 +228,7 @@ test.describe("A version clicked in the contact sheet as a Refresh lands", () =>
     await link("navigation-0399").click();
     await expectRevealed("navigation-0399", "nav-0399.jpg");
     // The contact sheet loads every photo at once, and no more as it scrolls.
-    const slider = ctx.window.getByLabel("Thumbnail size");
-    await slider.fill("64");
-    await slider.blur();
-    await expect(ctx.window.getByTestId("contact-sheet")).toBeVisible();
+    await showContactSheet(ctx.window);
     await expect(gallery()).toHaveAttribute("data-count", "414");
     await expect(gallery()).toHaveAttribute("data-primary", "navigation-0399");
     // There a full Refresh reads the whole library's index again.
