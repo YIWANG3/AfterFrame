@@ -1698,7 +1698,12 @@ export default function EditorOverlay({
       <div
         ref={viewportRef}
         data-editor-viewport="true"
-        className="relative min-h-0 flex-1 overflow-hidden bg-app"
+        // clip, not hidden: only the view transform moves the stage. A hidden box is still
+        // a scroll box, which the browser scrolls by itself to bring a caret into sight: a
+        // text typed or arrowed past the edge slid every layer aside, and they stayed there
+        // until the editor closed. clip cuts off the same overflow and cannot be scrolled,
+        // as the body cannot (index.css).
+        className="relative min-h-0 flex-1 overflow-clip bg-app"
         style={{ cursor: spacePressed && beginPan ? "grab" : panning ? "grabbing" : "default" }}
         onPointerDown={spacePressed ? beginPan : undefined}
         onPointerMove={viewportPointerMove}
