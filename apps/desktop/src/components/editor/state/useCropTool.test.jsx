@@ -98,6 +98,7 @@ describe("commitTurn", () => {
 // On the editor's own history, with the hooks as the editor calls them.
 const transformed = { ...previewSource };
 const photoOf = ({ width, height }) => ({ s1: { w: width, h: height }, source: null });
+const applied = []; // what the crop tool gave the history with each state it applied
 function Editor({ open, size = viewportSize, source = previewSource }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
@@ -113,7 +114,11 @@ function Editor({ open, size = viewportSize, source = previewSource }) {
   const crop = useCropTool({
     open, previewSource: source, transformedPreview, viewportSize: size, placement: getBasePlacement(size, transformedPreview),
     viewportRef: { current: null }, editorStateRef, cropViewRef: view.cropViewRef, setCropView: view.setCropView,
-    pointFromClient: (x, y) => ({ x, y }), apply, record, recordGeometry, geometryRef, editRef,
+    pointFromClient: (x, y) => ({ x, y }), record, recordGeometry, geometryRef, editRef,
+    apply: (next, options) => {
+      applied.push(options);
+      apply(next, options);
+    },
     commitCurrent: () => {
       calls.push("commit");
       edits.commitCurrent();
@@ -430,6 +435,27 @@ for (const mode of ["plain", "StrictMode"]) {
       move(760, 400);
       release(760, 400);
       expect(at()).toEqual([1, 2]);
+    });
+
+    // A camera's margins are worked out from the document the drag began on
+    // (transition.writeState): once another rendition has come, from the one on that.
+    it("another rendition of the photo: the moves after it go by the document on that", () => {
+      for (const begin of Object.values(press)) {
+        openEmbedded();
+        const began = result.editRef.current.doc;
+        applied.length = 0;
+        begin();
+        move(780, 400);
+        swap();
+        const carried = result.editRef.current.doc;
+        expect(carried).not.toBe(began);
+        move(770, 400);
+        move(760, 400);
+        release(760, 400);
+        expect(applied.length).toBe(3);
+        expect(applied[0].from).toBe(began);
+        for (const { from } of applied.slice(1)) expect(from).toBe(carried);
+      }
     });
 
     it("a 1:1 crop is 1:1 on the other rendition, by a handle too", () => {

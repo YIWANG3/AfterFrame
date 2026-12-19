@@ -1354,6 +1354,27 @@ describe("a frame around a camera", () => {
     expectInUnits(h.live.doc, units);
   });
 
+  // A RAW's own rendition that comes in the middle of the drag: the crop tool goes on from
+  // the state carried over to it (useCarriedCrop), and from the document on it. Its second
+  // move has the margins of neither the live document nor the step.
+  it("dragged while another rendition comes in has the margins it began with in the camera's units", () => {
+    const [jpeg, raw] = [{ w: 5328, h: 4000 }, { w: 6000, h: 4000 }];
+    framed(jpeg, "camera-screen-stack");
+    h.record(withTop(h.state, 0.2));
+    const [index, units] = [h.index, inUnits(h.live.doc)];
+    let [state, from] = [cloneState(h.state), h.live.doc];
+    h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...WIDER[0] } }, { from });
+    carryTo(raw, jpeg);
+    h.setPhoto({ s1: raw, source: { assetId: 1, path: "/a.jpg" } });
+    [state, from] = [cloneState(h.state), h.live.doc];
+    for (const crop of [{ w: 0.6, h: 0.35 }, { w: 0.7, h: 0.5 }, { w: 0.8, h: 0.4 }]) {
+      h.apply({ ...state, crop: { ...state.crop, ...crop } }, { stash: false, from });
+    }
+    h.commitCurrent();
+    expect(h.index).toBe(index + 1);
+    expectInUnits(h.live.doc, units);
+  });
+
   it("dragged there and back is no step, with the very margins of the step", () => {
     framed();
     h.commitLayers([text("a")]);
