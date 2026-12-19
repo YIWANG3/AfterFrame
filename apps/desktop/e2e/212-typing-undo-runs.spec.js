@@ -5,13 +5,14 @@
 // keys typed since (6: an import between two runs of keys left "Hello wor"). And with nothing of
 // the box's own on that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the
 // gallery's Search, the text panel's textarea, any field typed in first), moved the focus there
-// and closed the box (13: with the panel's textarea, steps of the edit too). Now one press takes
-// back a run of typing, Chromium's own boundaries kept (a caret move, even back; a delete after
-// typing; the first keys after an IME's commit or an insertText no key made), and never anything
-// outside the box: with nothing of its own left it does nothing (1, 7 to 14). Edit › Redo still
-// works (3, 11, 12): Chromium's own undo still takes every step. Chromium sends no beforeinput for
-// some steps (12: one with two Backspaces in it), so the keys are taken as they go down, and
-// Edit › Undo of such a step is Chromium's, the box going on from where it left it.
+// and closed the box (15: with the panel's textarea, steps of the edit too). Now one press takes
+// back a run of typing, Chromium's own boundaries kept (a caret move, even back or nowhere; a
+// delete after typing; the first keys or IME word after an IME's commit or an insertText no key
+// made), and never anything outside the box: with nothing of its own left it does nothing (1, 8
+// to 16; 14: a key that changes nothing is no step to take back). Edit › Redo still works (3, 12,
+// 13): Chromium's own undo still takes every step. Chromium sends no beforeinput for some steps
+// (one with two Backspaces in it), so the keys are taken as they go down (7), and Edit › Undo of
+// such a step is Chromium's, the box going on from where it left it (13).
 // Edit › Undo / Redo are their menu roles as run (webContents.undo / redo).
 
 const fs = require("node:fs");
@@ -46,7 +47,7 @@ const note = (s) => console.log(`[212] ${s}`);
 const removeANode = () => ctx.window.evaluate(() => document.body.appendChild(document.createElement("i")).remove());
 
 // A field outside the editor, typed in before the box: its steps are on Chromium's one stack
-// under the box's (as the gallery's Search's are, 13).
+// under the box's (as the gallery's Search's are, 16).
 const FIELD = "typing-undo-field";
 const fieldValue = () => ctx.window.evaluate((id) => document.getElementById(id).value, FIELD);
 async function typeInField(s, { thenUndo = false } = {}) {
@@ -249,7 +250,7 @@ test("3: Edit › Undo takes back a run a node split, Edit › Redo puts it back
   await expectBox("Hello world", before, "Edit › Redo again");
 });
 
-test("4: Chromium's own boundaries stay: arrows away and back, Backspace after typing, an insertText no key made, an IME's commit", async () => {
+test("4: Chromium's own boundaries stay: arrows away and back, Backspace after typing, an insertText no key made, an IME's commit, two IME words", async () => {
   const before = await enter();
   const cdp = await ctx.window.context().newCDPSession(ctx.window);
   await type("abc");
@@ -264,26 +265,33 @@ test("4: Chromium's own boundaries stay: arrows away and back, Backspace after t
   // CDP's insertText is an IME's commit to Chromium, not a paste.
   await cdp.send("Input.insertText", { text: "PASTE" });
   await type("kl");
-  for (const s of ["n", "ni", "ni h", "ni ha", "ni hao"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
-  await cdp.send("Input.insertText", { text: "你好" });
+  const compose = async (steps, words) => {
+    for (const s of steps) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+    await cdp.send("Input.insertText", { text: words });
+  };
+  await compose(["n", "ni", "ni h", "ni ha", "ni hao"], "你好");
+  // A second word right after the first: a step of its own to Chromium (for pinyin, each word
+  // is a composition).
+  await compose(["s", "sh", "shi", "shi j", "shi jie"], "世界");
   await type("mn");
   await cdp.detach();
-  await expectBox("HelloabcdghijPASTEkl你好mn", before, "typed");
-  // As Chromium has them with nothing taken out of the page (the typing lane's census, U3).
-  const runs = ["HelloabcdghijPASTEkl你好", "HelloabcdghijPASTE", "Helloabcdef", "Helloabc", "Hello"];
+  await expectBox("HelloabcdghijPASTEkl你好世界mn", before, "typed");
+  // As Chromium has them with nothing taken out of the page (the typing lane's census, U3; the
+  // second IME word, the review's C1).
+  const runs = ["HelloabcdghijPASTEkl你好世界", "HelloabcdghijPASTEkl你好", "HelloabcdghijPASTE", "Helloabcdef", "Helloabc", "Hello"];
   for (const words of runs) {
     await press(UNDO);
     await expectBox(words, before, "⌘Z");
   }
   await press(UNDO);
   await expectBox("Hello", before, "⌘Z: nothing more");
-  for (const words of [...runs.slice(0, -1).reverse(), "HelloabcdghijPASTEkl你好mn"]) {
+  for (const words of [...runs.slice(0, -1).reverse(), "HelloabcdghijPASTEkl你好世界mn"]) {
     await press(REDO);
     await expectBox(words, before, "⇧⌘Z");
   }
 });
 
-test("5: a Mac's Ctrl+B and Ctrl+F take the caret away and back: a run's end, as Chromium has it", async () => {
+test("5: a Mac's Ctrl+B and Ctrl+F take the caret away and back, Ctrl+E at the end leaves it where it is: a run's end each, as Chromium has it", async () => {
   test.skip(process.platform !== "darwin", "a Mac's own caret keys");
   const before = await enter();
   await type("abc");
@@ -292,7 +300,12 @@ test("5: a Mac's Ctrl+B and Ctrl+F take the caret away and back: a run's end, as
   await type("de");
   await removeANode();
   await type("fg");
-  await expectBox("Helloabcdefg", before, "typed");
+  // Already at the end: the caret reads the same as the key goes down and comes up.
+  await press("Control+e");
+  await type("hi");
+  await expectBox("Helloabcdefghi", before, "typed");
+  await press(UNDO);
+  await expectBox("Helloabcdefg", before, "⌘Z: \"hi\", after Ctrl+E");
   await press(UNDO);
   await expectBox("Helloabc", before, "⌘Z: \"de\" and \"fg\", one run a node split");
   await press(UNDO);
@@ -322,9 +335,31 @@ test("6: an import that starts and ends between two runs of keys: one ⌘Z takes
   await expectBox("Hello", before, "⌘Z: nothing more");
 });
 
+test("7: a run of Backspaces a node split, its top step two Backspaces (Chromium sends no beforeinput for it): one ⌘Z takes the run back", async () => {
+  const before = await enter();
+  await type(" world");
+  await press("ArrowLeft");
+  await press("ArrowRight");
+  await press("Backspace");
+  await removeANode();
+  await press("Backspace");
+  await press("Backspace");
+  await expectBox("Hello wo", before, "deleted");
+  // Taken as the key goes down: Chromium's own undo of the [Backspace Backspace] step, which no
+  // beforeinput announces, would take just that step ("Hello worl").
+  await press(UNDO);
+  await expectBox("Hello world", before, "⌘Z: the three Backspaces, one run a node split");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: the typing");
+  await press(REDO);
+  await expectBox("Hello world", before, "⇧⌘Z: the typing");
+  await press(REDO);
+  await expectBox("Hello wo", before, "⇧⌘Z: the three Backspaces");
+});
+
 // ── with another field typed in first (its steps under the box's on Chromium's stack) ─────
 
-test("7: a run start Chromium never stops at (a click in the box whose pointerdown is taken): ⌘Z takes Chromium's step, stops, and never the field's", async () => {
+test("8: a run start Chromium never stops at (a click in the box whose pointerdown is taken): ⌘Z takes Chromium's step, stops, and never the field's", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -339,10 +374,13 @@ test("7: a run start Chromium never stops at (a click in the box whose pointerdo
   await expectBox("Hello", before, "⌘Z: Chromium's one step, past the run's start");
   await press(UNDO);
   await expectBox("Hello", before, "⌘Z: nothing more");
+  // Landed past the run's start, still on the box's snapshots: the redo puts the step back whole.
+  await press(REDO);
+  await expectBox("Hello world", before, "⇧⌘Z: Chromium's one step back");
   expect(await fieldValue(), "the field as it was").toBe(field);
 });
 
-test("8: Edit › Undo in a box with nothing typed, another field's step on top: nothing", async () => {
+test("9: Edit › Undo in a box with nothing typed, another field's step on top: nothing", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -351,7 +389,7 @@ test("8: Edit › Undo in a box with nothing typed, another field's step on top:
   expect(await fieldValue()).toBe(field);
 });
 
-test("9: typed, Edit › Undo three times: the typing, then nothing; the field kept", async () => {
+test("10: typed, Edit › Undo three times: the typing, then nothing; the field kept", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -367,7 +405,7 @@ test("9: typed, Edit › Undo three times: the typing, then nothing; the field k
   expect(await fieldValue()).toBe(field);
 });
 
-test("10: another field's step on the redo side: Edit › Redo and ⇧⌘Z in a box with nothing typed do nothing", async () => {
+test("11: another field's step on the redo side: Edit › Redo and ⇧⌘Z in a box with nothing typed do nothing", async () => {
   await typeInField("abc", { thenUndo: true });
   const field = await fieldValue();
   const before = await enter();
@@ -378,7 +416,7 @@ test("10: another field's step on the redo side: Edit › Redo and ⇧⌘Z in a 
   expect(await fieldValue()).toBe(field);
 });
 
-test("11: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then nothing", async () => {
+test("12: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then nothing", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -394,7 +432,7 @@ test("11: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then
   expect(await fieldValue()).toBe(field);
 });
 
-test("12: Edit › Undo of a step Chromium sends no beforeinput for (two Backspaces in it): Chromium takes it, the box goes on from there", async () => {
+test("13: Edit › Undo of a step Chromium sends no beforeinput for (two Backspaces in it): Chromium takes it, the box goes on from there", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -419,9 +457,47 @@ test("12: Edit › Undo of a step Chromium sends no beforeinput for (two Backspa
   expect(await fieldValue()).toBe(field);
 });
 
+test("14: a key that changes nothing (Backspace at the start, Delete at the end) is no step to take back: ⌘Z does nothing, the field kept; after an undo, ⇧⌘Z still redoes; in a run, the run goes on", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await press("Home");
+  await press("Backspace");
+  await press(UNDO);
+  await expectBox("Hello", before, "Backspace at the start, ⌘Z");
+  await press("End");
+  await press("Delete");
+  await press(UNDO);
+  await expectBox("Hello", before, "Delete at the end, ⌘Z");
+  await press("Delete");
+  await menu("undo");
+  await expectBox("Hello", before, "Delete at the end, Edit › Undo");
+  await type(" world");
+  await press(UNDO);
+  await expectBox("Hello", before, "typed, ⌘Z");
+  await press("Home");
+  await press("Backspace");
+  await press(UNDO);
+  await expectBox("Hello", before, "Backspace at the start, ⌘Z");
+  await press(REDO);
+  await expectBox("Hello world", before, "⇧⌘Z: the typing back");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z");
+  // Chromium's typing step stays open over such a key: only the node splits the run.
+  await press("End");
+  await type("ab");
+  await removeANode();
+  await press("Delete");
+  await type("c");
+  await expectBox("Helloabc", before, "typed");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: \"ab\" and \"c\", one run a node split, a Delete at the end in it");
+  expect(await fieldValue(), "the field as it was").toBe(field);
+});
+
 // ── the app's own fields ─────────────────────────────────────────────────────────────────
 
-test("13: the text panel's textarea typed in, then the box: ⌘Z past the box's typing moves no focus and makes no step", async () => {
+test("15: the text panel's textarea typed in, then the box: ⌘Z past the box's typing moves no focus and makes no step", async () => {
   await withText();
   await backdoor("selectLayers", ["words"]);
   const start = await steps();
@@ -445,7 +521,7 @@ test("13: the text panel's textarea typed in, then the box: ⌘Z past the box's 
   expect(await wordsOf()).toBe("Hello there");
 });
 
-test("14: the gallery's Search typed in before the editor opens: ⌘Z in a box with nothing typed does nothing; Search and the focus kept", async () => {
+test("16: the gallery's Search typed in before the editor opens: ⌘Z in a box with nothing typed does nothing; Search and the focus kept", async () => {
   const search = ctx.window.locator('input[placeholder="Search"]').first();
   await search.click();
   await type("grey");

@@ -41,8 +41,8 @@ const CLOSED = Object.freeze({ open: false, caret: null, lastType: null, moved: 
  * makes (a node taken out of the page) are merged. A run goes on while the change is typing
  * (an insertText, a line break, an IME's composition, a delete) at the caret the last change
  * left, and none of these came between: the caret moved (even back), a delete after something
- * other than the same delete, typing after an IME's commit or after an insertText no key made.
- * A paste, a drop, a cut or a replacement is a run of its own.
+ * other than the same delete, typing (an IME's next word too) after an IME's commit or after an
+ * insertText no key made. A paste, a drop, a cut or a replacement is a run of its own.
  * @param {typeof CLOSED} run what the last change left
  * @param {{ inputType: string, sel: { start: number, end: number } | null }} change the
  *   change about to be made, and the selection it is made at
@@ -52,7 +52,7 @@ export function goesOnWithRun(run, { inputType, sel }) {
   if (!run.open || !isTyping(inputType)) return false;
   if (!sel || sel.start !== sel.end || sel.start !== run.caret || run.moved) return false;
   if (isDelete(inputType)) return inputType === run.lastType;
-  return inputType === "insertCompositionText" || !run.afterCommit;
+  return !run.afterCommit;
 }
 
 const sameSel = (a, b) => !!a && !!b && a.start === b.start && a.end === b.end;
@@ -76,7 +76,11 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
   let pos; // where in hist the box is
   let starts; // where in hist a run begins: the change from hist[s] to hist[s + 1] began one
   let run; // what the last change left (CLOSED, goesOnWithRun's)
-  let pending; // the change in flight ({ commit }), its snapshot not taken yet
+  // The change in flight, its snapshot not taken yet: what the box held as it began (before),
+  // whether it begins a run (start), whether it is an IME's commit or an insertText no key made
+  // (commit), whether it is an IME's composition (composition: its inputs are not heard), and
+  // the run as it was before it (prev).
+  let pending;
 
   // What the box holds now becomes the floor: as it gets the focus, and once what it holds is
   // nothing the snapshots know.
@@ -88,14 +92,19 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
     pending = null;
   };
 
-  const record = () => {
-    const commit = pending?.commit ?? false;
+  // The change in flight is in: what it took the box from, where it began a run, and what the
+  // box holds now. Only now does what was undone go (a change after an undo), so a key that
+  // changes nothing keeps the redo, as Chromium does.
+  const record = (change) => {
     pending = null;
+    hist.length = pos + 1;
+    if (change.before) hist[pos] = change.before;
+    starts = starts.filter((s) => s < pos);
+    if (change.start) starts.push(pos);
     pos += 1;
     hist[pos] = read();
-    hist.length = pos + 1;
     const { sel } = hist[pos];
-    run = { ...run, caret: sel && sel.start === sel.end ? sel.end : null, afterCommit: commit };
+    run = { ...run, caret: sel && sel.start === sel.end ? sel.end : null, afterCommit: !!change.commit };
     if (hist.length > limit) {
       const drop = hist.length - limit;
       hist = hist.slice(drop);
@@ -104,11 +113,20 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
     }
   };
 
-  // The change in flight is done (its input came; an IME's commit, a task on; or the next
-  // change begins first, its input never seen). Then what the box holds must be what was last
-  // seen, or a script wrote into it: that becomes the floor, never undone past.
+  // The change in flight is done: its input came (recorded then), an IME's commit a task on,
+  // or the next change begins first. An IME's composition is recorded here (its inputs are
+  // not heard). Any other whose input never came changed nothing (Backspace with nothing
+  // before the caret, Delete at the end): Chromium made no step for it and kept its typing
+  // step open over it (measured), so it leaves no snapshot (one a step would be taken for,
+  // another field's) and the run is as it was, a caret move since kept. Then what the box
+  // holds must be what was last seen, or a script wrote into it: that becomes the floor, never
+  // undone past.
   const settle = () => {
-    if (pending) record();
+    if (pending?.composition) record(pending);
+    else if (pending) {
+      run = { ...pending.prev, moved: pending.prev.moved || run.moved };
+      pending = null;
+    }
     if (read().text !== hist[pos].text) reset();
   };
 
@@ -142,6 +160,9 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
   const targetOf = (dir) => (dir < 0
     ? starts.reduce((t, s) => (s < pos && s > t ? s : t), 0)
     : starts.reduce((t, s) => (s > pos && s < t ? s : t), hist.length - 1));
+  // Nothing to take: the loop would not run (it runs only while pos is past target, and no
+  // target is below the floor or above the last change). Returned before `run` is closed, so a
+  // press that takes nothing leaves the run as it was (Chromium never saw the key).
   const atEnd = (dir) => (dir < 0 ? pos === 0 : pos >= hist.length - 1);
 
   const walk = (dir) => {
@@ -167,29 +188,24 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
     // a key made it.
     begin(inputType, byKey) {
       settle();
-      if (pos < hist.length - 1) {
-        hist.length = pos + 1; // typed after an undo: what was undone goes
-        run = CLOSED;
-      }
-      starts = starts.filter((s) => s < pos);
-      hist[pos] = read();
-      if (!rule(run, { inputType, sel: hist[pos].sel })) starts.push(pos);
+      // After an undo or a redo the run is closed (walk, followed), so the rule begins one.
+      const before = read();
+      pending = {
+        before,
+        start: !rule(run, { inputType, sel: before.sel }),
+        commit: inputType === "insertCompositionText" || (inputType === "insertText" && !byKey),
+        composition: inputType === "insertCompositionText",
+        prev: run,
+      };
       run = { ...CLOSED, open: isTyping(inputType), lastType: inputType };
-      pending = { commit: inputType === "insertCompositionText" || (inputType === "insertText" && !byKey) };
     },
     // A change's input. One that no beforeinput announced is a run of its own.
     changed() {
-      if (!pending) {
-        starts = starts.filter((s) => s < pos);
-        starts.push(pos);
-        run = CLOSED;
-      }
-      record();
+      if (!pending) run = CLOSED;
+      record(pending ?? { start: true });
     },
     // An IME's commit, a task after its compositionend, unless the next change came first.
-    settle() {
-      if (pending) record();
-    },
+    settle,
     // A caret key or a click in the box.
     moved() {
       run = { ...run, moved: true };
@@ -245,6 +261,22 @@ export function historyKey(e, mac) {
 }
 
 const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+// A Mac's caret keys with Ctrl (Cocoa's bindings): to the line's start and end, back, forward,
+// down, up; with ⇧ they move the selection's end.
+const MAC_CTRL_CARET_KEYS = new Set(["a", "e", "b", "f", "n", "p"]);
+
+/**
+ * Whether a key going down is a caret move, which ends Chromium's typing step even where the
+ * caret stays (Ctrl+E at the end of a line): the arrows, Home, End and the page keys, and on a
+ * Mac Ctrl+A, E, B, F, N and P. The caret is looked at as well (a move by any other way).
+ * @param {{ key: string, ctrlKey: boolean, metaKey: boolean, altKey: boolean }} e
+ * @param {boolean} mac
+ * @returns {boolean}
+ */
+export function caretKey(e, mac) {
+  if (CARET_KEYS.has(e.key)) return true;
+  return mac && e.ctrlKey && !e.metaKey && !e.altKey && MAC_CTRL_CARET_KEYS.has(e.key.toLowerCase());
+}
 
 /**
  * Has `el` (a contentEditable text box) take ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the
@@ -312,7 +344,7 @@ export function attachTypingUndo(el) {
         return;
       }
       caret();
-      if (CARET_KEYS.has(e.key)) runs.moved();
+      if (caretKey(e, mac)) runs.moved();
       // Not a shortcut (⌘, or Ctrl without Alt: Ctrl+Alt is AltGr's letters on Windows).
       keyed = !e.isComposing && !e.metaKey && !(e.ctrlKey && !e.altKey);
     },
@@ -329,7 +361,9 @@ export function attachTypingUndo(el) {
         // Not cancelable: Chromium's own goes ahead, and the box goes by what it did (input).
         if (!e.cancelable) return;
         e.preventDefault();
-        // Aimed elsewhere: Chromium's top step is another field's, nothing of the box's.
+        // Aimed elsewhere: Chromium's top step is another field's, nothing of the box's. While
+        // an IME composes: nothing, the composition and the typing kept (Chromium's own undo
+        // took its open step back, the composition with it).
         if (composing || e.target !== el) return;
         if (e.inputType === "historyUndo") runs.undo();
         else runs.redo();
@@ -347,6 +381,9 @@ export function attachTypingUndo(el) {
     },
     compositionstart(e) {
       if (!focused() || e.target !== el) return;
+      // The last word's timer, if it has not run: this begin settles that word, and the timer
+      // must not take this one's snapshot half composed (two words in a row, measured).
+      clearTimeout(commitTimer);
       runs.begin("insertCompositionText", true);
       composing = true;
     },
@@ -356,7 +393,9 @@ export function attachTypingUndo(el) {
       // Its words are in by now; the snapshot a task on, or as the next change begins if
       // that comes first (its beforeinput can run before this timer).
       clearTimeout(commitTimer);
-      commitTimer = setTimeout(() => runs.settle(), 0);
+      commitTimer = setTimeout(() => {
+        if (!composing) runs.settle();
+      }, 0);
     },
   };
   for (const [type, listener] of Object.entries(on)) doc.addEventListener(type, listener, true);
