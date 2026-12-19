@@ -93,7 +93,7 @@ function useBackingReleased(canvasRef) {
  *   onItsWay     artboard, on the stage, R5's C6d: a change on its way, no step yet (a panel's
  *                slider dragged, a number scrubbed or typed: useEditDocument's `onItsWay`); its
  *                window, where windowPutOff says, is not drawn till it is a step or what it
- *                shows has been still RESIZE_SETTLE_MS
+ *                shows has been still RESIZE_SETTLE_MS on the screen
  *   onDraw(ms)   told of each draw and how long it took
  *   ref          gets { canvas, mode, drawn() }, what is on the canvas, for the test api:
  *     drawn()  null before anything is; { mode, key, tier, lutId, width, height, settled }
@@ -146,8 +146,9 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   // denser than the canvas under it (R5's C6d, windowPutOff): not drawn while the change
   // moves, and hidden while it shows what is no more, the canvas under it, drawn at each
   // change, seen; drawn at once when the change is a step (the drag let go of), in the commit
-  // that makes it, or once what it shows has been still RESIZE_SETTLE_MS (a pointer held still,
-  // a number typed in a field still focused: no step yet, and none known to be coming).
+  // that makes it, or once what it shows has been still RESIZE_SETTLE_MS on the screen (a
+  // pointer held still, a number typed in a field still focused: no step yet, and none known
+  // to be coming).
   const underDensity = backing.W / rect.width;
   const want = stage && size && !view.alone && plan?.size && rect.width > 0 && rect.height > 0 ? windowOf({
     rect, corner, viewport: size, density: layerDensityOf(size, dpr), underDensity, stretched, always: !!rect.exact,
@@ -277,7 +278,15 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
   // The window: what it shows at once; a size as the canvas's; a place once still (and a size
   // with nothing to say when it has settled); neither while `settled` is false. While it is put
   // off (R5's C6d) any of them once still, as a place: then at once when it no longer is. Its
-  // own timer, cleared when it is taken down and at each change it is to show.
+  // own timer, cleared when it is taken down and at each change it is to show. Put off, still
+  // is counted from two frames after the change, once it is on the screen, not from its
+  // commit: where showing a change takes longer than RESIZE_SETTLE_MS (the canvas under it
+  // drawn again at each, composited without the GPU: on a Mac in the window and compositing of
+  // GitHub's Windows runners, 148 to 176 ms from a step's input to the next frame; on a runner
+  // 184 #13g's steps read 164 to 198 ms apart, by the Mac's reading most of it the time to
+  // show; 2026-12-18), the time a step takes to show would be read as the pointer held still,
+  // and the window drawn at each step of a drag. A drag's next change comes in the frame after
+  // (input is handled before a frame's callbacks), so while it moves the count never starts.
   const seenKey = want?.seen ? `${want.seen.x},${want.seen.y},${want.seen.width},${want.seen.height}` : "";
   const windowed = !!want;
   useLayoutEffect(() => {
@@ -287,10 +296,19 @@ function FramedCanvas({ rect: artboardRect, contentRect = null, view, palette = 
       latest.current.drawWindow();
       return undefined;
     }
-    const timer = setTimeout(() => {
-      if (latest.current.windowStale()) latest.current.drawWindow();
-    }, RESIZE_SETTLE_MS);
-    return () => clearTimeout(timer);
+    let frame = null;
+    let timer = null;
+    const still = () => {
+      timer = setTimeout(() => {
+        if (latest.current.windowStale()) latest.current.drawWindow();
+      }, RESIZE_SETTLE_MS);
+    };
+    if (putOff) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { frame = null; still(); }); });
+    else still();
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [winKeys?.content, image, winKeys?.size, seenKey, settled, windowed, putOff]);
   useLayoutEffect(() => {
     placeWindow();

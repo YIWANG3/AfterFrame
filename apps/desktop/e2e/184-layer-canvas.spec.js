@@ -2219,9 +2219,10 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
 // canvas under it (stageWindow.js windowPutOff; the lead's decision of 2026-12-18 on C6c's
 // review, S2 #2) is not drawn while the change moves: hidden, the canvas under it, drawn at each
 // step, seen. It is drawn once, at once, when the release makes the step, or once what it shows
-// has been still STILL_MS (a pointer held, a number typed in a field kept focused: no step yet,
-// and none known to be coming; C6d's review), on the lattice again. Read at C6d (eb69689a): at
-// the fit on 3200 × 1900 css at DPR 2 (BIG.within's 1800 has no window) its 4106 × 3226 px a
+// has been still STILL_MS on the screen (counted from two frames after the change: PlanCanvas;
+// a pointer held, a number typed in a field kept focused: no step yet, and none known to be
+// coming; C6d's review), on the lattice again. Read at C6d (eb69689a): at the fit on a stage
+// of 3200 × 1856 css at DPR 2 (DEFERRED; BIG.within's has no window) its 4106 × 3226 px a
 // 1.0024 × denser than the 4096 × 3218 under it (blur-card's 1.0066), at C6c drawn at each of a
 // drag's steps (106 a drag, frame p95 16.8 ms against 10.1 at 16 MP). A denser one is drawn at
 // each step as before (73feb68d): zoomed in past the caps it is 1.65 to 4.15 × denser in the
@@ -2230,13 +2231,28 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
 // it at once. WINDOW_DEFER_GAIN is stageWindow.js's, as stageWindow.test.js pins it (a copy, as
 // this spec's other limits are: change both).
 const WINDOW_DEFER_GAIN = 1.25; // stageWindow.js
-const DEFERRED = { width: 3200, height: 1900 };
-// A step read less than STILL_MS after the last, by STEP_SLACK, the window put off was not drawn
-// between them; one read more than STILL_MS after, by as much, it was, once (still that long);
-// between, either: from a step's change to its read is one to two frames (two frames are waited
-// for, the change lands within the frame its input came in), so two reads' interval is the two
-// changes' within a frame and a half, 25 ms at 60 Hz, 50 at 30 (a software-composited VM). Read
-// here (C6d's review): steps 23 to 34 ms apart in the default window.
+// The stage's viewport (css px) 13e is at the fit on, at DPR 2: its artboard just past the
+// caps (4106 px wide), its layer canvas within 24 MP (6401 × 3713, 23.77 MP). The page is
+// emulated taller than it by what the editor's head and what is above it take on this platform
+// (deferredStage): on a Mac 44 css px (the page 3200 × 1900, C6d's); on Windows its title strip
+// (html.platform-win32, 36 css px) as much more. GitHub's Windows runner, 2026-12-18:
+// BIG.within's 3200 × 1800 page a viewport of 3200 × 1720 (1756 on a Mac), the artboard at the
+// fit 3781 px wide (3867 on a Mac). At the 3200 × 1900 page the stage there is 3200 × 1820 and
+// the artboard 4020 (this Mac with the strip), under the caps: no window.
+const DEFERRED = { width: 3200, height: 1856 };
+// A change that came less than STILL_MS after the last step was read, by STEP_SLACK, the window
+// put off was not drawn between them; one more than STILL_MS after, by as much, it was, once
+// (still that long on the screen); between, either. Put off, PlanCanvas counts still from two
+// frames after a change, the frame its read is in (two frames are waited for, the change lands
+// within the frame its input came in) or the one before: so the count is the change's time
+// from the read within a frame, 17 ms at 60 Hz, 33 at 30 (a software-composited VM), and from
+// the read to the next change is the test's own time, not the time a step takes to show. Read
+// 2026-12-18: GitHub's Windows runner 164 to 203 ms read to read in 13f and 13g (still counted
+// from the change at 170b1f02, the window drawn between steps; how much of that was the time a
+// step takes to show is not read there); this Mac in its window (1024 × 684 at DPR 1,
+// composited without the GPU, its title strip) 148 to 176 ms from a step's input to the next
+// frame and 9 to 23 from a read to the next input, 6 to 12 with still so counted. At C6d's
+// review: steps 23 to 34 ms apart in the default window.
 const STEP_SLACK = 50;
 // The framed window's px a css px over the canvas's under it, read off the page.
 const windowGain = () => ctx.window.evaluate(() => {
@@ -2244,19 +2260,30 @@ const windowGain = () => ctx.window.evaluate(() => {
   return density(document.querySelector("canvas[data-plan-window]")) / density(document.querySelector("canvas[data-plan-canvas]"));
 });
 // The stage while a panel's slider `testId` moves, in one call two frames after the last input:
-// when (the page's clock), the plan's counts, the slider's value and the window as it is shown
-// (null where hidden or none).
+// when (the page's clock), when the last change came (`changedAt`: the page's last input event,
+// a slider moved, a key typed in a field; dragSlider listens), the plan's counts, the slider's
+// value and the window as it is shown (null where hidden or none).
 const readDrag = (testId) => ctx.window.evaluate(async (id) => {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const el = document.querySelector("canvas[data-plan-window]");
   const shown = el && getComputedStyle(el).display !== "none" ? { width: el.width, height: el.height, density: el.width / el.getBoundingClientRect().width } : null;
-  return { at: performance.now(), plan: window.__afterframeTest.getPlanCanvas(), value: Number(document.querySelector(`[data-testid="${id}"]`).value), shown };
+  return {
+    at: performance.now(), changedAt: window.__changedAt ?? null, plan: window.__afterframeTest.getPlanCanvas(),
+    value: Number(document.querySelector(`[data-testid="${id}"]`).value), shown,
+  };
 }, testId);
+// The page's clock at each input event (a change from the panel), for readDrag.
+const listenForChanges = () => ctx.window.evaluate(() => {
+  if (window.__changedAt !== undefined) return;
+  window.__changedAt = null;
+  document.addEventListener("input", () => { window.__changedAt = performance.now(); }, true);
+});
 // A panel's slider (its range input) dragged by the pointer: pressed at `from` of its width (its
 // value there, the drag's first step), moved `by` css px `steps` times, each read (readDrag) at
 // once; `hold(last, moveOn)` before it is let go (the pointer still down: `moveOn()` moves it a
 // step more and reads it); read again two frames after it is let go.
 async function dragSlider(testId, { from = 0.25, steps = 5, by = 8, hold = null } = {}) {
+  await listenForChanges();
   const box = await ctx.window.getByTestId(testId).boundingBox();
   const at = { x: box.x + box.width * from, y: box.y + box.height / 2 };
   await ctx.window.mouse.move(at.x, at.y);
@@ -2279,17 +2306,38 @@ async function untilDrawn(testId, last) {
   for (let i = 0; i < 40 && now.plan.windowDraws === last.plan.windowDraws; i++) now = await readDrag(testId);
   return now;
 }
-// What of a drag whose window is put off is not as the steps' intervals say (STEP_SLACK): drawn
-// since the last read not at all, or once where they were read STILL_MS apart or more.
+// How long each of `reads` (readDrag's) was still on the screen before the next change: from
+// its read to the next one's change (the first, the press, none).
+const stillBefore = (reads) => reads.map((r, i) => (i === 0 ? 0 : r.changedAt - reads[i - 1].at));
+// What of a drag whose window is put off is not as the steps' times say (STEP_SLACK): drawn
+// since the last read not at all, or once where the last was still STILL_MS or more before
+// this one's change came.
 function putOffSteps(what, reads, from) {
   const problems = [];
+  const still = stillBefore(reads);
   reads.forEach((r, i) => {
-    const gap = i === 0 ? 0 : r.at - reads[i - 1].at;
     const drawn = r.plan.windowDraws - (i === 0 ? from : reads[i - 1].plan.windowDraws);
-    const may = gap < STILL_MS - STEP_SLACK ? [0] : gap > STILL_MS + STEP_SLACK ? [1] : [0, 1];
-    if (!may.includes(drawn)) problems.push(`${what}: the window drawn ${drawn} × at step ${i}, ${round(gap)} ms after the last`);
+    const may = still[i] < STILL_MS - STEP_SLACK ? [0] : still[i] > STILL_MS + STEP_SLACK ? [1] : [0, 1];
+    if (!may.includes(drawn)) problems.push(`${what}: the window drawn ${drawn} × at step ${i}, its change ${round(still[i])} ms after the last was read`);
   });
   return problems;
+}
+// The page emulated by CDP at DPR 2 so that the stage's viewport is `stage` (css px): first as
+// on a Mac (the editor's head 44 css px), then, once the editor is open, by what is around the
+// viewport on this platform (Windows's title strip), the stage settled at it.
+async function deferredStage(cdp, stage, open) {
+  const page = { width: stage.width, height: stage.height + 44 };
+  await emulateBig(cdp, page);
+  await open();
+  const was = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  const at = { width: page.width + Math.round(stage.width - was.width), height: page.height + Math.round(stage.height - was.height) };
+  if (at.width !== page.width || at.height !== page.height) {
+    await emulateBig(cdp, at);
+    await stageSettled();
+  }
+  const now = await ctx.window.locator("[data-editor-viewport]").boundingBox();
+  expect([now.width, now.height], `the stage's viewport on a page of ${at.width} × ${at.height}`).toEqual([stage.width, stage.height]);
+  return { page: at, first: [was.width, was.height] };
 }
 // 13b's photo in bar-id, in the frame tool (its panel's sliders), the stage read by
 // installStageReader.
@@ -2312,14 +2360,13 @@ test("13e: at the fit past the caps a panel's slider moved does not draw the win
   const cdp = await ctx.window.context().newCDPSession(ctx.window);
   const problems = [];
   try {
-    await emulateBig(cdp, DEFERRED);
-    await openFramedPanel();
+    const emulated = await deferredStage(cdp, DEFERRED, openFramedPanel);
     let now = await stageNow();
     problems.push(...offLattice("at the fit", now, { windowed: true }));
-    const gain = await windowGain();
     const before = now.plan;
-    note("13e: at the fit on 3200 × 1900 at DPR 2, the window and its gain", { lattice: now.lattice, window: before.window, gain: round(gain, 4), win: await planWindow() });
     expect(before.window, "a window at the fit, drawn for what is seen").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    const gain = await windowGain();
+    note("13e: at the fit on a stage of 3200 × 1856 at DPR 2 (the page, its viewport as first emulated), the window and its gain", { ...emulated, lattice: now.lattice, window: before.window, gain: round(gain, 4), win: await planWindow() });
     expect(gain, "the window a little denser than the canvas under it").toBeLessThanOrEqual(WINDOW_DEFER_GAIN);
 
     // The corners' slider dragged: at each step the canvas under it drawn, the window not and
@@ -2334,8 +2381,8 @@ test("13e: at the fit past the caps a panel's slider moved does not draw the win
     });
     await stageSettled();
     now = await stageNow();
-    note("13e: the slider dragged, at each step (ms between reads), held still, moved again, at its release and once settled", {
-      before: { draws: before.draws, windowDraws: before.windowDraws }, during: during.map(counts), gaps: during.slice(1).map((r, i) => round(r.at - during[i].at)),
+    note("13e: the slider dragged, at each step (ms between reads, and from a read to the next change), held still, moved again, at its release and once settled", {
+      before: { draws: before.draws, windowDraws: before.windowDraws }, during: during.map(counts), gaps: during.slice(1).map((r, i) => round(r.at - during[i].at)), still: stillBefore(during).slice(1).map(round),
       held: { still: counts(held.still), after: round(held.still.at - during.at(-1).at), moved: counts(held.moved) }, atRelease: counts(atRelease),
       settled: { draws: now.plan.draws, windowDraws: now.plan.windowDraws, window: now.plan.window },
     });
@@ -2455,9 +2502,9 @@ test("13g: zoomed in just past the caps in the run's own window, a window little
     const drag = await dragSlider(RADIUS);
     await stageSettled();
     const now = await stageNow();
-    note(`13g: ${which}, the gain, the slider dragged at each step (ms between reads), at its release and once settled`, {
+    note(`13g: ${which}, the gain, the slider dragged at each step (ms between reads, and from a read to the next change), at its release and once settled`, {
       target, gain: round(gain, 4), zoom: round(now.scale / fitScale, 3), lattice: now.lattice, before: before.windowDraws, during: drag.during.map(counts),
-      gaps: drag.during.slice(1).map((r, i) => round(r.at - drag.during[i].at)), atRelease: counts(drag.atRelease), settled: now.plan.windowDraws,
+      gaps: drag.during.slice(1).map((r, i) => round(r.at - drag.during[i].at)), still: stillBefore(drag.during).slice(1).map(round), atRelease: counts(drag.atRelease), settled: now.plan.windowDraws,
     });
     expect(before.window, `${which}: a window drawn for what is seen`).toEqual(expect.objectContaining({ settled: true, hidden: false }));
     if (which === "over") {
