@@ -1124,7 +1124,10 @@ export function createLayerCompositor({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries([...drafts].map(([id, { text }]) => [id, text])),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
-      paths: new Set([...pathIds.keys(), ...generations.keys(), ...last.waiting]).size,
+      // Counted when read (a test's): not at each draw.
+      get paths() {
+        return new Set([...pathIds.keys(), ...generations.keys(), ...last.waiting]).size;
+      },
       ...(pieces && piecesStats()),
     }),
     /** What hid the node `id` behind the subject at the last compose: { occlusion,
