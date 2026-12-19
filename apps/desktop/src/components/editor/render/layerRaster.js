@@ -18,6 +18,10 @@
 // The stage's compositor (layerCompositor.js) presses in rasterLayer, keeps what it gets,
 // and draws it again with beginLayer and finishLayer alone: nothing is drawn on any other
 // canvas then. The pixels are the same either way: pressing draws on its own canvases.
+// A picture past what a canvas draws (layerCut.js) the file draws as the part of it that
+// lands on the target: beginLayer works a text's out (`cutTo`) before its background, the
+// file a sticker's (fileCutOf) before beginLayer, and finishLayer presses its shadows
+// (`pressCut`). Every picture that fits is drawn whole, its calls as they were.
 //
 // Units are the target's px; a layer's places are fractions of the target, its sizes
 // against a target 1920 px wide (drawables.js).
@@ -25,7 +29,8 @@
 import { angledGradientAbout, drawScrim, hexToRgba, paintedAlpha, scratchCanvasWith } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
 import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase } from "../textState";
-import { drawPressed, pressShadows, pressedBox, stickerShadows, textShadows } from "./layerShadows";
+import { drawPressed, pressShadows, pressedBox, shadowReach, stickerShadows, textShadows } from "./layerShadows";
+import { layerCut } from "./layerCut";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
 
 // How a text is laid out and drawn: as the page does (the stage's text, TextCanvas; R5's
@@ -196,9 +201,11 @@ export function setTextHead(ctx, layer, W) {
  * spacing, its lines measured (unless `measured` is given: a picture kept has its own),
  * and its background. A sticker must have its picture (pictureOf): one without is not
  * begun. Gives what rasterLayer takes of the target: its font as it reads back, the
- * letter spacing, its context's options (`attrs`), and the measures.
+ * letter spacing, its context's options (`attrs`), and the measures. `cutTo` (the file's
+ * target, { width, height }): a text's `cut` too, fileCutOf's, worked out before its
+ * background; where it throws (LayerTooLarge) the target is restored first.
  */
-export function beginLayer(ctx, layer, W, px, py, { measured = null } = {}) {
+export function beginLayer(ctx, layer, W, px, py, { measured = null, cutTo = null } = {}) {
   ctx.save();
   ctx.translate(px, py);
   if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
@@ -209,12 +216,40 @@ export function beginLayer(ctx, layer, W, px, py, { measured = null } = {}) {
   }
   const { fontSize, letterSpacing } = setTextHead(ctx, layer, W);
   const text = measured ?? measureText(ctx, layer, fontSize);
+  // The file's (`cutTo`, its target): worked out before anything is drawn, so that where
+  // even the part on the target is too large the target is put back as it was.
+  let cut = null;
+  if (cutTo) {
+    try {
+      cut = fileCutOf(layer, W, px, py, cutTo, { measured: text });
+    } catch (error) {
+      ctx.restore();
+      throw error;
+    }
+  }
   drawTextBackground(ctx, layer, fontSize, text);
-  return { attrs, font: ctx.font, letterSpacing, measured: text };
+  return { attrs, font: ctx.font, letterSpacing, measured: text, cut };
+}
+
+/**
+ * The part of a layer's picture (pictureBox's canvas) that the file's target `target`
+ * { width, height } gets, the layer at (`px`, `py`) on it, where the whole picture is past
+ * what a canvas draws (layerCut.js): null where it fits, drawn whole; else whole px of the
+ * picture's canvas, grown by how far its shadows reach, empty where none of it lands on the
+ * target. Of `measured` (a text's, measureText's) or `picture` (a sticker's, pictureOf's).
+ * @throws {LayerTooLarge} where that part does not fit either
+ */
+export function fileCutOf(layer, W, px, py, target, { measured, picture } = {}) {
+  const { at, width, height } = pictureBox(layer, W, { measured, picture });
+  const shadows = shadowsOf(layer, W);
+  return layerCut({ x: at.x, y: at.y, width, height }, { x: px, y: py, rotation: layer.rotation }, target,
+    { reach: shadows.length ? shadowReach(shadows) : 0 });
 }
 
 // A raster's shadows pressed under its picture (pressShadows), unless `press` is false or
-// it is a cut (its shadows are the stage's compositor's to put under it: R5's C6).
+// it is a cut (a stage piece's shadows are the compositor's to put under it, R5's C6; the
+// file's part of a picture past what a canvas draws has them pressed by finishLayer,
+// `pressCut`).
 function pressed(raster, attrs, press) {
   if (!raster.shadows.length || !press || raster.cut) return { ...raster, below: null, pad: 0, k: 1, attrs };
   return { ...raster, ...pressShadows(raster.picture, raster.shadows, attrs), attrs };
@@ -423,10 +458,11 @@ function rasterSticker(layer, W, { attrs, pictures, press, scratches, cut }) {
  *   and `pictures`, path → picture, for a sticker; `press`; `scratches`, an array: the
  *   canvases a sticker's outline was drawn on are put in it, for the caller to let go of
  *   (the stage's compositor: each as large as the picture, kept till a GC otherwise).
- *   The stage's compositor's alone (R5's C6), the file's drawing never passes them:
  *   `cut` { x, y, width, height }, whole px of the picture's canvas (pictureBox's), past it
- *   too: only that part of it, on a canvas its size, never pressed (`cut` in what it gives);
- *   `layout` "exact", a text laid out to scale (laidOut)
+ *   too: only that part of it, on a canvas its size, never pressed (`cut` in what it gives;
+ *   the stage's compositor's piece, R5's C6, or the file's part of a picture past what a
+ *   canvas draws, fileCutOf's). The stage's compositor's alone: `layout` "exact", a text laid
+ *   out to scale (laidOut)
  */
 export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pictures, press = true, scratches = null, cut = null, layout = null } = {}) {
   if (layer.type === "sticker") return rasterSticker(layer, W, { attrs, pictures, press, scratches, cut });
@@ -443,12 +479,13 @@ export function rasterLayer(layer, W, { font, letterSpacing, attrs, measured, pi
  * (a picture kept, until one at this size is made). Returns where the picture's corner went
  * about the layer's place, in its own px before it is stretched: raster.at, an unturned
  * text's moved to the whole pixel (the stage's layer canvas reports the box drawn by it).
- * The stage's compositor's alone (R5's C6), the file's drawing never passes them: a cut
- * (raster.cut, rasterLayer's) is drawn where that part of the whole picture would be, its
- * shadows in it; `under` { raster, stretch }, a picture of the whole drawn first where the
+ * A cut (raster.cut, rasterLayer's) is drawn where that part of the whole picture would be:
+ * the stage's piece with its shadows in it; with `pressCut` (the file's, fileCutOf's part)
+ * its shadows pressed under it here, as a whole picture's are. The stage's compositor's
+ * alone (R5's C6): `under` { raster, stretch }, a picture of the whole drawn first where the
  * cut is not (an even-odd clip), `stretch` as large about the place.
  */
-export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1, under = null } = {}) {
+export function finishLayer(ctx, raster, layer, px, py, { release = false, stretch = 1, under = null, pressCut = false } = {}) {
   if (raster.kind === "text") ctx.globalAlpha = layer.opacity / 100;
   let { x, y } = raster.at;
   if (stretch !== 1) {
@@ -460,7 +497,8 @@ export function finishLayer(ctx, raster, layer, px, py, { release = false, stret
   if (raster.cut) {
     const at = { x: x + raster.cut.x, y: y + raster.cut.y, width: raster.cut.width, height: raster.cut.height };
     if (under) drawAround(ctx, under.raster, under.stretch / stretch, at);
-    ctx.drawImage(raster.picture, at.x, at.y);
+    if (pressCut && raster.shadows.length) drawPressed(ctx, raster.picture, pressShadows(raster.picture, raster.shadows, raster.attrs), at.x, at.y, { release: true });
+    else ctx.drawImage(raster.picture, at.x, at.y);
   } else if (!raster.shadows.length) {
     ctx.drawImage(raster.picture, x, y);
   } else if (raster.below) {

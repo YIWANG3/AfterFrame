@@ -4,16 +4,21 @@
 // and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
 // executors/canvas2d.js): the saves and the Frame panel's thumbnails. Each layer is drawn
-// in layerRaster.js's three steps, one after the other (R5's C2).
+// in layerRaster.js's three steps, one after the other (R5's C2). A text's or a sticker's
+// picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
+// not at all (layerCut.js): never as a canvas that draws nothing.
 
 import { applyTextCase } from "../textState";
-import { beginLayer, drawWash, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
+import { beginLayer, drawWash, fileCutOf, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
+import { isEmptyCut } from "./layerCut";
 import { loadStickers } from "./stickerPictures";
 
 export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
+ * Throws LayerTooLarge (layerCut.js) for a layer whose part on the canvas is itself past
+ * what a canvas draws.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} canvasWidth - in destination pixels
  * @param {number} canvasHeight - in destination pixels
@@ -21,19 +26,31 @@ export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
  * @param {Map<string, HTMLImageElement>} stickerImageCache - pre-loaded sticker images keyed by path
  */
 export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache) {
+  const target = { width: canvasWidth, height: canvasHeight };
   for (const layer of layersToRender) {
     if (layer.type === "overlay") {
       drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
-    if (layer.type === "sticker" && !pictureOf(layer, stickerImageCache)) continue;
+    const picture = layer.type === "sticker" ? pictureOf(layer, stickerImageCache) : null;
+    if (layer.type === "sticker" && !picture) continue;
     const px = layer.x * canvasWidth;
     const py = layer.y * canvasHeight;
+    // Past what a canvas draws, the part that lands on the target; none of it there,
+    // nothing (a text's background alone). A sticker's worked out before anything is drawn,
+    // a text's by beginLayer once it is measured, before its background.
+    const stickerCut = picture ? fileCutOf(layer, canvasWidth, px, py, target, { picture }) : null;
+    if (isEmptyCut(stickerCut)) continue;
     // The three steps in order, nothing kept: the shadows pressed after a text's opacity is
-    // set (finishLayer), where they always were.
-    const head = beginLayer(ctx, layer, canvasWidth, px, py);
-    const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, press: false });
-    finishLayer(ctx, raster, layer, px, py, { release: true });
+    // set (finishLayer), where they always were, a cut's too.
+    const head = beginLayer(ctx, layer, canvasWidth, px, py, { cutTo: target });
+    const cut = picture ? stickerCut : head.cut;
+    if (isEmptyCut(cut)) {
+      ctx.restore();
+      continue;
+    }
+    const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, press: false, cut });
+    finishLayer(ctx, raster, layer, px, py, { release: true, pressCut: true });
   }
 }
 
