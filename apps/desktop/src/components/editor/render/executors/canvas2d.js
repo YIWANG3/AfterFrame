@@ -376,7 +376,12 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     }
     const alone = canvasOf(size, attrs);
     const aloneCtx = alone.getContext("2d");
-    pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
+    try {
+      pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
+    } catch (error) {
+      releaseCanvasImage(alone);
+      throw error;
+    }
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
     occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
@@ -402,7 +407,15 @@ export async function run(plan, res, sink) {
   const { size } = plan;
   const asCut = !!content && !plan.fill.drawn && !assets.graded && content.width === size.w && content.height === size.h;
   const output = asCut ? content : canvasOf(size, attrs);
-  paint(plan, assets, output.getContext("2d"), res.view);
+  try {
+    paint(plan, assets, output.getContext("2d"), res.view);
+  } catch (error) {
+    // Nothing is handed on (a layer too large to draw, layerCut.js): its canvases go now,
+    // not when they are collected.
+    releaseCanvasImage(content);
+    releaseCanvasImage(output);
+    throw error;
+  }
   trace?.("composed");
 
   // The cut is the output, or released already.

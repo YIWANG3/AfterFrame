@@ -17,6 +17,7 @@ import api from "../../../api";
 import { exportDirectory, exportName, exportOptions } from "../../../exports/presets";
 import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
+import { LayerTooLarge } from "../render/layerCut";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
@@ -137,7 +138,10 @@ export function useSplitExport({
     } catch (error) {
       pushToast?.({
         title: t("split.failed"),
-        message: error instanceof Error ? error.message : String(error),
+        // None of the panels was written (saveDocument draws the artboard once, first). The
+        // slices are of the photo's own size, or as large as a canvas draws where that is past
+        // it: there is no smaller size to save them at, so only the layer can be made smaller.
+        message: error instanceof LayerTooLarge ? t("overlay.layerTooLargeFullSize") : error instanceof Error ? error.message : String(error),
         ttl: 20_000,
       });
       return null;

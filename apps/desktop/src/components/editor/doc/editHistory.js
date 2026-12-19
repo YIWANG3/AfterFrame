@@ -160,10 +160,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // changes it along with the crop. `stash`: false for a drag that has gone on. One can
   // change the zoom and not the crop on its way, and the step it began on is to keep
   // the zoom it began at. `carried`: the crop carried over to another rendition
-  // (transition.writeState).
-  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false } = {}) {
+  // (transition.writeState). `from`: the document a drag of the crop began on. Its
+  // margins, where neither the live document nor the current step has them any more, are
+  // worked out from it (transition.writeState).
+  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false, from = null } = {}) {
     if (stash) stashView();
-    setLive(transition.writeState(live.doc, state, head()?.doc, { carried }));
+    setLive(transition.writeState(live.doc, state, head()?.doc, { carried, from }));
     zoomTo({ zoom });
   }
 

@@ -14,6 +14,7 @@ vi.mock("../../confirm", () => ({ confirm }));
 import { effectHost } from "../../../testing/effectHost";
 import { timesReplaced } from "../../../utils/replacedFiles";
 import { OverwriteRefused } from "../overwriteRefused";
+import { LayerTooLarge } from "../render/layerCut";
 import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
 
@@ -236,6 +237,22 @@ describe("Overwrite", () => {
       }));
       expect(host.result.hasChanges).toBe(true);
     }
+    expect(onSaveComplete).not.toHaveBeenCalled();
+  });
+
+  // A text or a sticker too large to draw (render/layerCut.js): said in words, nothing
+  // written over the photo, the edit left to be saved. Over the photo, at its own size, the
+  // layer is to be made smaller; a Save As may be saved smaller too.
+  it("of a layer too large to draw says so in words, and leaves the edit to be saved", async () => {
+    saveDocument.mockRejectedValueOnce(new LayerTooLarge({ width: 30000, height: 30000 }));
+    const host = mount({ layers: [layer("one")] });
+    await host.result.handleOverwrite();
+    expect(pushToast.mock.calls.map(([toast]) => [toast.title, toast.message])).toEqual([["overlay.saveFailed", "overlay.layerTooLargeFullSize"]]);
+    expect(timesReplaced(photo.image_path)).toBe(0);
+    expect(host.result.hasChanges).toBe(true);
+    saveDocument.mockRejectedValueOnce(new LayerTooLarge({ width: 30000, height: 30000 }));
+    await host.result.executeSaveRef.current("/out/copy.jpg");
+    expect(pushToast.mock.calls.map(([toast]) => toast.message)).toEqual(["overlay.layerTooLargeFullSize", "overlay.layerTooLarge"]);
     expect(onSaveComplete).not.toHaveBeenCalled();
   });
 

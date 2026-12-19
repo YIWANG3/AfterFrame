@@ -116,6 +116,8 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     history, historyIndex,
     ...refs,
 
+    /** The state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
+     *  document it began on (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
     /** What a command of the document's makes of it, live: no step (a drag of the split
      *  tool's region on its way). Its release is one, by commitCurrent. */

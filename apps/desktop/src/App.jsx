@@ -85,6 +85,7 @@ import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
+import { setLayerCanvasLimit } from "./components/editor/render/layerCut";
 import { failNextDecode } from "./components/editor/state/useEditorImage";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
@@ -500,6 +501,8 @@ export default function App() {
       // the full decode fails on, and the canvas's limit lowered (R2's question 4).
       failNextDecode,
       setCanvasAreaLimit,
+      // The area a text's or a sticker's picture is held to, until set back with null.
+      setLayerCanvasLimit,
     });
   }, [editorItem]);
   // The feature modules' library views: App holds each one's state for as
