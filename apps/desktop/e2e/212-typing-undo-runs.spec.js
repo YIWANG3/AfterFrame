@@ -3,18 +3,20 @@
 // anywhere in the page is taken out (FrameSelection::NodeWillBeRemoved): a job's card going, a
 // toast, the gallery windowing its cards on an import or a resize. So ⌘Z took back only the keys
 // typed since (6: an import between two runs of keys left "Hello wor"; 21: before an IME word, or
-// while one composes). And with nothing of the box's own on that stack, ⌘Z and Edit › Undo / Redo
-// undid or redid another field (the gallery's Search, the text panel's textarea, any field typed in
-// first), moved the focus there and closed the box (15: with the panel's textarea, steps of the
-// edit too). Now one press takes back a run of typing, and a run begins only where Chromium ends
-// its step (4, 5, 8, 17 to 20): a caret that reads differently (even back), or a key that ends the
-// step where the caret stays (a Mac's End, ⌘→, Ctrl+E, ↓ at the end, ⇧ with them); a Backspace
-// after typing; a delete by word or line; the first keys or IME word after an IME's commit or an
-// insertText no key made. A key or a click that leaves the caret where it is, a forward Delete
-// after typing, a Backspace after a word delete go on, as in Chromium, so a press never takes a
-// step past the run's start, the field's, where the floor's words come back inside Chromium's step
-// (8, 17, 18). With nothing of its own left it does nothing (1, 8 to 18, 21, 22; 14: a key that
-// changes nothing is no step to take back; 22: a long session, back to where the box began).
+// while one composes; 24: two, in a run whose words repeat). And with nothing of the box's own on
+// that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the gallery's Search, the
+// text panel's textarea, any field typed in first), moved the focus there and closed the box (15:
+// with the panel's textarea, steps of the edit too). Now one press takes back a run of typing, and
+// a run begins only where Chromium ends its step (4, 5, 8, 17 to 20, 23): a caret that reads
+// differently (even back), or a key that ends the step where the caret stays (a Mac's End, ⌘→,
+// Ctrl+E, ↓ at the end, ⇧ with them); a Backspace after typing; a delete by word or line; the
+// first keys or IME word after an IME's commit or an insertText no key made. A key or a click that
+// leaves the caret where it is, a forward Delete after typing, a Backspace after a word delete, an
+// IME's word over a range it selects go on, as in Chromium, so a press does not take a step past
+// the run's start, the field's, where the floor's words come back inside Chromium's step (8, 17,
+// 18, 23). With nothing of its own left it does nothing (1, 8 to 18, 21 to 25; 14: a key that
+// changes nothing is no step to take back; 22: a long session, back to where the box began; 25: a
+// long text past what the box keeps, its redo kept).
 // Edit › Redo still works (3, 12, 13): Chromium's own undo still takes every step. Chromium sends no
 // beforeinput for some steps (one with two Backspaces in it), so the keys are taken as they go down
 // (7), and Edit › Undo of such a step is Chromium's, the box going on from where it left it (13).
@@ -183,7 +185,7 @@ async function expectBox(words, before, what) {
   expect(await steps(), `${what}: no step of the edit`).toEqual(before);
   const seen = await ctx.window.evaluate(() => window.__historySeen.splice(0));
   expect(seen.filter((e) => e.kind === "input" && e.at !== "box"), `${what}: nothing but the box undone or redone`).toEqual([]);
-  note(`${what}: ${JSON.stringify(words)}`);
+  note(`${what}: ${words.length > 80 ? `${words.length} characters` : JSON.stringify(words)}`);
 }
 
 // ── the box alone (no field typed in yet) ───────────────────────────────────────────────
@@ -376,12 +378,12 @@ test("7: a run of Backspaces a node split, its top step two Backspaces (Chromium
 // The field typed in right under the box (its step the one under the box's on Chromium's
 // stack, whatever an earlier case left), the box entered as startTyping does (or with its words
 // all selected), `keys` there; then each press and the words it leaves, the field as it was.
-async function underField(label, keys, typed, presses, { allSelected = false } = {}) {
+async function underField(label, keys, typed, presses, { allSelected = false, layer = LAYER } = {}) {
   if (await box().count()) await press("Escape");
   await expect(box()).toHaveCount(0);
   await typeInField("abc");
   const field = await fieldValue();
-  await backdoor("setTestLayers", [LAYER]);
+  await backdoor("setTestLayers", [layer]);
   await backdoor("waitForRender");
   if (allSelected) {
     await backdoor("selectLayers", []);
@@ -765,4 +767,129 @@ test("22: a long session, 110 runs of ten letters and a Backspace (1210 changes,
       await press("Backspace");
     }
   }, after(111), presses);
+});
+
+test("23: an IME's word over a range it selects (an overtype, then a word composed over it) goes on with Chromium's step: one ⌘Z to the floor's words, the next never the field's, ⇧⌘Z back", async () => {
+  await withText();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  // "Hel|lo": "l", Delete ("Hello" again, the caret at 4), then "LO" composed over "lo" (3 to 5):
+  // one step of Chromium's, the selection it began with moved to 3 to 5 (TypingCommand::
+  // InsertText; the fourth review's 982). The IME's selection reaches the page after its
+  // compositionstart, so the box sees no caret move.
+  await underField("an overtype, then a word composed over it", async () => {
+    await press("ArrowLeft");
+    await press("ArrowLeft");
+    await type("l");
+    await press("Delete");
+    await cdp.send("Input.imeSetComposition", { text: "LO", selectionStart: 2, selectionEnd: 2, replacementStart: 3, replacementEnd: 5 });
+    await cdp.send("Input.insertText", { text: "LO" });
+  }, "HelLO", [[UNDO, "Hello"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "HelLO"], [REDO, "HelLO"]]);
+  await cdp.detach();
+});
+
+test("24: words that repeat in a run, two nodes taken out inside it: ⌘Z goes back to the run's start and ⇧⌘Z to its end, where Chromium's steps begin, the field kept", async () => {
+  await withText();
+  // " wo", ⌫, a node out, "o", a node out, "rld": Chromium's [" wo"] [⌫] ["o"] ["rld"], and the
+  // words after "o" are the run's start's (the fourth review's S1).
+  await underField("⌫, then the letter typed back, two nodes out", async () => {
+    await type(" wo");
+    await press("Backspace");
+    await removeANode();
+    await type("o");
+    await removeANode();
+    await type("rld");
+  }, "Hello world", [[UNDO, "Hello wo"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello wo"], [REDO, "Hello world"], [REDO, "Hello world"]]);
+  // " ok", ⌫, a node out, ⌫, a node out, "ok": [" ok"] [⌫] [⌫] ["ok"], the run back where it began
+  // (S3).
+  await underField("two ⌫, then the letters typed back, two nodes out", async () => {
+    await type(" ok");
+    await press("Backspace");
+    await removeANode();
+    await press("Backspace");
+    await removeANode();
+    await type("ok");
+  }, "Hello ok", [[UNDO, "Hello ok"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello ok"], [REDO, "Hello ok"], [UNDO, "Hello ok"], [UNDO, "Hello"]]);
+});
+
+test("25: a long text typed at length, past the characters the box keeps: ⌘Z takes the run back, ⇧⌘Z puts it back, the field kept", async () => {
+  test.setTimeout(120_000);
+  await withText();
+  // 9,999 characters (100 lines of 99), then 500 letters in one step of Chromium's: about 5.1
+  // million characters of snapshots, over the 4 million kept, so the box's floor moved up inside
+  // that step (the fourth review's 982: ⇧⌘Z then put nothing back).
+  const long = Array.from({ length: 100 }, () => "x".repeat(99)).join("\n");
+  const typed = `${long}${"a".repeat(500)}`;
+  await underField("500 letters at the end of 9,999 characters", async () => {
+    await press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await type("a".repeat(500));
+  }, typed, [[UNDO, long], [UNDO, long], [REDO, typed], [UNDO, long], [REDO, typed], [REDO, typed]], { layer: { ...LAYER, text: long, fontSize: 8 } });
+});
+
+// ── with R5's layer canvas (skipped where there is none) ────────────────────────────────
+
+// How far, css px, the box's line is from the same words shaped whole: each caret's place, before
+// and after R5's shapeWhole toggle is put on once more (the fourth review's 988).
+const apartFromWhole = () => ctx.window.evaluate(async (s) => {
+  const el = document.querySelector(s);
+  const carets = () => {
+    const texts = [];
+    const walk = (n) => (n.nodeType === 3 ? texts.push(n) : n.childNodes.forEach(walk));
+    walk(el);
+    const out = [];
+    for (const t of texts) for (let k = 0; k <= t.data.length; k += 1) {
+      const r = document.createRange();
+      r.setStart(t, k);
+      r.collapse(true);
+      out.push((r.getClientRects()[0] ?? r.getBoundingClientRect()).left);
+    }
+    return out;
+  };
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const now = carets();
+  const feature = el.style.fontFeatureSettings;
+  el.style.fontFeatureSettings = feature ? "" : '"dlig" 0';
+  el.getBoundingClientRect();
+  const whole = carets();
+  el.style.fontFeatureSettings = feature;
+  el.getBoundingClientRect();
+  let worst = 0;
+  for (let i = 0; i < Math.min(now.length, whole.length); i += 1) worst = Math.max(worst, Math.abs(now[i] - whole[i]));
+  return worst;
+}, BOX);
+
+test("26: with R5's layer canvas, a ⌘Z and a ⇧⌘Z of three of Chromium's steps inside a Caveat line: the canvas draws the box's words, the line shaped whole", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
+  const words = "Lake Tahoe at dusk";
+  await backdoor("setTestLayers", [{ ...LAYER, text: words, fontFamily: "Caveat", fontSize: 96, align: "left" }]);
+  await backdoor("selectLayers", []);
+  await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
+  await backdoor("waitForRender");
+  const before = await steps();
+  await startTyping();
+  // The draft the canvas draws the box with once it has caught up: none at the layer's own words.
+  const drawn = async () => {
+    await backdoor("waitForRender");
+    await expect.poll(async () => (await backdoor("getLayerCanvas"))?.settled ?? null, { timeout: 15_000 }).toBe(true);
+    return (await backdoor("getLayerCanvas"))?.drafts?.words ?? null;
+  };
+  await press("Home");
+  for (let i = 0; i < 5; i += 1) await press("ArrowRight");
+  await type("big");
+  await removeANode();
+  await type(" ol");
+  await removeANode();
+  await type("d ");
+  const typed = "Lake big old Tahoe at dusk";
+  await expectBox(typed, before, "typed inside the line, two nodes out");
+  expect(await drawn(), "typed: the draft").toBe(typed);
+  await press(UNDO);
+  await expectBox(words, before, "⌘Z, three steps");
+  expect(await drawn(), "⌘Z: the layer's own words, no draft").toBe(null);
+  expect(await apartFromWhole(), "⌘Z: the line shaped whole").toBeLessThan(0.01);
+  await press(REDO);
+  await expectBox(typed, before, "⇧⌘Z, three steps");
+  expect(await drawn(), "⇧⌘Z: the draft").toBe(typed);
+  expect(await apartFromWhole(), "⇧⌘Z: the line shaped whole").toBeLessThan(0.01);
 });

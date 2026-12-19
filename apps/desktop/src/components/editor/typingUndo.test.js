@@ -45,6 +45,24 @@ describe("goesOnWithRun (the narrow rule)", () => {
       expect(goesOnWithRun(open, at(type)), type).toBe(false);
     }
   });
+  it("an IME's word, and an insertText no key made, go on at the selection the IME set, the caret not moved: Chromium's step goes on over it (TypingCommand::InsertText)", () => {
+    // The fourth review's 982: "l", Delete, then a composition replacing "lo" (3 to 5): one step
+    // of Chromium's, its undo back to "Hello" with 3 to 5 selected.
+    expect(goesOnWithRun(after("deleteContentForward"), at("insertCompositionText", 3, 5)), "a composition over a range").toBe(true);
+    expect(goesOnWithRun(open, at("insertCompositionText", 2)), "a composition at another caret").toBe(true);
+    expect(goesOnWithRun(open, { ...at("insertText", 3, 5), byKey: false }), "an IME's commit over a range").toBe(true);
+    expect(goesOnWithRun(open, { ...at("insertText", 3, 5), byKey: true }), "a key over a selection").toBe(false);
+    expect(goesOnWithRun({ ...open, moved: true }, at("insertCompositionText", 3, 5)), "a composition after a caret move").toBe(false);
+    expect(goesOnWithRun({ ...open, afterCommit: true }, { ...at("insertText", 3, 5), byKey: false }), "after a commit").toBe(false);
+    expect(goesOnWithRun({ ...open, open: false }, at("insertCompositionText", 3, 5)), "no run open").toBe(false);
+  });
+  it("a drag-move's drop goes on with its delete (Editor::AppliedEditing makes the two one step), and nothing else does", () => {
+    const dragged = { ...open, open: false, caret: 6, lastType: "deleteByDrag" };
+    expect(goesOnWithRun(dragged, at("insertFromDrop", 0))).toBe(true);
+    expect(goesOnWithRun(dragged, at("insertText", 6)), "typed after a drag's delete").toBe(false);
+    expect(goesOnWithRun(open, at("insertFromDrop")), "a drop after typing").toBe(false);
+    expect(goesOnWithRun({ ...open, lastType: "insertFromDrop", open: false }, at("insertText")), "typed after a drop").toBe(false);
+  });
 });
 
 describe("historyKey", () => {
@@ -130,18 +148,23 @@ describe("endsStepInPlace", () => {
 // A box and the page's one undo stack as Chromium keeps them, as far as the loop sees. Typing
 // adds to the step open for it as TypingCommand does: an insertText or a forward Delete to any
 // open step, a Backspace only to one whose last change was a backward delete, and a delete by
-// word or line always makes a new step. Something closes it: a node taken out of the page, a
-// caret move, an IME's commit, an undo. Another field's steps are under the box's (typed in
-// before it got the focus).
+// word or line always makes a new step. Something closes it: a node taken out of the page (the
+// box told of it, as its MutationObserver has it, unless the node was in a field's own inner
+// tree), a caret move, an IME's commit, an undo. Another field's steps are under the box's (typed
+// in before it got the focus). The box's selection is a caret, or a range an IME set.
 function page(words, { fieldSteps = 1, ...limits } = {}) {
-  const box = { text: words, caret: words.length };
+  const box = { text: words, caret: words.length, anchor: null };
   const field = { undone: 0, redone: 0 };
   const undos = Array.from({ length: fieldSteps }, () => ({ owner: "field" }));
   const redos = [];
   let open = null;
+  let seen = false; // a node taken out the box was told of, since the change before
   const steps = [];
   const apply = (op) => { box.text = box.text.slice(0, op.at) + op.inserted + box.text.slice(op.at + op.removed.length); };
   const unapply = (op) => { box.text = box.text.slice(0, op.at) + op.removed + box.text.slice(op.at + op.inserted.length); };
+  const selOf = () => ({ caret: box.caret, anchor: box.anchor });
+  const putSel = (sel) => { box.caret = sel.caret; box.anchor = sel.anchor; };
+  const told = () => { const was = seen; seen = false; return was; };
   // Chromium's undo or redo of its top step: whose it was, or null with none.
   const take = (command) => {
     open = null;
@@ -155,15 +178,15 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     }
     if (command === "undo") {
       for (const op of [...step.ops].reverse()) unapply(op);
-      box.caret = step.caretBefore;
+      putSel(step.selBefore);
     } else {
       for (const op of step.ops) apply(op);
-      box.caret = step.caretAfter;
+      putSel(step.selAfter);
     }
     return "box";
   };
   const runs = createTypingRuns({
-    read: () => ({ text: box.text, sel: { start: box.caret, end: box.caret } }),
+    read: () => ({ text: box.text, sel: box.anchor == null ? { start: box.caret, end: box.caret } : { start: Math.min(box.anchor, box.caret), end: Math.max(box.anchor, box.caret) } }),
     step(command) {
       steps.push(command);
       return take(command) === "box";
@@ -171,13 +194,15 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     ...limits,
   });
   const newStep = () => {
-    open = { owner: "box", ops: [], caretBefore: box.caret, last: "insert" };
+    open = { owner: "box", ops: [], selBefore: selOf(), last: "insert" };
     undos.push(open);
     redos.length = 0;
   };
-  // One change as the page makes it: its beforeinput, Chromium's step, its input.
-  const change = (inputType, op, { byKey = true, input = true } = {}) => {
-    runs.begin(inputType, byKey);
+  // One change as the page makes it: its beforeinput, Chromium's step, its input. `takenOut`:
+  // a node Chromium took out as it made it (an emptied box's <br>), which ends the step it went
+  // on with, not one it began.
+  const change = (inputType, op, { byKey = true, input = true, takenOut = false } = {}) => {
+    runs.begin(inputType, byKey, told());
     const byWordOrLine = /^delete(Word|SoftLine|HardLine)/.test(inputType);
     const goesOn = open && !byWordOrLine && (inputType !== "deleteContentBackward" || open.last === "backward");
     if (!goesOn) newStep();
@@ -185,8 +210,12 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     apply(op);
     open.ops.push(op);
     box.caret = op.at + op.inserted.length;
-    open.caretAfter = box.caret;
-    if (input) runs.changed();
+    box.anchor = null;
+    open.selAfter = selOf();
+    const made = open;
+    if (takenOut && goesOn) open = null;
+    if (input) runs.changed({ during: takenOut });
+    return made;
   };
   // Where ⌥⌫ goes back to: over spaces, then over the word.
   const wordStart = () => {
@@ -197,8 +226,8 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
   };
   const p = {
     box, field, runs, steps,
-    type(s) { for (const ch of s) change("insertText", { at: box.caret, removed: "", inserted: ch }); return p; },
-    backspace() { change("deleteContentBackward", { at: box.caret - 1, removed: box.text[box.caret - 1], inserted: "" }); return p; },
+    type(s, how) { for (const ch of s) change("insertText", { at: box.caret, removed: "", inserted: ch }, how); return p; },
+    backspace(how) { change("deleteContentBackward", { at: box.caret - 1, removed: box.text[box.caret - 1], inserted: "" }, how); return p; },
     forwardDelete() { change("deleteContentForward", { at: box.caret, removed: box.text[box.caret], inserted: "" }); return p; },
     wordBackspace() { const at = wordStart(); change("deleteWordBackward", { at, removed: box.text.slice(at, box.caret), inserted: "" }); return p; },
     // A caret key or a click: Chromium ends its typing step. The box sees the caret read
@@ -206,26 +235,63 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     // stays, a key that ends the step there (End at the end) tells it (endsStepInPlace).
     move(at) {
       open = null;
-      const stays = at === box.caret;
+      const stays = at === box.caret && box.anchor == null;
       box.caret = at;
+      box.anchor = null;
       runs.settle();
       runs.caretAt({ start: at, end: at });
       if (stays) runs.moved();
       return p;
     },
-    // Something else in the page taken out: Chromium ends its typing step, nothing the box hears.
-    removeANode() { open = null; return p; },
+    // Something else in the page taken out: Chromium ends its typing step, and the box is told
+    // as its next change begins.
+    removeANode() { open = null; seen = true; return p; },
+    // One taken out of a field's own inner tree (an <input>'s): Chromium ends its step, the box
+    // sees nothing.
+    unseenRemoval() { open = null; return p; },
     // An IME's word: its compositionstart, its words in, its commit; the snapshot of it waits
-    // for a task after compositionend, which the next key's beforeinput can run before.
-    compose(s) {
-      runs.begin("insertCompositionText", true);
+    // for a task after compositionend, which the next key's beforeinput can run before. With
+    // `over` [from, to], the IME first selects what the word replaces (no move the box sees):
+    // Chromium's open step goes on over it, its starting selection moved there
+    // (TypingCommand::InsertText).
+    compose(s, { over = null } = {}) {
+      if (over) { box.anchor = over[0]; box.caret = over[1]; }
+      runs.begin("insertCompositionText", true, told());
       if (!open) newStep();
-      const op = { at: box.caret, removed: "", inserted: s };
+      else if (over) open.selBefore = selOf();
+      const at = over ? over[0] : box.caret;
+      const op = { at, removed: box.text.slice(at, over ? over[1] : at), inserted: s };
       apply(op);
       open.ops.push(op);
-      box.caret += s.length;
-      open.caretAfter = box.caret;
+      box.caret = at + s.length;
+      box.anchor = null;
+      open.selAfter = selOf();
       open = null; // the next key begins a step of its own
+      return p;
+    },
+    // A drag-move of [from, to] inside the box to `at` (an offset into the words without them):
+    // its delete and its drop, one step of Chromium's (a DragAndDropCommand's), no typing step
+    // open after.
+    dragMove(from, to, at) {
+      const moved = box.text.slice(from, to);
+      box.anchor = from; box.caret = to;
+      runs.begin("deleteByDrag", false, told());
+      open = { owner: "box", ops: [], selBefore: selOf(), last: "drag" };
+      undos.push(open);
+      redos.length = 0;
+      const del = { at: from, removed: moved, inserted: "" };
+      apply(del);
+      open.ops.push(del);
+      box.caret = from; box.anchor = null;
+      runs.changed();
+      runs.begin("insertFromDrop", false, told());
+      const ins = { at, removed: "", inserted: moved };
+      apply(ins);
+      open.ops.push(ins);
+      box.anchor = at; box.caret = at + moved.length;
+      open.selAfter = selOf();
+      runs.changed();
+      open = null;
       return p;
     },
     // A run start of the box's alone: told of a move Chromium never made (as a key the box took
@@ -233,7 +299,7 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
     boxOnlyMove() { runs.moved(); return p; },
     // A key whose change never comes (Backspace with nothing before the caret, Delete with
     // nothing after it): its beforeinput, and no step of Chromium's, no input.
-    noop(inputType) { runs.begin(inputType, true); return p; },
+    noop(inputType) { runs.begin(inputType, true, told()); return p; },
     // A change whose input came with no beforeinput before it.
     unannounced(s) {
       const op = { at: box.caret, removed: "", inserted: s };
@@ -241,8 +307,8 @@ function page(words, { fieldSteps = 1, ...limits } = {}) {
       apply(op);
       open.ops.push(op);
       box.caret += s.length;
-      open.caretAfter = box.caret;
-      runs.changed();
+      open.selAfter = selOf();
+      runs.changed({ before: told() });
       return p;
     },
     // A script writes into the box: no event, and Chromium's step stays open.
@@ -552,5 +618,97 @@ describe("createTypingRuns: the loop against Chromium's stack", () => {
     expect(p.steps).toEqual([]);
     expect(p.field.undone).toBe(0);
     expect(p.redo()).toBe("abcdef");
+  });
+  it("one step of Chromium's that began under a floor the cap moved up: ⌘Z takes it back, and ⇧⌘Z puts it back (the fourth review's 982: the redo was lost)", () => {
+    // One step, "a" to "abcdef": snapshots "", "a", …, "abcdef" are 21 characters, 12 kept.
+    const p = page("", { charLimit: 12 }).type("abcdef");
+    expect(p.undo()).toBe("");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo(), "nothing more").toBe("");
+    expect(p.steps).toEqual([]);
+    expect(p.redo()).toBe("abcdef");
+    expect(p.steps).toEqual(["redo"]);
+    expect(p.undo()).toBe("");
+    expect(p.redo()).toBe("abcdef");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("an IME's word over a range it selected goes on with Chromium's step, which begins where the run did: one ⌘Z to the floor's words, the field kept, ⇧⌘Z back (the fourth review's 982)", () => {
+    // "Hel|lo": "l", Delete ("Hello" again, the caret at 4), then "LO" composed over "lo".
+    const p = page("Hello").move(3).type("l").forwardDelete().compose("LO", { over: [3, 5] });
+    expect(p.box.text).toBe("HelLO");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps, "Chromium's one step").toEqual(["undo"]);
+    expect(p.box.anchor, "its start's selection moved to the range").toBe(3);
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+    expect(p.redo()).toBe("HelLO");
+    expect(p.redo()).toBe("HelLO");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("words that repeat in a run and two nodes taken out inside it: each press lands where Chromium's steps begin, undo and redo (the fourth review's S1 and S3)", () => {
+    // S1: " wo", ⌫, a node out, "o", a node out, "rld": Chromium's [" wo"] [⌫] ["o"] ["rld"].
+    const p = page("Hello").type(" wo").backspace().removeANode().type("o").removeANode().type("rld");
+    expect(p.undo()).toBe("Hello wo");
+    expect(p.steps, "back to the run's start").toEqual(["undo", "undo", "undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.redo()).toBe("Hello wo");
+    expect(p.redo()).toBe("Hello world");
+    expect(p.steps).toEqual(["redo", "redo", "redo"]);
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+    // S3: " ok", ⌫, a node out, ⌫, a node out, "ok": [" ok"] [⌫] [⌫] ["ok"].
+    const q = page("Hello").type(" ok").backspace().removeANode().backspace().removeANode().type("ok");
+    expect(q.undo()).toBe("Hello ok");
+    expect(q.steps).toEqual(["undo", "undo", "undo"]);
+    expect(q.undo()).toBe("Hello");
+    expect(q.redo()).toBe("Hello ok");
+    expect(q.redo()).toBe("Hello ok");
+    expect(q.steps).toEqual(["redo", "redo", "redo"]);
+    expect(q.undo(), "the run again").toBe("Hello ok");
+    expect(q.undo()).toBe("Hello");
+    expect(q.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("a node Chromium takes out as it makes a change that goes on with its step ends that step there: the press takes both back to the run's start", () => {
+    // " wo", ⌫, "o" (an emptied box's <br> goes as such a change is made), "rld": [" wo"] [⌫ o] ["rld"].
+    const p = page("Hello").type(" wo").backspace().type("o", { takenOut: true }).type("rld");
+    expect(p.undo()).toBe("Hello wo");
+    expect(p.steps, "not stopped at the words of the step's end").toEqual(["undo", "undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.redo()).toBe("Hello wo");
+    expect(p.redo()).toBe("Hello world");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("a node taken out that the box did not see (one in a field's own inner tree): the press still takes the run back by its words", () => {
+    const p = page("Hello").type(" wor").unseenRemoval().type("ld");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual(["undo", "undo"]);
+    expect(p.redo()).toBe("Hello world");
+    expect(p.steps).toEqual(["redo", "redo"]);
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("a drag-move is one run, as it is one step of Chromium's: dropped back where it was, ⌘Z takes back the drag and not the typing before it", () => {
+    // The fourth review's simulation: the drop a run of its own had one ⌘Z go to "Hello".
+    const p = page("Hello").type(" world").dragMove(6, 11, 6);
+    expect(p.box.text).toBe("Hello world");
+    expect(p.undo(), "the drag").toBe("Hello world");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.redo()).toBe("Hello world");
+    expect(p.redo()).toBe("Hello world");
+    expect(p.steps).toEqual(["redo"]);
+    const q = page("Hello").type(" world").dragMove(6, 11, 0);
+    expect(q.box.text).toBe("worldHello ");
+    expect(q.undo()).toBe("Hello world");
+    expect(q.steps).toEqual(["undo"]);
+    expect(q.undo()).toBe("Hello");
+    expect(q.field).toEqual({ undone: 0, redone: 0 });
   });
 });

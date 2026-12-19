@@ -111,8 +111,8 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // mount only
 
-  // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the focus: a run of typing a press, and never
-  // another field's step (typingUndo.js). Its listeners go with it.
+  // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the focus: a run of typing a press, and not
+  // another field's step but in the cases typingUndo.js names. Its listeners go with it.
   useEffect(() => attachTypingUndo(ref.current), []);
 
   return (

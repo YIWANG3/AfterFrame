@@ -1,5 +1,5 @@
 // ⌘Z while a text is typed in (TextCanvas's EditableDiv): one press takes back one run of
-// typing, and nothing outside the box.
+// typing, and nothing outside the box but in the cases at the end of this comment.
 //
 // Chromium keeps one undo stack for the page. It ends the typing step it is adding to
 // whenever any node anywhere in the page is taken out (FrameSelection::NodeWillBeRemoved →
@@ -12,14 +12,16 @@
 // While a box has the focus, its undo and redo are its own: they run Chromium's own undo
 // (document.execCommand), a step at a time, until the box's words are back where the run began;
 // redo, to where the next run begins. Chromium still does every restore (the words, the caret,
-// line breaks) and its stack stays the truth, so Edit › Redo keeps working. After each step the
-// box must have had an input of it and nothing else, and its words must be some it had since it
-// got the focus. The loop never takes a step at the words the box got the focus with, and a
-// change no input made (a script's) becomes that floor. A run begins only where Chromium ends
-// its step (goesOnWithRun, endsStepInPlace): one that began inside a step of Chromium's could
-// have the loop take a step past the run, another field's, where that step brings back words
-// the box had after the run began (locate). That step is seen and the loop stops, but it was
-// taken.
+// line breaks) and its stack stays the truth, so Edit › Redo keeps working. The box knows where
+// Chromium's steps begin: at a run's start, and after a node taken out of the page (a
+// MutationObserver), so each step is looked for where it should land, its words the check.
+// After each step the box must have had an input of it and nothing else, and its words must be
+// some it had since it got the focus. The loop never takes a step at the words the box got the
+// focus with, and a change no input made (a script's) becomes that floor. A run begins only
+// where Chromium ends its step (goesOnWithRun, endsStepInPlace): one that began inside a step of
+// Chromium's could have the loop take a step past the run, another field's, where that step
+// brings back words the box had at the run's start (locate). That step is seen and the loop
+// stops, but it was taken.
 // What starts one:
 // - The keys, as they go down: ⌘Z and ⇧⌘Z on a Mac (the Edit menu's), Ctrl+Z, Ctrl+Y and
 //   Ctrl+Shift+Z elsewhere (Chromium's own). Cancelled there, Chromium never runs its undo.
@@ -27,6 +29,11 @@
 //   historyRedo, cancelled whatever field it is aimed at (it goes to the field its top step is
 //   in). But Chromium sends none for a step whose ending has no editable root (one holding two
 //   Backspaces in a row, measured), and runs its undo: the box then goes by what that did.
+// Where a press can still reach another field: Edit › Undo / Redo of such a step of a field's
+// (Chromium's own); a run start the box has where Chromium's step goes on, when that step brings
+// back the words of the run's start (a caret a script moved, End or Home on a page that scrolls,
+// a change with no beforeinput: none measured to do it); and a drop from another field, one step
+// of Chromium's over both (not run). Only in Blink: Safari's and Firefox's undo were not checked.
 
 const HISTORY = new Set(["historyUndo", "historyRedo"]);
 // A yank (a Mac's Ctrl+Y) is typed in as an insertText is (Editor::InsertTextWithoutSendingTextEvent).
@@ -55,16 +62,23 @@ const CLOSED = Object.freeze({ open: false, caret: null, lastType: null, moved: 
  * A change goes on while it is typing at the caret the last change left, with no caret move,
  * IME commit or insertText no key made since: an insertText, a line break, an IME's composition
  * or a forward Delete after any typing; a Backspace only after a backward delete (by character,
- * word or line). A delete by word or line never goes on, nor does a paste, a drop, a cut or a
- * replacement (each a run of its own).
+ * word or line). An IME's composition, and an insertText no key made (an IME's commit), go on at
+ * whatever the selection is then, the caret not moved: the IME sets it (a range it replaces),
+ * and Chromium's step goes on over that (TypingCommand::InsertText moves the step's selections
+ * to it; measured, a composition's). A drag-move's drop goes on with its delete: Chromium makes
+ * the two one step (Editor::AppliedEditing; read in its source, not run). A delete by word or
+ * line never goes on, nor does a paste, another drop, a cut or a replacement (each a run of its
+ * own).
  * @param {typeof CLOSED} run what the last change left
- * @param {{ inputType: string, sel: { start: number, end: number } | null }} change the
- *   change about to be made, and the selection it is made at
+ * @param {{ inputType: string, sel: { start: number, end: number } | null, byKey?: boolean }} change
+ *   the change about to be made, the selection it is made at, and whether a key made it
  * @returns {boolean}
  */
-export function goesOnWithRun(run, { inputType, sel }) {
-  if (!run.open || !isTyping(inputType) || run.afterCommit) return false;
-  if (!sel || sel.start !== sel.end || sel.start !== run.caret || run.moved) return false;
+export function goesOnWithRun(run, { inputType, sel, byKey = true }) {
+  if (run.lastType === "deleteByDrag") return inputType === "insertFromDrop";
+  if (!run.open || !isTyping(inputType) || run.afterCommit || run.moved) return false;
+  const fromIme = inputType === "insertCompositionText" || (inputType === "insertText" && !byKey);
+  if (!fromIme && (!sel || sel.start !== sel.end || sel.start !== run.caret)) return false;
   if (byWordOrLine(inputType)) return false;
   if (inputType === "deleteContentBackward") return isBackwardDelete(run.lastType);
   return true;
@@ -97,9 +111,18 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   let held; // the characters hist's snapshots hold
   let pos; // where in hist the box is
   let starts; // where in hist a run begins: the change from hist[s] to hist[s + 1] began one
+  // Where in hist a step of Chromium's begins, as the box saw it: at each run's start, and at a
+  // change made after a node was taken out of the page (Chromium ended its step there).
+  let cuts;
+  // A node Chromium took out as it made the last change, which went on with its step: that
+  // ended the step, so the next change begins one (an emptied box's <br>, measured).
+  let closed;
+  // The cap moved the floor up, perhaps inside one of Chromium's steps.
+  let trimmed;
   let run; // what the last change left (CLOSED, goesOnWithRun's)
   // The change in flight, its snapshot not taken yet: what the box held as it began (before),
-  // whether it begins a run (start), whether it is an IME's commit or an insertText no key made
+  // whether it begins a run (start), whether it begins a step of Chromium's (cut: a node taken
+  // out since the change before), whether it is an IME's commit or an insertText no key made
   // (commit), whether it is an IME's composition (composition: its inputs are not heard), and
   // the run as it was before it (prev).
   let pending;
@@ -111,6 +134,9 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     held = hist[0].text.length;
     pos = 0;
     starts = [];
+    cuts = [];
+    closed = false;
+    trimmed = false;
     run = CLOSED;
     pending = null;
   };
@@ -127,7 +153,12 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       hist[pos] = change.before;
     }
     starts = starts.filter((s) => s < pos);
+    cuts = cuts.filter((c) => c < pos);
     if (change.start) starts.push(pos);
+    if (change.start || change.cut) cuts.push(pos);
+    // Taken out while a change that began a step was made, a node ends nothing: that step is not
+    // Chromium's last one yet (Editor::AppliedEditing makes it so after).
+    closed = !!change.takenOut && !change.start && !change.cut;
     pos += 1;
     hist[pos] = read();
     held += hist[pos].text.length;
@@ -147,6 +178,8 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       held = left;
       pos -= drop;
       starts = starts.map((s) => s - drop).filter((s) => s >= 0);
+      cuts = cuts.map((c) => c - drop).filter((c) => c >= 0);
+      trimmed = true;
     }
   };
 
@@ -157,29 +190,42 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   // heard). Any other whose input never came changed nothing (Backspace with nothing before the
   // caret, Delete at the end): Chromium made no step for it and kept its typing step open over
   // it (measured), so it leaves no snapshot (one a step would be taken for, another field's)
-  // and the run is as it was, a caret move since kept. Then what the box holds must be what was
-  // last seen, or a script wrote into it: that becomes the floor, never undone past.
+  // and the run is as it was, a caret move since kept, and a node taken out before it too. Then
+  // what the box holds must be what was last seen, or a script wrote into it: that becomes the
+  // floor, never undone past.
   const settle = () => {
     if (pending?.composition) record(pending);
     else if (pending) {
       run = { ...pending.prev, moved: pending.prev.moved || run.moved };
+      closed = pending.cut;
       pending = null;
     }
     if (read().text !== hist[pos].text) reset();
   };
 
   // Where an undo (dir -1) or a redo (+1) toward `target` landed. Chromium takes whole steps
-  // and its steps never cross a run's start the rule keeps, so it lands at or short of
-  // `target` (a node taken out split the run) or, once a step spans a start the box has and
-  // Chromium has not, past it. Words can repeat inside a run ("o", Backspace, "o"): of those,
-  // the one nearest `target`, so the loop never takes a step more than it must. Past `target`,
-  // the nearest. pos itself: a step that changed nothing seen. -1: none. A step past `target`
-  // to words the box also had at or after it lands on those, not past: then the next step is
-  // past the run (why a run begins only where Chromium's step ends).
+  // and its steps never cross a run's start the rule keeps.
+  // - On the way to the floor, back at its words: the floor, whatever else had them. Chromium
+  //   may be there (an IME's word moves where its step began), and a step more would be another
+  //   field's. The same for a redo to the last change.
+  // - Where the box saw Chromium's step begin (an undo) or end (a redo): the cut next to pos.
+  // - Else, by the words: short of that cut (a node taken out the box did not see, one in a
+  //   field's own inner tree) or, once a step spans a start the box has and Chromium has not,
+  //   past `target`. Words can repeat inside a run ("o", Backspace, "o"): of those, the one
+  //   nearest `target`, so the loop never takes a step more than it must. Past `target`, the
+  //   nearest. pos itself: a step that changed nothing seen. -1: none. A step past `target` to
+  //   words the box also had at or after it lands on those, not past: then the next step is past
+  //   the run (why a run begins only where Chromium's step ends).
   const locate = (dir, target) => {
     const now = read();
     const same = (j) => hist[j].text === now.text;
     const exact = (j) => same(j) && sameSel(hist[j].sel, now.sel);
+    const edge = dir < 0 ? 0 : hist.length - 1;
+    if (target === edge && same(edge)) return edge;
+    const next = dir < 0
+      ? cuts.reduce((t, c) => (c < pos && c > t ? c : t), 0)
+      : cuts.reduce((t, c) => (c > pos && c < t ? c : t), hist.length - 1);
+    if (same(next)) return next;
     // The first j from `from` on, by `by`, short of `end`, that `test` passes (looked at only as
     // far as it must: the snapshots can be many).
     const scan = (from, end, by, test) => {
@@ -189,11 +235,26 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     // From target toward pos (pos not included); past target, away from pos.
     const within = (test) => scan(target, pos, -dir, test);
     const beyond = (test) => (dir < 0 ? scan(target - 1, -1, -1, test) : scan(target + 1, hist.length, 1, test));
-    const edge = dir < 0 ? 0 : hist.length - 1;
     return within(exact) ?? within(same)
       // Not at the floor (or the last change, for a redo): there it would step past.
       ?? (same(pos) && !same(edge) ? pos : undefined)
       ?? beyond(exact) ?? beyond(same) ?? -1;
+  };
+
+  // An undo of the box's that landed on words it has no snapshot of. Under a floor the cap moved
+  // up, Chromium's step began below it: what the box holds is the floor now, the snapshots above
+  // kept, so the redo puts that step back. Otherwise what it holds becomes the floor.
+  const lost = (dir) => {
+    if (dir > 0 || !trimmed) {
+      reset();
+      return;
+    }
+    const now = read();
+    hist.unshift(now);
+    held += now.text.length;
+    pos = 0;
+    starts = starts.map((s) => s + 1);
+    cuts = [0, ...cuts.map((c) => c + 1)];
   };
 
   // Where an undo (dir -1) or a redo (+1) from pos goes: the start of the run, or of the next.
@@ -214,35 +275,43 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       if (!step(dir < 0 ? "undo" : "redo")) { reset(); break; }
       taken += 1;
       const j = locate(dir, target);
-      if (j < 0) { reset(); break; }
+      if (j < 0) { lost(dir); break; }
       pos = j;
     }
     run = CLOSED; // a new run starts after an undo or a redo
+    closed = false;
     return taken;
   };
 
   reset();
   return {
     reset,
-    // A change about to be made (its beforeinput, or an IME's compositionstart), and whether
-    // a key made it.
-    begin(inputType, byKey) {
+    // A change about to be made (its beforeinput, or an IME's compositionstart), whether a key
+    // made it, and whether a node was taken out of the page since the change before.
+    begin(inputType, byKey, takenOut = false) {
       settle();
       // After an undo or a redo the run is closed (walk, followed), so the rule begins one.
       const before = read();
+      // A drag-move's drop is in its delete's step whatever was taken out between them.
+      const dropped = run.lastType === "deleteByDrag" && inputType === "insertFromDrop";
       pending = {
         before,
-        start: !rule(run, { inputType, sel: before.sel }),
+        start: !rule(run, { inputType, sel: before.sel, byKey }),
+        cut: (takenOut || closed) && !dropped,
         commit: inputType === "insertCompositionText" || (inputType === "insertText" && !byKey),
         composition: inputType === "insertCompositionText",
         prev: run,
       };
+      closed = false;
       run = { ...CLOSED, open: isTyping(inputType), lastType: inputType };
     },
-    // A change's input. One that no beforeinput announced is a run of its own.
-    changed() {
+    // A change's input, and whether a node was taken out since it began: before Chromium made
+    // it (another beforeinput listener's: Chromium's step ended before it) or as Chromium made
+    // it. One that no beforeinput announced is a run of its own.
+    changed({ before = false, during = false } = {}) {
       if (!pending) run = CLOSED;
-      record(pending ?? { start: true });
+      const change = pending ?? { start: true };
+      record({ ...change, cut: change.cut || before, takenOut: during });
     },
     // An IME's commit, a task after its compositionend, unless the next change came first.
     settle,
@@ -260,13 +329,13 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     undo: () => walk(-1),
     redo: () => walk(1),
     // Chromium took one of the box's steps itself (dir -1 an undo, +1 a redo): where that left
-    // the box, as the loop would have it. Off the snapshots (past the floor), what the box holds
-    // becomes the floor.
+    // the box, as the loop would have it. Off the snapshots (past the floor), as the loop does.
     followed(dir) {
       const j = locate(dir, targetOf(dir));
-      if (j < 0) reset();
+      if (j < 0) lost(dir);
       else pos = j;
       run = CLOSED;
+      closed = false;
     },
   };
 }
@@ -339,9 +408,14 @@ export function endsStepInPlace(e, mac) {
   return MAC_IN_PLACE.has(name);
 }
 
+// Blink's (Chrome, Edge, Electron): what this follows is Chromium's (its typing steps, its
+// history inputs). Safari's and Firefox's were not checked (the web build), so a box there is
+// left as it was. Chrome on iOS is WebKit, and says CriOS.
+const isBlink = (win) => /\bChrome\/\d/.test(win?.navigator?.userAgent || "");
+
 /**
  * Has `el` (a contentEditable text box) take ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the
- * focus, as this file's top says. Its listeners are on the document: Edit › Undo's
+ * focus, as this file's top says, in Blink. Its listeners are on the document: Edit › Undo's
  * beforeinput is aimed at whatever field Chromium's top step is in, not at the focused box.
  * @param {HTMLElement | null} el
  * @returns {(() => void) | undefined} takes the listeners off
@@ -349,7 +423,9 @@ export function endsStepInPlace(e, mac) {
 export function attachTypingUndo(el) {
   if (!el) return undefined;
   const doc = el.ownerDocument;
-  const mac = /Mac/i.test(doc.defaultView?.navigator?.platform || "");
+  const win = doc.defaultView;
+  if (!isBlink(win) || !win.MutationObserver) return undefined;
+  const mac = /Mac/i.test(win.navigator.platform || "");
   let stepping = false;
   // One of Chromium's steps, taken by the box: true when it fired an input of it at the box
   // and none at anything else. execCommand fires no beforeinput.
@@ -395,12 +471,33 @@ export function attachTypingUndo(el) {
   // key coming up, not by a timer: a key's input can come after a timer queued before it.
   let keyed = false;
   let commitTimer = null;
+  // A node taken out of the page ends Chromium's typing step (FrameSelection::NodeWillBeRemoved),
+  // but not while an IME composes (TypingCommand::CloseTypingIfNeeded keeps it then), and none
+  // matters as Chromium undoes or redoes (a step begins after). `takenOut` holds those already
+  // delivered; the rest are in the queue (takeRecords).
+  let takenOut = false;
+  const anyTakenOut = (records) => records.some((r) => r.removedNodes.length > 0);
+  const observer = new win.MutationObserver((records) => {
+    if (!composing && anyTakenOut(records)) takenOut = true;
+  });
+  observer.observe(doc, { childList: true, subtree: true });
+  // Since the change before: delivered, or still queued.
+  const takenOutSince = () => {
+    const was = anyTakenOut(observer.takeRecords()) || takenOut;
+    takenOut = false;
+    return was;
+  };
+  const forget = () => {
+    observer.takeRecords();
+    takenOut = false;
+  };
 
   const on = {
     focusin(e) {
       if (e.target !== el) return;
       composing = false;
       runs.reset();
+      forget();
     },
     // Only what the user does: Chromium does nothing for a script's events.
     keydown(e) {
@@ -410,6 +507,7 @@ export function attachTypingUndo(el) {
         e.preventDefault();
         if (history === "undo") runs.undo();
         else runs.redo();
+        forget();
         return;
       }
       caret();
@@ -441,25 +539,36 @@ export function attachTypingUndo(el) {
         if (composing || e.target !== el) return;
         if (e.inputType === "historyUndo") runs.undo();
         else runs.redo();
+        forget();
         return;
       }
       if (e.target !== el || composing || e.isComposing) return;
       caret();
-      runs.begin(e.inputType, keyed);
+      runs.begin(e.inputType, keyed, takenOutSince());
       keyed = false;
     },
     input(e) {
       if (!focused() || e.target !== el || stepping || !e.isTrusted) return;
       // Chromium's own undo or redo of a step of the box's, with no beforeinput to stop it.
-      if (HISTORY.has(e.inputType)) runs.followed(e.inputType === "historyUndo" ? -1 : 1);
-      else if (!composing && !e.isComposing) runs.changed();
+      if (HISTORY.has(e.inputType)) {
+        runs.followed(e.inputType === "historyUndo" ? -1 : 1);
+        forget();
+      } else if (!composing && !e.isComposing) {
+        // Taken out since its beforeinput: delivered by now (another beforeinput listener's,
+        // before Chromium made the change), or still queued (Chromium's, as it made it: this
+        // listener is the first script after).
+        const before = takenOut;
+        const during = anyTakenOut(observer.takeRecords());
+        takenOut = false;
+        runs.changed({ before, during });
+      }
     },
     compositionstart(e) {
       if (!focused() || e.target !== el || !e.isTrusted) return;
       // The last word's timer, if it has not run: this begin settles that word, and the timer
       // must not take this one's snapshot half composed (two words in a row, measured).
       clearTimeout(commitTimer);
-      runs.begin("insertCompositionText", true);
+      runs.begin("insertCompositionText", true, takenOutSince());
       composing = true;
     },
     // Not looked at for isTrusted: Chromium's own, a commit's, is not (measured). So one a page
@@ -468,6 +577,7 @@ export function attachTypingUndo(el) {
     // app dispatches one).
     compositionend(e) {
       if (e.target !== el || !composing) return;
+      forget(); // those taken out while it composed
       composing = false;
       // Its words are in by now; the snapshot a task on, or as the next change begins if
       // that comes first (its beforeinput can run before this timer).
@@ -480,6 +590,7 @@ export function attachTypingUndo(el) {
   for (const [type, listener] of Object.entries(on)) doc.addEventListener(type, listener, true);
   return () => {
     for (const [type, listener] of Object.entries(on)) doc.removeEventListener(type, listener, true);
+    observer.disconnect();
     clearTimeout(commitTimer);
   };
 }
