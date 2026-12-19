@@ -367,11 +367,44 @@ test.describe("Overlay coverage + multi-stop gradient", () => {
     await expect.poll(async () => (await washes(window)).length).toBe(1);
     return (await washes(window))[0].box;
   };
-  // The stage's pixel at a point of the page (css px).
+  // Once a frame drawn after all that was asked before it is on the screen: capturePage()
+  // copies the last frame the compositor drew, and the page can be ahead of it (80's
+  // stamped, 59's captureAfterStamp). A stamp in the page's corner, off `view` (what is read
+  // next), in a colour the one before had not, and captures of it until one shows it: frames
+  // only move forward, so the next capture has every change made before the stamp. GitHub's
+  // macOS VM (run 50358443968, 16beb98b) read "past what it covers" 103,79,66 against
+  // 128,98,82 while the layer canvas had drawn the wash at 60% and said so: the photo under
+  // the 100% wash's black at 0.19 there (0.5 x 38.5% of the way down), the frame before.
+  let stamps = 0;
+  const STAMPS = [[255, 0, 0], [0, 0, 255]];
+  const stamped = async (view) => {
+    const colour = STAMPS[stamps++ % STAMPS.length];
+    await window.evaluate((rgb) => {
+      let stamp = document.getElementById("frame-stamp");
+      if (!stamp) {
+        stamp = document.createElement("div");
+        stamp.id = "frame-stamp";
+        stamp.style.cssText = "position:fixed;left:0;top:0;width:8px;height:8px;z-index:2147483647;pointer-events:none";
+        document.body.append(stamp);
+      }
+      stamp.style.background = `rgb(${rgb.join(",")})`;
+    }, colour);
+    const stamp = window.locator("#frame-stamp");
+    const [s, v] = [await stamp.boundingBox(), await view.boundingBox()];
+    expect(s.x >= v.x + v.width || s.x + s.width <= v.x || s.y >= v.y + v.height || s.y + s.height <= v.y, "the stamp off what is read").toBe(true);
+    await expect.poll(async () => {
+      const { channels } = await sharp(await captureElement(app, window, stamp)).stats();
+      return channels.slice(0, 3).every(({ mean }, c) => Math.abs(mean - colour[c]) < 60);
+    }, { message: "a frame with the stamp on the screen", timeout: 10_000 }).toBe(true);
+  };
+  // The stage's pixel at a point of the page (css px), as the screen shows it once it has
+  // every change asked for before (stamped).
   const pixelAt = async (points) => {
     const view = window.locator("[data-editor-viewport]");
+    await stamped(view);
     const at = await view.boundingBox();
     const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    await window.evaluate(() => document.getElementById("frame-stamp")?.remove());
     const k = info.width / at.width;
     return points.map(({ x, y }) => {
       const i = (Math.round((y - at.y) * k) * info.width + Math.round((x - at.x) * k)) * info.channels;

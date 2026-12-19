@@ -34,6 +34,7 @@ import Inspector from "./components/Inspector";
 import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
+import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
@@ -554,6 +555,8 @@ export default function App() {
     },
     onSkip: () => pushToast({ key: "slideshow", title: tNav("slideshow.skipped"), ttl: 3000 }),
   });
+
+  const paging = useLightboxPaging(lightboxOpen && !show && !featureView, activeCatalogPath, workspace.selectedAssetId);
 
   // The normal filmstrip and card grid share the same rows, even beyond
   // the first page. Only the visible window needs the extra metadata.
@@ -1873,11 +1876,17 @@ export default function App() {
     if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
       if (show) show.goTo(show.index - 1);
-      else selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      else {
+        paging.step(event);
+        selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      }
     } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       event.preventDefault();
       if (show) show.goTo(show.index + 1);
-      else selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      else {
+        paging.step(event);
+        selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      }
     }
   });
   useEffect(() => {
@@ -2415,6 +2424,7 @@ export default function App() {
         items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
         currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
         slideshow={show}
+        deferDetail={paging.deferDetail}
         onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
         catalogKey={activeCatalogPath}
         proofMode={featureView ? false : proofMode}
