@@ -4,7 +4,8 @@
 // another step under the drag, with other margins. The drag goes on with the state it
 // began with, and works its margins out from the document it began on. Until 2026-12-18
 // they were written as they were after the undo or redo, for a camera of another size:
-// the released crop had them thinner around the camera, nearly gone at a very wide crop.
+// the released crop had them thinner around the camera, nearly gone at a very wide crop,
+// and the artboard on screen was of another shape.
 //
 // A margin typed into the Frame panel and not entered is a step once the Crop tool is
 // clicked: no crop drag begins on margins that are no step yet.
@@ -82,9 +83,21 @@ async function topOf20() {
   return rendered();
 }
 
+// The artboard where the Frame tool shows it, once it stays there.
+async function onScreen() {
+  let last = null;
+  await expect.poll(async () => {
+    const now = await rendered();
+    const still = !!last && ["x", "y", "width", "height"].every((key) => Math.abs(now.outputRect[key] - last.outputRect[key]) < 0.01);
+    last = now;
+    return still;
+  }).toBe(true);
+  return last;
+}
+
 // In the Crop tool, the south side held and dragged to FIRST, then `between` with the
 // button still down, then to LAST and let go: what is there once the release is step
-// `index` and drawn.
+// `index`, and its artboard on screen in the Frame tool.
 async function dragSouth(index, between = async () => {}) {
   const atStart = await pickTool("crop");
   const handle = window().locator('[data-crop-handle="s"]');
@@ -99,15 +112,20 @@ async function dragSouth(index, between = async () => {}) {
   await window().mouse.move(x, box.y + box.height * LAST, { steps: 6 });
   await window().mouse.up();
   await expect.poll(async () => (await state()).historyIndex).toBe(index);
-  return rendered();
+  await pickTool("frame");
+  return onScreen();
 }
 
-// The same crop, and the same margins for it.
+// The same crop, the same artboard on screen, and the same margins for it.
 function expectSame(released, control) {
   for (const key of ["cx", "cy", "w", "h"]) expect(released.crop[key], `crop.${key}`).toBeCloseTo(control.crop[key], 9);
   // Wider than the photo, clear of the crop's least height: the camera is larger there.
   expect(released.crop.h).toBeGreaterThan(0.15);
   expect(released.crop.h).toBeLessThan(0.8);
+  const margins = `top ${released.canvasPad.top} against ${control.canvasPad.top}`;
+  for (const key of ["x", "y", "width", "height"]) {
+    expect(Math.abs(released.outputRect[key] - control.outputRect[key]), `the artboard's ${key} on screen, ${margins}`).toBeLessThanOrEqual(1);
+  }
   for (const edge of EDGES) expect(released.canvasPad[edge], edge).toBeCloseTo(control.canvasPad[edge], 6);
 }
 
