@@ -521,6 +521,10 @@ test("a dragged region stays through 0.27% of the artboard's shape, is the defau
   await backdoor("setPad", { right: 0.008 });
   // (The layout's size is the artboard's shape: 3 by 1, and now 3.008.)
   await expect.poll(async () => (await backdoor("getLayout")).size.w).toBeGreaterThan(3);
+  // The layout is the live edit's at once, the region the split tool's as last rendered,
+  // and a backdoor's edit is rendered a task later: until then offShape read the region of
+  // 3 by 1 on 3.008, 0.008 / 3 off (GitHub's macOS VM, 2026-12-18).
+  await backdoor("waitForRender");
   const index = (await state()).historyIndex;
   expect((await split()).auto).toBe(false);
   expect(await slicesOf()).toEqual(dragged);
