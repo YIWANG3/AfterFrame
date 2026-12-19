@@ -145,6 +145,9 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   // rendered scope against it; a reveal that loads a scope itself sets it
   // first so the effect does not browse the same destination again.
   const loadedScopeRef = useRef(null);
+  // Numbers every loadedBrowse set. The rendered loadedBrowse carries its
+  // number, so a reveal can tell whether the last one set has been drawn.
+  const loadedBrowseTokenRef = useRef(0);
   // A reveal in flight owns the gallery: background catalog-changed refreshes
   // must not supersede it mid-way ("Selected N photos" with nothing selected).
   // User scope changes still win — they go through the effect, not this gate.
@@ -547,7 +550,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       payload = sourcePresenceRef.current.overlay(payload);
       loadedScopeRef.current = key;
       setIndexedScope(expanded ? target : null);
-      setLoadedBrowse({ key, query: target.query.trim() });
+      setLoadedBrowse({ key, query: target.query.trim(), token: ++loadedBrowseTokenRef.current });
       seedAnnotations(complete);
       seedTags(complete);
       setBrowserOffset(nextOffset + served);
@@ -745,7 +748,7 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
   function installLoadedScope(next, { keepRows = false } = {}) {
     loadedScopeRef.current = scopeKeyOf(next);
     if (!keepRows) setIndexedScope(null);
-    setLoadedBrowse({ key: loadedScopeRef.current, query: next.query.trim() });
+    setLoadedBrowse({ key: loadedScopeRef.current, query: next.query.trim(), token: ++loadedBrowseTokenRef.current });
     setTypedQuery(next.query);
     replaceScope(next);
   }
@@ -804,10 +807,12 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
       // the render that draws it. A click in between took the old rows for the
       // new browse's: a version clicked as a search landed was "already
       // loaded", and the search's first page then replaced the rows it was
-      // in. They are the loaded browse's only once loadedBrowse, set in the
-      // same batch as the rows, says so.
+      // in. The key can't tell: a Refresh, or a search cleared before its
+      // answer came, lands with the key already drawn. loadBrowser sets
+      // loadedBrowse in the same batch as the rows, so they are the loaded
+      // browse's only when the rendered loadedBrowse is the last one set.
       const sameLoadedScope = loadedScopeRef.current === scopeKeyOf(target)
-        && loadedBrowse?.key === loadedScopeRef.current;
+        && loadedBrowse?.token === loadedBrowseTokenRef.current;
       // Going to All Assets, a search still in its debounce only narrows the
       // loaded page locally: the photo is loaded, and the box must clear.
       const shown = inAllAssets ? items : filteredItems;
