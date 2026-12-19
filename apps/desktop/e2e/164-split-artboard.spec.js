@@ -1766,6 +1766,62 @@ test("under a LUT, a background of the photo's colours or of it blurred is in Sp
   }
 });
 
+// How far Split's photo box on black margins may be from the file's, each edge, in stage
+// (device) px. The stage is the export planned at its own size (stagePlanOf), each margin
+// and the photo rounded again there (latticeOf's shrink), as designed: not the file's box
+// made its size, which falls between px. For this case's document, at every long edge of
+// the stage from 300 to 3000 px (useSplitPicture.test.jsx), the edges read at most 1.0096
+// (the right one, asked 2902: 2901 × 1743). So 1 px is too tight, and 1.01 is the smallest
+// bound that sweep allows. In the windows: 0.761 at 1x in 1440 × 920 (939 × 565), 0.527 in
+// the default (1880 × 1130), 0.016 in CI's (549 × 330). Past 3000 px the rounding can be
+// more (1.28 at 5963); no window here draws one so large.
+const PLACED = 1.01;
+
+// The box of a picture's pixels that are not black: of the photo, on black margins (the
+// waves are never near black).
+function photoBoxOf({ data, width, height }) {
+  let [x0, y0, x1, y1] = [width, height, -1, -1];
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i] + data[i + 1] + data[i + 2] > 24) {
+        x0 = Math.min(x0, x);
+        x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y);
+        y1 = Math.max(y1, y);
+      }
+    }
+  }
+  return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+// The stage's picture made the file's size whole (`up`, as resizedRaw makes it), with the
+// file's photo box (`fb`) filled with the stage's own photo box (`sb`) resized onto it on its
+// own, as resizedRaw resizes (lanczos3): the photo compared with the file's photo wherever
+// the stage rounded its box to, the margins as they were.
+async function photoOnto(up, stage, sb, fb) {
+  const data = await sharp(stage.data, { raw: { width: stage.width, height: stage.height, channels: 4 } })
+    .extract({ left: sb.x, top: sb.y, width: sb.w, height: sb.h })
+    .resize(fb.w, fb.h, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer();
+  const out = Buffer.from(up.data);
+  for (let y = 0; y < fb.h; y++) data.copy(out, ((fb.y + y) * up.width + fb.x) * 4, y * fb.w * 4, (y + 1) * fb.w * 4);
+  return { data: out, width: up.width, height: up.height };
+}
+
+// The mean difference (RGB, of 255) of two pictures of one size inside `box` and outside it.
+function diffInAndOut(a, b, box) {
+  const sums = { inside: [0, 0], outside: [0, 0] };
+  for (let y = 0; y < a.height; y++) {
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * 4;
+      const at = x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h ? sums.inside : sums.outside;
+      for (let c = 0; c < 3; c++) at[0] += Math.abs(a.data[i + c] - b.data[i + c]);
+      at[1] += 3;
+    }
+  }
+  return { inside: sums.inside[0] / sums.inside[1], outside: sums.outside[0] / sums.outside[1] };
+}
+
 // Where Split's picture is under a LUT, from the preview (canvas2d.cutPicture): the preview
 // cut, turned and straightened at its own pixels, then graded, then drawn into its place; the
 // discs where the file's are, within half a px of the stage's (pixel centres to pixel
@@ -1779,8 +1835,15 @@ test("under a LUT, a background of the photo's colours or of it blurred is in Sp
 // box (drawFramed's draftRect, composeArtboard's photoRect). There the discs at 50 and 100 %
 // are held to the same crop's at strength 0, each within 0.1 stage px of its (or half a px,
 // where it is nearer), and those within 1 px: framed, in the default window, they are about
-// 0.74 stage px from the file's without a LUT too, older than #615. Mean grey of stripes,
-// flat colours or rows cannot tell where a picture is.
+// 0.74 stage px from the file's without a LUT too, older than #615. That is where the stage
+// puts the photo: framed, its box is held by itself, each edge within PLACED of the file's
+// box made the stage's size (each axis by its own ratio), and the colours with the stage's
+// photo box resized onto the file's (photoOnto): its photo within 3 levels of the file's
+// photo on average, and the margins, of the stage made the file's size whole as before,
+// within 3 of the file's margins. The whole picture made the file's size, at 1x in a
+// 1440 × 920 window, read 4.79 at strength 0: the photo's rows and columns at its edges are
+// 0.24 to 0.76 stage px from the file's; with its box on the file's the photo reads 2.39, as
+// unframed. Mean grey of stripes, flat colours or rows cannot tell where a picture is.
 test("under a LUT, Split's picture from the preview is where the file's is: turned, mirrored and straightened, or straight", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(360_000);
@@ -1821,15 +1884,30 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
         expect(b?.count, `${what}: the disc ${rgb} on the stage`).toBeGreaterThan(200);
         return Math.hypot((a.x + 0.5) / kx - 0.5 - b.x, (a.y + 0.5) / ky - 0.5 - b.y);
       });
-      const diff = meanDiff(await resizedRaw(stage, file.width, file.height), file);
-      test.info().annotations.push({ type: `${what}: stage px, the discs apart; mean difference`, description: `${stage.width}×${stage.height}, ${apart.map((d) => d.toFixed(2)).join(" ")}; ${diff.toFixed(2)}` });
+      const up = await resizedRaw(stage, file.width, file.height);
+      const whole = meanDiff(up, file);
+      // Framed: where the stage's photo box is against the file's made the stage's size, each
+      // edge in stage px (left, top, right, bottom); and the stage's photo box resized onto the
+      // file's, compared with the file's photo, the margins as they were.
+      let diff = whole;
+      let edges = null;
+      let margins = null;
+      if (framed) {
+        const [sb, fb] = [photoBoxOf(stage), photoBoxOf(file)];
+        edges = [sb.x - fb.x / kx, sb.y - fb.y / ky, sb.x + sb.w - (fb.x + fb.w) / kx, sb.y + sb.h - (fb.y + fb.h) / ky];
+        ({ inside: diff, outside: margins } = diffInAndOut(await photoOnto(up, stage, sb, fb), file, fb));
+        test.info().annotations.push({ type: `${what}: the photo's box on the stage, in the file; its edges off the file's, stage px; mean difference of the margins, of the picture made the file's size whole`, description: `${JSON.stringify(sb)}, ${JSON.stringify(fb)}; ${edges.map((d) => d.toFixed(3)).join(" ")}; ${margins.toFixed(2)}, ${whole.toFixed(2)}` });
+      }
+      test.info().annotations.push({ type: `${what}: stage px, the discs apart; mean difference${framed ? " of the photo on the file's box" : ""}`, description: `${stage.width}×${stage.height}, ${apart.map((d) => d.toFixed(2)).join(" ")}; ${diff.toFixed(2)}` });
+      edges?.forEach((d, i) => expect(Math.abs(d), `${what}: the photo's ${["left", "top", "right", "bottom"][i]} edge, stage px off the file's`).toBeLessThanOrEqual(PLACED));
       apart.forEach((d, i) => {
         // Framed: at strength 0 within 1 px (the offset older than #615), graded within 0.1 of that.
         let limit = 0.5;
         if (framed) limit = plainApart ? Math.max(0.5, plainApart[i] + 0.1) : 1;
         expect(d, `${what}: the disc ${DISCS[i].rgb}, stage px${plainApart ? ` (at strength 0 ${plainApart[i].toFixed(2)})` : ""}`).toBeLessThanOrEqual(limit);
       });
-      expect(diff, `${what}: mean difference`).toBeLessThanOrEqual(3);
+      expect(diff, `${what}: mean difference${framed ? " of the photo, its box on the file's" : ""}`).toBeLessThanOrEqual(3);
+      if (framed) expect(margins, `${what}: mean difference of the margins`).toBeLessThanOrEqual(3);
       if (percent === 0) {
         plain = diff;
         plainApart = apart;
