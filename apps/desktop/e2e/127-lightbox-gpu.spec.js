@@ -319,6 +319,16 @@ test("stepping through quickly shows the photo stopped at, and gives the others 
   // Away and back, away from the end it is at.
   const [at, of] = (await viewport().locator("xpath=..").textContent()).match(/(\d+) \/ (\d+)/).slice(1).map(Number);
   const [away, back] = at > of / 2 ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+  // A held arrow returning to a known GPU photo only mounts its preview.
+  await ctx.window.keyboard.press(away);
+  await expect(layer("preview")).not.toHaveAttribute("alt", "full");
+  await ctx.window.evaluate((key) => window.dispatchEvent(new KeyboardEvent("keydown", {
+    key, code: key, repeat: true, bubbles: true, cancelable: true,
+  })), back);
+  await expect(layer("preview")).toHaveAttribute("alt", "full");
+  await expect(layer("gpu")).toHaveCount(0);
+  await ctx.window.keyboard.up(back);
+  await expectOnGpu();
   for (const key of [away, away, back, back, away, back, away, back]) {
     await ctx.window.keyboard.press(key);
     await ctx.window.waitForTimeout(40);

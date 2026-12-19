@@ -28,6 +28,37 @@ test("refresh-assets leaves a photo that is being overwritten to that overwrite,
   assert.deepEqual(refreshed, [["/a.jpg"], ["/a.jpg"]]);
 });
 
+test("ensure-previews makes nothing while an import is queued or runs, and answers with its job", async () => {
+  const handlers = new Map();
+  const passes = [];
+  let latestImport = { job_id: "job_import_1", status: "queued" };
+  register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    commands: {
+      latestJob: async (jobType) => (jobType === "import" ? latestImport : null),
+      ensurePreviews: async (paths) => {
+        passes.push(paths);
+        return { generated: paths.length, skipped: 0, failed: 0, deferred: 0 };
+      },
+    },
+    catalog: { state: () => ({ currentCatalogPath: "/lib.afcatalog", catalogHasDb: () => true }) },
+  });
+  const ensure = (paths) => handlers.get("workspace:ensure-previews")({}, paths);
+  const none = { generated: 0, skipped: 0, failed: 0, deferred: 0 };
+  assert.deepEqual(await ensure(["/a.tif", "/b.tif"]), { ...none, importing: "job_import_1" });
+  latestImport = { ...latestImport, status: "running" };
+  assert.deepEqual(await ensure(["/a.tif"]), { ...none, importing: "job_import_1" });
+  assert.deepEqual(passes, []);
+  // Over, however it ended: the thumbnails it didn't make are made.
+  for (const status of ["succeeded", "cancelled", "failed"]) {
+    latestImport = { ...latestImport, status };
+    assert.deepEqual(await ensure(["/a.tif"]), { ...none, generated: 1 });
+  }
+  latestImport = null;
+  assert.deepEqual(await ensure(["/b.tif"]), { ...none, generated: 1 });
+  assert.deepEqual(passes, [["/a.tif"], ["/a.tif"], ["/a.tif"], ["/b.tif"]]);
+});
+
 test("reference searches use only bytes, ignore stale windows and cancel only the matching request", async () => {
   const { EventEmitter } = require("node:events");
   const handlers = new Map();

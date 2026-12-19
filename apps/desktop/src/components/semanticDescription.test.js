@@ -5,6 +5,12 @@ const now = new Date(2026, 0, 1);
 const parse = (text, facets) => parseDescription(text, facets, now);
 
 describe("offline description filters", () => {
+  it("keeps a conversational filter-only request out of the visual encoder", () => {
+    expect(parse("Could you please show me all my photos from 2025?").scene).toBe("");
+    expect(parse("Could you please show me all my pictures of a lake from 2025?").scene).toBe("a lake");
+    expect(parse("帮我找出租车的照片 2025年").scene).toBe("出租车");
+  });
+
   it("leaves only the visual description in either language", () => {
     for (const [input, scene] of [
       ["找出去年在瑞士用哈苏拍的、评分四星以上的雪山日落照片", "雪山日落"],

@@ -126,17 +126,32 @@ function register({ ipcMain, commands, clipboard, catalog: { state: getCatalogSt
   // thumbnail pass, a file whose thumbnail failed. Made where missing, in a
   // background process, one pass at a time (two would only read the same disk
   // against each other) and at most ENSURE_CHUNK files a process.
+  //
+  // Not while an import is queued or runs: its own pass makes the thumbnails
+  // of the photos it brings in. The window holds off while it knows of an
+  // import, but it learns of one from its job poll, a quarter of a second
+  // and more after the import has started (one an agent or a watched folder
+  // started, or one whose answer reached the window late). Asked meanwhile,
+  // this makes nothing and answers with the import's job (e2e/64).
   let ensuring = Promise.resolve();
   const emptyTotal = () => ({ generated: 0, skipped: 0, failed: 0, deferred: 0 });
+  const runningImport = async () => {
+    const job = await commands.latestJob("import");
+    return job?.status === "queued" || job?.status === "running" ? job.job_id : null;
+  };
   ipcMain.handle("workspace:ensure-previews", guarded(emptyTotal, async (_event, paths) => {
     const total = emptyTotal();
     const list = uniquePaths(paths);
     for (let start = 0; start < list.length; start += ENSURE_CHUNK) {
       const chunk = list.slice(start, start + ENSURE_CHUNK);
-      const pass = ensuring.then(() => commands.ensurePreviews(chunk));
+      const pass = ensuring.then(async () => {
+        const importing = await runningImport();
+        return importing ? { importing } : commands.ensurePreviews(chunk);
+      });
       ensuring = pass.catch(() => {});
       try {
         const result = await pass;
+        if (result?.importing) return { ...total, importing: result.importing };
         for (const key of Object.keys(total)) total[key] += Number(result?.[key] || 0);
       } catch (err) {
         console.warn("[workspace:ensure-previews] sidecar error:", err.message);
