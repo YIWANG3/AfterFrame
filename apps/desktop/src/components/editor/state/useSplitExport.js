@@ -139,7 +139,8 @@ export function useSplitExport({
       pushToast?.({
         title: t("split.failed"),
         // None of the panels was written (saveDocument draws the artboard once, first). The
-        // slices are of the photo's own size: only the layer can be made smaller.
+        // slices are of the photo's own size, or as large as a canvas draws where that is past
+        // it: there is no smaller size to save them at, so only the layer can be made smaller.
         message: error instanceof LayerTooLarge ? t("overlay.layerTooLargeFullSize") : error instanceof Error ? error.message : String(error),
         ttl: 20_000,
       });
