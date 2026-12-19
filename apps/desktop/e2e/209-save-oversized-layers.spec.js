@@ -18,8 +18,9 @@
 // more), so the part of the 152 that is drawn is held to the 30's, drawn as the part is,
 // and pixel by pixel. Not to the same pixels: their glyphs land on their canvases at other
 // fractions of a px (4.36 px in, 4.01), and the 30's canvas, 15,143 px wide, is drawn half
-// a px off and smoothed, which puts many of their edges' pixels up to about 100 apart in
-// red, none 128 (23,618 px over 32, 10 over 96). Drawn a px off, the part has as much red
+// a px off and smoothed, which puts many of their edges' pixels apart in red: 23,618 px
+// over 32, 2,731 over 64, 10 over 96, 2 over 112 and none over 128 (on a Mac, in the default
+// window and CI's, the agent's files the same). Drawn a px off, the part has as much red
 // and its glyphs as much ink, but 11,597 px are over 128 apart. A sticker of one colour
 // covers the file wherever its part lands: one of four is held to where its middle is.
 
