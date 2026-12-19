@@ -48,7 +48,8 @@ describe("goesOnWithRun (the narrow rule)", () => {
 });
 
 describe("historyKey", () => {
-  const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
+  // keyCode as Chromium gives it for a letter key: the letter's capital (windowsKeyCode).
+  const key = (k, mods = {}) => ({ key: k, keyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
   it("a Mac's ⌘Z and ⇧⌘Z, nothing else", () => {
     expect(historyKey(key("z", { metaKey: true }), true)).toBe("undo");
     expect(historyKey(key("Z", { metaKey: true, shiftKey: true }), true)).toBe("redo");
@@ -68,6 +69,14 @@ describe("historyKey", () => {
     expect(historyKey(key("z", { metaKey: true }), false), "the Windows key").toBe(null);
     expect(historyKey(key("z", { ctrlKey: true, isComposing: true }), false)).toBe(null);
   });
+  it("elsewhere by the key's code, as Chromium binds them: a layout whose Z and Y keys type other letters too", () => {
+    // A Russian layout: the Z key types "я" and the Y key "н", their codes still 'Z' and 'Y'.
+    expect(historyKey(key("я", { ctrlKey: true, keyCode: 90 }), false)).toBe("undo");
+    expect(historyKey(key("Я", { ctrlKey: true, shiftKey: true, keyCode: 90 }), false)).toBe("redo");
+    expect(historyKey(key("н", { ctrlKey: true, keyCode: 89 }), false)).toBe("redo");
+    expect(historyKey(key("z", { ctrlKey: true, keyCode: 89 }), false), "a \"z\" on another key: Chromium's redo").toBe("redo");
+    expect(historyKey(key("я", { ctrlKey: true, keyCode: 81 }), false), "another key's code").toBe(null);
+  });
 });
 
 describe("endsStepInPlace", () => {
@@ -82,6 +91,13 @@ describe("endsStepInPlace", () => {
       ["Home"], ["Home", { shiftKey: true }], ["a", { ctrlKey: true }], ["ArrowLeft", { metaKey: true }],
       ["ArrowLeft", { ctrlKey: true }], ["ArrowUp", { metaKey: true }], ["ArrowUp", { altKey: true }], ["ArrowUp"],
       ["ArrowUp", { shiftKey: true }], ["p", { ctrlKey: true }],
+      // ⇧ with them (the third review's key probe): at the end, at the start, at a line's.
+      ["ArrowRight", { metaKey: true, shiftKey: true }], ["ArrowDown", { metaKey: true, shiftKey: true }],
+      ["ArrowDown", { altKey: true, shiftKey: true }], ["N", { ctrlKey: true, shiftKey: true }],
+      ["ArrowRight", { ctrlKey: true, shiftKey: true }], ["ArrowLeft", { metaKey: true, shiftKey: true }],
+      ["ArrowUp", { metaKey: true, shiftKey: true }], ["ArrowUp", { altKey: true, shiftKey: true }],
+      ["A", { ctrlKey: true, shiftKey: true }], ["P", { ctrlKey: true, shiftKey: true }],
+      ["ArrowLeft", { ctrlKey: true, shiftKey: true }],
     ];
     for (const [k, mods] of ends) expect(endsStepInPlace(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(true);
   });
@@ -90,6 +106,12 @@ describe("endsStepInPlace", () => {
       ["ArrowRight"], ["ArrowRight", { shiftKey: true }], ["ArrowLeft"], ["ArrowLeft", { shiftKey: true }],
       ["ArrowRight", { altKey: true }], ["PageDown"], ["PageDown", { shiftKey: true }], ["PageUp"],
       ["v", { ctrlKey: true }], ["ArrowDown", { ctrlKey: true }], ["ArrowUp", { ctrlKey: true }],
+      ["ArrowRight", { altKey: true, shiftKey: true }], ["F", { ctrlKey: true, shiftKey: true }],
+      ["B", { ctrlKey: true, shiftKey: true }], ["ArrowDown", { ctrlKey: true, shiftKey: true }],
+      ["ArrowUp", { ctrlKey: true, shiftKey: true }], ["End", { metaKey: true }], ["End", { altKey: true }],
+      ["Home", { metaKey: true }], ["Home", { altKey: true }], ["ArrowRight", { ctrlKey: true, altKey: true }],
+      ["ArrowLeft", { ctrlKey: true, altKey: true }], ["ArrowRight", { ctrlKey: true, metaKey: true }],
+      ["Shift", { shiftKey: true }], ["h", { ctrlKey: true }], ["l", { ctrlKey: true }],
     ];
     for (const [k, mods] of goesOn) expect(endsStepInPlace(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(false);
     expect(endsStepInPlace(key("f", { ctrlKey: true }), true), "Ctrl+F").toBe(false);
@@ -111,7 +133,7 @@ describe("endsStepInPlace", () => {
 // word or line always makes a new step. Something closes it: a node taken out of the page, a
 // caret move, an IME's commit, an undo. Another field's steps are under the box's (typed in
 // before it got the focus).
-function page(words, { fieldSteps = 1, limit } = {}) {
+function page(words, { fieldSteps = 1, ...limits } = {}) {
   const box = { text: words, caret: words.length };
   const field = { undone: 0, redone: 0 };
   const undos = Array.from({ length: fieldSteps }, () => ({ owner: "field" }));
@@ -146,7 +168,7 @@ function page(words, { fieldSteps = 1, limit } = {}) {
       steps.push(command);
       return take(command) === "box";
     },
-    ...(limit ? { limit } : {}),
+    ...limits,
   });
   const newStep = () => {
     open = { owner: "box", ops: [], caretBefore: box.caret, last: "insert" };
@@ -489,13 +511,46 @@ describe("createTypingRuns: the loop against Chromium's stack", () => {
     expect(p.field.undone).toBe(0);
   });
 
-  it("keeps at most `limit` snapshots: the floor moves up", () => {
-    const p = page("", { limit: 4 });
-    for (const ch of "abcdef") p.type(ch).removeANode();
-    expect(p.undo()).toBe("abc");
-    expect(p.steps).toEqual(["undo", "undo", "undo"]);
-    expect(p.undo()).toBe("abc");
+  it("keeps its last `runLimit` runs whole, however many changes they hold: the oldest go, the floor moves up", () => {
+    // Four runs, each of Chromium's steps one change (a node taken out after each).
+    const p = page("", { runLimit: 3 });
+    for (const s of ["ab", "cd", "ef", "gh"]) {
+      for (const ch of s) p.type(ch).removeANode();
+      p.move(p.box.caret);
+    }
+    expect(p.undo()).toBe("abcdef");
+    expect(p.steps).toEqual(["undo", "undo"]);
+    expect(p.undo()).toBe("abcd");
+    expect(p.undo()).toBe("ab");
+    expect(p.undo(), "the first run gone").toBe("ab");
     expect(p.steps).toEqual([]);
     expect(p.field.undone).toBe(0);
+    expect(p.redo()).toBe("abcd");
+  });
+
+  it("a long session as deep as Chromium's stack: 110 runs of ten letters and a Backspace (1210 changes, 111 of Chromium's steps) all taken back", () => {
+    // The third review's 992: with the snapshots capped at 1000 changes, ⌘Z stopped 19 runs short.
+    const p = page("Hello");
+    for (let i = 0; i < 110; i += 1) p.type("abcdefghij").backspace();
+    expect(p.box.text).toBe(`Hello${"abcdefghi".repeat(110)}`);
+    for (let i = 0; i < 110; i += 1) p.undo();
+    expect(p.box.text).toBe("Helloabcdefghij");
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo(), "nothing more").toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+    expect(p.redo()).toBe("Helloabcdefghij");
+  });
+
+  it("keeps at most `charLimit` characters of snapshots: past them the oldest go one at a time, even inside a run", () => {
+    // Snapshots "", "a", …, "abcdef": 21 characters. With 12 kept, "abcde" and "abcdef" are left.
+    const p = page("", { charLimit: 12 });
+    for (const ch of "abcdef") p.type(ch).removeANode();
+    expect(p.undo()).toBe("abcde");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("abcde");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+    expect(p.redo()).toBe("abcdef");
   });
 });

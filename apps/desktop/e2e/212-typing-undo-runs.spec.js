@@ -1,23 +1,23 @@
 // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while a text is typed in (src/components/editor/typingUndo.js).
-// Chromium keeps one undo stack for the page and ends the typing step it adds to whenever any
-// node anywhere in the page is taken out (FrameSelection::NodeWillBeRemoved): a job's card going,
-// a toast, the gallery windowing its cards on an import or a resize. So ⌘Z took back only the
-// keys typed since (6: an import between two runs of keys left "Hello wor"). And with nothing of
-// the box's own on that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the
-// gallery's Search, the text panel's textarea, any field typed in first), moved the focus there
-// and closed the box (15: with the panel's textarea, steps of the edit too). Now one press takes
-// back a run of typing, and a run begins only where Chromium ends its step (4, 5, 8, 17 to 19):
-// a caret that reads differently (even back), or a key that ends the step where the caret stays
-// (a Mac's End, ⌘→, Ctrl+E, ↓ at the end); a Backspace after typing; a delete by word or line; the
-// first keys or IME word after an IME's commit or an insertText no key made. A key or a click
-// that leaves the caret where it is, a forward Delete after typing, a Backspace after a word
-// delete go on, as in Chromium, so a press never takes a step past the run's start, the
-// field's, where the floor's words come back inside Chromium's step (8, 17, 18). With nothing
-// of its own left it does nothing (1, 8 to 18; 14: a key that changes nothing is no step to
-// take back). Edit › Redo still works (3, 12, 13): Chromium's own undo still takes every step.
-// Chromium sends no beforeinput for some steps (one with two Backspaces in it), so the keys are
-// taken as they go down (7), and Edit › Undo of such a step is Chromium's, the box going on from
-// where it left it (13).
+// Chromium keeps one undo stack for the page and ends the typing step it adds to whenever any node
+// anywhere in the page is taken out (FrameSelection::NodeWillBeRemoved): a job's card going, a
+// toast, the gallery windowing its cards on an import or a resize. So ⌘Z took back only the keys
+// typed since (6: an import between two runs of keys left "Hello wor"; 21: before an IME word, or
+// while one composes). And with nothing of the box's own on that stack, ⌘Z and Edit › Undo / Redo
+// undid or redid another field (the gallery's Search, the text panel's textarea, any field typed in
+// first), moved the focus there and closed the box (15: with the panel's textarea, steps of the
+// edit too). Now one press takes back a run of typing, and a run begins only where Chromium ends
+// its step (4, 5, 8, 17 to 20): a caret that reads differently (even back), or a key that ends the
+// step where the caret stays (a Mac's End, ⌘→, Ctrl+E, ↓ at the end, ⇧ with them); a Backspace
+// after typing; a delete by word or line; the first keys or IME word after an IME's commit or an
+// insertText no key made. A key or a click that leaves the caret where it is, a forward Delete
+// after typing, a Backspace after a word delete go on, as in Chromium, so a press never takes a
+// step past the run's start, the field's, where the floor's words come back inside Chromium's step
+// (8, 17, 18). With nothing of its own left it does nothing (1, 8 to 18, 21, 22; 14: a key that
+// changes nothing is no step to take back; 22: a long session, back to where the box began).
+// Edit › Redo still works (3, 12, 13): Chromium's own undo still takes every step. Chromium sends no
+// beforeinput for some steps (one with two Backspaces in it), so the keys are taken as they go down
+// (7), and Edit › Undo of such a step is Chromium's, the box going on from where it left it (13).
 // Edit › Undo / Redo are their menu roles as run (webContents.undo / redo).
 
 const fs = require("node:fs");
@@ -687,4 +687,82 @@ test("19: a click away and back, and a Mac's ⌘→ and ⇧↓ at the end, end a
     await press(REDO);
     await expectBox(words, before, "⇧⌘Z");
   }
+});
+
+test("20: a Mac's ⇧ with the line, paragraph and text keys (⌘, ⌥ or Ctrl), where the caret stays, ends a run as Chromium has it: at the end and at the start", async () => {
+  test.skip(process.platform !== "darwin", "a Mac's own keys");
+  const before = await enter();
+  await type("ab");
+  let typed = "Helloab";
+  const runs = ["Hello"];
+  // At the end: nothing to select, the caret stays (the third review's key probe).
+  const atEnd = ["Meta+Shift+ArrowRight", "Meta+Shift+ArrowDown", "Alt+Shift+ArrowDown", "Control+Shift+n", "Control+Shift+ArrowRight"];
+  for (const [i, key] of atEnd.entries()) {
+    runs.unshift(typed);
+    await press(key);
+    const s = "cdefghijkl".slice(i * 2, i * 2 + 2);
+    await type(s);
+    typed += s;
+  }
+  // At the start: a forward Delete before each key and after the last, the caret staying at 0.
+  await press("Home");
+  for (const key of ["Meta+Shift+ArrowLeft", "Meta+Shift+ArrowUp", "Alt+Shift+ArrowUp", "Control+Shift+a", "Control+Shift+p", "Control+Shift+ArrowLeft", null]) {
+    runs.unshift(typed);
+    await press("Delete");
+    typed = typed.slice(1);
+    if (key) await press(key);
+  }
+  await expectBox(typed, before, "typed");
+  for (const words of runs) {
+    await press(UNDO);
+    await expectBox(words, before, "⌘Z");
+  }
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  for (const words of [...runs.slice(0, -1).reverse(), typed]) {
+    await press(REDO);
+    await expectBox(words, before, "⇧⌘Z");
+  }
+});
+
+test("21: a node taken out before an IME word and while one composes: one ⌘Z takes the word back with the typing before it, ⇧⌘Z puts them back, the field kept", async () => {
+  await withText();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const set = (s) => cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+  const back = (typed) => [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, typed], [REDO, typed]];
+  // Before the word: Chromium ends its step there, the run goes on.
+  await underField("a node taken out, then an IME word", async () => {
+    await type(" ab");
+    await removeANode();
+    await set("n");
+    await set("ni");
+    await cdp.send("Input.insertText", { text: "你" });
+  }, "Hello ab你", back("Hello ab你"));
+  // While it composes, after its first update: Chromium's step goes on over it (the third
+  // review's probe), and the box's run too.
+  await underField("a node taken out mid-composition", async () => {
+    await type(" ab");
+    await set("n");
+    await removeANode();
+    for (const s of ["ni", "ni h", "ni ha", "ni hao"]) await set(s);
+    await cdp.send("Input.insertText", { text: "你好" });
+  }, "Hello ab你好", back("Hello ab你好"));
+  await cdp.detach();
+});
+
+test("22: a long session, 110 runs of ten letters and a Backspace (1210 changes, 111 of Chromium's steps): ⌘Z goes back run by run to where the box began, the field kept", async () => {
+  test.setTimeout(180_000);
+  await withText();
+  // The words after the box's first r runs: each but the first a Backspace and ten letters,
+  // the last a Backspace alone.
+  const after = (r) => (r === 0 ? "Hello" : r <= 110 ? `Hello${"abcdefghi".repeat(r - 1)}abcdefghij` : `Hello${"abcdefghi".repeat(110)}`);
+  const presses = [];
+  for (let r = 110; r >= 0; r -= 1) presses.push([UNDO, after(r)]);
+  presses.push([UNDO, "Hello"], [REDO, after(1)], [REDO, after(2)]);
+  await underField("110 runs", async () => {
+    for (let i = 0; i < 110; i += 1) {
+      await type("abcdefghij");
+      await press("Backspace");
+    }
+  }, after(111), presses);
 });

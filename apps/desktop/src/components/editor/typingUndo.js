@@ -72,9 +72,15 @@ export function goesOnWithRun(run, { inputType, sel }) {
 
 const sameSel = (a, b) => !!a && !!b && a.start === b.start && a.end === b.end;
 
-// Snapshots kept for one box while it has the focus, one a change: past these the oldest go
-// and the floor moves up (Chromium keeps 1000 steps; a step is one or more changes).
-export const SNAPSHOT_LIMIT = 1000;
+// What one box keeps while it has the focus, a snapshot a change: its last RUN_LIMIT runs whole
+// (Chromium keeps 1000 steps, and a run is one or more of them, so its undo never reaches further
+// back), as long as their snapshots hold at most CHAR_LIMIT characters in all (each is the box's
+// words: past that the oldest go one at a time, so a long text typed at length can't hold the
+// page's memory). Past either, the floor moves up. One press takes at most STEP_LIMIT of
+// Chromium's steps, its whole stack.
+export const RUN_LIMIT = 1000;
+export const CHAR_LIMIT = 4_000_000;
+const STEP_LIMIT = 1000;
 
 /**
  * The runs of one box while it has the focus, and its undo and redo, kept apart from the page
@@ -84,10 +90,11 @@ export const SNAPSHOT_LIMIT = 1000;
  *   step: ("undo" | "redo") => boolean, one of Chromium's steps; true when it was the box's
  *     and nothing else's (an input of it at the box, none elsewhere)
  *   rule: goesOnWithRun's signature
- *   limit: how many snapshots are kept
+ *   runLimit, charLimit: how many runs are kept, and how many characters their snapshots hold
  */
-export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNAPSHOT_LIMIT }) {
+export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = RUN_LIMIT, charLimit = CHAR_LIMIT }) {
   let hist; // what the box held at each change since it got the focus; hist[0] is the floor
+  let held; // the characters hist's snapshots hold
   let pos; // where in hist the box is
   let starts; // where in hist a run begins: the change from hist[s] to hist[s + 1] began one
   let run; // what the last change left (CLOSED, goesOnWithRun's)
@@ -101,6 +108,7 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
   // nothing the snapshots know.
   const reset = () => {
     hist = [read()];
+    held = hist[0].text.length;
     pos = 0;
     starts = [];
     run = CLOSED;
@@ -112,17 +120,31 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
   // changes nothing keeps the redo, as Chromium does.
   const record = (change) => {
     pending = null;
+    for (let j = pos + 1; j < hist.length; j += 1) held -= hist[j].text.length;
     hist.length = pos + 1;
-    if (change.before) hist[pos] = change.before;
+    if (change.before) {
+      held += change.before.text.length - hist[pos].text.length;
+      hist[pos] = change.before;
+    }
     starts = starts.filter((s) => s < pos);
     if (change.start) starts.push(pos);
     pos += 1;
     hist[pos] = read();
+    held += hist[pos].text.length;
     const { sel } = hist[pos];
     run = { ...run, caret: sel && sel.start === sel.end ? sel.end : null, afterCommit: !!change.commit };
-    if (hist.length > limit) {
-      const drop = hist.length - limit;
+    // Past runLimit runs, the oldest go whole; past charLimit characters, the oldest snapshots
+    // one at a time, never the one the box is at. The first one left is the floor.
+    let drop = starts.length > runLimit ? starts[starts.length - runLimit] : 0;
+    let left = held;
+    for (let j = 0; j < drop; j += 1) left -= hist[j].text.length;
+    while (left > charLimit && drop < pos) {
+      left -= hist[drop].text.length;
+      drop += 1;
+    }
+    if (drop) {
       hist = hist.slice(drop);
+      held = left;
       pos -= drop;
       starts = starts.map((s) => s - drop).filter((s) => s >= 0);
     }
@@ -158,20 +180,20 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
     const now = read();
     const same = (j) => hist[j].text === now.text;
     const exact = (j) => same(j) && sameSel(hist[j].sel, now.sel);
-    const within = [];
-    const beyond = [];
-    if (dir < 0) {
-      for (let j = target; j < pos; j += 1) within.push(j);
-      for (let j = target - 1; j >= 0; j -= 1) beyond.push(j);
-    } else {
-      for (let j = target; j > pos; j -= 1) within.push(j);
-      for (let j = target + 1; j < hist.length; j += 1) beyond.push(j);
-    }
+    // The first j from `from` on, by `by`, short of `end`, that `test` passes (looked at only as
+    // far as it must: the snapshots can be many).
+    const scan = (from, end, by, test) => {
+      for (let j = from; by > 0 ? j < end : j > end; j += by) if (test(j)) return j;
+      return undefined;
+    };
+    // From target toward pos (pos not included); past target, away from pos.
+    const within = (test) => scan(target, pos, -dir, test);
+    const beyond = (test) => (dir < 0 ? scan(target - 1, -1, -1, test) : scan(target + 1, hist.length, 1, test));
     const edge = dir < 0 ? 0 : hist.length - 1;
-    return within.find(exact) ?? within.find(same)
+    return within(exact) ?? within(same)
       // Not at the floor (or the last change, for a redo): there it would step past.
       ?? (same(pos) && !same(edge) ? pos : undefined)
-      ?? beyond.find(exact) ?? beyond.find(same) ?? -1;
+      ?? beyond(exact) ?? beyond(same) ?? -1;
   };
 
   // Where an undo (dir -1) or a redo (+1) from pos goes: the start of the run, or of the next.
@@ -188,7 +210,7 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, limit = SNA
     if (atEnd(dir)) return 0;
     const target = targetOf(dir);
     let taken = 0;
-    while ((dir < 0 ? pos > target : pos < target) && taken < limit) {
+    while ((dir < 0 ? pos > target : pos < target) && taken < STEP_LIMIT) {
       if (!step(dir < 0 ? "undo" : "redo")) { reset(); break; }
       taken += 1;
       const j = locate(dir, target);
@@ -271,35 +293,42 @@ function readBox(el) {
 }
 
 // The platform's undo and redo keys as one goes down: "undo", "redo" or null. ⌘Z and ⇧⌘Z on a
-// Mac (the Edit menu's); Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z for redo, elsewhere (Chromium's own).
+// Mac (the Edit menu's, by the letter). Elsewhere Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z for redo,
+// by the key's code as Chromium binds them (EditingBehavior: its windowsKeyCode, 'Z' and 'Y'),
+// so a layout whose Z key types another letter (a Russian one's "я") is taken too.
 // Not while an IME composes: the key is the IME's.
 export function historyKey(e, mac) {
   if (e.altKey || e.isComposing || (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return null;
-  const key = e.key.toLowerCase();
-  if (key === "z") return e.shiftKey ? "redo" : "undo";
-  if (!mac && key === "y" && !e.shiftKey) return "redo";
+  const z = mac ? e.key.toLowerCase() === "z" : e.keyCode === 90;
+  if (z) return e.shiftKey ? "redo" : "undo";
+  if (!mac && e.keyCode === 89 && !e.shiftKey) return "redo";
   return null;
 }
 
 // Keys that end Chromium's typing step even where the caret stays, on a Mac: those to a line's,
-// a paragraph's or the text's end or start, and up or down (measured on main's renderer, at the
-// end of a one-line text, at its start and at a line's start, with Cocoa's bindings as
-// Playwright sends them). A key that moves the caret ends it anywhere, and the box sees that as
-// the caret reading differently. Where the caret stays, these go on (measured): ← and → (⇧ too),
-// ⌥← and ⌥→, Ctrl+B and Ctrl+F, PageUp and PageDown (⇧ too), Ctrl+V, Ctrl+↑ and Ctrl+↓, and a
-// click at the caret. Any other key is taken to go on: a key counted here that Chromium goes on
-// over would be a run start it does not have, one left out only takes two of its steps in one
-// press. Off a Mac none is counted (not measured).
+// a paragraph's or the text's end or start, and up or down, ⇧ with each (measured on main's
+// renderer, with Cocoa's bindings as Playwright sends them: at the end and the start of a
+// one-line text, and in a text of two lines at the end of the first line, the start of the
+// second, the end of the last and the start of the first). A key that moves the caret ends it
+// anywhere, and the box sees that as the caret reading differently. Where the caret stays, these
+// go on (measured): ← and → (⇧ too), ⌥← and ⌥→ (⇧⌥→ too), Ctrl+B and Ctrl+F (⇧ too), PageUp and
+// PageDown (⇧ too), Ctrl+V, Ctrl+↑ and Ctrl+↓ (⇧ too), Ctrl+D, Ctrl+H and Ctrl+L, ⌘ or ⌥ with
+// End or Home, Ctrl+⌥← and Ctrl+⌥→, Ctrl+⌘→, ⇧ alone, and a click at the caret. Any other key is
+// taken to go on: a key counted here that Chromium goes on over would be a run start it does not
+// have, one left out only takes two of its steps in one press. Off a Mac none is counted (not
+// measured).
 const MAC_IN_PLACE = new Set([
-  "End", "Shift+End", "Ctrl+e", "Ctrl+Shift+e", "Meta+ArrowRight", "Ctrl+ArrowRight", "Meta+ArrowDown",
-  "Alt+ArrowDown", "ArrowDown", "Shift+ArrowDown", "Ctrl+n",
-  "Home", "Shift+Home", "Ctrl+a", "Meta+ArrowLeft", "Ctrl+ArrowLeft", "Meta+ArrowUp",
-  "Alt+ArrowUp", "ArrowUp", "Shift+ArrowUp", "Ctrl+p",
+  "End", "Shift+End", "Ctrl+e", "Ctrl+Shift+e", "Meta+ArrowRight", "Meta+Shift+ArrowRight", "Ctrl+ArrowRight",
+  "Ctrl+Shift+ArrowRight", "Meta+ArrowDown", "Meta+Shift+ArrowDown", "Alt+ArrowDown", "Alt+Shift+ArrowDown",
+  "ArrowDown", "Shift+ArrowDown", "Ctrl+n", "Ctrl+Shift+n",
+  "Home", "Shift+Home", "Ctrl+a", "Ctrl+Shift+a", "Meta+ArrowLeft", "Meta+Shift+ArrowLeft", "Ctrl+ArrowLeft",
+  "Ctrl+Shift+ArrowLeft", "Meta+ArrowUp", "Meta+Shift+ArrowUp", "Alt+ArrowUp", "Alt+Shift+ArrowUp",
+  "ArrowUp", "Shift+ArrowUp", "Ctrl+p", "Ctrl+Shift+p",
 ]);
 
 /**
  * Whether a key going down ends Chromium's typing step even where the caret stays: on a Mac,
- * the keys MAC_IN_PLACE has (End, ⌘→, Ctrl+E, ↓, Home, ⌘←, Ctrl+A, ↑ and the like).
+ * the keys MAC_IN_PLACE has (End, ⌘→, Ctrl+E, ↓, Home, ⌘←, Ctrl+A, ↑ and the like, ⇧ with each).
  * @param {{ key: string, ctrlKey: boolean, metaKey: boolean, altKey: boolean, shiftKey: boolean }} e
  * @param {boolean} mac
  * @returns {boolean}
@@ -433,7 +462,10 @@ export function attachTypingUndo(el) {
       runs.begin("insertCompositionText", true);
       composing = true;
     },
-    // Not looked at for isTrusted: Chromium's own, a commit's, is not (measured).
+    // Not looked at for isTrusted: Chromium's own, a commit's, is not (measured). So one a page
+    // script dispatches while an IME composes is taken for the commit too: the words the IME
+    // then puts in are none the snapshots know, and become the floor (measured; nothing in the
+    // app dispatches one).
     compositionend(e) {
       if (e.target !== el || !composing) return;
       composing = false;
