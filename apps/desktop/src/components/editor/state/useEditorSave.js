@@ -134,9 +134,10 @@ export function useEditorSave({
       await write();
     } catch (error) {
       // A text or a sticker whose part on the file is past what a canvas draws: nothing was
-      // written (render/layerCut.js).
+      // written (render/layerCut.js). Over the photo it is at the photo's own size, which
+      // leaves the layer to be made smaller; a Save As may be saved smaller too.
       const said = error instanceof OverwriteRefused ? t(`overlay.overwriteRefused.${error.reason}`)
-        : error instanceof LayerTooLarge ? t("overlay.layerTooLarge") : null;
+        : error instanceof LayerTooLarge ? t(kind === "overwrite" ? "overlay.layerTooLargeFullSize" : "overlay.layerTooLarge") : null;
       say(t("overlay.saveFailed"), said || (error instanceof Error ? error.message : t("overlay.saveFailedMsg")));
     } finally {
       setSaving(null);
