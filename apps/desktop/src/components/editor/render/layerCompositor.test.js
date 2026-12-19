@@ -464,6 +464,24 @@ describe("layerCompositor", () => {
       expect(comp.stats().paths).toBe(2);
     });
 
+    it("lets go of a handwriting's generation with its number while open: drawn, its load done after, then no layer's", () => {
+      const { r, ctx, view } = setup();
+      const path = "data:image/png;base64,recoloured";
+      const pictures = new Map([[path, r.picture("recoloured", 64, 48)]]);
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const nodes = [node(sticker({ stickerPath: path }))];
+      // Drawn (numbered) once its <img> is complete, before its decode is done; then done
+      // (PlanCanvas: loadStickers, pictureLoaded): made again, of its next generation.
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(1);
+      comp.pictureLoaded(path);
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      expect(comp.stats().paths).toBe(1);
+      // Recoloured: no layer has it, and the pictures let go of it (useStickerImageCache).
+      pictures.delete(path);
+      comp.compose(ctx, [], view);
+      expect(comp.stats().paths).toBe(0);
+    });
+
     it("lets go of a picture made before its face had loaded once the one made after is drawn, its bytes counted till then", () => {
       let late = false;
       const { r, ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late });
