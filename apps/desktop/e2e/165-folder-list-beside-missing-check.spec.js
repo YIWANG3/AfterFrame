@@ -6,10 +6,17 @@
 // time budget the cards' checks have (B4), so it is asked beside them now, in
 // the sources lane, and no long command holds it up.
 //
-// The library is 1,024 clones (helpers/clone-assets.js) on a disk image
+// The library is 2,560 clones (helpers/clone-assets.js) on a disk image
 // mounted under /Volumes (hdiutil), and AFTERFRAME_E2E_SOURCE_STAT_DELAY_MS
 // makes each stat of a file on it slow: the check goes through the library
 // 256 files at a time, each chunk within its budget, for several seconds.
+//
+// A chunk that runs past its budget has the rest of the volume skipped for
+// the sweep (source_presence.probe_all), and the check is over in about 4 s.
+// So the slower the runner, the shorter the check: at 150 ms a stat a chunk
+// was 2.4 of its 4 s, and on CI's macOS runner the first one now and then
+// ran past it (the check "ran" 4,387 to 4,821 ms). At 50 ms a chunk is 0.8 s,
+// a fifth of its budget, and ten of them are 8 s of stats at the least.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -20,9 +27,10 @@ const { sqlite } = require("./helpers/sqlite");
 const { cloneAssets } = require("./helpers/clone-assets");
 const { createDiskImage, attachDiskImage, detachDiskImage } = require("./helpers/disk-image");
 
-// 256 files a chunk, 16 at a time: 16 × 150 ms = 2.4 s a chunk, within its 4 s.
-const STAT_DELAY_MS = 150;
-const BULK = 1_024;
+// 256 files a chunk, 16 at a time: 16 × 50 ms = 0.8 s a chunk, within its 4 s
+// unless each stat takes 200 ms more than it is told to.
+const STAT_DELAY_MS = 50;
+const BULK = 2_560;
 
 test.describe("the folder list while the Missing view checks the library", () => {
   test.skip(process.platform !== "darwin", "mounts a disk image with hdiutil");
@@ -88,7 +96,9 @@ test.describe("the folder list while the Missing view checks the library", () =>
     await expect(w.getByTestId("missing-files-checking")).toHaveCount(0, { timeout: 60_000 });
     const sweep = answered.find((entry) => entry.command === "verify-assets" && entry.at > openedAt);
     expect(sweep, "the Missing view's check of the library").toBeTruthy();
-    // The check is long enough that waiting behind it would show.
+    console.log(`[165] the check ran ${sweep.ran} ms; the folder list ${listed.ms} ms`);
+    // The check is long enough that waiting behind it would show. If it ran
+    // about 4 s, a chunk ran past its budget and the rest was skipped.
     expect(sweep.ran, "the check ran, ms").toBeGreaterThan(5_000);
     expect(listed.ms, `the folder list, ms, beside a ${sweep.ran} ms check`).toBeLessThan(3_000);
     expect(sweep.at, "the folder list was answered while the check still ran").toBeGreaterThan(listedAt);
