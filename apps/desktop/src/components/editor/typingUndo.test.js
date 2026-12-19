@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTypingRuns, endsStepInPlace, goesOnWithRun, historyKey } from "./typingUndo";
+import { attachTypingUndo, createTypingRuns, endsStepInPlace, goesOnWithRun, historyKey } from "./typingUndo";
 
 describe("goesOnWithRun (the narrow rule)", () => {
   const open = { open: true, caret: 5, lastType: "insertText", moved: false, afterCommit: false };
@@ -710,5 +710,56 @@ describe("createTypingRuns: the loop against Chromium's stack", () => {
     expect(q.steps).toEqual(["undo"]);
     expect(q.undo()).toBe("Hello");
     expect(q.field).toEqual({ undone: 0, redone: 0 });
+  });
+});
+
+describe("attachTypingUndo", () => {
+  // A box in a page of the given browser: the listeners it is given, and the observers made.
+  const boxIn = (userAgent) => {
+    const listening = new Set();
+    const observers = [];
+    const win = {
+      navigator: { userAgent, platform: "MacIntel" },
+      MutationObserver: class {
+        constructor() { observers.push(this); this.on = false; }
+        observe() { this.on = true; }
+        disconnect() { this.on = false; }
+        takeRecords() { return []; }
+      },
+    };
+    const doc = {
+      defaultView: win,
+      addEventListener: (type) => listening.add(type),
+      removeEventListener: (type) => listening.delete(type),
+    };
+    return { el: { ownerDocument: doc, textContent: "Hello", contains: () => false }, listening, observers };
+  };
+  it("takes a box over in Blink only: in Safari and Firefox (the web build's) it is left to the browser's own undo, untested there", () => {
+    const off = [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+    ];
+    for (const ua of off) {
+      const { el, listening, observers } = boxIn(ua);
+      expect(attachTypingUndo(el), ua).toBeUndefined();
+      expect(listening.size, ua).toBe(0);
+      expect(observers, ua).toEqual([]);
+    }
+    const on = [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) AfterFrame/0.5.30 Chrome/140.0.7339.41 Electron/43.0.0 Safari/537.36",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+    ];
+    for (const ua of on) {
+      const { el, listening, observers } = boxIn(ua);
+      const detach = attachTypingUndo(el);
+      expect(typeof detach, ua).toBe("function");
+      expect([...listening], ua).toEqual(expect.arrayContaining(["keydown", "beforeinput", "input", "compositionstart", "compositionend"]));
+      expect(observers.map((o) => o.on), ua).toEqual([true]);
+      detach();
+      expect(listening.size, ua).toBe(0);
+      expect(observers.map((o) => o.on), ua).toEqual([false]);
+    }
   });
 });
