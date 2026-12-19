@@ -178,6 +178,9 @@ test.describe("A version clicked as a search lands", () => {
     await expect.poll(() => held("typed")).toBe(true);
     await clickFarVersionAsItLands("typed");
     await expect(search).toHaveValue("nav-");
+    // The search matches 400 of the 414 photos. The rows read past its first
+    // page join that page, not the whole library drawn before it.
+    await expect(ctx.window.getByTestId("gallery-scroll")).toHaveAttribute("data-count", "400");
   });
 });
 
