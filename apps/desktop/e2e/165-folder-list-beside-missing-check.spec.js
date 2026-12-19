@@ -11,12 +11,13 @@
 // makes each stat of a file on it slow: the check goes through the library
 // 256 files at a time, each chunk within its budget, for several seconds.
 //
-// A chunk that runs past its budget has the rest of the volume skipped for
-// the sweep (source_presence.probe_all), and the check is over in about 4 s.
-// So the slower the runner, the shorter the check: at 150 ms a stat a chunk
-// was 2.4 of its 4 s, and on CI's macOS runner the first one now and then
-// ran past it (the check "ran" 4,387 to 4,821 ms). At 50 ms a chunk is 0.8 s,
-// a fifth of its budget, and ten of them are 8 s of stats at the least.
+// A chunk that runs past its 4 s budget has the rest of the volume skipped
+// for the sweep (source_presence.probe_all), so the slower the runner, the
+// shorter the check: at 150 ms a stat a chunk was 2.4 of its 4 s, and on
+// CI's macOS runner the first one now and then ran past it (the check "ran"
+// 4,387 to 4,821 ms). At 50 ms a chunk is 0.8 s, a fifth of its budget. With
+// the seed's 14 photos on the local disk the check is 11 chunks, and its
+// 2,560 stats on the volume are at least 160 rounds of 16: 8 s at the least.
 
 const { test, expect } = require("@playwright/test");
 const fs = require("node:fs");
@@ -98,7 +99,7 @@ test.describe("the folder list while the Missing view checks the library", () =>
     expect(sweep, "the Missing view's check of the library").toBeTruthy();
     console.log(`[165] the check ran ${sweep.ran} ms; the folder list ${listed.ms} ms`);
     // The check is long enough that waiting behind it would show. If it ran
-    // about 4 s, a chunk ran past its budget and the rest was skipped.
+    // about 4 s, the first chunk ran past its budget and the rest was skipped.
     expect(sweep.ran, "the check ran, ms").toBeGreaterThan(5_000);
     expect(listed.ms, `the folder list, ms, beside a ${sweep.ran} ms check`).toBeLessThan(3_000);
     expect(sweep.at, "the folder list was answered while the check still ran").toBeGreaterThan(listedAt);
