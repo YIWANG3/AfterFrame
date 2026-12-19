@@ -73,13 +73,25 @@ describe("historyKey", () => {
 describe("endsStepInPlace", () => {
   const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
   it("on a Mac, the keys measured to end Chromium's typing step where the caret stays", () => {
-    expect(endsStepInPlace(key("End"), true)).toBe(true);
-    expect(endsStepInPlace(key("e", { ctrlKey: true }), true)).toBe(true);
-    expect(endsStepInPlace(key("ArrowDown"), true)).toBe(true);
-    expect(endsStepInPlace(key("n", { ctrlKey: true }), true)).toBe(true);
+    // Measured on main's renderer (the key probe): at the end of a one-line text, at its start
+    // and at a line's start.
+    const ends = [
+      ["End"], ["End", { shiftKey: true }], ["e", { ctrlKey: true }], ["E", { ctrlKey: true, shiftKey: true }],
+      ["ArrowRight", { metaKey: true }], ["ArrowRight", { ctrlKey: true }], ["ArrowDown", { metaKey: true }],
+      ["ArrowDown", { altKey: true }], ["ArrowDown"], ["ArrowDown", { shiftKey: true }], ["n", { ctrlKey: true }],
+      ["Home"], ["Home", { shiftKey: true }], ["a", { ctrlKey: true }], ["ArrowLeft", { metaKey: true }],
+      ["ArrowLeft", { ctrlKey: true }], ["ArrowUp", { metaKey: true }], ["ArrowUp", { altKey: true }], ["ArrowUp"],
+      ["ArrowUp", { shiftKey: true }], ["p", { ctrlKey: true }],
+    ];
+    for (const [k, mods] of ends) expect(endsStepInPlace(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(true);
   });
-  it("not a key that moves nothing in place, nor one that deletes, nor a letter", () => {
-    for (const k of ["ArrowRight", "ArrowLeft", "PageDown"]) expect(endsStepInPlace(key(k), true), k).toBe(false);
+  it("not a key measured to go on where the caret stays, nor one that deletes, nor a letter", () => {
+    const goesOn = [
+      ["ArrowRight"], ["ArrowRight", { shiftKey: true }], ["ArrowLeft"], ["ArrowLeft", { shiftKey: true }],
+      ["ArrowRight", { altKey: true }], ["PageDown"], ["PageDown", { shiftKey: true }], ["PageUp"],
+      ["v", { ctrlKey: true }], ["ArrowDown", { ctrlKey: true }], ["ArrowUp", { ctrlKey: true }],
+    ];
+    for (const [k, mods] of goesOn) expect(endsStepInPlace(key(k, mods), true), `${JSON.stringify(mods || {})} ${k}`).toBe(false);
     expect(endsStepInPlace(key("f", { ctrlKey: true }), true), "Ctrl+F").toBe(false);
     expect(endsStepInPlace(key("b", { ctrlKey: true }), true), "Ctrl+B").toBe(false);
     expect(endsStepInPlace(key("d", { ctrlKey: true }), true), "Ctrl+D deletes").toBe(false);

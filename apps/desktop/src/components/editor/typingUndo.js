@@ -281,16 +281,25 @@ export function historyKey(e, mac) {
   return null;
 }
 
-// Keys that end Chromium's typing step even where the caret stays, on a Mac (measured, with
-// Cocoa's bindings as Playwright sends them). A key that moves the caret ends it anywhere, and
-// the box sees that as the caret reading differently; one that leaves it where it is (→ or
-// Ctrl+F at the end, PageDown, a click at the caret) ends nothing. Off a Mac none is counted
-// (not measured): the box then takes such a key's two steps in one press, never more.
-const MAC_IN_PLACE = new Set(["End", "Ctrl+e", "ArrowDown", "Ctrl+n"]);
+// Keys that end Chromium's typing step even where the caret stays, on a Mac: those to a line's,
+// a paragraph's or the text's end or start, and up or down (measured on main's renderer, at the
+// end of a one-line text, at its start and at a line's start, with Cocoa's bindings as
+// Playwright sends them). A key that moves the caret ends it anywhere, and the box sees that as
+// the caret reading differently. Where the caret stays, these go on (measured): ← and → (⇧ too),
+// ⌥← and ⌥→, Ctrl+B and Ctrl+F, PageUp and PageDown (⇧ too), Ctrl+V, Ctrl+↑ and Ctrl+↓, and a
+// click at the caret. Any other key is taken to go on: a key counted here that Chromium goes on
+// over would be a run start it does not have, one left out only takes two of its steps in one
+// press. Off a Mac none is counted (not measured).
+const MAC_IN_PLACE = new Set([
+  "End", "Shift+End", "Ctrl+e", "Ctrl+Shift+e", "Meta+ArrowRight", "Ctrl+ArrowRight", "Meta+ArrowDown",
+  "Alt+ArrowDown", "ArrowDown", "Shift+ArrowDown", "Ctrl+n",
+  "Home", "Shift+Home", "Ctrl+a", "Meta+ArrowLeft", "Ctrl+ArrowLeft", "Meta+ArrowUp",
+  "Alt+ArrowUp", "ArrowUp", "Shift+ArrowUp", "Ctrl+p",
+]);
 
 /**
  * Whether a key going down ends Chromium's typing step even where the caret stays: on a Mac,
- * End, Ctrl+E, ↓ and Ctrl+N (measured at the end of a one-line text).
+ * the keys MAC_IN_PLACE has (End, ⌘→, Ctrl+E, ↓, Home, ⌘←, Ctrl+A, ↑ and the like).
  * @param {{ key: string, ctrlKey: boolean, metaKey: boolean, altKey: boolean, shiftKey: boolean }} e
  * @param {boolean} mac
  * @returns {boolean}
@@ -337,13 +346,19 @@ export function attachTypingUndo(el) {
   const runs = createTypingRuns({ read: () => readBox(el), step });
   const focused = () => doc.activeElement === el;
   let composing = false;
+  // A key of endsStepInPlace's, gone down: counted once it is through, unless it was cancelled
+  // (Chromium then did nothing for it).
+  let inPlace = null;
   // Where the caret is, looked at as each key goes down and comes up (before the next can bring
-  // it back: a Mac's Ctrl+B, Ctrl+F) and as the selection changes (a click). A change whose
-  // input has not come by then made nothing (its input comes in the task its beforeinput does),
-  // and an IME's commit is in: settled first, so the move is seen.
+  // it back: a Mac's Ctrl+B, Ctrl+F), as a click comes up, as the selection changes and before
+  // a change begins. A change whose input has not come by then made nothing (its input comes in
+  // the task its beforeinput does), and an IME's commit is in: settled first, so the move is
+  // seen.
   const caret = () => {
     if (composing) return;
     runs.settle();
+    if (inPlace && !inPlace.defaultPrevented) runs.moved();
+    inPlace = null;
     runs.caretAt(readBox(el).sel);
   };
   // A key went down and has not come up or made its change yet: an insertText it makes is
@@ -369,12 +384,17 @@ export function attachTypingUndo(el) {
         return;
       }
       caret();
-      if (endsStepInPlace(e, mac)) runs.moved();
+      if (!e.isComposing && endsStepInPlace(e, mac)) inPlace = e;
       // Not a shortcut (⌘, or Ctrl without Alt: Ctrl+Alt is AltGr's letters on Windows).
       keyed = !e.isComposing && !e.metaKey && !(e.ctrlKey && !e.altKey);
     },
     keyup() {
       keyed = false;
+      if (focused()) caret();
+    },
+    // A click: the caret as it comes up (a click away and back is two moves before the first
+    // selectionchange can come).
+    pointerup() {
       if (focused()) caret();
     },
     selectionchange() {
@@ -395,6 +415,7 @@ export function attachTypingUndo(el) {
         return;
       }
       if (e.target !== el || composing || e.isComposing) return;
+      caret();
       runs.begin(e.inputType, keyed);
       keyed = false;
     },
@@ -412,8 +433,9 @@ export function attachTypingUndo(el) {
       runs.begin("insertCompositionText", true);
       composing = true;
     },
+    // Not looked at for isTrusted: Chromium's own, a commit's, is not (measured).
     compositionend(e) {
-      if (e.target !== el || !composing || !e.isTrusted) return;
+      if (e.target !== el || !composing) return;
       composing = false;
       // Its words are in by now; the snapshot a task on, or as the next change begins if
       // that comes first (its beforeinput can run before this timer).

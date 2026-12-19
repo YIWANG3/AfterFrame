@@ -6,9 +6,9 @@
 // the box's own on that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the
 // gallery's Search, the text panel's textarea, any field typed in first), moved the focus there
 // and closed the box (15: with the panel's textarea, steps of the edit too). Now one press takes
-// back a run of typing, and a run begins only where Chromium ends its step (4, 5, 8, 17, 18): a
-// caret that reads differently (even back), or a key that ends the step where the caret stays
-// (a Mac's End, Ctrl+E, ↓ at the end); a Backspace after typing; a delete by word or line; the
+// back a run of typing, and a run begins only where Chromium ends its step (4, 5, 8, 17 to 19):
+// a caret that reads differently (even back), or a key that ends the step where the caret stays
+// (a Mac's End, ⌘→, Ctrl+E, ↓ at the end); a Backspace after typing; a delete by word or line; the
 // first keys or IME word after an IME's commit or an insertText no key made. A key or a click
 // that leaves the caret where it is, a forward Delete after typing, a Backspace after a word
 // delete go on, as in Chromium, so a press never takes a step past the run's start, the
@@ -655,4 +655,36 @@ test("18: a key or a click that leaves the caret where it is (→ or Ctrl+F at t
     await press("ArrowRight");
     await type(" world");
   }, "Hello world", backThenNothing("Hello world"), { allSelected: true });
+});
+
+test("19: a click away and back, and a Mac's ⌘→ and ⇧↓ at the end, end a run as Chromium has it, the caret where it was", async () => {
+  const before = await enter();
+  await type("ab");
+  // Two clicks before the first one's selectionchange can come: to the start, and back.
+  const at = await ctx.window.evaluate((s) => { const g = document.querySelector(s).getBoundingClientRect(); return { left: g.x + 3, right: g.right - 2, y: g.y + g.height / 2 }; }, BOX);
+  await ctx.window.mouse.click(at.left, at.y);
+  await ctx.window.mouse.click(at.right, at.y);
+  await type("cd");
+  const runs = ["Helloab", "Hello"];
+  let typed = "Helloabcd";
+  if (process.platform === "darwin") {
+    // Already at the end: each ends Chromium's step where the caret stays (the key probe).
+    await press("Meta+ArrowRight");
+    await type("ef");
+    await press("Shift+ArrowDown");
+    await type("gh");
+    runs.unshift("Helloabcdef", "Helloabcd");
+    typed = "Helloabcdefgh";
+  }
+  await expectBox(typed, before, "typed");
+  for (const words of runs) {
+    await press(UNDO);
+    await expectBox(words, before, "⌘Z");
+  }
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  for (const words of [...runs.slice(0, -1).reverse(), typed]) {
+    await press(REDO);
+    await expectBox(words, before, "⇧⌘Z");
+  }
 });
