@@ -70,6 +70,32 @@ const inView = (assetId) => scroller().evaluate((el, id) => {
   const rect = card.getBoundingClientRect();
   return rect.bottom > box.top && rect.top < box.bottom;
 }, assetId);
+// Every grid read the renderer asks for (workspace:browse) from now on: when it
+// was answered, the window it asked for whole rows in, and how many rows the
+// sidecar sent whole, which are what AFTERFRAME_E2E_BROWSE_ROW_DELAY_MS makes
+// slow (cli.py, _browse_payload). Until the reads are taken.
+const recordGridReads = () => ctx.app.evaluate(({ ipcMain }) => {
+  const channel = "workspace:browse";
+  const send = ipcMain._invokeHandlers.get(channel);
+  globalThis.gridReads160 = { send, reads: [] };
+  ipcMain.removeHandler(channel);
+  ipcMain.handle(channel, async (event, options) => {
+    const result = await send(event, options);
+    const rows = Array.isArray(result) ? result : [];
+    globalThis.gridReads160.reads.push({
+      at: Date.now(),
+      window: options?.fullWindow || null,
+      whole: rows.filter((row) => !row?.id_only && !row?.indexed).length,
+    });
+    return result;
+  });
+});
+const takeGridReads = () => ctx.app.evaluate(({ ipcMain }) => {
+  const channel = "workspace:browse";
+  ipcMain.removeHandler(channel);
+  ipcMain.handle(channel, globalThis.gridReads160.send);
+  return globalThis.gridReads160.reads;
+});
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
@@ -109,6 +135,7 @@ test.afterAll(async () => {
 
 test("a grid scrolled far down follows an import with whole rows only around the cards on screen", async () => {
   test.setTimeout(180_000);
+  await recordGridReads();
   await importThroughToolbar(ctx.app, w(), [shoot]);
   await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
 
@@ -125,7 +152,11 @@ test("a grid scrolled far down follows an import with whole rows only around the
   expect(anchor).toBeTruthy();
 
   // A photo's detail, asked again and again while the grid follows the
-  // import: never behind a whole-library rebuild of the grid.
+  // import: never behind a whole-library rebuild of the grid. That rebuild is
+  // a grid read with every row whole, which the reads below rule out. The
+  // detail's own times are logged, not bounded: on Windows CI they stall for
+  // 1.5 s to 11 s now and then while every grid answer around them is a few
+  // hundred ms, which no grid read explains.
   const details = [];
   while (Date.now() - deepAt < 10_000) {
     details.push(await w().evaluate(async (assetId) => {
@@ -137,12 +168,17 @@ test("a grid scrolled far down follows an import with whole rows only around the
   }
   expect(await running(), "the import still running").toBe(true);
 
-  // The grid did follow it: asked again, at a fraction of every row's cost.
+  // The grid did follow it: asked again, and was sent whole only the rows
+  // around the cards on screen, a fraction of the library. Counted, not
+  // timed: each whole row costs ROW_DELAY_MS, every row whole was the refresh
+  // before, and a stalled runner adds the same time to either.
   const pages = after("browse-images", deepAt);
-  console.log(`[e2e 160] grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}; detail max ${Math.max(...details)} ms of ${details.length}`);
-  expect(pages.length, "grid answers while scrolled to the end").toBeGreaterThanOrEqual(2);
-  for (const page of pages) expect(page.ran, `grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
-  expect(Math.max(...details), `detail, ms: ${details.join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
+  const reads = (await takeGridReads()).filter((read) => read.at > deepAt);
+  const wholeRows = reads.map((read) => read.whole).join(", ");
+  console.log(`[e2e 160] grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}; whole rows: ${wholeRows}; detail max ${Math.max(...details)} ms of ${details.length}`);
+  expect(pages.length, `grid answers while scrolled to the end (counts asked: ${after("summary", deepAt).length})`).toBeGreaterThanOrEqual(2);
+  expect(reads.some((read) => read.window), `a refresh asked for whole rows in a window, whole rows: ${wholeRows}`).toBe(true);
+  for (const read of reads) expect(read.whole, `whole rows: ${wholeRows}`).toBeLessThan(BULK / 2);
 
   // And it stayed where it was, at the end of the library. The photos came in
   // at the top, far above, and pushed it down a row now and then, as they
