@@ -387,6 +387,83 @@ describe("layerCompositor", () => {
       expect(comp.stats().rasters).toBe(rasters + 1);
     });
 
+    // #625's review: the compositor lives as long as the page (EditorOverlay's), and a
+    // handwriting's path is a data: URL of its PNG (57 KB to 1.5 MB), a new one at each
+    // recolour (each step of a colour picker's drag).
+    it("holds no handwriting's path once released, nor more while open than the pictures have: ten recolours, twice, and a load done after", () => {
+      vi.useFakeTimers();
+      const { r, ctx, view } = setup();
+      const pictures = new Map();
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, pieces: true });
+      const megabyte = "A".repeat(1_000_000);
+      const held = [];
+      for (let round = 0; round < 2; round++) {
+        let before = null;
+        for (let i = 0; i < 10; i++) {
+          const path = `data:image/png;base64,${round}-${i}-${megabyte}`;
+          const nodes = [node(sticker({ stickerPath: path }))];
+          // Its picture not come yet (an <img> of a data: URL is complete a task later):
+          // waited for; then come (PlanCanvas: loadStickers, pictureLoaded), and drawn.
+          expect(comp.compose(ctx, nodes, view).settled).toBe(false);
+          expect(comp.stats().waiting).toEqual([path]);
+          pictures.set(path, r.picture(`${round}-${i}`, 64, 48));
+          comp.pictureLoaded(path);
+          const { rasters } = comp.stats();
+          expect(comp.compose(ctx, nodes, view).settled).toBe(true);
+          // Made of its own picture, not drawn from another's.
+          expect(comp.stats().rasters).toBe(rasters + 1);
+          expect(comp.stats().paths).toBeLessThanOrEqual(pictures.size);
+          // useStickerImageCache lets go of the one before: no layer has it.
+          if (before) pictures.delete(before);
+          before = path;
+        }
+        // Every layer taken off, and the editor closed (EditorOverlay: release()).
+        comp.compose(ctx, [], view);
+        pictures.delete(before);
+        comp.release();
+        vi.runAllTimers();
+        held.push(comp.stats().paths);
+      }
+      // A load done after the editor closed (PlanCanvas's `done`).
+      comp.pictureLoaded(`data:image/png;base64,late-${megabyte}`);
+      held.push(comp.stats().paths);
+      expect(held).toEqual([0, 0, 0]);
+    });
+
+    it("lets go of every path once released: one numbered, one of a generation, one waited for", () => {
+      vi.useFakeTimers();
+      const { r, ctx, view } = setup();
+      const [drawn, waited] = ["data:image/png;base64,drawn", "data:image/png;base64,waited"];
+      const pictures = new Map([[drawn, r.picture("drawn", 64, 48)], [waited, { complete: false, naturalWidth: 0 }]]);
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      comp.compose(ctx, [node(sticker({ stickerPath: drawn }))], view);
+      // Its picture come again (an undo to it): made again, of the next generation.
+      comp.pictureLoaded(drawn);
+      const nodes = [node(sticker({ stickerPath: drawn })), node(sticker({ id: "w", stickerPath: waited, x: 0.2 }))];
+      expect(comp.compose(ctx, nodes, view).rasters).toBe(2);
+      expect(comp.stats()).toMatchObject({ waiting: [waited], paths: 2 });
+      comp.release();
+      vi.runAllTimers();
+      expect(comp.stats()).toMatchObject({ waiting: [], paths: 0 });
+    });
+
+    it("never gives a path the number of one let go of: a handwriting new beside another is drawn from its own picture", () => {
+      const { r, ctx, view } = setup();
+      const pictures = new Map([["data:a", r.picture("a", 64, 48)], ["data:b", r.picture("b", 64, 48)]]);
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const two = (p, q) => [node(sticker({ id: "p", stickerPath: p })), node(sticker({ id: "q", stickerPath: q, x: 0.2 }))];
+      expect(comp.compose(ctx, two("data:a", "data:b"), view).rasters).toBe(2);
+      // "a" recoloured to "c": the pictures let go of "a" (its number with it, at compose)
+      // and keep "b", whose picture made is kept; "c" of the same fields as "b".
+      pictures.delete("data:a");
+      pictures.set("data:c", r.picture("c", 64, 48));
+      const from = r.log.length;
+      expect(comp.compose(ctx, two("data:c", "data:b"), view).rasters).toBe(3);
+      const made = since(r, from).filter(([, method, source]) => method === "drawImage" && /^[abc]$/.test(source));
+      expect(made.map(([, , source]) => source)).toEqual(["c"]);
+      expect(comp.stats().paths).toBe(2);
+    });
+
     it("lets go of a picture made before its face had loaded once the one made after is drawn, its bytes counted till then", () => {
       let late = false;
       const { r, ctx, comp, view } = setup({ isLoaded: (_text, { family }) => family !== "Late" || late });

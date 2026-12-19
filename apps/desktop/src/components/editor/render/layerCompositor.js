@@ -190,17 +190,23 @@ export function createLayerCompositor({
   let lastView = null;
   let movedAt = -Infinity;
   let pieceRasters = 0, standInRasters = 0;
-  const generations = new Map(); // sticker path → generation
+  // Sticker path → generation, of a path that has a number (pathIds) only.
+  const generations = new Map();
   // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
-  // data: URL of its PNG, megabytes, written into a key at each compose otherwise.
+  // data: URL of its PNG, megabytes, written into a key at each compose otherwise. A number
+  // is never given twice (`pathCount`): a path let go of while pictures made of it are kept
+  // (a recolour's before, at compose) is another's never, nor are they drawn for it again.
   const pathIds = new Map();
+  let pathCount = 0;
   const drafts = new Map(); // node id → { text, from }: the text typed (setDraft)
   const draftKeys = new Map(); // node id → the key of the picture last made of its draft
   const fields = new WeakMap(); // depth field → a number of its own
   let fieldCount = 0;
   let measuring = null;
   let draws = 0, rasters = 0, occlusionBuilds = 0, bytes = 0, serials = 0;
-  let last = { settled: true, overBudget: false, nodes: [], waiting: [], queued: 0, stillIn: 0, margin: null };
+  // Of the last compose (stats'); as if none, once everything is let go of.
+  const noneComposed = () => ({ settled: true, overBudget: false, nodes: [], waiting: [], queued: 0, stillIn: 0, margin: null });
+  let last = noneComposed();
   // Whether this compose drew an occluded picture made where the target was at another part
   // of a px (a pan going on): not settled.
   let offPhase = false;
@@ -250,7 +256,11 @@ export function createLayerCompositor({
     stillOf.clear();
     lastView = null;
     movedAt = -Infinity;
+    // No path kept once the editor is closed (the compositor lives as long as the page):
+    // their numbers, generations, and the paths the last compose waited for.
     pathIds.clear();
+    generations.clear();
+    last = noneComposed();
     draftKeys.clear();
     if (measuring) releaseCanvasImage(measuring.canvas);
     measuring = null;
@@ -265,7 +275,7 @@ export function createLayerCompositor({
 
   function pathId(path) {
     if (path == null) return null;
-    if (!pathIds.has(path)) pathIds.set(path, pathIds.size + 1);
+    if (!pathIds.has(path)) pathIds.set(path, ++pathCount);
     return pathIds.get(path);
   }
   // A node's content fields, its sticker's path by its number; `but` left out.
@@ -375,6 +385,18 @@ export function createLayerCompositor({
     };
     // A draft the document has caught up with is let go of (4.3): drawn from the plan.
     for (const { id, layer } of nodes) if (drafts.get(id)?.text === layer.text) drafts.delete(id);
+    // A handwriting's path the pictures no longer have, let go of: its number and generation
+    // (useStickerImageCache lets go of a data: URL no layer has, a recolour's before; each a
+    // PNG of megabytes, one at each step of a colour picker's drag). A node of it now waits
+    // for its picture, and is given a new number once it has come (an undo to it: made
+    // again, as it is when its picture comes again). A file's path is kept, as the pictures
+    // keep it: it is short, and shared by layers.
+    for (const path of pathIds.keys()) {
+      if (path.startsWith("data:") && !pictures.has(path)) {
+        pathIds.delete(path);
+        generations.delete(path);
+      }
+    }
 
     const waiting = [];
     const items = nodes.map(({ id, layer: given }) => {
@@ -1095,11 +1117,14 @@ export function createLayerCompositor({
      *  none held), and each node (whether drawn, at what density, behind the subject, from a
      *  picture of before; where its block went on ctx, `box`, and about what place, `at`,
      *  ctx px); the drafts' texts by id; how many
-     *  of the pictures kept were made before their face had loaded (`provisional`). */
+     *  of the pictures kept were made before their face had loaded (`provisional`); how many
+     *  stickers' paths it holds (`paths`: with a number or a generation, or waited for at
+     *  the last compose; a handwriting's is a data: URL of megabytes). */
     stats: () => ({
       draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries([...drafts].map(([id, { text }]) => [id, text])),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
+      paths: new Set([...pathIds.keys(), ...generations.keys(), ...last.waiting]).size,
       ...(pieces && piecesStats()),
     }),
     /** What hid the node `id` behind the subject at the last compose: { occlusion,
@@ -1123,8 +1148,14 @@ export function createLayerCompositor({
     /** The draft let go of (Esc, or the text put in the document): the document's text
      *  drawn again. */
     clearDraft: (id) => { drafts.delete(id); },
-    /** A sticker's picture has come (decoded): what was drawn of it is made again. */
-    pictureLoaded: (path) => { generations.set(path, (generations.get(path) ?? 0) + 1); },
+    /** A sticker's picture has come (decoded): what was drawn of it is made again. Of a path
+     *  with no number, nothing: no picture kept is drawn for it (a path is given its number
+     *  as it is settled, its picture there; a number is never given again), whether it has
+     *  not had one yet (first waited for), or since everything was let go of (a load done
+     *  after the editor closed) or since its path was (compose's). */
+    pictureLoaded: (path) => {
+      if (pathIds.has(path)) generations.set(path, (generations.get(path) ?? 0) + 1);
+    },
     /** Fonts have loaded (document.fonts' loadingdone): the pictures made before their face
      *  had, whose face has now, are made again, and no other (a font menu loading its
      *  previews, a face that never loads); drawn from until they are. A node past its cap
