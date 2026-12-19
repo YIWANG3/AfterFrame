@@ -25,30 +25,33 @@ const frames = (page, n = 3) => page.evaluate((count) => new Promise((resolve) =
   step(count);
 }), n);
 
-// Every scroll of the view, of a box it is in, or of the page, as it happens.
-function watchScrolls(page) {
-  return page.evaluate(() => {
+// Every scroll of the text's box or of a box it is in (those in the view, the view, those
+// the view is in, the page), as it happens.
+function watchScrolls(page, id) {
+  return page.evaluate((layerId) => {
     const seen = [];
     window.__editorViewScrolls = seen;
     document.addEventListener("scroll", (event) => {
       const viewport = document.querySelector("[data-editor-viewport='true']");
+      const text = document.querySelector(`[data-editor-layer-wrapper="${layerId}"]`)?.firstElementChild ?? viewport;
       const target = event.target === document ? document.scrollingElement : event.target;
-      if (viewport && target instanceof Element && target.contains(viewport)) {
+      if (text && target instanceof Element && target.contains(text)) {
         seen.push(`${target.tagName}${target === viewport ? "[data-editor-viewport]" : ""} to ${target.scrollLeft},${target.scrollTop}`);
       }
     }, true);
-  });
+  }, id);
 }
 
-// What is on the stage now, in px of the page: how far the view and each box it is in are
-// scrolled (those that are), the scrolls seen, the stage's canvas, the text's box and its
-// middle as the editor lays it out (getState), and the caret, also as far into the view's
-// content as it is (where it would be with nothing scrolled).
+// What is on the stage now, in px of the page: how far the text's box and each box it is
+// in are scrolled (those that are), the scrolls seen, the stage's canvas, the text's box
+// and its middle as the editor lays it out (getState), and the caret, also as far into the
+// view's content as it is (where it would be with nothing scrolled).
 function readStage(page, id) {
   return page.evaluate((layerId) => {
     const viewport = document.querySelector("[data-editor-viewport='true']");
+    const text = document.querySelector(`[data-editor-layer-wrapper="${layerId}"]`).firstElementChild;
     const scrolled = [];
-    for (let el = viewport; el; el = el.parentElement) {
+    for (let el = text; el; el = el.parentElement) {
       if (el.scrollLeft || el.scrollTop) scrolled.push(`${el.tagName}${el === viewport ? "[data-editor-viewport]" : ""} ${el.scrollLeft},${el.scrollTop}`);
     }
     const root = document.scrollingElement;
@@ -59,7 +62,7 @@ function readStage(page, id) {
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     };
     const canvas = viewport.querySelector("canvas[data-plan-canvas='true']");
-    const box = document.querySelector(`[data-editor-layer-wrapper="${layerId}"]`).firstElementChild.getBoundingClientRect();
+    const box = text.getBoundingClientRect();
     const s = window.__afterframeTest.getState();
     const shown = s.displayLayers.find((l) => l.id === layerId);
     let caret = null;
@@ -124,7 +127,7 @@ test("a caret typed or arrowed past the view's edge, zoomed in, scrolls nothing:
     () => window.evaluate(() => window.__afterframeTest.getPlanCanvas().settled), { timeout: 10_000 },
   ).toBe(true);
   await frames(window);
-  await watchScrolls(window);
+  await watchScrolls(window, id);
   const before = await readStage(window, id);
   expect(before.scrolled).toEqual([]);
   expect(before.canvas).not.toBeNull();
