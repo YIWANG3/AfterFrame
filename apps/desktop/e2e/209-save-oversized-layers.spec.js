@@ -15,7 +15,13 @@
 // fit) and 152 of them 76,738 (it does not). All are centred, and their counts even, so
 // the file shows the same W's of each. Chromium draws the glyphs of a canvas over 16,384 px
 // wide a little differently (128 W's have about 2% more red than 30 or 32 do, 34 about 1%
-// more), so the part of the 152 that is drawn is held to the 30's, drawn as the part is.
+// more), so the part of the 152 that is drawn is held to the 30's, drawn as the part is,
+// and pixel by pixel. Not to the same pixels: their glyphs land on their canvases at other
+// fractions of a px (4.36 px in, 4.01), and the 30's canvas, 15,143 px wide, is drawn half
+// a px off and smoothed, which puts many of their edges' pixels up to about 100 apart in
+// red, none 128 (23,618 px over 32, 10 over 96). Drawn a px off, the part has as much red
+// and its glyphs as much ink, but 11,597 px are over 128 apart. A sticker of one colour
+// covers the file wherever its part lands: one of four is held to where its middle is.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -32,12 +38,15 @@ const W = 8000;
 const H = 1536;
 const GREY = { r: 51, g: 51, b: 51 };
 const TOO_LARGE = "A text or sticker is too large to save at this size. Make it smaller, or save the photo smaller.";
+// Over the photo and as slices, which are of the photo's own size.
+const TOO_LARGE_FULL_SIZE = "A text or sticker is too large to save at the photo’s full size. Make it smaller.";
 
 let ctx;
 let tmp;
 const photos = {};
 let stickerFile;
 let stickerData;
+let quartered;
 
 const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const state = () => backdoor("getState");
@@ -54,8 +63,10 @@ const text = (words, rest = {}) => ({
 });
 // A red picture 64 × 96, `scale` of the file's width wide: at 1.5 its canvas is 12,008 ×
 // 18,008 (it fits), at 2.0 16,008 × 24,008, 384 million px (it does not). Either covers the
-// whole file.
-const sticker = (scale) => ({ ...plain, id: "red", type: "sticker", stickerPath: stickerData, naturalWidth: 64, naturalHeight: 96, scale, outlineWidth: 0, x: 0.5, y: 0.5 });
+// whole file. Or `picture` { data, width, height }, of that shape.
+const sticker = (scale, picture = { data: stickerData, width: 64, height: 96 }) => ({
+  ...plain, id: "red", type: "sticker", stickerPath: picture.data, naturalWidth: picture.width, naturalHeight: picture.height, scale, outlineWidth: 0, x: 0.5, y: 0.5,
+});
 
 // Of a file: how many of its pixels are red, of how many, and how much red there is in all
 // (`ink`: red over the grey photo, a pixel's worth for each pixel wholly red, its share of
@@ -72,7 +83,15 @@ async function redOf(file) {
   }
   const out = { red, ink: Math.round(ink), of: info.width * info.height, width: info.width, height: info.height };
   console.log(`${path.basename(file)}: ${JSON.stringify(out)}`);
-  return out;
+  return { ...out, data };
+}
+
+// Of two files the same size (redOf's): how many pixels' red is more than 128 apart.
+function apart(a, b) {
+  expect([a.width, a.height]).toEqual([b.width, b.height]);
+  let count = 0;
+  for (let i = 0; i < a.data.length; i += 3) if (Math.abs(a.data[i] - b.data[i]) > 128) count += 1;
+  return count;
 }
 
 async function register(file) {
@@ -127,6 +146,20 @@ test.beforeAll(async () => {
   stickerFile = path.join(tmp, "red.png");
   fs.writeFileSync(stickerFile, red);
   stickerData = `data:image/png;base64,${red.toString("base64")}`;
+  // 2048 × 3072, red on its left half, blue on its top half: magenta, blue, red and black
+  // quarters.
+  const [qw, qh] = [2048, 3072];
+  const quarters = Buffer.alloc(qw * qh * 4);
+  for (let y = 0; y < qh; y += 1) {
+    for (let x = 0; x < qw; x += 1) {
+      const i = (y * qw + x) * 4;
+      quarters[i] = x < qw / 2 ? 255 : 0;
+      quarters[i + 2] = y < qh / 2 ? 255 : 0;
+      quarters[i + 3] = 255;
+    }
+  }
+  const png = await sharp(quarters, { raw: { width: qw, height: qh, channels: 4 } }).png().toBuffer();
+  quartered = { data: `data:image/png;base64,${png.toString("base64")}`, width: qw, height: qh };
   ctx = await launchApp({ testName: "save-oversized-layers" });
   for (const file of [photos.wide, photos.half]) await register(file);
   await waitForMcp(ctx.mcpPort);
@@ -152,6 +185,10 @@ test("a line of text longer than a canvas is wide is in the file, as one that is
   expect(long.red).toBeGreaterThan(500_000);
   expect(Math.abs(long.red - short.red) / short.red, `${long.red} red px in the 152's, ${short.red} in the 30's`).toBeLessThan(0.01);
   expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the 152's, ${short.ink} in the 30's`).toBeLessThan(0.01);
+  // The same glyphs in the same places: a part a px off has as much red, not in the same px.
+  const off = apart(long, short);
+  console.log(`w152 against w30: ${off} px apart`);
+  expect(off, `${off} px of the 152's apart from the 30's`).toBeLessThan(short.red * 0.001);
   await close();
 });
 
@@ -186,6 +223,46 @@ test("a sticker twice the file's width fills it, as one one and a half times it 
   await close();
 });
 
+// A sticker of four quarters, red on the left and blue at the top, its middle on the file's
+// (4000, 768): along a row the red, taken from what it is far right of the middle to what
+// it is far left (each pixel's share of that), adds up to where the middle is, 4000 px (as
+// much of it left of the middle as is missing right of it, however the edge is smoothed),
+// and down a column the blue to 768. At 1.5 it is drawn whole, at 2.0 as its part.
+// Read (on a Mac): the part, and every canvas up to 16,384 px a side, put the middle where
+// it is (0.000 px off); drawn whole on one past that (12,008 × 18,008 at 1.5), Chromium's
+// smoothing puts it 0.176 px right and down, 3% of one of the sticker's px. Of a sticker of
+// 64 × 96 that is 5.5 px, so this one is 2048 × 3072.
+test("a sticker twice the file's width is where one one and a half times it is", async () => {
+  test.setTimeout(120_000);
+  await openEditorOn(ctx.window, photos.wide, "text");
+  for (const scale of [1.5, 2]) {
+    await put(sticker(scale, quartered));
+    const file = await redOf(await saveTo(`quartered-${scale}.png`));
+    // The values along a line of the file, `n` of them, `at(i)`; where they step down.
+    const middle = (n, at) => {
+      const mean = (from, to) => {
+        let sum = 0;
+        for (let i = from; i < to; i += 1) sum += at(i);
+        return sum / (to - from);
+      };
+      const fifth = Math.floor(n / 5);
+      const [high, low] = [mean(0, fifth), mean(n - fifth, n)];
+      let sum = 0;
+      for (let i = 0; i < n; i += 1) sum += (at(i) - low) / (high - low);
+      return { at: sum, high, low };
+    };
+    const value = (x, y, channel) => file.data[(y * file.width + x) * 3 + channel];
+    const rows = [100, H - 100].map((y) => middle(W, (x) => value(x, y, 0)));
+    const columns = [500, W - 500].map((x) => middle(H, (y) => value(x, y, 2)));
+    console.log(`quartered at ${scale}: ${JSON.stringify({ rows, columns })}`);
+    // Before: at 2.0 the grey photo, the same all along a line (no step: NaN). Within 0.5 px,
+    // from the readings above (0.000, 0.176); the part drawn a px right reads 1.000 along a row.
+    for (const { at } of rows) expect(Math.abs(at - W / 2), `at ${scale}: its middle at x ${at}`).toBeLessThan(0.5);
+    for (const { at } of columns) expect(Math.abs(at - H / 2), `at ${scale}: its middle at y ${at}`).toBeLessThan(0.5);
+  }
+  await close();
+});
+
 test("the artboard's slices and an agent's edit have the layer too", async () => {
   test.setTimeout(180_000);
   await openEditorOn(ctx.window, photos.wide, "text");
@@ -216,6 +293,9 @@ test("the artboard's slices and an agent's edit have the layer too", async () =>
   // Before: 0 red in the 152's.
   expect(long.red).toBeGreaterThan(500_000);
   expect(Math.abs(long.ink - short.ink) / short.ink, `${long.ink} of red in the agent's 152, ${short.ink} in its 30`).toBeLessThan(0.01);
+  const off = apart(long, short);
+  console.log(`the agent's w152 against its w30: ${off} px apart`);
+  expect(off, `${off} px of the agent's 152 apart from its 30`).toBeLessThan(short.red * 0.001);
 });
 
 // The limit a layer's picture is held to lowered to 4 million px: the 152 W's part on the
@@ -235,11 +315,11 @@ test("a layer too large to draw even in part: the save says so and writes nothin
     expect(fs.existsSync(file)).toBe(false);
     await dismissToasts();
 
-    // Overwrite, agreed to.
+    // Overwrite, agreed to: at the photo's own size, so only the layer can be made smaller.
     await expect(editorButton("Overwrite")).toBeEnabled();
     await editorButton("Overwrite").click();
     await confirmQuestion().getByRole("button", { name: "Overwrite" }).click();
-    await expect(toast("Save failed")).toContainText(TOO_LARGE, { timeout: 30_000 });
+    await expect(toast("Save failed")).toContainText(TOO_LARGE_FULL_SIZE, { timeout: 30_000 });
     expect(hashOf(photos.wide), "the photo's bytes as they were").toBe(before);
     await expect(editorButton("Overwrite")).toBeEnabled();
     await dismissToasts();
@@ -250,14 +330,18 @@ test("a layer too large to draw even in part: the save says so and writes nothin
     const dir = path.join(tmp, "no-slices");
     fs.mkdirSync(dir);
     expect(await ctx.window.evaluate((d) => window.__afterframeTest.exportSplit(d, false), dir)).toBe(null);
-    await expect(toast(TOO_LARGE)).toHaveCount(1, { timeout: 30_000 });
+    await expect(toast(TOO_LARGE_FULL_SIZE)).toHaveCount(1, { timeout: 30_000 });
     expect(fs.readdirSync(dir)).toEqual([]);
     await dismissToasts();
 
-    // An agent's edit: an error that says so, and no file.
+    // An agent's edit: an error that says so, and no file where its edits go.
+    const derived = path.join(ctx.catalogDir, "derived");
+    const edits = () => (fs.existsSync(derived) ? fs.readdirSync(derived).sort() : []);
+    const editsBefore = edits();
     await expect(callTool(ctx.mcpPort, "edit_asset", {
       asset_id: await assetIdOf(photos.wide), layers: [{ type: "text", text: "W".repeat(152), x: 0.5, y: 0.5, size: 120 / 1920, font: "Inter", color: "#ff0000" }], format: "png",
     })).rejects.toThrow(/too large to draw/);
+    expect(edits()).toEqual(editsBefore);
   } finally {
     await backdoor("setLayerCanvasLimit", null);
   }
