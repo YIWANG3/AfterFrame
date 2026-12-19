@@ -24,6 +24,7 @@ const BULK = 1_500;
 const ROW_DELAY_MS = 2; // every row whole: 3 s and more
 const FILE_DELAY_MS = 2_000;
 const FILES = 16;
+const onWindows = process.platform === "win32";
 
 test.describe.configure({ mode: "serial" });
 
@@ -31,7 +32,10 @@ let ctx;
 let root;
 let shoot;
 let files;
-const answered = []; // { at, command, ran } for each command the resident sidecar answered
+// { at, command, waited, ran } for each command the resident sidecar answered:
+// from the main process's trace (transport.js), `waited` from when the main
+// process asked it, queued and run, `ran` from when it was sent to the sidecar.
+const answered = [];
 
 const w = () => ctx.window;
 const scroller = () => w().locator("[data-testid='gallery-scroll']");
@@ -121,8 +125,8 @@ test.beforeAll(async () => {
   });
   ctx.app.process().stdout.on("data", (chunk) => {
     for (const line of String(chunk).split("\n")) {
-      const match = /\[sidecar:resident\] done (\S+) in \d+ms \(\w+, ran (\d+)ms/.exec(line);
-      if (match) answered.push({ at: Date.now(), command: match[1], ran: Number(match[2]) });
+      const match = /\[sidecar:resident\] done (\S+) in (\d+)ms \(\w+, ran (\d+)ms/.exec(line);
+      if (match) answered.push({ at: Date.now(), command: match[1], waited: Number(match[2]), ran: Number(match[3]) });
     }
   });
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 30_000 });
@@ -153,32 +157,51 @@ test("a grid scrolled far down follows an import with whole rows only around the
 
   // A photo's detail, asked again and again while the grid follows the
   // import: never behind a whole-library rebuild of the grid. That rebuild is
-  // a grid read with every row whole, which the reads below rule out. The
-  // detail's own times are logged, not bounded: on Windows CI they stall for
-  // 1.5 s to 11 s now and then while every grid answer around them is a few
-  // hundred ms, which no grid read explains.
-  const details = [];
+  // a grid read with every row whole, which the reads below rule out.
+  const details = []; // { asked, ms }: when, and its round trip from the page
   while (Date.now() - deepAt < 10_000) {
-    details.push(await w().evaluate(async (assetId) => {
+    const asked = Date.now();
+    details.push({ asked, ms: await w().evaluate(async (assetId) => {
       const started = performance.now();
       await window.mediaWorkspace.getAssetDetailById(assetId);
       return Math.round(performance.now() - started);
-    }, anchor));
+    }, anchor) });
     await w().waitForTimeout(250);
   }
+  const detailMax = Math.max(...details.map((detail) => detail.ms));
   expect(await running(), "the import still running").toBe(true);
 
   // The grid did follow it: asked again, and was sent whole only the rows
-  // around the cards on screen, a fraction of the library. Counted, not
-  // timed: each whole row costs ROW_DELAY_MS, every row whole was the refresh
-  // before, and a stalled runner adds the same time to either.
+  // around the cards on screen, a fraction of the library. Counted: each
+  // whole row costs ROW_DELAY_MS, every row whole was the refresh before, and
+  // a stall adds the same time to a read of either.
   const pages = after("browse-images", deepAt);
   const reads = (await takeGridReads()).filter((read) => read.at > deepAt);
   const wholeRows = reads.map((read) => read.whole).join(", ");
-  console.log(`[e2e 160] grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}; whole rows: ${wholeRows}; detail max ${Math.max(...details)} ms of ${details.length}`);
+  // Each detail's round trip from the page, and beside it the trace's details
+  // answered from when it was asked to when the next was: its own, and any
+  // the app asked meanwhile. For each, how long the main process waited for
+  // the answer, and how long of that since it sent the command to the
+  // sidecar: the rest of `waited` is the lane's queue, the rest of the round
+  // trip is outside the sidecar.
+  const detailTimes = details.map(({ asked, ms }, index) => {
+    const until = details[index + 1]?.asked ?? Infinity;
+    const traced = answered.filter((entry) => entry.command === "asset-detail" && entry.at >= asked && entry.at < until);
+    return `${ms} (${traced.map((entry) => `${entry.waited}/${entry.ran}`).join(" ")})`;
+  }).join(", ");
+  console.log(`[e2e 160] grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}; whole rows: ${wholeRows}; detail max ${detailMax} ms of ${details.length}; details, ms (waited/ran): ${detailTimes}`);
   expect(pages.length, `grid answers while scrolled to the end (counts asked: ${after("summary", deepAt).length})`).toBeGreaterThanOrEqual(2);
   expect(reads.some((read) => read.window), `a refresh asked for whole rows in a window, whole rows: ${wholeRows}`).toBe(true);
   for (const read of reads) expect(read.whole, `whole rows: ${wholeRows}`).toBeLessThan(BULK / 2);
+  // Timed as well, except on Windows: no grid answer ran, and no detail took,
+  // half of what every row whole costs. On Windows CI both stall now and then
+  // for 1.5 s to 11 s, details too while every grid answer around them ran a
+  // few hundred ms, and where that time goes is not known yet: there the rows
+  // are counted and the times logged, with the trace above to find out.
+  if (!onWindows) {
+    for (const page of pages) expect(page.ran, `grid answers ran, ms: ${pages.map((entry) => entry.ran).join(", ")}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
+    expect(detailMax, `detail, ms (waited/ran): ${detailTimes}`).toBeLessThan(BULK * ROW_DELAY_MS / 2);
+  }
 
   // And it stayed where it was, at the end of the library. The photos came in
   // at the top, far above, and pushed it down a row now and then, as they
