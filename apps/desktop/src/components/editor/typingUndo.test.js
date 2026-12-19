@@ -1,0 +1,294 @@
+import { describe, expect, it } from "vitest";
+import { createTypingRuns, goesOnWithRun, historyKey } from "./typingUndo";
+
+describe("goesOnWithRun (the narrow rule)", () => {
+  const open = { open: true, caret: 5, lastType: "insertText", moved: false, afterCommit: false };
+  const at = (inputType, start = 5, end = start) => ({ inputType, sel: { start, end } });
+  it("typing at the caret the last change left goes on, a line break and a composition too", () => {
+    expect(goesOnWithRun(open, at("insertText"))).toBe(true);
+    expect(goesOnWithRun(open, at("insertLineBreak"))).toBe(true);
+    expect(goesOnWithRun(open, at("insertCompositionText"))).toBe(true);
+    expect(goesOnWithRun({ ...open, lastType: "deleteContentBackward" }, at("insertText")), "typing after a delete").toBe(true);
+  });
+  it("Chromium's own boundaries stay", () => {
+    expect(goesOnWithRun({ ...open, open: false }, at("insertText")), "after a paste, an undo, on entry").toBe(false);
+    expect(goesOnWithRun(open, at("insertText", 3)), "the caret elsewhere").toBe(false);
+    expect(goesOnWithRun(open, at("insertText", 2, 5)), "over a selection").toBe(false);
+    expect(goesOnWithRun({ ...open, moved: true }, at("insertText")), "the caret moved, even back").toBe(false);
+    expect(goesOnWithRun(open, at("deleteContentBackward")), "a delete after typing").toBe(false);
+    expect(goesOnWithRun({ ...open, lastType: "deleteContentBackward" }, at("deleteContentForward")), "another delete").toBe(false);
+    expect(goesOnWithRun({ ...open, lastType: "deleteContentBackward" }, at("deleteContentBackward")), "the same delete").toBe(true);
+    expect(goesOnWithRun({ ...open, afterCommit: true }, at("insertText")), "typing after an IME's commit").toBe(false);
+    expect(goesOnWithRun({ ...open, afterCommit: true }, at("insertCompositionText")), "a composition after one").toBe(true);
+    for (const type of ["insertFromPaste", "insertFromDrop", "insertReplacementText", "deleteByCut", "deleteByDrag", "historyUndo"]) {
+      expect(goesOnWithRun(open, at(type)), type).toBe(false);
+    }
+  });
+});
+
+describe("historyKey", () => {
+  const key = (k, mods = {}) => ({ key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
+  it("a Mac's ⌘Z and ⇧⌘Z, nothing else", () => {
+    expect(historyKey(key("z", { metaKey: true }), true)).toBe("undo");
+    expect(historyKey(key("Z", { metaKey: true, shiftKey: true }), true)).toBe("redo");
+    expect(historyKey(key("z", { ctrlKey: true }), true), "Ctrl+Z").toBe(null);
+    expect(historyKey(key("z", { metaKey: true, ctrlKey: true }), true)).toBe(null);
+    expect(historyKey(key("z", { metaKey: true, altKey: true }), true)).toBe(null);
+    expect(historyKey(key("y", { metaKey: true }), true)).toBe(null);
+    expect(historyKey(key("z", { metaKey: true, isComposing: true }), true), "an IME's").toBe(null);
+    expect(historyKey(key("z"), true)).toBe(null);
+  });
+  it("elsewhere Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z: Chromium's own bindings", () => {
+    expect(historyKey(key("z", { ctrlKey: true }), false)).toBe("undo");
+    expect(historyKey(key("y", { ctrlKey: true }), false)).toBe("redo");
+    expect(historyKey(key("Z", { ctrlKey: true, shiftKey: true }), false)).toBe("redo");
+    expect(historyKey(key("Y", { ctrlKey: true, shiftKey: true }), false)).toBe(null);
+    expect(historyKey(key("z", { ctrlKey: true, altKey: true }), false), "AltGr's").toBe(null);
+    expect(historyKey(key("z", { metaKey: true }), false), "the Windows key").toBe(null);
+    expect(historyKey(key("z", { ctrlKey: true, isComposing: true }), false)).toBe(null);
+  });
+});
+
+// A box and the page's one undo stack as Chromium keeps them, as far as the loop sees: typing
+// adds to the step open for it (a delete only after the same delete) until something closes
+// it (a node taken out of the page, a caret move, an IME's commit, an undo). Another field's
+// steps are under the box's (typed in before it got the focus).
+function page(words, { fieldSteps = 1, limit } = {}) {
+  const box = { text: words, caret: words.length };
+  const field = { undone: 0, redone: 0 };
+  const undos = Array.from({ length: fieldSteps }, () => ({ owner: "field" }));
+  const redos = [];
+  let open = null;
+  const steps = [];
+  const apply = (op) => { box.text = box.text.slice(0, op.at) + op.inserted + box.text.slice(op.at + op.removed.length); };
+  const unapply = (op) => { box.text = box.text.slice(0, op.at) + op.removed + box.text.slice(op.at + op.inserted.length); };
+  // Chromium's undo or redo of its top step: whose it was, or null with none.
+  const take = (command) => {
+    open = null;
+    const [from, to] = command === "undo" ? [undos, redos] : [redos, undos];
+    const step = from.pop();
+    if (!step) return null;
+    to.push(step);
+    if (step.owner === "field") {
+      field[command === "undo" ? "undone" : "redone"] += 1;
+      return "field";
+    }
+    if (command === "undo") {
+      for (const op of [...step.ops].reverse()) unapply(op);
+      box.caret = step.caretBefore;
+    } else {
+      for (const op of step.ops) apply(op);
+      box.caret = step.caretAfter;
+    }
+    return "box";
+  };
+  const runs = createTypingRuns({
+    read: () => ({ text: box.text, sel: { start: box.caret, end: box.caret } }),
+    step(command) {
+      steps.push(command);
+      return take(command) === "box";
+    },
+    ...(limit ? { limit } : {}),
+  });
+  // One change as the page makes it: its beforeinput, Chromium's step, its input.
+  const change = (inputType, op, { byKey = true, input = true } = {}) => {
+    runs.begin(inputType, byKey);
+    const kind = inputType.startsWith("delete") ? inputType : "insert";
+    if (!(open && (kind === "insert" || open.kind === kind))) {
+      open = { owner: "box", ops: [], caretBefore: box.caret };
+      undos.push(open);
+      redos.length = 0;
+    }
+    open.kind = kind;
+    apply(op);
+    open.ops.push(op);
+    box.caret = op.at + op.inserted.length;
+    open.caretAfter = box.caret;
+    if (input) runs.changed();
+  };
+  const p = {
+    box, field, runs, steps,
+    type(s) { for (const ch of s) change("insertText", { at: box.caret, removed: "", inserted: ch }); return p; },
+    backspace() { change("deleteContentBackward", { at: box.caret - 1, removed: box.text[box.caret - 1], inserted: "" }); return p; },
+    // Something else in the page taken out: Chromium ends its typing step, nothing the box hears.
+    removeANode() { open = null; return p; },
+    // An IME's word: its compositionstart, its words in, its commit; the snapshot of it waits
+    // for a task after compositionend, which the next key's beforeinput can run before.
+    compose(s) {
+      runs.begin("insertCompositionText", true);
+      if (!open) { open = { owner: "box", ops: [], caretBefore: box.caret, kind: "insert" }; undos.push(open); redos.length = 0; }
+      const op = { at: box.caret, removed: "", inserted: s };
+      apply(op);
+      open.ops.push(op);
+      box.caret += s.length;
+      open.caretAfter = box.caret;
+      open = null; // the next key begins a step of its own
+      return p;
+    },
+    // A click in the box whose pointerdown was taken: the box hears it, Chromium's step goes on.
+    clickTaken() { runs.moved(); return p; },
+    // A change whose input came with no beforeinput before it.
+    unannounced(s) {
+      const op = { at: box.caret, removed: "", inserted: s };
+      if (!open) { open = { owner: "box", ops: [], caretBefore: box.caret, kind: "insert" }; undos.push(open); redos.length = 0; }
+      apply(op);
+      open.ops.push(op);
+      box.caret += s.length;
+      open.caretAfter = box.caret;
+      runs.changed();
+      return p;
+    },
+    // A script writes into the box: no event, and Chromium's step stays open.
+    write(s) { box.text += s; return p; },
+    // Chromium drops the box's steps: the field's is on top.
+    dropBoxSteps() { for (let i = undos.length - 1; i >= 0; i -= 1) if (undos[i].owner === "box") undos.splice(i, 1); open = null; return p; },
+    // Chromium's own undo or redo of a step of the box's, no beforeinput to stop it (one it
+    // sends none for): the box hears its input.
+    chromium(command) {
+      if (take(command) === "box") runs.followed(command === "undo" ? -1 : 1);
+      return box.text;
+    },
+    undo() { steps.length = 0; runs.undo(); return box.text; },
+    redo() { steps.length = 0; runs.redo(); return box.text; },
+  };
+  return p;
+}
+
+describe("createTypingRuns: the loop against Chromium's stack", () => {
+  it("a run a node taken out split: one undo takes it back (two steps), one redo puts it back", () => {
+    const p = page("Hello").type(" wor").removeANode().type("ld");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual(["undo", "undo"]);
+    expect(p.redo()).toBe("Hello world");
+    expect(p.steps).toEqual(["redo", "redo"]);
+    expect(p.redo(), "nothing more to redo").toBe("Hello world");
+    expect(p.steps).toEqual([]);
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("keeps Chromium's own boundaries: a delete after typing; typing after an IME's commit", () => {
+    const p = page("Hello").type(" wor").removeANode().type("ldd").backspace().type("!");
+    expect(p.undo()).toBe("Hello worldd");
+    expect(p.undo()).toBe("Hello");
+    const q = page("Hello").type(" ab").compose("你好").type("cd");
+    expect(q.undo()).toBe("Hello ab你好");
+    expect(q.steps).toEqual(["undo"]);
+    expect(q.undo()).toBe("Hello");
+    expect(q.redo()).toBe("Hello ab你好");
+    expect(q.redo()).toBe("Hello ab你好cd");
+  });
+
+  it("with nothing of the box's own, and past its typing, takes no step: the field under it is never undone", () => {
+    const p = page("Hello", { fieldSteps: 2 });
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps, "none at the words it got the focus with").toEqual([]);
+    p.type(" world");
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+  });
+
+  it("a step that spans a run's start lands past it and stops there; the next undo takes nothing", () => {
+    const p = page("Hello").type(" wor").clickTaken().type("ld");
+    expect(p.undo(), "Chromium's one step").toBe("Hello");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+  });
+
+  it("words that repeat in a run (\"o\", Backspace, \"o\") take the run back to its start, not a step past", () => {
+    // The floor's words come back inside the one step: the nearest snapshot of them would be
+    // past the floor's, and a second step would undo the field under it.
+    const p = page("Hello wo").backspace().type("o").type("r");
+    expect(p.undo()).toBe("Hello wo");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello wo");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+    // The same with a node taken out after them: two steps, landing on words that repeat.
+    const q = page("Hi").type(" x").removeANode().backspace().type("x").removeANode().type("y");
+    expect(q.undo(), "the delete's run").toBe("Hi x");
+    expect(q.undo()).toBe("Hi");
+    expect(q.field.undone).toBe(0);
+  });
+
+  it("a script's write becomes the floor: never undone past", () => {
+    const p = page("Hello").type(" wor").removeANode().type("ld").write("Z");
+    expect(p.undo()).toBe("Hello worldZ");
+    expect(p.steps, "nothing at the write").toEqual([]);
+    // Typed after it, Chromium's step that was open before it takes "ld!" back together, to
+    // words no snapshot has: they become the floor.
+    p.type("!");
+    expect(p.box.text).toBe("Hello world!Z");
+    expect(p.undo()).toBe("Hello worZ");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello worZ");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+  });
+
+  it("a step that is not the box's stops the loop at once, and the floor moves: no other is taken", () => {
+    const p = page("Hello", { fieldSteps: 2 }).type(" wor").removeANode().type("ld").dropBoxSteps();
+    expect(p.undo()).toBe("Hello world");
+    expect(p.steps, "one, the field's (in the page, the beforeinput aimed at it is not acted on)").toEqual(["undo"]);
+    expect(p.field.undone).toBe(1);
+    expect(p.undo()).toBe("Hello world");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(1);
+  });
+
+  it("typing after an undo takes what was undone off the redo side", () => {
+    const p = page("Hello").type(" world");
+    expect(p.undo()).toBe("Hello");
+    p.type("!");
+    expect(p.redo()).toBe("Hello!");
+    expect(p.steps).toEqual([]);
+    expect(p.undo()).toBe("Hello");
+  });
+
+  it("a change no beforeinput announced is a run of its own", () => {
+    const p = page("Hello").type(" wor").removeANode().unannounced("!").removeANode().type("ld");
+    expect(p.undo()).toBe("Hello wor!");
+    expect(p.undo()).toBe("Hello wor");
+    expect(p.undo()).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.field.undone).toBe(0);
+  });
+
+  it("Chromium's own undo of a step of the box's (no beforeinput): the box goes on from where it left it", () => {
+    const p = page("Hello").type(" wor").removeANode().type("ld");
+    expect(p.chromium("undo")).toBe("Hello wor");
+    expect(p.undo(), "the rest of the run").toBe("Hello");
+    expect(p.steps).toEqual(["undo"]);
+    expect(p.undo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.redo(), "both steps").toBe("Hello world");
+    expect(p.steps).toEqual(["redo", "redo"]);
+    expect(p.chromium("undo")).toBe("Hello wor");
+    expect(p.chromium("redo")).toBe("Hello world");
+    expect(p.undo()).toBe("Hello");
+    expect(p.field).toEqual({ undone: 0, redone: 0 });
+  });
+
+  it("Chromium's own undo past the floor (a step from before the box got the focus): what it holds becomes the floor", () => {
+    const p = page("Hello").type(" world");
+    p.runs.reset(); // the focus back: "Hello world" is the floor
+    expect(p.chromium("undo")).toBe("Hello");
+    expect(p.undo()).toBe("Hello");
+    expect(p.redo()).toBe("Hello");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+  });
+
+  it("keeps at most `limit` snapshots: the floor moves up", () => {
+    const p = page("", { limit: 4 });
+    for (const ch of "abcdef") p.type(ch).removeANode();
+    expect(p.undo()).toBe("abc");
+    expect(p.steps).toEqual(["undo", "undo", "undo"]);
+    expect(p.undo()).toBe("abc");
+    expect(p.steps).toEqual([]);
+    expect(p.field.undone).toBe(0);
+  });
+});

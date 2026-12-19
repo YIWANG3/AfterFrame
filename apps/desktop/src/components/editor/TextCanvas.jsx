@@ -11,6 +11,7 @@ import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./
 import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
 import { textBgRadius } from "./render/frameBackdrop";
 import { togglesSelection } from "./state/useLayerSelection";
+import { attachTypingUndo } from "./typingUndo";
 
 // How many depth masks are kept, each about 130 KB of data URL: those shown, and
 // what there was before them (see maskUrls). More where more layers are shown.
@@ -109,6 +110,10 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
     sel.addRange(range);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // mount only
+
+  // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the focus: a run of typing a press, and never
+  // another field's step (typingUndo.js). Its listeners go with it.
+  useEffect(() => attachTypingUndo(ref.current), []);
 
   return (
     <div

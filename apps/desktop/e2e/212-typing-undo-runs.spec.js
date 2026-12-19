@@ -1,0 +1,462 @@
+// ⌘Z, ⇧⌘Z and Edit › Undo / Redo while a text is typed in (src/components/editor/typingUndo.js).
+// Chromium keeps one undo stack for the page and ends the typing step it adds to whenever any
+// node anywhere in the page is taken out (FrameSelection::NodeWillBeRemoved): a job's card going,
+// a toast, the gallery windowing its cards on an import or a resize. So ⌘Z took back only the
+// keys typed since (6: an import between two runs of keys left "Hello wor"). And with nothing of
+// the box's own on that stack, ⌘Z and Edit › Undo / Redo undid or redid another field (the
+// gallery's Search, the text panel's textarea, any field typed in first), moved the focus there
+// and closed the box (13: with the panel's textarea, steps of the edit too). Now one press takes
+// back a run of typing, Chromium's own boundaries kept (a caret move, even back; a delete after
+// typing; the first keys after an IME's commit or an insertText no key made), and never anything
+// outside the box: with nothing of its own left it does nothing (1, 7 to 14). Edit › Redo still
+// works (3, 11, 12): Chromium's own undo still takes every step. Chromium sends no beforeinput for
+// some steps (12: one with two Backspaces in it), so the keys are taken as they go down, and
+// Edit › Undo of such a step is Chromium's, the box going on from where it left it.
+// Edit › Undo / Redo are their menu roles as run (webContents.undo / redo).
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test, expect } = require("@playwright/test");
+const sharp = require("sharp");
+const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughToolbar, expectSoundDocument } = require("./helpers/app");
+const { registerPhoto } = require("./helpers/slices");
+
+sharp.cache(false);
+
+let ctx;
+let tmp;
+let photo;
+let made = 0;
+const backdoor = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+const BOX = '[data-editor-layer-wrapper="words"] [contenteditable]';
+const box = () => ctx.window.locator(BOX);
+const boxWords = () => ctx.window.evaluate((s) => document.querySelector(s)?.textContent ?? null, BOX);
+const steps = async () => {
+  const { historyIndex, historyLength } = await backdoor("getState");
+  return { historyIndex, historyLength };
+};
+const wordsOf = async () => (await backdoor("getState")).layers.find(({ id }) => id === "words")?.text;
+const press = (key) => ctx.window.keyboard.press(key);
+const type = (s) => ctx.window.keyboard.type(s);
+const UNDO = "ControlOrMeta+z";
+const REDO = "ControlOrMeta+Shift+z";
+const note = (s) => console.log(`[212] ${s}`);
+// Something taken out of the page away from the box, as a job's card going is.
+const removeANode = () => ctx.window.evaluate(() => document.body.appendChild(document.createElement("i")).remove());
+
+// A field outside the editor, typed in before the box: its steps are on Chromium's one stack
+// under the box's (as the gallery's Search's are, 13).
+const FIELD = "typing-undo-field";
+const fieldValue = () => ctx.window.evaluate((id) => document.getElementById(id).value, FIELD);
+async function typeInField(s, { thenUndo = false } = {}) {
+  await ctx.window.locator(`#${FIELD}`).focus();
+  await type(s);
+  if (thenUndo) await press(UNDO);
+  await ctx.window.locator(`#${FIELD}`).blur();
+}
+
+async function photoFile(file, w, h) {
+  made += 1;
+  await sharp({ create: { width: w, height: h, channels: 3, background: { r: (made * 47) % 230, g: (made * 89) % 230, b: 120 } } }).png().toFile(file);
+  return file;
+}
+
+// The jobs registering a photo starts over, and nothing taken out of the page for QUIET_MS
+// (R5's 185 jobsTakenIn): what follows starts from a page at rest.
+const QUIET_MS = 2500;
+async function jobsTakenIn() {
+  await expect.poll(() => ctx.window.evaluate(async () => (await window.mediaWorkspace.getActiveJobs()).length), {
+    timeout: 60_000, message: "the jobs registering the photo, over",
+  }).toBe(0);
+  const quiet = await ctx.window.evaluate((ms) => new Promise((resolve) => {
+    const start = performance.now();
+    const done = (ok) => { observer.disconnect(); clearTimeout(timer); clearTimeout(cap); resolve(ok ? Math.round(performance.now() - start) : null); };
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record) => record.removedNodes.length)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => done(true), ms);
+    });
+    let timer = setTimeout(() => done(true), ms);
+    const cap = setTimeout(() => done(false), 30_000);
+    observer.observe(document, { childList: true, subtree: true });
+  }), QUIET_MS);
+  expect(quiet, `nothing taken out of the page for ${QUIET_MS} ms within 30 s`).not.toBeNull();
+}
+
+test.beforeAll(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-typing-undo-"));
+  ctx = await launchApp({ testName: "typing-undo" });
+  photo = await photoFile(path.join(tmp, "grey.png"), 1600, 1000);
+  await registerPhoto(ctx.window, photo);
+  // Inter loaded: on main the text measurer's first measure after launch takes a node out.
+  await ctx.window.evaluate(() => document.fonts.load('100px "Inter"').then(() => document.fonts.ready).then(() => undefined));
+  await jobsTakenIn();
+  await ctx.window.evaluate((id) => {
+    // Undo's and redo's events as the page has them once its own listeners are done: where
+    // each was aimed (the box, or another field).
+    window.__historySeen = [];
+    const at = (n) => (n?.isContentEditable ? "box" : n?.id || n?.getAttribute?.("placeholder") || n?.tagName || "?");
+    document.addEventListener("beforeinput", (e) => {
+      if (/^history/.test(e.inputType)) window.__historySeen.push({ kind: "before", type: e.inputType, at: at(e.target) });
+    });
+    document.addEventListener("input", (e) => {
+      if (/^history/.test(e.inputType)) window.__historySeen.push({ kind: "input", type: e.inputType, at: at(e.target) });
+    });
+    const field = document.createElement("input");
+    field.id = id;
+    field.style.cssText = "position:fixed;left:4px;top:4px;width:120px;height:20px;z-index:2147483647";
+    document.body.appendChild(field);
+  }, FIELD);
+});
+
+test.afterAll(async () => {
+  await closeApp(ctx?.app, ctx?.userDataDir);
+  if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test.afterEach(async () => {
+  if (await box().count()) await press("Escape");
+  if (await backdoor("getEditorOpen")) {
+    await expectSoundDocument(ctx.window);
+    await closeEditor(ctx.window);
+  }
+});
+
+const LAYER = {
+  id: "words", type: "text", text: "Hello", fontFamily: "Inter", fontSize: 100, fontWeight: 400, bold: false, italic: false,
+  underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", shadow: false, glow: false,
+};
+// The photo open in the text tool with one text on it, "Hello": the edit's steps then.
+async function withText() {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  await backdoor("setTestLayers", [LAYER]);
+  await backdoor("selectLayers", []);
+  await expect(ctx.window.locator('[data-editor-layer-wrapper="words"]')).toBeAttached();
+  await backdoor("waitForRender");
+  return steps();
+}
+// Double-clicked to type into (its words all selected), the caret put after them.
+async function startTyping() {
+  await backdoor("selectLayers", []);
+  await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().dblclick();
+  await expect(box()).toBeFocused();
+  await press("End");
+  await ctx.window.evaluate(() => window.__historySeen.splice(0));
+}
+async function enter() {
+  const before = await withText();
+  await startTyping();
+  return before;
+}
+
+// Edit › Undo / Redo as the menu runs them. `fires`: Chromium has a step for it, so its
+// beforeinput comes, or (a step it sends none for) its undo's input: waited for. Else nothing
+// comes, and nothing can happen.
+async function menu(role, { fires = true } = {}) {
+  const seen = await ctx.window.evaluate(() => window.__historySeen.length);
+  await ctx.app.evaluate(({ BrowserWindow }, r) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    if (r === "undo") wc.undo();
+    else wc.redo();
+  }, role);
+  if (fires) await ctx.window.waitForFunction((n) => window.__historySeen.length > n, seen);
+  else await ctx.window.waitForTimeout(300);
+}
+
+// What a press left: the box's words, the box open with the focus in it, the edit's steps as
+// they were, and no undo or redo landed anywhere but in the box.
+async function expectBox(words, before, what) {
+  await expect.poll(boxWords, { message: what, timeout: 5_000 }).toBe(words);
+  await expect(box(), `${what}: the box open, the focus in it`).toBeFocused();
+  expect(await steps(), `${what}: no step of the edit`).toEqual(before);
+  const seen = await ctx.window.evaluate(() => window.__historySeen.splice(0));
+  expect(seen.filter((e) => e.kind === "input" && e.at !== "box"), `${what}: nothing but the box undone or redone`).toEqual([]);
+  note(`${what}: ${JSON.stringify(words)}`);
+}
+
+// ── the box alone (no field typed in yet) ───────────────────────────────────────────────
+
+test("1: with nothing of the box's own, ⌘Z and ⇧⌘Z do nothing; typed, ⌘Z takes the typing back and no step; done, one step", async () => {
+  const before = await enter();
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z, nothing typed");
+  await press(REDO);
+  await expectBox("Hello", before, "⇧⌘Z, nothing typed");
+  await type(" world");
+  await press(UNDO);
+  await expectBox("Hello", before, "typed, ⌘Z");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z again");
+  expect(await wordsOf()).toBe("Hello");
+  // Done with the words as they were: no step.
+  await press("ControlOrMeta+Enter");
+  await expect(box()).toHaveCount(0);
+  await backdoor("waitForRender");
+  expect(await steps(), "left with the words as they were").toEqual(before);
+  // Typed and done: one step, which ⌘Z (the editor's) takes back whole.
+  await startTyping();
+  await type("!!");
+  await press("ControlOrMeta+Enter");
+  await expect(box()).toHaveCount(0);
+  await expect.poll(wordsOf).toBe("Hello!!");
+  expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
+  await press(UNDO);
+  await expect.poll(wordsOf).toBe("Hello");
+  expect((await steps()).historyIndex).toBe(before.historyIndex);
+});
+
+test("2: a node taken out mid-run: one ⌘Z takes the run back, ⇧⌘Z puts it back; a delete after typing stays a run of its own; left, one step", async () => {
+  const before = await enter();
+  await type(" wor");
+  await removeANode();
+  await type("ldd");
+  await press("Backspace");
+  await type("!");
+  await expectBox("Hello world!", before, "typed");
+  await press(UNDO);
+  await expectBox("Hello worldd", before, "⌘Z: the Backspace and \"!\"");
+  await press(REDO);
+  await expectBox("Hello world!", before, "⇧⌘Z");
+  await press(UNDO);
+  await expectBox("Hello worldd", before, "⌘Z");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: \" wor\" and \"ldd\", one run a node split");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  await type(" ok");
+  await press("ControlOrMeta+Enter");
+  await expect(box()).toHaveCount(0);
+  await expect.poll(wordsOf).toBe("Hello ok");
+  expect((await steps()).historyIndex).toBe(before.historyIndex + 1);
+  await press(UNDO);
+  await expect.poll(wordsOf).toBe("Hello");
+});
+
+test("3: Edit › Undo takes back a run a node split, Edit › Redo puts it back, a Redo with nothing to redo does nothing", async () => {
+  const before = await enter();
+  await type(" wor");
+  await removeANode();
+  await type("ld");
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo");
+  await menu("redo");
+  await expectBox("Hello world", before, "Edit › Redo");
+  await menu("redo", { fires: false });
+  await expectBox("Hello world", before, "Edit › Redo again");
+});
+
+test("4: Chromium's own boundaries stay: arrows away and back, Backspace after typing, an insertText no key made, an IME's commit", async () => {
+  const before = await enter();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  await type("abc");
+  await press("ArrowLeft");
+  await press("ArrowRight");
+  await type("def");
+  await press("Backspace");
+  await press("Backspace");
+  await type("gh");
+  await ctx.window.waitForTimeout(1500);
+  await type("ij");
+  // CDP's insertText is an IME's commit to Chromium, not a paste.
+  await cdp.send("Input.insertText", { text: "PASTE" });
+  await type("kl");
+  for (const s of ["n", "ni", "ni h", "ni ha", "ni hao"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+  await cdp.send("Input.insertText", { text: "你好" });
+  await type("mn");
+  await cdp.detach();
+  await expectBox("HelloabcdghijPASTEkl你好mn", before, "typed");
+  // As Chromium has them with nothing taken out of the page (the typing lane's census, U3).
+  const runs = ["HelloabcdghijPASTEkl你好", "HelloabcdghijPASTE", "Helloabcdef", "Helloabc", "Hello"];
+  for (const words of runs) {
+    await press(UNDO);
+    await expectBox(words, before, "⌘Z");
+  }
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  for (const words of [...runs.slice(0, -1).reverse(), "HelloabcdghijPASTEkl你好mn"]) {
+    await press(REDO);
+    await expectBox(words, before, "⇧⌘Z");
+  }
+});
+
+test("5: a Mac's Ctrl+B and Ctrl+F take the caret away and back: a run's end, as Chromium has it", async () => {
+  test.skip(process.platform !== "darwin", "a Mac's own caret keys");
+  const before = await enter();
+  await type("abc");
+  await press("Control+b");
+  await press("Control+f");
+  await type("de");
+  await removeANode();
+  await type("fg");
+  await expectBox("Helloabcdefg", before, "typed");
+  await press(UNDO);
+  await expectBox("Helloabc", before, "⌘Z: \"de\" and \"fg\", one run a node split");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z");
+});
+
+test("6: an import that starts and ends between two runs of keys: one ⌘Z takes both back", async () => {
+  test.setTimeout(120_000);
+  const dir = path.join(tmp, `imported-${Date.now()}`);
+  fs.mkdirSync(dir);
+  for (let i = 0; i < 3; i += 1) await photoFile(path.join(dir, `p6-${i}.png`), 1600, 1000);
+  const answer = await importThroughToolbar(ctx.app, ctx.window, [dir], { hold: true });
+  const before = await enter();
+  await type(" wor");
+  await answer();
+  // The job's card in the dock comes and goes: taken out of the page, it ended Chromium's step.
+  const dock = ctx.window.locator("[data-testid=job-dock-card]");
+  await expect.poll(() => dock.count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(() => dock.count(), { timeout: 60_000 }).toBe(0);
+  await ctx.window.waitForTimeout(1500);
+  await expect(box()).toBeFocused();
+  await type("ld");
+  await expectBox("Hello world", before, "typed");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: both runs of keys, not \"Hello wor\"");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+});
+
+// ── with another field typed in first (its steps under the box's on Chromium's stack) ─────
+
+test("7: a run start Chromium never stops at (a click in the box whose pointerdown is taken): ⌘Z takes Chromium's step, stops, and never the field's", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await type(" wor");
+  // The box sees a click (a run's end), Chromium does not: no mousedown, no caret move, its
+  // typing step goes on.
+  await ctx.window.evaluate((s) => document.querySelector(s).addEventListener("pointerdown", (e) => e.preventDefault(), { once: true }), BOX);
+  await box().click();
+  await type("ld");
+  await expectBox("Hello world", before, "typed");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: Chromium's one step, past the run's start");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  expect(await fieldValue(), "the field as it was").toBe(field);
+});
+
+test("8: Edit › Undo in a box with nothing typed, another field's step on top: nothing", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo, nothing typed");
+  expect(await fieldValue()).toBe(field);
+});
+
+test("9: typed, Edit › Undo three times: the typing, then nothing; the field kept", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await type(" wor");
+  await removeANode();
+  await type("ld");
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo");
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo, past the box's typing");
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo, again");
+  expect(await fieldValue()).toBe(field);
+});
+
+test("10: another field's step on the redo side: Edit › Redo and ⇧⌘Z in a box with nothing typed do nothing", async () => {
+  await typeInField("abc", { thenUndo: true });
+  const field = await fieldValue();
+  const before = await enter();
+  await menu("redo");
+  await expectBox("Hello", before, "Edit › Redo, nothing typed");
+  await press(REDO);
+  await expectBox("Hello", before, "⇧⌘Z, nothing typed");
+  expect(await fieldValue()).toBe(field);
+});
+
+test("11: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then nothing", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await type(" wor");
+  await removeANode();
+  await type("ld");
+  await menu("undo");
+  await expectBox("Hello", before, "Edit › Undo");
+  await menu("redo");
+  await expectBox("Hello world", before, "Edit › Redo");
+  await menu("redo", { fires: false });
+  await expectBox("Hello world", before, "Edit › Redo, nothing to redo");
+  expect(await fieldValue()).toBe(field);
+});
+
+test("12: Edit › Undo of a step Chromium sends no beforeinput for (two Backspaces in it): Chromium takes it, the box goes on from there", async () => {
+  await typeInField("abc");
+  const field = await fieldValue();
+  const before = await enter();
+  await type(" worxx");
+  await press("Backspace");
+  await press("Backspace");
+  await type("ld");
+  await expectBox("Hello world", before, "typed");
+  await menu("undo");
+  await expect.poll(boxWords).toBe("Hello worxx");
+  // What this case is of: Chromium's own undo of the step, with no beforeinput to stop it.
+  expect(await ctx.window.evaluate(() => window.__historySeen.map(({ kind, at }) => `${kind}@${at}`)), "no beforeinput came").toEqual(["input@box"]);
+  await expectBox("Hello worxx", before, "Edit › Undo: Chromium's own, the Backspaces and \"ld\"");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: the run before");
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z: nothing more");
+  await menu("redo");
+  await expectBox("Hello worxx", before, "Edit › Redo");
+  await press(REDO);
+  await expectBox("Hello world", before, "⇧⌘Z");
+  expect(await fieldValue()).toBe(field);
+});
+
+// ── the app's own fields ─────────────────────────────────────────────────────────────────
+
+test("13: the text panel's textarea typed in, then the box: ⌘Z past the box's typing moves no focus and makes no step", async () => {
+  await withText();
+  await backdoor("selectLayers", ["words"]);
+  const start = await steps();
+  const area = ctx.window.locator('textarea[placeholder="Enter text…"]').first();
+  await area.click();
+  await press("End");
+  await type(" there");
+  await expect.poll(wordsOf).toBe("Hello there");
+  // The panel's typing is a step of the edit once it settles.
+  await expect.poll(async () => (await steps()).historyIndex, { timeout: 10_000 }).toBeGreaterThan(start.historyIndex);
+  await ctx.window.waitForTimeout(1000);
+  await startTyping();
+  const before = await steps();
+  await type("!");
+  await press(UNDO);
+  await expectBox("Hello there", before, "⌘Z: the \"!\"");
+  await press(UNDO);
+  await expectBox("Hello there", before, "⌘Z past the box's typing");
+  await menu("undo");
+  await expectBox("Hello there", before, "Edit › Undo past it");
+  expect(await wordsOf()).toBe("Hello there");
+});
+
+test("14: the gallery's Search typed in before the editor opens: ⌘Z in a box with nothing typed does nothing; Search and the focus kept", async () => {
+  const search = ctx.window.locator('input[placeholder="Search"]').first();
+  await search.click();
+  await type("grey");
+  await ctx.window.waitForTimeout(800);
+  await ctx.window.evaluate(() => document.activeElement?.blur());
+  const before = await enter();
+  await press(UNDO);
+  await expectBox("Hello", before, "⌘Z, nothing typed");
+  expect(await search.inputValue()).toBe("grey");
+  expect(await backdoor("getEditorOpen")).toBe(true);
+  await type("x");
+  await expectBox("Hellox", before, "the next key, in the box");
+  expect(await search.inputValue()).toBe("grey");
+});
