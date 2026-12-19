@@ -669,6 +669,20 @@ describe("a layer behind part of the photo", () => {
     expect(canvases.filter((canvas) => canvas.width === S1.width)).toEqual([]);
   });
 
+  // A layer too large to draw (layerCut.js) throws where it is drawn: nothing is written,
+  // and the canvases the save took, the one the layer behind is drawn on too, are given
+  // back then, not when they are collected.
+  it("gives its canvases back where a layer cannot be drawn", async () => {
+    const tooLarge = vi.fn(() => {
+      throw new LayerTooLarge({ width: 70000, height: 600 });
+    });
+    await expect(save({ pictures: { drawLayersToCtx: tooLarge } })).rejects.toBeInstanceOf(LayerTooLarge);
+    expect(tooLarge).toHaveBeenCalledTimes(1);
+    expect(encodeCanvas).not.toHaveBeenCalled();
+    expect(canvases.length).toBe(2); // the photo's cut, and the one the layer is drawn on alone
+    expect(canvases.map(({ width }) => width)).toEqual([0, 0]);
+  });
+
   it("is drawn once the pictures of what is drawn are there", async () => {
     let there;
     const loadLayerPictures = vi.fn(() => new Promise((resolve) => { there = resolve; }));
@@ -1140,6 +1154,11 @@ describe("the artboard's slices", () => {
     expect(api.saveImage).not.toHaveBeenCalled();
     expect(api.overwriteOriginal).not.toHaveBeenCalled();
     expect(api.quickRegister).not.toHaveBeenCalled();
+    // Every canvas they made is let go of (made 0 wide), not left to be collected.
+    const widths = new Map();
+    for (const [on, key, v] of r.log) if (/^c\d+$/.test(on) && key === "width") widths.set(on, v);
+    expect(widths.size).toBeGreaterThan(0);
+    expect([...widths].filter(([, width]) => width !== 0)).toEqual([]);
     // And under Chromium's limit, the same saves are made.
     await saveDocument(text.doc, envOf(text), AS);
     expect(api.saveImage).toHaveBeenCalledTimes(1);
