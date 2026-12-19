@@ -246,11 +246,12 @@ const isBlock = (r, g, b) => b > 150 && r < 80 && g < 110;
 const sides = (r) => ({ left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height });
 
 // The view zoomed by the wheel about `at` (page px) until it is `factor` of the fit
-// (viewTransform.scale), as 173's wheelZoom zooms: ×e^(0.003 px) a wheel event.
-async function zoomAt(at, factor) {
+// (viewTransform.scale), as 173's wheelZoom zooms: ×e^(0.003 px) a wheel event; within 2 %, or
+// as `within` says.
+async function zoomAt(at, factor, { within = 0.02 } = {}) {
   for (let i = 0; i < 80; i++) {
     const now = (await state()).viewTransform?.scale ?? 1;
-    if (Math.abs(Math.log(now / factor)) < 0.02) break;
+    if (Math.abs(Math.log(now / factor)) < within) break;
     const deltaY = Math.max(-80, Math.min(80, -Math.log(factor / now) / 0.003));
     await ctx.window.evaluate(({ p, d }) => {
       document.elementFromPoint(p.x, p.y).dispatchEvent(new WheelEvent("wheel", {
@@ -2211,45 +2212,84 @@ test("13d: past 16 MP of viewport the compositor keeps more: beside a text past 
   await backdoor("setTestLayers", []);
 });
 
-// ── 13e and 13f: the window while a panel's slider is dragged (R5's C6d) ──────
+// ── 13e to 13g: the window while a panel's control moves (R5's C6d) ──────────
 
-// While a change is on its way from the panel (a slider dragged, a number scrubbed: no step yet,
-// editHistory.isOnItsWay), the framed window at most WINDOW_DEFER_GAIN denser than the canvas
-// under it (stageWindow.js windowPutOff; the lead's decision of 2026-12-18 on C6c's review,
-// S2 #2) is not drawn: hidden, the canvas under it, drawn at each step, seen; drawn once, at
-// once, when the release makes the step, on the lattice again. Read at C6d (eb69689a): at the
-// fit on 3200 × 1900 css at DPR 2 (BIG.within's 1800 has no window) its 4106 × 3226 px a
+// While a change is on its way from the panel (a slider dragged, a number scrubbed or typed: no
+// step yet, editHistory.isOnItsWay), the framed window at most WINDOW_DEFER_GAIN denser than the
+// canvas under it (stageWindow.js windowPutOff; the lead's decision of 2026-12-18 on C6c's
+// review, S2 #2) is not drawn while the change moves: hidden, the canvas under it, drawn at each
+// step, seen. It is drawn once, at once, when the release makes the step, or once what it shows
+// has been still STILL_MS (a pointer held, a number typed in a field kept focused: no step yet,
+// and none known to be coming; C6d's review), on the lattice again. Read at C6d (eb69689a): at
+// the fit on 3200 × 1900 css at DPR 2 (BIG.within's 1800 has no window) its 4106 × 3226 px a
 // 1.0024 × denser than the 4096 × 3218 under it (blur-card's 1.0066), at C6c drawn at each of a
 // drag's steps (106 a drag, frame p95 16.8 ms against 10.1 at 16 MP). A denser one is drawn at
 // each step as before (73feb68d): zoomed in past the caps it is 1.65 to 4.15 × denser in the
-// default window, 1.34 to 2.68 in CI's, and hidden the artboard is seen as much softer (13b).
-// A change made a step at once (a click, an undo) draws it at once.
+// default window at 4 × to 10 × the fit, 1.34 to 2.68 in CI's at 10 × and 20 ×, and hidden the
+// artboard is seen as much softer (13b). A change made a step at once (a click, an undo) draws
+// it at once. WINDOW_DEFER_GAIN is stageWindow.js's, as stageWindow.test.js pins it (a copy, as
+// this spec's other limits are: change both).
 const WINDOW_DEFER_GAIN = 1.25; // stageWindow.js
 const DEFERRED = { width: 3200, height: 1900 };
+// A step read less than STILL_MS after the last, by STEP_SLACK, the window put off was not drawn
+// between them; one read more than STILL_MS after, by as much, it was, once (still that long);
+// between, either: from a step's change to its read is one to two frames (two frames are waited
+// for, the change lands within the frame its input came in), so two reads' interval is the two
+// changes' within a frame and a half, 25 ms at 60 Hz, 50 at 30 (a software-composited VM). Read
+// here (C6d's review): steps 23 to 34 ms apart in the default window.
+const STEP_SLACK = 50;
 // The framed window's px a css px over the canvas's under it, read off the page.
 const windowGain = () => ctx.window.evaluate(() => {
   const density = (el) => el.width / el.getBoundingClientRect().width;
   return density(document.querySelector("canvas[data-plan-window]")) / density(document.querySelector("canvas[data-plan-canvas]"));
 });
-const twoFrames = () => ctx.window.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+// The stage while a panel's slider `testId` moves, in one call two frames after the last input:
+// when (the page's clock), the plan's counts, the slider's value and the window as it is shown
+// (null where hidden or none).
+const readDrag = (testId) => ctx.window.evaluate(async (id) => {
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const el = document.querySelector("canvas[data-plan-window]");
+  const shown = el && getComputedStyle(el).display !== "none" ? { width: el.width, height: el.height, density: el.width / el.getBoundingClientRect().width } : null;
+  return { at: performance.now(), plan: window.__afterframeTest.getPlanCanvas(), value: Number(document.querySelector(`[data-testid="${id}"]`).value), shown };
+}, testId);
 // A panel's slider (its range input) dragged by the pointer: pressed at `from` of its width (its
-// value there, the drag's first step), moved `by` css px `steps` times; `read()` two frames after
-// the press and each move, and two frames after it is let go.
-async function dragSlider(testId, read, { from = 0.25, steps = 5, by = 8 } = {}) {
+// value there, the drag's first step), moved `by` css px `steps` times, each read (readDrag) at
+// once; `hold(last, moveOn)` before it is let go (the pointer still down: `moveOn()` moves it a
+// step more and reads it); read again two frames after it is let go.
+async function dragSlider(testId, { from = 0.25, steps = 5, by = 8, hold = null } = {}) {
   const box = await ctx.window.getByTestId(testId).boundingBox();
   const at = { x: box.x + box.width * from, y: box.y + box.height / 2 };
   await ctx.window.mouse.move(at.x, at.y);
   await ctx.window.mouse.down();
-  await twoFrames();
-  const during = [await read()];
+  const during = [await readDrag(testId)];
   for (let i = 1; i <= steps; i++) {
     await ctx.window.mouse.move(at.x + i * by, at.y);
-    await twoFrames();
-    during.push(await read());
+    during.push(await readDrag(testId));
   }
+  const held = hold && await hold(during.at(-1), async () => {
+    await ctx.window.mouse.move(at.x + (steps + 1) * by, at.y);
+    return readDrag(testId);
+  });
   await ctx.window.mouse.up();
-  await twoFrames();
-  return { during, atRelease: await read() };
+  return { during, held, atRelease: await readDrag(testId) };
+}
+// Read again (readDrag) until the window has been drawn since `last`, for about a second at most.
+async function untilDrawn(testId, last) {
+  let now = last;
+  for (let i = 0; i < 40 && now.plan.windowDraws === last.plan.windowDraws; i++) now = await readDrag(testId);
+  return now;
+}
+// What of a drag whose window is put off is not as the steps' intervals say (STEP_SLACK): drawn
+// since the last read not at all, or once where they were read STILL_MS apart or more.
+function putOffSteps(what, reads, from) {
+  const problems = [];
+  reads.forEach((r, i) => {
+    const gap = i === 0 ? 0 : r.at - reads[i - 1].at;
+    const drawn = r.plan.windowDraws - (i === 0 ? from : reads[i - 1].plan.windowDraws);
+    const may = gap < STILL_MS - STEP_SLACK ? [0] : gap > STILL_MS + STEP_SLACK ? [1] : [0, 1];
+    if (!may.includes(drawn)) problems.push(`${what}: the window drawn ${drawn} × at step ${i}, ${round(gap)} ms after the last`);
+  });
+  return problems;
 }
 // 13b's photo in bar-id, in the frame tool (its panel's sliders), the stage read by
 // installStageReader.
@@ -2263,10 +2303,11 @@ async function openFramedPanel() {
   await installStageReader();
   await stageSettled();
 }
-const readDrag = async () => ({ plan: await backdoor("getPlanCanvas"), radius: (await state()).canvasPhoto?.radius, shown: await planWindow() });
 const strictlyUp = (values) => values.every((v, i) => i === 0 || v > values[i - 1]);
+const RADIUS = "frame-photo-radius";
+const counts = (r) => ({ value: r.value, draws: r.plan.draws, windowDraws: r.plan.windowDraws, hidden: r.plan.window?.hidden, shown: !!r.shown, at: round(r.at) });
 
-test("13e: at the fit past the caps a panel's slider dragged does not draw the window: hidden, drawn once at its release, on the lattice; a click and an undo draw it at once", async () => {
+test("13e: at the fit past the caps a panel's slider moved does not draw the window: hidden, drawn once held still and at its release, on the lattice; a number typed and kept, once still; a click and an undo at once", async () => {
   test.setTimeout(240_000);
   const cdp = await ctx.window.context().newCDPSession(ctx.window);
   const problems = [];
@@ -2282,25 +2323,66 @@ test("13e: at the fit past the caps a panel's slider dragged does not draw the w
     expect(gain, "the window a little denser than the canvas under it").toBeLessThanOrEqual(WINDOW_DEFER_GAIN);
 
     // The corners' slider dragged: at each step the canvas under it drawn, the window not and
-    // hidden; at its release drawn once, at once, shown, and once settled no more.
-    const { during, atRelease } = await dragSlider("frame-photo-radius", readDrag);
+    // hidden. Held still, the pointer down: drawn once, shown, on the lattice; moved again,
+    // hidden. At its release drawn once, at once, shown, and once settled no more.
+    const { during, held, atRelease } = await dragSlider(RADIUS, {
+      hold: async (last, moveOn) => {
+        const still = await untilDrawn(RADIUS, last);
+        const stage = await stageNow();
+        return { still, stage, moved: await moveOn() };
+      },
+    });
     await stageSettled();
     now = await stageNow();
-    const counts = (r) => ({ radius: r.radius, draws: r.plan.draws, windowDraws: r.plan.windowDraws, hidden: r.plan.window?.hidden, shown: !!r.shown });
-    note("13e: the slider dragged, at each step, at its release and once settled", { before: { draws: before.draws, windowDraws: before.windowDraws }, during: during.map(counts), atRelease: counts(atRelease), settled: { draws: now.plan.draws, windowDraws: now.plan.windowDraws, window: now.plan.window } });
-    expect(strictlyUp(during.map((r) => r.radius)), `the corners at each step: ${during.map((r) => r.radius)}`).toBe(true);
+    note("13e: the slider dragged, at each step (ms between reads), held still, moved again, at its release and once settled", {
+      before: { draws: before.draws, windowDraws: before.windowDraws }, during: during.map(counts), gaps: during.slice(1).map((r, i) => round(r.at - during[i].at)),
+      held: { still: counts(held.still), after: round(held.still.at - during.at(-1).at), moved: counts(held.moved) }, atRelease: counts(atRelease),
+      settled: { draws: now.plan.draws, windowDraws: now.plan.windowDraws, window: now.plan.window },
+    });
+    expect(strictlyUp(during.map((r) => r.value)), `the corners at each step: ${during.map((r) => r.value)}`).toBe(true);
     expect(strictlyUp([before.draws, ...during.map((r) => r.plan.draws)]), "the canvas under the window drawn at each step").toBe(true);
-    expect(during.map((r) => r.plan.windowDraws), "the window not drawn at any step").toEqual(during.map(() => before.windowDraws));
+    problems.push(...putOffSteps("the drag", during, before.windowDraws));
     expect(during.map((r) => [r.plan.window?.hidden, r.shown]), "the window hidden at each step").toEqual(during.map(() => [true, null]));
-    expect(atRelease.plan.windowDraws, "at its release the window drawn once").toBe(before.windowDraws + 1);
+    const atLast = during.at(-1).plan.windowDraws;
+    expect(held.still.plan.windowDraws, "held still: the window drawn once").toBe(atLast + 1);
+    expect(held.still.plan.window, "for what is seen, shown, the pointer still down").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    problems.push(...offLattice("held still", held.stage, { windowed: true }));
+    expect([held.moved.plan.windowDraws, held.moved.plan.window?.hidden, held.moved.shown], "moved again: hidden, not drawn").toEqual([atLast + 1, true, null]);
+    expect(atRelease.plan.windowDraws, "at its release the window drawn once").toBe(atLast + 2);
     expect(atRelease.plan.window, "at once, for what is seen, shown").toEqual(expect.objectContaining({ settled: true, hidden: false }));
-    expect(now.plan.windowDraws, "once settled, no more").toBe(before.windowDraws + 1);
+    expect(now.plan.windowDraws, "once settled, no more").toBe(atLast + 2);
     problems.push(...offLattice("after the drag", now, { windowed: true }));
     const win = await planWindow();
     if (!win || Math.abs(win.density - 2) > 1e-3) problems.push(`after the drag: the window ${JSON.stringify(win)}, not at 2 px a css px`);
 
+    // A number typed in the corners' field and the field kept (no step till Enter or a blur):
+    // hidden at each key, drawn once still, shown, on the lattice; Enter draws nothing more.
+    const digits = atRelease.value === 37 ? "62" : "37";
+    await ctx.window.getByTestId(RADIUS).locator("xpath=..").locator("input[type=number]").click();
+    const keys = [];
+    for (const key of digits) {
+      await ctx.window.keyboard.press(key);
+      keys.push(await readDrag(RADIUS));
+    }
+    const kept = await untilDrawn(RADIUS, keys.at(-1));
+    const focused = await ctx.window.evaluate(() => document.activeElement?.type ?? null);
+    const typedStage = await stageNow();
+    await ctx.window.keyboard.press("Enter");
+    const entered = await readDrag(RADIUS);
+    note("13e: a number typed in the corners' field, at each key, kept focused till drawn, at Enter", {
+      digits, keys: keys.map(counts), kept: { ...counts(kept), after: round(kept.at - keys.at(-1).at), focused }, entered: counts(entered),
+    });
+    expect(keys.map((r) => r.value), "each key applied as it is typed").toEqual([Number(digits[0]), Number(digits)]);
+    expect(keys.map((r) => [r.plan.window?.hidden, r.shown]), "the window hidden at each key").toEqual(keys.map(() => [true, null]));
+    expect(focused, "the field still focused").toBe("number");
+    expect(kept.plan.windowDraws, "the number kept: the window drawn once still").toBe(keys.at(-1).plan.windowDraws + 1);
+    expect(kept.plan.window, "for what is seen, shown").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    problems.push(...offLattice("a number typed and kept", typedStage, { windowed: true }));
+    expect(entered.plan.windowDraws, "Enter: nothing more").toBe(kept.plan.windowDraws);
+    expect(entered.plan.window).toEqual(expect.objectContaining({ settled: true, hidden: false }));
+
     // A click on a background (a step made at once) and its undo: each draws the window at once,
-    // two frames after, well inside RESIZE_SETTLE_MS (150 ms).
+    // two frames after, well inside STILL_MS.
     const bg = (await state()).canvasBg?.color === "#000000" ? "#ffffff" : "#000000";
     const atOnce = (how) => ctx.window.evaluate(async ({ how: what, bg: color }) => {
       if (what === "click") document.querySelector(`[data-bg-color="${color}"]`).click();
@@ -2311,9 +2393,9 @@ test("13e: at the fit past the caps a panel's slider dragged does not draw the w
     const clicked = await atOnce("click");
     const undone = await atOnce("undo");
     note("13e: a background clicked and undone, two frames after each", { bg, clicked: { windowDraws: clicked.windowDraws, window: clicked.window }, undone: { windowDraws: undone.windowDraws, window: undone.window } });
-    expect(clicked.windowDraws, "a click: the window drawn at once").toBe(before.windowDraws + 2);
+    expect(clicked.windowDraws, "a click: the window drawn at once").toBe(entered.plan.windowDraws + 1);
     expect(clicked.window).toEqual(expect.objectContaining({ settled: true, hidden: false }));
-    expect(undone.windowDraws, "an undo: the window drawn at once").toBe(before.windowDraws + 3);
+    expect(undone.windowDraws, "an undo: the window drawn at once").toBe(entered.plan.windowDraws + 2);
     expect(undone.window).toEqual(expect.objectContaining({ settled: true, hidden: false }));
   } finally {
     await cdp.send("Emulation.clearDeviceMetricsOverride");
@@ -2321,6 +2403,15 @@ test("13e: at the fit past the caps a panel's slider dragged does not draw the w
   }
   expect(problems).toEqual([]);
 });
+
+// A drag of the corners' slider whose window is drawn at each step (not put off): +1 at each,
+// shown, for what is seen; its release nothing more.
+function drawnAtEachStep(what, { before, during, atRelease, settled }) {
+  expect(strictlyUp(during.map((r) => r.value)), `${what}: the corners at each step: ${during.map((r) => r.value)}`).toBe(true);
+  expect(during.map((r) => r.plan.windowDraws), `${what}: the window drawn once at each step`).toEqual(during.map((_, i) => before.windowDraws + i + 1));
+  expect(during.map((r) => [r.plan.window?.settled, r.plan.window?.hidden, !!r.shown]), `${what}: shown, for what is seen, at each step`).toEqual(during.map(() => [true, false, true]));
+  expect([atRelease.plan.windowDraws, settled.windowDraws], `${what}: its release changes nothing on it`).toEqual([before.windowDraws + during.length, before.windowDraws + during.length]);
+}
 
 test("13f: zoomed in past the caps (13b's zoom) a panel's slider dragged draws the window at each step, shown", async () => {
   test.setTimeout(240_000);
@@ -2332,15 +2423,58 @@ test("13f: zoomed in past the caps (13b's zoom) a panel's slider dragged draws t
   const before = await backdoor("getPlanCanvas");
   expect(before.window, "a window drawn for what is seen").toEqual(expect.objectContaining({ settled: true, hidden: false }));
   expect(gain, "the window much denser than the canvas under it").toBeGreaterThan(WINDOW_DEFER_GAIN);
-  const { during, atRelease } = await dragSlider("frame-photo-radius", readDrag);
+  const { during, atRelease } = await dragSlider(RADIUS);
   await stageSettled();
   const settled = await backdoor("getPlanCanvas");
-  const counts = (r) => ({ radius: r.radius, windowDraws: r.plan.windowDraws, hidden: r.plan.window?.hidden, settled: r.plan.window?.settled });
   note("13f: zoomed in, the gain, the slider dragged at each step, at its release and once settled", { gain: round(gain, 4), before: before.windowDraws, during: during.map(counts), atRelease: counts(atRelease), settled: settled.windowDraws });
-  expect(strictlyUp(during.map((r) => r.radius)), `the corners at each step: ${during.map((r) => r.radius)}`).toBe(true);
-  expect(during.map((r) => r.plan.windowDraws), "the window drawn once at each step").toEqual(during.map((_, i) => before.windowDraws + i + 1));
-  expect(during.map((r) => [r.plan.window?.settled, r.plan.window?.hidden, !!r.shown]), "shown, for what is seen, at each step").toEqual(during.map(() => [true, false, true]));
-  expect([atRelease.plan.windowDraws, settled.windowDraws], "its release changes nothing on it").toEqual([before.windowDraws + during.length, before.windowDraws + during.length]);
+  drawnAtEachStep("13f", { before, during, atRelease, settled });
+});
+
+// Zoomed in just past the caps, on any screen (R5's C6d review: the line is by how much denser,
+// not by the fit): in the run's own window, at BAND.under the window is put off as at the fit
+// (hidden at each step, drawn once at its release); at BAND.over, past WINDOW_DEFER_GAIN, drawn
+// at each step. Each 4 % from the line (zoomAt lands within 0.2 % here): 1.2 and 1.3, this Mac's
+// window at 2.9 × and 3.15 × the fit, CI's at 8.95 × and 9.7 × (the band put off: 2.42 × to 3.03
+// × in the one, 7.46 × to 9.33 × in the other; C6d's review).
+const BAND = { under: WINDOW_DEFER_GAIN * 0.96, over: WINDOW_DEFER_GAIN * 1.04 };
+
+test("13g: zoomed in just past the caps in the run's own window, a window little denser than the canvas under it is put off while a slider moves; past WINDOW_DEFER_GAIN drawn at each step", async () => {
+  test.setTimeout(240_000);
+  await openFramedPanel();
+  const fit = await state();
+  const fitScale = fit.viewTransform?.scale ?? 1;
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  const fitW = Math.round(fit.outputRect.width * dpr);
+  const problems = [];
+  for (const [which, target] of Object.entries(BAND)) {
+    // The artboard target × 4096 px wide on the lattice: the window as much denser.
+    await zoomAt(await middleOfStage(), (fitScale * target * 4096) / fitW, { within: 0.002 });
+    await stageSettled();
+    const gain = await windowGain();
+    const before = await backdoor("getPlanCanvas");
+    const drag = await dragSlider(RADIUS);
+    await stageSettled();
+    const now = await stageNow();
+    note(`13g: ${which}, the gain, the slider dragged at each step (ms between reads), at its release and once settled`, {
+      target, gain: round(gain, 4), zoom: round(now.scale / fitScale, 3), lattice: now.lattice, before: before.windowDraws, during: drag.during.map(counts),
+      gaps: drag.during.slice(1).map((r, i) => round(r.at - drag.during[i].at)), atRelease: counts(drag.atRelease), settled: now.plan.windowDraws,
+    });
+    expect(before.window, `${which}: a window drawn for what is seen`).toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    if (which === "over") {
+      expect(gain, "over: past the line").toBeGreaterThan(WINDOW_DEFER_GAIN);
+      drawnAtEachStep("13g over", { before, ...drag, settled: now.plan });
+      continue;
+    }
+    expect(gain, "under: a window, at most WINDOW_DEFER_GAIN denser").toBeGreaterThan(1);
+    expect(gain).toBeLessThanOrEqual(WINDOW_DEFER_GAIN);
+    expect(strictlyUp(drag.during.map((r) => r.value)), `under: the corners at each step: ${drag.during.map((r) => r.value)}`).toBe(true);
+    problems.push(...putOffSteps("13g under", drag.during, before.windowDraws));
+    expect(drag.during.map((r) => [r.plan.window?.hidden, r.shown]), "under: the window hidden at each step").toEqual(drag.during.map(() => [true, null]));
+    expect(drag.atRelease.plan.windowDraws, "under: at its release drawn once").toBe(drag.during.at(-1).plan.windowDraws + 1);
+    expect(drag.atRelease.plan.window, "under: at once, shown").toEqual(expect.objectContaining({ settled: true, hidden: false }));
+    expect(now.lattice, "under: after the drag, on the lattice past the caps").toEqual(expect.objectContaining({ exact: true, windowed: true }));
+  }
+  expect(problems).toEqual([]);
 });
 
 // ── 14 and 15: what the plan places (R5's C3) ────────────────────────────────
