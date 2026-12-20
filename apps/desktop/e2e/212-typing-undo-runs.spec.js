@@ -114,7 +114,7 @@ test.beforeAll(async () => {
     window.__historySeen = [];
     const at = (n) => (n?.isContentEditable ? "box" : n?.id || n?.getAttribute?.("placeholder") || n?.tagName || "?");
     document.addEventListener("beforeinput", (e) => {
-      if (/^history/.test(e.inputType)) window.__historySeen.push({ kind: "before", type: e.inputType, at: at(e.target) });
+      if (/^history/.test(e.inputType)) window.__historySeen.push({ kind: "before", type: e.inputType, at: at(e.target), cancelled: e.defaultPrevented });
     });
     document.addEventListener("input", (e) => {
       if (/^history/.test(e.inputType)) window.__historySeen.push({ kind: "input", type: e.inputType, at: at(e.target) });
@@ -502,7 +502,7 @@ test("12: typed, Edit › Undo, then Edit › Redo twice: the typing, back, then
   expect(await fieldValue()).toBe(field);
 });
 
-test("13: Edit › Undo of a step Chromium sends no beforeinput for (two Backspaces in it): Chromium takes it, the box goes on from there", async () => {
+test("13: Edit › Undo of a step Chromium sends no beforeinput for on a Mac (two Backspaces in it): Chromium takes it, the box goes on from there; elsewhere the box takes it", async () => {
   await typeInField("abc");
   const field = await fieldValue();
   const before = await enter();
@@ -513,8 +513,13 @@ test("13: Edit › Undo of a step Chromium sends no beforeinput for (two Backspa
   await expectBox("Hello world", before, "typed");
   await menu("undo");
   await expect.poll(boxWords).toBe("Hello worxx");
-  // What this case is of: Chromium's own undo of the step, with no beforeinput to stop it.
-  expect(await ctx.window.evaluate(() => window.__historySeen.map(({ kind, at }) => `${kind}@${at}`)), "no beforeinput came").toEqual(["input@box"]);
+  // What this case is of: on a Mac, Chromium's own undo of the step, with no beforeinput to stop
+  // it. On Windows (CI, PR #681's first run) Chromium sends a beforeinput for this step: the box
+  // cancels it and takes the step itself, by execCommand, whose input comes inside that
+  // beforeinput's dispatch (the box listens in the capture phase), so the document has it first.
+  const seen = await ctx.window.evaluate(() => window.__historySeen.map(({ kind, at, cancelled }) => `${kind}@${at}${cancelled ? " cancelled" : ""}`));
+  if (process.platform === "darwin") expect(seen, "no beforeinput came").toEqual(["input@box"]);
+  else expect(seen, "the box took Chromium's beforeinput").toEqual(["input@box", "before@box cancelled"]);
   await expectBox("Hello worxx", before, "Edit › Undo: Chromium's own, the Backspaces and \"ld\"");
   await press(UNDO);
   await expectBox("Hello", before, "⌘Z: the run before");

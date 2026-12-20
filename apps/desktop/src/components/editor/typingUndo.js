@@ -28,7 +28,8 @@
 // - Edit › Undo / Redo, and a key any other way bound: Chromium's beforeinput historyUndo /
 //   historyRedo, cancelled whatever field it is aimed at (it goes to the field its top step is
 //   in). But Chromium sends none for a step whose ending has no editable root (one holding two
-//   Backspaces in a row, measured), and runs its undo: the box then goes by what that did.
+//   Backspaces in a row, measured on a Mac; on Windows it sends one for that step), and runs its
+//   undo: the box then goes by what that did.
 // Where a press can still reach another field: Edit › Undo / Redo of such a step of a field's
 // (Chromium's own); a run start the box has where Chromium's step goes on, when that step brings
 // back the words of the run's start (a caret a script moved, End or Home on a page that scrolls,
