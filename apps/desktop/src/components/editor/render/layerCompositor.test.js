@@ -630,6 +630,28 @@ describe("layerCompositor", () => {
       expect(comp.stats().drafts).toEqual({});
     });
 
+    // R5's C7f: the text typed in taken out (an agent's) and put back as it was: the editor it
+    // was typed in went with it, and one put up again holds the document's words.
+    it("lets a draft go once a compose has no node of its text: put back as it was, drawn as before it was typed in, none made", () => {
+      const { r, ctx, comp, view } = setup();
+      const nodes = [node(text({ id: "t", text: "Hello" })), node(text({ id: "u", text: "Other", y: 0.2 }))];
+      const typedIn = { ...view, editing: "t" };
+      let from = r.log.length;
+      comp.compose(ctx, nodes, typedIn);
+      const before = onTarget(since(r, from));
+      comp.setDraft("t", "HelloXYZ");
+      comp.setDraft("u", "Other typed");
+      comp.compose(ctx, nodes, typedIn);
+      // Taken out: its draft with it; another's kept.
+      expect(comp.compose(ctx, [nodes[1]], typedIn).rasters).toBe(4);
+      expect(comp.stats().drafts).toEqual({ u: "Other typed" });
+      comp.clearDraft("u");
+      from = r.log.length;
+      expect(comp.compose(ctx, nodes, typedIn).rasters).toBe(4);
+      expect(onTarget(since(r, from))).toEqual(before);
+      expect(comp.stats().drafts).toEqual({});
+    });
+
     it("lets a draft go when the document has its text (blur): drawn from the same picture, none made", () => {
       const { ctx, comp, view } = setup();
       comp.compose(ctx, [node(text({ text: "Hello" }))], view);

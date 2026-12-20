@@ -22,6 +22,10 @@
 // (CDP's composition, no underline spans; the accent where the fill is clear), on a new last
 // line too, replacing the words all selected too, letter by letter, zoomed while it composes
 // too, no glyph of the editor's drawn, and none of it left once a composition is cancelled (23).
+// From R5's C7f the canvas draws the editor's words whatever an agent does to the text typed in:
+// taken out while words are typed or composed in it and put back as it was, the document's,
+// which its editor is up again with (24); its words changed, the editor's own, which it keeps,
+// as on `main` (25).
 // Chromium ends the typing its ⌘Z takes back whole when any node is taken out of the page, the
 // editor's or not: 1 and 13 type once the jobs registering a photo starts are over and the
 // window is done with them (jobsTakenIn).
@@ -1648,6 +1652,172 @@ test("22: a misspelt word typed in is not drawn in the accent over the canvas's 
     expect(after.accent, "nor after").toBe(0);
     await ctx.window.keyboard.press("Escape");
     await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
+});
+
+// ── 24: a text taken out while it is typed in, and put back ──────────────────
+
+// The text typed in taken out of the document (an agent's: setTestLayers) while words are
+// typed or composed in it, and put back as it was (an undo's look): its editor is taken down
+// with it and, put back, up again with the document's words, as on `main` (the text is still
+// the one typed in). The canvas draws those words, as it drew them before any key, in every
+// compose from then on, and the editor is where the canvas draws them, as it was before any
+// key (moved by the part of a px they are put on a whole px by: its box's translate): the
+// draft of the editor taken down goes with its text, and the layer canvas is told of the one
+// put up again (R5's C7f; from C5 it was told only of another text, or none, typed in, and the
+// canvas drew "HelloXYZ" while the document and the editor had "Hello", the editor where the
+// layout has the words, until the next key or a blur). Placed a part of a px off a whole one.
+test("24: a text taken out while it is typed in (an agent's) and put back as it was: its editor up again with the document's words, and the canvas drawing them, typed or composed in", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const t = text("t", { text: "Hello", x: 0.5013, y: 0.4007 });
+  const u = text("u", { text: "Other", x: 0.5, y: 0.8 });
+  // Where the editor is moved to (its box's), as the canvas has it.
+  const translate = () => hitBoxOf("t").evaluate((el) => el.style.translate);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  try {
+    await caretHidden(true);
+    for (const [how, words] of [["typed", "XYZ"], ["composed", "nihao"]]) {
+      await putLayers([t, u]);
+      await typeIn("t");
+      await ctx.window.mouse.move(2, 2);
+      await settled();
+      // Room for the words typed either side of the words (the text is in the middle).
+      const box = await hitBoxOf("t").boundingBox();
+      const area = { x: box.x - box.width, y: box.y - 6, width: box.width * 3, height: box.height + 12 };
+      const entered = await shot(area);
+      const placed = await translate();
+      if (how === "typed") await ctx.window.keyboard.type(words);
+      else await cdp.send("Input.imeSetComposition", { text: words, selectionStart: words.length, selectionEnd: words.length });
+      await expect.poll(async () => (await layerCanvas()).drafts.t ?? "", { message: `${how}: the words drawn` }).toBe(`Hello${words}`);
+      // Taken out: its editor with it.
+      await backdoor("setTestLayers", [u]);
+      await expect(wrapper("t")).toHaveCount(0);
+      await settled();
+      const out = (await layerCanvas()).drafts;
+      // Put back as it was.
+      await backdoor("traceLayerCanvas", true);
+      await backdoor("setTestLayers", [t, u]);
+      await expect(editorOf("t"), `${how}: its editor up again`).toBeFocused();
+      await expect(editorOf("t")).toHaveText("Hello");
+      await ctx.window.keyboard.press("End");
+      await ctx.window.mouse.move(2, 2);
+      await settled();
+      const composes = await backdoor("traceLayerCanvas", false);
+      const back = await shot(area);
+      const apart = difference(entered, back);
+      const drafts = (await layerCanvas()).drafts;
+      const drew = composes.map(({ texts }) => texts.t ?? null);
+      const again = await translate();
+      note(`24 ${how}: the drafts once it is taken out and once it is back, the words each compose from its putting back on drew t with, the canvas against before any key (RGB), the editor's translate before any key and back`, {
+        out, drafts, drew, mean: round(apart.mean, 4), max: apart.max, placed, again,
+      });
+      expect(drew.length, `${how}: drawn as it is put back`).toBeGreaterThan(0);
+      expect(drew, `${how}: the document's words, in each compose`).toEqual(drew.map(() => "Hello"));
+      expect(apart.max, `${how}: drawn as before any key`).toBe(0);
+      expect(drafts, `${how}: no words typed drawn`).toEqual({});
+      expect(placed, "entered: the editor moved to where the canvas draws the words").toMatch(/px/);
+      expect(again, `${how}: back, the editor where it was before any key`).toBe(placed);
+      // Typed in again: the words typed after the document's; left, the document's.
+      await ctx.window.keyboard.type("!");
+      await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe("Hello!");
+      await ctx.window.keyboard.press("Escape");
+      await expect(editorOf("t")).toHaveCount(0);
+      expect((await layerOf("t")).text).toBe("Hello");
+      expect((await layerCanvas()).drafts).toEqual({});
+    }
+  } finally {
+    await cdp.detach();
+    await caretHidden(false);
+  }
+});
+
+// ── 25: the words of the text typed in changed by an agent ───────────────────
+
+// The words of the text typed in changed by an agent (setTestLayers) while it is typed in: its
+// editor keeps its own words, as `main`'s did (written in once, as it is put up), and the
+// canvas draws those, a key typed or none, as it drew them just before, in every frame (the
+// compose of the agent's words before the editor tells its own is in the same task: no frame
+// begins between). From C5 to C7f it drew the agent's where no key was typed (or the words
+// typed were taken back to the document's), the editor over them holding others for the
+// caret, until the next key. Left with Escape, the document's (the agent's); done with words
+// typed, those.
+test("25: the words of the text typed in changed by an agent: its editor keeps its own, and the canvas draws them, typed in or not; once it is left, the document's", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const t = text("t", { text: "Hello", x: 0.5, y: 0.4 });
+  const u = text("u", { text: "Other", x: 0.5, y: 0.8 });
+  try {
+    await caretHidden(true);
+    for (const [how, typed] of [["no key", ""], ["typed", "XYZ"]]) {
+      await putLayers([t, u]);
+      await typeIn("t");
+      await ctx.window.mouse.move(2, 2);
+      if (typed) await ctx.window.keyboard.type(typed);
+      const words = `Hello${typed}`;
+      await settled();
+      const box = await hitBoxOf("t").boundingBox();
+      const area = { x: box.x - box.width, y: box.y - 6, width: box.width * 3, height: box.height + 12 };
+      const before = await shot(area);
+      // The frames from the agent's change on (when each began: a requestAnimationFrame's).
+      await ctx.window.evaluate(() => {
+        const frames = [];
+        window.__e2eFrames = frames;
+        const each = () => {
+          frames.push(performance.now());
+          if (window.__e2eFrames === frames) requestAnimationFrame(each);
+        };
+        requestAnimationFrame(each);
+      });
+      await backdoor("traceLayerCanvas", true);
+      await backdoor("setTestLayers", [{ ...t, text: "Agent" }, u]);
+      await expect.poll(async () => (await layerOf("t")).text).toBe("Agent");
+      await settled();
+      const composes = await backdoor("traceLayerCanvas", false);
+      const frames = await ctx.window.evaluate(() => {
+        const out = window.__e2eFrames;
+        window.__e2eFrames = null;
+        return out;
+      });
+      const after = await shot(area);
+      const apart = difference(before, after);
+      const drew = composes.map(({ texts }) => texts.t ?? null);
+      // A compose of other words than the editor's with a frame begun after it before the next
+      // compose: what the screen may have shown.
+      const shown = composes.flatMap(({ time, texts }, i) => {
+        if (texts.t === words) return [];
+        const next = composes[i + 1]?.time ?? Infinity;
+        return frames.some((at) => at > time && at < next) ? [texts.t] : [];
+      });
+      note(`25 ${how}: the words each compose from the agent's change on drew t with, any a frame may have shown, the drafts, the canvas against just before (RGB)`, {
+        drew, shown, frames: frames.length, drafts: (await layerCanvas()).drafts, mean: round(apart.mean, 4), max: apart.max,
+      });
+      await expect(editorOf("t"), `${how}: the editor's own words`).toHaveText(words);
+      await expect(editorOf("t")).toBeFocused();
+      expect(drew.length, `${how}: drawn as the words change`).toBeGreaterThan(0);
+      expect(drew.at(-1), `${how}: the editor's words drawn`).toBe(words);
+      expect(frames.length, `${how}: frames seen`).toBeGreaterThan(0);
+      expect(shown, `${how}: no frame shows other words than the editor's`).toEqual([]);
+      expect(apart.max, `${how}: drawn as just before`).toBe(0);
+      // Left: with Escape where no key was typed (the agent's words stay), done where some were
+      // (written over the agent's, as on `main`). Drawn with the document's from then on.
+      await backdoor("traceLayerCanvas", true);
+      if (!typed) {
+        await ctx.window.keyboard.press("Escape");
+        await expect(editorOf("t")).toHaveCount(0);
+      } else await doneWith("t");
+      const doc = typed ? words : "Agent";
+      await expect.poll(async () => (await layerOf("t")).text, `${how}: left, the document's words`).toBe(doc);
+      await settled();
+      const left = (await backdoor("traceLayerCanvas", false)).map(({ texts }) => texts.t ?? null);
+      expect(left.length, `${how}: drawn as it is left`).toBeGreaterThan(0);
+      expect(left.at(-1), `${how}: once it is left, the document's words drawn`).toBe(doc);
+      expect((await layerCanvas()).drafts, `${how}: no words typed drawn once it is left`).toEqual({});
+    }
   } finally {
     await caretHidden(false);
   }

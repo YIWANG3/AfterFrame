@@ -126,7 +126,7 @@ function Stage({ initial, pinned = null, seen }) {
   const compositor = useMemo(() => createLayerCompositor({ isLoaded: () => true, now: () => 0 }), []);
   const canvasRef = useRef(null);
   const boxRef = useRef(null);
-  Object.assign(seen, { compositor, boxRef, setLayers, setImage });
+  Object.assign(seen, { compositor, boxRef, canvasRef, setLayers, setImage });
   const nodes = useMemo(() => layers.map((one) => ({ id: one.id, layer: one })), [layers]);
   return (
     <div>
@@ -278,6 +278,62 @@ describe.each([false, true])("typed in on the stage (StrictMode %s)", (strict) =
     expect(seen.steps).toBe(1);
     expect(r.log.slice(from).filter(([, method]) => method === "strokeText").map(([, , words]) => words)).toEqual(["Hello again"]);
     expect(effects(from)).toBeGreaterThan(1);
+  });
+
+  // R5's C7f: what an agent does to the text typed in. The words each compose draws it with
+  // (the layer canvas's trace: its draft's, or its own) from `run` on.
+  async function drawnWith(seen, run) {
+    seen.canvasRef.current.trace(true);
+    await run();
+    return seen.canvasRef.current.trace(false).composes.map(({ texts }) => texts.t ?? null);
+  }
+
+  it("taken out while it is typed in and put back as it was: up again with the document's words, which are drawn, its draft gone with it, placed by the canvas", async () => {
+    const other = layer({ id: "u", text: "Other", y: 0.8 });
+    const seen = await stage([layer(), other], { strict });
+    const editor = await startTyping();
+    await type(editor, "HelloXYZ");
+    expect(seen.compositor.stats().drafts).toEqual({ t: "HelloXYZ" });
+    await act(async () => seen.setLayers([other]));
+    expect(editorOf()).toBe(null);
+    expect(seen.compositor.stats().drafts, "taken out: its draft with it").toEqual({});
+    const drew = await drawnWith(seen, () => act(async () => seen.setLayers([layer(), other])));
+    const again = editorOf();
+    expect(again, "its editor up again (still the text typed in)").not.toBe(null);
+    expect(again).not.toBe(editor);
+    // (Under StrictMode its mount's effect is run twice: the same words written again.)
+    expect(new Set(again.writes), "the document's words written in").toEqual(new Set(["Hello"]));
+    expect(drew.length).toBeGreaterThan(0);
+    expect(drew, "the document's words drawn").toEqual(drew.map(() => "Hello"));
+    expect(seen.compositor.stats().drafts).toEqual({});
+    // Placed by the canvas, as one put up by a double-click is.
+    expect(seen.boxRef.current, "the editor's box, placed by the canvas").toBe(again.parentNode);
+    expect(again.parentNode.style.translate).toMatch(/^-?[\d.e-]+px -?[\d.e-]+px$/);
+    expect(seen.steps).toBe(0);
+  });
+
+  it("its words changed under it (an agent's): it keeps its own, and they are drawn, a key typed or none; left with Escape, the document's", async () => {
+    for (const typed of ["", " there"]) {
+      const seen = await stage([layer()], { strict });
+      const editor = await startTyping();
+      expect(seen.compositor.stats().drafts, "no draft as it is put up").toEqual({});
+      if (typed) await type(editor, `Hello${typed}`);
+      const drew = await drawnWith(seen, () => act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, text: "Agent" })))));
+      expect(editorOf()).toBe(editor);
+      expect([new Set(editor.writes), editor.textContent], "its own words, written as it was put up only").toEqual([new Set(["Hello"]), `Hello${typed}`]);
+      expect(drew.at(-1), `${typed || "no key"}: the editor's words drawn`).toBe(`Hello${typed}`);
+      expect(seen.compositor.stats().drafts).toEqual({ t: `Hello${typed}` });
+      // Changed to the editor's own: drawn from the document, no draft.
+      await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, text: `Hello${typed}` }))));
+      expect(seen.compositor.stats().drafts).toEqual({});
+      await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, text: "Agent" }))));
+      const left = await drawnWith(seen, () => fire(editor, "onKeyDown", { key: "Escape" }));
+      expect(editorOf()).toBe(null);
+      expect(left.at(-1), "left: the document's words drawn").toBe("Agent");
+      expect(seen.compositor.stats().drafts).toEqual({});
+      expect(seen.steps).toBe(0);
+      await act(async () => root.render(<div />));
+    }
   });
 
   it("left with Escape, makes no step and draws the text as it was", async () => {

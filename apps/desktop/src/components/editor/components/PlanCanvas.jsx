@@ -522,7 +522,9 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  * typed that has not loaded loaded; its editor (`typedBox`, TextCanvas's) moved to where its
  * words are drawn, by the part of a px they were put on a whole px by (4.1), and the
  * output's box in a frame by. The draft is let go of once the text is no longer typed in
- * (`typed` another, or null): the document's words drawn. From the moment it is typed in
+ * (`typed` another, or null: null too while it is taken out or hidden, its editor taken down
+ * with it, TextCanvas's), or no longer among the nodes (the compositor's; R5's C7f): the
+ * document's words drawn, which an editor put up again holds. From the moment it is typed in
  * until it no longer is, it is drawn without its shadow, glow and stroke (R5's C5c, as
  * Sketch: the compositor's `view.editing`, editedLook.js), in every drawing of it: held,
  * at a settle, on the export's lattice, behind the subject; with them again once it is not.
@@ -812,7 +814,8 @@ export function LayerCanvas({
     return () => fonts.removeEventListener("loadingdone", loaded);
   }, [compositor]);
   // The draft of a text no longer typed in let go of (one the document did not catch up
-  // with: Esc, or the editor taken down), before it is drawn (the effect below).
+  // with: Esc, another tool, the text taken out while it is typed in, an agent's, its editor
+  // with it: R5's C7f), before it is drawn (the effect below).
   useLayoutEffect(() => () => {
     if (typed !== null) compositor.clearDraft(typed);
   }, [typed, compositor]);

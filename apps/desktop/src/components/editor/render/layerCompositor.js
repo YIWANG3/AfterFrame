@@ -42,8 +42,9 @@
 //
 // Drafts (4.3, R5's C5): a text typed and not in the document yet (setDraft) is drawn for the
 // node's words, made in the compose after it is set whatever the budget, and let go of once
-// the document has it. The picture of a draft another has taken the place of is let go of
-// once nothing draws from it: one a key, the words typed are not kept a key at a time.
+// the document has it, or once a compose has no node of its text (R5's C7f). The picture of
+// a draft another has taken the place of is let go of once nothing draws from it: one a key,
+// the words typed are not kept a key at a time.
 //
 // The text typed in (R5's C5c): `view.editing`, its id (or null), is drawn in its look while
 // it is typed in (editedLook.js: no shadow, glow or stroke; a nearly clear fill keeps its
@@ -383,8 +384,14 @@ export function createLayerCompositor({
       const had = lastOf.get(item.id);
       return !!had && !had.released && had.look === lookOf(item.layer);
     };
-    // A draft the document has caught up with is let go of (4.3): drawn from the plan.
+    // A draft the document has caught up with is let go of (4.3): drawn from the plan. So is
+    // one whose text is drawn no more (taken out, hidden): the editor it was typed in went
+    // with it, and one put up again as it comes back holds the document's words (R5's C7f).
     for (const { id, layer } of nodes) if (drafts.get(id)?.text === layer.text) drafts.delete(id);
+    if (drafts.size) {
+      const shown = new Set(nodes.map(({ id }) => id));
+      for (const id of [...drafts.keys()]) if (!shown.has(id)) drafts.delete(id);
+    }
     // A handwriting's path the pictures no longer have, let go of: its number and generation
     // (useStickerImageCache lets go of a data: URL no layer has, a recolour's before; each a
     // PNG of megabytes, one at each step of a colour picker's drag). A node of it now waits
@@ -1143,10 +1150,10 @@ export function createLayerCompositor({
       return { occlusion: buildDepthOcclusion(field, z, feather), ...on };
     },
     /** A text typed and not in the document yet (4.3, C5): drawn for the node's words, made
-     *  in the next compose whatever its budget, until the document has that text (or
-     *  clearDraft). `from` { dx }: how far across the layout will move it with those words
-     *  (a fraction of the target's width; one pinned to its left or right keeps that edge:
-     *  EditorOverlay's, doc/boxes.pinnedShift); null: where it is. */
+     *  in the next compose whatever its budget, until the document has that text, a compose
+     *  has no node of it (C7f), or clearDraft. `from` { dx }: how far across the layout will
+     *  move it with those words (a fraction of the target's width; one pinned to its left or
+     *  right keeps that edge: EditorOverlay's, doc/boxes.pinnedShift); null: where it is. */
     setDraft: (id, text, from = null) => { drafts.set(id, { text: String(text), from }); },
     /** The draft let go of (Esc, or the text put in the document): the document's text
      *  drawn again. */

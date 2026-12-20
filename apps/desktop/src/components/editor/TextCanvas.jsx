@@ -165,9 +165,10 @@ function composedOut(el) {
 /* The editor a text is typed in: a contentEditable React renders with its style (the text's
    layout, as it changes while it is typed: a size dragged, a font chosen, a zoom) and never
    its words. They are written in once, as it is put up (all of them selected), and read
-   back from it (typedText): at each input, its draft (the layer canvas draws it), and as it
-   loses the focus. Its handlers are the latest it is rendered with. While an IME composes,
-   its fill is `line` (composingLine) and its words are drawn clear (composingIn). */
+   back from it (typedText): at each input, its draft (the layer canvas draws it), as the
+   document's words change under it (its own still drawn), and as it loses the focus. Its
+   handlers are the latest it is rendered with. While an IME composes, its fill is `line`
+   (composingLine) and its words are drawn clear (composingIn). */
 function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
   const ref = useRef(null);
   const enteredRef = useRef(null); // the text on entry
@@ -182,6 +183,16 @@ function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
   // highlight left. A layout effect's cleanup, in the commit that takes the editor out: a
   // passive one left the highlight set for a frame after (C7d's verify).
   useLayoutEffect(() => () => composedOut(null), []);
+  // The document's words changed under it while it is up (an agent's; a camera's words read
+  // late): it keeps its own, as `main`'s editor did, and they are what is drawn (its draft,
+  // let go of where they are the document's: R5's C7f). In the commit they change in. Not as
+  // it is put up (its words are the document's then), nor before they are written in.
+  const wordsGiven = useRef(initialText);
+  useLayoutEffect(() => {
+    if (wordsGiven.current === initialText) return;
+    wordsGiven.current = initialText;
+    if (ref.current && enteredRef.current !== null) handlers.current.onDraft?.(typedText(ref.current));
+  }, [initialText]);
 
   useEffect(() => {
     const el = ref.current;
@@ -299,7 +310,9 @@ export default function TextCanvas({
   onPatch,
   onLayersCommit = null,
   tool,
-  // Told the id of the text typed in, null once none is.
+  // Told the id of the text typed in, null once none is: the one whose editor is up (none
+  // while that text is not among `layers`, taken out or hidden while it is typed in; its
+  // editor is up again, with the document's words, once it is back, as on `main`).
   onEditingChange = null,
   // (id, text) the words typed in that text, as they are typed (its draft: the layer canvas
   // draws them).
@@ -342,10 +355,14 @@ export default function TextCanvas({
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
 
-  // The text typed in, in the commit it is.
+  // The text typed in, in the commit it is: the layer canvas lets go of its draft once its
+  // editor is taken down, and places the one put up again (R5's C7f: told only as editingId
+  // changed, a text taken out while it was typed in and put back as it was came back drawn
+  // with the words of the editor taken down, and its editor where the layout has it).
+  const typedId = editingId !== null && layers.some((layer) => layer.id === editingId) ? editingId : null;
   useLayoutEffect(() => {
-    onEditingChange?.(editingId);
-  }, [editingId, onEditingChange]);
+    onEditingChange?.(typedId);
+  }, [typedId, onEditingChange]);
   useLayoutEffect(() => () => onEditingChange?.(null), [onEditingChange]);
 
   const handleBgPointerDown = useCallback((e) => {
