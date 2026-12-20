@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { checkRenderer } = require("../../scripts/lib/renderer-build.cjs");
 const net = require("node:net");
-const { execFileSync } = require("node:child_process");
+const { execFileSyncWithInputFile } = require("../../scripts/lib/input-file.cjs");
 const { _electron: electron, expect } = require("@playwright/test");
 const { devPython } = require("../../electron/sidecar/transport");
 const { desktopCapabilities } = require("../../electron/capabilities");
@@ -431,9 +431,12 @@ const SET_MTIMES_PY = [
 ].join("\n");
 function restoreSeededMtimes(db) {
   const rows = sqlite(db, "SELECT canonical_path, modified_time FROM assets", { separator: "\t" });
-  // Every row goes in on stdin, tens of KB once a spec has cloned hundreds of
-  // photos: enough for execFileSync to hang now and then (see RUN_TIMEOUT_MS).
-  execFileSync(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows, timeout: RUN_TIMEOUT_MS });
+  // Every row goes in on stdin, 70 to 260 KB once a spec has cloned hundreds
+  // of photos, and from a file: fed through execFileSync's socket, this child
+  // now and then never saw the end of its input on macOS and waited for good:
+  // a frozen CI shard from 2026-12-05, an ETIMEDOUT at RUN_TIMEOUT_MS since
+  // #622 (input-file.cjs says why).
+  execFileSyncWithInputFile(devPython(process.platform), ["-c", SET_MTIMES_PY], { input: rows, timeout: RUN_TIMEOUT_MS });
 }
 
 // Main-process stdout/stderr and renderer console lines go to
