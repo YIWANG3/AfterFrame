@@ -1125,7 +1125,8 @@ test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo
     // Each press, and the words it may leave in the box: the box's run back or on (the keys as they
     // go down, Edit › Undo / Redo as their beforeinput), or Chromium's own step where it sends no
     // beforeinput for it (13): on a Mac Edit › Redo of the five Backspaces (measured), the box
-    // going on from there; elsewhere (not run) it may come as the box's, the run whole.
+    // going on from there; on Windows (CI, measured) it comes as the box's, the run whole, and the
+    // ⇧⌘Z after it has nothing left to take: no compose, the canvas keeps what it last drew.
     const presses = [
       ["⌘Z", () => press(UNDO), ["Hello big world"]],
       ["Edit › Undo", () => menu("undo"), ["Hello"]],
@@ -1135,6 +1136,9 @@ test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo
       ["⌘Z", () => press(UNDO), ["Hello big world"]],
     ];
     const problems = [];
+    // The words the canvas drew last, and the box's words then: typed, "Hello big house".
+    let lastDrew = "Hello big house";
+    let lastWords = "Hello big house";
     for (const [what, run, allowed] of presses) {
       await backdoor("traceLayerCanvas", true);
       await run();
@@ -1149,7 +1153,12 @@ test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo
       const drew = composes.map(({ texts }) => texts.words ?? null);
       const apart = difference(seen[words], await shot(area));
       note(`29 ${what}: the words each compose drew the text with, the window against the words typed (RGB): ${JSON.stringify({ drew, mean: round(apart.mean, 4), max: apart.max })}`);
-      expect(drew.at(-1), `${what}: the words the canvas last drew`).toBe(words);
+      // A press that leaves the box's words as they were composes nothing; any other composes.
+      if (drew.length === 0) expect(words, `${what}: nothing composed, so the box's words are as they were`).toBe(lastWords);
+      const last = drew.length > 0 ? drew.at(-1) : lastDrew;
+      expect(last, `${what}: the words the canvas last drew`).toBe(words);
+      lastDrew = last;
+      lastWords = words;
       if (!(apart.mean <= 1 && apart.max <= 8)) problems.push(`${what} (${words}): mean ${round(apart.mean)}, max ${apart.max}`);
     }
     expect(problems, "the window after each press against the same words typed").toEqual([]);
