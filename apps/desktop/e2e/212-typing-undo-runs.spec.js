@@ -24,6 +24,10 @@
 // beforeinput for some steps (one with two Backspaces in it), so the keys are taken as they go down
 // (7), and Edit › Undo of such a step is Chromium's, the box going on from where it left it (13).
 // Edit › Undo / Redo are their menu roles as run (webContents.undo / redo).
+// With R5's layer canvas, which draws the words typed (its draft) while the box's own are clear,
+// every press here leaves the canvas drawing the box's words (expectBox), the line shaped whole
+// (26); and what the window shows after ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo is what it showed
+// with the same words typed, which are the document's once it is done (29).
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -32,6 +36,8 @@ const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const { launchApp, closeApp, closeEditor, openEditorOn, openTool, importThroughToolbar, expectSoundDocument } = require("./helpers/app");
 const { registerPhoto } = require("./helpers/slices");
+const { captureElement } = require("./helpers/screenshot");
+const { readRaw, difference } = require("./helpers/pixels");
 
 sharp.cache(false);
 
@@ -183,11 +189,26 @@ async function menu(role, { fires = true } = {}) {
   else await ctx.window.waitForTimeout(300);
 }
 
+// The words R5's layer canvas draws the text with now (its compositor's draft, the box's words
+// as each input left them, or where it has none the document's: a draft the same as those is let
+// go of as it is drawn); null where there is no layer canvas (an editor without R5's). The draft
+// is set and drawn in the box's input, so it is there as soon as the box's words are.
+const canvasWords = () => ctx.window.evaluate(() => {
+  const api = window.__afterframeTest;
+  const lc = typeof api.getLayerCanvas === "function" ? api.getLayerCanvas() : null;
+  if (!lc) return null;
+  return lc.drafts?.words ?? api.getState().layers.find(({ id }) => id === "words")?.text ?? "(no text)";
+});
+
 // What a press left: the box's words, the box open with the focus in it, the edit's steps as
-// they were, and no undo or redo landed anywhere but in the box.
+// they were, and no undo or redo landed anywhere but in the box. With R5's layer canvas, the box's
+// words are the ones it draws, the typing's undone or redone as the typing (none of 212's words
+// ends in a line break, which the box's words and those drawn would differ by: TextCanvas's onPage).
 async function expectBox(words, before, what) {
   await expect.poll(boxWords, { message: what, timeout: 5_000 }).toBe(words);
   await expect(box(), `${what}: the box open, the focus in it`).toBeFocused();
+  const drawn = await canvasWords();
+  if (drawn !== null) expect(drawn, `${what}: the words the layer canvas draws`).toBe(words);
   expect(await steps(), `${what}: no step of the edit`).toEqual(before);
   const seen = await ctx.window.evaluate(() => window.__historySeen.splice(0));
   expect(seen.filter((e) => e.kind === "input" && e.at !== "box"), `${what}: nothing but the box undone or redone`).toEqual([]);
@@ -1023,4 +1044,129 @@ test("28: a delete while an IME composes is heard, whether Chromium ends the com
     [REDO, "Hello big worldni"], [REDO, "Hello big world你"], [REDO, "Hello big world你x"],
   ]);
   await cdp.detach();
+});
+
+// ── with R5's layer canvas: what it draws after a press (skipped where there is none) ─────────
+
+// Drawn as the stage has it now: rendered, nothing held, nothing left to make, and two frames put
+// on the screen after (185's settled).
+async function canvasSettled() {
+  await backdoor("waitForRender");
+  await expect.poll(async () => (await backdoor("getLayerCanvas"))?.settled ?? null, { timeout: 10_000 }).toBe(true);
+  await ctx.window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+// The box's caret and selection drawn clear (a hook of this spec's, not the app's): nothing of the
+// box is then seen but what the canvas draws, wherever Chromium's undo leaves the selection.
+async function boxUnseen(hide) {
+  await ctx.window.evaluate((on) => {
+    document.querySelector("style[data-e2e-box-unseen]")?.remove();
+    if (!on) return;
+    const style = document.createElement("style");
+    style.dataset.e2eBoxUnseen = "";
+    style.textContent = "[data-text-editor] { caret-color: transparent !important; } [data-text-editor]::selection { background-color: transparent !important; }";
+    document.head.append(style);
+  }, hide);
+}
+// What the window shows of `area` (css px of the page), its own px (185's shot).
+async function shot(area) {
+  await ctx.window.evaluate((a) => {
+    const el = document.createElement("div");
+    el.dataset.e2eArea = "";
+    Object.assign(el.style, { position: "fixed", left: `${a.x}px`, top: `${a.y}px`, width: `${a.width}px`, height: `${a.height}px`, pointerEvents: "none" });
+    document.body.append(el);
+  }, area);
+  try {
+    return await readRaw(await captureElement(ctx.app, ctx.window, ctx.window.locator("[data-e2e-area]")));
+  } finally {
+    await ctx.window.evaluate(() => document.querySelector("[data-e2e-area]")?.remove());
+  }
+}
+const round = (v, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+
+test("29: with R5's layer canvas, ⌘Z, Edit › Undo, ⇧⌘Z and Edit › Redo (the box's runs a node split, a step Chromium redoes itself): the canvas draws the box's words as it drew them typed, and they are the document's once it is done", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  test.skip(!(await ctx.window.evaluate(() => typeof window.__afterframeTest.getLayerCanvas === "function")), "no layer canvas: R5's");
+  // The window read: the text's box with words wider than any typed here, and 8 css px round it.
+  await backdoor("setTestLayers", [{ ...LAYER, text: "Hello big world house" }]);
+  await backdoor("selectLayers", []);
+  await ctx.window.mouse.move(2, 2);
+  await canvasSettled();
+  const wide = await ctx.window.locator('[data-editor-layer-wrapper="words"] > div').first().boundingBox();
+  const area = { x: wide.x - 8, y: wide.y - 8, width: wide.width + 16, height: wide.height + 16 };
+  await backdoor("setTestLayers", [LAYER]);
+  await backdoor("selectLayers", []);
+  await backdoor("waitForRender");
+  const before = await steps();
+  await startTyping();
+  await ctx.window.mouse.move(2, 2);
+  await boxUnseen(true);
+  try {
+    // What the window shows of the text with each words typed, as they are typed: the canvas's.
+    const seen = {};
+    const typedSeen = async (words) => {
+      await expectBox(words, before, `typed: ${words}`);
+      await canvasSettled();
+      seen[words] = await shot(area);
+    };
+    await typedSeen("Hello");
+    // " big", a node out, " world": one run, two of Chromium's steps.
+    await type(" big");
+    await removeANode();
+    await type(" world");
+    await typedSeen("Hello big world");
+    // Five Backspaces, a node out (the window read, and one more), "house": a run of its own (a
+    // Backspace after typing begins one), two of Chromium's steps, the first five Backspaces.
+    for (let i = 0; i < 5; i += 1) await press("Backspace");
+    await typedSeen("Hello big ");
+    await removeANode();
+    await type("house");
+    await typedSeen("Hello big house");
+    // Each press, and the words it may leave in the box: the box's run back or on (the keys as they
+    // go down, Edit › Undo / Redo as their beforeinput), or Chromium's own step where it sends no
+    // beforeinput for it (13): on a Mac Edit › Redo of the five Backspaces (measured), the box
+    // going on from there; elsewhere (not run) it may come as the box's, the run whole.
+    const presses = [
+      ["⌘Z", () => press(UNDO), ["Hello big world"]],
+      ["Edit › Undo", () => menu("undo"), ["Hello"]],
+      ["⇧⌘Z", () => press(REDO), ["Hello big world"]],
+      ["Edit › Redo, the Backspaces", () => menu("redo"), process.platform === "darwin" ? ["Hello big "] : ["Hello big ", "Hello big house"]],
+      ["⇧⌘Z", () => press(REDO), ["Hello big house"]],
+      ["⌘Z", () => press(UNDO), ["Hello big world"]],
+    ];
+    const problems = [];
+    for (const [what, run, allowed] of presses) {
+      await backdoor("traceLayerCanvas", true);
+      await run();
+      let words = allowed[0];
+      if (allowed.length > 1) {
+        await expect.poll(async () => allowed.includes(await boxWords()), { message: `${what}: the box's words one of ${JSON.stringify(allowed)}` }).toBe(true);
+        words = await boxWords();
+      }
+      await expectBox(words, before, what);
+      await canvasSettled();
+      const composes = await backdoor("traceLayerCanvas", false);
+      const drew = composes.map(({ texts }) => texts.words ?? null);
+      const apart = difference(seen[words], await shot(area));
+      note(`29 ${what}: the words each compose drew the text with, the window against the words typed (RGB): ${JSON.stringify({ drew, mean: round(apart.mean, 4), max: apart.max })}`);
+      expect(drew.at(-1), `${what}: the words the canvas last drew`).toBe(words);
+      if (!(apart.mean <= 1 && apart.max <= 8)) problems.push(`${what} (${words}): mean ${round(apart.mean)}, max ${apart.max}`);
+    }
+    expect(problems, "the window after each press against the same words typed").toEqual([]);
+
+    // Done with the words the last ⌘Z left: they are the document's, in one step, drawn as typed.
+    await press("ControlOrMeta+Enter");
+    await expect(box()).toHaveCount(0);
+    await expect.poll(wordsOf).toBe("Hello big world");
+    expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
+    await backdoor("selectLayers", []);
+    await ctx.window.mouse.move(2, 2);
+    await canvasSettled();
+    expect((await backdoor("getLayerCanvas")).drafts, "no draft once it is done").toEqual({});
+    const done = difference(seen["Hello big world"], await shot(area));
+    note(`29 done: the window against the words typed (RGB): ${JSON.stringify({ mean: round(done.mean, 4), max: done.max })}`);
+    expect(done.mean <= 1 && done.max <= 8, `done: mean ${round(done.mean)}, max ${done.max}`).toBe(true);
+  } finally {
+    await boxUnseen(false);
+  }
 });
