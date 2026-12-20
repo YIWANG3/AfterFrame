@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recorder } from "./render/testing/recordingContext";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { LayerCanvas } from "./components/PlanCanvas";
-import TextCanvas from "./TextCanvas";
+import TextCanvas, { COMPOSING_HIGHLIGHT, composingLine } from "./TextCanvas";
 
 const HTML = "http://www.w3.org/1999/xhtml";
 const ACCENT = "rgb(210, 160, 90)";
@@ -188,7 +188,7 @@ describe("the editor a text is typed in", () => {
   });
 
   // Audit R5D-7: the look is the canvas's alone (no second renderer of a text).
-  it("shows none of the text's look: transparent words, the caret and an IME's underline in the accent", async () => {
+  it("shows none of the text's look: transparent words (fill and colour), the caret in the accent", async () => {
     await stage([layer({
       fillMode: "gradient", gradientFrom: "#ff0000", gradientTo: "#0000ff", shadow: true, shadowColor: "#000000", shadowOpacity: 60,
       shadowX: 4, shadowY: 4, shadowBlur: 8, glow: true, glowColor: "#ffd76a", glowOpacity: 80, glowBlur: 12, glowIntensity: 2,
@@ -196,7 +196,8 @@ describe("the editor a text is typed in", () => {
       bgMode: "solid", bgColor: "#102030",
     })]);
     const { style } = await startTyping();
-    expect([style.color, style.WebkitTextFillColor, style.caretColor]).toEqual([ACCENT, "transparent", ACCENT]);
+    // Its colour clear too: Chromium's spellchecker paints a misspelt word in it (C7c, G16).
+    expect([style.color, style.WebkitTextFillColor, style.caretColor]).toEqual(["transparent", "transparent", ACCENT]);
     for (const key of ["filter", "textShadow", "backgroundImage", "backgroundColor", "WebkitBackgroundClip", "WebkitTextStrokeWidth",
       "WebkitTextStrokeColor", "textDecorationLine", "opacity", "visibility", "display"]) {
       expect(style[key], key).toBeUndefined();
@@ -302,8 +303,8 @@ describe("an IME composing", () => {
     expect(seen.steps).toBe(0);
   });
 
-  it("changes nothing of the editor's look, and has the page shape the line whole at each input but one composing", async () => {
-    await stage([layer()]);
+  it("keeps the editor's colour clear through a composing input, a render and the composition's end, and has the page shape the line whole at each input but the composing one", async () => {
+    const seen = await stage([layer()]);
     const editor = await startTyping();
     const features = [];
     const shaped = () => features.push(editor.style.fontFeatureSettings ?? "");
@@ -311,12 +312,100 @@ describe("an IME composing", () => {
     shaped();
     await type(editor, "Hello ty");
     shaped();
+    const colours = [editor.style.color];
     await type(editor, "Hello ty\u3042", { composing: true });
     shaped();
+    colours.push(editor.style.color);
+    // Rendered again while it composes (a draft, a zoom).
+    await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, fontSize: 120 }))));
+    colours.push(editor.style.color);
     await fire(editor, "onCompositionEnd");
     shaped();
+    colours.push(editor.style.color);
     // Set and taken off by turns: each another than before, and never a look.
     expect(features).toEqual(['"dlig" 0', "", "", '"dlig" 0']);
-    expect([editor.style.color, editor.style.WebkitTextFillColor, editor.style.caretColor]).toEqual([ACCENT, "transparent", ACCENT]);
+    // Clear before, at and after the composing input: the spellchecker paints a misspelt word in
+    // it (EDITOR_LOOK). (No composition begun here, and the page has no highlights: the fill as
+    // an IME composes is the next describe's.)
+    expect(colours).toEqual(["transparent", "transparent", "transparent", "transparent"]);
+    expect([editor.style.WebkitTextFillColor, editor.style.caretColor]).toEqual(["transparent", ACCENT]);
+  });
+});
+
+// Chromium underlines the words an IME composes in the colour the IME gives its line, else in the
+// editor's fill, which is clear (R5's C5). While an IME composes (C7d) the fill is the line's
+// colour, the text's fill at the layer's opacity, and a highlight is over all the editor's words,
+// which keeps them clear (Chromium paints them in the editor's clear `color`; index.css's
+// ::highlight rule only says so again); once it is done, neither.
+describe("the words an IME composes, underlined", () => {
+  it("in the text's fill at the layer's opacity; a gradient's first end not clear; the accent where the fill is (nearly) clear", () => {
+    expect(composingLine(layer())).toBe("rgba(255,255,255,1)");
+    expect(composingLine(layer({ fillColor: "#1e3cb4", fillOpacity: 50 }))).toBe("rgba(30,60,180,0.5)");
+    // Faded with the layer: `main`'s editor had the layer's opacity in its style (reasoned, not read).
+    expect(composingLine(layer({ opacity: 30 }))).toBe("rgba(255,255,255,0.3)");
+    expect(composingLine(layer({ fillColor: "#f5efe4", opacity: 88 }))).toBe("rgba(245,239,228,0.88)");
+    expect(composingLine(layer({ fillColor: "#1e3cb4", fillOpacity: 50, opacity: 88 }))).toBe("rgba(30,60,180,0.44)");
+    expect(composingLine(layer({ fillColor: "transparent" }))).toBe(ACCENT);
+    expect(composingLine(layer({ fillOpacity: 10 }))).toBe(ACCENT);
+    // The accent is the editor's own, as its caret: not faded.
+    expect(composingLine(layer({ fillColor: "transparent", opacity: 30 }))).toBe(ACCENT);
+    const gradient = { fillMode: "gradient", gradientFrom: "#f6e3a8", gradientTo: "#b97f2e" };
+    expect(composingLine(layer(gradient))).toBe("rgba(246,227,168,1)");
+    expect(composingLine(layer({ ...gradient, gradientFromOpacity: 0 }))).toBe("rgba(185,127,46,1)");
+    expect(composingLine(layer({ ...gradient, opacity: 50 }))).toBe("rgba(246,227,168,0.5)");
+  });
+
+  // The page's highlights stubbed, the editor put up on a text: the node the highlight's range
+  // covers (selectNodeContents), or null.
+  async function composer(fields = {}) {
+    const highlights = new Map();
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal("Highlight", class { constructor(...ranges) { this.ranges = ranges; } });
+    document.createRange = () => ({ selectNodeContents(node) { this.node = node; } });
+    const seen = await stage([layer(fields)]);
+    const editor = await startTyping();
+    const covered = () => highlights.get(COMPOSING_HIGHLIGHT)?.ranges[0]?.node ?? null;
+    return { seen, editor, highlights, covered };
+  }
+
+  it("while it composes: all the editor's words drawn clear, its fill the line's colour, as the text changes too; once it is done, neither", async () => {
+    const { seen, editor, highlights, covered } = await composer({ opacity: 30 });
+    await type(editor, "Hello t");
+    expect([covered(), editor.style.WebkitTextFillColor]).toEqual([null, "transparent"]);
+    await fire(editor, "onCompositionStart");
+    expect(covered()).toBe(editor);
+    expect([editor.style.WebkitTextFillColor, editor.style.color]).toEqual(["rgba(255,255,255,0.3)", "transparent"]);
+    // Each update covered again (defensive: the words composed in a node of their own were never seen).
+    highlights.clear();
+    await type(editor, "Hello t\u3042", { composing: true });
+    expect(covered()).toBe(editor);
+    // Its opacity changed while it composes (an agent's): the line's colour with it.
+    await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, opacity: 50 }))));
+    expect(editor.style.WebkitTextFillColor).toBe("rgba(255,255,255,0.5)");
+    await fire(editor, "onCompositionEnd");
+    expect([covered(), editor.style.WebkitTextFillColor, editor.style.color]).toEqual([null, "transparent", "transparent"]);
+    // Rendered again once it is done: clear still.
+    await act(async () => seen.setLayers((was) => was.map((one) => ({ ...one, opacity: 80 }))));
+    expect(editor.style.WebkitTextFillColor).toBe("transparent");
+    // A composing input with no composition begun (none to draw): nothing.
+    await type(editor, "Hello t\u3044", { composing: true });
+    expect([covered(), editor.style.WebkitTextFillColor]).toEqual([null, "transparent"]);
+  });
+
+  it("taken down while it composes: no highlight left", async () => {
+    const { editor, highlights } = await composer();
+    await fire(editor, "onCompositionStart");
+    expect(highlights.has(COMPOSING_HIGHLIGHT)).toBe(true);
+    await act(async () => root.render(<div />));
+    expect(highlights.has(COMPOSING_HIGHLIGHT)).toBe(false);
+  });
+
+  it("where the page has no highlights, its fill stays clear while it composes: its words would be drawn in it", async () => {
+    vi.stubGlobal("CSS", {});
+    await stage([layer()]);
+    const editor = await startTyping();
+    await fire(editor, "onCompositionStart");
+    await type(editor, "Hello\u3042", { composing: true });
+    expect(editor.style.WebkitTextFillColor).toBe("transparent");
   });
 });

@@ -14,6 +14,9 @@ import { naturalSize } from "./doc/bindings";
 import { pictureShapeOf } from "./doc/layout";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { togglesSelection } from "./state/useLayerSelection";
+import { textFill } from "./render/layerRaster";
+import { CLEAR_FILL_MOST, fillNearlyClear } from "./render/editedLook";
+import { hexToRgba } from "./render/canvasHelpers";
 
 // A sticker's shape { w, h }: its picture's, decoded (an <img> or null), and until it is
 // the size it was put there with (pictureShapeOf), as the save and the layout have it.
@@ -104,18 +107,81 @@ function shapeWhole(el) {
   el.style.fontFeatureSettings = el.style.fontFeatureSettings ? "" : '"dlig" 0';
 }
 
+// ── The words an IME composes, underlined ────────────────────────────────────
+// Chromium underlines the words an IME composes itself: in the colour the IME gives its line,
+// else in the editor's fill. Read in R5's C7d (loop 2) with marked text handed to the page's
+// NSTextInputClient as AppKit hands an IME's: IMKit's own clause marks give a dark grey line,
+// apart at each clause, the one chosen black and thick; a plain string gives it in the fill,
+// and so do marks with no underline and CDP's imeSetComposition (no spans), with Chromium's
+// yellow background over the words composed (on `main` too; here it hides the canvas's glyphs
+// of them). The fill is clear from R5's C5, and a line in it with it. So while an IME
+// composes, the editor's fill is that line's colour (composingLine) and a highlight is set
+// over all its words (COMPOSING_HIGHLIGHT): Chromium's own line, where and as it draws it on
+// `main` (at any zoom), and no glyph of the editor's. The highlight is what keeps the words
+// clear: Chromium paints the words under it in the editor's `color`, not in its fill (read in
+// C7d's loop 2 with index.css's rule for it taken out), as it paints a misspelt word, and that
+// colour is clear (EDITOR_LOOK). index.css's ::highlight(af-composing), clear too, only says
+// so again.
+
+/** The highlight the editor's words are drawn clear by while an IME composes: one editor has
+ *  the focus. */
+export const COMPOSING_HIGHLIGHT = "af-composing";
+
+/** The colour Chromium's line under the words an IME composes in `layer` is drawn in where the
+ *  IME gives it none (the editor's fill while it composes): the text's fill, as `main` drew it,
+ *  at the layer's opacity (`main`'s editor had that opacity in its style, fading its line:
+ *  reasoned from it, not read); a gradient's first end that is not (nearly) clear; the accent
+ *  where the fill is (fillNearlyClear: the Ghost preset's), where `main` drew none, not faded
+ *  (the editor's own mark, as its caret). */
+export function composingLine(layer) {
+  if (fillNearlyClear(layer)) return ACCENT;
+  const { stops } = textFill(layer);
+  const stop = stops.find(({ opacity }) => opacity > CLEAR_FILL_MOST) ?? stops[0];
+  const alpha = (stop.opacity / 100) * ((layer.opacity ?? 100) / 100);
+  return hexToRgba(stop.color, Math.round(alpha * 1000) / 1000);
+}
+
+// While an IME composes in `el`: all its words under the highlight and its fill `line`. Set as
+// it begins, and again at each composing input and each render while it composes (EditableDiv).
+// Covering the words again is defensive: the words composed in a node of their own, past the
+// range's end, were never seen (C7d's verify: with the range set as it begins alone, every flow
+// driven was covered). A render sets the fill again: it follows a change of the text's fill or
+// opacity (an agent's). Neither where the page has no highlights: its words would be drawn in
+// the fill.
+function composingIn(el, line) {
+  const highlights = globalThis.CSS?.highlights;
+  if (!highlights || typeof Highlight !== "function") return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  highlights.set(COMPOSING_HIGHLIGHT, new Highlight(range));
+  el.style.WebkitTextFillColor = line;
+}
+// Done, or taken down while it composes: the highlight gone, the fill clear again (EDITOR_LOOK's).
+function composedOut(el) {
+  globalThis.CSS?.highlights?.delete(COMPOSING_HIGHLIGHT);
+  if (el) el.style.WebkitTextFillColor = EDITOR_LOOK.WebkitTextFillColor;
+}
+
 /* The editor a text is typed in: a contentEditable React renders with its style (the text's
    layout, as it changes while it is typed: a size dragged, a font chosen, a zoom) and never
    its words. They are written in once, as it is put up (all of them selected), and read
    back from it (typedText): at each input, its draft (the layer canvas draws it), and as it
-   loses the focus. Its handlers are the latest it is rendered with. */
-function EditableDiv({ initialText, style, onDraft, onDone, onCancel }) {
+   loses the focus. Its handlers are the latest it is rendered with. While an IME composes,
+   its fill is `line` (composingLine) and its words are drawn clear (composingIn). */
+function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
   const ref = useRef(null);
   const enteredRef = useRef(null); // the text on entry
   const handlers = useRef(null);
+  const composing = useRef(false); // an IME composes in it
   useLayoutEffect(() => {
-    handlers.current = { onDraft, onDone, onCancel };
+    handlers.current = { onDraft, onDone, onCancel, line };
+    // The text changed while it composes (its fill, its opacity: an agent's): the line's colour.
+    if (composing.current && ref.current) composingIn(ref.current, line);
   });
+  // Taken down while an IME composes (another tool, the text taken out by an agent): no
+  // highlight left. A layout effect's cleanup, in the commit that takes the editor out: a
+  // passive one left the highlight set for a frame after (C7d's verify).
+  useLayoutEffect(() => () => composedOut(null), []);
 
   useEffect(() => {
     const el = ref.current;
@@ -144,9 +210,18 @@ function EditableDiv({ initialText, style, onDraft, onDone, onCancel }) {
       // What an IME composes is shaped whole once it is done.
       onInput={(e) => {
         if (!e.nativeEvent?.isComposing) shapeWhole(e.currentTarget);
+        else if (composing.current) composingIn(e.currentTarget, handlers.current.line);
         handlers.current.onDraft?.(typedText(e.currentTarget));
       }}
-      onCompositionEnd={(e) => shapeWhole(e.currentTarget)}
+      onCompositionStart={(e) => {
+        composing.current = true;
+        composingIn(e.currentTarget, handlers.current.line);
+      }}
+      onCompositionEnd={(e) => {
+        composing.current = false;
+        composedOut(e.currentTarget);
+        shapeWhole(e.currentTarget);
+      }}
       onBlur={(e) => {
         const text = typedText(e.currentTarget);
         // Left as it was entered: not an edit.
@@ -170,11 +245,17 @@ function EditableDiv({ initialText, style, onDraft, onDone, onCancel }) {
 
 const ACCENT = "rgb(210, 160, 90)";
 // How the editor a text is typed in looks (R5's C5): its words not drawn (the layer canvas
-// under it draws them), its caret and an IME's underline (drawn in `color`) in the accent, its
-// selection a see-through accent (index.css). No stroke, shadow, glow, background, gradient or
-// line: those are the canvas's. Never visibility: hidden or display: none: it has the focus,
-// and the IME's candidate window goes by its caret.
-const EDITOR_LOOK = Object.freeze({ color: ACCENT, WebkitTextFillColor: "transparent", caretColor: ACCENT, outline: "none" });
+// under it draws them), its caret in the accent, its selection a see-through accent
+// (index.css). No stroke, shadow, glow, background, gradient or line: those are the canvas's.
+// Never visibility: hidden or display: none: it has the focus, and the IME's candidate window
+// goes by its caret. Its `color` clear too: Chromium's spellchecker paints a word it marks
+// misspelt in `color`, and an opaque one drew that word's glyphs at the line's size over the
+// canvas's (in the accent) and, at large sizes, cost the canvas its own glyphs at each key (14
+// to 37 ms a key: C7b's probes, C7c's review's). The spellchecker's red marker is its own
+// colour and stays. Its fill is the line's colour while an IME composes, a highlight keeping
+// its words clear then (it paints them in this `color`): Chromium draws the line under the words
+// composed in the fill where the IME gives it no colour of its own (composingIn).
+const EDITOR_LOOK = Object.freeze({ color: "transparent", WebkitTextFillColor: "transparent", caretColor: ACCENT, outline: "none" });
 // The case the editor shows its words in, by CSS (the text in it is as typed): the string
 // applyTextCase gives the canvas (R5's C5, T1).
 const TEXT_TRANSFORM = { upper: "uppercase", lower: "lowercase", title: "capitalize" };
@@ -630,6 +711,7 @@ function TextLayerEl({
             position: "relative",
             zIndex: 1,
           }}
+          line={composingLine(layer)}
           onDraft={onDraft}
           onDone={(text) => onEditBlur(text)}
           onCancel={() => onEditBlur(undefined)}

@@ -1172,3 +1172,5 @@ html[data-touch] .fixed.inset-0[data-layer="lightbox"]::before { height: 112px; 
 
 /* 编辑器里正在打的字:字由图层画布画(R5 的 C5),编辑框里的字透明,只留光标、选区和输入法;选区是半透明的强调色(乙4),选中的字也透明 */
 [data-text-editor]::selection { background-color: rgb(210 160 90 / 0.35); color: transparent; -webkit-text-fill-color: transparent; }
+/* 输入法正在组字时(R5 的 C7d):编辑框的填充色换成下划线的颜色(字的填充色乘上图层不透明度,填充透明时用强调色),同时用这条高亮盖住编辑框里所有的字。字保持透明靠的是高亮本身:Chromium 按编辑框的 color 画高亮下的字(和拼写检查标出的错词一样),不用填充色,而 color 本来就是透明的;这条规则只是把它再写一遍(C7d 第二轮拿掉这条规则,字照样透明)。组字的下划线由 Chromium 自己画:输入法给了颜色就用输入法的(分词组,选中的词组加粗,和 main 一样),没给就用填充色。由 TextCanvas 的 composingIn 设置 */
+::highlight(af-composing) { color: transparent; -webkit-text-fill-color: transparent; }

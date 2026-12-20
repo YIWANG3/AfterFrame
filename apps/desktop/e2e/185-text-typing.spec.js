@@ -15,6 +15,13 @@
 // it is done, as Sketch does (a clear fill keeps its stroke), in a frame too, and one changed
 // meanwhile (an agent, a panel number scrubbed) is drawn once it is done. A fill whose colour
 // is "transparent" (the Ghost preset's) is a clear one: it keeps its stroke too (20).
+// From R5's C7d the editor's colour is clear, as its fill: a misspelt word typed in, which
+// Chromium's spellchecker paints in that colour, is not drawn over the canvas's words; the
+// spellchecker's marker stays (22). And the words an IME composes are underlined by Chromium,
+// as on `main`, in the text's fill at the layer's opacity where the IME gives the line no colour
+// (CDP's composition, no underline spans; the accent where the fill is clear), on a new last
+// line too, replacing the words all selected too, letter by letter, zoomed while it composes
+// too, no glyph of the editor's drawn, and none of it left once a composition is cancelled (23).
 // Chromium ends the typing its ⌘Z takes back whole when any node is taken out of the page, the
 // editor's or not: 1 and 13 type once the jobs registering a photo starts are over and the
 // window is done with them (jobsTakenIn).
@@ -330,7 +337,8 @@ const LOOKS = [
   ["all caps", { text: "Shout", textCase: "upper" }, " louder"],
   ["two lines to the right", { text: "First line\nSecond", align: "right" }, " two"],
   ["turned 30°", { text: "Turned", rotation: 30 }, " round"],
-  ["Playfair Display", { text: "Hamburgefonstiv", fontFamily: "Playfair Display" }, " quick"],
+  // Dictionary words with Playfair's hanging f, g and y: a misspelt word typed in gets the spellchecker's marker (22).
+  ["Playfair Display", { text: "Foggy flight", fontFamily: "Playfair Display" }, " quick"],
   ["Caveat", { text: "The quick brown", fontFamily: "Caveat" }, " fox"],
 ];
 
@@ -577,17 +585,23 @@ test("5: the caret is between the glyphs the canvas draws: seven fonts, tracking
 test("6: an IME's words are drawn as they are composed; once it is done the document has what was put in, one step", async () => {
   const before = await withText("Hello");
   await startTyping();
+  // The editor's colour, clear while an IME composes too: Chromium's spellchecker paints a
+  // misspelt word in it (TextCanvas's EDITOR_LOOK; 22). Its fill is the line's then (23).
+  const colour = () => editBox().evaluate((el) => getComputedStyle(el).color);
   const cdp = await ctx.window.context().newCDPSession(ctx.window);
   try {
     await settled();
+    expect(await colour(), "typed in, not composing").toBe("rgba(0, 0, 0, 0)");
     const { rasters } = await layerCanvas();
     await cdp.send("Input.imeSetComposition", { text: "nihao", selectionStart: 5, selectionEnd: 5 });
     await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("nihao");
     expect((await layerCanvas()).rasters, "the words composed made into a picture").toBeGreaterThan(rasters);
     expect(await wordsOf(), "not in the document while composed").toBe("Hello");
+    expect(await colour(), "composing: clear still").toBe("rgba(0, 0, 0, 0)");
     await cdp.send("Input.insertText", { text: "你好" });
     await expect(editBox()).toHaveText("Hello你好");
     await expect.poll(async () => (await layerCanvas()).drafts.words).toBe("Hello你好");
+    expect(await colour(), "put in: clear").toBe("rgba(0, 0, 0, 0)");
   } finally {
     await cdp.detach();
   }
@@ -596,6 +610,184 @@ test("6: an IME's words are drawn as they are composed; once it is done the docu
   await expect.poll(wordsOf).toBe("Hello你好");
   expect((await steps()).historyIndex, "one step").toBe(before.historyIndex + 1);
   expect((await layerCanvas()).drafts).toEqual({});
+});
+
+// ── 23: an IME's words underlined ────────────────────────────────────────────
+
+// `main`'s editor drew its words in the DOM, and Chromium the underline of CDP's composition
+// (it has no underline spans, so no colour of its own) under the words composed in their fill:
+// a line 1 css px thick at the bottom of their font's box (read on `main`, R5's C7d: the bottom
+// 2 device px of the box at dpr 2, white for a white text, the fill's blue for a blue one, none
+// for a clear fill). Faded with the layer's opacity is reasoned, not read (no look at 30 % was
+// read on `main`): `main`'s editor had that opacity in its own style (TextLayerEl's textStyle,
+// opacity layer.opacity / 100), which fades all it paints. From C5 the editor's fill is clear, and
+// that line with it; from C7d the fill is the line's colour while an IME composes, a highlight
+// drawing all the editor's words clear (TextCanvas's composingIn): Chromium's own line again,
+// laid out by Chromium as the view is zoomed. (An IME whose marks give the line a colour of its
+// own: Chromium draws it in that one, read with AppKit's marked text in C7d's loop 2, not here.)
+// CDP's composition also has Chromium's default composition background (an opaque yellow), over
+// the canvas's glyphs of the words composed, on `main` and here: no glyph of the canvas is read
+// under it.
+// The box of the characters `from` to `from + length` of the editor's words (css px of the
+// page), begun in the node the character `from` is in (a new last line's, not the line break's
+// end): the font's box, the words being one line and not turned.
+const composedBox = (id, from, length) => editorOf(id).evaluate((el, [start, n]) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let at = 0;
+  let begun = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!begun && start < at + node.data.length) { range.setStart(node, start - at); begun = true; }
+    if (begun && start + n <= at + node.data.length) { range.setEnd(node, start + n - at); break; }
+    at += node.data.length;
+  }
+  const { x, y, width, height } = range.getBoundingClientRect();
+  return { x, y, width, height };
+}, [from, length]);
+const near = (data, i, [r, g, b], tolerance) => Math.abs(data[i] - r) <= tolerance && Math.abs(data[i + 1] - g) <= tolerance && Math.abs(data[i + 2] - b) <= tolerance;
+// In `raw` (a shot of `area`): of the columns under `box` (2 device px in from either end),
+// the share with a px of `colour` in the band about its bottom (2 css px above to 1 below),
+// and of those from `from` (css px of the page) to the box; and the px of the accent in it
+// above the band (2 device px in from its top), where the words composed are. `fade`: the
+// line's colour drawn at that alpha, over what the box has under its words (its middle px 4
+// css px above its bottom, under the baseline: CDP's composition background, read as `under`).
+function lineUnder({ data, width }, area, box, line, dpr, from, fade = 1) {
+  const col = (x) => Math.round((x - area.x) * dpr);
+  const bottom = (box.y + box.height - area.y) * dpr;
+  const [y0, y1] = [Math.floor(bottom - 2 * dpr), Math.ceil(bottom + dpr)];
+  const at = (Math.round(bottom - 4 * dpr) * width + Math.round((col(box.x) + col(box.x + box.width)) / 2)) * 4;
+  const below = [data[at], data[at + 1], data[at + 2]];
+  const colour = line.map((c, i) => Math.round(c * fade + below[i] * (1 - fade)));
+  const lined = (x0, x1) => {
+    let n = 0;
+    for (let x = x0; x < x1; x++) {
+      for (let y = y0; y < y1; y++) {
+        if (near(data, (y * width + x) * 4, colour, 40)) { n += 1; break; }
+      }
+    }
+    return x1 > x0 ? n / (x1 - x0) : 0;
+  };
+  let accent = 0;
+  for (let y = Math.round((box.y - area.y) * dpr) + 2; y < y0; y++) {
+    for (let x = col(box.x) + 2; x < col(box.x + box.width) - 2; x++) if (near(data, (y * width + x) * 4, [210, 160, 90], 30)) accent += 1;
+  }
+  return { under: round(lined(col(box.x) + 2, col(box.x + box.width) - 2)), before: round(lined(col(from) + 2, col(box.x) - 2)), accent, colour, below };
+}
+
+test("23: an IME's words are underlined as they are composed, letter by letter, where main's editor had the line and in the text's fill at the layer's opacity (the accent where it is clear), on a new last line too, replacing the words all selected too, zoomed while composing too, no glyph of the editor's drawn; once put in or cancelled, none", async () => {
+  test.setTimeout(90_000);
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const dpr = await dprOf();
+  // While it composes: the editor's fill (computed) and whether the highlight covers all its words.
+  const editorState = () => editorOf("t").evaluate((el) => {
+    const ranges = [...(CSS.highlights.get("af-composing") ?? [])];
+    return { fill: getComputedStyle(el).webkitTextFillColor, all: ranges.length === 1 && ranges[0].toString() === el.textContent, ranges: ranges.length };
+  });
+  // The colour as computed: rgb() where it is opaque.
+  const css = ([r, g, b], a) => (a === 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${a})`);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const COMPOSED = "nihao";
+  try {
+    await caretHidden(true);
+    // Each: [what, its fields, the line's colour, { fade: the layer's opacity, enter: Enter at the end
+    // first, all: its words left all selected as the editor is put up, cancel: the composition
+    // cancelled, not put in, zoom: the view zoomed by it about the words after the second letter }].
+    for (const [look, fields, colour, { fade = 1, enter = false, all = false, cancel = false, zoom = 0 } = {}] of [
+      ["white", {}, [255, 255, 255]],
+      ["blue", { fillColor: "#1e3cb4" }, [30, 60, 180]],
+      ["clear (Ghost)", { fillColor: "transparent", strokeEnabled: true, strokeColor: "#ffffff", strokeWidth: 2 }, [210, 160, 90]],
+      // Faded with the layer, as `main`'s editor would fade it (the layer's opacity in its style:
+      // reasoned, not read on `main`).
+      ["white at 30 %", { opacity: 30 }, [255, 255, 255], { fade: 0.3 }],
+      // A new last line: the words composed replace the editor's last line break (the caret's),
+      // and are underlined whole from their first letter.
+      ["white, after Enter at the end", {}, [255, 255, 255], { enter: true }],
+      // The words all selected, as the editor is put up: the words composed replace them, and are
+      // underlined alone from their first letter.
+      ["white, replacing the words all selected", {}, [255, 255, 255], { all: true }],
+      // Cancelled: CDP's empty composition, which ends it with nothing put in (taken to stand for
+      // an IME's Escape; what an IME sends then was not read). The words as they were, the fill
+      // clear and no highlight left.
+      ["white, cancelled", {}, [255, 255, 255], { cancel: true }],
+      // Zoomed while it composes: the line where Chromium lays the words out at the new size, read
+      // before the next letter. Last: the view stays zoomed.
+      ["white, zoomed ×2 after the second letter", {}, [255, 255, 255], { zoom: 2 }],
+    ]) {
+      await putLayers([text("t", { text: "Hello", ...fields })]);
+      if (all) {
+        await hitBoxOf("t").dblclick();
+        await expect(editorOf("t")).toBeFocused();
+        expect(await editorOf("t").evaluate(() => getSelection().toString()), `${look}: put up, its words all selected`).toBe("Hello");
+      } else await typeIn("t");
+      if (enter) await ctx.window.keyboard.press("Enter");
+      await settled();
+      const before = all ? "" : enter ? "Hello\n" : "Hello";
+      let typed = await hitBoxOf("t").boundingBox();
+      const read = async (n) => {
+        const box = await composedBox("t", before.length, n);
+        const area = around(typed, box, 8);
+        return { box, area, ...lineUnder(await shot(area), area, box, colour, dpr, typed.x, fade) };
+      };
+      const fill = css(colour, fade);
+      const steps = [];
+      let first = null;
+      let zoomed = null;
+      let composing = null;
+      for (let n = 1; n <= COMPOSED.length; n++) {
+        const words = COMPOSED.slice(0, n);
+        await cdp.send("Input.imeSetComposition", { text: words, selectionStart: n, selectionEnd: n });
+        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + words);
+        steps.push(await editorState());
+        if (n === 2 && zoom) {
+          const at = await hitBoxOf("t").boundingBox();
+          const was = (await state()).viewTransform?.scale ?? 1;
+          await zoomAt({ x: at.x + at.width / 2, y: at.y + at.height / 2 }, zoom);
+          await settled();
+          expect((await state()).viewTransform?.scale ?? 1, `${look}: zoomed`).toBeGreaterThan(was * 1.8);
+          typed = await hitBoxOf("t").boundingBox();
+          zoomed = { ...(await editorState()), ...(await read(n)) };
+        }
+        if (n === 1 || n === COMPOSED.length) {
+          await settled();
+          const seen = { ...(await editorState()), ...(await read(n)) };
+          if (n === 1) first = seen;
+          else composing = seen;
+        }
+      }
+      if (cancel) {
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+        await expect(editorOf("t")).toHaveText(before);
+        // Its draft the words as they were, or let go of (the document has them).
+        await expect.poll(async () => (await layerCanvas()).drafts.t ?? before).toBe(before);
+      } else {
+        await cdp.send("Input.insertText", { text: COMPOSED });
+        if (!enter) await expect(editorOf("t")).toHaveText(before + COMPOSED);
+        await expect.poll(async () => (await layerCanvas()).drafts.t ?? "").toBe(before + COMPOSED);
+      }
+      await settled();
+      const done = cancel ? "cancelled" : "put in";
+      const put = { ...(await editorState()), ...lineUnder(await shot(composing.area), composing.area, composing.box, colour, dpr, typed.x, fade) };
+      note(`23 ${look}: the editor's fill and the highlight at each update; the line's columns under the words composed and before them, the accent px over it, at the first letter, zoomed and all; ${done} (dpr ${dpr})`, {
+        steps, first: { ...first, area: undefined }, zoomed: zoomed && { ...zoomed, area: undefined }, composing: { ...composing, area: undefined }, put: { ...put, area: undefined, box: undefined },
+      });
+      expect(steps, `${look}: at each update, the editor's fill the line's colour and all its words drawn clear`).toEqual([...COMPOSED].map(() => ({ fill, all: true, ranges: 1 })));
+      const reads = [["the first letter", first], ...(zoom ? [[`zoomed ×${zoom}, before the next letter`, zoomed]] : []), ["all", composing]];
+      for (const [when, seen] of reads) {
+        expect([seen.fill, seen.all], `${look}, ${when}: the fill the line's colour, the words drawn clear`).toEqual([fill, true]);
+        expect(seen.under, `${look}, ${when}: composing, a line under the words composed`).toBeGreaterThanOrEqual(0.9);
+        expect(seen.before, `${look}, ${when}: composing, none under the words before them`).toBeLessThanOrEqual(0.05);
+        expect(seen.accent, `${look}, ${when}: composing, no glyph in the accent`).toBe(0);
+      }
+      expect([put.fill, put.ranges], `${look}: ${done}, the fill clear, no highlight`).toEqual(["rgba(0, 0, 0, 0)", 0]);
+      expect(put.under, `${look}: ${done}, no line`).toBeLessThanOrEqual(0.05);
+      await ctx.window.keyboard.press("Escape");
+      await expect(editorOf("t")).toHaveCount(0);
+    }
+  } finally {
+    await cdp.detach();
+    await caretHidden(false);
+  }
 });
 
 // The view zoomed by the wheel about `at` (page px) until it is `factor` of the fit, as 184's
@@ -1390,4 +1582,73 @@ test("21: zoomed in, a caret taken past the view's edge (End, a key) scrolls not
   note("21 left against before (RGB)", { ...(await placesOf()), mean: round(apart.mean, 4), max: apart.max, white: whiteOf(left) });
   expect(await placesOf(), "left: nothing scrolled, nothing moved").toEqual(places);
   expect(apart.max, "left as it was").toBe(0);
+});
+
+// ── 22: a misspelt word typed in is not drawn over the canvas's words ────────
+
+// Chromium's spellchecker paints a word it marks misspelt in the editor's `color`, not in its
+// fill: with the colour the accent (C5 to C7c) a misspelt word typed in was drawn in the accent,
+// at the line's size, over the canvas's words (C7c's review: a typed "Hamburgefonstiv", about
+// 17,300 accent px), and at large sizes it cost the canvas its own glyphs at each key (G16). Its
+// red marker is its own colour, and stays. The px of each in a picture: the marker's (r over
+// 150, g and b under 120) and the accent's (each channel within 30 of 210, 160, 90), which
+// neither the words (white), the photo (grey) nor their edges have. The marker is held on
+// macOS (the system's spellchecker); elsewhere noted (one may have no dictionary).
+function marksOf({ data }) {
+  const out = { marker: 0, accent: 0 };
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    if (r > 150 && g < 120 && b < 120) out.marker += 1;
+    else if (Math.abs(r - 210) <= 30 && Math.abs(g - 160) <= 30 && Math.abs(b - 90) <= 30) out.accent += 1;
+  }
+  return out;
+}
+const MARKER_WAIT_MS = 10_000;
+
+test("22: a misspelt word typed in is not drawn in the accent over the canvas's words; the spellchecker's marker under it stays", async () => {
+  await openEditorOn(ctx.window, photo);
+  await openTool(ctx.window, "text");
+  const dpr = await dprOf();
+  await putLayers([text("t", { text: "Hello" })]);
+  try {
+    await caretHidden(true);
+    await typeIn("t");
+    // A word no dictionary has, and a space: the spellchecker checks a word once it is ended.
+    await ctx.window.keyboard.type(" Hamburgefonstiv ");
+    await ctx.window.mouse.move(2, 2);
+    await settled();
+    expect((await layerCanvas()).drafts).toEqual({ t: "Hello Hamburgefonstiv " });
+    // The colour the spellchecker paints a word it marks in, clear: held whether a marker comes or not.
+    expect(await editorOf("t").evaluate((el) => getComputedStyle(el).color), "the editor's colour clear").toBe("rgba(0, 0, 0, 0)");
+    const box = await hitBoxOf("t").boundingBox();
+    const area = around(box, box, 6);
+    // The marker waited for: the spellchecker answers in its own time (macOS's, read: under 0.2 s).
+    const start = Date.now();
+    let marks = marksOf(await shot(area));
+    while (!marks.marker && Date.now() - start < MARKER_WAIT_MS) {
+      await ctx.window.waitForTimeout(200);
+      marks = marksOf(await shot(area));
+    }
+    const waited = Date.now() - start;
+    await settled();
+    const after = marksOf(await shot(area));
+    // The spellchecker as the window's session has it, and the system's release: what to go by where no marker comes.
+    const spellchecker = await ctx.app.evaluate(({ BrowserWindow }) => {
+      const session = (BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0])?.webContents.session;
+      return session ? { enabled: session.isSpellCheckerEnabled(), languages: session.getSpellCheckerLanguages() } : null;
+    });
+    note(`22 typed in, the misspelt word's marks (${process.platform} ${os.release()}, dpr ${dpr})`, { seen: marks, waited, after, area, spellchecker });
+    if (process.platform === "darwin") {
+      expect(marks.marker, `the spellchecker's marker under the misspelt word, within ${MARKER_WAIT_MS} ms`).toBeGreaterThan(0);
+      expect(after.marker, "and still there").toBeGreaterThan(0);
+    } else {
+      note("22 the spellchecker's marker seen", marks.marker > 0);
+    }
+    expect(marks.accent, "no accent glyph px as the marker is put").toBe(0);
+    expect(after.accent, "nor after").toBe(0);
+    await ctx.window.keyboard.press("Escape");
+    await expect(editorOf("t")).toHaveCount(0);
+  } finally {
+    await caretHidden(false);
+  }
 });
