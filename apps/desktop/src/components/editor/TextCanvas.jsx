@@ -17,6 +17,7 @@ import { togglesSelection } from "./state/useLayerSelection";
 import { textFill } from "./render/layerRaster";
 import { CLEAR_FILL_MOST, fillNearlyClear } from "./render/editedLook";
 import { hexToRgba } from "./render/canvasHelpers";
+import { attachTypingUndo } from "./typingUndo";
 
 // A sticker's shape { w, h }: its picture's, decoded (an <img> or null), and until it is
 // the size it was put there with (pictureShapeOf), as the save and the layout have it.
@@ -207,6 +208,10 @@ function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
     sel.addRange(range);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // mount only
+
+  // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the focus: a run of typing a press, and not
+  // another field's step but in the cases typingUndo.js names. Its listeners go with it.
+  useEffect(() => attachTypingUndo(ref.current), []);
 
   return (
     <div
