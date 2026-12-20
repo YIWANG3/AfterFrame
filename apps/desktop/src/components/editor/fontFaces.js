@@ -129,7 +129,10 @@ export function loadedIn(faces, text, { weight = 400, italic = false, family } =
 // loaded stays loaded, so a letter found loaded in a family, weight and style is so again
 // while the page has the same faces, and it has them while it has as many and still has
 // the first of them. The page's faces come from its stylesheets (the app adds none from
-// script), and Chromium makes all of them anew, not loaded, when a sheet with faces
+// script; the one bundled code that would is maplibre-gl's, for a map style's font-faces,
+// which PhotoMap's style has none of: a style with some would add faces from script, and a
+// swap of as many that kept the first face would go unseen here), and Chromium makes all
+// of them anew, not loaded, when a sheet with faces
 // changes or goes, or is added before another (a dev server's update of index.css,
 // Tailwind's part of it too); a sheet added after the others only adds its own (Chromium
 // 150). The set's events come too late to tell: none comes when a sheet changes, and the

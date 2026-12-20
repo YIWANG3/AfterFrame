@@ -277,9 +277,15 @@ describe("what the page's font check found loaded, kept", () => {
     expect(fontLoaded("non", OUTFIT)).toBe(true);
     expect(fonts.walks).toBe(1);
     expect(fontLoaded("Canon EOS", OUTFIT)).toBe(true);
+    // What a walk finds is added to what was kept, not put in its place: a text of other
+    // letters, then one of the first letters again, walks only for the other letters (C7f's
+    // verify: kept letters replaced by the last text's passed every other test).
+    expect(fontLoaded("R5 II", OUTFIT)).toBe(true);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    expect(fonts.walks).toBe(3);
     expect(fontLoaded("Canon", { ...OUTFIT, weight: 700 })).toBe(false);
     expect(fontLoaded("Canon", { ...OUTFIT, weight: 700 })).toBe(false);
-    expect(fonts.walks).toBe(4);
+    expect(fonts.walks).toBe(5);
     // Of the texts typing() asks of, many are answered without a walk.
     expect(typing(7).kept).toBeGreaterThan(500);
     // A set that cannot say how many faces it has is walked each time.
