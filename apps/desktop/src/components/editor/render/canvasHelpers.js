@@ -7,18 +7,33 @@ import { exportExtension, mimeForExport } from "../../../../shared/formats.mjs";
 
 const PREVIEW_MAX_EDGE = 2200;
 
+// The most a canvas the editor keeps for a while is given, on a side and in all (R5's C4b,
+// audit R5D-16): the artboard's backing on screen (artboardBacking.js) and each layer's
+// picture (layerCompositor.js, R5's plan 丙13); past them it is drawn stretched. The layer
+// canvas's own (stageLattice.js LAYER_CANVAS_PIXELS, of the viewport) is a budget of its own.
+export const MAX_CANVAS_EDGE = 4096;
+export const MAX_CANVAS_PIXELS = 16e6;
+
+/** The alpha hexToRgba paints `color` at when asked for `alpha`, on the scale it is given
+ *  in (0 to 1, or a layer's 0 to 100): none for "transparent", else `alpha`. What decides
+ *  by how clear a colour is drawn reads it here (layerRaster's textFill, R5), so that it
+ *  and the paint agree. */
+export function paintedAlpha(color, alpha) {
+  return color === "transparent" ? 0 : alpha;
+}
+
 export function hexToRgba(hex, alpha = 1) {
   // "transparent" is a legal fillColor (the Ghost preset, textState.js): no colour at
-  // any alpha. Parsed as hex it would be rgba(NaN,…), which the browser drops; black at
-  // `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters black on the stage
-  // and in the saved file.
-  if (hex === "transparent") return "rgba(0,0,0,0)";
-  if (!hex) return `rgba(0,0,0,${alpha})`;
+  // any alpha (paintedAlpha). Parsed as hex it would be rgba(NaN,…), which the browser
+  // drops; black at `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters
+  // black on the stage and in the saved file.
+  const a = paintedAlpha(hex, alpha);
+  if (!hex || hex === "transparent") return `rgba(0,0,0,${a})`;
   const h = String(hex).replace("#", "");
   const r = parseInt(h.substring(0, 2), 16);
   const g = parseInt(h.substring(2, 4), 16);
   const b = parseInt(h.substring(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
+  return `rgba(${r},${g},${b},${a})`;
 }
 
 // Parse a CSS color (#rgb / #rrggbb / #rrggbbaa / rgb() / rgba()) into
@@ -111,16 +126,22 @@ export function gradientToCss(g, opts) {
   return `linear-gradient(${g?.angle ?? 180}deg, ${list})`;
 }
 
-// Canvas fillStyle for an angled linear gradient across a WxH box — one home
-// for the angle→vector math (0deg = up, CSS convention) shared by text fills,
-// the border background, overlay layers and the save path. Accepts either
-// gradient shape (see gradientStops).
-export function angledLinearGradient(ctx, g, W, H, opts) {
-  const angle = g?.angle ?? 180;
+// A canvas linear gradient at a CSS angle (0deg = up, 90deg = right: along (sin θ,
+// -cos θ)) across a W×H box centred on (cx, cy), edge to edge as CSS draws one, no
+// stops yet: the one home for the angle→vector math, shared by the border background,
+// overlay layers and a text's fill, stroke and background (layerRaster.js; R5's C4b,
+// audit CR-2), on the stage and in the save.
+export function angledGradientAbout(ctx, angle, W, H, cx, cy) {
   const rad = (angle * Math.PI) / 180;
   const dx = Math.sin(rad), dy = -Math.cos(rad);
   const half = (Math.abs(dx) * W + Math.abs(dy) * H) / 2;
-  const grad = ctx.createLinearGradient(W / 2 - dx * half, H / 2 - dy * half, W / 2 + dx * half, H / 2 + dy * half);
+  return ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+}
+
+// Canvas fillStyle for an angled linear gradient across a WxH box (angledGradientAbout,
+// centred on it), 180deg by default. Accepts either gradient shape (see gradientStops).
+export function angledLinearGradient(ctx, g, W, H, opts) {
+  const grad = angledGradientAbout(ctx, g?.angle ?? 180, W, H, W / 2, H / 2);
   for (const s of gradientStops(g, opts)) grad.addColorStop(s.pos, hexToRgba(s.color, s.opacity));
   return grad;
 }
@@ -247,10 +268,16 @@ export const IN_MEMORY = { willReadFrequently: true };
 /** A canvas to draw on `ctx` from, kept where ctx's own canvas is: one on the
  *  GPU drawn on one in memory would have to be read back first. */
 export function scratchCanvas(ctx, width, height) {
+  return scratchCanvasWith(ctx.getContextAttributes?.(), width, height);
+}
+
+/** The same, for a context whose options are `attrs` (getContextAttributes()'s), by one
+ *  that has not got the context itself (layerRaster.rasterLayer). */
+export function scratchCanvasWith(attrs, width, height) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext("2d", ctx.getContextAttributes?.()?.willReadFrequently ? IN_MEMORY : undefined);
+  canvas.getContext("2d", attrs?.willReadFrequently ? IN_MEMORY : undefined);
   return canvas;
 }
 

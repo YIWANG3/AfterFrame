@@ -10,7 +10,7 @@ import { RotateCcw, Unlink } from "lucide-react";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
 import { keyboardFocused } from "../../../ui/layers";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "../layerStack";
-import { getBgPadding } from "../textState";
+import { fontWeightOf, getBgPadding } from "../textState";
 import { Section, FieldCell, SegGroup, PairedFields } from "./controls";
 import FontSelect, { WeightSelect } from "./FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
@@ -111,7 +111,7 @@ export default function LayerInspector({
             <FontSelect value={current.fontFamily} onChange={(f) => update(current.id, { fontFamily: f })} />
           </div>
           <div className="flex w-24 flex-none">
-            <WeightSelect value={current.fontWeight ?? (current.bold ? 700 : 400)} onChange={(w) => update(current.id, { fontWeight: w, bold: w >= 600 })} />
+            <WeightSelect value={fontWeightOf(current)} onChange={(w) => update(current.id, { fontWeight: w, bold: w >= 600 })} />
           </div>
         </div>
         {/* Decoration + case toggles — one segmented row; case cells

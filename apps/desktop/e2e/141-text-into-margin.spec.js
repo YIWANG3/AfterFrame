@@ -45,9 +45,11 @@ const call = (name, ...args) => window().evaluate(([n, a]) => window.__afterfram
 const state = () => call("getState");
 const documentNow = () => call("getDocument");
 const viewport = () => window().locator("[data-editor-viewport='true']");
-// A layer as the stage draws it: the wrapper, and what is drawn in it.
-const wrapper = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`);
+// A layer's hit box on the stage (R5's C4: the layer canvas draws it under that).
 const drawn = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
+// Whether the stage hides it behind the subject (getLayerMask: the layer canvas's
+// occlusion; before R5's C4 the wrapper's CSS mask).
+const masked = (id) => call("getLayerMask", id).then((mask) => !!mask);
 const templates = () => window().evaluate(() => window.mediaWorkspace.listFrameTemplates());
 
 // The document's parts: the artboard, the photo on it and what is attached to the photo,
@@ -159,7 +161,8 @@ async function expectBelowPhoto(id, { photo: p }, label) {
 
 // What the page drew of `id` at every frame from now on: how many of it, where the middle
 // of the first is and how large it is, and whether that is the element it was drawn by
-// when this began.
+// when this began; and the layer canvas's nodes of it (R5's C4), the middle of each that
+// was drawn.
 async function watchFrames(id) {
   await window().evaluate((watched) => {
     const seen = { frames: [], on: true };
@@ -169,8 +172,10 @@ async function watchFrames(id) {
       if (!seen.on) return;
       const now = all();
       const box = now[0]?.querySelector(":scope > div")?.getBoundingClientRect();
+      const nodes = window.__afterframeTest.getLayerCanvas()?.nodes.filter((node) => node.id === watched && node.drawn) ?? [];
       seen.frames.push({
         count: now.length, same: now[0] === first, at: box ? [box.x + box.width / 2, box.y + box.height / 2] : null, size: box ? [box.width, box.height] : null,
+        canvas: nodes.map(({ box: b }) => (b ? [b.x + b.width / 2, b.y + b.height / 2] : null)),
       });
       requestAnimationFrame(tick);
     };
@@ -214,7 +219,7 @@ test("half over the margin a text is the photo's and drawn as before, behind the
   await open();
   const screen = await withMargin();
   await put([words()]);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
 
   // Its middle off the photo, and a quarter of it still on it: by what is drawn, not its middle.
   const { height } = await drawn("words").boundingBox();
@@ -225,7 +230,7 @@ test("half over the margin a text is the photo's and drawn as before, behind the
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z).toBe(0.5);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
 });
 
 test("wholly in the margin a text is the artboard's: drawn once at every frame where the pointer has it, among the artboard's, in front, and one undo puts it back", async () => {
@@ -281,6 +286,11 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(seen.length).toBeGreaterThan(settled.length);
   expect(seen.filter(({ count, at }) => count !== 1 || !at), "frames without it once").toEqual([]);
   expect(seen.filter(({ same }) => !same), "frames where it is drawn by another element").toEqual([]);
+  // The layer canvas drew it once at every frame, its middle where its hit box's is (R5's
+  // plan 4.4: in the commit the hit box moves in).
+  const offCanvas = seen.map(({ at, canvas }, i) => (canvas.length !== 1 || !canvas[0] ? `frame ${i}: drawn ${canvas.length} times`
+    : Math.hypot(canvas[0][0] - at[0], canvas[0][1] - at[1]) > 1 ? `frame ${i}: its middle ${canvas[0].map((v) => v.toFixed(2))} on the canvas, ${at.map((v) => v.toFixed(2))} its hit box's` : null)).filter(Boolean);
+  expect(offCanvas, "frames where the layer canvas has it not once, or not where its hit box is").toEqual([]);
   const [w0, h0] = seen[0].size;
   expect(seen.filter(({ size: [w, h] }) => Math.abs(w - w0) > 1 || Math.abs(h - h0) > 1), "frames where it is drawn at another size").toEqual([]);
   for (const [i, { at: [ax, ay] }] of seen.entries()) {
@@ -303,7 +313,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(attachedIn(doc, "words")).toBeNull();
   expect(ownIn(doc, "words")).toMatchObject({ type: "text", text: "Margin" });
   expect(ownIn(doc, "words").occlusion ?? null, "nothing is behind the subject on the artboard").toBeNull();
-  await expect(wrapper("words")).toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(false);
 
   // What is on the artboard, the margin's one item.
   expect(s.artboardLayers.map(({ id }) => id)).toEqual(["words"]);
@@ -315,7 +325,7 @@ test("wholly in the margin a text is the artboard's: drawn once at every frame w
   expect(back.attachedLayers).toEqual(["words", "sticker"]);
   expect(isOwnOnBoard(back, "words")).toBe(false);
   expect(back.artboardLayers, "nothing in the margin").toEqual([]);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
 });
 
 test("dragged back wholly onto the photo, a text that came off it is the photo's again, as deep as it was; half on it, not yet; and so once the margins are gone", async () => {
@@ -331,13 +341,13 @@ test("dragged back wholly onto the photo, a text that came off it is the photo's
   let s = await step(() => dragTo("words", { x: screen.photo.x + screen.photo.w / 2, y: screen.photo.y + screen.photo.h - height / 4 }));
   expect(s.attachedLayers).toEqual([]);
   expect(isOwnOnBoard(s, "words")).toBe(true);
-  await expect(wrapper("words")).toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(false);
 
   s = await step(() => dragTo("words", photoMiddle(screen)));
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
   expect(s.artboardLayers.map(({ id }) => id)).not.toContain("words");
 
   // Into the margin again, and the margin taken away: pinned to the artboard's bottom, it is
@@ -406,7 +416,7 @@ test("into the margin and back in one drag is no step: the photo's text as it wa
   expect([s.historyIndex, s.historyLength]).toEqual([before.historyIndex, before.historyLength]);
   expect(await documentNow()).toEqual(was);
   expect(s.attachedLayers).toEqual(["words"]);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
 });
 
 test("where a template has no margins nothing goes off the photo", async () => {
@@ -501,7 +511,7 @@ test("through the bar and on past the artboard's edge in one drag a text is the 
   expect(s.attachedLayers).toEqual(["words"]);
   expect(isOwnOnBoard(s, "words")).toBe(false);
   expect(attachedIn(await documentNow(), "words")?.occlusion?.z, "as deep as it was").toBe(0.5);
-  await expect(wrapper("words")).not.toHaveCSS("mask-image", "none");
+  await expect.poll(() => masked("words")).toBe(true);
   expect(s.artboardLayers.map(({ id }) => id), "what is on the artboard, without it").toEqual(counted);
 
   await window().keyboard.press("ControlOrMeta+z");

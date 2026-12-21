@@ -15,6 +15,9 @@ import { EXIF, envOf } from "./doc/testing/todaysFrame";
 import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
+import { depthPlacement } from "./render/depthProjection";
+import { drawablesOf } from "./render/drawables";
+import { drawLayersOnCanvas } from "./render/drawLayers";
 import { lastEncode } from "./render/encodeCanvas";
 import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
@@ -222,6 +225,16 @@ describe("the crop", () => {
     expect(api.getState().layersPanel).toEqual({ open: true, shown: true });
     api.setLayersPanel(false);
     expect(setLayersPanel).toHaveBeenCalledWith(false);
+  });
+
+  // R5's C5b: where the output is drawn on the stage, and the lattice it is drawn on: copies.
+  it("has where the stage draws the output and its lattice, or none of them with it off", () => {
+    expect(opened().getState()).toMatchObject({ stageRect: null, stageLattice: null });
+    const stageRect = { x: 120.5, y: 40, width: 935.5, height: 691.5, W: 1871, H: 1383, exact: true };
+    const stageLattice = { W: 1871, H: 1383, density: 2, exact: true, settled: true, width: 1871 };
+    const state = opened({ stageRect, stageLattice }).getState();
+    expect(state).toMatchObject({ stageRect, stageLattice });
+    expect(state.stageLattice).not.toBe(stageLattice);
   });
 
   it("is nowhere before the photo is opened and the stage measured", () => {
@@ -807,22 +820,27 @@ describe("the thumbnails made", () => {
 
 describe("the stage's picture of the photo", () => {
   it("getPlanCanvas is the photo's canvas without a frame, the raster or the preview drawn on it, with the draws counted", () => {
-    const draws = { planDrawsRef: ref({ draws: 3, lastDrawMs: 2.5 }) };
+    const counted = { draws: 3, lastDrawMs: 2.5, windowDraws: 0, lastWindowMs: null };
+    const draws = { planDrawsRef: ref(counted) };
     expect(photo(draws).getPlanCanvas())
-      .toEqual({ draws: 3, lastDrawMs: 2.5, tier: "roi", key: "box", settled: true, width: 1200, height: 350, failed: false });
+      .toEqual({ ...counted, tier: "roi", key: "box", settled: true, width: 1200, height: 350, window: null, failed: false });
     expect(photo({ ...draws, drawn: { ...PREVIEW_DRAWN, settled: false } }).getPlanCanvas())
-      .toEqual({ draws: 3, lastDrawMs: 2.5, tier: "preview", key: "preview|1", settled: false, width: 2200, height: 1100, failed: false });
+      .toEqual({ ...counted, tier: "preview", key: "preview|1", settled: false, width: 2200, height: 1100, window: null, failed: false });
     // The split tool: the photo's canvas is there, hidden.
     const hidden = photo({ drawn: PREVIEW_DRAWN, style: { visibility: "hidden" } });
     expect(hidden.getPlanCanvas())
-      .toEqual({ draws: 0, lastDrawMs: null, tier: null, key: null, settled: false, width: null, height: null, failed: false });
+      .toEqual({ draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null, tier: null, key: null, settled: false, width: null, height: null, window: null, failed: false });
     // A plan that threw: the last good one is drawn.
     expect(photo({ planView: { failed: true } }).getPlanCanvas()).toMatchObject({ tier: "roi", failed: true });
   });
 
-  it("getPlanCanvas is the artboard as it is drawn in a frame, nothing before it is", () => {
-    expect(artboard().getPlanCanvas())
-      .toEqual({ draws: 0, lastDrawMs: null, tier: "preview", key: "plain", settled: true, width: 1200, height: 1000, failed: false });
+  it("getPlanCanvas is the artboard as it is drawn in a frame, nothing before it is, and its window past its caps", () => {
+    expect(artboard().getPlanCanvas()).toEqual({
+      draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null, tier: "preview", key: "plain", settled: true, width: 1200, height: 1000,
+      window: null, failed: false,
+    });
+    const window = { x: 10, y: 20, width: 300, height: 200, settled: false };
+    expect(artboard({ ...DRAWN, settled: false, window }).getPlanCanvas()).toMatchObject({ settled: false, window });
     expect(artboard({ ...DRAWN, tier: "roi", settled: false }).getPlanCanvas()).toMatchObject({ tier: "roi", settled: false });
     expect(artboard(null).getPlanCanvas()).toMatchObject({ tier: null, key: null, settled: false, width: null });
   });
@@ -857,14 +875,15 @@ describe("the stage's picture of the photo", () => {
     });
 
     // The editor on a 1200 × 800 photo with `state`, the preview half as large, in a frame
-    // where `template` is one; `patch` over the handles.
-    function stage({ state = TURNED, template = null, patch = {} } = {}) {
+    // where `template` is one, with `layers` on the photo; `patch` over the handles.
+    function stage({ state = TURNED, template = null, layers = null, patch = {} } = {}) {
       let view = { zoom: 1 };
       const edits = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => FRAME_ENV });
       edits.setPhoto({ s1: S1, source: { assetId: 7, path: "/a.jpg" } });
       edits.setBaseline(BASE_STATE);
       edits.record(state);
       if (template) edits.applyTemplate(componentFromBuiltin({ id: template }), { exif: EXIF["Canon R5"] });
+      if (layers) edits.commitLayers(layers);
       const turned = state.quarterTurns % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
       const handles = {
         lutTool: { testApi: {}, shown: false, strength: 1 }, stickerTool: { testApi: {} },
@@ -878,6 +897,7 @@ describe("the stage's picture of the photo", () => {
         // The stage's draft: of the preview, and of the sharp raster where one is asked for.
         stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
         palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
+        blobs: edits.blobs,
         ...patch,
       };
       return { api: buildEditorTestApi(handles, () => handles), doc: edits.live.doc, layout: handles.layoutRef.current };
@@ -995,6 +1015,234 @@ describe("the stage's picture of the photo", () => {
       await expect(api.renderPreviewAt(0.25, { tier: "roi" })).rejects.toThrow(/no sharp raster/);
       await expect(api.renderPreviewAt(0.25, { tier: "preview", raw: true })).rejects.toThrow(/raw/);
       await expect(api.renderPreviewAt(0.25, { tier: "sharp" })).rejects.toThrow(/tier is/);
+    });
+
+    // R5's C0: with `layers`, what a save draws over the photo, of the same plan; from C2
+    // by a compositor of its own (layerCompositor.js), which makes each node's picture
+    // before it places them all: the same words on the same canvases, in another order.
+    // The words drawn and the fonts set for them on canvases of their own: [method, ...args]
+    // each, in order.
+    const WORDY = new Set(["fillText", "font"]);
+    const texts = () => rec.log.filter(([, method]) => WORDY.has(method)).map(([, ...call]) => call);
+    const WORDS = [
+      createDefaultLayer({ id: "near", text: "Near", x: 0.3, y: 0.4, fontSize: 90 }),
+      createDefaultLayer({ id: "far", text: "Far away", x: 0.6, y: 0.7, fontSize: 60, align: "left" }),
+    ];
+    // Each canvas's words and fonts in `log`, but `but`'s, the canvas named as any: a
+    // picture of a layer's.
+    function wordsOn(log, but) {
+      const on = new Map();
+      for (const [name, method, ...args] of log) {
+        if (!WORDY.has(method) || name === but) continue;
+        if (!on.has(name)) on.set(name, []);
+        on.get(name).push([method, ...args]);
+      }
+      return [...on.values()].filter((calls) => calls.some(([method]) => method === "fillText")).map((calls) => JSON.stringify(calls)).sort();
+    }
+    // The calls on `ctx` (a context's name) in `log`, a canvas named as any.
+    const callsOn = (log, ctx) => log.filter(([name]) => name === ctx)
+      .map(([, ...call]) => call.map((v) => (typeof v === "string" && /^c\d+$/.test(v) ? "a canvas" : v)));
+    // What drawLayersOnCanvas draws of the plan's drawables on a canvas of W × H: the
+    // pictures' words and fonts (wordsOn), and its calls on the canvas; taken off the log
+    // again (its scratch canvases are made on the global document, the log's).
+    function savesDrawing(plan, W, H) {
+      const from = rec.log.length;
+      const canvas = document.createElement("canvas");
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext("2d");
+      drawLayersOnCanvas(ctx, W, H, drawablesOf(plan, {}).map(({ layer }) => layer), new Map());
+      const log = rec.log.slice(from);
+      rec.log.length = from;
+      const target = `${rec.nameOf(canvas)}.ctx`;
+      return { words: wordsOn(log, target), onTarget: callsOn(log, target) };
+    }
+    // renderPreviewAt's: its canvas is the one the last layer is put back on (restore);
+    // the layers are the last calls on it.
+    function previewsDrawing() {
+      const target = rec.log.findLast(([name, method]) => /^c\d+\.ctx$/.test(name) && method === "restore")[0];
+      return { words: wordsOn(rec.log, target), onTarget: callsOn(rec.log, target) };
+    }
+
+    it("draws no layers unless asked, and with layers the plan's drawables over the photo, as a save draws them", async () => {
+      const { api, doc, layout } = stage({ layers: WORDS });
+      await api.renderPreviewAt(0.5);
+      expect(texts()).toEqual([]);
+      rec.log.length = 0;
+      const got = await api.renderPreviewAt(0.5, { layers: true });
+      const plan = viewOf(doc, layout, 0.5);
+      expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
+      const save = savesDrawing(plan, plan.size.w, plan.size.h);
+      expect(save.words.join()).toMatch(/"Near".*"Far away"|"Far away".*"Near"/);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      // On the canvas: the calls a save makes there, after the photo's.
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
+      const order = rec.log.filter(([, method]) => method === "drawImage" || method === "fillText").map(([, method, what]) => (method === "fillText" ? "text" : what));
+      expect(order[0]).toBe("source");
+    });
+
+    it("in a frame draws the layers stretched to the artboard drawn, as large as the stage's picture", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id", layers: WORDS });
+      const plan = viewOf(doc, layout, 1);
+      const got = await api.renderPreviewAt(0.25, { layers: true });
+      const [W, H] = [Math.round(plan.size.w * 0.25), Math.round(plan.size.h * 0.25)];
+      expect([got.width, got.height]).toEqual([W, H]);
+      const save = savesDrawing(plan, W, H);
+      expect(save.words.join()).toMatch(/"Near"/);
+      expect(save.words.join()).toMatch(/"Far away"/);
+      // At the size of the artboard drawn: not the plan's (scale 1), whose fonts are 4 times as large.
+      expect(savesDrawing(plan, plan.size.w, plan.size.h).words).not.toEqual(save.words);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
+    });
+
+    // R5's C5b: at a width (`width`), the framed stage's own plan there, the export's lattice
+    // at W, drawn one to one; at or past the photo's own width the scale path at W / own.
+    const viewAtWidth = (doc, layout, W) => planDocument(doc, layout, { kind: "view", width: W }, { sources: { [photoOf(doc).source.sid]: S1 } });
+
+    it("in a frame at a width draws the stage's own plan there, one to one, not stretched", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id" });
+      const own = viewOf(doc, layout, 1).size.w;
+      const W = Math.floor(own * 0.6);
+      const plan = viewAtWidth(doc, layout, W);
+      const got = await api.renderPreviewAt(null, { width: W });
+      expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
+      expect(plan.size.w).toBe(W);
+      // The photo where the width's plan puts it, in its own px: no scale between.
+      const { place } = imageOf(plan);
+      expect(drawn().find(([what]) => what === "plain")).toEqual(["plain", 0, 0, 300, 240, place.x, place.y, place.w, place.h]);
+      expect(drawn().filter(([what]) => what === "plain")).toHaveLength(1);
+    });
+
+    it("at a width draws its layers on the width's plan, as a save at that width draws them", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id", layers: WORDS });
+      const W = Math.floor(viewOf(doc, layout, 1).size.w * 0.6);
+      const plan = viewAtWidth(doc, layout, W);
+      const got = await api.renderPreviewAt(null, { width: W, layers: true });
+      expect([got.width, got.height]).toEqual([plan.size.w, plan.size.h]);
+      const save = savesDrawing(plan, plan.size.w, plan.size.h);
+      expect(save.words.join()).toMatch(/"Near"/);
+      const preview = previewsDrawing();
+      expect(preview.words).toEqual(save.words);
+      expect(preview.onTarget.slice(-save.onTarget.length)).toEqual(save.onTarget);
+    });
+
+    it("at or past the photo's own width draws the scale path at W / own, and a width asks for a frame, whole px and no scale", async () => {
+      const { api, doc, layout } = stage({ template: "bar-id" });
+      const own = viewOf(doc, layout, 1).size.w;
+      const W = own + 40;
+      const got = await api.renderPreviewAt(null, { width: W });
+      const atWidth = rec.log.slice();
+      rec.log.length = 0;
+      const scaled = await api.renderPreviewAt(W / own);
+      expect(got).toEqual(scaled);
+      const draws = (log) => log.filter(([, method]) => method === "drawImage").map(([, , ...call]) => call);
+      expect(draws(atWidth)).toEqual(draws(rec.log));
+      await expect(stage().api.renderPreviewAt(null, { width: 300 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(0.5, { width: 300 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(null, { width: 300.5 })).rejects.toThrow(/a width is whole px/);
+      await expect(api.renderPreviewAt(null, { width: 0 })).rejects.toThrow(/a width is whole px/);
+    });
+
+    // R5's C4b (audit R5H-1): where the stage has the output with no frame, a part of a px
+    // past a whole one: the photo stretched over that box, and the layers drawn for a target
+    // there, at its size. The layers are the stage's nodes (the view plan at the photo's own
+    // size), not the plan at the scale's: that one sizes them for a target round(310.4) px
+    // wide, 310.4 / 310 apart (184 #3 on CI's Windows).
+    it("with `at`, draws the photo and the layers where the stage has the output, a part of a px and all", async () => {
+      const { api, doc, layout } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      const at = { x: 0.52, y: 0.45, width: 310.4, height: 248.3 };
+      const plan = viewOf(doc, layout, 1);
+      rec.log.length = 0;
+      const got = await api.renderPreviewAt(at.width / 300, { layers: true, at });
+      expect([got.width, got.height]).toEqual([311, 249]);
+      // The photo drawn at the plan's scale, then stretched over the box.
+      const target = previewsDrawing();
+      expect(target.onTarget.find(([method]) => method === "drawImage")).toEqual(["drawImage", "a canvas", 0.52, 0.45, 310.4, 248.3]);
+      // The words a save draws on a target of the output's size.
+      const save = savesDrawing(plan, at.width, at.height);
+      expect(save.words.join()).toMatch(/"Near".*"Far away"|"Far away".*"Near"/);
+      expect(target.words).toEqual(save.words);
+      // The plan at the scale's nodes, drawn there, are not the stage's.
+      expect(savesDrawing(viewOf(doc, layout, at.width / 300), at.width, at.height).words).not.toEqual(save.words);
+    });
+
+    it("says what `at` is where it is given in a frame or out of its range", async () => {
+      await expect(stage({ template: "bar-id" }).api.renderPreviewAt(0.25, { at: { x: 0, y: 0, width: 10, height: 10 } })).rejects.toThrow(/without a frame/);
+      const { api } = stage();
+      await expect(api.renderPreviewAt(0.5, { at: { x: 1, y: 0, width: 10, height: 10 } })).rejects.toThrow(/\[0, 1\)/);
+      await expect(api.renderPreviewAt(0.5, { at: { x: 0, y: -0.1, width: 10, height: 10 } })).rejects.toThrow(/\[0, 1\)/);
+      await expect(api.renderPreviewAt(0.5, { at: { x: 0, y: 0, width: 0, height: 10 } })).rejects.toThrow(/above 0/);
+    });
+
+    it("has no layers in the preview's own pixels", async () => {
+      const { api } = stage({ state: { ...TURNED, freeAngle: 0 }, layers: WORDS });
+      await expect(api.renderPreviewAt(null, { tier: "preview", raw: true, layers: true })).rejects.toThrow(/without the layers/);
+    });
+
+    // drawLayersAt's compositor does what canvas2d's paintLayers does (it is not the
+    // executor), on a canvas the node's size (R5's C2; paintLayers' is the target's): one
+    // behind the subject placed there, what the field hides taken away by the plan's depth
+    // matrix and clip, scaled from the plan's px to the target's and moved to the canvas's
+    // corner, then drawn onto the target at that corner; one in front straight onto it.
+    it("draws a layer behind the subject on a canvas its size and takes away what the depth hides, as paintLayers", async () => {
+      const field = { canvas: rec.document.createElement("canvas"), fw: 8, fh: 6 };
+      const behind = createDefaultLayer({ id: "behind", text: "Behind", x: 0.4, y: 0.5, fontSize: 90, zPosition: 0.5 });
+      const { api, doc, layout } = stage({ template: "bar-id", layers: [WORDS[0], behind], patch: { depthField: field } });
+      const plan = viewOf(doc, layout, 1);
+      const depth = imageOf(plan).masks?.depth;
+      expect(depth?.matrix, "the plan has the photo's depth").toBeTruthy();
+      rec.log.length = 0;
+      const got = await api.renderPreviewAt(0.25, { layers: true });
+      const [kx, ky] = [got.width / plan.size.w, got.height / plan.size.h];
+      const out = rec.log.filter(([, method, value]) => method === "globalCompositeOperation" && value === "destination-out");
+      expect(out.length, "one layer taken away from").toBe(1);
+      const alone = out[0][0];
+      const canvas = alone.replace(/\.ctx$/, "");
+      // Smaller than the target, and let go of after (releaseCanvasImage).
+      const [w, h, ...after] = rec.log.filter(([on, side]) => on === canvas && (side === "width" || side === "height")).map(([, , v]) => v);
+      expect(after).toEqual([0, 0]);
+      expect(w * h).toBeLessThan(got.width * got.height);
+      // Drawn onto the target once, at a whole px: its corner.
+      const onto = rec.log.filter(([, method, what]) => method === "drawImage" && what === canvas);
+      expect(onto).toHaveLength(1);
+      const [x0, y0] = onto[0].slice(3);
+      expect(Number.isInteger(x0) && Number.isInteger(y0)).toBe(true);
+      const on = rec.log.filter(([name]) => name === alone);
+      const { x, y, width, height } = depth.clip;
+      expect(on.find(([, method]) => method === "rect").slice(2).map((v) => +v.toFixed(9)))
+        .toEqual([x * kx - x0, y * ky - y0, width * kx, height * ky].map((v) => +v.toFixed(9)));
+      const placement = depthPlacement(field, depth.s1 ?? imageOf(plan).s1);
+      const matrix = affine.toCanvas(affine.mul(affine.translate(-x0, -y0), affine.scale(kx, ky), depth.matrix, placement));
+      const turned = on.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
+      expect(turned.at(-1).map((v) => +v.toFixed(9))).toEqual(matrix.map((v) => +v.toFixed(9)));
+      // The words of both drawn.
+      expect(rec.log.filter(([, method]) => method === "fillText").map(([, , text]) => text)).toEqual(expect.arrayContaining(["Near", "Behind"]));
+    });
+
+    it("takes a sticker's picture it has not got without adding it to the stage's", async () => {
+      vi.stubGlobal("Image", class {
+        complete = true;
+        naturalWidth = 40;
+        naturalHeight = 20;
+        width = 40;
+        height = 20;
+        decode = async () => {};
+      });
+      const stickers = new Map();
+      const sticker = { id: "s", type: "sticker", stickerPath: "data:image/png;base64,AAAA", naturalWidth: 40, naturalHeight: 20, scale: 0.3, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 1 };
+      const { api } = stage({ layers: [sticker], patch: { stickerImageCache: stickers } });
+      const drawsBefore = rec.log.filter(([, method]) => method === "drawImage").length;
+      await api.renderPreviewAt(0.5, { layers: true });
+      expect(stickers.size, "the stage's cache as it was").toBe(0);
+      // The photo, and the sticker drawn: more than the photo's one draw.
+      expect(rec.log.filter(([, method]) => method === "drawImage").length - drawsBefore).toBeGreaterThan(1);
+    });
+
+    it("getLayerCanvas is null: the stage's layers are the DOM's until R5's C4", () => {
+      expect(stage({ layers: WORDS }).api.getLayerCanvas()).toBe(null);
     });
 
     // R4 review: a palette background's colours come from a worker a moment after an edit

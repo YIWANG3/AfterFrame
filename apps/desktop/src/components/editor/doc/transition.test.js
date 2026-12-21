@@ -9,7 +9,11 @@ import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
+import { createBoardLayers } from "./boardTransition";
+import { resolveArtboard } from "./layout";
 import { createTransition, layOutColoured } from "./transition";
+import { drawablesOf } from "../render/drawables";
+import { planDocument } from "../render/renderPlan";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -111,16 +115,25 @@ function farApart(actual, expected, eps, path = "") {
 }
 
 // What is on the artboard is laid out anew for it, colours and all, as a tool reads it:
-// what is attached to the photo is as it is stored, its words too. The conversion's v1
-// layers say which are the frame's, and they are those on the artboard.
+// what is attached to the photo is as it is stored, but a text bound to the photo's data,
+// which has the words the whole document is laid out with (review N43). The conversion's
+// v1 layers say which are the frame's, and they are those on the artboard.
 function expectAsConverted(T, doc, blobs) {
   const photo = photoOf(doc);
   const bare = setBoardChildren(doc, boardOf(doc).children.map((node) => (node === photo ? { ...photo, children: [] } : node)));
-  const layout = layOutColoured(bare, ENV);
+  const layout = { ...layOutColoured(bare, ENV), texts: layOutColoured(doc, ENV).texts };
   const whole = legacyFromDoc(doc, { s1: S1, blobs, layout });
   expect(farApart(T.layers(doc), whole.layers.map(roleless), 2e-9)).toBe(null);
   expect(whole.layers.map(isFramed)).toEqual(T.layers(doc).map(onBoardIn(doc)));
   expect(T.state(doc)).toEqual(whole.state);
+}
+
+// The layers, but a text attached to the photo and bound to its data, with the words the
+// whole of `doc` is laid out with (review N43).
+function withWordsOf(doc, layers) {
+  const { texts } = layOutColoured(doc, ENV);
+  const bound = new Set(idsOf(photoOf(doc).children.filter((node) => node.type === "text" && node.bind)));
+  return layers.map((layer) => (bound.has(layer.id) ? { ...layer, text: texts[layer.id] } : layer));
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -140,12 +153,98 @@ describe("reading", () => {
     }
   });
 
-  // What is on the artboard is where its pins put it, which is all but the last bits.
+  // What is on the artboard is where its pins put it, which is all but the last bits. A
+  // text bound to the photo's data has the words the photo's EXIF gives (review N43).
   it("is what was put in, to the last bit, where the photo is not turned", () => {
     const { T, doc } = open({ state: { crop: { cx: 0.5, cy: 0.4, w: 0.45, h: 0.5 } }, layers });
     const isOnBoard = onBoardIn(doc);
-    expect(T.layers(doc).filter((layer) => !isOnBoard(layer))).toEqual(ONE_OF_EACH);
+    const laidOut = ONE_OF_EACH.map((layer) => (layer.id === "b" ? { ...layer, text: "Canon EOS R5" } : layer));
+    expect(T.layers(doc).filter((layer) => !isOnBoard(layer))).toEqual(laidOut);
     expect(farApart(T.layers(doc).filter(isOnBoard), layers.filter(isFramed).map(unframed), 1e-12)).toBe(null);
+  });
+
+  // Review N43: a text bound to the photo's data, attached to it, with the words another
+  // camera gave it. Until the photo's EXIF is at hand it says those; then what the EXIF
+  // says, wherever it is read: the tools, the layout, the stage and the file alike.
+  it("when EXIF arrives late, the text the tool reads = the laid-out text", () => {
+    let now = Object.freeze({ ...ENV, exif: {}, version: 2 });
+    const store = createBlobStore();
+    const T = createTransition({ s1: S1, blobs: store, env: () => now });
+    const made = docFromLegacy({ editorState: stateWith({}), layers: [bound("b", { text: "Leica Q3" })] }, { s1: S1, blobs: store, env: now });
+    const doc = T.writeLayers(made, [...T.layers(made)]);
+    const { sid } = photoOf(doc).source;
+    const drawn = (at) => drawablesOf(planDocument(at, T.layoutOf(at), { kind: "view", scale: 1 }, { sources: { [sid]: S1 } }), { blobs: store });
+    const wordsOf = (at) => ({
+      tool: T.layers(at)[0].text, read: T.read(at, nodeOf(at, "b")).text, layout: T.layoutOf(at).texts.b,
+      whole: layOutColoured(at, now).texts.b, drawn: drawn(at)[0].layer.text,
+    });
+    const all = (words) => ({ tool: words, read: words, layout: words, whole: words, drawn: words });
+    expect(wordsOf(doc)).toEqual(all("Leica Q3"));
+
+    now = ENV;
+    expect(wordsOf(doc)).toEqual(all("Canon EOS R5"));
+    // What it reads, written back, is no change; a drag moves it and leaves its words and
+    // what it is bound to as they are stored.
+    expect(T.writeLayers(doc, [...T.layers(doc)])).toBe(doc);
+    const dragged = T.writeLayers(doc, withLayer(T.layers(doc), "b", { x: 0.2 }));
+    expect(changedKeys(nodeOf(doc, "b"), nodeOf(dragged, "b"))).toEqual(["anchor"]);
+    expect(wordsOf(dragged)).toEqual(all("Canon EOS R5"));
+    expect(T.layers(dragged)[0].tokenSource).toEqual({ content: "{camera_model}" });
+  });
+
+  // R5's C4b (audit R5H-15): one cache of a bound text's words, boardTransition's. The words
+  // are one object for the same words, whatever else is laid out anew, the layout's texts
+  // have them, and transition.js reads them there; a photo with none bound lays nothing out.
+  it("keeps a bound text's words one object for the same words, whatever else is laid out anew", () => {
+    let now = Object.freeze({ ...ENV, exif: {}, version: 2 });
+    const store = createBlobStore();
+    const layOut = vi.fn(resolveArtboard);
+    const B = createBoardLayers({ s1: S1, blobs: store, env: () => now, layOut });
+    const made = docFromLegacy({ editorState: stateWith({}), layers: [bound("b", { text: "Leica Q3" })] }, { s1: S1, blobs: store, env: now });
+    const words = B.attachedWords(made);
+    expect(words).toEqual({ b: "Leica Q3" });
+    expect(B.layoutOf(made).texts.b).toBe("Leica Q3");
+    const padded = patchBoard(made, { fill: { ...boardOf(made).fill, bg: { mode: "solid", color: "#123456" } } });
+    expect(B.layoutOf(padded)).not.toBe(B.layoutOf(made));
+    expect(B.attachedWords(padded)).toBe(words);
+    now = ENV;
+    expect(B.attachedWords(made)).toEqual({ b: "Canon EOS R5" });
+    now = Object.freeze({ ...ENV, exif: {}, version: 3 });
+    expect(B.attachedWords(made)).toBe(words);
+    // transition.js's layers have them.
+    const T = createTransition({ s1: S1, blobs: store, env: () => now });
+    expect(T.layers(made)[0].text).toBe("Leica Q3");
+    const plain = docFromLegacy({ editorState: stateWith({}), layers: [createDefaultLayer({ id: "p", text: "Plain" })] }, { s1: S1, blobs: store, env: now });
+    layOut.mockClear();
+    expect(B.attachedWords(plain)).toBe(null);
+    expect(layOut).not.toHaveBeenCalled();
+  });
+
+  // The same, with the text moved and made larger before the EXIF comes: what a tool wrote
+  // is read back as it was written, place and size, but in the words laid out now.
+  it("when EXIF arrives after a write, the written place and size are kept and the words are the laid-out ones", () => {
+    let now = Object.freeze({ ...ENV, exif: {}, version: 2 });
+    const store = createBlobStore();
+    const T = createTransition({ s1: S1, blobs: store, env: () => now });
+    const made = docFromLegacy({ editorState: stateWith({}), layers: [bound("b", { text: "Leica Q3" })] }, { s1: S1, blobs: store, env: now });
+    const doc = T.writeLayers(made, [...T.layers(made)]);
+    const { sid } = photoOf(doc).source;
+    const drawn = (at) => drawablesOf(planDocument(at, T.layoutOf(at), { kind: "view", scale: 1 }, { sources: { [sid]: S1 } }), { blobs: store });
+    const wordsOf = (at) => ({
+      tool: T.layers(at)[0].text, read: T.read(at, nodeOf(at, "b")).text, layout: T.layoutOf(at).texts.b,
+      whole: layOutColoured(at, now).texts.b, drawn: drawn(at)[0].layer.text,
+    });
+    const all = (words) => ({ tool: words, read: words, layout: words, whole: words, drawn: words });
+    const written = T.writeLayers(doc, withLayer(T.layers(doc), "b", { x: 0.2, y: 0.7, fontSize: 300 }));
+    expect(wordsOf(written)).toEqual(all("Leica Q3"));
+
+    now = ENV;
+    expect(wordsOf(written)).toEqual(all("Canon EOS R5"));
+    for (const layer of [T.layers(written)[0], T.read(written, nodeOf(written, "b"))]) {
+      expect(layer).toMatchObject({ x: expect.closeTo(0.2, 12), y: expect.closeTo(0.7, 12), fontSize: 300 });
+    }
+    // Read back as it is, it writes nothing.
+    expect(T.writeLayers(written, [...T.layers(written)])).toBe(written);
   });
 
   it("gives the same objects for the same document", () => {
@@ -250,8 +349,9 @@ describe.each(IN_EACH)("writing one layer, on a photo that is %s", (_name, state
   it.each(CHANGES)("%s: %j", (id, patch, fields) => {
     const given = withLayer(T.layers(doc), id, patch);
     const out = T.writeLayers(doc, given);
-    // Read as it was given, and the others are the same objects.
-    expect(valueEquals(T.layers(out), given)).toBe(true);
+    // Read as it was given, and the others are the same objects; but a text bound to the
+    // photo's data, which has the words the whole document is laid out with (review N43).
+    expect(valueEquals(T.layers(out), withWordsOf(out, given))).toBe(true);
     T.layers(out).forEach((layer, i) => { if (layer.id !== id) expect(layer).toBe(given[i]); });
     expect(T.state(out)).toBe(T.state(doc));
     expectAsConverted(T, out, blobs);

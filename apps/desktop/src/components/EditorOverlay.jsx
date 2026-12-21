@@ -22,12 +22,14 @@ import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/can
 import { savedEdit } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
 import { bgUsesPhoto, photoRadiusPx } from "./editor/render/frameBackdrop";
-import { depthMaskForView } from "./editor/render/depthProjection";
-import PlanCanvas, { PlanDepthMap } from "./editor/components/PlanCanvas";
+import { depthPlacement } from "./editor/render/depthProjection";
+import { createLayerCompositor } from "./editor/render/layerCompositor";
+import PlanCanvas, { LayerCanvas, PlanDepthMap } from "./editor/components/PlanCanvas";
 import { mockupHidesPhoto, mockupRotation } from "./editor/render/mockupLayout";
 import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
+import { pinnedShift } from "./editor/doc/boxes";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
@@ -39,7 +41,9 @@ import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
-import { exportPixelsOf, imageOf, planDocument, savedScaleOf } from "./editor/render/renderPlan";
+import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
+import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
+import { placeOnTarget } from "./editor/render/planOnTarget";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
 import EditorHeader from "./editor/components/EditorHeader";
@@ -67,7 +71,10 @@ import { useEditorView } from "./editor/state/useEditorView";
 import { useEditorImage } from "./editor/state/useEditorImage";
 import { useRoiRaster } from "./editor/state/useRoiRaster";
 import { usePlainLayer } from "./editor/state/usePlainLayer";
+import { usePlacedLayers } from "./editor/state/usePlacedLayers";
 import { usePlanView } from "./editor/state/usePlanView";
+import { useDevicePixelRatio } from "./editor/state/useDevicePixelRatio";
+import { useStageWidth } from "./editor/state/useStageWidth";
 import { useStageDraft } from "./editor/state/useStageDraft";
 import { useSettledPalette } from "./editor/state/useSettledPalette";
 import { useTurns } from "./editor/state/useTurns";
@@ -146,6 +153,14 @@ async function dirExists(dir) {
 // the ratio's in them, and the camera as settled. What says whether there is an artboard.
 const outputCanvasOf = (canvas, layout) => ({ ...canvas, pad: layout.pad, mockup: cameraOf(layout) });
 
+// Where `plan` (a view plan of the whole output) puts the photo on `rect`, the output's
+// box, on screen or on the output view: its place by the plan's size. Null without a plan
+// that places it.
+function planPhotoOn(rect, plan) {
+  const place = rect && plan?.size && imageOf(plan)?.place;
+  return place ? placeOnTarget(place, plan.size, rect) : null;
+}
+
 // The platforms (the bridge's, not the browser's user agent) where the split tool's sharp
 // picture of a tight crop is decoded from the file off the main thread (blockDecode.js):
 // only where that is no slower than drawing the photo whole (R4 plan 9, 17). None yet. On
@@ -180,10 +195,13 @@ export default function EditorOverlay({
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
   // How many times the photo's picture on the stage was drawn, and how long the last
   // draw took: each PlanCanvas of the stage's (the test api's getPlanCanvas, which the
-  // benchmarks read).
-  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null });
-  const countPlanDraw = useCallback((ms) => {
-    planDrawsRef.current = { draws: planDrawsRef.current.draws + 1, lastDrawMs: ms };
+  // benchmarks read); and the framed artboard's window past its caps apart (R5's C6).
+  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null });
+  const countPlanDraw = useCallback((ms, which) => {
+    const was = planDrawsRef.current;
+    planDrawsRef.current = which === "window"
+      ? { ...was, windowDraws: was.windowDraws + 1, lastWindowMs: ms }
+      : { ...was, draws: was.draws + 1, lastDrawMs: ms };
   }, []);
   // The stage's picture of the photo (PlanCanvas), whichever is mounted, for the test api.
   const planCanvasRef = useRef(null);
@@ -209,7 +227,7 @@ export default function EditorOverlay({
   // Unified undo/redo: ONE timeline over the transform state, the layer stack and the
   // depth's softness, so Cmd+Z and every panel Undo button reverse the same last action.
   const {
-    edit, editRef, geometryRef, edited: editIsEdited,
+    edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
     editorState, editorStateRef,
     layers, layersRef,
     layout: editLayout, layoutRef, offBoard, offBoardRef,
@@ -376,6 +394,40 @@ export default function EditorOverlay({
     if (!stickerImageCache.has(path)) stickerImageCache.set(path, loadSticker(path));
     return stickerImageCache.get(path);
   }, [stickerImageCache]);
+
+  // The pictures the stage's layers are drawn from (R5's plan 4.1, 4.2): the editor's,
+  // kept from one tool to the next (G17) as LayerCanvas comes and goes, the stickers' from
+  // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
+  // unmounted: in the next task, so that StrictMode's mounting it again keeps them.
+  // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
+  // zoom.
+  const layerCompositorRef = useRef(null);
+  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache, pieces: true });
+  const layerCompositor = layerCompositorRef.current;
+  useEffect(() => {
+    if (!open) layerCompositor.release();
+  }, [open, layerCompositor]);
+  useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
+  // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
+  // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
+  // it draws them; once the text is no longer typed in, from the document again.
+  const [typedLayerId, setTypedLayerId] = useState(null);
+  const typedBoxRef = useRef(null);
+  // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
+  // while it is (R5's risk 18).
+  const [resizedLayerId, setResizedLayerId] = useState(null);
+  const layerCanvasRef = useRef(null);
+  // The words typed drawn where the layout will put the text with them: one pinned to its
+  // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
+  // it, by its measure (pinnedShift), so that nothing moves as they go in.
+  const draftTyped = useCallback((id, text) => {
+    const doc = editRef.current.doc;
+    const layout = layoutRef.current;
+    const frame = frameOf(doc);
+    const node = (frame && layout?.resolved?.[frame.id]?.find((part) => part.id === id)) ?? placedOf(doc).find((own) => own.id === id);
+    const shift = node && layout?.size?.w > 0 ? pinnedShift(node, text, { measure: layoutMeasureRef.current }) : 0;
+    layerCanvasRef.current?.draft(id, text, shift ? { dx: shift / layout.size.w } : null);
+  }, [editRef, layoutRef]);
 
   const { depthModel, pickDepthModel: handlePickDepthModel, resetDepthModel: handleResetDepthModel } =
     useDepthModel({
@@ -843,13 +895,35 @@ export default function EditorOverlay({
     [transformedPreview, normalizedCrop],
   );
 
-  const planViewOf = (mode, active) => ({
-    mode, active: open && active && !!transformedPreview, doc: edit.doc, layout: editLayout, s1,
-    draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
+  // The stage's plan is made once (usePlanView): in a frame it is drawn; without one the
+  // layers, their hit zones, the depth map and the window are placed by it, and only then is
+  // it made. The stage's photo without a frame is drawn without it, also before its preview.
+  const inWindow = !!windowView;
+  const planViewOf = (mode, active, planned = true) => ({
+    mode, active: open && active && (mode === "photo" || !!transformedPreview), planned, item: itemKey,
+    doc: edit.doc, layout: editLayout, s1, draft: stageDraft, contentDims, pictures, strength: lutTool.strength,
   });
-  const stageView = usePlanView(planViewOf(framed ? "artboard" : "photo", true));
+  // In a frame the stage is the export's lattice at the artboard's width on screen (R5's C5b,
+  // the owner's decision of 2026-12-16): the plan a save at that width makes, drawn one to one
+  // on the screen's px by both canvases. Not in the split tool, nor where the layer canvas is
+  // drawn at less than the screen's density (a stage past its budget). The width is applied
+  // once a zoom, the window or the layers panel has been still (useStageWidth); meanwhile
+  // the canvases are stretched over the layout's box, as before.
+  const dpr = useDevicePixelRatio();
+  const latticeOn = framed && !!windowView && !!(s1?.w && s1?.h) && tool !== "split"
+    && !!viewportSize?.width && layerDensityOf(viewportSize, dpr) === dpr;
+  const { width: stageW, settled: stageSettled } = useStageWidth({
+    on: latticeOn, rect: screenOutputRect, dpr, scene: [itemKey, editLayout, dpr],
+  });
+  const stageView = usePlanView({ ...planViewOf(framed ? "artboard" : "photo", true, layerTool || inWindow), width: stageW });
   // The split tool's stand-in, until its picture is drawn: the artboard, framed or not.
   const splitView = usePlanView(planViewOf("artboard", tool === "split"));
+  // Where the output is drawn on the stage: on the lattice, the plan's px on the screen's
+  // (exact), past the canvas's caps too (windowed, R5's C6b-2); else, and during a zoom, the
+  // layout's box on screen (screenOutputRect itself).
+  // What is drawn or placed on the output goes by it; the keyboard's nudge, the layout's
+  // own fractions, by screenOutputRect.
+  const stageRect = stageBoxOf(screenOutputRect, stageView.plan, dpr, { on: latticeOn && !stageView.alone });
 
   // Sticker tool: the part of the photo that is selected, and the picture of it
   // that detection looks at, held as on screen. No geometry until there is a photo and
@@ -865,26 +939,66 @@ export default function EditorOverlay({
   const featureTools = { lut: lutTool, sticker: stickerTool };
   const ActiveOverlay = editorToolFeatures.find((row) => row.key === tool)?.Overlay || null;
 
-  // Where the photo's depth goes on the output, for the masks of the layers behind
-  // something: where the document's own plan draws the photo's pixels, as a save masks
-  // them (R4's C7), put on the output view by the photo's box. Not the stage's plan,
-  // which without a frame is of the photo alone, uncut (usePlanView). By the output view,
-  // not by where that is on screen: panning and zooming the view move and stretch a mask
-  // with its layer, and its key stays.
-  const depthPlanWarned = useRef(false);
-  const depthMask = useMemo(() => {
-    if (!depthField || !layerTool || !outputView || !s1) return null;
-    let image = null;
-    try {
-      image = imageOf(planDocument(edit.doc, editLayout, { kind: "view", scale: 1 }, { sources: { [photoOf(edit.doc).source.sid]: s1 } }));
-    } catch (error) {
-      // A photo the plan cannot place is one the save refuses: nothing is masked.
-      if (!depthPlanWarned.current) console.warn("[depth] the photo could not be planned for its mask:", error?.message || error);
-      depthPlanWarned.current = true;
+  // The plan the layers, the photo's hit zone and outline, the depth map, what covers the
+  // photo and the loading picture are placed by (R5 plan 4.1), as the stage and the file
+  // draw them: the document's view plan at the photo's own size, the stage's (usePlanView:
+  // where it throws, the last good one of this photo). None where the stage's is of the
+  // photo alone (丙 18): then they go by the layout, as the stage's picture does.
+  const layerPlan = stageView.alone ? null : stageView.plan;
+  // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there.
+  const { placed, failed: placingFailed } = usePlacedLayers({ plan: layerPlan, blobs, on: layerTool, item: itemKey });
+  // Where that plan puts the photo on screen: the output's box on screen, by the plan's
+  // place in it (planPhotoOn). Where there is no plan, where the layout has the photo.
+  const planPhotoRect = useMemo(
+    () => planPhotoOn(stageRect, layerPlan) ?? screenOutputView?.contentRect ?? null,
+    [stageRect, layerPlan, screenOutputView?.contentRect],
+  );
+  // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
+  // its order; and what is shown and is no node of it (a node dragged wholly off the
+  // artboard) at its place in the document, as displayLayers has it. Without a plan,
+  // displayLayers, a wash over the photo as the layout has it.
+  const photoBoxRect = planPhotoRect || screenImageRect;
+  const outputBoxRect = stageRect || screenImageRect;
+  // The wash's box, in millionths of the output: the nodes are the same for a box that
+  // moved by less (a pan moves both), and the wash is drawn where the key says.
+  const washKey = !placed && outputBoxRect && photoBoxRect ? [
+    (photoBoxRect.x - outputBoxRect.x) / outputBoxRect.width, (photoBoxRect.y - outputBoxRect.y) / outputBoxRect.height,
+    photoBoxRect.width / outputBoxRect.width, photoBoxRect.height / outputBoxRect.height,
+  ].map((v) => Math.round(v * 1e6)).join() : "";
+  const layerNodes = useMemo(() => {
+    if (!layerTool) return null;
+    const [x, y, width, height] = washKey ? washKey.split(",").map((v) => Number(v) / 1e6) : [];
+    const washRect = washKey ? { x, y, width, height } : null;
+    const nodes = placed ? [...placed].map(([id, layer]) => ({ id, layer })) : [];
+    let at = 0;
+    for (const layer of displayLayers) {
+      const i = placed ? nodes.findIndex((n) => n.id === layer.id) : -1;
+      if (i >= 0) {
+        at = i + 1;
+        continue;
+      }
+      if (placed && layer.type === "overlay") continue;
+      nodes.splice(at, 0, { id: layer.id, layer: layer.type === "overlay" && washRect ? { ...layer, overlayRect: washRect } : layer });
+      at += 1;
     }
-    if (!image?.source.matrix || !image.place) return null;
-    return depthMaskForView({ matrix: image.source.matrix, place: image.place, s1, view: outputView, field: depthField });
-  }, [depthField, layerTool, outputView, s1, edit.doc, editLayout]);
+    return nodes;
+  }, [layerTool, placed, displayLayers, washKey]);
+
+  // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
+  // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its
+  // matrix and clip in the plan's px, which LayerCanvas puts on the output's box on the
+  // stage. None without a plan (a photo the plan cannot place is one the save refuses),
+  // nor without a depth: the layers are drawn in front, as the file draws them.
+  const layerDepth = useMemo(() => {
+    if (!depthField || !layerTool || !layerPlan) return null;
+    const image = imageOf(layerPlan);
+    const behind = image?.masks?.depth;
+    if (!behind?.matrix) return null;
+    return {
+      field: depthField, feather: behind.feather, placement: depthPlacement(depthField, behind.s1 ?? image.s1),
+      matrix: behind.matrix, clip: behind.clip ?? null, planSize: layerPlan.size,
+    };
+  }, [depthField, layerTool, layerPlan]);
 
   // Layers are stored on the whole photo and shown on the output as each render reads
   // them (displayLayers, above): a change of the margins or the crop moves nothing that is
@@ -1235,14 +1349,20 @@ export default function EditorOverlay({
     editorState, editorStateRef, layersRef, cropView, cropViewRef, setCropView, artboardView,
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
+    stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
-    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count.
+    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count; with
+    // `layers`, the stickers' pictures and the depth field a save draws them with.
     stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
+    stickerImageCache, depthField,
+    // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and its compositor,
+    // which says what hid a layer behind the subject.
+    layerCanvasRef, layerCompositor, layerNodes, layersFailed: placingFailed,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
     splitBox, splitPicture, saveBasePath,
@@ -1530,11 +1650,21 @@ export default function EditorOverlay({
   // Which ratio cell the artboard is, the other way round or not; none where it does not
   // hug the photo, and has no ratio to turn.
   const orientation = boardOf(edit.doc).size.mode === "hug" && editLayout?.photo ? orientationOf(edit.doc, editLayout) : null;
+  // The photo's window, where the plan puts the photo (planPhotoRect), and where what is in
+  // it goes there: the whole photo as it is turned, and its depth map, by the one map from
+  // where the layout has the photo to where the plan has it.
+  const photoWindow = windowView ? planPhotoRect ?? windowView.contentRect : null;
+  const inPhotoWindow = (rect) => {
+    const from = windowView.contentRect;
+    const sx = from.width > 0 ? photoWindow.width / from.width : 1;
+    const sy = from.height > 0 ? photoWindow.height / from.height : 1;
+    return { x: (rect.x - from.x) * sx, y: (rect.y - from.y) * sy, width: rect.width * sx, height: rect.height * sy };
+  };
   // The photo and the artboard have no box of their own on the canvas: selected, or with
   // the pointer on their row, they are outlined there (8.4), in Text and Frame.
   const stageOutlines = [
-    { id: photoOf(edit.doc).id, kind: "photo", rect: screenOutputView?.contentRect },
-    { id: boardOf(edit.doc).id, kind: "artboard", rect: screenOutputRect },
+    { id: photoOf(edit.doc).id, kind: "photo", rect: planPhotoRect },
+    { id: boardOf(edit.doc).id, kind: "artboard", rect: stageRect },
   ].flatMap(({ id, kind, rect }) => {
     const how = selectedIds.has(id) ? "selected" : hoverId === id ? "hovered" : null;
     return how && rect ? [{ kind, how, rect }] : [];
@@ -1695,14 +1825,14 @@ export default function EditorOverlay({
         t={t}
       />
 
+      {/* clip, not hidden: the view must never scroll (as body, index.css). hidden still lets
+          the page scroll it: a caret taken past its edge (End, or typing, zoomed in) was
+          brought into view so, the floating panel and the rail went off the screen, and the
+          layer canvas, drawn for the view where it is, went with them: the layers were gone
+          until the editor was closed. Where the view is, is the pan's alone. */}
       <div
         ref={viewportRef}
         data-editor-viewport="true"
-        // clip, not hidden: only the view transform moves the stage. A hidden box is still
-        // a scroll box, which the browser scrolls by itself to bring a caret into sight: a
-        // text typed or arrowed past the edge slid every layer aside, and they stayed there
-        // until the editor closed. clip cuts off the same overflow and cannot be scrolled,
-        // as the body cannot (index.css).
         className="relative min-h-0 flex-1 overflow-clip bg-app"
         style={{ cursor: spacePressed && beginPan ? "grab" : panning ? "grabbing" : "default" }}
         onPointerDown={spacePressed ? beginPan : undefined}
@@ -1715,7 +1845,7 @@ export default function EditorOverlay({
           <EditorLoading
             previewPath={imageRect ? null : item?.preview_hd_path || item?.image_preview_hd_path || item?.image_preview_path || item?.preview_path || null}
             viewportSize={viewportSize}
-            over={windowView?.contentRect || screenImageRect}
+            over={(windowView && planPhotoRect) || screenImageRect}
             label={isRaw && awaitingSource ? t("overlay.renderingRaw")
               : lutSource.rendering || lutSource.sourceOverride ? t("lut:base.rendering")
               : t("overlay.loading")}
@@ -1736,11 +1866,14 @@ export default function EditorOverlay({
                   <PlanCanvas
                     mode="artboard"
                     ref={planCanvasRef}
-                    rect={windowView.rect}
+                    rect={stageRect}
                     contentRect={windowView.contentRect}
                     view={stageView}
                     palette={plain.palette}
                     stage
+                    size={viewportSize}
+                    settled={latticeOn ? stageSettled : undefined}
+                    onItsWay={onItsWay}
                     onDraw={countPlanDraw}
                   />
                 )}
@@ -1748,11 +1881,11 @@ export default function EditorOverlay({
                   className="absolute overflow-hidden"
                   data-frame-photo={framed ? "true" : undefined}
                   style={{
-                    left: `${windowView.contentRect.x}px`, top: `${windowView.contentRect.y}px`,
-                    width: `${windowView.contentRect.width}px`, height: `${windowView.contentRect.height}px`,
+                    left: `${photoWindow.x}px`, top: `${photoWindow.y}px`,
+                    width: `${photoWindow.width}px`, height: `${photoWindow.height}px`,
                     // What the depth map is clipped to.
                     borderRadius: framed
-                      ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(windowView.contentRect.width, windowView.contentRect.height))}px`
+                      ? `${photoRadiusPx(editorState.canvas?.photo, Math.min(photoWindow.width, photoWindow.height))}px`
                       : undefined,
                     cursor: photoCursor,
                   }}
@@ -1770,12 +1903,7 @@ export default function EditorOverlay({
                       <PlanCanvas
                         mode="photo"
                         ref={planCanvasRef}
-                        rect={{
-                          x: windowView.photoRect.x - windowView.contentRect.x,
-                          y: windowView.photoRect.y - windowView.contentRect.y,
-                          width: windowView.photoRect.width,
-                          height: windowView.photoRect.height,
-                        }}
+                        rect={inPhotoWindow(windowView.photoRect)}
                         view={stageView}
                         stage
                         onDraw={countPlanDraw}
@@ -1787,10 +1915,10 @@ export default function EditorOverlay({
                         preview={previewSize}
                         turn={photoTurn}
                         style={{
-                          left: `${windowView.photoRect.x - windowView.contentRect.x}px`,
-                          top: `${windowView.photoRect.y - windowView.contentRect.y}px`,
-                          width: `${windowView.photoRect.width}px`,
-                          height: `${windowView.photoRect.height}px`,
+                          left: `${inPhotoWindow(windowView.photoRect).x}px`,
+                          top: `${inPhotoWindow(windowView.photoRect).y}px`,
+                          width: `${inPhotoWindow(windowView.photoRect).width}px`,
+                          height: `${inPhotoWindow(windowView.photoRect).height}px`,
                           opacity: 0.7,
                           // On a camera's "screen" the photo is not there to lie over.
                           visibility: mockupAsset && mockupHidesPhoto(camera) ? "hidden" : undefined,
@@ -1847,20 +1975,37 @@ export default function EditorOverlay({
                 regardless of how many layers the user adds. */}
             {layerTool && (
               <div className="absolute inset-0 isolate">
+                {/* The layers, drawn (R5's 丙1): over the photo and its depth map, under
+                    the hit boxes and handles and the outlines. */}
+                <LayerCanvas
+                  ref={layerCanvasRef}
+                  compositor={layerCompositor}
+                  nodes={layerNodes}
+                  rect={stageRect || screenImageRect}
+                  size={viewportSize}
+                  depth={layerDepth}
+                  wholePx={framed}
+                  settled={latticeOn ? stageSettled : undefined}
+                  typed={typedLayerId}
+                  typedBox={typedBoxRef}
+                  resizing={resizedLayerId}
+                  pictures={stickerImageCache}
+                />
                 <TextCanvas
                   layers={displayLayers}
                   selectedIds={selectedIds}
-                  imageRect={screenOutputRect || screenImageRect}
-                  overlayRect={screenOutputView?.contentRect || screenImageRect}
+                  imageRect={stageRect || screenImageRect}
+                  placed={placed}
                   onSelectionChange={setSelectedIds}
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
+                  onEditingChange={setTypedLayerId}
+                  onDraft={draftTyped}
+                  editBoxRef={typedBoxRef}
+                  onResizingChange={setResizedLayerId}
                   pinnedSide={pinnedSide}
                   tool={tool}
-                  depthField={depthField}
-                  depthFeather={depthFeather}
-                  depthMask={depthMask}
-                  backgroundPanRect={screenOutputView?.contentRect || screenImageRect}
+                  backgroundPanRect={planPhotoRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}
                   lockedIds={lockedLayerIds}
@@ -1916,6 +2061,7 @@ export default function EditorOverlay({
                     contentRect={splitPhotoRectOf(editLayout, splitBox)}
                     view={splitView}
                     palette={plain.palette}
+                    size={viewportSize}
                   />
                 )}
               </div>

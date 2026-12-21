@@ -8,7 +8,6 @@ import { docFromAgentRecipe, recipeLayers } from "../components/editor/doc/agent
 import { photoOf } from "../components/editor/doc/commands";
 import { createMeasure } from "../components/editor/doc/measure";
 import { createTransition } from "../components/editor/doc/transition";
-import { textBox } from "../components/editor/frameUserTemplates";
 import { getSourceDimensions } from "../components/editor/render/canvasHelpers";
 import { layerDrawer, loadLayerFonts } from "../components/editor/render/drawLayers";
 import { saveDocument } from "../components/editor/render/saveDocument";
@@ -83,16 +82,9 @@ export async function saveRecipe(payload, { picture, loadImage, measure = create
   for (const spec of layers ?? []) {
     if (spec.type === "sticker" && !stickers.has(spec.path)) stickers.set(spec.path, await loadImage(spec.path));
   }
-  // A text in a margin is measured as the document is made: in its own font.
+  // A text in a margin is measured as the document is made: in its own font. add_text's
+  // block is centred at x whatever its lines' alignment, as the editor's is.
   await fonts(editorLayers);
-  if (textOverlay && layers[0].align !== "center") {
-    // drawTextLayer shifts the pen by half a line width in the direction
-    // of the text, then draws from that edge. add_text always centres the
-    // block at x, even when its lines are left- or right-aligned.
-    const layer = editorLayers[0];
-    const { w } = textBox(layer, layer.fontSize, measure);
-    layers[0].x += (layer.align === "left" ? -w : w) / 1920;
-  }
   const s1 = { w: width, h: height };
   const { doc, transition, blobs } = recipeDocument(recipe, { s1, source: { assetId, path: originPath }, measure, stickers });
   const { sid } = photoOf(doc).source;

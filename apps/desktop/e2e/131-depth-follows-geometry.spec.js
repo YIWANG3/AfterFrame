@@ -333,6 +333,9 @@ test("the mask goes along when the view is moved, and is not made again", async 
   await fresh({ layers: [sticker({ x: -0.2 })] });
   await inCrop(() => straighten(12));
   const { mask: before } = await check("before moving the view");
+  // Nor is what the layer canvas has behind the subject made again (R5's C4).
+  const builds = async () => (await hook("getLayerCanvas")).occlusionBuilds;
+  const built = await builds();
   const wrapper = window.locator(`[data-editor-layer-wrapper='${LAYER}']`);
   const from = await wrapper.boundingBox();
   const photo = await window.locator("[data-editor-photo-pan-hotspot='true']").boundingBox();
@@ -350,6 +353,7 @@ test("the mask goes along when the view is moved, and is not made again", async 
   await expect.poll(movedBy).toEqual([20, 12]);
   expect((await maskOf()).url).toBe(before.url);
   await check("moved by hand");
+  expect(await builds(), "occluded pictures made again").toBe(built);
 
   // A sideways scroll. The pointer went to the save's toast.
   await window.mouse.move(bare.x, bare.y);
@@ -357,6 +361,7 @@ test("the mask goes along when the view is moved, and is not made again", async 
   await expect.poll(movedBy).toEqual([-20, 12]);
   expect((await maskOf()).url).toBe(before.url);
   await check("scrolled sideways");
+  expect(await builds(), "occluded pictures made again").toBe(built);
 });
 
 test("a crop, and a crop of a turned and straightened photo", async () => {

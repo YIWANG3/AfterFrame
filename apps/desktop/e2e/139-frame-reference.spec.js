@@ -192,24 +192,31 @@ const UNIT = 1.5;
 // right of where it is pinned, how far below the middle line, and how tall from the lowest
 // to the highest. The font comes with the app, so on every system. `lightest`: 92 in 100 of
 // white over the washed grey is 241 at most; twice, or at 100, it would be 254 or more.
+// `down` is where the page puts the line (R5's C1: the file's text is laid out as the
+// stage's): 0.076 lower than a canvas's "middle" baseline put it before, the font's (Outfit,
+// hhea ascent 1.0, descent 0.26) half its ascent less its descent, 0.37, against the two
+// scaled to add up to the size, 0.294. Measured below the middle line, before C1 and from
+// it (landscape, portrait): overlay-exif's exif 0.015, 0.014 and 0.074, 0.069; the model
+// -0.071, -0.067 and 0, 0.011; overlay-corners' exif -0.017, -0.048 and 0.017, 0.032.
 const TEMPLATES = {
   "overlay-exif": {
     layers: ["exif", "logo", "scrim"],
     texts: [
-      { key: "exif", h: "center", v: 0.94, size: 0.016, ink: { right: -0.02, down: 0.01, tall: 0.96 }, from: 0, to: 1, lightest: 247 },
+      { key: "exif", h: "center", v: 0.94, size: 0.016, ink: { right: -0.02, down: 0.01 + 0.076, tall: 0.96 }, from: 0, to: 1, lightest: 247 },
     ],
   },
   // Without its date, which this photo has none of.
   "overlay-corners": {
     layers: ["exif", "logo", "model", "scrim"],
     texts: [
-      { key: "model", h: "left", inset: 0.05, v: 0.93, size: 0.02, ink: { right: 0.05, down: -0.06, tall: 0.72 }, from: 0, to: 0.5 },
-      { key: "exif", h: "right", inset: 0.05, v: 0.93, size: 0.014, ink: { right: -0.05, down: -0.02, tall: 0.89 }, from: 0.5, to: 1 },
+      { key: "model", h: "left", inset: 0.05, v: 0.93, size: 0.02, ink: { right: 0.05, down: -0.06 + 0.076, tall: 0.72 }, from: 0, to: 0.5 },
+      { key: "exif", h: "right", inset: 0.05, v: 0.93, size: 0.014, ink: { right: -0.05, down: -0.02 + 0.076, tall: 0.89 }, from: 0.5, to: 1 },
     ],
   },
 };
 // How far the ink may be off its place and its height, of the text's size, which is 29 px
-// or more: 3 px, for what the layout and a rasteriser round, and no more than 5.
+// or more: 3 px, for what the layout and a rasteriser round, and no more than 5. The same
+// from R5's C1: the line moved, not how exactly its ink is found.
 const OFF = 0.1;
 
 // The box of the text's ink, in the photo's foot, and its lightest value. Only the text is

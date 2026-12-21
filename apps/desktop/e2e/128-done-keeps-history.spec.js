@@ -191,12 +191,12 @@ async function save(name) {
 }
 
 // The pixels that `pick` takes: how many, and the middle of them, 0..1 across
-// the picture.
-function find(at, pick, { x0 = 0, x1 = 1, y0 = 0, y1 = 1, n = 320 } = {}) {
+// the picture. Of `nx` × `ny` samples over the box, n × n unless given.
+function find(at, pick, { x0 = 0, x1 = 1, y0 = 0, y1 = 1, n = 320, nx = n, ny = n } = {}) {
   let count = 0, sx = 0, sy = 0;
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) {
-      const fx = x0 + ((i + 0.5) / n) * (x1 - x0), fy = y0 + ((j + 0.5) / n) * (y1 - y0);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const fx = x0 + ((i + 0.5) / nx) * (x1 - x0), fy = y0 + ((j + 0.5) / ny) * (y1 - y0);
       if (!pick(at(fx, fy))) continue;
       count += 1;
       sx += fx;
@@ -1529,9 +1529,25 @@ test("a template's text goes in the middle of the crop, on screen and in the fil
   const band = { y0: 0.905, y1: 0.985 };
   const ink = ([r, g, b]) => Math.min(r, g, b) > 120;
   await expect.poll(async () => find(await captureComposed(ctx.app, ctx.window), ink, band).count).toBeGreaterThan(50);
-  const shown = find(await captureComposed(ctx.app, ctx.window), ink, band);
-  const saved = find((await save("overlay-exif.jpg")).at, ink, band);
-  expect(saved.count).toBeGreaterThan(50);
+  // Each picture read at its own px, a sample a px: the screen's band at the output's px,
+  // the file's at the file's. find's 320 × 320 grid falls a column every 3.75 px of the
+  // 1200 px file, whose letters' strokes are about 2 px since R5's C1 draws them as light
+  // as the page does, so which strokes it hits, not where the words are, moved the middle
+  // it found. In GitHub's 1024 × 681 window `saved.x - shown.x` read 0.0187 on the Mac and
+  // 0.0216 on GitHub's runner, over 0.02: the file 0.0088 right of its own px's reading
+  // (0.50708 for 0.49825), the screen 0.0029 left (0.48836 for 0.49125), with the stage's
+  // words where the file has them (their ink 83.6 to 265.7 css px of the 350.3 px output,
+  // the file's 83.3 to 266.7 at that size). The file's words a px left read 0.0019, the
+  // stage's a css px left 0.0207, windows 679 to 686 css px tall 0.0025 to 0.0187. At
+  // their own px: 0.0070 there (0.0099 with the stage's words a css px left), -0.0002 at
+  // 1024 × 684, -0.0014 to -0.0028 in the default window, 0.0080 with the layers panel
+  // open. The file's count is of its px now (3500 there, 2292 of the grid's samples), so
+  // its floor is 75, the grid's 50 (its 320 × 320 samples over the band's 1200 × 128 px).
+  const { box, dpr } = await ctx.window.evaluate(() => ({ box: window.__afterframeTest.getState().outputContentRect, dpr: devicePixelRatio }));
+  const shown = find(await captureComposed(ctx.app, ctx.window), ink, { ...band, nx: Math.round(box.width * dpr), ny: Math.round(box.height * dpr * (band.y1 - band.y0)) });
+  const file = await save("overlay-exif.jpg");
+  const saved = find(file.at, ink, { ...band, nx: file.width, ny: Math.round(file.height * (band.y1 - band.y0)) });
+  expect(saved.count).toBeGreaterThan(75);
   expect(Math.abs(shown.x - 0.5)).toBeLessThan(0.02);
   expect(Math.abs(saved.x - shown.x)).toBeLessThan(0.02);
   expect(Math.abs(saved.y - shown.y)).toBeLessThan(0.01);
@@ -1560,7 +1576,8 @@ test("a text behind something is cut where the crop has it", async () => {
     await rendered();
   };
   await behind(0.5);
-  await expect(wrapper(id)).not.toHaveCSS("mask-image", "none");
+  // Behind the subject on the stage (R5's C4: the layer canvas's occlusion, getLayerMask).
+  await expect.poll(() => ctx.window.evaluate((given) => window.__afterframeTest.getLayerMask(given).then((mask) => !!mask), id)).toBe(true);
   await ctx.window.evaluate(() => document.fonts.load('400 300px "Plus Jakarta Sans"', "MMMM"));
 
   // The edge is in the middle of the photo: two thirds across the crop.

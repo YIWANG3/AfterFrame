@@ -123,6 +123,44 @@ export function loadedIn(faces, text, { weight = 400, italic = false, family } =
   return true;
 }
 
+// What was found loaded is kept (R5's C7f). Walking the page's faces (459 in the app:
+// Noto Sans SC's 404 slices, fonts.css's 49, Outfit's 6) took about 0.5 ms a key of
+// typing, the stage and the layout asking four times a key (R5's C7e). A face that has
+// loaded stays loaded, so a letter found loaded in a family, weight and style is so again
+// while the page has the same faces, and it has them while it has as many and still has
+// the first of them. The page's faces come from its stylesheets (the app adds none from
+// script; the one bundled code that would is maplibre-gl's, for a map style's font-faces,
+// which PhotoMap's style has none of: a style with some would add faces from script, and a
+// swap of as many that kept the first face would go unseen here), and Chromium makes all
+// of them anew, not loaded, when a sheet with faces
+// changes or goes, or is added before another (a dev server's update of index.css,
+// Tailwind's part of it too); a sheet added after the others only adds its own (Chromium
+// 150). The set's events come too late to tell: none comes when a sheet changes, and the
+// first comes a task after a text drawn in a new face has begun to load it. What has not
+// loaded is looked for each time, as before. A set that cannot say how many faces it has
+// or whether it has one (a test's) is walked each time.
+const FOUND = new WeakMap(); // FontFaceSet → { size, first, letters: Map key → Set of code points }
+const keeps = (fonts) => typeof fonts.size === "number" && typeof fonts.has === "function";
+
+// What is kept of `fonts`, while it has the faces it was found in.
+function keptOf(fonts) {
+  const kept = keeps(fonts) ? FOUND.get(fonts) : null;
+  if (!kept) return null;
+  if (fonts.size === kept.size && (kept.size === 0 || fonts.has(kept.first))) return kept;
+  FOUND.delete(fonts);
+  return null;
+}
+
+const keyOf = ({ weight = 400, italic = false, family } = {}) => `${unquoted(family)}|${weight}|${italic ? 1 : 0}`;
+
+// A text's letters as loadedIn reads them (Array.from), with no array made of a string's.
+const lettersOf = (text) => (typeof text === "string" ? text || " " : Array.from(text || " "));
+
+function allIn(found, text) {
+  for (const letter of lettersOf(text)) if (!found.has(letter.codePointAt(0))) return false;
+  return true;
+}
+
 /**
  * Whether the page's font `text` is measured in (textState.measureTextWidthDOM) has
  * loaded. False where the page cannot tell.
@@ -130,7 +168,20 @@ export function loadedIn(faces, text, { weight = 400, italic = false, family } =
 export function fontLoaded(text, font) {
   const fonts = typeof document !== "undefined" ? document.fonts : null;
   if (!fonts?.forEach) return false;
+  const key = keyOf(font);
+  let kept = keptOf(fonts);
+  const letters = kept?.letters.get(key);
+  if (letters && allIn(letters, text)) return true;
   const faces = [];
   fonts.forEach((face) => faces.push(face));
-  return loadedIn(faces, text, font);
+  if (!loadedIn(faces, text, font)) return false;
+  if (!keeps(fonts)) return true;
+  if (!kept) {
+    kept = { size: faces.length, first: faces[0], letters: new Map() };
+    FOUND.set(fonts, kept);
+  }
+  const found = letters ?? new Set();
+  for (const letter of lettersOf(text)) found.add(letter.codePointAt(0));
+  kept.letters.set(key, found);
+  return true;
 }

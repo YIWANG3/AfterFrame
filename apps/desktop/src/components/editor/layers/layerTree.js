@@ -69,9 +69,12 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
         marks: { ...NO_MARKS, lut: !!lutToLegacy(node.adjustments ?? []), depth: depth ?? node.masks?.some(({ kind }) => kind === "depth") ?? false },
       });
       for (const child of [...attached].reverse()) {
+        // A text bound to the photo's data by the words it is laid out with, which the stage,
+        // the tools and the file have (boardTransition.js layoutOf, review N43).
+        const text = layout?.texts?.[child.id] ?? child.text;
         row({
           id: child.id, kind: child.type, type: child.type, icon: iconOf(child), parentId: node.id, depth: 2, name: child.name ?? null,
-          label: nodeLabel(child, t), auto: nodeLabel(unnamed(child), t), visible: child.visible !== false, locked: child.locked === true, draggable: true,
+          label: nodeLabel(child, t, text), auto: nodeLabel(unnamed(child), t, text), visible: child.visible !== false, locked: child.locked === true, draggable: true,
           marks: child.occlusion ? { ...NO_MARKS, z: child.occlusion.z } : NO_MARKS,
         });
       }

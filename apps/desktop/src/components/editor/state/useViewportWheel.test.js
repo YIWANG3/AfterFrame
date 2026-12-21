@@ -17,13 +17,18 @@ vi.mock("react", async (original) => {
 import { hookHost } from "../../../testing/hookHost";
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../../../utils/wheelZoom";
 import { createCenteredCrop } from "../cropMath";
-import { getBasePlacement, getNormalizedCrop, transformOutputView } from "../imageMath";
+import { createBlobStore } from "../doc/blobStore";
+import { photoOf } from "../doc/commands";
+import { docFromLegacy } from "../doc/legacy";
+import { createTransition } from "../doc/transition";
+import { getBasePlacement, getContentDims, getNormalizedCrop } from "../imageMath";
 import { MOCKUPS } from "../mockups";
-import { artboardBacking, artboardKeys } from "../render/artboardBacking";
 import { previewContentRect } from "../render/renderContent";
+import { planDocument } from "../render/renderPlan";
 import { cropFromScreen, screenCrop } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, maxScaleFor, placeEdit, zoomViewBy } from "./editorView";
+import { framedViewOf } from "./usePlanView";
 import { useViewportWheel, wheelAction } from "./useViewportWheel";
 
 const transformedPreview = { width: 1600, height: 1000 };
@@ -274,8 +279,20 @@ describe("the wheel on the editor", () => {
   });
 
   // On half a pixel, or with margins that are half a side, what is drawn would change
-  // back and forth by float noise, and the artboard be drawn anew each time.
+  // back and forth by float noise, and the artboard be drawn anew each time. What the framed
+  // canvas shows is keyed as the product keys it (R5's C4b, audit R5D-11): by the plan of
+  // the edit at the photo's own size (usePlanView's framedViewOf), and the window and the
+  // zoom are in none of it.
   const even = (v) => ({ top: v, right: v, bottom: v, left: v });
+  const shownBy = (state, { width, height }, draftKey) => {
+    const s1 = { w: width, h: height };
+    const blobs = createBlobStore();
+    const crop = getNormalizedCrop(state);
+    const doc = docFromLegacy({ editorState: state, layers: [] }, { normalizedCrop: crop, s1, blobs, env: {} });
+    const layout = createTransition({ s1, blobs, env: () => ({}) }).layoutOf(doc);
+    const plan = planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [photoOf(doc).source.sid]: s1 } });
+    return framedViewOf(plan, { draft: { key: draftKey }, contentDims: getContentDims({ width, height }, crop) }).keys.content;
+  };
   it.each([
     ["a 16:9 crop on a 9:16 canvas", [2200, 1467], 16 / 9, { pad: even(0.06), aspect: "9:16" }],
     ["a 4:3 crop of an upright photo on a square", [1650, 2200], 4 / 3, { pad: even(0.08), aspect: "1:1" }],
@@ -284,6 +301,7 @@ describe("the wheel on the editor", () => {
     ["a 3:4 crop on a canvas of its ratio, in margins of a half", [2200, 1650], 3 / 4, { pad: even(0.5), aspect: "3:4" }],
   ])("a zoom leaves what the artboard shows as it is: %s", (_, [width, height], ratio, canvas) => {
     const picture = { width, height };
+    const drawn = new Set();
     for (const viewport of [{ width: 1440, height: 900 }, { width: 1512, height: 861 }, { width: 1728, height: 1003 }, { width: 1280, height: 800 }]) {
       const placed = getBasePlacement(viewport, picture);
       const cropRect = createCenteredCrop(width, height, ratio, 0, 0);
@@ -298,15 +316,17 @@ describe("the wheel on the editor", () => {
       const maxScale = maxScaleFor("artboard", transform.scale, 1);
       openOn("artboard", state);
       view.zoom.mockImplementation((factor) => { transform = zoomViewBy(transform, factor, { rect: outputView.rect, placement: placed, maxScale }); });
-      const drawn = new Set();
+      const scales = new Set();
       for (let n = 0; n < 100; n++) {
         turn({ ctrlKey: true, deltaY: n % 40 < 20 ? -2.1 : 1.7 });
-        const shown = transformOutputView(outputView, transform);
-        drawn.add(artboardKeys({ ...shown, backing: artboardBacking({ ...shown, dpr: 2 }), plainKey }).content);
+        scales.add(transform.scale);
+        drawn.add(shownBy(state, picture, plainKey));
       }
-      expect([...drawn], `${viewport.width}×${viewport.height}`).toHaveLength(1);
+      expect(scales.size, `${viewport.width}×${viewport.height}: zoomed`).toBeGreaterThan(20);
       expect(view.zoom).toHaveBeenCalledTimes(100);
     }
+    // One picture in every window at every zoom.
+    expect([...drawn]).toHaveLength(1);
   });
 
   it("over the panel or the tools it is theirs", () => {

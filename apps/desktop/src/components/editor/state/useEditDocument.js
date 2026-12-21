@@ -110,6 +110,9 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
+    /** A change on its way, no step yet (editHistory.isOnItsWay): a panel's control dragged,
+     *  until its release; a number typed in a panel's field, until Enter or a blur. */
+    onItsWay: edits.isOnItsWay(edit),
     history, historyIndex,
     ...refs,
 
