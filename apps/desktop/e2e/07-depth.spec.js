@@ -146,24 +146,14 @@ test.describe("Scene depth", () => {
     return { map, shown, pixels: await sharp(fs.readFileSync(map)).extractChannel(0).raw().toBuffer() };
   }
 
-  test("Generate scene depth button is reachable", async () => {
-    test.skip(lacks("depth"), "scene depth is macOS-only for now (electron/capabilities.js)");
-    await expect(window.getByRole("button", { name: /Generate scene depth/i })).toBeVisible();
-  });
+  test("Generate scene depth shows Depth ready and the Show depth map toggle", async () => {
+    test.skip(lacks("depth"), "this build has no scene depth");
+    test.setTimeout(120_000); // Allow the full 90 s below for a cold Core ML load.
+    await expect(generateButton()).toBeVisible();
+    if (!onMacOS()) return; // Only the inference step needs Core ML.
 
-  test("clicking Generate runs depth inference and shows 'Depth ready'", async ({}, testInfo) => {
-    test.skip(!onMacOS() || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
-
-    await window.getByRole("button", { name: /Generate scene depth/i }).click();
-    // First-run model load on Apple Silicon takes ~10-30s; allow 90s to be safe
-    await expect(
-      window.getByRole("button", { name: /Depth ready/i }),
-    ).toBeVisible({ timeout: 90_000 });
-  });
-
-  test("show-depth-map toggle becomes available after generation", async ({}, testInfo) => {
-    test.skip(!onMacOS() || lacks("depth"), "Depth-dependent UI");
-    // 'Show depth map' label is unique to the post-generation state
+    await generateButton().click();
+    await expect(readyButton()).toBeVisible({ timeout: 90_000 });
     await expect(window.getByText(/Show depth map/i)).toBeVisible();
   });
 

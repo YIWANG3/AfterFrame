@@ -151,41 +151,7 @@ async function startTyping() {
   await ctx.window.keyboard.press("End");
 }
 
-test("1: ⌘Z while typing takes back the typing, not a step; taken back, losing the focus is no step, and typed, one", async () => {
-  const before = await withText("Hello");
-  await startTyping();
-  await ctx.window.keyboard.type(" world");
-  await expect(editBox()).toHaveText("Hello world");
-  // Typed and not yet in the edit.
-  expect(await wordsOf()).toBe("Hello");
-  expect(await steps()).toEqual(before);
-
-  await ctx.window.keyboard.press("ControlOrMeta+z");
-  await expect(editBox()).toHaveText("Hello");
-  await expect(editBox()).toBeFocused();
-  expect(await wordsOf(), "the edit's words").toBe("Hello");
-  expect(await steps(), "no step of the edit taken back").toEqual(before);
-
-  // Done with the words as they were: no step.
-  await ctx.window.keyboard.press("ControlOrMeta+Enter");
-  await expect(editBox()).toHaveCount(0);
-  await backdoor("waitForRender");
-  expect(await wordsOf()).toBe("Hello");
-  expect(await steps(), "losing the focus with the words as they were").toEqual(before);
-
-  // Typed and done: one step, which ⌘Z takes back whole.
-  await startTyping();
-  await ctx.window.keyboard.type("!!");
-  await ctx.window.keyboard.press("ControlOrMeta+Enter");
-  await expect(editBox()).toHaveCount(0);
-  await expect.poll(wordsOf).toBe("Hello!!");
-  const typed = await steps();
-  expect(typed.historyIndex, "one step").toBe(before.historyIndex + 1);
-  await ctx.window.keyboard.press("ControlOrMeta+z");
-  await expect.poll(wordsOf).toBe("Hello");
-  expect((await steps()).historyIndex).toBe(before.historyIndex);
-});
-
+// 1 (typing, undo, then committing a new edit) lives in 212-typing-undo-runs.
 test("2: Escape while typing leaves the text as it was, and no step", async () => {
   const before = await withText("Keep me");
   const doc = await backdoor("getDocument");

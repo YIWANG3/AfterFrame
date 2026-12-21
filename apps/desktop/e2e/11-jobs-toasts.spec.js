@@ -20,6 +20,9 @@ const IMPORT_SIZE = 80;
 const FILE_DELAY_MS = 100;
 
 const callTool = (name, args) => mcpTool(ctx.mcpPort, name, args);
+const importCard = () => ctx.window.getByTestId("job-dock-card").filter({ hasText: /^Import/ });
+// On Windows an import can still hold a file open as the test finishes.
+const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
 test.beforeAll(async () => {
   ctx = await launchApp({ testName: "jobs", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
@@ -84,8 +87,7 @@ test("agent-started import shows a JobDock card and self-dismisses", async () =>
     await expect(toast).toHaveCSS("border-top-width", "0px");
     await ctx.window.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   } finally {
-    // Windows can't delete a file the app is still reading: retry a few times.
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDir(dir);
   }
 });
 
@@ -109,38 +111,7 @@ test("in Chinese the dock names the import's phase and the Activity Center says 
     await importPromise;
   } finally {
     await ctx.window.evaluate(() => window.__afterframeTest.setLocale("en"));
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("JobDock Cancel cooperatively cancels an agent-started import", async () => {
-  test.setTimeout(120_000);
-  const dir = makeImportDir("cancel", IMPORT_SIZE);
-  try {
-    const importPromise = callTool("import_directory", { image_dirs: [dir] }).catch(() => null);
-
-    // Grab the running job id through MCP while the dock is up
-    let jobId = null;
-    await expect(async () => {
-      const { jobs } = await callTool("list_active_jobs");
-      const job = jobs.find((j) => j.jobType === "import" && j.running);
-      expect(job).toBeTruthy();
-      jobId = job.jobId;
-    }).toPass({ timeout: 15_000 });
-
-    await ctx.window.getByRole("button", { name: /^Cancel$/ }).first().click();
-
-    // Cooperative cancel lands at the runner's next checkpoint
-    await expect(async () => {
-      const status = await callTool("get_job_status", { job_id: jobId });
-      expect(status.status).toBe("cancelled");
-    }).toPass({ timeout: 30_000 });
-
-    await expect(ctx.window.getByText(/^Import( ·|$)/)).toHaveCount(0, { timeout: 15_000 });
-    await importPromise;
-  } finally {
-    // Windows can't delete a file the app is still reading: retry a few times.
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDir(dir);
   }
 });
 
@@ -163,9 +134,24 @@ test("an import cancelled part-way keeps what it indexed, and importing the fold
   }, dir + path.sep);
   try {
     const first = callTool("import_directory", { image_dirs: [dir] }).catch(() => null);
-    const card = ctx.window.getByTestId("job-dock-card").first();
-    await expect(card).toContainText(/\d+\/\d+/, { timeout: 15_000 });
+    const card = importCard().first();
+    // The agent must see the same job stop when the user cancels it in the dock.
+    let jobId;
+    await Promise.all([
+      expect(card).toContainText(/\d+\/\d+/, { timeout: 15_000 }),
+      expect(async () => {
+        const { jobs } = await callTool("list_active_jobs");
+        const job = jobs.find((j) => j.jobType === "import" && j.running);
+        expect(job?.jobId).toBeTruthy();
+        jobId = job.jobId;
+      }).toPass({ timeout: 15_000 }),
+    ]);
     await card.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(async () => {
+      const status = await callTool("get_job_status", { job_id: jobId });
+      expect(status.status).toBe("cancelled");
+    }).toPass({ timeout: 30_000 });
+    await expect(ctx.window.getByText(/^Import( ·|$)/)).toHaveCount(0, { timeout: 15_000 });
     await expect(ctx.window.getByTestId("job-dock-card")).toHaveCount(0, { timeout: 60_000 });
     await first;
     const partial = await inCatalog();
@@ -184,7 +170,7 @@ test("an import cancelled part-way keeps what it indexed, and importing the fold
     expect(final.map((row) => row.path).sort()).toEqual(expected);
     expect(final.filter((row) => !row.preview || !fs.existsSync(row.preview)).map((row) => row.path)).toEqual([]);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeDir(dir);
   }
 });
 
@@ -194,7 +180,6 @@ const pathsUnder = (dir) => ctx.window.evaluate(async (prefix) => {
   const rows = await window.mediaWorkspace.browseImages({ status: "all", search: prefix, limit: 10_000 });
   return rows.map((row) => row.image_path).filter((file) => file.startsWith(prefix));
 }, dir + path.sep);
-const importCard = () => ctx.window.getByTestId("job-dock-card").filter({ hasText: /^Import/ });
 
 // Toolbar + › Import while an import runs, the picker left open until that
 // import has ended: the folder chosen is imported. The window decided whether
@@ -216,8 +201,8 @@ test("a folder picked while an import runs is imported, even when that import en
     await expect.poll(async () => (await pathsUnder(picked)).length, { timeout: 60_000 }).toBe(5);
     await expect(importCard()).toHaveCount(0, { timeout: 60_000 });
   } finally {
-    fs.rmSync(running, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    fs.rmSync(picked, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDir(running);
+    removeDir(picked);
   }
 });
 
@@ -241,8 +226,8 @@ test("a folder picked before an agent's import starts waits for it, then is impo
     expect((await pathsUnder(agents)).length).toBe(IMPORT_SIZE);
     await agentImport;
   } finally {
-    fs.rmSync(agents, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    fs.rmSync(picked, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDir(agents);
+    removeDir(picked);
   }
 });
 
@@ -276,7 +261,7 @@ test("a folder picked while an import runs that the window hasn't seen yet waits
     await agentImport;
   } finally {
     await ctx.app.evaluate(() => globalThis.__releaseJobNotices?.());
-    fs.rmSync(unseen, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    fs.rmSync(picked, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeDir(unseen);
+    removeDir(picked);
   }
 });

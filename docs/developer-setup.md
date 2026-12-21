@@ -58,12 +58,35 @@ npm run test:e2e:coverage   # same suite, with line coverage for renderer / main
 npm run test:coverage       # unit suites + e2e, reported side by side
 ```
 
-The root commands set the sidecar `PYTHONPATH` automatically. Every PR runs the
-whole Electron suite (`.github/workflows/quality.yml`) on macOS (`electron-e2e`)
-and on Windows (`windows-e2e`, one retry), in shards (four on
-the Mac, three on Windows; each check waits for its shards): a new
-`e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
-part locally: `npx playwright test --shard=2/4` in `apps/desktop`.
+The root commands set the sidecar `PYTHONPATH` automatically. For changes
+to the app, Quality runs the whole Electron suite on macOS and Windows.
+The hosted jobs split files across four Macs and three Windows runners
+(one retry on Windows). The Mac mini runs the whole suite with three
+workers and one retry. Clipboard specs still run one at a time per machine.
+
+To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
+for that command. The prefix picks the timing estimates. Playwright still
+uses the local OS for platform checks. Omit the variable to run everything.
+
+```bash
+AFTERFRAME_E2E_SHARD=mac:2/4 npx playwright test
+AFTERFRAME_E2E_SHARD=win:2/3 npx playwright test --list
+```
+
+`scripts/lib/e2e-shards.cjs` assigns the longest files first, each to the
+runner with the least work so far. It discovers files in `e2e/` on each run.
+A new file gets an estimate of 12 seconds on Mac and 8 on Windows, so it
+runs immediately. All runners read the same commit. No job needs a GitHub
+token or a cache hit to decide which tests to run.
+
+`scripts/lib/e2e-seconds.json` holds pairs of seconds per file in Mac,
+Windows order. To refresh a slow or substantially changed file, take the
+median wall time across recent successful, single-worker hosted jobs.
+Use timestamped job logs, measuring from the previous file's last test
+(or the Playwright start line) to this file's last test. That includes
+app startup. The initial estimates use the last ten such PR runs per
+platform through 2026-12-21, rounded to at least a second, with adjustments
+for the merged import and typing tests. Stale entries have no effect.
 
 The web suite is `npm run e2e:web` in `apps/desktop`. It reuses whatever server
 is on port 5190, so run from a worktree it can test another worktree's code.

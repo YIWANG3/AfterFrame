@@ -1,10 +1,7 @@
-// While an import runs, the app asks the sidecar less
-// (docs/review/2026-12-05-前后台资源争用梳理.md, B6). Every 4 s it asked for the
-// counts, the grid again and, as the counts had changed, the filter bar's
-// options: on a large library those took a third of a second each time, and
-// the grid's answer grows with how far it is scrolled. Now the filter bar's
-// options are asked when the import ends (and whenever the view changes),
-// and the grid only when the counts say something came in.
+// A single import exercises all three refresh policies (B4 and B6 in
+// docs/review/2026-12-05-前后台资源争用梳理.md). The grid follows new photos
+// every 4 s, the folder tree at most every 30 s, the filter options at the end.
+// Reading the tree on every tick used to stat every folder on a busy share.
 //
 // AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS keeps an import running long enough to
 // count what is asked meanwhile, from the sidecar's trace.
@@ -15,10 +12,11 @@ const os = require("node:os");
 const path = require("node:path");
 const { traceImport, requestsDuringImport } = require("./helpers/importTrace");
 const { launchApp, closeApp, byImagePath, importThroughToolbar, galleryCards } = require("./helpers/app");
+const { revealDiskFolder } = require("./helpers/disk-folder");
 const { writeUniqueJpeg } = require("./helpers/images");
 
 const FILE_DELAY_MS = 2_000;
-const FILES = 10;
+const FILES = 12;
 const LIVE_REFRESH_MS = 4_000; // useImportPipeline.js
 
 test.describe.configure({ mode: "serial" });
@@ -35,14 +33,14 @@ const running = () => w().evaluate(() => window.mediaWorkspace.getImportStatus()
 const between = (command, from, to) => asked.filter((entry) => entry.command === command && entry.at >= from && entry.at <= to).length;
 
 // An import of `shoot`, from the moment it is seen running to the moment it is seen over.
-async function importTimed() {
+async function importTimed(minFraction) {
   await importThroughToolbar(ctx.app, w(), [shoot]);
   await expect.poll(running, { timeout: 15_000, intervals: [100] }).toBe(true);
   const startedAt = Date.now();
   const traceStart = asked.length;
   await expect.poll(running, { timeout: 90_000, intervals: [250] }).toBe(false);
   const endedAt = Date.now();
-  expect(endedAt - startedAt).toBeGreaterThan(FILES * FILE_DELAY_MS * 0.7);
+  expect(endedAt - startedAt).toBeGreaterThan(FILES * FILE_DELAY_MS * minFraction);
   return { startedAt, endedAt, traceStart };
 }
 
@@ -50,9 +48,12 @@ test.beforeAll(async () => {
   test.setTimeout(60_000);
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-e2e-import-refresh-")));
   shoot = path.join(root, "Shoot");
-  fs.mkdirSync(shoot);
   files = [];
-  for (let index = 0; index < FILES; index += 1) files.push(await writeUniqueJpeg(path.join(shoot, `ImportRefresh_${index}.jpg`)));
+  for (let index = 0; index < FILES; index += 1) {
+    const day = path.join(shoot, "Day " + (1 + (index % 2)));
+    fs.mkdirSync(day, { recursive: true });
+    files.push(await writeUniqueJpeg(path.join(day, "ImportRefresh_" + index + ".jpg")));
+  }
   ctx = await launchApp({ testName: "import-refresh-lighter", env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: String(FILE_DELAY_MS) } });
   asked = traceImport(ctx.app);
   await expect(galleryCards(w()).first()).toBeVisible({ timeout: 15_000 });
@@ -63,16 +64,23 @@ test.afterAll(async () => {
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("the grid follows an import as it runs; the filter bar's options are asked when it ends", async () => {
+test("the grid follows an import while the folder tree and filters limit refreshes", async () => {
   test.setTimeout(150_000);
-  const { startedAt, endedAt, traceStart } = await importTimed();
+  const { startedAt, endedAt, traceStart } = await importTimed(0.8);
   const seconds = Math.round((endedAt - startedAt) / 1000);
-
-  // Photos came in all along: the grid was asked again, every few seconds.
   expect(between("browse-images", startedAt, endedAt), `grid pages during a ${seconds} s import`).toBeGreaterThanOrEqual(3);
 
-  const during = await requestsDuringImport(asked, traceStart, "facet-values");
-  expect(during.length, `filter options during a ${seconds} s import`).toBeLessThanOrEqual(1);
+  // Both checks split the same trace at get-job and require a successful
+  // refresh of their own after it, even if both refreshes came in one poll.
+  const [folders, facets] = await Promise.all([
+    requestsDuringImport(asked, traceStart, "list-folders"),
+    requestsDuringImport(asked, traceStart, "facet-values"),
+  ]);
+  expect(folders.length, "folder lists during import").toBeLessThanOrEqual(2);
+  expect(facets.length, "filter options during import").toBeLessThanOrEqual(1);
+
+  const row = await revealDiskFolder(w(), shoot, 5_000);
+  await expect(row.locator("span.tabular-nums")).toHaveText(String(FILES));
   for (const file of files) await expect(card(file)).toBeVisible({ timeout: 10_000 });
 });
 
@@ -80,7 +88,7 @@ test("an import that brings nothing new in leaves the grid alone", async () => {
   test.setTimeout(150_000);
   // The same folder again: every file is in the library already.
   const before = await w().evaluate(() => window.mediaWorkspace.getSummary().then((s) => s.browse_assets));
-  const { startedAt, endedAt } = await importTimed();
+  const { startedAt, endedAt } = await importTimed(0.7);
   const seconds = Math.round((endedAt - startedAt) / 1000);
 
   // Starting it, and its first refresh 4 s in, ask for the grid as they
