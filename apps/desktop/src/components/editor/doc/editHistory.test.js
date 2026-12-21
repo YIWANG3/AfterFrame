@@ -1230,6 +1230,62 @@ describe("the mark that says the photo is edited", () => {
   });
 });
 
+// What the stage's window is put off by (R5's C6d): a change on its way from the panel.
+describe("a change on its way", () => {
+  const onItsWay = () => h.isOnItsWay(h.live);
+  const corners = (radius) => ({ ...h.state, canvas: { ...h.state.canvas, photo: { radius, shadow: 0 } } });
+
+  it("is none where no photo is open, nor for one nothing was done to", () => {
+    expect(onItsWay()).toBe(false);
+    h.end();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is a slider's drag until its release makes the step, and none once undone or redone", () => {
+    for (const radius of [4, 9, 13]) {
+      h.apply(corners(radius));
+      expect(onItsWay()).toBe(true);
+    }
+    h.record(corners(13));
+    expect(onItsWay()).toBe(false);
+    h.undo();
+    expect(onItsWay()).toBe(false);
+    h.apply(corners(20));
+    expect(onItsWay()).toBe(true);
+    h.redo();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is none where the release changed nothing, though no step was made", () => {
+    const [at, began] = [h.index, h.state];
+    h.apply(corners(9));
+    h.apply(began);
+    h.record(began);
+    expect([h.index, h.live.doc === h.steps[at].doc, onItsWay()]).toEqual([at, false, false]);
+  });
+
+  it.each([
+    ["a document's command shown live", () => h.applyDoc((doc) => setSliceRegion(doc, { x: 0, y: 0, w: 0.5, h: 1 }))],
+    ["a camera's slider", () => {
+      h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+      h.setMockup({ radius: 9 }, { live: true });
+    }],
+    ["a run of layer edits", () => h.commitLayersCoalesced([text("a")], "a:size")],
+  ])("is %s, until it is a step", (_what, edit) => {
+    edit();
+    expect(onItsWay()).toBe(true);
+    h.commitCurrent();
+    expect(onItsWay()).toBe(false);
+  });
+
+  it("is none for a step made at once: a command, a template", () => {
+    h.command((doc) => setSliceCount(doc, 2, h.layoutOf(doc)));
+    expect(onItsWay()).toBe(false);
+    h.applyTemplate(builtin("bar-id"));
+    expect(onItsWay()).toBe(false);
+  });
+});
+
 describe("the crop tool's zoom", () => {
   // Last seen: also while what is on the photo, or its LUT, is another already.
   it("that a layer or the LUT is changed at is the step's whose crop it is", () => {
@@ -1290,16 +1346,24 @@ describe("a frame around a camera", () => {
   const expectInUnits = (doc, units) => {
     for (const [edge, value] of Object.entries(inUnits(doc))) expect(value, edge).toBeCloseTo(units[edge], 9);
   };
-  function framed(s1 = S1) {
+  function framed(s1 = S1, template = "camera-screen") {
     h = createEditHistory({ get: () => view, set: (next) => { view = next; } }, { env: () => ENV });
     open(s1);
-    h.applyTemplate(builtin("camera-screen"), { exif: EXIF["Canon R5"] });
+    h.applyTemplate(builtin(template), { exif: EXIF["Canon R5"] });
   }
-  // As the crop tool drags: the state it began with, with another crop on every move.
-  const drag = (crops) => {
-    const state = cloneState(h.state);
-    crops.forEach((crop, i) => h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...crop } }, { stash: i === 0 }));
+  // As the crop tool drags: the state it began with, with another crop on every move, and
+  // the document it began on (useCropTool). `between`: what is done after the first move.
+  const drag = (crops, between = () => {}) => {
+    const [state, from] = [cloneState(h.state), h.live.doc];
+    crops.forEach((crop, i) => {
+      if (i === 1) between();
+      h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...crop } }, { stash: i === 0, from });
+    });
   };
+  // Wider than the photo, the stacked camera grows with the crop: its unit is 1.5 at 3:2,
+  // 2.37 at 2.71:1, 2.25 at 2.58:1.
+  const WIDER = [{ w: 0.9, h: 0.5 }, { w: 0.6, h: 0.35 }, { w: 0.7, h: 0.5 }];
+  const withTop = (state, top) => ({ ...state, canvas: { ...state.canvas, pad: { ...state.canvas.pad, top } } });
 
   it("has them in the camera's units while the crop is dragged to other shapes, and after", () => {
     framed();
@@ -1308,6 +1372,62 @@ describe("a frame around a camera", () => {
     expect(boardOf(h.live.doc).size.pad).not.toEqual(boardOf(h.steps[h.index].doc).size.pad);
     expectInUnits(h.live.doc, units);
     h.commitCurrent();
+    expectInUnits(h.live.doc, units);
+  });
+
+  it("with margins not yet a step has them in the camera's units while the crop is dragged wider, and after", () => {
+    framed(S1, "camera-screen-stack");
+    h.apply(withTop(h.state, h.state.canvas.pad.top + 0.05));
+    const units = inUnits(h.live.doc);
+    drag(WIDER);
+    expectInUnits(h.live.doc, units);
+    h.commitCurrent();
+    expectInUnits(h.live.doc, units);
+  });
+
+  // Cmd+Z or Shift+Cmd+Z while a side of the crop is held: another step is under the drag,
+  // whose margins are others. The drag goes on with those it began with (as it does with
+  // the rest of the state it began with), in the camera's units of each crop.
+  it("dragged with an undo in the middle has the margins it began with in the camera's units", () => {
+    framed(S1, "camera-screen-stack");
+    h.record(withTop(h.state, 0.2));
+    const [index, units] = [h.index, inUnits(h.live.doc)];
+    drag(WIDER, () => h.undo());
+    h.commitCurrent();
+    expect(h.index).toBe(index);
+    expectInUnits(h.live.doc, units);
+  });
+
+  it("dragged with a redo in the middle has the margins it began with in the camera's units", () => {
+    framed(S1, "camera-screen-stack");
+    const units = inUnits(h.live.doc);
+    h.record(withTop(h.state, 0.2));
+    h.undo();
+    const { index } = h;
+    drag(WIDER, () => h.redo());
+    h.commitCurrent();
+    expect(h.index).toBe(index + 2);
+    expectInUnits(h.live.doc, units);
+  });
+
+  // A RAW's own rendition that comes in the middle of the drag: the crop tool goes on from
+  // the state carried over to it (useCarriedCrop), and from the document on it. Its second
+  // move has the margins of neither the live document nor the step.
+  it("dragged while another rendition comes in has the margins it began with in the camera's units", () => {
+    const [jpeg, raw] = [{ w: 5328, h: 4000 }, { w: 6000, h: 4000 }];
+    framed(jpeg, "camera-screen-stack");
+    h.record(withTop(h.state, 0.2));
+    const [index, units] = [h.index, inUnits(h.live.doc)];
+    let [state, from] = [cloneState(h.state), h.live.doc];
+    h.apply({ ...state, crop: { cx: 0.5, cy: 0.5, ...WIDER[0] } }, { from });
+    carryTo(raw, jpeg);
+    h.setPhoto({ s1: raw, source: { assetId: 1, path: "/a.jpg" } });
+    [state, from] = [cloneState(h.state), h.live.doc];
+    for (const crop of [{ w: 0.6, h: 0.35 }, { w: 0.7, h: 0.5 }, { w: 0.8, h: 0.4 }]) {
+      h.apply({ ...state, crop: { ...state.crop, ...crop } }, { stash: false, from });
+    }
+    h.commitCurrent();
+    expect(h.index).toBe(index + 1);
     expectInUnits(h.live.doc, units);
   });
 

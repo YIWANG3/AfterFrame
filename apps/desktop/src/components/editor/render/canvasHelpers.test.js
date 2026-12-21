@@ -3,7 +3,7 @@ import {
   buildTransformedCanvas, cutRotatedCrop,
   decodeWithin, DECODE_DEADLINE_MS,
   gradientColorAt, gradientStops, gradientToCss, gradientWithStops,
-  hexToRgba, normalizeScrim, parseCssColor, scrimCoverageRect, scrimToCss,
+  hexToRgba, normalizeScrim, paintedAlpha, parseCssColor, scrimCoverageRect, scrimToCss,
 } from "./canvasHelpers";
 import { getNormalizedCrop } from "../imageMath";
 import { panCrop, straighten, zoomCrop } from "../state/cropGestures";
@@ -15,7 +15,8 @@ describe("hexToRgba", () => {
     expect(hexToRgba("#ff8000", 0.5)).toBe("rgba(255,128,0,0.5)");
     expect(hexToRgba("ffffff")).toBe("rgba(255,255,255,1)");
   });
-  // The Ghost preset's fill (textState.js): hollow letters, at whatever opacity the fill has.
+  // A fill that is off (textState.js's withDrawnFill; the Ghost preset's): hollow letters, at
+  // whatever opacity the fill has.
   it("is no colour at all for \"transparent\", at any alpha", () => {
     expect(hexToRgba("transparent")).toBe("rgba(0,0,0,0)");
     expect(hexToRgba("transparent", 1)).toBe("rgba(0,0,0,0)");
@@ -24,6 +25,19 @@ describe("hexToRgba", () => {
   it("is black at the alpha given where there is no colour", () => {
     expect(hexToRgba(undefined, 0.6)).toBe("rgba(0,0,0,0.6)");
     expect(hexToRgba("", 1)).toBe("rgba(0,0,0,1)");
+  });
+});
+
+// The alpha hexToRgba paints at, for what decides by it (layerRaster's textFill, R5).
+describe("paintedAlpha", () => {
+  it("is none for \"transparent\", else the alpha given, on the scale it is given in", () => {
+    expect([paintedAlpha("transparent", 1), paintedAlpha("transparent", 100), paintedAlpha("transparent", undefined)]).toEqual([0, 0, 0]);
+    expect([paintedAlpha("#ffffff", 0.4), paintedAlpha("#ffffff", 40), paintedAlpha(undefined, 60), paintedAlpha("", 1)]).toEqual([0.4, 40, 60, 1]);
+  });
+  it("is the alpha of what hexToRgba paints", () => {
+    for (const [color, alpha] of [["transparent", 1], ["transparent", 0.4], ["#ff8000", 0.5], [undefined, 0.6], ["", 1]]) {
+      expect(hexToRgba(color, alpha), `${color} at ${alpha}`).toBe(`${hexToRgba(color, 1).replace(/,[\d.]+\)$/, "")},${paintedAlpha(color, alpha)})`);
+    }
   });
 });
 

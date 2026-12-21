@@ -4,17 +4,19 @@
 
 import { useEffect, useRef } from "react";
 import { isTextLayer } from "../layerStack";
-import { pickTextStyle } from "../textState";
+import { hasFill, pickTextStyle, toggledFill, withStoredFill } from "../textState";
 import { fontFamilyAvailable } from "../fontFamilies";
 import { readPref, writePref } from "../../../utils/prefs";
 
 export const TEXT_STYLE_PREF = "text.style";
 
 // The look for a new text layer; a font no longer installed (another Mac, the
-// web build) falls back to the default one, the rest of the look stays.
+// web build) falls back to the default one, the rest of the look stays. Letters neither
+// filled nor outlined would not be seen: the new ones are filled.
 export function rememberedTextStyle() {
-  const style = readPref(TEXT_STYLE_PREF, {}, pickTextStyle);
+  const style = withStoredFill(readPref(TEXT_STYLE_PREF, {}, pickTextStyle));
   if (style.fontFamily && !fontFamilyAvailable(style.fontFamily)) delete style.fontFamily;
+  if (!hasFill(style) && !(style.strokeEnabled && style.strokeWidth > 0)) Object.assign(style, toggledFill(style));
   return style;
 }
 

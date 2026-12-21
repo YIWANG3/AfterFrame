@@ -34,6 +34,7 @@ import Inspector from "./components/Inspector";
 import JobDock from "./components/JobDock";
 import AudioPlayer from "./components/AudioPlayer";
 import Lightbox from "./components/Lightbox";
+import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
@@ -84,6 +85,7 @@ import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
+import { setLayerCanvasLimit } from "./components/editor/render/layerCut";
 import { failNextDecode } from "./components/editor/state/useEditorImage";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
@@ -499,6 +501,8 @@ export default function App() {
       // the full decode fails on, and the canvas's limit lowered (R2's question 4).
       failNextDecode,
       setCanvasAreaLimit,
+      // The area a text's or a sticker's picture is held to, until set back with null.
+      setLayerCanvasLimit,
     });
   }, [editorItem]);
   // The feature modules' library views: App holds each one's state for as
@@ -554,6 +558,8 @@ export default function App() {
     },
     onSkip: () => pushToast({ key: "slideshow", title: tNav("slideshow.skipped"), ttl: 3000 }),
   });
+
+  const paging = useLightboxPaging(lightboxOpen && !show && !featureView, activeCatalogPath, workspace.selectedAssetId);
 
   // The normal filmstrip and card grid share the same rows, even beyond
   // the first page. Only the visible window needs the extra metadata.
@@ -1873,11 +1879,17 @@ export default function App() {
     if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
       event.preventDefault();
       if (show) show.goTo(show.index - 1);
-      else selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      else {
+        paging.step(event);
+        selectByDirection(event.key === "ArrowLeft" ? "left" : "up");
+      }
     } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       event.preventDefault();
       if (show) show.goTo(show.index + 1);
-      else selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      else {
+        paging.step(event);
+        selectByDirection(event.key === "ArrowRight" ? "right" : "down");
+      }
     }
   });
   useEffect(() => {
@@ -2415,6 +2427,7 @@ export default function App() {
         items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
         currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
         slideshow={show}
+        deferDetail={paging.deferDetail}
         onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
         catalogKey={activeCatalogPath}
         proofMode={featureView ? false : proofMode}

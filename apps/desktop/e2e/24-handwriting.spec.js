@@ -7,7 +7,9 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
+const sharp = require("sharp");
 const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { captureElement } = require("./helpers/screenshot");
 const { ensureFixture } = require("./fixtures/make-fixture");
 
 const state = (window) => window.evaluate(() => window.__afterframeTest.getState());
@@ -77,8 +79,11 @@ async function pickInk(window) {
   await expect(picker).toHaveCount(0);
 }
 
-// The colour of a sticker, off the picture that is seen: its most opaque pixel's.
-const inkOf = (window, id) => window.locator(`[data-editor-layer-wrapper="${id}"] img`).evaluate(async ({ src }) => {
+// The colour of a sticker, off the picture the stage draws it from (R5's C4: the layer
+// canvas's, getLayerPicture; before it the <img>'s): its most opaque pixel's.
+const inkOf = (window, id) => window.evaluate(async (given) => {
+  const src = window.__afterframeTest.getLayerPicture(given);
+  if (!src) return null;
   const picture = new Image(); // the one on the page can be given another meanwhile
   picture.src = src;
   await picture.decode();
@@ -92,7 +97,28 @@ const inkOf = (window, id) => window.locator(`[data-editor-layer-wrapper="${id}"
   for (let i = 0; i < data.length; i += 4) if (data[i + 3] > data[at + 3]) at = i;
   const hex = (v) => v.toString(16).padStart(2, "0");
   return `#${hex(data[at])}${hex(data[at + 1])}${hex(data[at + 2])}`;
-});
+}, id);
+
+// How many of the stage's pixels in a layer's hit box are of a colour ("#rrggbb", within 40
+// on each channel): the ink the layer canvas drew there.
+async function inkOnStage(app, window, id, color) {
+  await rendered(window);
+  await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.settled)) ?? true).toBe(true);
+  const view = window.locator("[data-editor-viewport='true']");
+  const at = await view.boundingBox();
+  const hit = await window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+  const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const k = info.width / at.width;
+  const want = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  let count = 0;
+  for (let y = Math.max(0, Math.floor((hit.y - at.y) * k)); y < Math.min(info.height, Math.ceil((hit.y + hit.height - at.y) * k)); y++) {
+    for (let x = Math.max(0, Math.floor((hit.x - at.x) * k)); x < Math.min(info.width, Math.ceil((hit.x + hit.width - at.x) * k)); x++) {
+      const i = (y * info.width + x) * info.channels;
+      if (want.every((v, c) => Math.abs(data[i + c] - v) <= 40)) count += 1;
+    }
+  }
+  return count;
+}
 
 const placeOf = async (window, id) => {
   const { x, y } = (await state(window)).layers.find((l) => l.id === id);
@@ -183,11 +209,14 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     await releaseGenerations(window);
     await expect.poll(() => inkOf(window, sticker)).toBe(INK);
     expect(await placeOf(window, note)).toEqual(moved);
+    // And the stage draws it so, in its hit box.
+    expect(await inkOnStage(app, window, sticker, INK), "its ink on the stage").toBeGreaterThan(50);
 
     // Two steps: one undo takes back the colour, the next the drag.
     await expect.poll(async () => (await state(window)).historyIndex).toBe(before.step + 2);
     await undo(window);
     await expect.poll(() => inkOf(window, sticker)).toBe(white);
+    expect(await inkOnStage(app, window, sticker, INK), "none of that ink on the stage").toBe(0);
     expect(await placeOf(window, note)).toEqual(moved);
     await undo(window);
     await expect.poll(() => placeOf(window, note)).toEqual(before.place);

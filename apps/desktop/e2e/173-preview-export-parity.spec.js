@@ -15,13 +15,14 @@ const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const sharp = require("sharp");
 const {
-  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, lacks,
+  launchApp, closeApp, closeEditor, openEditorOn, openTool, expectSoundDocument, atCiWindow, sizeWindow, lacks,
 } = require("./helpers/app");
 const { captureElement, captureComposed } = require("./helpers/screenshot");
-const { readRaw, pixelAt } = require("./helpers/pixels");
+const { readRaw, pixelAt, nearOnTheRight } = require("./helpers/pixels");
 const { registerPhoto } = require("./helpers/slices");
 const {
   writeBlocks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw, gridDiff, laplacianRms, discShift, over, meanDiff,
+  EDGE_BAND,
 } = require("./helpers/parity");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
@@ -89,13 +90,15 @@ async function writeGreys(file, { width = 1600, height = 1000, exif = null } = {
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-preview-parity-"));
-  ctx = await launchApp({ testName: "preview-export-parity", srgbScreenshot: true });
+  ctx = await launchApp({ testName: "preview-export-parity" });
   const made = {
     o1: ["o1.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
     o3: ["o3.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 3 })],
     o6: ["o6.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 6 })],
     o8: ["o8.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000, orientation: 8 })],
     edited: ["edited.png", (file) => writeBlocks(file, { width: 1600, height: 1000, format: "png" })],
+    // 11d's: black and white stripes in its middle, hard edges a soft stage loses.
+    edges: ["edges.png", (file) => writeBlocks(file, { width: 1600, height: 1000, format: "png", edge: true })],
     margins: ["margins.jpg", (file) => writeBlocks(file, { width: 1600, height: 1000 })],
     gradient: ["gradient.png", (file) => writeGradient(file)],
     translucent: ["translucent.png", (file) => writeTranslucent(file)],
@@ -104,6 +107,8 @@ test.beforeAll(async () => {
     greys: ["greys.jpg", (file) => writeGreys(file)],
     // Larger than the artboard is on screen, which the file of it is saved at (10).
     camera: ["camera.jpg", (file) => writeGreys(file, { width: 2400, height: 1500, exif: CANON })],
+    // 15's: wider than the framed canvas's caps.
+    bigCamera: ["big-camera.jpg", (file) => writeGreys(file, { width: 6000, height: 4000, exif: CANON })],
   };
   for (const [key, [name, write]] of Object.entries(made)) {
     photos[key] = path.join(tmp, name);
@@ -111,7 +116,9 @@ test.beforeAll(async () => {
     await registerPhoto(ctx.window, photos[key]);
   }
   // The frame reads the camera from the catalog's record.
-  await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photos.camera))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
+  for (const photo of [photos.camera, photos.bigCamera]) {
+    await expect.poll(async () => (await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), photo))?.image_metadata?.camera_model ?? null, { timeout: 20_000 }).toBeTruthy();
+  }
   if (!lacks("lut")) {
     // Swapping red and blue is affine: the interpolation reproduces it exactly (67-lut).
     const pack = path.join(tmp, "Parity Pack");
@@ -366,14 +373,16 @@ test("the sharp raster: the stage's picture at its own density is the file's", a
 
 // ── 9: depth ─────────────────────────────────────────────────────────────────
 
-// A depth field of the test's own (131-depth-follows-geometry's): the right half near.
-async function nearOnTheRight() {
-  const size = 64;
-  const px = Buffer.alloc(size * size);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px[y * size + x] = x >= size / 2 ? 255 : 0;
-  const png = await sharp(px, { raw: { width: size, height: size, channels: 1 } }).toColourspace("srgb").png().toBuffer();
-  return `data:image/png;base64,${png.toString("base64")}`;
-}
+// 9 and 9b: renderPreviewAt's layers against the file, the mean difference at each scale
+// (from R5's C2 drawn by a compositor of renderPreviewAt's own, placed with the file's own
+// calls). At 1 the two are drawn alike: 0 for both on a dev Mac in the default and CI
+// windows (C2, 2026-12-14), and 0 for 9b on CI's windows-latest in software (R5's draft PR
+// #625, C1's drawing). At 0.5 the file is resized and the layers drawn at half the size:
+// 9b 0.5 on the Mac, 0.557 on windows-latest; 9 0.029. What the limits catch (C2's review,
+// the Mac): 9b with a node behind the subject 3 px off on its canvas reads 0.337 at 1 and
+// 1.149 at 0.5; with every node at half the density, 0.367 and 1.352. 9's sticker covers
+// the photo in one grey, so only where it is hidden shows: neither of those moves it.
+const LAYERS_PARITY = { 1: 0.1, 0.5: 1 };
 
 test("a layer behind the near half: the stage's picture is the file's, and the layer is where it is in the file", async () => {
   await open(photos.greys);
@@ -394,7 +403,23 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
   await backdoor("selectLayers", []);
   await expect(ctx.window.locator('[data-editor-layer-wrapper="behind"]')).toBeAttached();
   await settled();
-  const file = await readRaw(await save("depth-layer"));
+  const saved = await save("depth-layer");
+  // The layer as the file draws it, the whole picture (R5's C2): renderPreviewAt's layers
+  // are placed by a compositor of their own, the one behind what is near taken away on a
+  // canvas its own size.
+  for (const scale of [1, 0.5]) {
+    const shown = await previewRaw(ctx.window, scale, { layers: true });
+    const inFile = await fileRaw(saved, shown.width, shown.height);
+    const diff = meanDiff(shown, inFile);
+    const bare = meanDiff(await previewRaw(ctx.window, scale), inFile);
+    note(`at ${scale}: mean difference, renderPreviewAt with the layer against the file`, round(diff));
+    note(`at ${scale}: and without it`, round(bare));
+    expect(bare, `the layer is what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(LAYERS_PARITY[scale]);
+  }
+  // On the screen, where the stage's layers are still the DOM's: the layer is where it is
+  // in the file.
+  const file = await readRaw(saved);
   const onScreen = await captureComposed(ctx.app, ctx.window);
   const at = (fx, fy) => pixelAt(file, Math.floor(fx * file.width), Math.floor(fy * file.height)).slice(0, 3);
   let worst = 0;
@@ -415,6 +440,76 @@ test("a layer behind the near half: the stage's picture is the file's, and the l
   expect(worst).toBeLessThanOrEqual(24);
 });
 
+// ── 9b: the layers, drawn as the file draws them (R5's C0) ───────────────────
+
+// A text layer of the editor's (createDefaultLayer's fields), dark on the greys.
+const textLayer = (id, rest) => ({
+  id, type: "text", text: "Hm", fontFamily: "Inter", fontSize: 110, fontWeight: 800, bold: false, italic: false,
+  underline: false, strikethrough: false, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#202020", fillOpacity: 100, gradientFrom: "#202020", gradientFromOpacity: 100,
+  gradientTo: "#e0e0e0", gradientToOpacity: 100, gradientAngle: 90, opacity: 100, rotation: 0, zPosition: 1,
+  strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0, bgMode: "none", bgColor: "#000000", bgOpacity: 80,
+  bgPadTop: 15, bgPadRight: 25, bgPadBottom: 15, bgPadLeft: 25,
+  shadow: false, shadowColor: "#000000", shadowOpacity: 90, shadowX: 0, shadowY: 4, shadowBlur: 8,
+  glow: false, glowColor: "#ffffff", glowOpacity: 80, glowBlur: 16, glowIntensity: 2, ...rest,
+});
+const glowOf = (blur, passes) => ({ glow: true, glowColor: "#ffffff", glowOpacity: 80, glowBlur: blur, glowIntensity: passes });
+const shadowOf = (x, y, blur) => ({ shadow: true, shadowColor: "#000000", shadowOpacity: 90, shadowX: x, shadowY: y, shadowBlur: blur });
+
+test("9b: renderPreviewAt's layers are the file's: glows, shadows, outlines, a gradient, and behind the subject", async () => {
+  await open(photos.greys);
+  await backdoor("loadTestDepth", await nearOnTheRight());
+  const square = `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: "#303030" } }).png().toBuffer()).toString("base64")}`;
+  const sticker = (id, rest) => ({
+    id, type: "sticker", stickerPath: square, naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.5, y: 0.5,
+    rotation: 0, opacity: 100, zPosition: 1, outlineWidth: 0, glow: false, shadow: false, ...rest,
+  });
+  await backdoor("setTestLayers", [
+    textLayer("glowing", { text: "Glow", x: 0.22, y: 0.2, strokeEnabled: true, strokeColor: "#f0f0f0", strokeWidth: 6, ...glowOf(24, 2), ...shadowOf(0, 30, 8) }),
+    textLayer("gradient", { text: "Fade", x: 0.22, y: 0.5, rotation: -12, fillMode: "gradient", strokeEnabled: true, strokeWidth: 4, ...shadowOf(20, 24, 10) }),
+    sticker("outlined", { x: 0.22, y: 0.8, outlineWidth: 16, outlineColor: "#ffffff", outlineOpacity: 100, ...glowOf(16, 3), ...shadowOf(30, 30, 10) }),
+    // Over the far half and the near one, behind what is near (the right half).
+    textLayer("behind-text", { text: "Behind", x: 0.62, y: 0.3, fontSize: 160, zPosition: 0.5, ...shadowOf(0, 20, 6) }),
+    sticker("behind-sticker", { x: 0.55, y: 0.72, scale: 0.3, zPosition: 0.5, outlineWidth: 8, outlineColor: "#f0f0f0", outlineOpacity: 100 }),
+  ]);
+  await backdoor("selectLayers", []);
+  await expect(ctx.window.locator('[data-editor-layer-wrapper="behind-sticker"]')).toBeAttached();
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await settled();
+  const file = await save("layers-9b");
+  for (const scale of [1, 0.5]) {
+    const shown = await previewRaw(ctx.window, scale, { layers: true });
+    const inFile = await fileRaw(file, shown.width, shown.height);
+    const diff = meanDiff(shown, inFile);
+    // What the layers are of it: the photo alone against the same file.
+    const bare = meanDiff(await previewRaw(ctx.window, scale), inFile);
+    note(`9b at ${scale}: mean difference, renderPreviewAt with its layers against the file`, round(diff));
+    note(`9b at ${scale}: and without them`, round(bare));
+    expect(bare, `the layers are what is drawn at ${scale}`).toBeGreaterThan(diff + 2);
+    expect(diff, `at ${scale}`).toBeLessThanOrEqual(LAYERS_PARITY[scale]);
+  }
+  // Behind the subject indeed: the sticker behind it is drawn over the far half (left of
+  // the middle) and not over the near one, in renderPreviewAt as in the file.
+  const withLayers = await previewRaw(ctx.window, 1, { layers: true });
+  const bare = await previewRaw(ctx.window, 1);
+  const apartOver = (x0, x1) => {
+    const y = Math.round(0.72 * withLayers.height);
+    let sum = 0;
+    let n = 0;
+    for (let x = Math.round(x0 * withLayers.width); x < Math.round(x1 * withLayers.width); x++) {
+      const i = (y * withLayers.width + x) * 4;
+      for (let c = 0; c < 3; c++) sum += Math.abs(withLayers.data[i + c] - bare.data[i + c]);
+      n += 3;
+    }
+    return sum / n;
+  };
+  const far = apartOver(0.42, 0.48);
+  const near = apartOver(0.6, 0.68);
+  note("9b: the sticker behind the subject, over the far half and over the near one (mean difference from the bare photo)", { far: round(far), near: round(near) });
+  expect(far, "drawn over what is far").toBeGreaterThan(20);
+  expect(near, "hidden by what is near").toBeLessThan(2);
+});
+
 // ── 10: a template's text ────────────────────────────────────────────────────
 
 // bar-id on the camera's photo, saved: what the two tests below compare, made once.
@@ -429,13 +524,16 @@ async function barIdSaved() {
   await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
   await settled();
   // The file at the artboard's width on screen, in the screen's px (Export size, a width):
-  // the words drawn at one size on both, neither resampled.
+  // the words drawn at one size on both, neither resampled. The stage draws the artboard on
+  // the export's lattice at that width (R5's C5b): the save's plan, W × H of the screen's px
+  // where stageRect has it.
   const view = ctx.window.locator("[data-editor-viewport]");
   const viewBox = await view.boundingBox();
   const shot = sharp(await captureElement(ctx.app, ctx.window, view));
   const kx = (await shot.metadata()).width / viewBox.width;
-  const rect = (await state()).outputRect;
-  const area = { left: Math.round(rect.x * kx), top: Math.round(rect.y * kx), width: Math.round(rect.width * kx), height: Math.round(rect.height * kx) };
+  const { stageRect, stageLattice } = await state();
+  expect(stageLattice?.exact, "the stage on the export's lattice").toBe(true);
+  const area = { left: Math.round(stageRect.x * kx), top: Math.round(stageRect.y * kx), width: stageLattice.W, height: stageLattice.H };
   const doc = await backdoor("getDocument");
   doc.artboards[0].export.scale = { mode: "width", px: area.width };
   await backdoor("loadDocument", doc);
@@ -456,10 +554,18 @@ let barIdInk = null;
 async function barIdWords() {
   if (barIdInk) return barIdInk;
   const { layout, file, area, screen, k } = await barIdSaved();
-  const saved = await fileRaw(file, area.width, area.height);
+  // The file at its own pixels, not resized to the screen's. It is saved at the artboard's
+  // width on screen, and the stage draws that file's lattice (R5's C5b): the two as high.
+  // Before C5b the stage put the artboard's corner and size each on whole screen px and the
+  // two heights could be a px apart (R5's C4, a window 894 css px high: 1335 on screen, 1334
+  // in the file at 1805 wide); resized 1334 to 1335 the file's words were resampled, and read
+  // 29.63 against the stage's where unresized they read 4.55.
+  const saved = await toRaw(sharp(file));
+  expect(saved.width, "the file as wide as the artboard on screen").toBe(area.width);
+  expect(saved.height, "the file as high as the artboard on screen").toBe(area.height);
   const photoBottom = Math.round(((layout.photo.y + layout.photo.h) / layout.size.h) * area.height) + 4;
-  const band = { x: 0, y: photoBottom, w: area.width, h: area.height - photoBottom };
-  const paper = pixelAt(saved, 2, area.height - 3).slice(0, 3);
+  const band = { x: 0, y: photoBottom, w: area.width, h: Math.min(area.height, saved.height) - photoBottom };
+  const paper = pixelAt(saved, 2, saved.height - 3).slice(0, 3);
   const { best, at } = bestInk(screen, saved, band, paper, 16);
   const heights = { screen: inkHeight(screen, band, paper), file: inkHeight(saved, band, paper) };
   const pictures = [];
@@ -493,36 +599,46 @@ test("bar-id: the stage's picture is the file's", async () => {
 });
 
 test("bar-id: its words on screen are where the file's are, as large", async () => {
-  // What the test below can't hold while it is expected to fail. Measured: the file moved
-  // by 0 to 2 css px (C0 and R4, macOS's default window, CI's window and the one with the
-  // layers panel; Windows CI 0,-1); the ink 40 px high against 41 at dpr 2, as high on both
-  // at dpr 1 (13 or 14, Windows CI 13); mean differences 37.7 to 53.2 on macOS and 44.8 on
-  // Windows CI, and 101 to 112 on the same bands with the screen's words gone (R4's fix
-  // review), so a limit of 70.
+  // Measured before R5's C5b: the file moved by 0 to 2 css px (C0 and R4, macOS's default
+  // window, CI's window and the one with the layers panel; Windows CI 0,-1); the ink 40 px
+  // high against 41 at dpr 2, as high on both at dpr 1 (13 or 14, Windows CI 13); mean
+  // differences 37.7 to 53.2 on macOS and 44.8 on Windows CI, and 101 to 112 on the same
+  // bands with the screen's words gone (R4's fix review), so a limit of 70: what holds the
+  // words there at all. From C5b the stage is the file's lattice at its width, and every
+  // reading has the words unmoved and as high: [0, 0] and 41 and 41 (default), 42 and 42 (the
+  // Mac mini's 1440 × 920), 13 and 13 (CI's, 684's, a software canvas), 14 and 14 (layers
+  // panel), 31 and 31 (dpr 1.5), 41 and 41 and 37 and 37 (UI zoom 90 % and 125 %, a probe).
   const words = await barIdWords();
   await noteWords(words);
-  const { best, at, heights, k } = words;
-  expect(Math.max(Math.abs(at[0]), Math.abs(at[1])) / k, `file moved by ${at}`).toBeLessThanOrEqual(3);
+  const { best, at, heights } = words;
+  expect(at, "the file's words where the stage's are").toEqual([0, 0]);
   expect(Math.min(heights.screen, heights.file), "ink on both").toBeGreaterThan(0);
-  expect(Math.abs(heights.screen - heights.file) / k, `ink heights ${heights.screen} and ${heights.file}`).toBeLessThanOrEqual(1);
+  expect(heights.screen, "the ink as high on the stage as in the file").toBe(heights.file);
   expect(best, `file moved by ${at}`).toBeLessThan(70);
 });
 
 test("bar-id: its words on screen are the file's", async () => {
-  // The stage's words (the page's text) and the file's (a canvas's) are as large and where
-  // they are (the test above), but not drawn alike. On macOS the file's strokes are heavier:
-  // a third of their ink apart (C0: 37.7 to 45.9); in CI's window the model's name has 12 %
-  // more ink in the file, darkest 29 against the page's 26. Not the page's font smoothing
-  // alone (antialiased, index.css): with it off they still read 41.5. Not software
-  // rendering: a Mac with --disable-gpu reads 46.7 and the same heavier strokes, with the
-  // GPU 45.3, the same on C0. On Windows CI (R4's PR #610, first run) the file's are paler
-  // and wider instead: 44.8, the same ink as the page's but darkest 68 against 26. Not the
-  // same look; the cause of either is not known, and neither is R4's: the annotations are
-  // for R5.
-  test.fail(process.platform === "darwin" || process.platform === "win32", "the file's words are drawn unlike the page's: heavier on macOS, paler on Windows");
+  // The stage's words and the file's, drawn alike. Until R5's C4 the stage's were the
+  // page's text and the file's a canvas's, as large and where they are (the test above) but
+  // not drawn alike, and this was expected to fail on macOS and Windows: on macOS the
+  // file's strokes were heavier (C0: 37.7 to 45.9; C1, which draws the file's words as the
+  // page does, 9.23 to 25.3 in the default window and 32.45 in CI's), on Windows CI paler
+  // and wider (R4's PR #610: 44.8). From C4 the layer canvas draws the stage's words as the
+  // file's are drawn; until C5b the stage stretched the plan of the photo's own size onto
+  // the layout's box, a row off the file's lattice where their heights round apart, and the
+  // Mac mini's 1440 × 920 read 9.54 (limit 9; again with C5b's lattice turned off). From
+  // C5b the two are drawn on one lattice, and what is left is the compositing. Read: 0.06 to
+  // 0.09 (default, 0.08 most often), 0.06 (the Mac mini's), 0.16 (CI's and 684's), 0.15
+  // (layers panel), 0.19 (a software canvas), 0.09 (dpr 1.5), 0.06 and 0.1 (UI zoom 90 % and
+  // 125 %, a probe): below 0.5, the smallest round number above every reading (1, 184's
+  // PLAN_LIMIT, from C5b's build to its review). The layer canvas put on the layout's box
+  // reads 1.19 in the Mac mini's 1440 × 920, where bar-id is laid out a row off its lattice
+  // (1384 against 1383) and the words are resampled (1.24 in the default window 889 high, the
+  // review's run); where it is not a row off, the two boxes are one and nothing changes (#14
+  // makes it a row off).
   const words = await barIdWords();
   await noteWords(words);
-  expect(words.best, `file moved by ${words.at}`).toBeLessThan(9);
+  expect(words.best, `file moved by ${words.at}`).toBeLessThan(0.5);
 });
 
 function cropOf(raw, { x, y, w, h }) {
@@ -603,17 +719,19 @@ function inkHeight(raw, band, paper) {
 
 // The stage's picture of the photo as a screenshot, at the screen's pixels: what is
 // composed (in a frame the artboard, else the content), with a border of 2 px left out.
+// On the export's lattice (R5's C5b) the artboard is drawn where stageRect has it, W × H.
 async function stageShot() {
   const s = await state();
   const pad = s.canvasPad || {};
   const framed = !!(pad.top || pad.right || pad.bottom || pad.left || s.canvasAspect || s.canvasMockup);
-  const rect = framed ? s.outputRect : s.outputContentRect;
+  const lattice = framed && s.stageLattice?.exact ? s.stageLattice : null;
+  const rect = lattice ? s.stageRect : framed ? s.outputRect : s.outputContentRect;
   const view = ctx.window.locator("[data-editor-viewport]");
   const box = await view.boundingBox();
   const shot = sharp(await captureElement(ctx.app, ctx.window, view));
   const k = (await shot.metadata()).width / box.width;
   const area = { left: Math.ceil(rect.x * k), top: Math.ceil(rect.y * k), width: Math.floor(rect.width * k) - 1, height: Math.floor(rect.height * k) - 1 };
-  return { raw: await toRaw(shot.extract(area)), area, k, rect, stage: s.stageBounds };
+  return { raw: await toRaw(shot.extract(area)), area, k, rect, stage: s.stageBounds, lattice };
 }
 
 // The screenshot against renderPreviewAt drawn at the screen's size, cell by cell; and
@@ -621,27 +739,39 @@ async function stageShot() {
 // renderPreviewAt is drawn at the size the stage has on the screen and cut where the
 // screenshot is: not the whole of it stretched onto the cut, which is a pixel narrower
 // and starts up to a pixel in, and would put the photo's edge a pixel off against the
-// margin (at a density of 1, CI's, 25 in a last column of cells 7 px wide).
+// margin (at a density of 1, CI's, 25 in a last column of cells 7 px wide). In a frame on the
+// export's lattice (R5's C5b) it is the stage's own plan at its width (renderPreviewAt's
+// `width`), W × H, the stage's px one to one: cut, never resized.
 async function expectStageIsPreview(label, { quarter = null } = {}) {
   await settled();
-  const { raw, area, k, rect, stage } = await stageShot();
+  const { raw, area, k, rect, stage, lattice } = await stageShot();
   // Not a sliver: at least a twentieth of the stage, in its own pixels.
   expect(area.width * area.height, label).toBeGreaterThan(0.05 * stage.width * stage.height * k * k);
   const { width: boardW } = await previewRaw(ctx.window, 1);
-  const full = await previewRaw(ctx.window, (rect.width * k) / boardW);
+  const full = lattice ? await previewRaw(ctx.window, null, { width: lattice.W }) : await previewRaw(ctx.window, (rect.width * k) / boardW);
+  if (lattice) expect([full.width, full.height], `${label}: the stage's plan at its width`).toEqual([lattice.W, lattice.H]);
   const at = { x: area.left - Math.round(rect.x * k), y: area.top - Math.round(rect.y * k) };
   let drawn = cropOf(full, {
     x: Math.max(0, at.x), y: Math.max(0, at.y), w: Math.min(raw.width, full.width - at.x), h: Math.min(raw.height, full.height - at.y),
   });
+  if (lattice) expect([drawn.width, drawn.height], `${label}: cut, not resized`).toEqual([raw.width, raw.height]);
   if (drawn.width !== raw.width || drawn.height !== raw.height) drawn = await resizedRaw(drawn, raw.width, raw.height);
   const inner = { x: 2, y: 2, w: raw.width - 4, h: raw.height - 4 };
   const grid = gridDiff(cropOf(raw, inner), cropOf(drawn, inner));
   note(`${label}: the screenshot against renderPreviewAt, 24 px cells`, { mean: round(grid.mean, 2), max: round(grid.max, 2), size: [raw.width, raw.height] });
   // Lined up, they read a mean of 0.5 and a cell of 3.75 at most (R4's fix step, 2026-12-12:
   // a density of 1 and 2, the default window and CI's); a pixel off at the photo's edge is
-  // a cell of about 25.
-  expect(grid.mean, label).toBeLessThan(1);
-  expect(grid.max, label).toBeLessThan(8);
+  // a cell of about 25. On the export's lattice the stage is the plan renderPreviewAt draws
+  // at W, the same pixels: 11a and 11c in a frame read 0 and 0 in every window (R5's C5b:
+  // default, the Mac mini's 1440 × 920, CI's, 684's, the layers panel's, a software canvas,
+  // dpr 1.5; at dpr 1.5 C5's head read 0.14 and 3.84 for 11c's 4:5 margins).
+  if (lattice) {
+    expect(grid.mean, `${label}: on the export's lattice, the same pixels`).toBe(0);
+    expect(grid.max, `${label}: on the export's lattice, the same pixels`).toBe(0);
+  } else {
+    expect(grid.mean, label).toBeLessThan(1);
+    expect(grid.max, label).toBeLessThan(8);
+  }
   const now = await previewRaw(ctx.window, 0.25);
   if (quarter) {
     const diff = meanDiff(now, quarter);
@@ -701,8 +831,10 @@ async function wheelZoom(factor) {
 
 // How sharp the stage is against renderPreviewAt, over the middle of the stage: the
 // screenshot's Laplacian RMS over that of renderPreviewAt drawn at the screen's size, the
-// same part of the content.
-async function sharpness() {
+// same part of the content. `soft`: also renderPreviewAt drawn at half that density and
+// stretched to it, over the same (`soft`, its RMS over the sharp one's): what a stage
+// drawn soft reads, that the measure tells from a sharp one (11d).
+async function sharpness({ soft = false } = {}) {
   const s = await state();
   const c = s.outputContentRect;
   const { left, width, height } = s.stageBounds;
@@ -734,7 +866,10 @@ async function sharpness() {
   part.h = Math.min(part.h, drawn.height - part.y);
   const ofDrawn = cropOf(drawn, part);
   const ofScreen = cropOf(screen, { x: 0, y: 0, w: part.w, h: part.h });
-  return { ratio: laplacianRms(ofScreen) / laplacianRms(ofDrawn), shown: round((c.width * k) / boardW, 3), size: [part.w, part.h] };
+  const got = { ratio: laplacianRms(ofScreen) / laplacianRms(ofDrawn), shown: round((c.width * k) / boardW, 3), size: [part.w, part.h] };
+  if (!soft) return got;
+  const half = await resizedRaw(await previewRaw(ctx.window, scale / 2), drawn.width, drawn.height);
+  return { ...got, soft: laplacianRms(cropOf(half, part)) / laplacianRms(ofDrawn) };
 }
 
 test("11b: without a frame, turned, mirrored, straightened and cropped, the stage is renderPreviewAt, as sharp", async () => {
@@ -778,6 +913,32 @@ test("11c: the sharp raster, without a frame and in one, the stage is renderPrev
   await inCiWindowToo("11c, 4:5 margins", framed, async () => {
     await expect.poll(async () => (await state()).planTier, { timeout: 20_000 }).toBe("roi");
   });
+});
+
+// 11d (R5's C0): the stage at about 100 % against renderPreviewAt, as sharp, on a photo
+// with hard edges (writeBlocks' `edge`), which 11b's smooth gradient at 100 % is not
+// (SHARPNESS's note). Held to EDGE_SHARPNESS by platform, as 11b to SHARPNESS: not softer
+// than renderPreviewAt by a tenth. darwin: R5's C0, 2026-12-14, this Mac at dpr 2 on the GPU.
+// software: not measured yet (the first CI run with it gives it); until then, darwin's.
+const EDGE_SHARPNESS = { darwin: 0.9 };
+
+test("11d: at about 100 %, a photo's hard edges are as sharp on the stage as renderPreviewAt draws them", async () => {
+  test.setTimeout(120_000);
+  await open(photos.edges);
+  await setGeometry({ orient: { q: 1, flop: true }, angle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 } });
+  await settled();
+  await wheelZoom((await previewRaw(ctx.window, 1)).width / ((await state()).outputContentRect.width * (await ctx.window.evaluate(() => devicePixelRatio))));
+  const hundred = await sharpness({ soft: true });
+  note("11d: sharpness at about 100 %, the screenshot's over renderPreviewAt's; soft: renderPreviewAt at half its density, stretched, over itself", hundred);
+  const gpu = await ctx.app.evaluate(({ app }) => app.getGPUFeatureStatus());
+  const key = gpu.gpu_compositing === "disabled_software" ? "software" : process.platform;
+  const wanted = EDGE_SHARPNESS[key] ?? EDGE_SHARPNESS.darwin;
+  note("11d: held to", { [key]: wanted, measured: key in EDGE_SHARPNESS, compositing: gpu.gpu_compositing });
+  // The stripes are where it is measured: its middle is the photo's (EDGE_BAND).
+  expect(EDGE_BAND.x0 < 0.5 && EDGE_BAND.x1 > 0.5 && EDGE_BAND.y0 < 0.5 && EDGE_BAND.y1 > 0.5).toBe(true);
+  // The measure tells a picture drawn soft from a sharp one.
+  expect(hundred.soft, "renderPreviewAt at half its density, stretched").toBeLessThan(wanted);
+  expect(hundred.ratio, "the stage at about 100 %").toBeGreaterThanOrEqual(wanted);
 });
 
 // ── 12: back from another tool ───────────────────────────────────────────────
@@ -868,9 +1029,9 @@ test("12: back from another tool, the stage's picture is drawn, and the photo is
 
 // ── 13: a photo of a few pixels, in a frame ──────────────────────────────────
 
-// Its hit zone, the depth map and the layers are where the layout puts the photo on screen;
-// the stage draws it there too, not on the file's whole pixels, which on a photo of a few
-// px are several of the screen's from there (until R5 puts them all on the plan's).
+// The stage draws it where the plan puts it, on the file's whole pixels, which on a photo
+// of a few px are several of the screen's from where the layout has it; its hit zone, its
+// outline, the depth map and the layers are there too (R5's C3, 乙7).
 test("13: a photo of a few pixels in a frame is drawn where its hit zone is", async () => {
   test.setTimeout(120_000);
   for (const [w, h, pad, aspect] of [[41, 27, 0.05, "4:5"], [130, 87, 0.03, null]]) {
@@ -914,5 +1075,266 @@ test("13: a photo of a few pixels in a frame is drawn where its hit zone is", as
     note(`${label}: the drawn photo's edges from its hit zone's, css px`, off);
     // A screen pixel's worth either way, and as much again for the canvas put on the screen's.
     for (const side of Object.keys(off)) expect(Math.abs(off[side]), `${label}, ${side}`).toBeLessThan(1.5);
+    // Selected, its outline is round it as it is drawn, as near.
+    await backdoor("selectLayers", ["photo"]);
+    const outline = ctx.window.locator('[data-stage-outline="photo"]');
+    await expect(outline).toHaveCount(1);
+    const ring = await outline.boundingBox();
+    const ringSides = { left: ring.x - box.x, top: ring.y - box.y, right: ring.x - box.x + ring.width, bottom: ring.y - box.y + ring.height };
+    const outlineOff = Object.fromEntries(Object.keys(ringSides).map((side) => [side, round(drawn[side] - ringSides[side], 2)]));
+    note(`${label}: the drawn photo's edges from its outline's, css px`, outlineOff);
+    for (const side of Object.keys(outlineOff)) expect(Math.abs(outlineOff[side]), `${label}, the outline's ${side}`).toBeLessThan(1.5);
+    await backdoor("selectLayers", []);
   }
 });
+
+// ── 14: in a frame, the stage is the file at its width ───────────────────────
+
+// R5's C5b (the owner's decision, 2026-12-16): in a frame the stage draws the artboard on the
+// export's lattice at its width on the screen, W = stageLattice.W: the plan a save at W
+// makes, one to one on the screen's px. So the screenshot of the stage's W × H screen px
+// where stageRect has it is the file saved at W, not resized, cell by cell. Four documents:
+// bar-id's words, a solid 3 % margin, 4:5 margins, and margins with the photo's corners
+// rounded and a shadow. bar-id, the one with layers (the frame's words and logo, drawn by
+// the layer canvas; the other three are the framed canvas's alone), is laid out a screen px
+// taller or shorter than the lattice's H (`round(outputRect.height × dpr) !== H`), where the
+// stage before C5b stretched the plan onto the layout's box: if it is not in this window,
+// it is opened again and the window made narrower and shorter a css px at a time until it
+// is (narrower: in CI's 1024-wide window bar-id fits the stage's width, not its height). Where
+// bar-id's laid-out height is the lattice's, a layer canvas put on the layout's box draws
+// the same lattice and nothing tells the two apart (the review of C5b: the layer canvas on
+// screenOutputRect passed here in CI's and the panel's windows, where only the 4:5 margins
+// were a px apart). The two are drawn alike on one lattice; what is left is the photo's own
+// pixels (the stage's preview against the file's decode at W) and the compositing. Read
+// (R5's C5b, mean and max of the four): default 0.1 and 1.73 to 1.74 (the solid 3 % margin,
+// 36 runs), the Mac mini's 1440 × 920 0.1 and 1.73, CI's 0.11 and 0.64 to 0.66, 684's 0.11
+// and 0.64, with the layers panel 0.12 and 0.71, a software canvas 0.28 and 0.94 to 0.96,
+// dpr 1.5 0.11 and 1.39: mean < 0.5, max < 2, the smallest round numbers above every reading
+// (were 11's 1 and 8; 3 for the max from C5b's build to its review). A stage drawn a px off
+// its lattice reads above 2: the box's height from the layout's (stageBoxOf rounding rect.h)
+// 7.09, the framed canvas a screen px right 7.08, the layer canvas on the layout's box 24.59
+// (bar-id at the Mac mini's 1384 laid out against 1383); the limits of 11 let the first two
+// pass.
+const LATTICE_FILE = { mean: 0.5, max: 2 };
+
+test("14: in a frame, the stage is the file at its width", async () => {
+  test.setTimeout(300_000);
+  const readings = {};
+  let apart = 0;
+  // Whether the document read was laid out a screen px off the lattice's height.
+  const against = async (label) => {
+    await settled();
+    const s = await state();
+    const L = s.stageLattice;
+    expect(L?.exact, `${label}: on the export's lattice`).toBe(true);
+    const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+    const view = ctx.window.locator("[data-editor-viewport]");
+    const box = await view.boundingBox();
+    const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+    const k = (await shot.metadata()).width / box.width;
+    const area = { left: Math.round(s.stageRect.x * k), top: Math.round(s.stageRect.y * k), width: L.W, height: L.H };
+    const screen = await toRaw(shot.extract(area));
+    const doc = await backdoor("getDocument");
+    doc.artboards[0].export.scale = { mode: "width", px: L.W };
+    await backdoor("loadDocument", doc);
+    await settled();
+    const saved = await toRaw(sharp(await save(`lattice ${label}`)));
+    expect([saved.width, saved.height], `${label}: the file at the stage's width, as high`).toEqual([L.W, L.H]);
+    const inner = { x: 2, y: 2, w: L.W - 4, h: L.H - 4 };
+    const grid = gridDiff(cropOf(screen, inner), cropOf(saved, inner));
+    const laidOut = Math.round(s.outputRect.height * dpr);
+    if (laidOut !== L.H) apart += 1;
+    readings[label] = { mean: round(grid.mean, 2), max: round(grid.max, 2), W: L.W, H: L.H, laidOut, dpr };
+    note(`14 ${label}: the screenshot against the file at W, 24 px cells; the lattice and the layout's height`, readings[label]);
+    expect(grid.mean, `${label}: mean`).toBeLessThan(LATTICE_FILE.mean);
+    expect(grid.max, `${label}: max`).toBeLessThan(LATTICE_FILE.max);
+    return laidOut !== L.H;
+  };
+  const openBarId = async () => {
+    await open(photos.camera, "text", { record: true });
+    await templateOf("bar-id");
+    await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+    await backdoor("selectLayers", []);
+    await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+    await openTool(ctx.window, "text");
+  };
+
+  await openBarId();
+  let layersApart = await against("bar-id");
+
+  await open(photos.big, "frame");
+  await backdoor("setPad", { top: 0.03, right: 0.03, bottom: 0.03, left: 0.03 });
+  await ctx.window.locator('[data-bg-color="#000000"]').click();
+  await expect(ctx.window.locator('canvas[data-frame-background="solid"]')).toHaveCount(1);
+  await openTool(ctx.window, "text");
+  await against("a solid 3 % margin");
+
+  await open(photos.big);
+  await marginsOf("solid");
+  await openTool(ctx.window, "text");
+  await against("4:5 margins");
+
+  await open(photos.big);
+  await marginsOf("solid");
+  for (const [name, value] of [["radius", 30], ["shadow", 60]]) {
+    const input = ctx.window.getByTestId(`frame-photo-${name}`);
+    await input.fill(String(value));
+    await input.dispatchEvent("pointerup");
+    await expect.poll(async () => (await state()).canvasPhoto?.[name]).toBe(value);
+  }
+  await openTool(ctx.window, "text");
+  await against("margins, the photo's corners rounded, a shadow");
+
+  // Not passed by today's stretch, nor by a layer canvas on the layout's box: bar-id, whose
+  // layers are the layer canvas's, laid out a screen px off the lattice's height.
+  if (!layersApart) {
+    await openBarId();
+    const win = await ctx.app.browserWindow(ctx.window);
+    const was = await win.evaluate((w) => ({ size: w.getSize(), minimum: w.getMinimumSize() }));
+    try {
+      for (let less = 1; less <= 24 && !layersApart; less++) {
+        await sizeWindow(ctx.app, ctx.window, [was.size[0] - less, was.size[1] - less]);
+        // A page a part of a css px high (dpr 1.5 and an odd number of screen px: 887.33)
+        // has the viewport's last row cut, and captureElement refuses it: not tried.
+        if (!(await ctx.window.evaluate(() => visualViewport.height === innerHeight))) continue;
+        await settled();
+        const s = await state();
+        const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+        if (s.stageLattice?.exact && Math.round(s.outputRect.height * dpr) !== s.stageLattice.H) {
+          layersApart = await against(`bar-id, the window ${less} css px narrower and shorter`);
+        }
+      }
+    } finally {
+      await sizeWindow(ctx.app, ctx.window, was.size, was.minimum);
+    }
+  }
+  note("14: the documents laid out a screen px off the lattice's height", apart);
+  expect(layersApart, "bar-id, with layers, laid out a screen px off the lattice's height").toBe(true);
+});
+
+// ── 15: past the caps, the stage is the file at its width too ────────────────
+
+// R5's C6b-2: past 4096 px a side or 16 MP, below the photo's own width, the stage is on the
+// export's lattice too: what of it is seen is drawn one to one by the frame's window (C6b-1)
+// over the frame's canvas, the plan at the photo's own size at the caps, stretched. So, as in
+// 14 within the caps, the screenshot of what the stage shows of the artboard is the file
+// saved at W, cell by cell: LATTICE_FILE. bar-id on a 6000 × 4000 photo of soft greys (the
+// stage draws its preview, 2200 px wide, which soft greys keep as the file's decode at W
+// has them), zoomed to about 5500 px wide and panned to where the photo meets the bar, read
+// over the middle half of the stage: the photo's edge, the bar, and its words (the layer
+// canvas's). Read (R5's C6b-2): mean 0.01, max 0.05 to 0.07 in this Mac's default window,
+// CI's, 684's and with the layers panel (no px more than 1 level from the file's in CI's and
+// the panel's). With the window hidden, the frame's canvas stretched alone, the photo's edge
+// is soft: its row reads past LATTICE_FILE's max from the file (70.9 in the default, CI's and
+// 684's windows, 23.01 with the panel; every row with the window 0.05 at most), so the region
+// read is one the window tells apart. Not its cells: the edge's one or two rows averaged with
+// 22 others read 3.12, 3, 3 and 1.51 (the panel's, which the edge's softness in the stretched
+// canvas makes, not where it is in the cells: put in their middle it read 1.51 again).
+// captureComposed checks its window there.
+const PAST_CAPS_W = 5500;
+
+test("15: in a frame past the caps, the stage is the file at its width", async () => {
+  test.setTimeout(300_000);
+  await open(photos.bigCamera, "text", { record: true });
+  await templateOf("bar-id");
+  await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model"), { timeout: 15_000 }).toBe(true);
+  await backdoor("selectLayers", []);
+  await ctx.window.evaluate(() => document.fonts.ready.then(() => undefined));
+  await openTool(ctx.window, "text");
+  await settled();
+  const fit = (await state()).stageLattice;
+  await wheelZoom(PAST_CAPS_W / fit.W);
+  // The photo's bottom edge, a third of the way across, to the middle of the stage.
+  const view = ctx.window.locator("[data-editor-viewport]");
+  for (let i = 0; i < 60; i++) {
+    const [box, s] = [await view.boundingBox(), await state()];
+    const c = s.outputContentRect;
+    const middle = { x: box.x + s.stageBounds.left + s.stageBounds.width / 2, y: box.y + s.stageBounds.height / 2 };
+    const [dx, dy] = [middle.x - (box.x + c.x + c.width / 3), middle.y - (box.y + c.y + c.height)];
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) break;
+    await ctx.window.mouse.move(middle.x, middle.y);
+    const wheel = async (wx, wy) => {
+      await ctx.window.mouse.wheel(wx, wy);
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    };
+    const [mx, my] = [Math.max(-100, Math.min(100, dx)), Math.max(-100, Math.min(100, dy))];
+    if (Math.abs(my) >= 0.5) {
+      await wheel(Math.abs(my), -my / 2);
+      await wheel(-Math.abs(my), -my / 2);
+    }
+    if (Math.abs(mx) >= 0.5) await wheel(-mx, 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  // Off the layers, which a pointer over them outlines.
+  const box = await view.boundingBox();
+  await ctx.window.mouse.move(box.x + (await state()).stageBounds.left + 8, box.y + 8);
+  await settled();
+  const s = await state();
+  const L = s.stageLattice;
+  expect(L, "on the export's lattice past the caps").toMatchObject({ exact: true, windowed: true });
+  expect(L.W, "past the caps, below the photo's own width").toBeGreaterThan(4096);
+  expect((await backdoor("getPlanCanvas")).window, "the frame's window").toMatchObject({ settled: true });
+  await captureComposed(ctx.app, ctx.window);
+  const dpr = await ctx.window.evaluate(() => window.devicePixelRatio);
+  // The middle half of the stage, of the artboard, in the screenshot's px and the file's.
+  const { left, width, height } = s.stageBounds;
+  const read = async () => {
+    const shot = sharp(await captureElement(ctx.app, ctx.window, view));
+    const k = (await shot.metadata()).width / box.width;
+    const origin = { x: Math.round(s.stageRect.x * k), y: Math.round(s.stageRect.y * k) };
+    const x0 = Math.max(Math.ceil((left + width / 4) * k), origin.x + 2);
+    const y0 = Math.max(Math.ceil((height / 4) * k), origin.y + 2);
+    const x1 = Math.min(Math.floor((left + (3 * width) / 4) * k), origin.x + L.W - 2);
+    const y1 = Math.min(Math.floor(((3 * height) / 4) * k), origin.y + L.H - 2);
+    return { screen: await toRaw(shot.extract({ left: x0, top: y0, width: x1 - x0, height: y1 - y0 })), inFile: { x: x0 - origin.x, y: y0 - origin.y, w: x1 - x0, h: y1 - y0 } };
+  };
+  // The window hidden or shown, and a frame drawn so before the screenshot (capturePage
+  // copies the last frame: in a whole run it copied one with the window still shown).
+  const hide = (hidden) => ctx.window.evaluate((h) => {
+    document.querySelector("canvas[data-plan-window]").style.visibility = h ? "hidden" : "";
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve))));
+  }, hidden);
+  const shown = await read();
+  let alone;
+  try {
+    await hide(true);
+    alone = await read();
+  } finally {
+    await hide(false);
+  }
+  const doc = await backdoor("getDocument");
+  doc.artboards[0].export.scale = { mode: "width", px: L.W };
+  await backdoor("loadDocument", doc);
+  await settled();
+  const saved = await toRaw(sharp(await save("past the caps")));
+  expect([saved.width, saved.height], "the file at the stage's width, as high").toEqual([L.W, L.H]);
+  const ofFile = cropOf(saved, shown.inFile);
+  const grid = gridDiff(shown.screen, ofFile);
+  const without = gridDiff(alone.screen, ofFile);
+  const rows = { shown: rowWorst(shown.screen, ofFile), alone: rowWorst(alone.screen, ofFile) };
+  note("15: the middle of the stage against the file at W, 24 px cells; its worst row; with the window hidden; the lattice", {
+    mean: round(grid.mean, 2), max: round(grid.max, 2), row: round(rows.shown, 2),
+    without: { mean: round(without.mean, 2), max: round(without.max, 2), row: round(rows.alone, 2) }, W: L.W, H: L.H, area: shown.inFile, dpr,
+  });
+  expect(grid.mean, "mean").toBeLessThan(LATTICE_FILE.mean);
+  expect(grid.max, "max").toBeLessThan(LATTICE_FILE.max);
+  // Its worst row too (read 0.04 to 0.05): a window drawn as soft as the canvas under it went
+  // under the cells' max in the panel's window (1.8), its worst row 23.01 (C6's review,
+  // skeptic 3).
+  expect(rows.shown, "its worst row").toBeLessThan(LATTICE_FILE.max);
+  expect(rows.alone, "with the window hidden, the frame's canvas stretched alone: its worst row").toBeGreaterThan(LATTICE_FILE.max);
+});
+
+// The largest mean difference of a row of two pictures of a size, over their colours.
+function rowWorst(a, b) {
+  let worst = 0;
+  for (let y = 0; y < a.height; y++) {
+    let sum = 0;
+    for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * 4;
+      for (let c = 0; c < 3; c++) sum += Math.abs(a.data[i + c] - b.data[i + c]);
+    }
+    worst = Math.max(worst, sum / (a.width * 3));
+  }
+  return worst;
+}

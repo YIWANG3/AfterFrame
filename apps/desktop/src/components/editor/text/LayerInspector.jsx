@@ -10,7 +10,7 @@ import { RotateCcw, Unlink } from "lucide-react";
 import { TextArea, Toggle, SliderRow } from "../../../ui";
 import { keyboardFocused } from "../../../ui/layers";
 import { isTextLayer, isStickerLayer, isOverlayLayer } from "../layerStack";
-import { getBgPadding } from "../textState";
+import { fontWeightOf, getBgPadding, hasFill, toggledFill, toggledStroke } from "../textState";
 import { Section, FieldCell, SegGroup, PairedFields } from "./controls";
 import FontSelect, { WeightSelect } from "./FontSelect";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
@@ -111,7 +111,7 @@ export default function LayerInspector({
             <FontSelect value={current.fontFamily} onChange={(f) => update(current.id, { fontFamily: f })} />
           </div>
           <div className="flex w-24 flex-none">
-            <WeightSelect value={current.fontWeight ?? (current.bold ? 700 : 400)} onChange={(w) => update(current.id, { fontWeight: w, bold: w >= 600 })} />
+            <WeightSelect value={fontWeightOf(current)} onChange={(w) => update(current.id, { fontWeight: w, bold: w >= 600 })} />
           </div>
         </div>
         {/* Decoration + case toggles — one segmented row; case cells
@@ -139,19 +139,24 @@ export default function LayerInspector({
         </div>
       </Section>
 
-      {/* Fill */}
-      <Section label={t("text.fill")}>
-        <PaintRow
-          paint={paintFromFields(current, "fill")}
-          availableModes={["solid", "gradient"]}
-          onUpdate={(patch) => update(current.id, paintToFields(patch, "fill"))}
-          opacityValue={current.opacity}
-          onOpacityChange={(v) => update(current.id, { opacity: v })}
-        />
+      {/* Fill, off for hollow letters. The number in its row is the whole text's opacity,
+          stroke and all, so it stays with the fill off. */}
+      <Section label={t("text.fill")} right={<Toggle on={hasFill(current)} label={t("text.fill")} onChange={() => update(current.id, toggledFill(current))} />}>
+        {hasFill(current) ? (
+          <PaintRow
+            paint={paintFromFields(current, "fill")}
+            availableModes={["solid", "gradient"]}
+            onUpdate={(patch) => update(current.id, paintToFields(patch, "fill"))}
+            opacityValue={current.opacity}
+            onOpacityChange={(v) => update(current.id, { opacity: v })}
+          />
+        ) : (
+          <SliderRow label={t("text.opacity")} min={0} max={100} value={current.opacity ?? 100} onChange={(v) => update(current.id, { opacity: v })} suffix="%" />
+        )}
       </Section>
 
       {/* Stroke */}
-      <Section label={t("text.stroke")} right={<Toggle on={current.strokeEnabled} onChange={() => update(current.id, { strokeEnabled: !current.strokeEnabled })} />}>
+      <Section label={t("text.stroke")} right={<Toggle on={current.strokeEnabled} onChange={() => update(current.id, toggledStroke(current))} />}>
         {current.strokeEnabled && (
           <StrokeFieldRow
             paint={paintFromFields(current, "stroke")}

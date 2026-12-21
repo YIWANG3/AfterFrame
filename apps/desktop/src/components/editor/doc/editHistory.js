@@ -160,10 +160,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // changes it along with the crop. `stash`: false for a drag that has gone on. One can
   // change the zoom and not the crop on its way, and the step it began on is to keep
   // the zoom it began at. `carried`: the crop carried over to another rendition
-  // (transition.writeState).
-  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false } = {}) {
+  // (transition.writeState). `from`: the document a drag of the crop began on. Its
+  // margins, where neither the live document nor the current step has them any more, are
+  // worked out from it (transition.writeState).
+  function apply(state, { zoom = cropView.get().zoom, stash = true, carried = false, from = null } = {}) {
     if (stash) stashView();
-    setLive(transition.writeState(live.doc, state, head()?.doc, { carried }));
+    setLive(transition.writeState(live.doc, state, head()?.doc, { carried, from }));
     zoomTo({ zoom });
   }
 
@@ -261,6 +263,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     layersOf,
     /** Whether a { doc } is another edit than the one the photo was opened with. */
     isEdited: ({ doc }) => !docEquals(doc, baseline?.doc ?? blank),
+    /** Whether a { doc } is another edit than the current step's: what a drag shows on its way
+     *  (apply, applyDoc, a live setMockup: a panel's slider or a number scrubbed, until its
+     *  release makes the step; a number typed, until Enter or a blur), or a run of edits that is
+     *  no step yet. Not where its release
+     *  changed nothing (push made no step). */
+    isOnItsWay: ({ doc }) => index >= 0 && doc !== head().doc && !docEquals(doc, head().doc),
 
     /** Nothing is open: no edit, no step, no baseline. */
     end() {

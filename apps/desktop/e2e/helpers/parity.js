@@ -19,13 +19,21 @@ const DISCS = [
   { at: [0.3, 0.72], rgb: [255, 255, 0] },
   { at: [0.7, 0.68], rgb: [255, 255, 255] },
 ];
+// `edge`'s stripes: black and white, this many px each, over the middle half of the photo
+// across and the middle fifth down.
+const EDGE_STRIPE = 16;
+const EDGE_BAND = { x0: 0.25, x1: 0.75, y0: 0.4, y1: 0.6 };
+const inEdgeBand = (x, y, width, height) => x >= EDGE_BAND.x0 * width && x < EDGE_BAND.x1 * width && y >= EDGE_BAND.y0 * height && y < EDGE_BAND.y1 * height;
+
 /**
  * A photo of soft colour fields (blocks a third of the photo across, blended into each
  * other: nothing finer, so that two good ways of resampling it barely differ) with four
  * discs on it (DISCS), as stored: `orientation`, on a JPEG, is an EXIF tag that turns
- * how it is shown, written as e2e/07-depth writes one.
+ * how it is shown, written as e2e/07-depth writes one. `edge`: with black and white
+ * stripes of hard edges in its middle (EDGE_BAND), what a picture drawn soft loses
+ * (173's 11d); off by default, the photo of the other tests as it was.
  */
-async function writeBlocks(file, { width, height, orientation = null, format = "jpeg" }) {
+async function writeBlocks(file, { width, height, orientation = null, format = "jpeg", edge = false }) {
   const buf = Buffer.alloc(width * height * 3);
   const radius = Math.min(width, height) * 0.06;
   const discs = DISCS.map(({ at: [fx, fy], rgb }) => ({ cx: fx * width, cy: fy * height, rgb }));
@@ -33,6 +41,10 @@ async function writeBlocks(file, { width, height, orientation = null, format = "
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 3;
+      if (edge && inEdgeBand(x, y, width, height)) {
+        buf.fill(Math.floor(x / EDGE_STRIPE) % 2 ? 240 : 16, i, i + 3);
+        continue;
+      }
       // Every channel within 68 to 188: far from the discs' colours.
       const field = [
         128 + 60 * wave(x, width / 1.5),
@@ -192,5 +204,5 @@ function over([r, g, b, a], backdrop) {
 
 module.exports = {
   writeBlocks, blockMarks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw,
-  gridDiff, laplacianRms, discShift, over, meanDiff, markCentroids,
+  gridDiff, laplacianRms, discShift, over, meanDiff, markCentroids, EDGE_BAND,
 };

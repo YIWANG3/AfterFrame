@@ -3,17 +3,22 @@
 // (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
 // and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
-// executors/canvas2d.js): the saves and the Frame panel's thumbnails.
+// executors/canvas2d.js): the saves and the Frame panel's thumbnails. Each layer is drawn
+// in layerRaster.js's three steps, one after the other (R5's C2). A text's or a sticker's
+// picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
+// not at all (layerCut.js): never as a canvas that draws nothing.
 
-import { drawScrim, hexToRgba, scratchCanvas } from "./canvasHelpers";
-import { textBgRadius } from "./frameBackdrop";
-import { getBgPadding, applyTextCase } from "../textState";
-import { drawWithShadows, stickerShadows, textShadows } from "./layerShadows";
-import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
+import { applyTextCase } from "../textState";
+import { beginLayer, drawWash, fileCutOf, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
+import { isEmptyCut } from "./layerCut";
 import { loadStickers } from "./stickerPictures";
+
+export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
 
 /**
  * Draw a list of text + sticker layers onto a canvas context.
+ * Throws LayerTooLarge (layerCut.js) for a layer whose part on the canvas is itself past
+ * what a canvas draws.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} canvasWidth - in destination pixels
  * @param {number} canvasHeight - in destination pixels
@@ -21,42 +26,32 @@ import { loadStickers } from "./stickerPictures";
  * @param {Map<string, HTMLImageElement>} stickerImageCache - pre-loaded sticker images keyed by path
  */
 export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache) {
-  const scale = canvasWidth / 1920;
+  const target = { width: canvasWidth, height: canvasHeight };
   for (const layer of layersToRender) {
     if (layer.type === "overlay") {
       drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
+    const picture = layer.type === "sticker" ? pictureOf(layer, stickerImageCache) : null;
+    if (layer.type === "sticker" && !picture) continue;
     const px = layer.x * canvasWidth;
     const py = layer.y * canvasHeight;
-
-    if (layer.type === "sticker") {
-      drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache);
+    // Past what a canvas draws, the part that lands on the target; none of it there,
+    // nothing (a text's background alone). A sticker's worked out before anything is drawn,
+    // a text's by beginLayer once it is measured, before its background.
+    const stickerCut = picture ? fileCutOf(layer, canvasWidth, px, py, target, { picture }) : null;
+    if (isEmptyCut(stickerCut)) continue;
+    // The three steps in order, nothing kept: the shadows pressed after a text's opacity is
+    // set (finishLayer), where they always were, a cut's too.
+    const head = beginLayer(ctx, layer, canvasWidth, px, py, { cutTo: target });
+    const cut = picture ? stickerCut : head.cut;
+    if (isEmptyCut(cut)) {
+      ctx.restore();
       continue;
     }
-
-    drawTextLayer(ctx, scale, px, py, layer);
+    const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, press: false, cut });
+    finishLayer(ctx, raster, layer, px, py, { release: true, pressCut: true });
   }
-}
-
-// A wash over its box (overlayRect), turned about the box's centre by its rotation: a
-// document's wash has one, 0 while the photo cannot be turned as a layer (docs/edit-
-// document.md 13.3, item 24).
-function drawWash(ctx, layer, canvasWidth, canvasHeight) {
-  const r = layer.overlayRect || { x: 0, y: 0, width: 1, height: 1 };
-  const rect = { x: r.x * canvasWidth, y: r.y * canvasHeight, width: r.width * canvasWidth, height: r.height * canvasHeight };
-  if (!layer.rotation) {
-    drawScrim(ctx, layer, rect);
-    return;
-  }
-  const cx = rect.x + rect.width / 2;
-  const cy = rect.y + rect.height / 2;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate((layer.rotation * Math.PI) / 180);
-  ctx.translate(-cx, -cy);
-  drawScrim(ctx, layer, rect);
-  ctx.restore();
 }
 
 /** drawLayersOnCanvas for a save that may be drawn later: with the stickers'
@@ -72,47 +67,8 @@ export function layerDrawer(stickerImageCache) {
   };
 }
 
-function drawStickerLayer(ctx, scale, px, py, canvasWidth, layer, stickerImageCache) {
-  const img = stickerImageCache?.get(layer.stickerPath);
-  if (!img || !img.complete || img.naturalWidth === 0) return;
-
-  const widthPx = (layer.scale ?? 0.4) * canvasWidth;
-  const aspect = img.naturalHeight / img.naturalWidth;
-  const heightPx = widthPx * aspect;
-  // outlineWidth is "px at sticker natural resolution"; scale to display.
-  const outlinePx = outlinePxAt(layer.outlineWidth || 0, widthPx, img.naturalWidth);
-
-  ctx.save();
-  ctx.translate(px, py);
-  if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
-  ctx.globalAlpha = (layer.opacity ?? 100) / 100;
-
-  // Composite outline + sticker onto an offscreen canvas first, so the glow
-  // and the shadow are those of the COMBINED silhouette (not separate halos).
-  const pad = outlinePad(outlinePx);
-  const offW = Math.ceil(widthPx + pad * 2);
-  const offH = Math.ceil(heightPx + pad * 2);
-  const off = scratchCanvas(ctx, offW, offH);
-  const offCtx = off.getContext("2d");
-  drawOutlined(offCtx, img, { x: pad, y: pad, width: widthPx, height: heightPx }, {
-    px: outlinePx,
-    color: hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100),
-    scratch: (width, height) => scratchCanvas(ctx, width, height),
-  });
-
-  drawWithShadows(ctx, off, -widthPx / 2 - pad, -heightPx / 2 - pad, stickerShadows(layer, scale));
-  ctx.restore();
-}
-
 // What drawLayersOnCanvas draws as text: every layer but overlays and stickers.
 const isDrawnAsText = (layer) => layer?.type !== "overlay" && layer?.type !== "sticker";
-
-// The canvas font a text layer is drawn with, at `fontSize` px.
-function layerFont(layer, fontSize) {
-  const fontStyle = layer.italic ? "italic" : "normal";
-  const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
-  return `${fontStyle} ${fontWeight} ${fontSize}px "${layer.fontFamily}", sans-serif`;
-}
 
 /**
  * Load the font faces the text layers need, for their own characters, before
@@ -141,149 +97,4 @@ export async function loadLayerFonts(layers, { timeoutMs = 5000 } = {}) {
   const timeout = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
   await Promise.race([Promise.all(jobs), timeout]);
   clearTimeout(timer);
-}
-
-function drawTextLayer(ctx, scale, px, py, layer) {
-  ctx.save();
-  ctx.translate(px, py);
-  if (layer.rotation) ctx.rotate((layer.rotation * Math.PI) / 180);
-
-  const fontSize = layer.fontSize * scale;
-  ctx.font = layerFont(layer, fontSize);
-  ctx.textAlign = layer.align;
-  ctx.textBaseline = "middle";
-  // Optional tracking (em fraction). Chromium canvas supports letterSpacing;
-  // measureText accounts for it, so width math below stays correct.
-  const letterSpacing = (layer.tracking ?? 0) * fontSize;
-  if ("letterSpacing" in ctx) ctx.letterSpacing = `${letterSpacing}px`;
-
-  // Multi-line: the layer's box is its widest line × (lineHeight × line count),
-  // mirroring the DOM preview (white-space: pre, textAlign per line).
-  const displayText = applyTextCase(layer.text, layer.textCase) || " ";
-  const lines = displayText.split("\n");
-  const lineH = fontSize * (layer.lineHeight ?? 1.2);
-  const lineWidths = lines.map((ln) => (ln ? ctx.measureText(ln).width : 0));
-  const tw = Math.max(...lineWidths);
-  const th = lineH * lines.length;
-  let alignOffsetX = 0;
-  if (layer.align === "left") alignOffsetX = tw / 2;
-  else if (layer.align === "right") alignOffsetX = -tw / 2;
-
-  // Background
-  if (layer.bgMode === "solid" || layer.bgMode === "gradient") {
-    const pad = getBgPadding(layer);
-    const padT = (fontSize * pad.top) / 100;
-    const padR = (fontSize * pad.right) / 100;
-    const padB = (fontSize * pad.bottom) / 100;
-    const padL = (fontSize * pad.left) / 100;
-    const bgOp = (layer.bgOpacity ?? 100) / 100;
-    if (layer.bgMode === "gradient") {
-      // CSS linear-gradient angle convention: 0deg = up, 90deg = right.
-      // Direction vector for CSS angle θ is (sin θ, -cos θ).
-      const angleRad = ((layer.bgGradAngle ?? 90) * Math.PI) / 180;
-      const dx = Math.sin(angleRad);
-      const dy = -Math.cos(angleRad);
-      const halfDiag = (Math.abs(dx) * (tw + padL + padR) + Math.abs(dy) * (th + padT + padB)) / 2;
-      const gx = dx * halfDiag;
-      const gy = dy * halfDiag;
-      const grad = ctx.createLinearGradient(-gx, -gy, gx, gy);
-      grad.addColorStop(0, hexToRgba(layer.bgGradFrom ?? layer.bgColor ?? "#000", ((layer.bgGradFromOpacity ?? 100) / 100) * bgOp));
-      grad.addColorStop(1, hexToRgba(layer.bgGradTo ?? "#fff", ((layer.bgGradToOpacity ?? 100) / 100) * bgOp));
-      ctx.fillStyle = grad;
-    } else {
-      ctx.fillStyle = hexToRgba(layer.bgColor, bgOp);
-    }
-    const bw = tw + padL + padR, bh = th + padT + padB;
-    const r = textBgRadius(layer, bw, bh);
-    ctx.beginPath();
-    if (r > 0 && typeof ctx.roundRect === "function") ctx.roundRect(-tw / 2 - padL, -th / 2 - padT, bw, bh, r);
-    else ctx.rect(-tw / 2 - padL, -th / 2 - padT, bw, bh);
-    ctx.fill();
-  }
-
-  // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from
-  // the merged glyph silhouette (matches CSS text-shadow + paint-order), not
-  // from the stroke ring alone (a hollow shape).
-  const strokeLW = (layer.strokeEnabled && layer.strokeWidth > 0) ? layer.strokeWidth * scale * 2 : 0;
-  const padX = Math.ceil(strokeLW + 4);
-  // Each line's glyphs can extend ~0.6em above/below the line's vertical
-  // center (ascent 0.85 / descent 0.35 around the middle baseline), which can
-  // overflow the line box when lineHeight < 1.2 — pad by glyph extent, not
-  // line box. For one line at lineHeight 1.2 this matches the old constant.
-  const padY = Math.ceil(strokeLW + 4 + fontSize * 0.6);
-  const offW = Math.ceil(tw + padX * 2);
-  const offH = Math.ceil((lines.length - 1) * lineH + padY * 2);
-
-  const off = scratchCanvas(ctx, offW, offH);
-  const offCtx = off.getContext("2d");
-  offCtx.font = ctx.font;
-  offCtx.textAlign = layer.align;
-  offCtx.textBaseline = "middle";
-  offCtx.imageSmoothingQuality = "high";
-  if ("letterSpacing" in offCtx) offCtx.letterSpacing = `${letterSpacing}px`;
-
-  let offX;
-  if (layer.align === "left") offX = padX;
-  else if (layer.align === "right") offX = offW - padX;
-  else offX = offW / 2;
-  const offY = offH / 2;
-  const lineY = (i) => offY + (i - (lines.length - 1) / 2) * lineH;
-
-  if (strokeLW > 0) {
-    if (layer.strokeMode === "gradient") {
-      const angleRad = ((layer.strokeGradAngle ?? 90) * Math.PI) / 180;
-      const dx = Math.sin(angleRad);
-      const dy = -Math.cos(angleRad);
-      const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
-      const gx = dx * halfDiag;
-      const gy = dy * halfDiag;
-      const grad = offCtx.createLinearGradient(offX - gx, offY - gy, offX + gx, offY + gy);
-      grad.addColorStop(0, hexToRgba(layer.strokeGradFrom ?? layer.strokeColor, (layer.strokeGradFromOpacity ?? 100) / 100));
-      grad.addColorStop(1, hexToRgba(layer.strokeGradTo ?? "#000", (layer.strokeGradToOpacity ?? 100) / 100));
-      offCtx.strokeStyle = grad;
-    } else {
-      offCtx.strokeStyle = layer.strokeColor;
-    }
-    offCtx.lineWidth = strokeLW;
-    offCtx.lineJoin = "round";
-    lines.forEach((ln, i) => { if (ln) offCtx.strokeText(ln, offX, lineY(i)); });
-  }
-
-  if (layer.fillMode === "gradient") {
-    const angleRad = (layer.gradientAngle * Math.PI) / 180;
-    const dx = Math.sin(angleRad);
-    const dy = -Math.cos(angleRad);
-    const halfDiag = (Math.abs(dx) * tw + Math.abs(dy) * th) / 2;
-    const gx = dx * halfDiag;
-    const gy = dy * halfDiag;
-    const grad = offCtx.createLinearGradient(offX - gx, offY - gy, offX + gx, offY + gy);
-    grad.addColorStop(0, hexToRgba(layer.gradientFrom, (layer.gradientFromOpacity ?? 100) / 100));
-    grad.addColorStop(1, hexToRgba(layer.gradientTo, (layer.gradientToOpacity ?? 100) / 100));
-    offCtx.fillStyle = grad;
-  } else {
-    offCtx.fillStyle = hexToRgba(layer.fillColor, (layer.fillOpacity ?? 100) / 100);
-  }
-  lines.forEach((ln, i) => { if (ln) offCtx.fillText(ln, offX, lineY(i)); });
-
-  // Underline / strikethrough — canvas has no text-decoration, so draw the
-  // rules by hand with the same fillStyle (solid or gradient) as the glyphs.
-  // Offsets mirror the CSS the preview uses: middle baseline sits ~0.25em
-  // below the line's vertical center; underline hangs 0.06em below the
-  // baseline, line-through crosses ~0.3em above it.
-  if (layer.underline || layer.strikethrough) {
-    const thick = Math.max(2, fontSize * 0.04);
-    lines.forEach((ln, i) => {
-      const w = lineWidths[i];
-      if (!w) return;
-      const yi = lineY(i);
-      const xs = layer.align === "left" ? offX : layer.align === "right" ? offX - w : offX - w / 2;
-      if (layer.underline) offCtx.fillRect(xs, yi + fontSize * 0.25 + Math.max(2, fontSize * 0.06), w, thick);
-      if (layer.strikethrough) offCtx.fillRect(xs, yi - fontSize * 0.05 - thick / 2, w, thick);
-    });
-  }
-
-  ctx.globalAlpha = layer.opacity / 100;
-  drawWithShadows(ctx, off, alignOffsetX - offX, -offY, textShadows(layer, scale));
-
-  ctx.restore();
 }

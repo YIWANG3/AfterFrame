@@ -12,7 +12,7 @@
 // its own, and hands on what was drawn.
 
 import { affine, d4Matrix, makeFrames, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
-import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
+import { depthPlacement, occludeOn } from "../depthProjection";
 import { IN_MEMORY, decodeWithin, getSourceDimensions, releaseCanvasImage } from "../canvasHelpers";
 import { CANVAS_LIMIT, fitsCanvas } from "../canvasLimit";
 import { composeArtboard } from "../composeArtboard";
@@ -362,7 +362,9 @@ function paintPlain(ctx, plan, image, picture, strength) {
 }
 
 // In the order they are drawn. One behind the subject is drawn alone first, and what the
-// photo's nearer parts hide of it taken away there; the margins are in front of it.
+// photo's nearer parts hide of it taken away there; the margins are in front of it. Each by
+// drawLayersOnCanvas (pictures.drawLayersToCtx): layerRaster's beginLayer, rasterLayer and
+// finishLayer one after the other, nothing kept (R5's C2).
 function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
   const { size } = plan;
   const behind = image.masks?.depth;
@@ -374,10 +376,15 @@ function paintLayers(plan, { layers, depth, pictures, attrs }, ctx, image) {
     }
     const alone = canvasOf(size, attrs);
     const aloneCtx = alone.getContext("2d");
-    pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
+    try {
+      pictures.drawLayersToCtx(aloneCtx, size.w, size.h, [layer]);
+    } catch (error) {
+      releaseCanvasImage(alone);
+      throw error;
+    }
     // A thumbnail's photo is a small picture of what is seen: the field is of the photo.
     placement ??= depthPlacement(depth, behind.s1 ?? image.s1);
-    applyDepthOcclusion(aloneCtx, buildDepthOcclusion(depth, layer.zPosition, behind.feather), placement, behind.matrix, behind.clip);
+    occludeOn(aloneCtx, { field: depth, z: layer.zPosition, feather: behind.feather, placement, matrix: behind.matrix, clip: behind.clip });
     ctx.drawImage(alone, 0, 0);
     releaseCanvasImage(alone);
   }
@@ -400,7 +407,15 @@ export async function run(plan, res, sink) {
   const { size } = plan;
   const asCut = !!content && !plan.fill.drawn && !assets.graded && content.width === size.w && content.height === size.h;
   const output = asCut ? content : canvasOf(size, attrs);
-  paint(plan, assets, output.getContext("2d"), res.view);
+  try {
+    paint(plan, assets, output.getContext("2d"), res.view);
+  } catch (error) {
+    // Nothing is handed on (a layer too large to draw, layerCut.js): its canvases go now,
+    // not when they are collected.
+    releaseCanvasImage(content);
+    releaseCanvasImage(output);
+    throw error;
+  }
   trace?.("composed");
 
   // The cut is the output, or released already.

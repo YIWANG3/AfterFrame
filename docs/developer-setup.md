@@ -98,13 +98,21 @@ in `e2e/helpers/app.js` writes its preference before the first photo opens:
 `launchApp({ layersPanel })` is `"collapsed"` by default (a spec written
 before the panel keeps the stage it was written for), `"open"` opens it, and
 `null` writes nothing (a first run, or a relaunch that must see what was
-remembered). Two environment variables change a whole local run:
+remembered). These environment variables change a whole local run:
 `AFTERFRAME_E2E_LAYERS_PANEL=open` makes `"open"` the default, and
 `AFTERFRAME_E2E_WINDOW=1024x684` launches every app in a window of that size,
 which is also its minimum, as on CI's runners. `AFTERFRAME_E2E_DPR=N` launches
 every app with `--force-device-scale-factor=N` (also with
 `AFTERFRAME_E2E_EXECUTABLE`): CI's view on a Retina Mac is
-`AFTERFRAME_E2E_WINDOW=1024x684 AFTERFRAME_E2E_DPR=1`. In a spec, `atCiWindow(ctx,
+`AFTERFRAME_E2E_WINDOW=1024x684 AFTERFRAME_E2E_DPR=1`. On macOS every launch
+also passes `--force-color-profile=srgb`: without it Chromium takes the
+screen's profile, on a wide-gamut screen not the same one each launch, and the
+layer canvas's anti-aliased edges are blended in it (it is not passed on
+Windows: in the CI run that passed it there, a shard took 55 minutes or was
+cancelled at 75).
+`AFTERFRAME_E2E_GPU=software` launches every app without GPU compositing, as
+CI's Windows runners are, to read locally the numbers a software rasteriser
+gives; it is a stand-in, and Windows's own numbers come from CI. In a spec, `atCiWindow(ctx,
 check)` runs `check` in CI's 1024×684 window and puts the window back after
 it, and `stageBox(window)` from `e2e/helpers/stage.js` gives the stage's box
 on the page and `clear`, the part of the viewport right of the panel; point
@@ -120,8 +128,11 @@ A few of the editor's test backdoors (`window.__afterframeTest`) exist for the
 specs that hold a save to what it must be (`159-save-document` and the frame
 specs), for the specs of the right card (`161-instance-overrides`,
 `162-artboard-inspector`), for the split's (`164-split-artboard`), and for the
-one that holds the stage to the file (`173-preview-export-parity`; the number
-173 is shared with `173-missing-remove-checks-first`, so name it in full):
+ones that hold the stage to the file (`173-preview-export-parity`; the number
+173 is shared with `173-missing-remove-checks-first`, so name it in full), and
+for the stage's layer canvas and the text typed on it (`184-layer-canvas`,
+`185-text-typing`; R5's plan calls them 180 and 181, numbers `main` had
+taken by then):
 
 | Backdoor | What it does |
 | --- | --- |
@@ -137,8 +148,14 @@ one that holds the stage to the file (`173-preview-export-parity`; the number
 | `getLayerThumbsMade()` | How many pictures the photo's row in the layers panel has drawn: one more each time the photo's look changes and settles (200 ms). |
 | `getState().layersLocked` | Whether the layers are locked in the tool now (`editorTools.locksLayers`: Split only, R3). |
 | `getSplitState()` | The split tool's slices as it reads them: `aspectKey`, `count`, `isAutoCount`, `auto` (the region is the default one), `rect` (the region normalized to the artboard, `{ x, y, width, height }`, trimmed to exactly its panels' shape as it is read, so it moves a little when a margin does: to check that a region stayed, compare `getDocument().artboards[0].slices` and `auto`, not `rect`), `rectPx`, `boardRect` (the artboard's box on the stage), `board` (the artboard's whole pixels at the photo's own size, which the panels are cut on), `windows` (each panel on it, `{ left, top, width, height }`, as the panel and the header read them; null where a panel is under a pixel), `picture` (the stage picture's `{ status, generation, from, soft, softMs }`: `from` is what it was drawn from, `preview`, `roi`, `block`, `whole` or `stored`; `soft` is `{ generation }` of the soft picture shown while the sharp one is made, or null; `softMs` how long that one took to draw), `custom` (`{ width, height }`), and the output folder. |
-| `renderPreviewAt(scale, { tier = "auto", raw = false })` | The stage's picture of the photo drawn again, by the same plan and the same draw functions, on a canvas of its own: `{ width, height, png }` (a base64 PNG), no layers. In a frame, the document's view plan at scale 1 stretched to `round(size × scale)`, as the stage draws it; without one, the view plan at `scale`. `tier` `"preview"` or `"roi"` draws that one (it throws where there is none); `raw: true` is the preview's own pixels of the crop's box, unsmoothed, without a frame only. It does not read the stage's canvas (its size follows the screen), and it is not counted as a save (`encodeCanvas`'s fifth argument, `{ count: false }`). Compare the saved file resized to it in memory (`e2e/helpers/parity.js`), past the screen and its colour management. On a photo-colour background it first waits for the two colour samples to be read, as the stage does (5 s at most, then it throws). |
-| `getPlanCanvas()` | The stage's picture of the photo (`components/PlanCanvas.jsx`): `{ draws, lastDrawMs, tier, key, settled, width, height, failed }`. `draws` counts every draw of the stage's plan canvases, `key` is the draft's in a frame and the picture's without one, `settled` says the drawn key is the one last asked for, `failed` that a plan threw and the last good one is drawn. |
+| `renderPreviewAt(scale, { tier = "auto", raw = false, layers = false, at = null, width = null })` | The stage's picture of the photo drawn again, by the same plan and the same draw functions, on a canvas of its own: `{ width, height, png }` (a base64 PNG). In a frame, the document's view plan at scale 1 stretched to `round(size × scale)`; without one, the view plan at `scale`. `tier` `"preview"` or `"roi"` draws that one (it throws where there is none); `raw: true` is the preview's own pixels of the crop's box, unsmoothed, without a frame and without layers only. `layers: true` draws the plan's layers over it as a save draws them, by a compositor of its own with no budget or caps, once their fonts and stickers have loaded (15 s at most, then it throws); without it, no layers. `at` (without a frame only), `{ x, y, width, height }`, is the output where the stage has it on the screen's px: `x` and `y` the part of a px its corner is past the canvas's, in [0, 1), its size in the screen's px; the canvas reaches its far edge, the photo is stretched over that box, and the stage's own nodes are drawn for a target there, as the layer canvas draws them; `width` (in a frame, `scale` null) draws the stage at that width on the export's lattice, as the stage does since R5's C5b, and at or past the photo's own width the own-size plan stretched. It does not read the stage's canvas (its size follows the screen), and it is not counted as a save (`encodeCanvas`'s fifth argument, `{ count: false }`). Compare the saved file resized to it in memory (`e2e/helpers/parity.js`), past the screen and its colour management. On a photo-colour background it first waits for the two colour samples to be read, as the stage does (5 s at most, then it throws). |
+| `getPlanCanvas()` | The stage's picture of the photo (`components/PlanCanvas.jsx`): `{ draws, lastDrawMs, tier, key, settled, width, height, failed }`. `draws` counts every draw of the stage's plan canvases, `key` is the draft's in a frame and the picture's without one, `settled` says the drawn key is the one last asked for, `failed` that a plan threw and the last good one is drawn. In a frame past the canvas's caps (R5's C6b) the window drawn over it, `canvas[data-plan-window]`: `windowDraws`, `lastWindowMs` and `window`, and `settled` waits for it too. |
+| `getLayerCanvas()` | The stage's layer canvas (R5, `LayerCanvas` in `components/PlanCanvas.jsx`), null in a tool that does not edit layers: `{ draws, rasters, occlusionBuilds, settled, view, target, width, height, dpr, density, bytes, overBudget, drafts, provisional, transformed, nodes, failed }`. `draws` counts nodes placed, `rasters` pictures made, `occlusionBuilds` pictures made behind the subject; `settled` says what is seen is drawn at its density and content and nothing is held; `provisional` how many pictures kept were made before their font loaded; `nodes` each node of the last compose in drawing order, `{ id, box, drawn, density, occluded, piece, cut, covered, standIn, fits }` (`box` in css px of the page); `target` the output's box as last composed, in the canvas's px; `failed` that the plan's nodes could not be had (the layers go by the layout). Past a node's cap also `pieces`, `pieceBytes`, `standIns`, `standInBytes`, `margin`, `stillIn`, `pieceRasters`, `standInRasters`. |
+| `getLayerMask(id)` | What hid a layer behind the subject on the stage: `{ url, width, height }`, the occlusion the layer canvas's compositor drew it through, put on the output by its matrix and clip, at the stage's px, white where the layer shows (since R5; it read the layer's CSS mask before). The same URL for the same depth wherever the stage is panned to; null for a layer not composed behind the subject. |
+| `getLayerPicture(id)` | The URL of the picture the layer canvas draws a sticker from (the plan's node's `stickerPath`), or null. |
+| `traceLayerCanvas(on)` | `true` starts writing down each compose of the layer canvas and returns each node's size now; `false` stops and returns `[{ rasters, held, sizes, texts, time }]`. It throws past `LAYER_TRACE_MOST` (512) composes. |
+| `renderStageLayers(area, { id, capped = false })` | One layer of the stage drawn again over `area` of the layer canvas at its density, uncapped (`capped`: with the stage's caps), not behind the subject and not as typed: `{ width, height, png }`. |
+| `getState().stageRect`, `getState().stageLattice` | Where the output is drawn on the stage: in a frame on the export's lattice `{ x, y, width, height, W, H, exact: true }` (its corner on the parent's px grid, and `windowed: true` past the canvas's caps), else, and during a zoom, `outputRect`; and the lattice, `{ W, H, density, exact, windowed, settled, width }`, null with it off. |
 | `getState().planTier` | Which picture of the photo the stage shows: `"preview"`, `"roi"` (the sharp raster), or null (Split, or before the photo is drawn). The canvas carries it too: `[data-plan-canvas]` with `data-plan-tier`. |
 | `lastSplitExport()` | The last split export: `{ route: "sharp" \| "canvas", paths, windows, board, smaller }`, where `windows` and `board` are the grid the files were cut on (the main process's on the sharp route); null before one and while one runs. Read the files to check their sizes, not this. |
 | `setSplitBlockDecode(on)` | Turns the split tool's off-main-thread decode of a tight crop's first block from the file (`render/blockDecode.js`) on, whatever the platform; `false` puts back the platform's setting (`BLOCK_DECODE_PLATFORMS` in `EditorOverlay.jsx`, empty: off everywhere). It resolves, once the editor has rendered with it, to whether it is on (`false` where blocks cannot be decoded at all), and it stays across photos until it is given `false`: turn it off at the end of a spec. 164 runs its eight EXIF orientations with it on macOS. |
@@ -162,8 +179,10 @@ camera and its texts and logo come out empty (`bar-id`'s bar is blank on the
 stage and in the file): a spec that needs them opens the photo by its catalog
 row (`getAssetDetail`), as 140, 159 and 164 do. To compare saved files, use
 `e2e/helpers/pixels.js` (`readRaw`, `pixelAt`, `difference`, `bestOffset`,
-`meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`): every file reads
-as RGBA, one with no alpha as opaque.
+`meanOf`, `crop`, `markCentroid`, `columnAlpha`, `rowAlpha`, `inkApart`,
+`nearOnTheRight`): every file reads as RGBA, one with no alpha as opaque.
+`inkApart` is how far apart two pictures are where either has ink: 184 reads
+the stage's words against the file's with it.
 
 The editor's save is held by a unit test, not only by e2e:
 `src/components/editor/render/saveDocument.parity.test.js` saves a fixed

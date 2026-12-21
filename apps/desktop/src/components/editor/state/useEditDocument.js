@@ -110,9 +110,14 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     depthFeather: featherOf(edit.doc),
     /** The header's mark. Undone by all that Undo takes back, layers included. */
     edited: edits.isEdited(edit),
+    /** A change on its way, no step yet (editHistory.isOnItsWay): a panel's control dragged,
+     *  until its release; a number typed in a panel's field, until Enter or a blur. */
+    onItsWay: edits.isOnItsWay(edit),
     history, historyIndex,
     ...refs,
 
+    /** The state, live: no step (editHistory.apply). A drag of the crop gives `from`, the
+     *  document it began on (editRef's): its camera's margins are worked out from there. */
     apply: rendering(edits.apply),
     /** What a command of the document's makes of it, live: no step (a drag of the split
      *  tool's region on its way). Its release is one, by commitCurrent. */

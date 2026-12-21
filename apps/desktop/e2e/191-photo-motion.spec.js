@@ -59,6 +59,9 @@ test.beforeAll(async () => {
           window.trackBacking.push(["#root", ".noise-overlay"].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor));
           if (this.inert) animation.pause();
         }
+        if (!moves && !this.inert) {
+          window.previewAsked = Boolean(this.querySelector('[data-lightbox-layer="preview"]')?.getAttribute("src"));
+        }
         window.photoAnimations.push(record);
       }
       return animation;
@@ -79,6 +82,21 @@ async function open() {
   await cards().first().dblclick();
   await expect(picture()).toBeVisible();
   await settle();
+}
+// The app leaves the opening move out when the preview needed more than 100 ms
+// to load (fitted() in usePhotoMotion.js). On a busy runner drawing the lightbox
+// takes longer than that by itself, even with the preview cached. Hold the page's
+// clock while the photo opens, so the runner's speed can't use that time up.
+async function openWithClockHeld() {
+  await w.evaluate(() => {
+    const now = performance.now();
+    performance.now = () => now;
+  });
+  try {
+    await open();
+  } finally {
+    await w.evaluate(() => { delete performance.now; });
+  }
 }
 async function close(key = "Escape") {
   await w.keyboard.press(key);
@@ -124,7 +142,9 @@ test("continuous thumbnail and ring corners leave pills, pane clipping and the m
 });
 
 test("opens from the thumbnail, pages without replay and returns to the new card on Space", async () => {
-  await open();
+  await openWithClockHeld();
+  // The held clock would also hide a preview that is loaded late on purpose.
+  expect(await w.evaluate(() => window.previewAsked)).toBe(true);
   const first = (await records()).filter((r) => r.moves);
   expect(first).toHaveLength(1);
   await atCard(first[0], cards().first());

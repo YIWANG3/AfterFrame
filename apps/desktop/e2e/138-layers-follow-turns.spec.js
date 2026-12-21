@@ -317,11 +317,15 @@ function contentArea({ outputRect: out, outputContentRect: content }) {
   };
 }
 
+// The output's px on screen: in a frame on the export's lattice (R5's C5b) the lattice's W × H,
+// which captureComposed holds the painted box to; else the layout's box at the density.
 async function onScreen() {
   const s = await state();
   const dpr = await window.evaluate(() => devicePixelRatio);
   const at = await captureComposed(app, window);
-  const [width, height] = [s.outputRect.width, s.outputRect.height].map((side) => Math.round(side * dpr));
+  const [width, height] = s.stageLattice?.exact
+    ? [s.stageLattice.W, s.stageLattice.H]
+    : [s.outputRect.width, s.outputRect.height].map((side) => Math.round(side * dpr));
   return { seen: measure(at, width, height, contentArea(s)), dpr };
 }
 

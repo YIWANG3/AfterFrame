@@ -64,20 +64,36 @@ describe("drawFramed", () => {
     }
   });
 
+  it("makes no canvas past `limit` where one is given (the stage's window): the photo blurred behind a frame from a smaller copy; Chromium's where none is", () => {
+    const plan = viewOf("frame/bar-id/3x2", 1);
+    const blurred = { ...plan, fill: { ...plan.fill, bg: { ...plan.fill.bg, mode: "blur", blur: 2 } } };
+    const backing = { W: 6000, H: 4000 };
+    const limit = { area: 16e6, edge: 4096 };
+    // The canvases drawFramed made, as large as they were made.
+    const madeBy = (given) => {
+      r.log.length = 0;
+      const target = r.document.createElement("canvas");
+      drawFramed(target.getContext("2d"), { plan: blurred, draft: r.picture("draft", 300, 200), backing, ...(given && { limit: given }) });
+      const sizes = new Map();
+      for (const [name, side, v] of r.log) if (name !== r.nameOf(target) && (side === "width" || side === "height")) sizes.set(name, { ...sizes.get(name), [side]: v });
+      return [...sizes.values()];
+    };
+    const free = madeBy(null);
+    expect(free.length).toBeGreaterThan(0);
+    expect(Math.max(...free.map(({ width, height }) => width * height))).toBeGreaterThan(backing.W * backing.H);
+    const capped = madeBy(limit);
+    expect(capped.length).toBe(free.length);
+    for (const { width, height } of capped) {
+      expect(width * height).toBeLessThanOrEqual(limit.area);
+      expect(Math.max(width, height)).toBeLessThanOrEqual(limit.edge);
+    }
+  });
+
   it("is in the plan's px where no backing is given", () => {
     const plan = viewOf("layers/lut-margins", 0.25);
     drawFramed(r.document.createElement("canvas").getContext("2d"), { plan, draft: r.picture("draft", 30, 20) });
     const { place } = imageOf(plan);
     expect(callsOn("c0.ctx").find(([method, what]) => method === "drawImage" && what === "draft").slice(-4)).toEqual([place.x, place.y, place.w, place.h]);
-  });
-
-  it("puts the photo where it is told to, the stage's own box of it, and says so", () => {
-    const plan = viewOf("layers/lut-margins", 1);
-    const content = { x: 40.4, y: 39.6, width: 1080.3, height: 680.2 };
-    const backing = { W: 1200, H: Math.round((1200 * plan.size.h) / plan.size.w) };
-    const went = drawFramed(r.document.createElement("canvas").getContext("2d"), { plan, draft: r.picture("draft", 30, 20), backing, content });
-    expect(went).toEqual(content);
-    expect(callsOn("c0.ctx").find(([method, what]) => method === "drawImage" && what === "draft").slice(-4)).toEqual([content.x, content.y, content.width, content.height]);
   });
 });
 

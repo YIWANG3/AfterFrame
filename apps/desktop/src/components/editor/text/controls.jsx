@@ -12,6 +12,7 @@ import {
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
+import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
 import {
   alignLeft, alignCenterH, alignRight,
   alignTop, alignCenterV, alignBottom,
@@ -171,11 +172,11 @@ export function LinkBtn({ linked, onClick, title }) {
 }
 
 export function PresetPreview({ preset }) {
-  const s = preset.style;
+  const s = withDrawnFill(preset.style);
   const gradient = s.fillMode === "gradient";
   const style = {
     fontSize: "16px",
-    fontWeight: s.fontWeight ?? (s.bold ? 700 : 400),
+    fontWeight: fontWeightOf(s),
     fontStyle: s.italic ? "italic" : "normal",
     fontFamily: `"${s.fontFamily || "Plus Jakarta Sans"}", sans-serif`,
     // Tracking capped so wide presets (Dune 55%) still fit the tiny chip while
@@ -185,7 +186,7 @@ export function PresetPreview({ preset }) {
     color: s.fillColor === "transparent" ? "transparent" : (s.fillColor || "#fff"),
     ...(gradient
       ? {
-          backgroundImage: `linear-gradient(${s.gradientAngle ?? 90}deg, ${s.gradientFrom}, ${s.gradientTo})`,
+          backgroundImage: `linear-gradient(${s.gradientAngle ?? GRADIENT_ANGLE}deg, ${s.gradientFrom}, ${s.gradientTo})`,
           WebkitBackgroundClip: "text",
           WebkitTextFillColor: "transparent",
           color: "transparent",

@@ -2,16 +2,33 @@ import { normalizeScrim } from "./render/canvasHelpers";
 
 let nextId = 1;
 
-// Measure a text run's width the SAME WAY the editor renders it — via a hidden
-// DOM element — instead of canvas `measureText`. Canvas measureText silently
-// falls back to a system font until a web font (@font-face, font-display:swap)
-// has loaded, and that fallback can be markedly wider/narrower than the real
-// font; a hidden DOM node uses the exact same layout engine + font-load state as
-// the on-canvas <div> text, so measurement can never diverge from what's drawn.
-// This keeps alignment snapping and preset placement correct regardless of when
-// the font finishes loading. Mirror TextLayerEl's text styles (whiteSpace:pre;
-// line-height doesn't affect width) so the measured box matches the rendered one.
+// A text's gradient's angle (its fill's, stroke's and background's) where it says none, as
+// a new text has it (CSS's: 90deg, to the right): one name for the panel's, the stage's and
+// the save's (R5's C4b, audit CR-2).
+export const GRADIENT_ANGLE = 90;
+
+// The weight a text is drawn in: its own, or bold's 700 and else 400 where it says none (a
+// text from before weights): one rule for the panel, the hit boxes, the stage's pictures and
+// the save (R5's C4b, audit R5D-15).
+export const fontWeightOf = (layer) => layer.fontWeight ?? (layer.bold ? 700 : 400);
+
+// Measure a text run's width as the page lays it out (a hidden DOM element, styled as
+// TextCanvas's hit boxes and editor: white-space pre; the line height does not change a
+// width): what alignment snapping and preset placement go by, the hit boxes' width. Not
+// what the words are drawn by: from R5's C4 the layer canvas draws them (render/
+// layerRaster.js, canvas measureText), and from its C5 the transparent editor they are typed
+// in is laid out over that drawing. The two lay a line out alike (R5's 甲1, B: within about
+// 0.015 css px) but are two measures (audit R5D-5): while a web font loads, the page lays the
+// words out in the face standing in, as the canvas draws them until it has loaded (the
+// compositor's provisional pictures).
+//
+// The words go into the element's one text node, never a new one (textContent would take the
+// old one out of the page): the browser ends the typing its ⌘Z takes back whole when any node
+// is taken out of the page (Chromium's FrameSelection::NodeWillBeRemoved), and this is asked
+// while a text is typed in: at each key for one pinned to its left or right (EditorOverlay's
+// draftTyped), and for any text measured before its font had loaded once one does.
 let _measureEl = null;
+let _measureText = null;
 export function measureTextWidthDOM(text, { fontPx, weight = 400, italic = false, family = "sans-serif", tracking = 0 } = {}) {
   if (typeof document === "undefined" || !document.body) return 0;
   if (!_measureEl) {
@@ -21,21 +38,57 @@ export function measureTextWidthDOM(text, { fontPx, weight = 400, italic = false
     // widest line (the block width), matching the rendered <div>.
     _measureEl.style.cssText =
       "position:absolute;left:-99999px;top:-99999px;visibility:hidden;pointer-events:none;white-space:pre;line-height:1.2;margin:0;padding:0;";
+    _measureText = document.createTextNode(" ");
+    _measureEl.appendChild(_measureText);
     document.body.appendChild(_measureEl);
   }
   _measureEl.style.font = `${italic ? "italic " : ""}${weight} ${fontPx}px "${family}", sans-serif`;
   _measureEl.style.letterSpacing = `${(tracking || 0) * fontPx}px`;
-  _measureEl.textContent = text || " ";
+  _measureText.data = text || " ";
   return _measureEl.getBoundingClientRect().width;
 }
 
-// Apply a layer's text-case transform. Done in JS (not CSS text-transform) so
-// the DOM preview and the canvas export path share the exact same string.
+// The words of a text, for title case: split where the page's CSS `capitalize` splits them
+// (ICU's word breaks, as Intl.Segmenter has them), in one locale whatever the computer's, so
+// that a save is the same anywhere. Without Intl.Segmenter (Firefox before 125), at spaces.
+const WORDS = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("en", { granularity: "word" }) : null;
+// The letters whose title case is not their upper case (Unicode's simple mappings): the
+// digraphs DŽ, LJ, NJ, DZ in each case; Georgian's Mkhedruli, which is its own; Greek's
+// letters with a ypogegrammeni, which go to the prosgegrammeni.
+const TITLE = new Map([
+  [0x1c4, 0x1c5], [0x1c5, 0x1c5], [0x1c6, 0x1c5], [0x1c7, 0x1c8], [0x1c8, 0x1c8], [0x1c9, 0x1c8],
+  [0x1ca, 0x1cb], [0x1cb, 0x1cb], [0x1cc, 0x1cb], [0x1f1, 0x1f2], [0x1f2, 0x1f2], [0x1f3, 0x1f2],
+  [0x1fb3, 0x1fbc], [0x1fc3, 0x1fcc], [0x1ff3, 0x1ffc],
+]);
+function titleOf(letter) {
+  const code = letter.codePointAt(0);
+  if (TITLE.has(code)) return String.fromCodePoint(TITLE.get(code));
+  if ((code >= 0x10d0 && code <= 0x10fa) || (code >= 0x10fd && code <= 0x10ff)) return letter;
+  if ((code >= 0x1f80 && code <= 0x1f87) || (code >= 0x1f90 && code <= 0x1f97) || (code >= 0x1fa0 && code <= 0x1fa7)) return String.fromCodePoint(code + 8);
+  // One letter to one: ß, ﬁ, ŉ and the like, whose upper case is two, are left as they are.
+  const upper = letter.toUpperCase();
+  return [...upper].length === 1 ? upper : letter;
+}
+const titled = (word) => {
+  const first = String.fromCodePoint(word.codePointAt(0));
+  return titleOf(first) + word.slice(first.length);
+};
+
+// Apply a layer's text-case transform: the string the canvas draws (the stage's layer canvas
+// and the save) and the hit boxes lay out. The editor a text is typed in holds the text as it
+// is and shows it with CSS's text-transform (TextCanvas), which gives this same string (R5's
+// C5, its probe T1: upper and lower case are toUpperCase and toLowerCase; title case is CSS's
+// `capitalize`, the first letter of each word as Intl.Segmenter splits them put in title case).
 export function applyTextCase(text, textCase) {
   const s = text || "";
   if (textCase === "upper") return s.toUpperCase();
   if (textCase === "lower") return s.toLowerCase();
-  if (textCase === "title") return s.replace(/\S+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1));
+  if (textCase === "title") {
+    if (!WORDS) return s.replace(/\S+/g, titled);
+    let out = "";
+    for (const { segment } of WORDS.segment(s)) out += titled(segment);
+    return out;
+  }
   return s;
 }
 
@@ -72,6 +125,7 @@ const PRESET_BASE = {
   textCase: "none",
   tracking: 0,
   lineHeight: 1.2,
+  fillEnabled: true,
   fillMode: "solid",
   fillColor: "#ffffff",
   fillOpacity: 100,
@@ -115,7 +169,7 @@ export const PRESETS = [
   }),
   preset("Ghost", {
     fontWeight: 800, bold: true, fontSize: 170, textCase: "upper", tracking: 0.18,
-    fillColor: "transparent", strokeEnabled: true, strokeColor: "#ffffff", strokeWidth: 2,
+    fillEnabled: false, strokeEnabled: true, strokeColor: "#ffffff", strokeWidth: 2,
   }),
   preset("Gold Foil", {
     fontFamily: "Playfair Display", fontWeight: 700, bold: true, fontSize: 150, tracking: 0.04,
@@ -179,6 +233,7 @@ export function createDefaultLayer(overrides = {}) {
     lineHeight: 1.2,
     textCase: "none",
     align: "center",
+    fillEnabled: true,
     fillMode: "solid",
     fillColor: "#ffffff",
     fillOpacity: 100,
@@ -186,7 +241,7 @@ export function createDefaultLayer(overrides = {}) {
     gradientFromOpacity: 100,
     gradientTo: "#d2a05a",
     gradientToOpacity: 100,
-    gradientAngle: 90,
+    gradientAngle: GRADIENT_ANGLE,
     opacity: 100,
     strokeEnabled: false,
     strokeColor: "#000000",
@@ -228,7 +283,7 @@ export function createDefaultLayer(overrides = {}) {
 export const TEXT_STYLE_KEYS = [
   "fontFamily", "fontSize", "fontWeight", "bold", "italic", "underline", "strikethrough",
   "tracking", "lineHeight", "textCase", "align",
-  "fillMode", "fillColor", "fillOpacity",
+  "fillEnabled", "fillMode", "fillColor", "fillOpacity",
   "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
   "opacity",
   "strokeEnabled", "strokeMode", "strokeColor", "strokeWidth",
@@ -240,7 +295,11 @@ export const TEXT_STYLE_KEYS = [
   "glow", "glowColor", "glowBlur", "glowOpacity", "glowIntensity",
 ];
 
-const isStyleValue = (value) => (typeof value === "string" && value.length <= 200)
+// A colour the picker made of one it could not read, "#nannannan" (until 2026-12-21): not a
+// colour, and a look with it would go on to every new text.
+const isBrokenHex = (value) => /^#.*nan/i.test(value);
+
+const isStyleValue = (value) => (typeof value === "string" && value.length <= 200 && !isBrokenHex(value))
   || (typeof value === "number" && Number.isFinite(value))
   || typeof value === "boolean";
 
@@ -335,6 +394,41 @@ export function getBgPadding(layer) {
   const left = layer.bgPadLeft ?? layer.bgPadH ?? 25;
   const right = layer.bgPadRight ?? layer.bgPadH ?? 25;
   return { top, right, bottom, left };
+}
+
+/** Whether a text's letters are filled: unless its fill is turned off (`fillEnabled`), which
+ *  leaves them hollow and keeps the colour or the gradient for when it is on again. The
+ *  colour "transparent" is a fill turned off too: the Ghost preset's until 2026-12-21, in
+ *  edits and remembered looks from before. */
+export function hasFill(layer) {
+  return layer.fillEnabled !== false && (layer.fillMode === "gradient" || layer.fillColor !== "transparent");
+}
+
+/** A text's stored look (the one remembered for a new text, a saved template's) as looks are
+ *  kept now: a fill of the colour "transparent" is one turned off, its colour white. Under a
+ *  gradient that colour was never seen: white there too, for when the fill is made solid. */
+export function withStoredFill(look) {
+  if (look.fillColor !== "transparent") return look;
+  return { ...look, fillColor: "#ffffff", ...(look.fillMode === "gradient" ? null : { fillEnabled: false }) };
+}
+
+/** A text as its fill is drawn: a clear one where it is turned off. What draws a text reads
+ *  its fill of this. */
+export function withDrawnFill(layer) {
+  return hasFill(layer) ? layer : { ...layer, fillMode: "solid", fillColor: "transparent" };
+}
+
+/** What turns a text's fill off, or on with what it had: white where that is no colour. */
+export function toggledFill(layer) {
+  if (hasFill(layer)) return { fillEnabled: false };
+  return { fillEnabled: true, ...(layer.fillColor === "transparent" ? { fillColor: "#ffffff" } : null) };
+}
+
+/** What turns a text's stroke off, or on: at 2 px, as Ghost's, where it is 0 (a new text's),
+ *  which would show nothing. */
+export function toggledStroke(layer) {
+  if (layer.strokeEnabled) return { strokeEnabled: false };
+  return { strokeEnabled: true, ...(layer.strokeWidth > 0 ? null : { strokeWidth: 2 }) };
 }
 
 export function applyPreset(layer, preset) {

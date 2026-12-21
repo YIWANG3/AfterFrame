@@ -23,7 +23,15 @@ import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { inspectedOf } from "./inspected";
-import REFERENCE from "./inspected.reference.json";
+import RECORDED from "./inspected.reference.json";
+
+// What a text has had since the reference was kept, no number of the conversion's: whether
+// its fill is on (textState's fillEnabled).
+const SINCE = { fillEnabled: true };
+const REFERENCE = Object.fromEntries(Object.entries(RECORDED).map(([name, layers]) => [
+  name,
+  Object.fromEntries(Object.entries(layers).map(([id, layer]) => [id, layer.type === "text" ? { ...layer, ...SINCE } : layer])),
+]));
 
 const S1 = { w: 6000, h: 4000 };
 

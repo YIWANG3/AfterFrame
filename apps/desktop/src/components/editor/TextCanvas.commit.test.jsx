@@ -1,0 +1,78 @@
+// What TextCanvas tells the layer canvas (R5's C4) and when: the text typed in, in the
+// commit it is typed in (a layout effect, so the canvas leaves its words out in the frame
+// the editor shows them), and the layer its handle resizes (R5's risk 18). The component's
+// own code is run over hookHost's hooks; its effects are kept here, layout and passive apart.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const effects = vi.hoisted(() => ({ layout: [], passive: [] }));
+vi.mock("react", async (original) => ({
+  ...(await original()),
+  ...(await import("../../testing/hookHost")).hooks,
+  useLayoutEffect: (fn) => { effects.layout.push(fn); },
+  useEffect: (fn) => { effects.passive.push(fn); },
+}));
+
+import { elementsOf, hookHost } from "../../testing/hookHost";
+import TextCanvas from "./TextCanvas";
+
+const imageRect = { x: 0, y: 0, width: 1920, height: 1080 };
+const text = { id: "t", type: "text", text: "Tokyo", x: 0.3, y: 0.3, rotation: 0, fontSize: 72 };
+
+let listeners;
+beforeEach(() => {
+  effects.layout.length = 0;
+  effects.passive.length = 0;
+  listeners = {};
+  vi.stubGlobal("window", {
+    addEventListener: (name, fn) => { listeners[name] = fn; },
+    removeEventListener: (name) => { delete listeners[name]; },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+// Renders it again and runs the effects that render gave, layout or passive.
+function rendered(canvas, kind) {
+  effects.layout.length = 0;
+  effects.passive.length = 0;
+  canvas.render();
+  for (const fn of effects[kind]) fn();
+}
+
+function host(props) {
+  return hookHost(TextCanvas, {
+    tool: "text", layers: [text], selectedIds: new Set(["t"]), imageRect, onSelectionChange() {}, onPatch() {}, onLayersCommit() {}, ...props,
+  });
+}
+const layerProps = (canvas) => elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t").props;
+
+describe("TextCanvas tells the layer canvas", () => {
+  it("the text typed in, in a layout effect of the commit it is, and null once none is", () => {
+    const onEditingChange = vi.fn();
+    const canvas = host({ onEditingChange });
+    layerProps(canvas).onDoubleClick(200);
+    rendered(canvas, "passive");
+    expect(onEditingChange).not.toHaveBeenCalledWith("t");
+    rendered(canvas, "layout");
+    expect(onEditingChange).toHaveBeenLastCalledWith("t");
+    layerProps(canvas).onEditBlur(undefined);
+    rendered(canvas, "layout");
+    expect(onEditingChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("the layer its handle resizes, as that begins, and null as it ends; not a move or a turn", () => {
+    const onResizingChange = vi.fn();
+    const canvas = host({ onResizingChange });
+    const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
+    for (const type of ["move", "rotate"]) {
+      layerProps(canvas).onDragStart(pointer([600, 300]), type);
+      listeners.pointermove(pointer([640, 320]));
+      listeners.pointerup(pointer([640, 320]));
+    }
+    expect(onResizingChange).not.toHaveBeenCalled();
+    layerProps(canvas).onDragStart(pointer([700, 324]), "resize");
+    expect(onResizingChange.mock.calls).toEqual([["t"]]);
+    listeners.pointermove(pointer([760, 324]));
+    listeners.pointerup(pointer([760, 324]));
+    expect(onResizingChange.mock.calls).toEqual([["t"], [null]]);
+  });
+});

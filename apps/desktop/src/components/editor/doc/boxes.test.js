@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxAbout, nodeSize, pinsAt, placedCentre } from "./boxes";
+import { boxAbout, nodeSize, pinnedShift, pinsAt, placedCentre } from "./boxes";
 
 describe("pins", () => {
   const parent = { x: 0.3, y: -0.2, w: 1.5, h: 1.1 };
@@ -30,5 +30,31 @@ describe("a box", () => {
     expect([w, h]).toEqual([expect.closeTo(0.3, 12), expect.closeTo(0.2, 12)]);
     const { quad } = boxAbout({ x: 1, y: 2 }, { w, h }, 90);
     expect(quad.map(([x, y]) => [x, y].map((value) => Number(value.toFixed(9))))).toEqual([[1.1, 1.85], [1.1, 2.15], [0.9, 2.15], [0.9, 1.85]]);
+  });
+});
+
+describe("a text pinned across", () => {
+  // 10 px a letter at 100 px (a width as the DOM's measure gives it).
+  const measure = (text, { fontPx }) => Math.max(...text.split("\n").map((line) => line.length)) * fontPx * 0.1;
+  const parent = { x: 0.2, y: 0, w: 1.6, h: 1 };
+  const textAt = (edge, rotation = 0) => ({ type: "text", text: "Hello", fontSize: 100, lineHeight: 1.2, rotation, place: { h: { edge, d: 0.1 }, v: { edge: "center", d: 0 }, of: "parent" } });
+  const centreOf = (node) => placedCentre(node, nodeSize(node, { measure }), parent).x;
+
+  it("moves as the layout moves it as its words change: the edge it is pinned to kept", () => {
+    for (const edge of ["left", "right"]) {
+      const node = textAt(edge);
+      for (const text of ["Hello there", "Hi", "", "Hello\nthere, friend"]) {
+        const shift = pinnedShift(node, text, { measure });
+        expect(centreOf(node) + shift).toBeCloseTo(centreOf({ ...node, text }), 12);
+        const grew = nodeSize({ ...node, text }, { measure }).w - nodeSize(node, { measure }).w;
+        expect(shift).toBeCloseTo((edge === "left" ? grew : -grew) / 2, 12);
+      }
+    }
+  });
+
+  it("does not move one pinned to its middle, nor one turned", () => {
+    expect(pinnedShift(textAt("center"), "Hello there", { measure })).toBe(0);
+    expect(pinnedShift(textAt("right", 15), "Hello there", { measure })).toBe(0);
+    expect(pinnedShift({ type: "text", text: "Hello", fontSize: 100 }, "Hello there", { measure })).toBe(0);
   });
 });

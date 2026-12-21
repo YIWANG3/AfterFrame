@@ -21,6 +21,15 @@
 - 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。有窗口时还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
 - macOS 关闭最后一个窗口后，MCP 仍可用。只有在派发前确实没有窗口时，`add_text` 才沿用 sidecar 的 Pillow、系统字体和它支持的原件格式。渲染报错或超时直接返回错误，避免同一请求登记两个版本。Python CLI 的 `add-text` 仍走 Pillow，`--output` 只生成预览，不登记版本。
 
+> 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
+>
+> - 所有经编辑器出图的字（有窗口时的 `add_text`、`edit_asset`、`apply_frame` 的模板字）变细、下移：画布设 `geometricPrecision`，没有 macOS 的字体平滑，和编辑器舞台上的字一样细；基线照页面，按字体比原来低 0.06 到 0.13 em（Outfit 0.076、Inter 0.068、Noto Sans SC 0.06、Space Mono 0.13）。Playfair Display、Caveat 和页面一样宽。不转的字落在整像素上。下划线、删除线从字母基线量。
+> - `edit_asset` 左对齐、右对齐的字不再偏出一整个块宽：块以 `x` 为中心，和编辑器显示的一样（以前 `alignOffsetX` 的符号反了）。同一处改动让渐变落在块的中间，这只到编辑器和模板里的字：`edit_asset` 的字没有渐变。
+> - `add_text` 的文件位置不变：它以前在 `src/agent/editRecipe.js` 里补偿了这一下，补偿和那个错一起删了。
+> - 存图语料里 `apply_frame` 5 份全变、`edit_asset` 10 份里 7 份变，`crop_assets` 3 份都没变。
+> - `edit_asset` 的参数里没有大小写和渐变，所以 R5 的标题大小写（按 `Intl.Segmenter` 分词）和没给角度的渐变按 90° 画两条到不了 MCP；内置模板也没有标题大小写的字。
+> - 工具的参数、返回和说明都没改；`electron/mcp/` 没动。
+
 > 状态：2026-12-05 R2 渲染计划（`feat/render-plan`，docs/edit-document.md 第 11 节 R2）：`edit_asset`、`apply_frame` 不再有自己的画法，都建编辑器的图层文档、用编辑器自己的保存（`saveDocument`）画和存，Agent 做出来的和用户在编辑器里存的是同一张。`edit_asset` 在渲染端由 `src/agent/editRecipe.js` 建文档（`recipeDocument`，3.13 的规则）再存（`saveRecipe`），e2e 159 把同一份配方载进编辑器存，两个文件平均差 < 1；`apply_frame` 在 `src/agent/applyFrame.js`（`saveFrame`）：空配方的照片文档，套上模板，选项变成边框面板的命令（`src/agent/frameOptions.js` 的 `frameOptionsToCommands`），等字体、logo、机身图都到了再排版（`state/frameEnv.js` 的 `settle`），再存。看得到的变化：
 >
 > - `edit_asset`、`apply_frame` 都收 `quality`：JPEG 质量，1 到 100 的整数，缺省 92（以前固定 92）；PNG 不管；越界或不是整数直接报错，不夹（两个工具共用 `electron/mcp/tools/render.js` 的 `qualityOf`，在问渲染端之前查）。`crop_assets` 没有 `quality`，仍按 92 写（`export_assets` 的 `quality` 是另一个工具的，没动）。

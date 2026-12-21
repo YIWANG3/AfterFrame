@@ -18,6 +18,7 @@
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
+import { fontWeightOf } from "./textState";
 
 export const USER_TEMPLATE_PREFIX = "user:";
 const USER_TEMPLATE_VERSION = 1;
@@ -133,7 +134,7 @@ export function textBox(layer, fontPx, measure) {
   const text = String(layer.text ?? "");
   const lines = Math.max(1, text.split("\n").length);
   const w = measure(text, {
-    fontPx, weight: layer.fontWeight ?? (layer.bold ? 700 : 400), italic: !!layer.italic,
+    fontPx, weight: fontWeightOf(layer), italic: !!layer.italic,
     family: layer.fontFamily, tracking: layer.tracking || 0,
   });
   return { w, h: fontPx * (layer.lineHeight || 1.2) * lines };

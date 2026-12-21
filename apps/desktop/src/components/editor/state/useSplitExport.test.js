@@ -11,6 +11,7 @@ vi.mock("../../../components/confirm", () => dialog);
 vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { LayerTooLarge } from "../render/layerCut";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useSplitExport } from "./useSplitExport";
 
@@ -188,6 +189,19 @@ describe("a split export", () => {
     expect(await exporting).toBe(null);
     expect(host.result.lastExportRef.current).toBe(null);
     expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
+  });
+
+  // A text or a sticker too large to draw (render/layerCut.js) at the slices' size, the
+  // photo's own: said in words, none written.
+  it("of a layer too large to draw says so in words", async () => {
+    writeSlices = vi.fn(async () => {
+      throw new LayerTooLarge({ width: 30000, height: 30000 });
+    });
+    const host = mount();
+    expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    expect(host.result.lastExportRef.current).toBe(null);
+    expect(toasts).toEqual([expect.objectContaining({ title: "split.failed", message: "overlay.layerTooLargeFullSize" })]);
+    expect(joined).toEqual([]);
   });
 });
 

@@ -131,3 +131,167 @@ describe("whether the page's font of a text has loaded", () => {
     expect(fontLoaded("Canon", OUTFIT)).toBe(false);
   });
 });
+
+// The page's faces as Chromium has them: in the order defined, how many, whether it has
+// one; `walks` counts the walks of them.
+function pageFaces(faces) {
+  const fonts = {
+    faces,
+    walks: 0,
+    get size() { return fonts.faces.length; },
+    has: (one) => fonts.faces.includes(one),
+    forEach: (fn) => {
+      fonts.walks += 1;
+      fonts.faces.forEach(fn);
+    },
+  };
+  vi.stubGlobal("document", { fonts });
+  return fonts;
+}
+// A sheet with faces changed, gone or added before another, as Chromium has it: every face
+// of the page made anew, not loaded (a dev server's update of index.css).
+const madeAnew = (faces) => faces.map((one) => ({ ...one, status: "unloaded" }));
+
+// Texts asked of, while the page's faces load, come, go and are made anew, 3000 times over
+// (a seeded draw): what fontLoaded said that the faces do not (`wrong`), and how many times
+// it said so without walking them (`kept`).
+function typing(seed) {
+  // mulberry32: a whole number below n.
+  const random = (n) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+  };
+  const pick = (list) => list[random(list.length)];
+  const RANGES = [LATIN, LATIN_EXT, "U+20-7E, U+4E00-4E3F", "U+20-7E, U+4E40-4E7F", "U+20-7E, U+5E74", "U+0-10FFFF"];
+  const FAMILIES = ["Outfit", "Noto Sans SC"];
+  const made = (status = pick(["unloaded", "loaded"])) => face(pick(FAMILIES), pick([300, 400, 700, "100 900"]), status, {
+    style: pick(["normal", "normal", "italic"]), unicodeRange: pick(RANGES),
+  });
+  const fonts = pageFaces(Array.from({ length: 12 }, () => made()));
+  const TEXTS = ["Canon", "Łódź", "2024年", "一", "丁 AV", "相机", "", "Canon 2024年"];
+  const NEXT = { unloaded: ["loading"], loading: ["loaded", "loaded", "error"] };
+  const wrong = [];
+  let kept = 0;
+  const ask = (step, text, font) => {
+    const walks = fonts.walks;
+    const said = fontLoaded(text, font);
+    if (said !== loadedIn(fonts.faces, text, font)) wrong.push(`step ${step}: "${text}" in ${JSON.stringify(font)}: ${said}`);
+    if (fonts.walks === walks) kept += 1;
+  };
+  for (let step = 0; step < 3000; step += 1) {
+    const what = random(100);
+    if (what < 75) {
+      const font = { weight: pick([400, 700]), italic: random(4) === 0, family: pick([...FAMILIES, "Helvetica"]) };
+      const text = pick(TEXTS);
+      ask(step, text, font);
+      ask(step, text.slice(1), font);
+    } else if (what < 92) {
+      // A face loads, or fails to (none goes back to not loaded).
+      const one = pick(fonts.faces);
+      if (one && NEXT[one.status]) one.status = pick(NEXT[one.status]);
+    } else if (what < 94) {
+      // A sheet added after the others.
+      fonts.faces = [...fonts.faces, made()];
+    } else if (what < 95) {
+      // A face taken away from script, or one added.
+      const gone = pick(fonts.faces);
+      if (random(2) && fonts.faces.length > 1) fonts.faces = fonts.faces.filter((one) => one !== gone);
+      else fonts.faces = [...fonts.faces, made()];
+    } else {
+      // A sheet changed: as many faces as before (half the time), one more, or one fewer.
+      const changed = madeAnew(fonts.faces);
+      const change = random(4);
+      if (change === 2) changed.push(made("unloaded"));
+      if (change === 3 && changed.length > 1) changed.splice(random(changed.length), 1);
+      fonts.faces = changed;
+    }
+  }
+  return { wrong, kept };
+}
+
+describe("what the page's font check found loaded, kept", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("answers as the faces do, whatever loads, comes, goes or is made anew", () => {
+    for (const seed of [7, 11]) {
+      const { wrong } = typing(seed);
+      expect(wrong.slice(0, 3), `seed ${seed}: ${wrong.length} wrong`).toEqual([]);
+    }
+  });
+
+  it("lets go of what it found when a face comes or goes", () => {
+    // A face defined after the one found loaded, with the same letters: they are drawn in it.
+    let fonts = pageFaces([face("Outfit", 400, "loaded", { unicodeRange: LATIN })]);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    fonts.faces = [...fonts.faces, face("Outfit", 400, "unloaded", { unicodeRange: LATIN })];
+    expect(fontLoaded("Canon", OUTFIT)).toBe(false);
+    // The face they were found in taken away: they are drawn in the one defined before it.
+    fonts = pageFaces([face("Outfit", 400, "unloaded", { unicodeRange: LATIN }), face("Outfit", 400, "loaded", { unicodeRange: LATIN })]);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    fonts.faces = fonts.faces.slice(0, 1);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(false);
+    // A weight that comes: 500 is drawn in it, no longer in 400.
+    fonts = pageFaces([face("Outfit", 400, "loaded"), face("Outfit", 700, "loaded")]);
+    expect(fontLoaded("Canon", { ...OUTFIT, weight: 500 })).toBe(true);
+    fonts.faces = [...fonts.faces, face("Outfit", 500, "unloaded")];
+    expect(fontLoaded("Canon", { ...OUTFIT, weight: 500 })).toBe(false);
+  });
+
+  it("lets go of what it found when a sheet of faces changes, as many faces as before", () => {
+    const fonts = pageFaces([face("Outfit", 400, "loaded"), face("Inter", 400, "loaded")]);
+    const helvetica = { weight: 400, family: "Helvetica" };
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    expect(fontLoaded("Canon", helvetica)).toBe(true);
+    fonts.faces = madeAnew(fonts.faces);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(false);
+    expect(fontLoaded("Canon", helvetica)).toBe(true);
+    // A sheet that took Inter's face away and gave the computer's font one of the page's.
+    fonts.faces = madeAnew([fonts.faces[0], face("Helvetica", 400, "unloaded")]);
+    expect(fontLoaded("Canon", helvetica)).toBe(false);
+  });
+
+  it("never keeps what has not loaded", () => {
+    const fonts = pageFaces([
+      face("Caveat", 400, "loaded", { unicodeRange: LATIN }),
+      face("Caveat", 400, "unloaded", { unicodeRange: LATIN_EXT }),
+      face("Inter", 400, "loading"),
+    ]);
+    const caveat = { weight: 400, family: "Caveat" };
+    expect(fontLoaded("Łódź", caveat)).toBe(false);
+    expect(fontLoaded("Canon", caveat)).toBe(true);
+    expect(fontLoaded("Łódź", caveat)).toBe(false);
+    fonts.faces[1].status = "loaded";
+    expect(fontLoaded("Łódź", caveat)).toBe(true);
+    const inter = { weight: 400, family: "Inter" };
+    expect(fontLoaded("Canon", inter)).toBe(false);
+    fonts.faces[2].status = "error";
+    expect(fontLoaded("Canon", inter)).toBe(false);
+  });
+
+  it("walks the faces again only for letters it has not found loaded", () => {
+    const fonts = pageFaces([face("Outfit", 400, "loaded"), face("Outfit", 700, "unloaded")]);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    expect(fontLoaded("non", OUTFIT)).toBe(true);
+    expect(fonts.walks).toBe(1);
+    expect(fontLoaded("Canon EOS", OUTFIT)).toBe(true);
+    // What a walk finds is added to what was kept, not put in its place: a text of other
+    // letters, then one of the first letters again, walks only for the other letters (C7f's
+    // verify: kept letters replaced by the last text's passed every other test).
+    expect(fontLoaded("R5 II", OUTFIT)).toBe(true);
+    expect(fontLoaded("Canon", OUTFIT)).toBe(true);
+    expect(fonts.walks).toBe(3);
+    expect(fontLoaded("Canon", { ...OUTFIT, weight: 700 })).toBe(false);
+    expect(fontLoaded("Canon", { ...OUTFIT, weight: 700 })).toBe(false);
+    expect(fonts.walks).toBe(5);
+    // Of the texts typing() asks of, many are answered without a walk.
+    expect(typing(7).kept).toBeGreaterThan(500);
+    // A set that cannot say how many faces it has is walked each time.
+    const faces = [face("Outfit", 400, "loaded")];
+    let walks = 0;
+    vi.stubGlobal("document", { fonts: { forEach: (fn) => { walks += 1; faces.forEach(fn); } } });
+    expect([fontLoaded("Canon", OUTFIT), fontLoaded("Canon", OUTFIT), walks]).toEqual([true, true, 2]);
+  });
+});

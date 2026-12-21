@@ -1,64 +1,23 @@
-import { useRef, useCallback, useState, memo, useEffect, useMemo, useLayoutEffect } from "react";
-import { getBgPadding, measureTextWidthDOM, getDisplayText } from "./textState";
-import { stickerSrc } from "../../utils/format";
+// The layers' hit boxes, handles and snap lines on the stage, and the editor a text is
+// typed in. What the layers look like is drawn on the stage's layer canvas (R5's C4:
+// PlanCanvas's LayerCanvas), under this: a text's box holds its words laid out, and
+// transparent (the canvas's lines are laid out the same way, R5's 甲1); a sticker's box is
+// its picture's shape. Nothing here draws a layer: no picture, canvas, filter or mask. The
+// words typed in a text are drawn by the canvas too (its draft, R5's C5 and 定2): the editor
+// is transparent, there for the caret, the selection, the IME and assistive technology.
+
+import { useRef, useCallback, useState, useEffect, useLayoutEffect } from "react";
+import { fontWeightOf, measureTextWidthDOM, getDisplayText } from "./textState";
 import { clamp } from "../../utils/math";
 import SelectionHandles from "./components/SelectionHandles";
-import StickerOutlineCanvas from "./components/StickerOutlineCanvas";
 import { naturalSize } from "./doc/bindings";
 import { pictureShapeOf } from "./doc/layout";
 import { snapAngle, resizeRatio, snapAxis } from "./selectionMath";
-import { hexToRgba, releaseCanvasImage, scrimCoverageRect, scrimToCss } from "./render/canvasHelpers";
-import { buildDepthOcclusion, projectDepthMask } from "./render/depthProjection";
-import { textBgRadius } from "./render/frameBackdrop";
 import { togglesSelection } from "./state/useLayerSelection";
-
-// How many depth masks are kept, each about 130 KB of data URL: those shown, and
-// what there was before them (see maskUrls). More where more layers are shown.
-const KEPT_MASKS = 16;
-
-// A text layer's background box (solid or gradient), sized by the inset
-// around the text. It measures itself for the corner radius (a share of its
-// short side), as the export rounds it.
-function TextBgBox({ layer, inset }) {
-  const ref = useRef(null);
-  const [size, setSize] = useState(null);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return undefined;
-    const measure = () => setSize((cur) => {
-      const w = el.offsetWidth, h = el.offsetHeight;
-      return cur && cur.w === w && cur.h === h ? cur : { w, h };
-    });
-    measure();
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const radius = size ? textBgRadius(layer, size.w, size.h) : 0;
-  const bgOp = (layer.bgOpacity ?? 100) / 100;
-  const paint = layer.bgMode === "gradient"
-    ? {
-        backgroundImage: `linear-gradient(${layer.bgGradAngle ?? 90}deg, ${hexToRgba(layer.bgGradFrom ?? layer.bgColor ?? "#000", ((layer.bgGradFromOpacity ?? 100) / 100) * bgOp)}, ${hexToRgba(layer.bgGradTo ?? "#fff", ((layer.bgGradToOpacity ?? 100) / 100) * bgOp)})`,
-      }
-    : { backgroundColor: hexToRgba(layer.bgColor, bgOp) };
-  return (
-    <div
-      ref={ref}
-      data-text-bg={layer.bgMode}
-      style={{
-        position: "absolute",
-        inset: `${-inset.t}px ${-inset.r}px ${-inset.b}px ${-inset.l}px`,
-        ...paint,
-        borderRadius: radius ? `${radius}px` : 0,
-        pointerEvents: "none",
-        zIndex: 0,
-      }}
-    />
-  );
-}
+import { textFill } from "./render/layerRaster";
+import { CLEAR_FILL_MOST, fillNearlyClear } from "./render/editedLook";
+import { hexToRgba } from "./render/canvasHelpers";
+import { attachTypingUndo } from "./typingUndo";
 
 // A sticker's shape { w, h }: its picture's, decoded (an <img> or null), and until it is
 // the size it was put there with (pictureShapeOf), as the save and the layout have it.
@@ -66,6 +25,15 @@ function stickerShape(layer, picture) {
   return pictureShapeOf({ source: picture, natural: { w: layer.naturalWidth, h: layer.naturalHeight } }, { pictureSize: naturalSize });
 }
 const heightOver = ({ w, h }) => (w > 0 && h > 0 ? h / w : 1);
+
+// A layer where it is drawn (R5 plan 丙4): its place and angle, and a text's size or a
+// sticker's, those of `at` (the plan's layer of it, drawablesOf's); the rest its own. As
+// it is without `at`.
+export function shownLayer(layer, at) {
+  if (!at) return layer;
+  const size = layer.type === "sticker" ? { scale: at.scale ?? layer.scale } : { fontSize: at.fontSize ?? layer.fontSize };
+  return { ...layer, x: at.x, y: at.y, rotation: at.rotation ?? layer.rotation, ...size };
+}
 
 // Half-width / half-height of a layer as fractions of the image rect — for
 // element-to-element alignment snapping. Text is measured via the DOM (see
@@ -81,7 +49,7 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
     return { hw: (wPx / 2) / imageRect.width, hh: (wPx * aspect / 2) / imageRect.height };
   }
   const fontPx = (layer.fontSize || 0) * s;
-  const weight = layer.fontWeight ?? (layer.bold ? 700 : 400);
+  const weight = fontWeightOf(layer);
   const displayText = getDisplayText(layer) || " ";
   const wPx = measureTextWidthDOM(displayText, { fontPx, weight, italic: layer.italic, family: layer.fontFamily, tracking: layer.tracking });
   const lineCount = displayText.split("\n").length;
@@ -89,18 +57,149 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
   return { hw: (wPx / 2) / imageRect.width, hh: (lineH * lineCount / 2) / imageRect.height };
 }
 
-/* Fully uncontrolled contentEditable — React.memo(() => true) prevents any
-   re-render so React never touches the DOM text. Initial content is set via
-   useEffect on mount; final text is read from the DOM on blur. */
-const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCancel }) {
+const BLOCKS = new Set(["DIV", "P"]);
+const BREAK = {};
+/**
+ * The words in a text's editor as they are typed, the lines the page shows them on: what
+ * innerText gives (text, a line break for each <br>, one between blocks), without the case
+ * text-transform shows them in (innerText's are transformed), and without a last line break,
+ * which makes no line of its own in a `pre` box (one the editor puts there for the caret to
+ * go to a new line, or <br> after one). As a text's lines are drawn, a line for each \n.
+ */
+export function typedText(el) {
+  const parts = [];
+  (function walk(node) {
+    for (const child of node.childNodes ?? []) {
+      if (child.nodeType === 3) parts.push(child.data);
+      else if (child.nodeName === "BR") parts.push("\n");
+      else if (child.nodeType === 1) {
+        const block = BLOCKS.has(child.nodeName);
+        if (block) parts.push(BREAK);
+        walk(child);
+        if (block) parts.push(BREAK);
+      }
+    }
+  })(el);
+  // A block's line breaks: none at either end, one where several meet (innerText's).
+  let out = "";
+  let pending = false;
+  for (const part of parts) {
+    if (part === BREAK) pending = out.length > 0;
+    else if (part) {
+      out += (pending ? "\n" : "") + part;
+      pending = false;
+    }
+  }
+  return out.replace(/\n$/, "");
+}
+
+// A text's words as the page shows them in a `pre` box: a last line break makes no line of
+// its own there, and one of the canvas's (a line for each \n), so one more puts it on the
+// page (typedText takes it off): the editor's, and the box's while it is not typed in.
+const onPage = (text) => (text.endsWith("\n") ? `${text}\n` : text);
+
+// The page shapes again only the part of its words an edit changed, keeping how it had the
+// rest shaped (Chromium's LayoutNG): where a letter's shape goes by its neighbours (Caveat's
+// contextual alternates), words typed key by key are laid out otherwise than the same words
+// put in whole, as the canvas draws them, and the caret was up to 2 css px off the glyphs
+// drawn (R5's C5). A font feature that changes nothing (discretionary ligatures, off unless
+// asked for, kept off), set and taken off by turns at each input, has the line shaped whole.
+function shapeWhole(el) {
+  el.style.fontFeatureSettings = el.style.fontFeatureSettings ? "" : '"dlig" 0';
+}
+
+// ── The words an IME composes, underlined ────────────────────────────────────
+// Chromium underlines the words an IME composes itself: in the colour the IME gives its line,
+// else in the editor's fill. Read in R5's C7d (loop 2) with marked text handed to the page's
+// NSTextInputClient as AppKit hands an IME's: IMKit's own clause marks give a dark grey line,
+// apart at each clause, the one chosen black and thick; a plain string gives it in the fill,
+// and so do marks with no underline and CDP's imeSetComposition (no spans), with Chromium's
+// yellow background over the words composed (on `main` too; here it hides the canvas's glyphs
+// of them). The fill is clear from R5's C5, and a line in it with it. So while an IME
+// composes, the editor's fill is that line's colour (composingLine) and a highlight is set
+// over all its words (COMPOSING_HIGHLIGHT): Chromium's own line, where and as it draws it on
+// `main` (at any zoom), and no glyph of the editor's. The highlight is what keeps the words
+// clear: Chromium paints the words under it in the editor's `color`, not in its fill (read in
+// C7d's loop 2 with index.css's rule for it taken out), as it paints a misspelt word, and that
+// colour is clear (EDITOR_LOOK). index.css's ::highlight(af-composing), clear too, only says
+// so again.
+
+/** The highlight the editor's words are drawn clear by while an IME composes: one editor has
+ *  the focus. */
+export const COMPOSING_HIGHLIGHT = "af-composing";
+
+/** The colour Chromium's line under the words an IME composes in `layer` is drawn in where the
+ *  IME gives it none (the editor's fill while it composes): the text's fill, as `main` drew it,
+ *  at the layer's opacity (`main`'s editor had that opacity in its style, fading its line:
+ *  reasoned from it, not read); a gradient's first end that is not (nearly) clear; the accent
+ *  where the fill is (fillNearlyClear: the Ghost preset's), where `main` drew none, not faded
+ *  (the editor's own mark, as its caret). */
+export function composingLine(layer) {
+  if (fillNearlyClear(layer)) return ACCENT;
+  const { stops } = textFill(layer);
+  const stop = stops.find(({ opacity }) => opacity > CLEAR_FILL_MOST) ?? stops[0];
+  const alpha = (stop.opacity / 100) * ((layer.opacity ?? 100) / 100);
+  return hexToRgba(stop.color, Math.round(alpha * 1000) / 1000);
+}
+
+// While an IME composes in `el`: all its words under the highlight and its fill `line`. Set as
+// it begins, and again at each composing input and each render while it composes (EditableDiv).
+// Covering the words again is defensive: the words composed in a node of their own, past the
+// range's end, were never seen (C7d's verify: with the range set as it begins alone, every flow
+// driven was covered). A render sets the fill again: it follows a change of the text's fill or
+// opacity (an agent's). Neither where the page has no highlights: its words would be drawn in
+// the fill.
+function composingIn(el, line) {
+  const highlights = globalThis.CSS?.highlights;
+  if (!highlights || typeof Highlight !== "function") return;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  highlights.set(COMPOSING_HIGHLIGHT, new Highlight(range));
+  el.style.WebkitTextFillColor = line;
+}
+// Done, or taken down while it composes: the highlight gone, the fill clear again (EDITOR_LOOK's).
+function composedOut(el) {
+  globalThis.CSS?.highlights?.delete(COMPOSING_HIGHLIGHT);
+  if (el) el.style.WebkitTextFillColor = EDITOR_LOOK.WebkitTextFillColor;
+}
+
+/* The editor a text is typed in: a contentEditable React renders with its style (the text's
+   layout, as it changes while it is typed: a size dragged, a font chosen, a zoom) and never
+   its words. They are written in once, as it is put up (all of them selected), and read
+   back from it (typedText): at each input, its draft (the layer canvas draws it), as the
+   document's words change under it (its own still drawn), and as it loses the focus. Its
+   handlers are the latest it is rendered with. While an IME composes, its fill is `line`
+   (composingLine) and its words are drawn clear (composingIn). */
+function EditableDiv({ initialText, style, line, onDraft, onDone, onCancel }) {
   const ref = useRef(null);
-  const enteredRef = useRef(null); // the text on entry, as it reads back from the DOM
+  const enteredRef = useRef(null); // the text on entry
+  const handlers = useRef(null);
+  const composing = useRef(false); // an IME composes in it
+  useLayoutEffect(() => {
+    handlers.current = { onDraft, onDone, onCancel, line };
+    // The text changed while it composes (its fill, its opacity: an agent's): the line's colour.
+    if (composing.current && ref.current) composingIn(ref.current, line);
+  });
+  // Taken down while an IME composes (another tool, the text taken out by an agent): no
+  // highlight left. A layout effect's cleanup, in the commit that takes the editor out: a
+  // passive one left the highlight set for a frame after (C7d's verify).
+  useLayoutEffect(() => () => composedOut(null), []);
+  // The document's words changed under it while it is up (an agent's; a camera's words read
+  // late): it keeps its own, as `main`'s editor did, and they are what is drawn (its draft,
+  // let go of where they are the document's: R5's C7f). In the commit they change in. Not as
+  // it is put up (its words are the document's then), nor before they are written in.
+  const wordsGiven = useRef(initialText);
+  useLayoutEffect(() => {
+    if (wordsGiven.current === initialText) return;
+    wordsGiven.current = initialText;
+    if (ref.current && enteredRef.current !== null) handlers.current.onDraft?.(typedText(ref.current));
+  }, [initialText]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.textContent = initialText;
-    enteredRef.current = el.innerText;
+    enteredRef.current = initialText;
+    el.textContent = onPage(initialText);
     el.focus();
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -110,36 +209,73 @@ const EditableDiv = memo(function EditableDiv({ initialText, style, onDone, onCa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // mount only
 
+  // ⌘Z, ⇧⌘Z and Edit › Undo / Redo while it has the focus: a run of typing a press, and not
+  // another field's step but in the cases typingUndo.js names. Its listeners go with it.
+  useEffect(() => attachTypingUndo(ref.current), []);
+
   return (
     <div
       ref={ref}
       // plaintext-only: Enter inserts a line break as plain text (no rich
-      // markup on paste either). innerText preserves those breaks as \n;
-      // textContent would drop them.
+      // markup on paste either).
       contentEditable="plaintext-only"
       suppressContentEditableWarning
+      data-text-editor="true"
       style={style}
+      // Typing, a paste, a delete, the editor's own undo and an IME's composing each fire it.
+      // What an IME composes is shaped whole once it is done.
+      onInput={(e) => {
+        if (!e.nativeEvent?.isComposing) shapeWhole(e.currentTarget);
+        else if (composing.current) composingIn(e.currentTarget, handlers.current.line);
+        handlers.current.onDraft?.(typedText(e.currentTarget));
+      }}
+      onCompositionStart={(e) => {
+        composing.current = true;
+        composingIn(e.currentTarget, handlers.current.line);
+      }}
+      onCompositionEnd={(e) => {
+        composing.current = false;
+        composedOut(e.currentTarget);
+        shapeWhole(e.currentTarget);
+      }}
       onBlur={(e) => {
-        const text = e.currentTarget.innerText || "";
-        // Left as it was entered: not an edit (and a last line break stays).
-        if (text === enteredRef.current) onCancel();
-        else onDone(text.replace(/\n$/, ""));
+        const text = typedText(e.currentTarget);
+        // Left as it was entered: not an edit.
+        if (text === enteredRef.current) handlers.current.onCancel();
+        else handlers.current.onDone(text);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           e.currentTarget.blur();
         }
-        if (e.key === "Escape") {
+        // Escape while an IME composes is the IME's (it takes back what is composed).
+        if (e.key === "Escape" && !e.nativeEvent?.isComposing) {
           e.preventDefault();
-          onCancel();
+          handlers.current.onCancel();
         }
       }}
     />
   );
-}, () => true);
+}
 
 const ACCENT = "rgb(210, 160, 90)";
+// How the editor a text is typed in looks (R5's C5): its words not drawn (the layer canvas
+// under it draws them), its caret in the accent, its selection a see-through accent
+// (index.css). No stroke, shadow, glow, background, gradient or line: those are the canvas's.
+// Never visibility: hidden or display: none: it has the focus, and the IME's candidate window
+// goes by its caret. Its `color` clear too: Chromium's spellchecker paints a word it marks
+// misspelt in `color`, and an opaque one drew that word's glyphs at the line's size over the
+// canvas's (in the accent) and, at large sizes, cost the canvas its own glyphs at each key (14
+// to 37 ms a key: C7b's probes, C7c's review's). The spellchecker's red marker is its own
+// colour and stays. Its fill is the line's colour while an IME composes, a highlight keeping
+// its words clear then (it paints them in this `color`): Chromium draws the line under the words
+// composed in the fill where the IME gives it no colour of its own (composingIn).
+const EDITOR_LOOK = Object.freeze({ color: "transparent", WebkitTextFillColor: "transparent", caretColor: ACCENT, outline: "none" });
+// The case the editor shows its words in, by CSS (the text in it is as typed): the string
+// applyTextCase gives the canvas (R5's C5, T1).
+const TEXT_TRANSFORM = { upper: "uppercase", lower: "lowercase", title: "capitalize" };
+
 // A layer the pointer is over, here or on its row in the layers panel: a hint, not a
 // control, so it takes no pointer.
 const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
@@ -147,21 +283,22 @@ const HOVER_OUTLINE = "1px solid rgba(210, 160, 90, 0.5)";
 /**
  * Where a text's box is while it is edited: grown from the edge it is pinned to across, so
  * that edge stays where it is as the words get longer or shorter, and where the layout
- * puts the box once they are in. One turned at an angle, or pinned to its middle, grows
- * from its middle.
+ * puts the box once they are in (the layer canvas draws the draft there: EditorOverlay's,
+ * by the layout's measure). One turned at an angle, or pinned to its middle, grows from its
+ * middle.
  * @param {object} of
- *   px: the middle of the box as editing began
+ *   px: the middle of the box
  *   rotation: its angle
  *   pinned: "left" | "right" | "center" | null, the edge
- *   width: the box's, as editing began
+ *   edgePx: where that edge was as editing began (the box's own px, as px), or null
  * @returns {{ left: number, transform: string, transformOrigin?: string }} all three
  *   together: the translate alone would move the box by half its width
  */
-export function editBoxPlace({ px, rotation = 0, pinned = null, width = 0 }) {
-  if ((pinned === "left" || pinned === "right") && !rotation && width > 0) {
+export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null }) {
+  if ((pinned === "left" || pinned === "right") && !rotation && edgePx != null) {
     const fromLeft = pinned === "left";
     return {
-      left: fromLeft ? px - width / 2 : px + width / 2,
+      left: edgePx,
       transform: `translate(${fromLeft ? "0" : "-100%"}, -50%)`,
       transformOrigin: `${pinned} center`,
     };
@@ -178,17 +315,22 @@ export default function TextCanvas({
   onPatch,
   onLayersCommit = null,
   tool,
-  // The photo's depth ({ canvas, fw, fh }) or null, how softly a layer goes behind
-  // something, and where the depth goes on `imageRect` (depthMaskForView).
-  depthField = null,
-  depthFeather = 0.08,
-  depthMask = null,
+  // Told the id of the text typed in, null once none is: the one whose editor is up (none
+  // while that text is not among `layers`, taken out or hidden while it is typed in; its
+  // editor is up again, with the document's words, once it is back, as on `main`).
+  onEditingChange = null,
+  // (id, text) the words typed in that text, as they are typed (its draft: the layer canvas
+  // draws them).
+  onDraft = null,
+  // A ref this puts the element the typed text's editor is placed by in (null once none is
+  // typed in): the layer canvas moves it to where it draws the words (LayerCanvas's typedBox).
+  editBoxRef = null,
+  // Told the id of the layer its handle resizes as that begins, null once it ends (the
+  // layer canvas holds a text with effects resized: R5's risk 18).
+  onResizingChange = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
   onBackgroundDoubleClick = null,
-  // Overlays cover the photo content, not any surrounding canvas margins.
-  // When omitted, the output and the content rect are identical.
-  overlayRect = null,
   // The edge a layer on the artboard is pinned to across, by id ("left", "right",
   // "center"); null for one on the photo. What its box grows from as it is edited.
   pinnedSide = null,
@@ -199,15 +341,34 @@ export default function TextCanvas({
   hoverId = null,
   onHover = null,
   // (path) → a sticker's picture, as the save draws it (an <img>, loading or not), or
-  // null: the outline is drawn of it, and the sticker is its shape.
+  // null: the sticker's box is its shape.
   stickerPicture = null,
+  // Where each layer is drawn, by id (R5 plan 丙4): the plan's layers as the stage and the
+  // file draw them (EditorOverlay's, drawablesOf), in the same units as `layers`. A layer's
+  // box is there, at its angle and size; one the plan does not draw (hidden, wholly off
+  // the artboard) is where `layers` has it. What a gesture writes is of `layers`, by the
+  // pointer's way from where it began (丙5).
+  placed = null,
 }) {
   const dragRef = useRef(null);
   const containerRef = useRef(null);
   const [editingId, setEditingId] = useState(null);
-  // The edited box's edge and width as editing began: { pinned, width }.
+  // The edge the edited box grows from, as editing began: { pinned, edge } (edge: a fraction
+  // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
+  // A layer where it is drawn: its place, angle and size the plan's (`placed`).
+  const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
+
+  // The text typed in, in the commit it is: the layer canvas lets go of its draft once its
+  // editor is taken down, and places the one put up again (R5's C7f: told only as editingId
+  // changed, a text taken out while it was typed in and put back as it was came back drawn
+  // with the words of the editor taken down, and its editor where the layout has it).
+  const typedId = editingId !== null && layers.some((layer) => layer.id === editingId) ? editingId : null;
+  useLayoutEffect(() => {
+    onEditingChange?.(typedId);
+  }, [typedId, onEditingChange]);
+  useLayoutEffect(() => () => onEditingChange?.(null), [onEditingChange]);
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
@@ -249,15 +410,18 @@ export default function TextCanvas({
     const startY = e.clientY;
 
     // Alignment targets: the OTHER layers' left/center/right (+ canvas 0/0.5/1),
-    // computed once at drag start (they don't move during the drag).
-    const half = layerHalfFrac(layer, imageRect, stickerPicture);
+    // computed once at drag start (they don't move during the drag). Where they are drawn,
+    // as the dragged one is (`placed`): the line is where the boxes meet on screen.
+    const shown = shownOf(layer);
+    const half = layerHalfFrac(shown, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
       if (l.id === layerId || l.type === "overlay") continue;
-      const h = layerHalfFrac(l, imageRect, stickerPicture);
-      targetsX.push(l.x - h.hw, l.x, l.x + h.hw);
-      targetsY.push(l.y - h.hh, l.y, l.y + h.hh);
+      const other = shownOf(l);
+      const h = layerHalfFrac(other, imageRect, stickerPicture);
+      targetsX.push(other.x - h.hw, other.x, other.x + h.hw);
+      targetsY.push(other.y - h.hh, other.y, other.y + h.hh);
     }
 
     dragRef.current = {
@@ -268,6 +432,9 @@ export default function TextCanvas({
       startY,
       origX: layer.x,
       origY: layer.y,
+      // Where it is drawn as the drag begins, and about what it turns and grows.
+      shownX: shown.x,
+      shownY: shown.y,
       origRotation: layer.rotation,
       origFontSize: layer.fontSize,
       origScale: layer.scale,
@@ -285,19 +452,20 @@ export default function TextCanvas({
       drag.moved = true;
 
       if (drag.type === "move") {
-        let nx = drag.origX + dx / imageRect.width;
-        let ny = drag.origY + dy / imageRect.height;
-        // Element-to-element (and canvas) alignment snapping: the dragged layer's
-        // left/center/right edges snap to other layers' edges/centers.
+        // Where it is drawn, moved with the pointer, then snapped there: the dragged layer's
+        // left/center/right edges snap to other layers' edges/centers (and the canvas's).
+        // What is written is the layer's own place moved as far (丙5).
+        let nx = drag.shownX + dx / imageRect.width;
+        let ny = drag.shownY + dy / imageRect.height;
         const sx = snapAxis(nx, drag.half.hw, drag.targetsX, 6 / imageRect.width);
         const sy = snapAxis(ny, drag.half.hh, drag.targetsY, 6 / imageRect.height);
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onPatch({ [drag.layerId]: { x: nx, y: ny } });
+        onPatch({ [drag.layerId]: { x: drag.origX + (nx - drag.shownX), y: drag.origY + (ny - drag.shownY) } });
       } else if (drag.type === "rotate") {
-        const cx = imageRect.x + layer.x * imageRect.width;
-        const cy = imageRect.y + layer.y * imageRect.height;
+        const cx = imageRect.x + drag.shownX * imageRect.width;
+        const cy = imageRect.y + drag.shownY * imageRect.height;
         const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
         const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
@@ -306,8 +474,8 @@ export default function TextCanvas({
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
         // toward center shrinks it.
-        const cx = imageRect.x + layer.x * imageRect.width;
-        const cy = imageRect.y + layer.y * imageRect.height;
+        const cx = imageRect.x + drag.shownX * imageRect.width;
+        const cy = imageRect.y + drag.shownY * imageRect.height;
         const ratio = resizeRatio({ x: cx, y: cy }, { x: drag.startX, y: drag.startY }, { x: me.clientX, y: me.clientY });
 
         // The limits reach as far as the size the drag began with: a crop
@@ -323,7 +491,9 @@ export default function TextCanvas({
       }
     };
 
+    if (type === "resize") onResizingChange?.(layerId);
     const onUp = () => {
+      if (type === "resize") onResizingChange?.(null);
       dragRef.current = null;
       setGuides({ x: null, y: null });
       window.removeEventListener("pointermove", onMove);
@@ -335,15 +505,20 @@ export default function TextCanvas({
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, editingId, lockedIds, stickerPicture]);
+  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, onResizingChange, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
-  // editor of their own.
+  // editor of their own: where its edge is, against where it is drawn (`placed`).
   const handleDoubleClick = useCallback((layerId, width = 0) => {
+    const pinned = pinnedSide?.(layerId) ?? null;
+    const own = layers.find((l) => l.id === layerId);
+    const half = own && imageRect?.width > 0 && width > 0 ? width / (2 * imageRect.width) : null;
+    const x = own ? shownOf(own).x : 0;
+    const edge = half === null ? null : pinned === "left" ? x - half : pinned === "right" ? x + half : null;
     setEditingId(layerId);
-    setEditFrom({ pinned: pinnedSide?.(layerId) ?? null, width });
+    setEditFrom({ pinned, edge });
     onSelectionChange(new Set([layerId]));
-  }, [onSelectionChange, pinnedSide]);
+  }, [onSelectionChange, pinnedSide, layers, shownOf, imageRect]);
 
   const handleEditBlur = useCallback((layerId, newText) => {
     setEditingId(null);
@@ -353,31 +528,6 @@ export default function TextCanvas({
     }
   }, [onPatch, onLayersCommit]);
 
-  // The masks of the layers behind something, as data URLs, by position and by
-  // where the depth goes: not the view's pan and zoom, which move and stretch a
-  // mask with its wrapper. Least recently used first, and the last few are kept:
-  // an undo goes back to the mask there was. The dep list IS what they are of: a
-  // fresh Map whenever any of it changes, nothing read inside, hence the
-  // "unnecessary dependency" opt-out.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const maskUrls = useMemo(() => new Map(), [depthField, depthFeather]);
-  const getMaskUrl = (zPosition) => {
-    if (!depthField || !depthMask || zPosition == null || zPosition >= 1) return null;
-    const key = `${zPosition.toFixed(3)}|${depthMask.key}`;
-    let url = maskUrls.get(key);
-    if (url) {
-      maskUrls.delete(key);
-    } else {
-      const { placement, matrix, clip } = depthMask;
-      const mask = projectDepthMask(buildDepthOcclusion(depthField, zPosition, depthFeather), placement, matrix, depthMask, clip);
-      url = mask.toDataURL();
-      releaseCanvasImage(mask);
-    }
-    maskUrls.set(key, url);
-    const kept = Math.max(KEPT_MASKS, 2 * layers.length);
-    while (maskUrls.size > kept) maskUrls.delete(maskUrls.keys().next().value);
-    return url;
-  };
 
   // The tools that edit layers on the canvas: Properties, Text and Frame.
   if ((tool !== "inspect" && tool !== "text" && tool !== "frame") || !imageRect) return null;
@@ -407,48 +557,28 @@ export default function TextCanvas({
           onDoubleClick={onBackgroundDoubleClick || undefined}
         />
       ) : null}
-      {layers.map((layer) => {
-        if (layer.type === "overlay") {
-          return (
-            <OverlayLayerEl
-              key={layer.id}
-              layer={layer}
-              rect={overlayRect || imageRect}
-            />
-          );
-        }
-        // Image-relative coords inside the per-layer mask wrapper
+      {layers.map((own) => {
+        // A wash has no box: the photo under it is panned and double-clicked through it.
+        if (own.type === "overlay") return null;
+        const layer = shownOf(own);
+        // Image-relative coords inside the per-layer wrapper
         const px = layer.x * imageRect.width;
         const py = layer.y * imageRect.height;
         const isSelected = selectedIds.has(layer.id);
-        const maskUrl = getMaskUrl(layer.zPosition);
         const wrapperStyle = {
           position: "absolute",
-          // Every layer owns an equal-level stacking context. A CSS depth
-          // mask otherwise creates an auto/0 context below overlays (z=1),
-          // and an unmasked selected child (z=2) can jump above later layers.
-          // Equal outer z-indices make DOM/array order the only paint order.
+          // Every layer owns an equal-level stacking context: DOM/array order is the only
+          // order its box is hit in.
           zIndex: 1,
           left: `${imageRect.x}px`,
           top: `${imageRect.y}px`,
           width: `${imageRect.width}px`,
           height: `${imageRect.height}px`,
           overflow: "visible",
-          // The wrapper covers the full image rect (so the depth mask aligns),
-          // but it's transparent — without `none`, the topmost wrapper would
-          // swallow clicks on text layers below it. Inner layer els re-enable
-          // pointer events explicitly.
+          // The wrapper covers the full image rect, and is transparent: without `none`,
+          // the topmost wrapper would swallow clicks on text layers below it. Inner layer
+          // els re-enable pointer events explicitly.
           pointerEvents: "none",
-          ...(maskUrl
-            ? {
-                WebkitMaskImage: `url(${maskUrl})`,
-                maskImage: `url(${maskUrl})`,
-                WebkitMaskSize: "100% 100%",
-                maskSize: "100% 100%",
-                WebkitMaskRepeat: "no-repeat",
-                maskRepeat: "no-repeat",
-              }
-            : {}),
         };
 
         const onSelect = (e) => {
@@ -480,7 +610,6 @@ export default function TextCanvas({
             {layer.type === "sticker" ? (
               <StickerLayerEl
                 layer={layer}
-                scale={scale}
                 px={px}
                 py={py}
                 imageWidth={imageRect.width}
@@ -496,7 +625,7 @@ export default function TextCanvas({
               <TextLayerEl
                 layer={layer}
                 fontSize={layer.fontSize * scale}
-                scale={scale}
+                imageWidth={imageRect.width}
                 px={px}
                 py={py}
                 isSelected={isSelected}
@@ -505,8 +634,10 @@ export default function TextCanvas({
                 hover={hover}
                 isEditing={editingId === layer.id}
                 editFrom={editingId === layer.id ? editFrom : null}
+                editBoxRef={editBoxRef}
                 onDragStart={(e, type) => startDrag(e, layer.id, type)}
                 onDoubleClick={(width) => handleDoubleClick(layer.id, width)}
+                onDraft={(text) => onDraft?.(layer.id, text)}
                 onEditBlur={(text) => handleEditBlur(layer.id, text)}
                 onSelect={onSelect}
               />
@@ -516,121 +647,49 @@ export default function TextCanvas({
       })}
       {/* Alignment guide lines — at the snapped fraction (element edge/center or canvas). */}
       {guides.x != null && (
-        <div style={{ position: "absolute", zIndex: 2, left: imageRect.x + imageRect.width * guides.x, top: imageRect.y, width: 1, height: imageRect.height, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
+        <div data-snap-guide="x" style={{ position: "absolute", zIndex: 2, left: imageRect.x + imageRect.width * guides.x, top: imageRect.y, width: 1, height: imageRect.height, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
       )}
       {guides.y != null && (
-        <div style={{ position: "absolute", zIndex: 2, left: imageRect.x, top: imageRect.y + imageRect.height * guides.y, width: imageRect.width, height: 1, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
+        <div data-snap-guide="y" style={{ position: "absolute", zIndex: 2, left: imageRect.x, top: imageRect.y + imageRect.height * guides.y, width: imageRect.width, height: 1, backgroundColor: ACCENT, opacity: 0.7, pointerEvents: "none" }} />
       )}
     </div>
   );
 }
 
-function OverlayLayerEl({ layer, rect }) {
-  if (!rect) return null;
-  // Geometry + paint both come from the shared scrim helpers so the DOM
-  // preview and the canvas export (drawScrim) can't drift apart.
-  const r = scrimCoverageRect(layer, rect);
-  return (
-    <div
-      data-editor-layer-type="overlay"
-      className="pointer-events-none absolute overflow-hidden"
-      style={{
-        left: `${r.x}px`,
-        top: `${r.y}px`,
-        width: `${r.width}px`,
-        height: `${r.height}px`,
-        opacity: (layer.opacity ?? 100) / 100,
-        background: scrimToCss(layer),
-        // Match the text/sticker OUTER wrappers, not their selected children.
-        // Sibling DOM order is the layer array's bottom-to-top paint order.
-        zIndex: 1,
-      }}
-    />
-  );
-}
-
-function TextLayerEl({
-  layer, fontSize, scale, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
-  onDragStart, onDoubleClick, onEditBlur, onSelect,
-}) {
-  const boxRef = useRef(null);
-  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...(isEditing ? editFrom : null) });
-  const fontStyle = layer.italic ? "italic" : "normal";
-  const fontWeight = layer.fontWeight ?? (layer.bold ? 700 : 400);
-
-  let color = hexToRgba(layer.fillColor, (layer.fillOpacity ?? 100) / 100);
-  let backgroundImage = "none";
-  let webkitBackgroundClip = "unset";
-  let webkitTextFillColor = "unset";
-
-  if (layer.fillMode === "gradient") {
-    const angle = layer.gradientAngle;
-    const fromAlpha = (layer.gradientFromOpacity ?? 100) / 100;
-    const toAlpha = (layer.gradientToOpacity ?? 100) / 100;
-    backgroundImage = `linear-gradient(${angle}deg, ${hexToRgba(layer.gradientFrom, fromAlpha)}, ${hexToRgba(layer.gradientTo, toAlpha)})`;
-    webkitBackgroundClip = "text";
-    webkitTextFillColor = "transparent";
-    color = "transparent";
-  }
-
-  const shadowParts = layer.shadow
-    ? `${layer.shadowX * scale}px ${layer.shadowY * scale}px ${layer.shadowBlur * scale}px ${hexToRgba(layer.shadowColor, layer.shadowOpacity / 100)}`
-    : null;
-  // CSS text-shadow paints UNDER the foreground glyph fill, but with
-  // background-clip: text + transparent foreground (gradient fill) the shadow
-  // can show through the transparent areas. drop-shadow operates on the actual
-  // rendered output, so it always paints behind the gradient text.
-  const useDropShadow = layer.fillMode === "gradient" && shadowParts;
-  // Outer glow — stacked zero-offset drop-shadows on the glyph silhouette
-  // (works for solid and gradient fills alike).
-  const glowFilter = layer.glow
-    ? Array.from({ length: layer.glowIntensity ?? 2 }, () =>
-        `drop-shadow(0px 0px ${(layer.glowBlur ?? 24) * scale}px ${hexToRgba(layer.glowColor || "#ffd76a", (layer.glowOpacity ?? 80) / 100)})`
-      ).join(" ")
-    : null;
-
-  const strokeWidth = layer.strokeEnabled && layer.strokeWidth > 0
-    ? layer.strokeWidth * scale : 0;
-
-  const decorations = [layer.underline && "underline", layer.strikethrough && "line-through"].filter(Boolean);
-  const hasDecoration = decorations.length > 0;
-
-  const textStyle = {
+// A text's words laid out as the page lays them out: the box's size, the layer canvas's
+// lines (R5's 甲1, B). Nothing of how they look.
+function textLayout(layer, fontSize) {
+  return {
     fontFamily: `"${layer.fontFamily}", sans-serif`,
     fontSize: `${fontSize}px`,
-    fontStyle,
-    fontWeight,
-    color,
-    backgroundImage,
-    WebkitBackgroundClip: webkitBackgroundClip,
-    WebkitTextFillColor: webkitTextFillColor,
-    textShadow: !useDropShadow && shadowParts ? shadowParts : "none",
-    filter: [glowFilter, useDropShadow ? `drop-shadow(${shadowParts})` : null].filter(Boolean).join(" ") || undefined,
-    opacity: layer.opacity / 100,
+    fontStyle: layer.italic ? "italic" : "normal",
+    fontWeight: fontWeightOf(layer),
     // pre: no wrapping, but \n renders as a line break (multi-line layers).
     whiteSpace: "pre",
     lineHeight: layer.lineHeight ?? 1.2,
     letterSpacing: `${(layer.tracking ?? 0) * fontSize}px`,
     textAlign: layer.align,
-    textDecorationLine: hasDecoration ? decorations.join(" ") : "none",
-    // Always set an explicit color: in gradient mode `color` becomes "transparent",
-    // which would also make text-decoration invisible if it inherits from color.
-    textDecorationColor: hasDecoration
-      ? (layer.fillMode === "gradient"
-          ? (layer.gradientFrom || "#ffffff")
-          : layer.fillColor)
-      : undefined,
-    textDecorationThickness: hasDecoration ? `${Math.max(2, fontSize * 0.04)}px` : undefined,
-    textUnderlineOffset: layer.underline ? `${Math.max(2, fontSize * 0.06)}px` : undefined,
-    paintOrder: strokeWidth > 0 ? "stroke fill" : undefined,
-    WebkitTextStrokeWidth: strokeWidth > 0 ? `${strokeWidth * 2}px` : undefined,
-    // When stroke mode is gradient we render the actual stroke via an SVG overlay
-    // (CSS -webkit-text-stroke doesn't support gradients). Set color to transparent
-    // here so the HTML stroke doesn't paint over the SVG one.
-    WebkitTextStrokeColor: strokeWidth > 0
-      ? (layer.strokeMode === "gradient" ? "transparent" : layer.strokeColor)
-      : undefined,
   };
+}
+
+function TextLayerEl({
+  layer, fontSize, imageWidth, px, py, isSelected, locked = false, hovered = false, hover = null, isEditing, editFrom = null,
+  editBoxRef = null, onDragStart, onDoubleClick, onDraft, onEditBlur, onSelect,
+}) {
+  const boxRef = useRef(null);
+  const from = isEditing && editFrom ? { pinned: editFrom.pinned, edgePx: editFrom.edge === null ? null : editFrom.edge * imageWidth } : null;
+  const place = editBoxPlace({ px, rotation: layer.rotation || 0, ...from });
+  // While it is edited, the box the layer canvas moves to where it draws the words (its
+  // `translate`, LayerCanvas's typedBox): back where the layout has it once it is not.
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!isEditing || !editBoxRef || !el) return undefined;
+    editBoxRef.current = el;
+    return () => {
+      if (editBoxRef.current === el) editBoxRef.current = null;
+      el.style.translate = "";
+    };
+  }, [isEditing, editBoxRef]);
 
   return (
     <div
@@ -657,93 +716,33 @@ function TextLayerEl({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onDoubleClick(boxRef.current?.offsetWidth ?? 0);
+        // To a part of a px (offsetWidth's is whole): where its edge is.
+        onDoubleClick(boxRef.current?.getBoundingClientRect().width ?? 0);
       }}
     >
-      {/* Background */}
-      {(layer.bgMode === "solid" || layer.bgMode === "gradient") && (() => {
-        const pad = getBgPadding(layer);
-        const inset = {
-          t: (fontSize * pad.top) / 100,
-          r: (fontSize * pad.right) / 100,
-          b: (fontSize * pad.bottom) / 100,
-          l: (fontSize * pad.left) / 100,
-        };
-        return <TextBgBox layer={layer} inset={inset} />;
-      })()}
-
       {isEditing ? (
         <EditableDiv
           key={layer.id}
           initialText={layer.text || ""}
           style={{
-            ...textStyle,
-            outline: "none",
+            ...textLayout(layer, fontSize),
+            textTransform: TEXT_TRANSFORM[layer.textCase] ?? "none",
+            ...EDITOR_LOOK,
             minWidth: "1em",
             pointerEvents: "auto",
-            caretColor: ACCENT,
             position: "relative",
             zIndex: 1,
           }}
+          line={composingLine(layer)}
+          onDraft={onDraft}
           onDone={(text) => onEditBlur(text)}
           onCancel={() => onEditBlur(undefined)}
         />
       ) : (
-        <div style={{ ...textStyle, pointerEvents: "none", position: "relative", zIndex: 1 }}>
-          {getDisplayText(layer) || "\u00A0"}
+        // The words, laid out and not drawn: the layer canvas draws them.
+        <div style={{ ...textLayout(layer, fontSize), color: "transparent", pointerEvents: "none", position: "relative", zIndex: 1 }}>
+          {onPage(getDisplayText(layer)) || " "}
         </div>
-      )}
-
-      {/* SVG stroke gradient overlay \u2014 CSS WebkitTextStroke doesn't support gradients,
-          so when stroke mode is gradient we render an SVG <text> behind the HTML one
-          with stroke="url(#grad)". The HTML text on top covers the inner half of the
-          stroke (paint-order trick), giving an outer-only gradient stroke. */}
-      {!isEditing && layer.strokeEnabled && layer.strokeMode === "gradient" && layer.strokeWidth > 0 && (
-        <svg
-          aria-hidden
-          style={{
-            position: "absolute", left: 0, top: 0, width: "100%", height: "100%",
-            overflow: "visible", pointerEvents: "none", zIndex: 0,
-          }}
-        >
-          <defs>
-            <linearGradient
-              id={`stroke-grad-${layer.id}`}
-              gradientUnits="objectBoundingBox"
-              gradientTransform={`rotate(${(layer.strokeGradAngle ?? 90) - 90} 0.5 0.5)`}
-            >
-              <stop offset="0" stopColor={layer.strokeGradFrom || layer.strokeColor} stopOpacity={(layer.strokeGradFromOpacity ?? 100) / 100} />
-              <stop offset="1" stopColor={layer.strokeGradTo || "#000000"} stopOpacity={(layer.strokeGradToOpacity ?? 100) / 100} />
-            </linearGradient>
-          </defs>
-          {(() => {
-            // Mirror the HTML block's line layout: one <text> per line, anchored
-            // the same way textAlign lays lines out inside the block.
-            const lines = (getDisplayText(layer) || "").split("\n");
-            const lineH = fontSize * (layer.lineHeight ?? 1.2);
-            const anchorX = layer.align === "left" ? "0%" : layer.align === "right" ? "100%" : "50%";
-            const anchor = layer.align === "left" ? "start" : layer.align === "right" ? "end" : "middle";
-            return lines.map((line, i) => (
-              <text
-                key={i}
-                x={anchorX} y="50%"
-                dy={(i - (lines.length - 1) / 2) * lineH}
-                textAnchor={anchor}
-                dominantBaseline="central"
-                fontFamily={`"${layer.fontFamily}", sans-serif`}
-                fontSize={fontSize}
-                fontWeight={fontWeight}
-                fontStyle={fontStyle}
-                letterSpacing={`${(layer.tracking ?? 0) * fontSize}px`}
-                stroke={`url(#stroke-grad-${layer.id})`}
-                strokeWidth={layer.strokeWidth * scale * 2}
-                strokeLinejoin="round"
-                fill="transparent"
-                paintOrder="stroke"
-              >{line}</text>
-            ));
-          })()}
-        </svg>
       )}
 
       {isSelected && !isEditing && !locked && (
@@ -766,29 +765,13 @@ function useDecoded(picture) {
   return ready ? picture : null;
 }
 
-function StickerLayerEl({ layer, scale, px, py, imageWidth, picture = null, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
-  // `scale` (the global preview/export scale) is *not* used to size the
-  // sticker — sticker size is `layer.scale * imageWidth`, then scaled to the
-  // current preview by virtue of being inside the imageRect-sized wrapper.
+// A sticker's box: as wide as it is drawn, its picture's shape (the decoded picture's,
+// until then the one it was put there with), turned. The layer canvas draws it, under; its
+// handles and the hover outline are not faded or blurred with it (R5's 乙5).
+function StickerLayerEl({ layer, px, py, imageWidth, picture = null, isSelected, locked = false, hovered = false, hover = null, onDragStart, onSelect }) {
   const decoded = useDecoded(picture);
   const widthPx = (layer.scale || 0.4) * imageWidth;
   const heightPx = widthPx * heightOver(stickerShape(layer, decoded));
-
-  // Shadow as drop-shadow (works on the alpha PNG)
-  const shadow = layer.shadow
-    ? `drop-shadow(${layer.shadowX * scale}px ${layer.shadowY * scale}px ${layer.shadowBlur * scale}px ${hexToRgba(layer.shadowColor, layer.shadowOpacity / 100)})`
-    : undefined;
-  // Outer glow — stacked zero-offset colored drop-shadows (one is too faint).
-  const glow = layer.glow
-    ? Array.from({ length: layer.glowIntensity ?? 2 }, () =>
-        `drop-shadow(0px 0px ${(layer.glowBlur ?? 24) * scale}px ${hexToRgba(layer.glowColor || "#ffd76a", (layer.glowOpacity ?? 80) / 100)})`
-      ).join(" ")
-    : undefined;
-  const filterCss = [glow, shadow].filter(Boolean).join(" ") || undefined;
-
-  // The outline, as the save draws it, under the picture: outlineWidth is in the
-  // picture's own px, so it grows with the sticker.
-  const outlineWidth = layer.outlineWidth || 0;
 
   return (
     <div
@@ -802,8 +785,6 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, picture = null, isSe
         cursor: "move",
         userSelect: "none",
         zIndex: isSelected ? 2 : 1,
-        opacity: layer.opacity / 100,
-        filter: filterCss,
         outline: hovered ? HOVER_OUTLINE : undefined,
         pointerEvents: "auto",
       }}
@@ -813,23 +794,6 @@ function StickerLayerEl({ layer, scale, px, py, imageWidth, picture = null, isSe
         onDragStart(e, "move");
       }}
     >
-      {outlineWidth > 0 && decoded && (
-        <StickerOutlineCanvas
-          picture={decoded}
-          width={widthPx}
-          height={heightPx}
-          outlineWidth={outlineWidth}
-          color={hexToRgba(layer.outlineColor || "#ffffff", (layer.outlineOpacity ?? 100) / 100)}
-        />
-      )}
-      <img
-        src={stickerSrc(layer.stickerPath)}
-        alt=""
-        draggable={false}
-        className="block h-full w-full select-none"
-        // Over the outline, which is positioned: so is it.
-        style={{ position: "relative", objectFit: "contain", pointerEvents: "none" }}
-      />
       {isSelected && !locked && <SelectionHandles onResizeStart={(e) => onDragStart(e, "resize")} onRotateStart={(e) => onDragStart(e, "rotate")} />}
     </div>
   );

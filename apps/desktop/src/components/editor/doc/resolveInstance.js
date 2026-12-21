@@ -20,7 +20,7 @@ import { bgUsesPhoto } from "../render/frameBackdrop";
 import { logoHeightFor } from "../render/frameLogos";
 import { coveredFieldsFromLogoVariants, fitLogoBounds, formatExif, layoutRef, resolveTokens } from "../render/frameRender";
 import { withMockupFor } from "../render/mockupRender";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer, withStoredFill } from "../textState";
 import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
 import { scaledNodeSizes } from "./nodeSizes";
@@ -349,7 +349,7 @@ function userText(saved, name, ctx, override) {
   const words = userWords(saved, override, ctx);
   // Emptied by the user it is still there, to be typed in.
   if (!words.text && override?.text == null) return null;
-  return { ...textNode(createDefaultLayer(look), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
+  return { ...textNode(createDefaultLayer(withStoredFill(look)), textIn(words, override?.fontFamily ?? look.fontFamily, ctx.env), { ...ctx, autoColor: true }), name };
 }
 
 function userSticker({ logoRef, stickerPath, naturalWidth, naturalHeight, handwriting, ...look }, { name, height }, ctx, override) {

@@ -107,6 +107,34 @@ function crop(raw, { x, y, w, h }) {
   return { data, width: w, height: h };
 }
 
+/**
+ * How far apart two pictures are where either has ink: over `area` of `a` ({ x, y, w, h },
+ * its px), `b` read (dx, dy) further on, the mean of the largest channel's difference (RGB)
+ * over the pixels where either is more than 4 off `ground` (a grey) on a channel. Pixels
+ * outside either picture are left out; Infinity where neither has ink.
+ */
+function inkApart(a, b, { area, ground, dx = 0, dy = 0 }) {
+  let sum = 0;
+  let inked = 0;
+  for (let y = Math.max(0, area.y); y < Math.min(a.height, area.y + area.h); y++) {
+    for (let x = Math.max(0, area.x); x < Math.min(a.width, area.x + area.w); x++) {
+      const [bx, by] = [x + dx, y + dy];
+      if (bx < 0 || by < 0 || bx >= b.width || by >= b.height) continue;
+      const [i, j] = [(y * a.width + x) * 4, (by * b.width + bx) * 4];
+      let diff = 0;
+      let ink = 0;
+      for (let c = 0; c < 3; c++) {
+        diff = Math.max(diff, Math.abs(a.data[i + c] - b.data[j + c]));
+        ink = Math.max(ink, Math.abs(a.data[i + c] - ground), Math.abs(b.data[j + c] - ground));
+      }
+      if (ink <= 4) continue;
+      inked += 1;
+      sum += diff;
+    }
+  }
+  return inked ? sum / inked : Infinity;
+}
+
 /** Each channel's mean over a rect: [r, g, b, a]. */
 function meanOf(raw, rect = { x: 0, y: 0, w: raw.width, h: raw.height }) {
   const sums = [0, 0, 0, 0];
@@ -119,4 +147,13 @@ function meanOf(raw, rect = { x: 0, y: 0, w: raw.width, h: raw.height }) {
   return sums.map((s) => s / (rect.w * rect.h));
 }
 
-module.exports = { readRaw, pixelAt, difference, bestOffset, markCentroid, columnAlpha, rowAlpha, crop, meanOf };
+/** A depth field of a test's own (131-depth-follows-geometry's), `size` px square: its right
+ *  half near, its left far. A PNG's data URL, for the test api's loadTestDepth. */
+async function nearOnTheRight(size = 64) {
+  const px = Buffer.alloc(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px[y * size + x] = x >= size / 2 ? 255 : 0;
+  const png = await sharp(px, { raw: { width: size, height: size, channels: 1 } }).toColourspace("srgb").png().toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+module.exports = { readRaw, pixelAt, difference, bestOffset, markCentroid, columnAlpha, rowAlpha, crop, inkApart, meanOf, nearOnTheRight };

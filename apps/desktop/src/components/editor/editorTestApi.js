@@ -28,7 +28,8 @@ import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers"
 import { drawFramed } from "./render/drawView";
 import { mockupRotation } from "./render/mockupLayout";
 import { pickPicture } from "./render/pickPicture";
-import { imageOf, planDocument } from "./render/renderPlan";
+import { imageOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
+import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
 import { mixInto, previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
@@ -39,6 +40,11 @@ import { readsInWorker } from "./render/inMemoryCopy";
 import { traceNextSave } from "./render/saveDocument";
 import { adoptTestDepthEngine, canvas2d } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
+import { createLayerCompositor } from "./render/layerCompositor";
+import { loadStickers } from "./render/stickerPictures";
+import { drawablesOf } from "./render/drawables";
+import { depthPlacement, projectDepthMask } from "./render/depthProjection";
+import { depthOnTarget } from "./render/planOnTarget";
 
 // An edit lands in editRef at once and is rendered a render later. A backdoor call
 // runs outside React's events, so that render waits for a task of its own, and a spec
@@ -121,15 +127,18 @@ function planTierOf(h) {
 // What getPlanCanvas says of it: how many times it was drawn and how long the last draw
 // took (EditorOverlay's planDrawsRef: each PlanCanvas on the stage tells of its draws), the
 // tier, what is drawn (the picture's key, the draft's in a frame), whether that is what was
-// last asked of it, the size of the canvas, and whether a plan threw and the last good one
-// is drawn (usePlanView).
+// last asked of it (and of its window), the size of the canvas, and whether a plan threw and
+// the last good one is drawn (usePlanView). In a frame past its caps (R5's C6) the window's
+// draws apart (`windowDraws`, `lastWindowMs`), and the window, where one is: its box on the
+// page (css px) and whether it is drawn for what is seen ({ x, y, width, height, settled }).
 function planCanvasOf(h) {
-  const { draws, lastDrawMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null };
+  const { draws, lastDrawMs, windowDraws, lastWindowMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null };
   const failed = !!h.planView?.failed;
   const drawn = seenPlan(h);
-  if (!drawn) return { draws, lastDrawMs, tier: null, key: null, settled: false, width: null, height: null, failed };
+  const counts = { draws, lastDrawMs, windowDraws, lastWindowMs };
+  if (!drawn) return { ...counts, tier: null, key: null, settled: false, width: null, height: null, window: null, failed };
   const { tier, key, settled, width, height } = drawn;
-  return { draws, lastDrawMs, tier, key, settled, width, height, failed };
+  return { ...counts, tier, key, settled, width, height, window: drawn.window ?? null, failed };
 }
 
 // The bytes of a file, as base64: what leaves the page as a string.
@@ -229,34 +238,190 @@ function previewPixels(h) {
   return canvas;
 }
 
-// The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt), no
-// layers. In a frame, as the stage draws it: the document's view plan at the photo's own
-// size (scale 1), stretched to `scale` of it (a plan at `scale` puts each margin and the
-// photo on whole pixels at that size, a camera up to a pixel from where the file has it).
-// Without one, the view plan at `scale` (the export at the photo's own size times it),
-// drawn through its matrix. `tier` "auto" is the one the stage shows; another is drawn as
-// asked, framed or not, where there is one.
+// How long renderPreviewAt waits for what its layers are drawn with, their fonts and their
+// pictures, before it says so: a sticker's picture has 10 s of its own (stickerPictures).
+const LAYERS_LOADED_MS = 15_000;
+
+// What `promise` gives, or `message` thrown once `ms` have gone by without it.
+async function within(promise, ms, message) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The nodes over the photo of `plan`, drawn over what `canvas` has of the plan, as a save
+// draws them (R5's C0), by a layer compositor of its own (R5's C2: layerCompositor.js, the
+// stage's from C4; not the stage's, nothing of it read or kept): the plan's drawables
+// (drawablesOf), each made at the canvas's density and placed with the file's own calls,
+// the whole canvas their target, as large as it is (the plan's size, or that stretched to
+// it in a frame: their places are fractions of it, their sizes of its width). One behind the
+// subject has what the photo's nearer parts hide of it taken away, as canvas2d's
+// paintLayers does, by the depth field the stage has, on a canvas the node's size. The
+// stickers' pictures come from a copy of the stage's (it is not added to), and what is
+// missing of them and the text's fonts are waited for. Not the stage's drawing: the stage's
+// layer canvas (R5's C4, PlanCanvas's LayerCanvas) has the editor's compositor, kept.
+// `view`: where on the canvas the target is, { x, y, width, height } (a part of a px and
+// all: renderPreviewAt's `at`); all of the canvas by default.
+async function drawLayersAt(h, plan, canvas, view = { x: 0, y: 0, width: canvas.width, height: canvas.height }) {
+  const nodes = drawablesOf(plan, { blobs: h.blobs ?? null });
+  if (!nodes.length) return;
+  const layers = nodes.map(({ layer }) => layer);
+  const pictures = new Map(h.stickerImageCache ?? []);
+  await within(
+    Promise.all([loadLayerFonts(layers), loadStickers(layers, pictures)]),
+    LAYERS_LOADED_MS, `renderPreviewAt: the layers' fonts and pictures had not loaded after ${LAYERS_LOADED_MS} ms`,
+  );
+  const image = imageOf(plan);
+  const behind = image.masks?.depth;
+  const field = h.depthField ?? null;
+  // The plan's px → the target's.
+  const depth = field && behind ? {
+    field, feather: behind.feather, placement: depthPlacement(field, behind.s1 ?? image.s1), ...depthOnTarget(behind, plan.size, view.width, view.height),
+  } : null;
+  // All of them, at the target's density, whatever they take.
+  const compositor = createLayerCompositor({ pictures, budgetMs: Infinity, maxBytes: Infinity, maxSide: Infinity, maxPixels: Infinity });
+  try {
+    compositor.compose(canvas.getContext("2d"), nodes, { ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth });
+  } finally {
+    compositor.dispose();
+  }
+}
+
+// The stage's layer `id` drawn again on a canvas of its own, `area` of the layer canvas
+// ({ x, y, width, height }, its whole px), the output where the stage's layer canvas last
+// composed it (getLayerCanvas's `target`), at its density, as the stage would draw it with
+// all the room it wants (R5's C6: a node past its cap the whole at that density, not a
+// piece): by a compositor of its own (budget and bytes Infinity, no pieces; maxSide and
+// maxPixels Infinity, or the stage's with `capped`: the whole at the density it fits at,
+// stretched, as before C6), let go of after. Not behind the subject (no depth), not as
+// typed in (no draft). One node at a time: a whole past the cap can be 60 MP.
+// { width, height, png } (base64).
+async function renderStageLayers(h, area, { id, capped }) {
+  const stage = h.layerCanvasRef?.current?.stats() ?? null;
+  if (!stage?.target) throw new Error("renderStageLayers: the layer canvas has not drawn");
+  if (stage.transformed) throw new Error("renderStageLayers: the layer canvas is stretched by CSS (a zoom not settled)");
+  const nodes = (h.layerNodes ?? []).filter((node) => node.id === id);
+  if (!nodes.length) throw new Error(`renderStageLayers: no layer ${id} on the stage`);
+  const layers = nodes.map(({ layer }) => layer);
+  const pictures = new Map(h.stickerImageCache ?? []);
+  await within(
+    Promise.all([loadLayerFonts(layers), loadStickers(layers, pictures)]),
+    LAYERS_LOADED_MS, `renderStageLayers: the layer's font or picture had not loaded after ${LAYERS_LOADED_MS} ms`,
+  );
+  const canvas = document.createElement("canvas");
+  canvas.width = area.width;
+  canvas.height = area.height;
+  try {
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    const { target } = stage;
+    const compositor = createLayerCompositor({
+      pictures, budgetMs: Infinity, maxBytes: Infinity, ...(capped ? {} : { maxSide: Infinity, maxPixels: Infinity }),
+    });
+    try {
+      compositor.compose(ctx, nodes, {
+        x: target.x - area.x, y: target.y - area.y, width: target.width, height: target.height,
+        area: { x: 0, y: 0, width: area.width, height: area.height }, depth: null,
+      });
+    } finally {
+      compositor.dispose();
+    }
+    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
+    return { width: canvas.width, height: canvas.height, png: base64Of(bytes) };
+  } finally {
+    releaseCanvasImage(canvas);
+  }
+}
+
+// The stage's picture of the photo drawn again on a canvas of its own (renderPreviewAt). In
+// a frame, as the stage draws it: the document's view plan at the photo's own size (scale
+// 1), stretched to `scale` of it (a plan at `scale` puts each margin and the photo on whole
+// pixels at that size, a camera up to a pixel from where the file has it). Without one,
+// the view plan at `scale` (the export at the photo's own size times it), drawn through its
+// matrix. `tier` "auto" is the one the stage shows; another is drawn as asked, framed or
+// not, where there is one.
 // `raw`: the preview's own pixels (previewPixels), `scale` not used.
-async function previewAt(h, scale, { tier, raw }) {
+// `layers`: the plan's nodes over the photo drawn on it too, as a save draws them
+// (drawLayersAt); none by default.
+// `width` (in a frame, `scale` null; R5's C5b): the stage at that width on the screen's px, as
+// it draws it: the export's lattice at that width (stagePlanOf, the plan a save at it makes),
+// its px one to one, with the layers drawn on that plan, past the canvas's caps too (R5's
+// C6b-2); at or past the photo's own width (latticeWidthOf), the plan at the photo's own size
+// stretched to that width, as `scale` is.
+// `at` (no frame): { x, y, width, height }, the output where the stage has it on the
+// screen's px (R5's C4b, audit R5H-1): its corner a part of a px past the canvas's, x and y
+// in [0, 1), its size of the screen's px. The canvas is as large as reaches its far edge, the
+// photo stretched over that box, and the layers drawn for a target there, as the stage's
+// layer canvas draws them for its output; `scale` is the photo's plan's, width over the
+// photo's own. The layers are the stage's own nodes, the view plan's at the photo's own size
+// (usePlanView's, scale 1), their sizes fractions of the target's width: the plan at `scale`
+// sizes them for a target of round(at.width) px, at.width / round(at.width) apart from the
+// stage's, and a CPU canvas's blur (Skia's box blur, its width a whole px) turns that into a
+// glow one px narrower (184 #3 on CI's Windows: 1.19 against the stage).
+async function previewAt(h, asked, { tier, raw, layers = false, at = null, width: wide = null }) {
   if (!TIERS.includes(tier)) throw new Error(`renderPreviewAt: tier is ${TIERS.join(", ")}, not ${JSON.stringify(tier)}`);
   if (!h.transformedPreview || !h.previewSource) throw new Error("renderPreviewAt: the photo is not decoded yet");
   const framed = !!h.docFramed;
   if (raw) {
     if (framed || tier === "roi") throw new Error("renderPreviewAt: raw is the preview's own pixels, of a photo without a frame");
+    if (layers) throw new Error("renderPreviewAt: raw is the preview's own pixels, without the layers");
     return previewPixels(h);
   }
-  if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
+  if (wide !== null && (asked !== null || at !== null || !framed || !(Number.isInteger(wide) && wide >= 1))) {
+    throw new Error(`renderPreviewAt: a width is whole px, 1 or more, of a framed photo, with the scale and at null, not ${JSON.stringify({ scale: asked, width: wide, at })}`);
+  }
   const { width, height } = getSourceDimensions(h.sourceImageRef.current);
   const doc = h.editRef.current.doc;
-  const planAt = (k) => (width && height && h.layoutRef.current?.photo
-    ? planDocument(doc, h.layoutRef.current, { kind: "view", scale: k }, { sources: { [photoOf(doc).source.sid]: { w: width, h: height } } })
-    : null);
+  const layout = h.layoutRef.current;
+  const sources = width && height ? { [photoOf(doc).source.sid]: { w: width, h: height } } : null;
+  const planAt = (k) => (sources && layout?.photo ? planDocument(doc, layout, { kind: "view", scale: k }, { sources }) : null);
+  // The stage's own plan at that width (usePlanView's): the lattice there, one to one; else
+  // the plan at the photo's own size, stretched to it.
+  if (wide !== null) {
+    if (!sources || !layout?.photo) throw new Error("renderPreviewAt: the artboard has no size yet");
+    const ownW = stageOwnWidthOf(doc, layout, sources[photoOf(doc).source.sid]);
+    const plan = stagePlanOf(doc, layout, { sources, W: latticeWidthOf(wide, { ownW }) });
+    if (plan.size.w !== wide) return previewAt(h, wide / plan.size.w, { tier, raw, layers, at });
+    const canvas = drawFramedAt(h, plan, { W: plan.size.w, H: plan.size.h }, tier);
+    if (!layers) return canvas;
+    try {
+      await drawLayersAt(h, plan, canvas);
+    } catch (error) {
+      releaseCanvasImage(canvas);
+      throw error;
+    }
+    return canvas;
+  }
+  const scale = asked;
+  if (!(scale > 0)) throw new Error(`renderPreviewAt: scale is a number above 0, not ${JSON.stringify(scale)}`);
+  if (at && (framed || ![at.x, at.y].every((v) => v >= 0 && v < 1) || !(at.width > 0 && at.height > 0))) {
+    throw new Error(`renderPreviewAt: at is { x, y } in [0, 1) and a width and height above 0, of a photo without a frame, not ${JSON.stringify(at)}`);
+  }
   const plan = planAt(framed ? 1 : scale);
   if (!plan?.size) throw new Error("renderPreviewAt: the artboard has no size yet");
-  if (framed) {
-    return drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) }, tier);
+  let canvas = framed
+    ? drawFramedAt(h, plan, { W: Math.max(1, Math.round(plan.size.w * scale)), H: Math.max(1, Math.round(plan.size.h * scale)) }, tier)
+    : await drawPhotoAt(h, plan, tier);
+  if (at) {
+    const photo = canvas;
+    const target = targetOf(Math.ceil(at.x + at.width), Math.ceil(at.y + at.height));
+    target.ctx.drawImage(photo, at.x, at.y, at.width, at.height);
+    canvas = target.canvas;
+    releaseCanvasImage(photo);
   }
-  return drawPhotoAt(h, plan, tier);
+  if (!layers) return canvas;
+  try {
+    await drawLayersAt(h, at ? planAt(1) : plan, canvas, at ?? undefined);
+  } catch (error) {
+    releaseCanvasImage(canvas);
+    throw error;
+  }
+  return canvas;
 }
 
 // A palette background's colours are read in a worker (usePlainLayer) a moment after the
@@ -563,16 +728,24 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       adoptTestDepthEngine();
       return h.adoptDepthField(path);
     },
-    // The mask a layer is shown through, going by the page, and the size it is:
-    // { url, width, height }, null without one.
+    // What hid a layer behind the subject on the stage, as a mask over the output's box:
+    // { url, width, height } (R5's plan 丙11, its C4b): the occlusion the stage's layer
+    // canvas composed it through, put on the output by the matrix and clip it used, at the
+    // stage's px (the compositor's occlusionOf), white where the layer shows; also for one
+    // none of which fell on the output (wholly past its edge). The same url for the same
+    // depth, the photo where it is, the output as large, wherever it is panned to. Null for
+    // a layer the layer canvas did not compose behind the subject (in front, none on the
+    // stage, the tool not one of the layers').
     getLayerMask: async (id) => {
-      const wrapper = document.querySelector(`[data-editor-layer-wrapper="${CSS.escape(id)}"]`);
-      const url = wrapper && /^url\("(.+)"\)$/.exec(getComputedStyle(wrapper).maskImage)?.[1];
-      if (!url) return null;
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      return { url, width: image.naturalWidth, height: image.naturalHeight };
+      const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
+      const hid = shown?.occluded ? h.layerCompositor?.occlusionOf(id) : null;
+      if (!hid) return null;
+      const [width, height] = [Math.max(1, Math.round(hid.width)), Math.max(1, Math.round(hid.height))];
+      const { matrix, clip } = depthOnTarget(hid, { w: hid.width, h: hid.height }, width, height);
+      const canvas = projectDepthMask(hid.occlusion, hid.placement, matrix, { width, height }, clip);
+      const url = canvas.toDataURL();
+      releaseCanvasImage(canvas);
+      return { url, width, height };
     },
     getLayerCount: () => h.layers.length,
     getTool: () => h.tool,
@@ -624,7 +797,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
           id: l.id, type: l.type, x: l.x, y: l.y, scale: l.scale,
           naturalWidth: l.naturalWidth, naturalHeight: l.naturalHeight,
           // Text styling the panel/gesture specs assert on.
-          text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillColor: l.fillColor, rotation: l.rotation,
+          text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillEnabled: l.fillEnabled, fillColor: l.fillColor, rotation: l.rotation,
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
           bgRadius: l.bgRadius, ...roleOf(l),
@@ -662,6 +835,16 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         // photo in Sticker and AI, the output in the others).
         outputRect: h.screenOutputRect,
         outputContentRect: h.screenOutputView?.contentRect || null,
+        // Where the output is drawn on the stage (R5's C5b): in a frame on the export's lattice
+        // `exact`, { x, y, width, height, W, H, exact: true }, W × H the screen's px of the
+        // plan, its corner on the parent's px grid, and `windowed: true` past the canvas's caps
+        // (C6b-2); else, and during a zoom, outputRect.
+        stageRect: h.stageRect ?? null,
+        // In a frame with the lattice on: { W, H } the stage's plan's size, `density` the
+        // layer canvas's, `exact` (stageRect is), `windowed` (stageRect is past the caps),
+        // `settled` (the stage's width is the box's now), `width` the width it is planned at
+        // (useStageWidth's); null with it off.
+        stageLattice: h.stageLattice ? { ...h.stageLattice } : null,
         viewTransform: h.viewTransform, // as it is shown
         placement: h.placement,
         // `left`: where the stage begins, right of the layers panel while it is open.
@@ -840,14 +1023,69 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The stage's picture of the photo: { draws, lastDrawMs, tier, key, settled, width,
     // height } (planCanvasOf).
     getPlanCanvas: () => planCanvasOf(h),
+    // The stage's canvas of the layers (R5's C4, PlanCanvas's LayerCanvas): { draws,
+    // rasters, occlusionBuilds, settled, width, height, dpr, density, bytes, overBudget,
+    // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
+    // made, occlusionBuilds: pictures behind the subject made), whether what is seen is
+    // drawn from pictures of its density and content and nothing is held, the canvas's
+    // size, the bytes of the pictures kept, how many of them were made before their font
+    // had loaded (provisional); and of the last compose, each node in the order
+    // drawn: { id, box, drawn, density, occluded } (box: where its block went, not turned,
+    // in css px of the page, a wash's what it covers);
+    // `target`, the output's box as last composed in the canvas's px (renderStageLayers's);
+    // past the cap (R5's C6), pieces, pieceBytes, standIns, standInBytes (those kept),
+    // margin (the smallest about a piece drawn), stillIn (ms until a piece waiting for what
+    // it needs to stand still is made), pieceRasters, standInRasters (made so far), and each
+    // node's piece (where the piece drawn is, css px of the page), cut (drawn from one),
+    // covered (one covers what is seen at its density), standIn ("made", "drawn" or null)
+    // and fits (no cap at its density); and
+    // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
+    // layers go by the layout). Null while there is none (a tool that does not edit layers).
+    getLayerCanvas: () => {
+      const stats = h.layerCanvasRef?.current?.stats() ?? null;
+      return stats && { ...stats, failed: !!h.layersFailed };
+    },
+    // The picture the layer canvas draws a sticker from (the plan's node's stickerPath), as a
+    // URL an <img> loads; null for none.
+    getLayerPicture: (id) => {
+      const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
+      return path ? stickerSrc(path) : null;
+    },
+    // Each compose of the layer canvas from now (true, which returns each node's size now),
+    // or until now (false, which returns them): [{ rasters, held, sizes, texts, time }], the
+    // pictures made so far after it, what was held (true: all), each node's size by id (a
+    // text's fontSize, a sticker's scale, on the output), the words each text was drawn
+    // with (the words typed in it, R5's C5; null: left out), and when it was composed
+    // (performance.now(), the clock a hold is timed by). The layer canvas's own (LayerCanvas's
+    // trace()): one put up anew in between has none; one that wrote down more than it keeps
+    // (LAYER_TRACE_MOST) throws.
+    traceLayerCanvas: (on) => {
+      const canvas = h.layerCanvasRef?.current;
+      if (!canvas) throw new Error("traceLayerCanvas: there is no layer canvas");
+      if (on) {
+        canvas.trace(true);
+        return {
+          sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+        };
+      }
+      const { composes, cut } = canvas.trace(false);
+      if (cut) throw new Error(`traceLayerCanvas: more composes than the ${composes.length} kept`);
+      return composes;
+    },
     // The stage's picture of the photo drawn again, once the render has caught up, at
     // `scale` of the artboard's own pixels (the document's view plan, the export at the
-    // photo's own size times it), with no layers: { width, height, png } (base64). `tier`:
-    // "auto" (what the stage shows), "preview" or "roi"; `raw`: the preview's own pixels
-    // of what the crop keeps (previewAt). Drawn by the plan, from the picture the stage
-    // has, on a canvas of its own that is let go of after: nothing on the stage changes,
-    // and no save is counted (getLastEncode).
-    renderPreviewAt: (scale, { tier = "auto", raw = false } = {}) => renderPreviewAt(latest, scale, { tier, raw }),
+    // photo's own size times it): { width, height, png } (base64). `tier`: "auto" (what the
+    // stage shows), "preview" or "roi"; `raw`: the preview's own pixels of what the crop
+    // keeps (previewAt). `layers`: with the plan's nodes over the photo drawn as a save
+    // draws them (drawLayersAt), once their fonts and pictures are there; without them by
+    // default. Drawn by the plan, from the picture the stage has, on a canvas of its own
+    // that is let go of after: nothing on the stage changes, and no save is counted
+    // (getLastEncode).
+    // `width` (in a frame, the scale null): the stage at that width, as it draws it (previewAt).
+    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null, width = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at, width }),
+    // The stage's layer `id` drawn again over `area` of its layer canvas, uncapped, or with
+    // the stage's caps (`capped`): { width, height, png } (renderStageLayers; R5's C6).
+    renderStageLayers: (area, { id, capped = false } = {}) => renderStageLayers(h, area, { id, capped }),
     // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
     getWorkerReads: () => readsInWorker(),
     // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.

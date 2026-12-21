@@ -16,7 +16,7 @@ import { geometryFromLegacy, legacyFromGeometry } from "../../../../shared/editG
 import { scaledSizes } from "../layerSizeFields";
 import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
-import { createBoardLayers, near } from "./boardTransition";
+import { attachedWordsOf, createBoardLayers, near } from "./boardTransition";
 import {
   addAttached, boardOf, featherOf, patchBoard, patchFeather, patchPhoto, photoOf, putBack, removeNode, reorderChildren,
   sameItems, setGeometry, setNodeFields,
@@ -27,7 +27,7 @@ import { resolveArtboard } from "./layout";
 import {
   FRAME_ID, adjustmentsFromLegacy, canvasToLegacy, fillFromLegacy, lutToLegacy, withOwnIds,
 } from "./legacy";
-import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
+import { attachedFromLegacy, legacyFromAttached, withLaidOutWords } from "./legacyLayers";
 import { basisKeyOf, storedFramesOf } from "./shownBasis";
 
 const NONE = {};
@@ -154,8 +154,15 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     }
     return basis;
   }
-  // A wash covers the photo, whichever way up.
-  const keyOf = (node, basis) => (node.anchor ? basis.key : "");
+  // A wash covers the photo, whichever way up. A text bound to the photo's data reads as
+  // the words it is laid out with, `texts` (layoutOf's): those, not the words it last
+  // stored, are what the stage and the file draw (review N43).
+  function keyOf(node, basis, texts) {
+    const key = node.anchor ? basis.key : "";
+    const words = node.type === "text" && node.bind ? texts?.[node.id] : undefined;
+    return words === undefined ? key : `${key}\u0000${words}`;
+  }
+  const isBound = (node) => node.type === "text" && !!node.bind;
 
   // What has been to the artboard and back since the current step, or is made of what has:
   // its numbers have been through R and back, and are only the same to the last digits.
@@ -166,24 +173,30 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   //            Null for a node no tool wrote
   //   read     { key, layer }: as it reads on the last other basis it was asked for on
   const seen = new WeakMap();
-  function remember(node, basis, layer) {
-    seen.set(node, { written: { key: keyOf(node, basis), k: basis.k, layer }, read: null });
+  function remember(node, basis, layer, texts) {
+    seen.set(node, { written: { key: keyOf(node, basis, texts), k: basis.k, layer }, read: null });
   }
-  function layerOf(node, basis) {
+  function layerOf(node, basis, texts) {
     if (!seen.has(node)) seen.set(node, { written: null, read: null });
     const memo = seen.get(node);
     const { written } = memo;
-    const key = keyOf(node, basis);
+    const key = keyOf(node, basis, texts);
     if (written?.key === key) return written.layer;
     if (memo.read?.key !== key) {
-      const layer = legacyFromAttached(node, basis.frames, { blobs });
+      const layer = legacyFromAttached(withLaidOutWords(node, texts), basis.frames, { blobs });
       // The sizes go by the turned photo's width alone. On one as wide they are the numbers
       // that were given, to the bit: the 97 a tool gave is no 96.99999999999999 once the
-      // photo is straightened.
-      memo.read = { key, layer: written?.k === basis.k ? { ...written.layer, x: layer.x, y: layer.y } : layer };
+      // photo is straightened. A bound text's words are the layout's as they are now.
+      const words = isBound(node) ? { text: layer.text } : null;
+      memo.read = { key, layer: written?.k === basis.k ? { ...written.layer, x: layer.x, y: layer.y, ...words } : layer };
     }
     return memo.read.layer;
   }
+
+  // The words the texts attached to the photo and bound to its data are laid out with,
+  // where it has any: of the layout that has them (boardTransition.js attachedWords). The
+  // same object for the same words, whatever else is laid out anew.
+  const textsOf = (doc) => board.attachedWords(doc);
 
   // ── Reading ─────────────────────────────────────────────────────────────────
 
@@ -197,17 +210,18 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const { geometry, children } = photoOf(doc);
     const basis = basisOf(geometry);
     const ofBoard = board.read(doc);
-    const memo = arraysFor([children, ofBoard], () => ({ key: null, array: [] }));
+    const texts = textsOf(doc);
+    const memo = arraysFor([children, ofBoard, texts], () => ({ key: null, array: [] }));
     if (memo.key !== basis.key) {
       memo.key = basis.key;
-      const attached = children.filter((node) => node.visible).map((node) => layerOf(node, basis));
+      const attached = children.filter((node) => node.visible).map((node) => layerOf(node, basis, texts));
       memo.array = sameItems(memo.array, [...ofBoard.onPhoto, ...attached, ...ofBoard.onBoard]);
     }
     return memo.array;
   }
 
   /** The v1 layer of one attached node, in this document or not, on its photo. */
-  const read = (doc, node) => layerOf(node, basisOf(photoOf(doc).geometry));
+  const read = (doc, node) => layerOf(node, basisOf(photoOf(doc).geometry), isBound(node) ? board.layoutOf(doc).texts : null);
 
   /** What the layers' sizes go by: where it is another, the same ones can be other numbers. */
   const sizeBasis = (doc) => [s1.w / s1.h, basisOf(photoOf(doc).geometry).k].join();
@@ -259,9 +273,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  commands change those. `carried`: the crop carried over to another rendition of the
    *  photo (useCarriedCrop), which cuts the same of the picture: the camera's margins stay
    *  as they are. The document still has the old rendition's shape, so a unit worked out
-   *  now would be neither's. */
-  function writeState(doc, given, head = null, { carried = false } = {}) {
-    const cameraPad = carried ? (out) => turned(out, doc, head) : (out) => turned(cameraPadOf(out, doc, head), doc, head);
+   *  now would be neither's. `from`: the document a drag of the crop began on, which gives
+   *  the state it began with again and again (useCropTool). */
+  function writeState(doc, given, head = null, { carried = false, from = null } = {}) {
+    const cameraPad = carried ? (out) => turned(out, doc, head) : (out, at = doc) => turned(cameraPadOf(out, at, head), doc, head);
     const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.lut === was.lut) return cameraPad(out, doc, head);
@@ -279,8 +294,12 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     });
     // The margins as they are, or as they were at the current step (a drag of the crop
     // gives the state it began with again and again), are none the user gave.
-    const isOwnPad = known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad));
-    return isOwnPad ? cameraPad(written, doc, head) : turned(written, doc, head);
+    if (known.some(([slots]) => padEquals(now.canvas.pad, slots.canvas.pad))) return cameraPad(written);
+    // Nor are those of the document the drag began on, which neither has any more: a move
+    // after the first has them live for another crop, and an undo or a redo in the middle
+    // of the drag puts another step under it. They are worked out from that document.
+    const isDrags = !carried && !!from && padEquals(now.canvas.pad, slotsOf(from).canvas.pad);
+    return isDrags ? cameraPad(written, from) : turned(written, doc, head);
   }
 
   // The fields of a layer's node that `now` has otherwise than `was`; the others are
@@ -307,7 +326,10 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     const toBoard = new Set(onBoard);
     const hidden = idsOf(photo.children.filter((node) => !node.visible));
     const shown = hidden.length ? given.filter(({ id }) => !hidden.includes(id)) : given;
-    const moves = board.parentsOf(doc, shown, head, (node) => layerOf(node, basis));
+    const texts = textsOf(doc);
+    const headTexts = head && textsOf(head);
+    const sids = given.some((layer) => layer.tokenSource) ? board.layoutOf(doc).sids : null;
+    const moves = board.parentsOf(doc, shown, head, (node) => layerOf(node, basis, texts));
     const goes = (id, to) => moves.get(id) === to;
     const isBoards = (layer) => (moves.has(layer.id) ? goes(layer.id, "board") : board.owns(doc, layer, head, toBoard));
     const live = new Map(photo.children.map((node) => [node.id, node]));
@@ -333,14 +355,14 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
     for (const id of live.keys()) if (!kept.has(id) && !hidden.includes(id)) out = removeNode(out, id);
     for (const layer of attached) {
       const node = live.get(layer.id);
-      const was = node && layerOf(node, basis);
+      const was = node && layerOf(node, basis, texts);
       if (was === layer) continue;
       const own = before.get(layer.id);
       // What has been to the artboard and back is the head's to the last digits, and as
       // drawn.
       const travels = goes(layer.id, "photo") || (!!node && travelled.has(node));
       // The head's, of a layer taken out and put back too; not one the head has hidden.
-      if (own && own !== node && own.visible && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis), layer)) {
+      if (own && own !== node && own.visible && (travels ? nearAsDrawn : valueEquals)(layerOf(own, basis, headTexts), layer)) {
         out = putNode(out, own);
         continue;
       }
@@ -354,7 +376,11 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
       if (travels) travelled.add(now);
       // The same node, of what it has no place for, or of a number that is a last bit away
       // at an angle: it goes on being read as it was.
-      if (now !== node) remember(now, basis, settled(legacyFromAttached(now, basis.frames, { blobs }), layer));
+      if (now !== node) {
+        const words = attachedWordsOf(now, photo, sids, env());
+        const own = words === undefined ? null : { [now.id]: words };
+        remember(now, basis, settled(legacyFromAttached(withLaidOutWords(now, own), basis.frames, { blobs }), layer), own);
+      }
     }
     // What came back onto the photo is again where the head has it among the others.
     const back = [...moves.keys()].filter((id) => goes(id, "photo") && before.has(id));

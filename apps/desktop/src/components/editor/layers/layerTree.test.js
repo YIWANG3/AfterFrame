@@ -130,6 +130,19 @@ describe("layerTreeOf", () => {
     expect(label("frame/model")).toMatch(/\S/);
   });
 
+  // Review N43: a text attached to the photo and bound to its data is called by the words
+  // it is laid out with, the photo's EXIF's, as the stage, the tools and the file have it;
+  // not by those it last stored.
+  it("calls a text bound to the photo's data by the words it is laid out with", () => {
+    const h = opened({ template: null });
+    h.commitLayers([...h.layers, text("bound", { text: "Leica Q3", tokenSource: { content: "{camera_model}" } })]);
+    const [doc, layout] = laidOut(h);
+    expect(photoOf(doc).children.find(({ id }) => id === "bound")).toMatchObject({ text: "Leica Q3", bind: expect.anything() });
+    expect(layout.texts.bound).toBe("Canon EOS R5");
+    const row = rowOf(layerTreeOf(doc, layout), "bound");
+    expect([row.label, row.auto]).toEqual(["Canon EOS R5", "Canon EOS R5"]);
+  });
+
   it("says what a row is called without a name of its own: what a name cleared goes back to", () => {
     const h = opened();
     const named = (live) => ["mine", "a", "photo", "frame"].reduce((doc, id) => renameNode(doc, id, `my ${id}`), live);

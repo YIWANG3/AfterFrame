@@ -128,6 +128,33 @@ class SemanticTests(unittest.TestCase):
                 semantic.search(self.db, "sky", scope={"intent": intent})
         self.factory.assert_not_called()
 
+    def test_encode_visual_description_without_the_request(self):
+        self.index()
+        for query, subject in (
+            ("能不能帮我找一下图库里所有屋顶上的合影的照片？", "屋顶上的合影的图片"),
+            ("请帮我找相册里没有车的夜景", "没有车的夜景"),
+            ("帮我找图库里所有人都微笑的照片", "所有人都微笑的图片"),
+            ("能不能帮我找一下图库里所有人的合影？", "所有人的合影"),
+            ("我想找相册里一张张笑脸", "一张张笑脸"),
+            ("帮我找图库里出租车的照片", "出租车的图片"),
+            ("Could you please show me all my pictures of a self portrait of Van Gogh?", "a self portrait of Van Gogh"),
+            ("FIND ME photos of a dog without a collar", "a dog without a collar"),
+            ("Show me a photo of a photo of a cat", "a photo of a cat"),
+            ("Please search for a sign that says show me", "a sign that says show me"),
+        ):
+            with self.subTest(query=query):
+                semantic.search(self.db, query)
+                self.encoder.text.assert_called_with(subject)
+
+    def test_unprompted_and_ambiguous_descriptions_are_preserved(self):
+        for scene in (
+            "找工作", "找出海的船", "搜索引擎", "别帮我找猫", "请帮我找一张", "找不到家的狗", "旧照片",
+            "帮我找出海的船的照片", "能不能帮我找出租车的照片？", "我想找出口标志", "帮我找所有人都微笑的照片",
+            "帮我找画框里的照片", "我想搜一下挂在墙上的照片", "帮我找我的照片", "帮我找一张张笑脸",
+            "Find me on a beach", "a photo of a dog", "the show must go on", "finder", "don't show me dogs", "show me 🎞",
+        ):
+            self.assertEqual(semantic._visual_query(scene), scene)
+
     def test_description_filters_intersect_before_ranking_and_only_encode_the_scene(self):
         from media_workspace.db.locations import set_manual_asset_location
         self.index()

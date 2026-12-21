@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { applyPreset, createDefaultLayer, createOverlayLayer, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
+import {
+  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, hasFill, PRESETS, pickTextStyle, TEXT_STYLE_KEYS, toggledFill, toggledStroke,
+  withDrawnFill, withStoredFill,
+} from "./textState";
 
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
@@ -33,6 +36,67 @@ describe("a text layer's remembered style", () => {
     expect(pickTextStyle(null)).toEqual({});
     expect(pickTextStyle("Inter")).toEqual({});
   });
+
+  it("drops a colour the picker broke, and no family with the same letters", () => {
+    expect(pickTextStyle({ fillColor: "#nannannan", strokeColor: "#NaNNaNNaN", bgColor: "#fafafa", fontFamily: "Nanum Gothic" }))
+      .toEqual({ bgColor: "#fafafa", fontFamily: "Nanum Gothic" });
+  });
+});
+
+describe("a text's fill", () => {
+  const ghost = PRESETS.find(({ name }) => name === "Ghost");
+  const red = createDefaultLayer({ fillColor: "#ff0000", fillOpacity: 40 });
+  const toggled = (layer) => ({ ...layer, ...toggledFill(layer) });
+
+  it("is on, but for one turned off and one of no colour", () => {
+    expect([red, { ...red, fillEnabled: undefined }, { ...red, fillColor: "transparent", fillMode: "gradient" }].map(hasFill)).toEqual([true, true, true]);
+    expect([{ ...red, fillEnabled: false }, { ...red, fillEnabled: false, fillMode: "gradient" }, { ...red, fillColor: "transparent" }].map(hasFill))
+      .toEqual([false, false, false]);
+  });
+
+  it("is drawn clear where it is off, a gradient too, and as it is where it is on", () => {
+    expect(withDrawnFill(red)).toBe(red);
+    for (const fillMode of ["solid", "gradient"]) {
+      expect(withDrawnFill({ ...red, fillMode, fillEnabled: false })).toMatchObject({ fillMode: "solid", fillColor: "transparent" });
+    }
+  });
+
+  it("goes off and on again with what it had", () => {
+    for (const layer of [red, { ...red, fillMode: "gradient" }]) {
+      expect(toggled(layer)).toEqual({ ...layer, fillEnabled: false });
+      expect(toggled(toggled(layer))).toEqual(layer);
+    }
+  });
+
+  it("goes on white where it was the colour \"transparent\"", () => {
+    const old = createDefaultLayer({ fillColor: "transparent", fillEnabled: undefined });
+    expect(toggledFill(old)).toEqual({ fillEnabled: true, fillColor: "#ffffff" });
+  });
+
+  it("of a look stored before there was a switch is off where its colour was \"transparent\", and white; under a gradient it is on, and white once made solid", () => {
+    expect(withStoredFill({ fillColor: "transparent", strokeEnabled: true })).toEqual({ fillEnabled: false, fillColor: "#ffffff", strokeEnabled: true });
+    const gradient = withStoredFill({ fillMode: "gradient", fillColor: "transparent" });
+    expect(gradient).toEqual({ fillMode: "gradient", fillColor: "#ffffff" });
+    expect(hasFill({ ...gradient, fillMode: "solid" })).toBe(true);
+    const look = { fillColor: "#ff0000", fillEnabled: false };
+    expect(withStoredFill(look)).toBe(look);
+  });
+
+  it("is off in Ghost, and on in every other preset put on over it", () => {
+    const hollow = applyPreset(red, ghost);
+    expect([hasFill(hollow), hollow.fillColor, hollow.strokeEnabled]).toEqual([false, "#ffffff", true]);
+    for (const preset of PRESETS) {
+      if (preset !== ghost) expect(hasFill(applyPreset(hollow, preset)), preset.name).toBe(true);
+    }
+  });
+});
+
+describe("a text's stroke turned on", () => {
+  it("can be seen: 2 px where it had none, else what it had", () => {
+    expect(toggledStroke(createDefaultLayer())).toEqual({ strokeEnabled: true, strokeWidth: 2 });
+    expect(toggledStroke({ strokeEnabled: false, strokeWidth: 7 })).toEqual({ strokeEnabled: true });
+    expect(toggledStroke({ strokeEnabled: true, strokeWidth: 7 })).toEqual({ strokeEnabled: false });
+  });
 });
 
 describe("an overlay layer", () => {
@@ -46,6 +110,95 @@ describe("an overlay layer", () => {
     for (const key of ["fromPreset", "presetId", "presetKey", "x", "tokenSource"]) {
       expect(layer).not.toHaveProperty(key);
       expect(own).not.toHaveProperty(key);
+    }
+  });
+});
+
+// R5's C4b (audit R5D-15): one rule for the weight a text is drawn in.
+describe("fontWeightOf", () => {
+  it("is the text's own weight, or bold's 700 and else 400 where it says none", () => {
+    expect([{ fontWeight: 300, bold: true }, { bold: true }, { bold: false }, {}].map(fontWeightOf)).toEqual([300, 700, 400, 400]);
+  });
+});
+
+// The string the canvas draws is the one the editor shows with CSS's text-transform (R5's
+// C5, its probe T1): each line here is what Electron 43's `capitalize`, `uppercase` and
+// `lowercase` made of the string (innerText of a span with it, document lang "en"), a word
+// or a letter of each (the single letters from its scan of the BMP, T1b). Where
+// words split is the engine's ICU's: "a.b" is two words to Chromium's (CSS's and its
+// Intl.Segmenter's alike, "A.B") and one to Node's, and "😀ok" one to Chromium's and two to
+// Node's: no such string is here (185's 8th case has them, in the app).
+describe("applyTextCase", () => {
+  it("puts in title case the first letter of each word as CSS's capitalize splits them", () => {
+    for (const [given, css] of [
+      ["hello world", "Hello World"], ["well-known co-op", "Well-Known Co-Op"], ["(hello) [world]", "(Hello) [World]"],
+      ["c,d", "C,D"], ["e-mail #tag @user", "E-Mail #Tag @User"], ["x_y foo/bar", "X_y Foo/Bar"],
+      ["\"quoted\" ¿qué? ¡sí!", "\"Quoted\" ¿Qué? ¡Sí!"], ["don't o'neil", "Don't O'neil"], ["123abc 4you", "123abc 4you"],
+      ["hello\nworld", "Hello\nWorld"], ["hello\u00a0world", "Hello\u00a0World"], ["日本語 text", "日本語 Text"], ["MIXED Case", "MIXED Case"],
+      ["Canon EOS R5 · 1/250 s", "Canon EOS R5 · 1/250 S"], ["iPhone mcDonald", "IPhone McDonald"], ["1st 2nd", "1st 2nd"],
+      ["élan über", "Élan Über"], ["αβγ ΆΈ", "Αβγ ΆΈ"], ["ΟΔΟΣ οδος", "ΟΔΟΣ Οδος"], ["İstanbul", "İstanbul"], ["𝒶bc", "𝒶bc"],
+    ]) expect(applyTextCase(given, "title"), given).toBe(css);
+  });
+
+  it("in title case, not upper: a digraph's title form, Georgian as it is, a Greek iota below as one beside", () => {
+    expect(applyTextCase("ǆemal ǅ Ǆ", "title")).toBe("ǅemal ǅ ǅ");
+    expect(applyTextCase("აბ", "title")).toBe("აბ");
+    expect(applyTextCase("ᾳ ᾀ ᾷ", "title")).toBe("ᾼ ᾈ ᾷ");
+  });
+
+  it("leaves a first letter whose upper case is two letters as it is in title case (ß, ﬁ, ŉ)", () => {
+    expect(applyTextCase("ßa ﬁsh ŉ ǰa ﬃ", "title")).toBe("ßa ﬁsh ŉ ǰa ﬃ");
+  });
+
+  it("is toUpperCase and toLowerCase in upper and lower case, and the text as it is otherwise", () => {
+    expect(applyTextCase("straße ﬁsh", "upper")).toBe("STRASSE FISH");
+    expect(applyTextCase("ΟΔΟΣ İstanbul", "lower")).toBe("ΟΔΟΣ İstanbul".toLowerCase());
+    expect(applyTextCase("Keep me", "none")).toBe("Keep me");
+    expect(applyTextCase(undefined, "title")).toBe("");
+  });
+});
+
+describe("measureTextWidthDOM", () => {
+  // A page of one <body>, as the DOM has it: an element's textContent takes its children out
+  // of the page and puts a new text node in.
+  function fakePage() {
+    const removed = [];
+    const textNode = (data) => ({ nodeType: 3, data });
+    const element = () => {
+      const el = {
+        nodeType: 1, childNodes: [], style: {}, attributes: {},
+        setAttribute(name, value) { el.attributes[name] = value; },
+        appendChild(child) { el.childNodes.push(child); return child; },
+        get textContent() { return el.childNodes.map((child) => child.data).join(""); },
+        set textContent(value) { removed.push(...el.childNodes); el.childNodes = value ? [textNode(value)] : []; },
+        // Half the font's size a letter.
+        getBoundingClientRect: () => ({ width: (el.textContent.length * Number(/(\d+)px/.exec(el.style.font)[1])) / 2 }),
+      };
+      return el;
+    };
+    const body = element();
+    return { removed, body, document: { body, createElement: element, createTextNode: textNode } };
+  }
+
+  // The browser ends the typing its ⌘Z takes back whole when a node is taken out of the
+  // page, and the words are measured while a text is typed in (e2e 185's 13).
+  it("puts the words in its one text node: no node is taken out of the page", async () => {
+    const page = fakePage();
+    vi.stubGlobal("document", page.document);
+    vi.resetModules();
+    try {
+      const { measureTextWidthDOM } = await import("./textState");
+      expect(measureTextWidthDOM("Hello", { fontPx: 10 })).toBe(25);
+      expect(measureTextWidthDOM("Hello w", { fontPx: 10 })).toBe(35);
+      expect(measureTextWidthDOM("", { fontPx: 10 })).toBe(5);
+      expect(page.body.childNodes).toHaveLength(1);
+      const [measurer] = page.body.childNodes;
+      expect(measurer.attributes["aria-hidden"]).toBe("true");
+      expect(measurer.childNodes).toEqual([{ nodeType: 3, data: " " }]);
+      expect(page.removed).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
     }
   });
 });

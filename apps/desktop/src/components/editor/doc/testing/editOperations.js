@@ -574,18 +574,19 @@ function operations(chance, sides) {
       apply(from);
       commit();
     },
+    // The crop tool's drags give the document they began on too (useCropTool).
     pan() {
       const by = random();
-      const from = history.state;
-      for (let i = 1; i < 4; i += 1) apply({ ...from, crop: { ...from.crop, cx: from.crop.cx + i * 0.01 * by } }, { stash: i === 1 });
+      const [from, doc] = [history.state, history.live.doc];
+      for (let i = 1; i < 4; i += 1) apply({ ...from, crop: { ...from.crop, cx: from.crop.cx + i * 0.01 * by } }, { stash: i === 1, from: doc });
       commit();
     },
     // The crop tool's drag of a side: the state it began with, a copy of it, with a crop
     // of another shape on every move. No state is the live one.
     cropDrag() {
-      const from = cloneState(history.state);
+      const [from, doc] = [cloneState(history.state), history.live.doc];
       for (let i = 0; i < 2 + Math.floor(random() * 2); i += 1) {
-        apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0 });
+        apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0, from: doc });
       }
       commit();
     },
@@ -594,18 +595,18 @@ function operations(chance, sides) {
       commit();
       const { doc } = history.live;
       const from = cloneState(history.state);
-      for (let i = 0; i < 3; i += 1) apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0 });
-      apply(cloneState(from), { stash: false });
+      for (let i = 0; i < 3; i += 1) apply({ ...from, crop: { ...from.crop, w: 0.2 + random() * 0.8, h: 0.2 + random() * 0.8 } }, { stash: i === 0, from: doc });
+      apply(cloneState(from), { stash: false, from: doc });
       commit();
       if (doc.artboards[0].size.pad !== history.live.doc.artboards[0].size.pad) throw new Error("a crop dragged there and back has other margins");
     },
     // The box that cannot grow any more: the drag zooms, and the crop is the same.
     zoomingDrag() {
       const by = random();
-      const from = history.state;
-      apply(from, { zoom: 1 + by });
-      apply(from, { zoom: 2 + by, stash: false });
-      apply({ ...from, crop: { ...from.crop, cx: from.crop.cx - 0.01 * by } }, { zoom: 1.5 + by, stash: false });
+      const [from, doc] = [history.state, history.live.doc];
+      apply(from, { zoom: 1 + by, from: doc });
+      apply(from, { zoom: 2 + by, stash: false, from: doc });
+      apply({ ...from, crop: { ...from.crop, cx: from.crop.cx - 0.01 * by } }, { zoom: 1.5 + by, stash: false, from: doc });
       commit();
     },
     wheel: () => zoomTo(1 + random() * 3),

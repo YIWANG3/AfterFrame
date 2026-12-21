@@ -193,14 +193,20 @@ function edited({ width, height }) {
 }
 
 // Where a line of AFTERFRAME has its ink in a text's default font (Plus Jakarta Sans 400,
-// by its outlines; it comes with the app), in fractions of the size. A canvas puts the
-// line's middle at the place asked for and its foot 0.324 below that: half the font's
-// ascent less its descent, the two scaled to add up to the size. The capitals stand on
-// the foot and are 0.745 tall; A starts 0.011 in, E ends 0.044 short of the line's end.
-const CAPITALS = { across: (0.011 - 0.044) / 2, down: 0.324 - 0.745 / 2, tall: 0.745 };
+// by its outlines; it comes with the app), in fractions of the size. The line's middle is
+// at the place asked for and its foot is where the page puts it (R5's C1: the file's text
+// is laid out as the stage's): 0.408 below the middle, half the font's ascent (1.038, its
+// hhea) less its descent (0.222). The capitals stand on the foot and are 0.745 tall, their
+// middle 0.036 below the line's; A starts 0.011 in, E ends 0.044 short of the line's end.
+// Before C1 a canvas's "middle" baseline put the foot 0.324 below the middle (the ascent
+// and descent scaled to add up to the size), the capitals' middle 0.049 above the line's.
+// Measured, the capitals' middle below the line's: -0.058 to -0.053 before C1, 0.025 to
+// 0.036 from C1 (60, 75 and 112.5 px).
+const CAPITALS = { across: (0.011 - 0.044) / 2, down: (1.038 - 0.222) / 2 - 0.745 / 2, tall: 0.745 };
 // How far the ink may be off: 3 px, for what a rasteriser rounds (the line's foot, each
-// edge of the ink as half its tone finds it, a hinting of the capitals' height). The size
-// is 75 or 112 px.
+// edge of the ink as half its tone finds it, a hinting of the capitals' height), and from
+// C1 the text's picture put on a whole pixel and its baseline on one. The same 3 px as
+// before C1: the foot moved, not how exactly it is found. The size is 60 to 112.5 px.
 const PX = 3;
 // How far past that box a text's edges may tint the pixels around it: its edges' own tones
 // and the filter that draws it at a part of a pixel.

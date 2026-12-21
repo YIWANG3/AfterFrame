@@ -85,6 +85,8 @@ export function withColors(doc, layout, env) {
 }
 
 function textColors({ fillColor, shadow }, light, override) {
+  // No colour to read by: a fill that is off (textState's hasFill), and stays so.
+  if (fillColor === "transparent") return null;
   const color = light === null ? null : readableTextColor(inWords(fillColor), light);
   if (!color) return null;
   // Its shadow is for it to stand out from what is behind it.
