@@ -20,8 +20,8 @@ import { textFill } from "./layerRaster";
 export const CLEAR_FILL_MOST = 10;
 
 /** Whether a text's fill is (near) transparent: drawn at an opacity of CLEAR_FILL_MOST or
- *  less (a gradient's: each of its two ends), as layerRaster paints it (its textFill): a
- *  colour "transparent" (the Ghost preset's fill) at none, whatever the opacity it is given. */
+ *  less (a gradient's: each of its two ends), as layerRaster paints it (its textFill): a fill
+ *  that is off (the Ghost preset's) at none, whatever the opacity it is given. */
 export function fillNearlyClear(layer) {
   return Math.max(...textFill(layer).stops.map(({ opacity }) => opacity)) <= CLEAR_FILL_MOST;
 }

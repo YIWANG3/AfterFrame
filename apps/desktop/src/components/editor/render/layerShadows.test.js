@@ -34,6 +34,11 @@ describe("a layer's shadows, as the editor's CSS stacks them", () => {
     expect(list.map((s) => s.std)).toEqual([48, 48, 16]);
   });
 
+  it("a text with its fill off has the text-shadow of a solid one, whatever the fill was", () => {
+    const list = textShadows(createDefaultLayer({ ...glowing, ...shadowed, fillMode: "gradient", fillEnabled: false }), 2);
+    expect(list.map((s) => s.std)).toEqual([8, 48, 48]);
+  });
+
   it("reaches out by the blurs together and the offsets", () => {
     expect(shadowReach([{ x: 0, y: 0, std: 10 }])).toBe(41);
     expect(shadowReach([{ x: 0, y: 0, std: 30 }, { x: -12, y: 5, std: 40 }])).toBe(213);

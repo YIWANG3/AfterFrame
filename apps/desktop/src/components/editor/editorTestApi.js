@@ -797,7 +797,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
           id: l.id, type: l.type, x: l.x, y: l.y, scale: l.scale,
           naturalWidth: l.naturalWidth, naturalHeight: l.naturalHeight,
           // Text styling the panel/gesture specs assert on.
-          text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillColor: l.fillColor, rotation: l.rotation,
+          text: l.text, fontFamily: l.fontFamily, fontSize: l.fontSize, italic: l.italic, fillEnabled: l.fillEnabled, fillColor: l.fillColor, rotation: l.rotation,
           strokeEnabled: !!l.strokeEnabled, strokeWidth: l.strokeWidth, shadow: !!l.shadow, shadowX: l.shadowX, bgMode: l.bgMode,
           shadowY: l.shadowY, shadowBlur: l.shadowBlur, glow: !!l.glow, glowBlur: l.glowBlur,
           bgRadius: l.bgRadius, ...roleOf(l),

@@ -673,6 +673,38 @@ test("26: Escape while an IME composes over words selected gives them back, sele
   }
 });
 
+// The line above an empty last one: composed over, Chromium takes the last line break in, and
+// what Escape leaves is one short of the words around the selection.
+test("27: Escape while an IME composes over the line above an empty last one gives that line back", async () => {
+  await withText("BASE");
+  await startTyping();
+  await ctx.window.keyboard.press("Enter");
+  // The first line and its break, up to the caret on the empty one.
+  await editBox().evaluate((el) => {
+    const selection = getSelection();
+    selection.setBaseAndExtent(el, 0, selection.focusNode, selection.focusOffset);
+  });
+  const read = () => editBox().evaluate((el) => ({ text: el.textContent, picked: getSelection().toString() }));
+  const before = await read();
+  expect(before.text).toMatch(/^BASE\n+$/);
+  expect(before.picked).toMatch(/^BASE\n/);
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  try {
+    const mark = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    for (const text of ["n", "ni", "ni h", "ni hao"]) await mark(text);
+    await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("ni hao");
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 229 });
+    await mark("");
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await expect.poll(read).toEqual(before);
+  } finally {
+    await cdp.detach();
+  }
+  await editBox().evaluate((el) => el.blur());
+  await expect(editBox()).toHaveCount(0);
+  await expect.poll(wordsOf).toMatch(/^BASE\n*$/);
+});
+
 // ── 23: an IME's words underlined ────────────────────────────────────────────
 
 // `main`'s editor drew its words in the DOM, and Chromium the underline of CDP's composition

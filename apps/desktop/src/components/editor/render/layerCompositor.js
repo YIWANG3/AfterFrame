@@ -83,7 +83,7 @@ const GLOW = ["glow", "glowColor", "glowOpacity", "glowBlur", "glowIntensity"];
 /** What a text's picture is made from: rasterLayer reads these of it and nothing else. */
 export const TEXT_KEY = [
   "type", "text", "textCase", "fontFamily", "fontSize", "fontWeight", "bold", "italic", "tracking", "lineHeight", "align",
-  "fillMode", "fillColor", "fillOpacity", "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
+  "fillEnabled", "fillMode", "fillColor", "fillOpacity", "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
   "strokeEnabled", "strokeWidth", "strokeColor", "strokeMode", "strokeGradFrom", "strokeGradFromOpacity", "strokeGradTo",
   "strokeGradToOpacity", "strokeGradAngle", "underline", "strikethrough", ...SHADOW, ...GLOW,
 ];

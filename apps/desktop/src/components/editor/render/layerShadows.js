@@ -8,6 +8,7 @@
 // and the canvas's shadowBlur twice that. `std` here is the deviation, in px.
 
 import { hexToRgba, releaseCanvasImage, scratchCanvasWith } from "./canvasHelpers";
+import { withDrawnFill } from "../textState";
 
 const glowShadows = (layer, scale) => {
   if (!layer.glow) return [];
@@ -35,7 +36,7 @@ export function stickerShadows(layer, scale) {
 export function textShadows(layer, scale) {
   const glows = glowShadows(layer, scale);
   if (!layer.shadow) return glows;
-  return layer.fillMode === "gradient"
+  return withDrawnFill(layer).fillMode === "gradient"
     ? [...glows, ownShadow(layer, scale, 1)]
     : [ownShadow(layer, scale, 0.5), ...glows];
 }

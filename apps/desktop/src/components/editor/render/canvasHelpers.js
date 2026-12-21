@@ -23,9 +23,9 @@ export function paintedAlpha(color, alpha) {
 }
 
 export function hexToRgba(hex, alpha = 1) {
-  // "transparent" is a legal fillColor (the Ghost preset, textState.js): no colour at
-  // any alpha (paintedAlpha). Parsed as hex it would be rgba(NaN,…), which the browser
-  // drops; black at `alpha`, as it was until 2026-12-18, filled Ghost's hollow letters
+  // "transparent" is a fill that is off (textState.js's withDrawnFill): no colour at any
+  // alpha (paintedAlpha). Parsed as hex it would be rgba(NaN,…), which the browser drops;
+  // black at `alpha`, as it was until 2026-12-18, filled the Ghost preset's hollow letters
   // black on the stage and in the saved file.
   const a = paintedAlpha(hex, alpha);
   if (!hex || hex === "transparent") return `rgba(0,0,0,${a})`;

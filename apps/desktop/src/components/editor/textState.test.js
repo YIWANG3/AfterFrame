@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, PRESETS, pickTextStyle, TEXT_STYLE_KEYS } from "./textState";
+import {
+  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, hasFill, PRESETS, pickTextStyle, TEXT_STYLE_KEYS, toggledFill, toggledStroke,
+  withDrawnFill, withStoredFill,
+} from "./textState";
 
 describe("a text layer's remembered style", () => {
   it("keeps the look and leaves out the content, position and depth", () => {
@@ -32,6 +35,67 @@ describe("a text layer's remembered style", () => {
     })).toEqual({ italic: true });
     expect(pickTextStyle(null)).toEqual({});
     expect(pickTextStyle("Inter")).toEqual({});
+  });
+
+  it("drops a colour the picker broke, and no family with the same letters", () => {
+    expect(pickTextStyle({ fillColor: "#nannannan", strokeColor: "#NaNNaNNaN", bgColor: "#fafafa", fontFamily: "Nanum Gothic" }))
+      .toEqual({ bgColor: "#fafafa", fontFamily: "Nanum Gothic" });
+  });
+});
+
+describe("a text's fill", () => {
+  const ghost = PRESETS.find(({ name }) => name === "Ghost");
+  const red = createDefaultLayer({ fillColor: "#ff0000", fillOpacity: 40 });
+  const toggled = (layer) => ({ ...layer, ...toggledFill(layer) });
+
+  it("is on, but for one turned off and one of no colour", () => {
+    expect([red, { ...red, fillEnabled: undefined }, { ...red, fillColor: "transparent", fillMode: "gradient" }].map(hasFill)).toEqual([true, true, true]);
+    expect([{ ...red, fillEnabled: false }, { ...red, fillEnabled: false, fillMode: "gradient" }, { ...red, fillColor: "transparent" }].map(hasFill))
+      .toEqual([false, false, false]);
+  });
+
+  it("is drawn clear where it is off, a gradient too, and as it is where it is on", () => {
+    expect(withDrawnFill(red)).toBe(red);
+    for (const fillMode of ["solid", "gradient"]) {
+      expect(withDrawnFill({ ...red, fillMode, fillEnabled: false })).toMatchObject({ fillMode: "solid", fillColor: "transparent" });
+    }
+  });
+
+  it("goes off and on again with what it had", () => {
+    for (const layer of [red, { ...red, fillMode: "gradient" }]) {
+      expect(toggled(layer)).toEqual({ ...layer, fillEnabled: false });
+      expect(toggled(toggled(layer))).toEqual(layer);
+    }
+  });
+
+  it("goes on white where it was the colour \"transparent\"", () => {
+    const old = createDefaultLayer({ fillColor: "transparent", fillEnabled: undefined });
+    expect(toggledFill(old)).toEqual({ fillEnabled: true, fillColor: "#ffffff" });
+  });
+
+  it("of a look stored before there was a switch is off where its colour was \"transparent\", and white; under a gradient it is on, and white once made solid", () => {
+    expect(withStoredFill({ fillColor: "transparent", strokeEnabled: true })).toEqual({ fillEnabled: false, fillColor: "#ffffff", strokeEnabled: true });
+    const gradient = withStoredFill({ fillMode: "gradient", fillColor: "transparent" });
+    expect(gradient).toEqual({ fillMode: "gradient", fillColor: "#ffffff" });
+    expect(hasFill({ ...gradient, fillMode: "solid" })).toBe(true);
+    const look = { fillColor: "#ff0000", fillEnabled: false };
+    expect(withStoredFill(look)).toBe(look);
+  });
+
+  it("is off in Ghost, and on in every other preset put on over it", () => {
+    const hollow = applyPreset(red, ghost);
+    expect([hasFill(hollow), hollow.fillColor, hollow.strokeEnabled]).toEqual([false, "#ffffff", true]);
+    for (const preset of PRESETS) {
+      if (preset !== ghost) expect(hasFill(applyPreset(hollow, preset)), preset.name).toBe(true);
+    }
+  });
+});
+
+describe("a text's stroke turned on", () => {
+  it("can be seen: 2 px where it had none, else what it had", () => {
+    expect(toggledStroke(createDefaultLayer())).toEqual({ strokeEnabled: true, strokeWidth: 2 });
+    expect(toggledStroke({ strokeEnabled: false, strokeWidth: 7 })).toEqual({ strokeEnabled: true });
+    expect(toggledStroke({ strokeEnabled: true, strokeWidth: 7 })).toEqual({ strokeEnabled: false });
   });
 });
 

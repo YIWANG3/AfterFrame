@@ -4,11 +4,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
 import { SliderRow } from "../../../ui";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { Section } from "./controls";
+import { createDefaultLayer, createOverlayLayer, createStickerLayer, PRESETS } from "../textState";
+import { PresetPreview, Section } from "./controls";
 import DepthPositionSection from "./DepthPositionSection";
 import LayerInspector from "./LayerInspector";
 import OverlayLayerInspector from "./OverlayLayerInspector";
+import { PaintRow } from "./PaintRow";
 import StickerLayerInspector from "./StickerLayerInspector";
 
 vi.mock("react", async (original) => ({
@@ -79,6 +80,20 @@ describe("the inspector of a layer", () => {
       [{ s: fill }, "s|handwriting,stickerPath"],
     ]);
   });
+
+  it("turns a text's fill off and on, its opacity still there with it off", () => {
+    const onPatchCoalesced = vi.fn();
+    const fillOf = (layer) => opened({ layer, onPatchCoalesced })
+      .find((el) => el.type === Section && el.props.label === "text.fill").props;
+    const on = fillOf(TEXT);
+    expect([on.right.props.on, on.children.type]).toEqual([true, PaintRow]);
+    on.right.props.onChange();
+    const off = fillOf({ ...TEXT, fillEnabled: false, opacity: 70 });
+    expect([off.right.props.on, off.children.type, off.children.props.value]).toEqual([false, SliderRow, 70]);
+    off.children.props.onChange(30);
+    off.right.props.onChange();
+    expect(onPatchCoalesced.mock.calls.map(([patch]) => patch.a)).toEqual([{ fillEnabled: false }, { opacity: 30 }, { fillEnabled: true }]);
+  });
 });
 
 // A template's element: over its inspector, Restore and Detach (docs/edit-document.md 3.9, U2).
@@ -128,5 +143,16 @@ describe("the inspector of a template's element", () => {
     restore.props.onClick({ currentTarget: {} });
     detach.props.onClick({ currentTarget: {} });
     expect([onRestoreElement.mock.calls, onDetachElement.mock.calls]).toEqual([[["a"]], [["a"]]]);
+  });
+});
+
+describe("a preset's tile", () => {
+  it("has hollow letters where the preset's fill is off (Ghost), and its colour or its gradient's clear letters else", () => {
+    const colourOf = (preset) => elementsOf(hookHost(PresetPreview, { preset }).tree).map((el) => el.props?.style?.color).find(Boolean);
+    for (const preset of PRESETS) {
+      const { fillEnabled, fillMode, fillColor } = preset.style;
+      expect(colourOf(preset), preset.name).toBe(!fillEnabled || fillMode === "gradient" ? "transparent" : fillColor);
+    }
+    expect(PRESETS.filter(({ style }) => !style.fillEnabled).map(({ name }) => name)).toEqual(["Ghost"]);
   });
 });

@@ -12,7 +12,7 @@ import {
 import ColorPickerPopover from "../../collage/ColorPickerPopover";
 import { NumberInput } from "../../../ui";
 import { hexToRgba } from "../render/canvasHelpers";
-import { GRADIENT_ANGLE, fontWeightOf } from "../textState";
+import { GRADIENT_ANGLE, fontWeightOf, withDrawnFill } from "../textState";
 import {
   alignLeft, alignCenterH, alignRight,
   alignTop, alignCenterV, alignBottom,
@@ -172,7 +172,7 @@ export function LinkBtn({ linked, onClick, title }) {
 }
 
 export function PresetPreview({ preset }) {
-  const s = preset.style;
+  const s = withDrawnFill(preset.style);
   const gradient = s.fillMode === "gradient";
   const style = {
     fontSize: "16px",

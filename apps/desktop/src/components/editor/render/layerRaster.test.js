@@ -115,14 +115,17 @@ describe("a gradient that says no angle", () => {
 });
 
 // textFill is how rasterText paints a text's fill, and editedLook decides by it (R5's C5c):
-// the colour "transparent" (the Ghost preset's fill) is painted clear at any opacity since
-// main's #662 (hexToRgba), so textFill gives it none, or a typed Ghost lost its stroke too.
+// a fill that is off (the Ghost preset's), and the colour "transparent" that said so before
+// there was a switch, is painted clear at any opacity, so textFill gives it none, or a typed
+// Ghost lost its stroke too.
 describe("textFill, a text's fill as rasterText paints it", () => {
   const ghost = applyPreset(text({ text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
 
   it("gives the colour \"transparent\" an opacity of 0 whatever it is given, solid or a gradient's end; any other its own, 100 where it has none", () => {
-    expect([ghost.fillColor, ghost.fillOpacity]).toEqual(["transparent", 100]);
+    expect([ghost.fillEnabled, ghost.fillColor, ghost.fillOpacity]).toEqual([false, "#ffffff", 100]);
     expect(textFill(ghost)).toEqual({ gradient: false, stops: [{ color: "transparent", opacity: 0 }] });
+    expect(textFill(text({ fillEnabled: false, fillMode: "gradient", gradientFrom: "#d2a05a", gradientTo: "#ffffff" })), "a gradient that is off")
+      .toEqual({ gradient: false, stops: [{ color: "transparent", opacity: 0 }] });
     expect(textFill({ type: "text", fillColor: "transparent" }).stops).toEqual([{ color: "transparent", opacity: 0 }]);
     expect(textFill(text({ fillColor: "#ffffff", fillOpacity: 40 })).stops).toEqual([{ color: "#ffffff", opacity: 40 }]);
     expect(textFill({ type: "text", fillColor: "#ffffff" }).stops).toEqual([{ color: "#ffffff", opacity: 100 }]);
@@ -142,6 +145,7 @@ describe("textFill, a text's fill as rasterText paints it", () => {
   it("is what rasterText paints: each stop at the opacity textFill gives it, \"transparent\" clear", () => {
     const cases = [
       [ghost, ["rgba(0,0,0,0)"]],
+      [text({ text: "Off", fillEnabled: false, fillMode: "gradient", gradientFrom: "#d2a05a", gradientTo: "#ffffff" }), ["rgba(0,0,0,0)"]],
       [text({ text: "Half", fillMode: "gradient", gradientFrom: "transparent", gradientTo: "#d2a05a", gradientToOpacity: 70 }), ["rgba(0,0,0,0)", "rgba(210,160,90,0.7)"]],
       [text({ text: "Both", fillMode: "gradient", gradientFrom: "transparent", gradientTo: "transparent" }), ["rgba(0,0,0,0)", "rgba(0,0,0,0)"]],
       [text({ text: "White", fillColor: "#ffffff", fillOpacity: 60 }), ["rgba(255,255,255,0.6)"]],
