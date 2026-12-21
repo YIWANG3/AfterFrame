@@ -969,9 +969,16 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 /* The space beside Details depends on both UI scale and the pane width. */
 .lightbox-header { container: lightbox-header / inline-size; }
 .lightbox-tools:empty { display: none; }
+/* A button's highlight (hover, on) is drawn 2px in from its edges (its padding, the background
+   clipped to the content box), as macOS draws two segments of a control that are both on: the
+   click areas meet, the highlights don't. Two buttons on side by side (Info and Pin) keep 4px
+   between their highlights, as each keeps from the inside of the toolbar's border (the toolbar's
+   2px padding and its own). The keyboard's focus ring is drawn on the button's edge, so it is
+   2px off the highlight, as it was when the highlight was the whole button. */
 .lightbox-tools button {
-  @apply grid h-9 w-9 place-items-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white;
+  @apply grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
 }
+.lightbox-tools button:focus-visible { outline-offset: 0; }
 .lightbox-tools button[aria-pressed="true"] { @apply bg-white/20 text-white; }
 .lightbox-tools [role="group"]::after {
   content: "";
