@@ -287,4 +287,18 @@ describe("a text", () => {
       { x: pen, y: y - EM * 0.3 - thick / 2, w: widths[i], h: thick },
     ]));
   });
+
+  it("draws them in the stroke's colour under hollow letters, in the fill's under any other", () => {
+    const paints = (fields) => {
+      const { log } = drawn({ underline: true, strikethrough: true, strokeColor: "#ff0000", ...fields });
+      return log.flatMap(([who, key], i) => (who === "c1.ctx" && key === "fillRect"
+        ? [log.slice(0, i).findLast(([on, set]) => on === "c1.ctx" && set === "fillStyle")[2]] : []));
+    };
+    const each = (paint) => Array(4).fill(paint); // two lines, two rules each
+    const stroke = { strokeEnabled: true, strokeWidth: 2 };
+    expect(paints({ ...stroke, fillEnabled: false })).toEqual(each("#ff0000"));
+    expect(paints({ ...stroke, fillOpacity: 0 })).toEqual(each("#ff0000"));
+    expect(paints({ ...stroke, fillColor: "#0000ff" })).toEqual(each("rgba(0,0,255,1)"));
+    expect(paints({ fillEnabled: false }), "no stroke, nothing drawn").toEqual(each("rgba(0,0,0,0)"));
+  });
 });

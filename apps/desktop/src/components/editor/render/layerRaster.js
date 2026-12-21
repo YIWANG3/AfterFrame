@@ -406,9 +406,11 @@ function rasterText(layer, W, { font, letterSpacing, attrs, measured: given, pre
   // rules by hand with the same fillStyle (solid or gradient) as the glyphs.
   // Offsets near the CSS the preview uses (text-underline-offset, TextCanvas):
   // the underline hangs 0.06em below the line's baseline, the line-through
-  // crosses ~0.3em above it.
+  // crosses ~0.3em above it. Under hollow letters with a stroke they are drawn
+  // in the stroke's: the fill's would show nothing of them.
   if (layer.underline || layer.strikethrough) {
     const thick = Math.max(2, fontSize * 0.04);
+    if (strokeLW > 0 && fill.stops.every(({ opacity }) => !opacity)) offCtx.fillStyle = offCtx.strokeStyle;
     lines.forEach((ln, i) => {
       const w = lineWidths[i];
       if (!w) return;
