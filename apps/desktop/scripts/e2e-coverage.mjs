@@ -144,9 +144,10 @@ if (!reportOnly) {
   const env = { ...process.env, AFTERFRAME_COVERAGE: "1" };
   // The instrumented build carries istanbul counters and the source maps of
   // every transform, and ran out of Node's default 2 GB heap on the CI runner
-  // (nightly 2026-09-18). Give this one build more. It needs about 2.5 GB now
-  // that it writes no maps for the chunks (vite.config.js); with them it had
-  // outgrown this limit too (nightly 2026-11-10).
+  // (nightly 2026-09-18). Give this one build more; the macOS runner has 7 GB.
+  // It has outgrown this limit twice: with maps for the chunks (nightly
+  // 2026-11-10, vite.config.js), and with istanbul's tables as code (nightly
+  // 2026-12-15, lib/coverage-tables.cjs). It finishes in about 2.4 GB now.
   const buildEnv = { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --max-old-space-size=4096`.trim() };
   console.log("[coverage] building instrumented renderer");
   if (run("npx", ["vite", "build"], { env: buildEnv }) !== 0) process.exit(1);

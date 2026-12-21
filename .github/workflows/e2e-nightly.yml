@@ -36,7 +36,10 @@ concurrency:
 jobs:
   electron-e2e-full:
     runs-on: macos-15
-    timeout-minutes: 90
+    # The suite runs on one runner here, instrumented: 85 minutes with 1273
+    # tests on 2026-12-13, and cancelled at the old limit of 90 the days before
+    # and after. It has over 1400 now.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
