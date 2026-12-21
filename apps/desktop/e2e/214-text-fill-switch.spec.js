@@ -179,9 +179,10 @@ test("a gradient's fill goes off and on too, and a shadow is then the outline's 
   await step(() => switchOf("Fill").click());
   expect(await redOnStage(id), "filled again").toBeGreaterThan(200);
   // Riso: near white letters and a red shadow of theirs, no stroke. With the fill off nothing is
-  // drawn, so nothing casts one.
+  // drawn, so nothing casts one. (The shadow, 5 px of 1920 to the side, shows 213 red px in a
+  // window of 1024 x 684 at dpr 1, 304 with the layers panel open at dpr 2.)
   await step(() => page().locator("button").filter({ has: page().locator("span", { hasText: /^Riso$/ }) }).click());
-  expect(await redOnStage(id), "Riso").toBeGreaterThan(500);
+  expect(await redOnStage(id), "Riso").toBeGreaterThan(100);
   await step(() => switchOf("Fill").click());
   expect([await redOnStage(id), (await saved()).red], "neither letters nor a shadow, stage and file").toEqual([0, 0]);
 });
