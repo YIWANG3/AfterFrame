@@ -32,7 +32,11 @@ const ARCHIVES = {
     sha256: "44b512b25af500724ba579d0a53c8fc5851628b692dd5e5d94ae4a15c2cba9ec",
   },
 };
-// exiftool.org serves only the newest release; SourceForge keeps every one.
+// exiftool.org serves only the newest release, and SourceForge only the last
+// ten or so: 13.59 was gone from both by 2026-12-18. CI keeps the archives in
+// its actions cache (key exiftool-<version>-<os>, in the workflows), and a new
+// checkout can take native/.cache/<archive> from an older one: the SHA-256 is
+// checked either way. Moving VERSION means new checksums and cache keys.
 const downloadUrl = (name) => `https://sourceforge.net/projects/exiftool/files/${name}/download`;
 
 const DESKTOP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,7 +85,10 @@ async function main() {
     log(`ExifTool ${VERSION} already in place`);
     return;
   }
-  const file = await ensureArchive({ cacheDir: CACHE_DIR, name: archive.name, url: downloadUrl(archive.name), sha256: archive.sha256, log });
+  const file = await ensureArchive({ cacheDir: CACHE_DIR, name: archive.name, url: downloadUrl(archive.name), sha256: archive.sha256, log })
+    .catch((error) => {
+      throw new Error(`${error.message}. SourceForge keeps only recent releases: copy ${archive.name} into native/.cache/ from another checkout, or move VERSION to a release it still has`);
+    });
   await unpack(file);
   log(`ExifTool ${VERSION} (${flavour}) is in native/exiftool`);
 }
