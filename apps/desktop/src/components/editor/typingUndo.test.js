@@ -1085,6 +1085,81 @@ describe("attachTypingUndo", () => {
     detach();
   });
 
+  // createTypingRuns over a box whose words and selection are set by hand, `steps` Chromium's
+  // undo stack as the box was before each step: `compose` begins a composition over what is
+  // selected and puts each update in; one with `true` after it begins a step of its own.
+  const composedBox = (text, start, end) => {
+    let box = { text, sel: { start, end } };
+    const undos = [];
+    const redos = [];
+    const runs = createTypingRuns({
+      read: () => box,
+      step(which) {
+        const [from, to] = which === "undo" ? [undos, redos] : [redos, undos];
+        if (!from.length) return false;
+        to.push(box.text);
+        const words = from.pop();
+        box = { text: words, sel: { start: words.length, end: words.length } }; // a caret, as Chromium leaves
+        return true;
+      },
+    });
+    const put = (words, begins) => {
+      if (begins) { undos.push(box.text); redos.length = 0; }
+      box = { text: words, sel: { start: words.length, end: words.length } };
+    };
+    return {
+      runs,
+      get text() { return box.text; },
+      select(from, to) { box = { ...box, sel: { start: from, end: to } }; runs.caretAt(box.sel); return this; },
+      type(words) { runs.begin("insertText", true); put(words, true); runs.changed(); return this; },
+      compose(updates) {
+        runs.begin("insertCompositionText", true);
+        updates.forEach(([words, begins], i) => { put(words, begins || i === 0); runs.composed(false); });
+        return this;
+      },
+    };
+  };
+
+  it("a composition over a selection that was cancelled: the words it took the place of are back, the selection given to make again, and nothing to undo or redo", () => {
+    const all = composedBox("BASE", 0, 4).compose([["n"], ["ni"], ["ni h"], ["ni hao", true], [""]]);
+    expect(all.runs.cancelled()).toEqual({ start: 0, end: 4 });
+    expect(all.text).toBe("BASE");
+    expect([all.runs.undo(), all.runs.redo()]).toEqual([0, 0]);
+    expect(all.text).toBe("BASE");
+    const part = composedBox("BASE", 1, 3).compose([["BnE"], ["BE"]]);
+    expect(part.runs.cancelled()).toEqual({ start: 1, end: 3 });
+    expect(part.text).toBe("BASE");
+    // The line break Chromium keeps, or puts there for the caret.
+    const line = composedBox("one\n", 0, 4).compose([["n"], ["\n"]]);
+    expect(line.runs.cancelled()).toEqual({ start: 0, end: 4 });
+    expect(line.text).toBe("one\n");
+    // Composed again after it, the word put in is one ⌘Z.
+    all.select(0, 4).compose([["n"], ["你好"]]);
+    all.runs.settle();
+    expect(all.runs.undo()).toBe(1);
+    expect(all.text).toBe("BASE");
+  });
+
+  it("a cancelled composition that took the place of nothing, or whose letters stayed, puts nothing back; the typing before it is one ⌘Z as before", () => {
+    const end = composedBox("BASE", 4, 4).compose([["BASEn"], ["BASE"]]);
+    expect(end.runs.cancelled()).toBeNull();
+    expect(end.text).toBe("BASE");
+    const kept = composedBox("BASE", 0, 4).compose([["n"], ["ni"]]);
+    expect(kept.runs.cancelled()).toBeNull();
+    expect(kept.text).toBe("ni");
+    const typed = composedBox("BASE", 4, 4).type("BASEs").select(0, 5).compose([["n"], [""]]);
+    expect(typed.runs.cancelled()).toEqual({ start: 0, end: 5 });
+    expect(typed.text).toBe("BASEs");
+    expect(typed.runs.undo()).toBe(1);
+    expect(typed.text).toBe("BASE");
+    // Another change since.
+    const since = composedBox("BASE", 0, 4).compose([["n"], [""]]);
+    since.runs.settle();
+    since.type("x");
+    expect(since.runs.cancelled()).toBeNull();
+    expect(since.text).toBe("x");
+  });
+
   it("a ⌫ inside a composition that goes on (CDP's IME: it takes the \"i\" of \"ni\", the commit then replaces the \"n\"): heard as a change, the composition a change again after it, each of Chromium's steps a press (the loop's L6)", () => {
     const b = blinkBox("Hello");
     const detach = attachTypingUndo(b.el);

@@ -616,6 +616,63 @@ test("6: an IME's words are drawn as they are composed; once it is done the docu
   expect((await layerCanvas()).drafts).toEqual({});
 });
 
+// ── 26: Escape while an IME composes over words selected ─────────────────────
+
+// The key goes to the IME, which takes what it composes back; Chromium leaves the words the
+// composition took the place of out (as NSTextView does), and a text is entered with all its
+// words selected: they were gone as the box was left. `main`'s editor closed on any Escape.
+test("26: Escape while an IME composes over words selected gives them back, selected, in the box and on the canvas, and is no step; Backspace out of it leaves them deleted", async () => {
+  const before = await withText("BASE");
+  const inBox = () => editBox().evaluate((el) => {
+    const selection = getSelection();
+    const at = (node, offset) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.setEnd(node, offset);
+      return range.toString().length;
+    };
+    return { text: el.textContent, sel: [at(selection.anchorNode, selection.anchorOffset), at(selection.focusNode, selection.focusOffset)] };
+  });
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const mark = (text) => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  // `key` as the IME takes it (a key of code 229, no command and no text), what it composes gone.
+  const composedAway = async (key) => {
+    for (const text of ["n", "ni", "ni h", "ni hao"]) await mark(text);
+    await expect.poll(async () => (await layerCanvas()).drafts.words ?? "").toContain("ni hao");
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode: 229 });
+    await mark("");
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: key === "Escape" ? 27 : 8 });
+  };
+  try {
+    for (const { what, key, over, left, sel } of [
+      { what: "Escape, over all of it", key: "Escape", over: [0, 4], left: "BASE", sel: [0, 4] },
+      { what: "Escape, over a part", key: "Escape", over: [1, 3], left: "BASE", sel: [1, 3] },
+      { what: "Escape, at its end", key: "Escape", over: [4, 4], left: "BASE", sel: [4, 4] },
+      { what: "Backspace, over a part", key: "Backspace", over: [1, 3], left: "BE", sel: [1, 1] },
+    ]) {
+      await startTyping();
+      await editBox().evaluate((el, [from, to]) => getSelection().setBaseAndExtent(el.firstChild, from, el.firstChild, to), over);
+      await composedAway(key);
+      await expect.poll(inBox, what).toEqual({ text: left, sel });
+      await expect.poll(async () => (await layerCanvas()).drafts.words ?? "BASE", `${what}: drawn`).toBe(left);
+      if (key === "Backspace") {
+        await ctx.window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(async () => (await inBox()).text, `${what}: taken back`).toBe("BASE");
+      } else {
+        await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+        expect((await inBox()).text, `${what}: nothing to redo`).toBe("BASE");
+      }
+      // Left by losing the focus, as by a click elsewhere: not an edit.
+      await editBox().evaluate((el) => el.blur());
+      await expect(editBox()).toHaveCount(0);
+      expect(await wordsOf(), what).toBe("BASE");
+      expect(await steps(), `${what}: no step`).toEqual(before);
+    }
+  } finally {
+    await cdp.detach();
+  }
+});
+
 // ── 23: an IME's words underlined ────────────────────────────────────────────
 
 // `main`'s editor drew its words in the DOM, and Chromium the underline of CDP's composition

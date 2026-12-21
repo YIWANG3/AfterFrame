@@ -136,6 +136,8 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   // (commit), whether it is an IME's composition (composition), whether an update of that is
   // among the snapshots already (heard), and the run as it was before it (prev).
   let pending;
+  // Where in hist the last IME's composition began, and whether another change came since: null.
+  let composedFrom;
 
   // What the box holds now becomes the floor: as it gets the focus, and once what it holds is
   // nothing the snapshots know.
@@ -149,6 +151,7 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     trimmed = false;
     run = CLOSED;
     pending = null;
+    composedFrom = null;
   };
 
   // The change in flight is in: what it took the box from, where it began a run, and what the
@@ -165,6 +168,8 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     starts = starts.filter((s) => s < pos);
     cuts = cuts.filter((c) => c < pos);
     if (change.start) starts.push(pos);
+    if (!change.composition) composedFrom = null;
+    else if (!change.heard) composedFrom = pos;
     if (change.start || change.cut) cuts.push(pos);
     // Taken out while a change that began a step was made, a node ends nothing: that step is not
     // Chromium's last one yet (Editor::AppliedEditing makes it so after).
@@ -189,6 +194,7 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       pos -= drop;
       starts = starts.map((s) => s - drop).filter((s) => s >= 0);
       cuts = cuts.map((c) => c - drop).filter((c) => c >= 0);
+      if (composedFrom !== null) composedFrom = composedFrom < drop ? null : composedFrom - drop;
       trimmed = true;
     }
   };
@@ -374,6 +380,30 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
     },
     undo: () => walk(-1),
     redo: () => walk(1),
+    // The last change, an IME's composition over a selection, was cancelled (Escape): Chromium
+    // leaves the words it took the place of out, as NSTextView does. Put back by an undo of its
+    // steps, which then are nothing to redo (as a change that changed nothing). Only where that is
+    // all it did, its run its own (a selection the user made ends the run before it:
+    // goesOnWithRun). Returns the selection there was, for the caller to make again (Chromium's
+    // undo leaves a caret, measured), or null where nothing was put back.
+    cancelled() {
+      settle();
+      const from = composedFrom;
+      if (from === null || pos === from || !starts.includes(from)) return null;
+      const { sel, text } = hist[from];
+      if (!sel || sel.start === sel.end) return null;
+      // (A last line break stays, or one is put there for the caret: measured.)
+      const rest = text.slice(0, sel.start) + text.slice(sel.end);
+      if (read().text !== rest && read().text !== `${rest}\n`) return null;
+      walk(-1);
+      if (pos !== from || read().text !== text) return null;
+      for (let j = pos + 1; j < hist.length; j += 1) held -= hist[j].text.length;
+      hist.length = pos + 1;
+      starts = starts.filter((s) => s < pos);
+      cuts = cuts.filter((c) => c < pos);
+      composedFrom = null;
+      return sel;
+    },
     // Chromium took one of the box's steps itself (dir -1 an undo, +1 a redo): where that left
     // the box, as the loop would have it. Off the snapshots (past the floor), as the loop does.
     followed(dir) {
@@ -405,6 +435,21 @@ function readBox(el) {
     sel = { start: Math.min(a, f), end: Math.max(a, f) };
   }
   return { text: el.textContent, sel };
+}
+
+// The box's selection put at offsets into its words (readBox's).
+function selectIn(el, { start, end }) {
+  const doc = el.ownerDocument;
+  const at = (offset) => {
+    const walk = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+    let left = offset;
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (left <= node.data.length) return [node, left];
+      left -= node.data.length;
+    }
+    return [el, el.childNodes.length];
+  };
+  doc.getSelection()?.setBaseAndExtent(...at(start), ...at(end));
 }
 
 // The platform's undo and redo keys as one goes down: "undo", "redo" or null. ⌘Z and ⇧⌘Z on a
@@ -553,6 +598,10 @@ export function attachTypingUndo(el) {
   // Kept apart from it: ⌘⌫ is one, and ⌘ clears `keyed`.
   let wordKey = false;
   let commitTimer = null;
+  // The last key to go down while an IME composes was Escape: a composition that ends with
+  // nothing then was cancelled. (⌫ on its last letter ends it with nothing too, and the words it
+  // took the place of stay out, as in any field.) By its code: its key is "Process" on Windows.
+  let escaped = false;
   // A node taken out of the page ends Chromium's typing step (FrameSelection::NodeWillBeRemoved),
   // but not while an IME composes (TypingCommand::CloseTypingIfNeeded keeps it then), and none
   // matters as Chromium undoes or redoes (a step begins after). `takenOut` holds those already
@@ -591,6 +640,7 @@ export function attachTypingUndo(el) {
         composing = false;
         composed = false;
       }
+      escaped = composing && e.code === "Escape";
       const history = historyKey(e, mac);
       if (history) {
         e.preventDefault();
@@ -697,11 +747,20 @@ export function attachTypingUndo(el) {
       forget(); // those taken out while it composed
       composing = false;
       composed = false;
+      const cancelled = escaped && e.data === "";
+      escaped = false;
       // Its words are in by now; the snapshot a task on, or as the next change begins if
       // that comes first (its beforeinput can run before this timer).
       clearTimeout(commitTimer);
       commitTimer = setTimeout(() => {
-        if (!composing) runs.settle();
+        if (composing) return;
+        runs.settle();
+        // Chromium puts the caret where the composition was after this event: the selection there
+        // was is made again past that.
+        const sel = cancelled && focused() ? runs.cancelled() : null;
+        if (!sel) return;
+        selectIn(el, sel);
+        forget();
       }, 0);
     },
   };
