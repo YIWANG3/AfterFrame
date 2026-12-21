@@ -1,6 +1,7 @@
 const { defineConfig, searchForWorkspaceRoot } = require("vite");
 const react = require("@vitejs/plugin-react");
 const { maplibreClassicWorker } = require("./vite.maplibre-worker.cjs");
+const { coverageTables } = require("./scripts/lib/coverage-tables.cjs");
 const { resolve } = require("path");
 
 // The annotation system prompt is the sidecar's file, read by src/api/browser/
@@ -24,7 +25,7 @@ async function coveragePlugins() {
     extension: [".js", ".jsx"],
     requireEnv: false,
     forceBuildInstrument: true,
-  })];
+  }), coverageTables()];
 }
 
 module.exports = defineConfig(async () => ({
