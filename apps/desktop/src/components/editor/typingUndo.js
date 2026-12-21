@@ -133,8 +133,8 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   // The change in flight, its snapshot not taken yet: what the box held as it began (before),
   // whether it begins a run (start), whether it begins a step of Chromium's (cut: a node taken
   // out since the change before), whether it is an IME's commit or an insertText no key made
-  // (commit), whether it is an IME's composition (composition: its inputs are not heard), and
-  // the run as it was before it (prev).
+  // (commit), whether it is an IME's composition (composition), whether an update of that is
+  // among the snapshots already (heard), and the run as it was before it (prev).
   let pending;
 
   // What the box holds now becomes the floor: as it gets the focus, and once what it holds is
@@ -196,15 +196,23 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
   // The change in flight is done: its input came (recorded then), an IME's commit a task on,
   // or the next change begins or the caret is looked at first (a key going down or up, the
   // selection changing: a change's input comes in its beforeinput's task, an IME's words are
-  // in by its compositionend). An IME's composition is recorded here (its inputs are not
-  // heard). Any other whose input never came changed nothing (Backspace with nothing before the
-  // caret, Delete at the end): Chromium made no step for it and kept its typing step open over
-  // it (measured), so it leaves no snapshot (one a step would be taken for, another field's)
-  // and the run is as it was, a caret move since kept, and a node taken out before it too. Then
-  // what the box holds must be what was last seen, or a script wrote into it: that becomes the
-  // floor, never undone past.
+  // in by its compositionend). An IME's composition is over here: its last words are recorded,
+  // where no update left them (composed). Any other whose input never came changed nothing
+  // (Backspace with nothing before the caret, Delete at the end): Chromium made no step for it
+  // and kept its typing step open over it (measured), so it leaves no snapshot (one a step would
+  // be taken for, another field's) and the run is as it was, a caret move since kept, and a node
+  // taken out before it too. Then what the box holds must be what was last seen, or a script
+  // wrote into it: that becomes the floor, never undone past.
   const settle = () => {
-    if (pending?.composition) record(pending);
+    if (pending?.heard && read().text === hist[pos].text) {
+      // An IME's composition over, its last update's words in: they are in the snapshots already
+      // (composed), the caret where the commit left it.
+      closed = pending.cut;
+      pending = null;
+      hist[pos] = read();
+      const { sel } = hist[pos];
+      run = { ...run, caret: sel && sel.start === sel.end ? sel.end : null };
+    } else if (pending?.composition) record(pending);
     else if (pending) {
       run = { ...pending.prev, moved: pending.prev.moved || run.moved };
       closed = pending.cut;
@@ -335,6 +343,21 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       if (!pending) run = CLOSED;
       const change = pending ?? { start: true };
       record({ ...change, cut: change.cut || before, takenOut: during });
+    },
+    // An IME's composition goes on: an update of its is in, and whether Chromium took a node out as
+    // it made it. Chromium can end its typing step inside a composition: it keeps the step open over
+    // a node taken out while it has one (TypingCommand::CloseTypingIfNeeded), but has none while it
+    // makes an update (InputMethodController clears it first), and an update can take nodes of the
+    // box's own out: with a space in the words, where they are all of the box or of its line
+    // (Pinyin's "ni h": the text node and the <br> put in its place), and the first letter in an
+    // emptied box (its <br>). So the words each update leaves are kept too: no run begins at them
+    // (one ⌘Z takes the word whole), but a step that lands on them is known and the loop goes on.
+    composed(during) {
+      if (!pending?.composition) return;
+      const change = pending;
+      record({ ...change, takenOut: during });
+      pending = { ...change, before: null, start: false, cut: closed, heard: true, prev: run };
+      closed = false;
     },
     // An IME's commit, a task after its compositionend, unless the next change came first.
     settle,
@@ -612,13 +635,14 @@ export function attachTypingUndo(el) {
       }
       if (e.target !== el) return;
       if (composing && e.inputType === "insertCompositionText") {
-        // The composition's words are taken at its compositionend. One that goes on after a
+        // The composition is one change, from its compositionstart to its compositionend; the
+        // words each update leaves are kept at its input (composed). One that goes on after a
         // change of another kind (below) is a change again from here (CDP's IME: ⌫ while "ni" is
         // composed takes the "i", and the commit then replaces the "n"; measured).
         if (!composed) {
           runs.begin("insertCompositionText", true, takenOutSince());
           composed = true;
-        }
+        } else forget(); // those taken out since its last update: Chromium's step goes on over them
         return;
       }
       if (e.isComposing) return;
@@ -640,6 +664,8 @@ export function attachTypingUndo(el) {
       if (HISTORY.has(e.inputType)) {
         runs.followed(e.inputType === "historyUndo" ? -1 : 1);
         forget();
+      } else if (composing && composed && e.inputType === "insertCompositionText") {
+        runs.composed(anyTakenOut(observer.takeRecords()));
       } else if (!e.isComposing && !(composing && e.inputType === "insertCompositionText")) {
         // Taken out since its beforeinput: delivered by now (another beforeinput listener's,
         // before Chromium made the change), or still queued (Chromium's, as it made it: this
@@ -649,8 +675,7 @@ export function attachTypingUndo(el) {
         takenOut = false;
         runs.changed({ before, during });
         // One with no beforeinput while an IME composes (none measured) is recorded with the
-        // composition in flight: one snapshot, the words after both. The composition's own are
-        // none the box knows, so a step that lands on them makes them the floor (no step more).
+        // composition in flight, as an update of it.
         composed = false;
       }
     },
