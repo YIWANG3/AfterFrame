@@ -1133,6 +1133,12 @@ describe("attachTypingUndo", () => {
     const line = composedBox("one\n", 0, 4).compose([["n"], ["\n"]]);
     expect(line.runs.cancelled()).toEqual({ start: 0, end: 4 });
     expect(line.text).toBe("one\n");
+    // The empty last line's, which the composition over the line above it took in.
+    for (const [text, from, left] of [["abc\n\n", 0, ""], ["abc\nde\n\n", 4, "abc\n"]]) {
+      const last = composedBox(text, from, text.length - 1).compose([[`${left}n`], [left]]);
+      expect(last.runs.cancelled(), text).toEqual({ start: from, end: text.length - 1 });
+      expect(last.text).toBe(text);
+    }
     // Composed again after it, the word put in is one ⌘Z.
     all.select(0, 4).compose([["n"], ["你好"]]);
     all.runs.settle();

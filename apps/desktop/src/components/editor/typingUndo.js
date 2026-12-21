@@ -392,9 +392,11 @@ export function createTypingRuns({ read, step, rule = goesOnWithRun, runLimit = 
       if (from === null || pos === from || !starts.includes(from)) return null;
       const { sel, text } = hist[from];
       if (!sel || sel.start === sel.end) return null;
-      // (A last line break stays, or one is put there for the caret: measured.)
+      // (A last line break stays, or one is put there for the caret: measured; or goes, a <br> in
+      // its place: a composition over the line above an empty last one takes it, by its source.)
       const rest = text.slice(0, sel.start) + text.slice(sel.end);
-      if (read().text !== rest && read().text !== `${rest}\n`) return null;
+      const now = read().text;
+      if (now !== rest && now !== `${rest}\n` && `${now}\n` !== rest) return null;
       walk(-1);
       if (pos !== from || read().text !== text) return null;
       for (let j = pos + 1; j < hist.length; j += 1) held -= hist[j].text.length;
