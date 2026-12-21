@@ -1024,3 +1024,30 @@ test("28: a delete while an IME composes is heard, whether Chromium ends the com
   ]);
   await cdp.detach();
 });
+
+// ── a word an IME composes that is all of the box, or of its line (Pinyin's "ni hao") ─────────
+
+test("30: a word composed with a space in it where it is all of the box, or of its line (Apple Pinyin's \"ni hao\"), or the first letter in an emptied box: Chromium ends its step inside the composition; one ⌘Z takes the word whole, never back to the pinyin, ⇧⌘Z puts it back, the field kept", async () => {
+  await withText();
+  const cdp = await ctx.window.context().newCDPSession(ctx.window);
+  const compose = async () => {
+    for (const s of ["n", "ni", "ni h", "ni ha", "ni hao"]) await cdp.send("Input.imeSetComposition", { text: s, selectionStart: s.length, selectionEnd: s.length });
+    await cdp.send("Input.insertText", { text: "你好" });
+  };
+  // Chromium's [n, ni, "ni h"] ["ni ha", "ni hao"] ["你好"]: "ni" and its text node went as "ni h" was put in.
+  await underField("over all the words", compose, "你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好"], [UNDO, "Hello"]], { allSelected: true });
+  await underField("in an emptied box", async () => {
+    await press("Backspace");
+    await compose();
+  }, "你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好"]], { allSelected: true });
+  await underField("alone on a new line", async () => {
+    await press("Enter");
+    await compose();
+  }, "Hello\n你好", [[UNDO, "Hello"], [UNDO, "Hello"], [REDO, "Hello\n你好"], [REDO, "Hello\n你好"]]);
+  // A second word after it: a run of its own.
+  await underField("two words, the first over all", async () => {
+    await compose();
+    await compose();
+  }, "你好你好", [[UNDO, "你好"], [UNDO, "Hello"], [UNDO, "Hello"], [REDO, "你好"], [REDO, "你好你好"], [REDO, "你好你好"]], { allSelected: true });
+  await cdp.detach();
+});

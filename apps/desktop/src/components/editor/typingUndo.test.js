@@ -1060,6 +1060,31 @@ describe("attachTypingUndo", () => {
     detach();
   });
 
+  it("a composition Chromium ends its step inside (Pinyin's \"ni hao\" over all the words: \"ni\" taken out as \"ni h\" is put in): one ⌘Z takes the word whole, not back to the pinyin, and ⇧⌘Z puts it back; the next word is a run of its own", () => {
+    const b = blinkBox("Hello");
+    const detach = attachTypingUndo(b.el);
+    // Chromium's steps, measured: [n, ni, "ni h"] ["ni ha", "ni hao"] ["你好"], and "你好s", "你好世" one more.
+    const compose = (updates) => {
+      b.fire("compositionstart", { data: "" });
+      for (const [to, begins] of updates) {
+        if (begins) b.step();
+        b.change("insertCompositionText", to, { isComposing: true });
+      }
+      b.fire("compositionend", { data: "", isTrusted: false });
+    };
+    compose([["n", true], ["ni"], ["ni h"], ["ni ha", true], ["ni hao"], ["你好", true]]);
+    compose([["你好s", true], ["你好世"]]);
+    expect(b.undo()).toBe("你好");
+    expect(b.undo()).toBe("Hello");
+    expect(b.undo()).toBe("Hello");
+    expect(b.redo()).toBe("你好");
+    expect(b.redo()).toBe("你好世");
+    expect(b.redo()).toBe("你好世");
+    expect(b.undo()).toBe("你好");
+    expect(b.field.undone).toBe(0);
+    detach();
+  });
+
   it("a ⌫ inside a composition that goes on (CDP's IME: it takes the \"i\" of \"ni\", the commit then replaces the \"n\"): heard as a change, the composition a change again after it, each of Chromium's steps a press (the loop's L6)", () => {
     const b = blinkBox("Hello");
     const detach = attachTypingUndo(b.el);
@@ -1086,7 +1111,7 @@ describe("attachTypingUndo", () => {
     detach();
   });
 
-  it("a change with no beforeinput that ends a composition is heard with it (one snapshot of both: the composition's words are never seen), and what comes after is heard", () => {
+  it("a change with no beforeinput that ends a composition is heard with it, and what comes after is heard", () => {
     const b = blinkBox("Hello");
     const detach = attachTypingUndo(b.el);
     b.step();
@@ -1095,10 +1120,9 @@ describe("attachTypingUndo", () => {
     b.step().change("deleteContentBackward", "Hello n", { announced: false });
     b.letter("x");
     expect(b.undo()).toBe("Hello n");
-    // Chromium's next step lands on the composition's words, which the box never saw: they
-    // become its floor, and no step more is taken (the field kept).
-    expect(b.undo()).toBe("Hello ni");
-    expect(b.undo()).toBe("Hello ni");
+    // Chromium's next step lands on the composition's words, and the loop goes on to its start.
+    expect(b.undo()).toBe("Hello");
+    expect(b.undo()).toBe("Hello");
     expect(b.field.undone).toBe(0);
     detach();
   });
