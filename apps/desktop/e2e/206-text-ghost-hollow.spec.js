@@ -1,8 +1,9 @@
-// The text preset "Ghost" (textState.js: fillColor "transparent", a white 2 px stroke) is
+// The text preset "Ghost" (textState.js: its fill off, a white 2 px stroke) is
 // hollow letters: the photo shows through them, on the stage and in the saved file, as its
-// chip in the Text panel has always shown it. hexToRgba read "transparent" as black at the
-// fill's opacity, so until 2026-12-18 Ghost's letters were filled black on the stage and in
-// the file.
+// chip in the Text panel has always shown it. Its fill was the colour "transparent" until
+// 2026-12-21, which hexToRgba read as black at the fill's opacity, so until 2026-12-18
+// Ghost's letters were filled black on the stage and in the file. What the fill's switch
+// does, and a text saved with that colour: 214.
 //
 // The stage is read off its pixels (R5): R5 draws a text on the layer canvas, through the
 // save's own drawing (layerRaster), and its DOM keeps only a hit box whose words are
@@ -141,7 +142,7 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   await window.locator("button").filter({ has: window.locator("span", { hasText: /^Ghost$/ }) }).click();
   await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text")).toHaveLength(1);
   const [ghost] = (await window.evaluate(() => window.__afterframeTest.getState())).layers.filter((l) => l.type === "text");
-  expect([ghost.fillColor, ghost.strokeEnabled], "the preset's fill and stroke").toEqual(["transparent", true]);
+  expect([ghost.fillEnabled, ghost.strokeEnabled], "the preset's fill and stroke").toEqual([false, true]);
 
   // On the stage: the text's area, its hit box and its stroke about it (2 of 1920 px, on the
   // output's css width) and a css px more, with nothing selected, hovered or held: a white
@@ -169,7 +170,7 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   const ghostDoc = await docOf();
   const clearDoc = structuredClone(ghostDoc);
   const nodeOf = (nodes) => nodes.map((node) => (node.id === ghost.id ? node : nodeOf(node.children ?? []))).find(Boolean);
-  Object.assign(nodeOf(clearDoc.artboards[0].children), { fillColor: "#ffffff", fillOpacity: 0 });
+  Object.assign(nodeOf(clearDoc.artboards[0].children), { fillEnabled: true, fillColor: "#ffffff", fillOpacity: 0 });
   const drawnGhost = await previewRaw(window, 1, { layers: true });
   await window.evaluate((doc) => window.__afterframeTest.loadDocument(doc), clearDoc);
   await expect.poll(docOf).toEqual(clearDoc);
@@ -202,7 +203,9 @@ test("Ghost's letters are hollow: the photo through them, a white outline, on th
   // 10136. With the letters filled black (main's hexToRgba before): black 36470, white 2262
   // (the fill drawn over the stroke's inner half). On R5 (its C1 draws a text's file a little
   // otherwise), the same day: changed 17398, black 0, white 10244 in the default, 1024 x 681,
-  // 1024 x 684 and layers-panel windows; filled black, black 35231, white 3455.
+  // 1024 x 684 and layers-panel windows; filled black, black 35231, white 3455. Filled with the
+  // colour it keeps with its fill off, white: 41406 white on main (2026-12-21).
   expect(white, "its white outline is in the file").toBeGreaterThan(1000);
+  expect(white, "and no letter filled white").toBeLessThan(20_000);
   expect(black, "no letter filled black").toBe(0);
 });

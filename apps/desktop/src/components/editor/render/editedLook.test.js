@@ -82,19 +82,23 @@ describe("editedLook (R5's C5c)", () => {
     expect(editedLook(ghost)).toBe(ghost);
   });
 
-  // The colour "transparent" (the Ghost preset's fill, textState.js) is painted clear at any
-  // opacity since main's #662 (hexToRgba): nearly clear, as layerRaster's textFill reads it, or
-  // a typed Ghost would show nothing of its words (its fill clear, its stroke taken off).
-  it("keeps the stroke of a solid fill whose colour is \"transparent\", at an opacity of 100 or none; its shadow and glow off", () => {
-    for (const fillOpacity of [100, undefined, 50]) {
-      const layer = full({ fillColor: "transparent", fillOpacity });
-      const look = editedLook(layer);
-      expect(fillNearlyClear(layer), `fillOpacity ${fillOpacity}`).toBe(true);
-      expect([look.shadow, look.glow, look.strokeEnabled], `fillOpacity ${fillOpacity}`).toEqual([false, false, true]);
+  // A fill that is off (the Ghost preset's, textState.js), or of the colour "transparent" that
+  // said so before the switch, is painted clear at any opacity: nearly clear, as layerRaster's
+  // textFill reads it, or a typed Ghost would show nothing of its words (its fill clear, its
+  // stroke taken off).
+  it("keeps the stroke of a fill that is off, or whose colour is \"transparent\", at an opacity of 100 or none; its shadow and glow off", () => {
+    for (const off of [{ fillEnabled: false }, { fillEnabled: false, fillMode: "gradient" }, { fillColor: "transparent" }]) {
+      for (const fillOpacity of [100, undefined, 50]) {
+        const layer = full({ ...off, fillOpacity });
+        const look = editedLook(layer);
+        const label = JSON.stringify({ ...off, fillOpacity });
+        expect(fillNearlyClear(layer), label).toBe(true);
+        expect([look.shadow, look.glow, look.strokeEnabled], label).toEqual([false, false, true]);
+      }
     }
     // The preset as a text is given it: no shadow, no glow, so nothing taken off.
     const ghost = applyPreset(createDefaultLayer({ id: "g", text: "Ghost" }), PRESETS.find(({ name }) => name === "Ghost"));
-    expect([ghost.fillColor, ghost.fillOpacity, ghost.strokeEnabled, ghost.shadow, !!ghost.glow]).toEqual(["transparent", 100, true, false, false]);
+    expect([ghost.fillEnabled, ghost.fillOpacity, ghost.strokeEnabled, ghost.shadow, !!ghost.glow]).toEqual([false, 100, true, false, false]);
     expect(fillNearlyClear(ghost)).toBe(true);
     expect(editedLook(ghost)).toBe(ghost);
   });

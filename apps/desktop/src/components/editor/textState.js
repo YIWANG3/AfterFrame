@@ -125,6 +125,7 @@ const PRESET_BASE = {
   textCase: "none",
   tracking: 0,
   lineHeight: 1.2,
+  fillEnabled: true,
   fillMode: "solid",
   fillColor: "#ffffff",
   fillOpacity: 100,
@@ -168,7 +169,7 @@ export const PRESETS = [
   }),
   preset("Ghost", {
     fontWeight: 800, bold: true, fontSize: 170, textCase: "upper", tracking: 0.18,
-    fillColor: "transparent", strokeEnabled: true, strokeColor: "#ffffff", strokeWidth: 2,
+    fillEnabled: false, strokeEnabled: true, strokeColor: "#ffffff", strokeWidth: 2,
   }),
   preset("Gold Foil", {
     fontFamily: "Playfair Display", fontWeight: 700, bold: true, fontSize: 150, tracking: 0.04,
@@ -232,6 +233,7 @@ export function createDefaultLayer(overrides = {}) {
     lineHeight: 1.2,
     textCase: "none",
     align: "center",
+    fillEnabled: true,
     fillMode: "solid",
     fillColor: "#ffffff",
     fillOpacity: 100,
@@ -281,7 +283,7 @@ export function createDefaultLayer(overrides = {}) {
 export const TEXT_STYLE_KEYS = [
   "fontFamily", "fontSize", "fontWeight", "bold", "italic", "underline", "strikethrough",
   "tracking", "lineHeight", "textCase", "align",
-  "fillMode", "fillColor", "fillOpacity",
+  "fillEnabled", "fillMode", "fillColor", "fillOpacity",
   "gradientFrom", "gradientFromOpacity", "gradientTo", "gradientToOpacity", "gradientAngle",
   "opacity",
   "strokeEnabled", "strokeMode", "strokeColor", "strokeWidth",
@@ -293,7 +295,11 @@ export const TEXT_STYLE_KEYS = [
   "glow", "glowColor", "glowBlur", "glowOpacity", "glowIntensity",
 ];
 
-const isStyleValue = (value) => (typeof value === "string" && value.length <= 200)
+// A colour the picker made of one it could not read, "#nannannan" (until 2026-12-21): not a
+// colour, and a look with it would go on to every new text.
+const isBrokenHex = (value) => /^#.*nan/i.test(value);
+
+const isStyleValue = (value) => (typeof value === "string" && value.length <= 200 && !isBrokenHex(value))
   || (typeof value === "number" && Number.isFinite(value))
   || typeof value === "boolean";
 
@@ -388,6 +394,41 @@ export function getBgPadding(layer) {
   const left = layer.bgPadLeft ?? layer.bgPadH ?? 25;
   const right = layer.bgPadRight ?? layer.bgPadH ?? 25;
   return { top, right, bottom, left };
+}
+
+/** Whether a text's letters are filled: unless its fill is turned off (`fillEnabled`), which
+ *  leaves them hollow and keeps the colour or the gradient for when it is on again. The
+ *  colour "transparent" is a fill turned off too: the Ghost preset's until 2026-12-21, in
+ *  edits and remembered looks from before. */
+export function hasFill(layer) {
+  return layer.fillEnabled !== false && (layer.fillMode === "gradient" || layer.fillColor !== "transparent");
+}
+
+/** A text's stored look (the one remembered for a new text, a saved template's) as looks are
+ *  kept now: a fill of the colour "transparent" is one turned off, its colour white. Under a
+ *  gradient that colour was never seen: white there too, for when the fill is made solid. */
+export function withStoredFill(look) {
+  if (look.fillColor !== "transparent") return look;
+  return { ...look, fillColor: "#ffffff", ...(look.fillMode === "gradient" ? null : { fillEnabled: false }) };
+}
+
+/** A text as its fill is drawn: a clear one where it is turned off. What draws a text reads
+ *  its fill of this. */
+export function withDrawnFill(layer) {
+  return hasFill(layer) ? layer : { ...layer, fillMode: "solid", fillColor: "transparent" };
+}
+
+/** What turns a text's fill off, or on with what it had: white where that is no colour. */
+export function toggledFill(layer) {
+  if (hasFill(layer)) return { fillEnabled: false };
+  return { fillEnabled: true, ...(layer.fillColor === "transparent" ? { fillColor: "#ffffff" } : null) };
+}
+
+/** What turns a text's stroke off, or on: at 2 px, as Ghost's, where it is 0 (a new text's),
+ *  which would show nothing. */
+export function toggledStroke(layer) {
+  if (layer.strokeEnabled) return { strokeEnabled: false };
+  return { strokeEnabled: true, ...(layer.strokeWidth > 0 ? null : { strokeWidth: 2 }) };
 }
 
 export function applyPreset(layer, preset) {

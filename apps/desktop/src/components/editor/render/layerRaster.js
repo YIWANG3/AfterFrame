@@ -28,7 +28,7 @@
 
 import { angledGradientAbout, drawScrim, hexToRgba, paintedAlpha, scratchCanvasWith } from "./canvasHelpers";
 import { textBgRadius } from "./frameBackdrop";
-import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase } from "../textState";
+import { GRADIENT_ANGLE, fontWeightOf, getBgPadding, applyTextCase, withDrawnFill } from "../textState";
 import { drawPressed, pressShadows, pressedBox, shadowReach, stickerShadows, textShadows } from "./layerShadows";
 import { layerCut } from "./layerCut";
 import { drawOutlined, outlinePad, outlinePxAt } from "./stickerOutline";
@@ -337,16 +337,17 @@ export function shadowsOf(layer, W) {
 /**
  * A text's fill as rasterText paints it: a gradient's two ends (`gradient`) or its one
  * colour, each `{ color, opacity }`, its opacity 0 to 100 as it is painted: the layer's (100
- * where it has none), and none for the colour "transparent" (the Ghost preset's fill), which
- * hexToRgba paints clear at any alpha (its paintedAlpha). The one reading of it: editedLook's
- * fillNearlyClear reads how clear it is drawn here.
+ * where it has none), and none for a fill that is off (the Ghost preset's: withDrawnFill's
+ * "transparent", which hexToRgba paints clear at any alpha: its paintedAlpha). The one reading
+ * of it: editedLook's fillNearlyClear reads how clear it is drawn here.
  */
 export function textFill(layer) {
   const stop = (color, opacity) => ({ color, opacity: paintedAlpha(color, opacity ?? 100) });
-  if (layer.fillMode === "gradient") {
+  const { fillMode, fillColor } = withDrawnFill(layer);
+  if (fillMode === "gradient") {
     return { gradient: true, stops: [stop(layer.gradientFrom, layer.gradientFromOpacity), stop(layer.gradientTo, layer.gradientToOpacity)] };
   }
-  return { gradient: false, stops: [stop(layer.fillColor, layer.fillOpacity)] };
+  return { gradient: false, stops: [stop(fillColor, layer.fillOpacity)] };
 }
 
 // Stroke + fill on an offscreen canvas, whose glow and shadow are drawn from

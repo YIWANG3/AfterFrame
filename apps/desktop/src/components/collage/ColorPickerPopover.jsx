@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import { gradientColorAt, gradientStops, gradientWithStops, hexToRgba } from "../editor/render/canvasHelpers";
+import { gradientColorAt, gradientStops, gradientWithStops, hexToRgba, parseCssColor } from "../editor/render/canvasHelpers";
 import usePointerScrub from "../../ui/usePointerScrub";
 import { NumberInput, SliderRow, TextInput, Z } from "../../ui";
 import { useLayer } from "../../ui/layers";
@@ -121,6 +121,7 @@ function HueSlider({ hue, onChange }) {
   return (
     <div
       ref={ref}
+      data-testid="color-picker-hue-slider"
       className="relative cursor-pointer rounded-full"
       style={{
         width: 208,
@@ -222,7 +223,9 @@ export default function ColorPickerPopover({
   // What color/opacity the SV-square + hue + hex currently edit.
   // - solid mode: the prop color/opacity
   // - gradient mode: the active stop's color/opacity
-  const effectiveColor = stops ? (stops[activeStop]?.color || "#000000") : (color || "#000000");
+  // As #rrggbb, which is all that is read below: a colour stored otherwise (#fff, a name)
+  // came out as #NaNNaNNaN, and moving the hue wrote that to the layer.
+  const effectiveColor = parseCssColor(stops ? stops[activeStop]?.color : color).hex;
   const effectiveOpacity = stops ? (stops[activeStop]?.opacity ?? 1) : (opacityProp ?? 1);
 
   // Emit a stop-list change. Two-stop consumers get the legacy {from,to,...}

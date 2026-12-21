@@ -15,7 +15,8 @@ describe("hexToRgba", () => {
     expect(hexToRgba("#ff8000", 0.5)).toBe("rgba(255,128,0,0.5)");
     expect(hexToRgba("ffffff")).toBe("rgba(255,255,255,1)");
   });
-  // The Ghost preset's fill (textState.js): hollow letters, at whatever opacity the fill has.
+  // A fill that is off (textState.js's withDrawnFill; the Ghost preset's): hollow letters, at
+  // whatever opacity the fill has.
   it("is no colour at all for \"transparent\", at any alpha", () => {
     expect(hexToRgba("transparent")).toBe("rgba(0,0,0,0)");
     expect(hexToRgba("transparent", 1)).toBe("rgba(0,0,0,0)");

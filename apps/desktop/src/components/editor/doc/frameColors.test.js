@@ -14,6 +14,7 @@ import {
   EXIF, SHAPES, changeLayers, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysFrameColors,
 } from "./testing/todaysFrame";
 import { userTemplateFromArtboard } from "./userTemplate";
+import { hasFill } from "../textState";
 
 // A canvas that is drawn on a picture knows how light that is where it is taken from:
 // `light(x, y)` of the picture, in fractions of it.
@@ -368,6 +369,29 @@ describe("a template of the user's", () => {
     const logos = Object.values(black.parts).filter(({ source }) => source?.kind === "brand-logo");
     expect(logos.map(({ tint }) => tint?.color)).toContain("#ffffff");
     expect(Object.values(black.parts).find(({ source }) => source?.kind === "personal-logo").tint).toEqual({ color: "#ffffff" });
+  });
+});
+
+describe("a hollow text", () => {
+  // Ghost's fill was the colour "transparent", which read as black: on a dark margin the letters
+  // were given a light one, and filled.
+  it("of a template saved before there was a switch stays hollow on a dark background, its colour one that reads there", () => {
+    const saved = savedTemplate();
+    const ghost = (layer) => ({ ...layer, fillColor: "transparent", strokeEnabled: true, strokeColor: "#ffffff" });
+    const tpl = { ...saved, layers: saved.layers.map((layer) => (layer.type === "text" ? ghost(layer) : layer)) };
+    const component = componentFromUserTemplate(tpl);
+    for (const bg of [FLAT.white, FLAT.black]) {
+      const texts = Object.values(colored(tpl, { bg, component }).parts).filter(({ type }) => type === "text");
+      expect(texts.length).toBeGreaterThan(0);
+      for (const text of texts) expect(hasFill(text)).toBe(false);
+      if (bg === FLAT.black) for (const { fillColor } of texts) expect(["#f4f4f4", "#ffffff"]).toContain(fillColor);
+    }
+  });
+
+  it("of one's own, of the colour \"transparent\", is given none; one turned off is given one, and stays off", () => {
+    const colorsOf = (children) => colored("bar-id", { bg: FLAT.black, children }).colors;
+    expect(colorsOf([own({ fillColor: "transparent" })])).toEqual({});
+    expect(colorsOf([own({ fillEnabled: false })])).toEqual({ mine: { fillColor: "#f4f4f4" } });
   });
 });
 

@@ -369,7 +369,7 @@ TextLayer = LayerCommon & Rotatable & (Place | Anchor) & {
   autoColor: boolean,          // 画板上的文字：颜色按身后的明暗自动挑（frameColors.withColors，不写进文档，7.3）；用户改过颜色就是 false（上一版 11.2 第 6 项）。
                                // 模板解析出来的文字按 7.3，迁移来的按 3.13；照片文字拖进留白归画板时是 false（D4e）
   // 无单位样式字段照旧：fontFamily, fontWeight, bold, italic, underline, strikethrough, tracking (em), lineHeight (倍),
-  // textCase, align, fillMode, fillColor, fillOpacity, gradient*, strokeEnabled, strokeColor, bgMode, bgColor,
+  // textCase, align, fillEnabled（关掉就是空心字，颜色留着；旧的 fillColor "transparent" 也算关）, fillMode, fillColor, fillOpacity, gradient*, strokeEnabled, strokeColor, bgMode, bgColor,
   // bgOpacity, bgPad* (字号的百分比), bgRadius, shadow, shadowColor, shadowOpacity, glow, glowColor, glowOpacity, glowIntensity, preset
   fontSize, strokeWidth, shadowX, shadowY, shadowBlur, glowBlur,   // 父节点的尺寸单位 /1920（3.4）
 }
