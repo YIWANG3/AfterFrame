@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 from collections.abc import Collection
 from pathlib import Path
@@ -142,38 +143,53 @@ def store_edit_recipe(
     there stays as it is.
 
     In a transaction of its own. The file is looked at once the catalog is
-    locked, so that of two saves of one file the later has the last word."""
+    locked, so that of two saves of one file the later has the last word. Where
+    the catalog refuses (_warned), all of it stays as it was."""
     text, recipe, reason = _given(recipe_file)
     source = None
-    connection.execute("BEGIN IMMEDIATE")
-    with connection:
-        if reason is None and not _is_of(recipe, file):
-            reason = "file_changed"
-        if reason is None:
-            named = _within(recipe, "doc", "sources", SOURCE_ID)
-            photos = (named.get("assetId"), origin_asset_id, _photo_at(connection, named.get("path")))
-            source = next((photo for photo in photos if _in_library(connection, photo)), None)
-            if source is None:
-                reason = "source_not_in_library"
-            elif source == asset_id:
-                reason = "invalid"  # written over its original: there is none to edit it from
-        if reason is None:
-            _delete(connection, asset_id)
-            connection.execute(
-                "INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (f"link_{RELATION}_{asset_id}", asset_id, source, RELATION, text),
-            )
-        elif not keep_old and reason != "file_changed":
-            _drop(connection, asset_id, file)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        with connection:
+            if reason is None and not _is_of(recipe, file):
+                reason = "file_changed"
+            if reason is None:
+                named = _within(recipe, "doc", "sources", SOURCE_ID)
+                photos = (named.get("assetId"), origin_asset_id, _photo_at(connection, named.get("path")))
+                source = next((photo for photo in photos if _in_library(connection, photo)), None)
+                if source is None:
+                    reason = "source_not_in_library"
+                elif source == asset_id:
+                    reason = "invalid"  # written over its original: there is none to edit it from
+            if reason is None:
+                _delete(connection, asset_id)
+                connection.execute(
+                    "INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (f"link_{RELATION}_{asset_id}", asset_id, source, RELATION, text),
+                )
+            elif not keep_old and reason != "file_changed":
+                _drop(connection, asset_id, file)
+    except sqlite3.Error as error:
+        _warned(error)
+        reason = "invalid"
     return {"stored": True} if reason is None else {"stored": False, "reason": reason}
 
 
 def drop_edit_recipe(connection: sqlite3.Connection, asset_id: str, file: Path) -> dict[str, bool]:
     """The output's file, at `file`, is another picture now, without a recipe."""
-    connection.execute("BEGIN IMMEDIATE")
-    with connection:
-        return {"dropped": _drop(connection, asset_id, file)}
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        with connection:
+            return {"dropped": _drop(connection, asset_id, file)}
+    except sqlite3.Error as error:
+        _warned(error)
+        return {"dropped": False}
+
+
+def _warned(error: sqlite3.Error) -> None:
+    """A recipe the catalog would not take (locked, full) fails no save: the
+    photo is on disk and in the library by then."""
+    print(f"Warning: edit recipe not written: {error}", file=sys.stderr)
 
 
 def _drop(connection: sqlite3.Connection, asset_id: str, file: Path) -> bool:

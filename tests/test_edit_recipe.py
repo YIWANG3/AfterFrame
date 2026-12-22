@@ -8,6 +8,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -116,6 +117,20 @@ class EditRecipeCase(unittest.TestCase):
     def set_of(self, asset_id: str) -> str:
         return get_resource_set_for_asset(self.connection, asset_id)["set_id"]
 
+    @contextlib.contextmanager
+    def refusing(self):
+        """A catalog that takes no recipe and gives none up."""
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            for event, row in (("INSERT", "NEW"), ("DELETE", "OLD")):
+                self.connection.execute(
+                    f"CREATE TEMP TRIGGER no_{event} BEFORE {event} ON main.asset_links WHEN {row}.relation_type = 'edit_source'"
+                    " BEGIN SELECT RAISE(ABORT, 'no room for it'); END"
+                )
+            yield
+            for event in ("INSERT", "DELETE"):
+                self.connection.execute(f"DROP TRIGGER no_{event}")
+        self.assertIn("no room for it", said.getvalue())
+
     def color_of(self, asset_id: str, kind: str = "preview") -> tuple[int, ...] | None:
         """What the gallery shows of a photo, None for nothing."""
         row = self.connection.execute(
@@ -180,6 +195,44 @@ class StoreTest(EditRecipeCase):
                 self.assertEqual(answer["edit_recipe"], {"stored": False, "reason": reason})
                 self.assertGreater(self.color_of(answer["asset_id"])[2], 150)
                 self.assertEqual(self.rows(), [])
+
+    def test_a_catalog_that_takes_no_recipe_registers_the_file_all_the_same(self) -> None:
+        source_id, output_id, output = self.edited()
+        kept = self.text_of(output_id)
+        self.photo(output.name, BLUE)
+        new = self.photo("new.jpg", BLUE)
+        with self.refusing():
+            made = self.saved(new, None, self.recipe(new, source_id))
+            again = self.saved(output, None, self.recipe(output, source_id))
+            bare = register_image_file(self.connection, self.catalog, output, drop_recipe=True)
+        failed = {"stored": False, "reason": "invalid"}
+        self.assertEqual([made["edit_recipe"], again["edit_recipe"], bare["edit_recipe"]], [failed, failed, {"dropped": False}])
+        self.assertEqual((again["asset_id"], self.text_of(made["asset_id"])), (output_id, None))
+        self.assertGreater(self.color_of(output_id)[2], 150)
+        self.assertGreater(self.color_of(made["asset_id"])[2], 150)
+        # Not half gone: the old one is there, of the picture it was.
+        self.assertEqual(self.text_of(output_id), kept)
+
+    def test_a_catalog_another_process_writes_to_registers_the_file_all_the_same(self) -> None:
+        source_id = self.original()
+        output = self.photo("shot_edited.jpg", GREEN)
+        other = sqlite3.connect(self.catalog.db_path, isolation_level=None)
+        self.addCleanup(other.close)
+        store = recipes.store_edit_recipe
+
+        def while_locked(*args, **kwargs):
+            self.connection.execute("PRAGMA busy_timeout = 1")
+            other.execute("BEGIN IMMEDIATE")
+            try:
+                return store(*args, **kwargs)
+            finally:
+                other.execute("ROLLBACK")
+
+        with contextlib.redirect_stderr(io.StringIO()) as said, mock.patch("media_workspace.derived.store_edit_recipe", while_locked):
+            answer = self.saved(output, None, self.recipe(output, source_id))
+        self.assertEqual(answer["edit_recipe"], {"stored": False, "reason": "invalid"})
+        self.assertIn("locked", said.getvalue())
+        self.assertGreater(self.color_of(answer["asset_id"])[1], 150)
 
     def test_what_is_no_recipe_of_this_version_is_not_stored(self) -> None:
         source_id = self.original()
@@ -551,6 +604,16 @@ class OverwrittenTest(EditRecipeCase):
             with self.subTest(reason):
                 self.assertEqual(self.overwrite(output, given)["edit_recipe"], {"stored": False, "reason": reason})
                 self.assertEqual(self.text_of(output_id), kept)
+
+    def test_a_catalog_that_takes_no_recipe_takes_the_file_in_all_the_same(self) -> None:
+        source_id, output_id, output = self.edited()
+        kept = self.text_of(output_id)
+        self.photo(output.name, BLUE)
+        with self.refusing():
+            answer = self.overwrite(output, self.recipe(output, source_id))
+        self.assertEqual((answer["status"], answer["edit_recipe"]), ("refreshed", {"stored": False, "reason": "invalid"}))
+        self.assertGreater(self.color_of(output_id)[2], 150)
+        self.assertEqual(self.text_of(output_id), kept)
 
     def test_a_photo_removed_meanwhile_says_so(self) -> None:
         source_id, output_id, output = self.edited()
