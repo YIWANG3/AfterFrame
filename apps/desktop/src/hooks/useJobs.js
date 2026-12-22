@@ -151,13 +151,15 @@ export default function useJobs(bridgeRef) {
     }
   }
 
+  function noteJob(job) {
+    if (job?.jobId) knownActiveRef.current.set(job.jobId, { jobId: job.jobId, jobType: job.jobType, kind: job.kind });
+  }
+
   // Kick (or re-kick) the poll loop. `seed` pre-registers a just-started job
   // so even one that finishes before the first poll still gets its finish
   // side effects dispatched.
   function pokeJobs(seed) {
-    if (seed?.jobId) {
-      knownActiveRef.current.set(seed.jobId, { jobId: seed.jobId, jobType: seed.jobType, kind: seed.kind });
-    }
+    noteJob(seed);
     if (jobsPollingRef.current) return;
     jobsPollingRef.current = true;
     jobsTimerRef.current = window.setTimeout(pollActiveJobsOnce, 250);
@@ -184,12 +186,17 @@ export default function useJobs(bridgeRef) {
     return res;
   }
 
-  // Catalog switches must not carry job state across libraries.
-  function resetJobs() {
+  // Catalog switches must not carry job state across libraries. `seed`: a job
+  // of the new one that is running already, as for pokeJobs, but without
+  // waking the poll. Not left to the pokeJobs after the switch's refresh: a
+  // poll something else woke meanwhile may have reported its end by then, and
+  // seeding it again would report it twice.
+  function resetJobs(seed) {
     if (jobsTimerRef.current) clearTimeout(jobsTimerRef.current);
     jobsTimerRef.current = null;
     jobsPollingRef.current = false;
     knownActiveRef.current = new Map();
+    noteJob(seed);
     lastJobsJsonRef.current = "";
     setActiveJobs([]);
     setFinishedJobs([]);

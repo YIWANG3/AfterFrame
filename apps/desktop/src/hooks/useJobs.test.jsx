@@ -9,6 +9,7 @@ import useJobs from "./useJobs";
 vi.mock("../api", () => ({
   default: {
     getActiveJobs: async () => [],
+    getImportStatus: async (jobId) => ({ jobId, status: "succeeded" }),
     getVerifyStatus: async () => ({ status: "succeeded", result: { checked: 14 } }),
     getEnrichmentStatus: async () => ({ status: "succeeded" }),
     getPreviewStatus: async () => ({ status: "succeeded" }),
@@ -74,4 +75,42 @@ it("discards completions on a catalog switch, including any still in flight", as
   });
   expect(onFinish).not.toHaveBeenCalled();
   expect(jobs.lastFinishedJob).toBeNull();
+});
+
+// The sample library's import is started by main and can end before the first
+// poll (0.5.31: an empty grid on a slow Mac).
+it("reports the end of an import a catalog switch brought, once, and only after the switch's own refresh", async () => {
+  const onFinish = vi.fn();
+  const refreshAll = vi.spyOn(bridge.current, "refreshAll");
+  const getActiveJobs = vi.spyOn(api, "getActiveJobs");
+  act(() => root.render(<Host onFinish={onFinish} />));
+  await act(() => vi.runOnlyPendingTimersAsync()); // the poll at start: nothing runs
+  getActiveJobs.mockClear();
+
+  act(() => jobs.resetJobs({ jobId: "i", jobType: "import" }));
+  await act(() => vi.advanceTimersByTimeAsync(10_000)); // the switch's refresh
+  expect(getActiveJobs).not.toHaveBeenCalled();
+  expect(refreshAll).not.toHaveBeenCalled();
+
+  jobs.pokeJobs();
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(refreshAll).toHaveBeenCalledTimes(1);
+  expect(refreshAll).toHaveBeenCalledWith({ preserveView: true });
+  expect(onFinish).toHaveBeenCalledTimes(1);
+  expect(onFinish).toHaveBeenCalledWith(expect.objectContaining({ jobId: "i", jobType: "import", status: "succeeded" }));
+});
+
+it("reports it once too when something else wakes the poll during that refresh", async () => {
+  const onFinish = vi.fn();
+  const refreshAll = vi.spyOn(bridge.current, "refreshAll");
+  act(() => root.render(<Host onFinish={onFinish} />));
+  await act(() => vi.runOnlyPendingTimersAsync());
+
+  act(() => jobs.resetJobs({ jobId: "i", jobType: "import" }));
+  jobs.pokeJobs(); // a catch-up job of the new catalog, say
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  jobs.pokeJobs(); // the switch's own, once its refresh is done
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(refreshAll).toHaveBeenCalledTimes(1);
+  expect(onFinish).toHaveBeenCalledTimes(1);
 });

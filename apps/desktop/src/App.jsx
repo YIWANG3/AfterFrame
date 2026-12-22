@@ -974,7 +974,7 @@ export default function App() {
 
   // Sample catalog: main creates/populates it on first use (openSampleCatalog)
   // and makes it the current catalog; switchCatalog then resets renderer state
-  // and picks up the running import job. Reset deletes and rebuilds the same
+  // and follows the import main started. Reset deletes and rebuilds the same
   // catalog.
   const isSampleCatalog = !!workspace.info?.isSampleCatalog;
   async function runSampleCatalogAction(action) {
@@ -982,7 +982,7 @@ export default function App() {
     setSampleBusy(true);
     try {
       const res = await action();
-      if (res?.path) await workspace.switchCatalog(res.path, { switched: true });
+      if (res?.path) await workspace.switchCatalog(res.path, { switched: res });
     } catch (err) {
       pushToast({ title: t("sample.failed"), message: String(err?.message || err), tone: "error", ttl: 6000 });
     } finally {
