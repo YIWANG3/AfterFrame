@@ -30,8 +30,9 @@ test.describe("Frame template thumbnails", () => {
 
   test("they are drawn in memory, one task at a time, with the photo in them", async () => {
     // What a worker read is counted by the page: the pixel workers are kept and reused
-    // (inMemoryCopy), so the reads they answered are counted, not the workers made.
-    const readsBefore = await window.evaluate(() => window.__afterframeTest.getWorkerReads());
+    // (inMemoryCopy), so the reads they answered are counted, not the workers made. Only the
+    // thumbnails' own: the photo's colours are read in a worker as the panel opens, too.
+    const readsBefore = await window.evaluate(() => window.__afterframeTest.getWorkerReads("frame-thumbs"));
     await window.evaluate(() => {
       const log = { thumbs: [], reads: [], copies: [] };
       window.__thumbLog = log;
@@ -76,7 +77,7 @@ test.describe("Frame template thumbnails", () => {
     // from comes out of a worker. (The 280 px copy of the preview is the
     // panel's photo-colour swatch, read when the panel opens.)
     expect(log.copies.filter((c) => c.onto !== "280x280" || c.source !== "1600x1000")).toEqual([]);
-    expect(await window.evaluate(() => window.__afterframeTest.getWorkerReads()), "copies a worker read").toBeGreaterThan(readsBefore);
+    expect(await window.evaluate(() => window.__afterframeTest.getWorkerReads("frame-thumbs")), "copies a worker read").toBeGreaterThan(readsBefore);
     expect(log.thumbs.length % count).toBe(0);
     // No two in one task.
     const tasks = log.thumbs.map((t) => t.task);

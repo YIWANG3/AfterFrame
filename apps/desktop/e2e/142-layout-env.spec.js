@@ -471,7 +471,7 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
   test(`${id}: what is under its words is read in a worker, once for a change, once the edit is still`, async () => {
     await on("dark", { afresh: true });
     await logReads();
-    const readsBefore = await call("getWorkerReads");
+    const readsBefore = await call("getWorkerReads", "layout-samples");
     await setTool("crop");
     let since = await logged();
     expect((await layoutOf(id)).settled).toBe(true);
@@ -513,8 +513,8 @@ for (const id of ["overlay-exif", "palette-card", "blur-card"]) {
         await once("its strength", () => ctx.window.getByTestId("lut-strength").fill("50"), { reads: true });
       }
       // Each read went to a worker: the pixel workers are kept and reused (inMemoryCopy), so
-      // the reads they answered are counted, not the workers made.
-      const reads = (await call("getWorkerReads")) - readsBefore;
+      // the reads they answered are counted, not the workers made; the samples' own only.
+      const reads = (await call("getWorkerReads", "layout-samples")) - readsBefore;
       expect(reads, "copies a worker read").toBeGreaterThanOrEqual(1 + total);
     } finally {
       await call("layOutTheEdit");

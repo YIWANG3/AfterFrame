@@ -8,8 +8,6 @@ import { loadLayerFonts } from "../render/drawLayers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
 
-export const RESOURCE_KINDS = ["logos", "fonts", "stickers", "mockups"];
-
 /** How many of the page's fonts are loaded. */
 export function loadedFonts() {
   const fonts = typeof document !== "undefined" ? document.fonts : null;

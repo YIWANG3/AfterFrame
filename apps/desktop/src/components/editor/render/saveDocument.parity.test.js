@@ -79,13 +79,16 @@ const { isTextLayer } = await import("../layerStack");
 const { runEdit, newReport } = await import("../doc/testing/editOperations");
 const { imageOf, planDocument } = await import("./renderPlan");
 const { contentRect } = await import("./renderContent");
-const { CANVAS_LIMIT, fitsCanvas, setCanvasAreaLimit } = await import("./canvasLimit");
+const { CANVAS_LIMIT, fitsCanvas } = await import("./canvasLimit");
 const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
 const { boardOf, patchBoard } = await import("../doc/commands");
 const { isNativeScale } = await import("../doc/layout");
 const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = await import("../../../../shared/editGeometry.mjs");
 const { depthPlacement } = await import("./depthProjection");
 const { recipeDocument, saveRecipe } = await import("../../../agent/editRecipe");
+const { testHooksInPlace } = await import("../../../testing/testHooksInPlace");
+
+const hooks = testHooksInPlace();
 
 const CALLS = new URL("./testing/saveCorpus.calls.json", import.meta.url);
 const UPDATE = env.R2_PARITY_UPDATE === "1";
@@ -200,7 +203,7 @@ function documentSave(entry, transition, { blobs = entry.blobs, env: given = cor
       measure: given.measure,
     };
     const overwrite = held && { id: held.id, restore: held.restore, tooLargeLabel: held.label };
-    if (entry.canvasArea) setCanvasAreaLimit(entry.canvasArea);
+    if (entry.canvasArea) hooks().setCanvasAreaLimit(entry.canvasArea);
     return saveDocument(entry.doc, env, { savePath: paths.savePath, originPath: paths.saveBasePath, register: "best-effort", overwrite });
   };
 }

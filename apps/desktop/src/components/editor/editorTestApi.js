@@ -1,14 +1,13 @@
 // Test backdoor — lets the e2e specs drive the editor (save to a known path,
 // switch tools, read state …) without the native dialogs. The methods are
 // merged into window.__afterframeTest beside App's (openEditor, closeEditor,
-// getEditorOpen …) while the editor is open.
+// getEditorOpen …) while the editor is open (src/testing/testApi.js, whose
+// chunk this is in: loaded with the launchers' flag only).
 //
-// The method table is rebuilt every render so each closure sees the current
-// state, and installed once per open through a ref: re-installing on every
-// state change (the old shape) left gaps a polling spec could land in. The
-// handles bag is therefore read fresh on every call, never captured.
+// The methods are made once, and read the editor's bag of handles fresh on
+// every call, never captured: re-installing them on every state change (the
+// first shape) left gaps a polling spec could land in.
 
-import { useEffect, useRef } from "react";
 import api from "../../api";
 import { nextTask } from "../../utils/nextTask";
 import { stickerSrc } from "../../utils/format";
@@ -26,7 +25,6 @@ import { isUserTemplate } from "./frameUserTemplates";
 import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
 import { drawFramed } from "./render/drawView";
-import { mockupRotation } from "./render/mockupLayout";
 import { pickPicture } from "./render/pickPicture";
 import { imageOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
 import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
@@ -34,11 +32,13 @@ import { mixInto, previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
+import { cameraOf } from "./state/usePlanView";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
-import { encodeCanvas, lastEncode } from "./render/encodeCanvas";
-import { readsInWorker } from "./render/inMemoryCopy";
-import { traceNextSave } from "./render/saveDocument";
-import { adoptTestDepthEngine, canvas2d } from "./render/executors";
+import { adoptDepthField } from "./state/testing/adoptDepthField";
+import { TEST_ENCODE } from "../../testing/createTestHooks";
+import { lutTestApi } from "../../../features/lut/renderer/lutTestApi.js";
+import { encodeCanvas } from "./render/encodeCanvas";
+import { canvas2d } from "./render/executors";
 import { loadLayerFonts } from "./render/drawLayers";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { loadStickers } from "./render/stickerPictures";
@@ -125,14 +125,13 @@ function planTierOf(h) {
 }
 
 // What getPlanCanvas says of it: how many times it was drawn and how long the last draw
-// took (EditorOverlay's planDrawsRef: each PlanCanvas on the stage tells of its draws), the
+// took (testHooks' planDraws: each PlanCanvas on the stage tells of its draws), the
 // tier, what is drawn (the picture's key, the draft's in a frame), whether that is what was
 // last asked of it (and of its window), the size of the canvas, and whether a plan threw and
 // the last good one is drawn (usePlanView). In a frame past its caps (R5's C6) the window's
 // draws apart (`windowDraws`, `lastWindowMs`), and the window, where one is: its box on the
 // page (css px) and whether it is drawn for what is seen ({ x, y, width, height, settled }).
-function planCanvasOf(h) {
-  const { draws, lastDrawMs, windowDraws, lastWindowMs } = h.planDrawsRef?.current ?? { draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null };
+function planCanvasOf(h, { draws, lastDrawMs, windowDraws, lastWindowMs }) {
   const failed = !!h.planView?.failed;
   const drawn = seenPlan(h);
   const counts = { draws, lastDrawMs, windowDraws, lastWindowMs };
@@ -183,12 +182,11 @@ function drawFramedAt(h, plan, backing, tier) {
   }
   const palette = plan.fill.bg?.mode === "palette" ? h.palette?.get() : undefined;
   if (palette === null) throw new Error("renderPreviewAt: the photo's colours are not read yet");
-  const op = plan.ops.find(({ op: kind }) => kind === "camera");
-  let camera = null;
-  if (op) {
-    const image = mockupImageIfLoaded(op.asset.id);
+  let camera = cameraOf(plan, h.contentDims);
+  if (camera) {
+    const image = mockupImageIfLoaded(camera.asset.id);
     if (!image) throw new Error("renderPreviewAt: the camera's picture has not loaded");
-    camera = { asset: op.asset, spec: { ...op.spec, rotation: mockupRotation(op.asset, op.spec, h.contentDims.width, h.contentDims.height) }, image };
+    camera = { ...camera, image };
   }
   const { canvas, ctx } = targetOf(backing.W, backing.H);
   drawFramed(ctx, { plan, draft, camera, backing, palette });
@@ -331,7 +329,7 @@ async function renderStageLayers(h, area, { id, capped }) {
     } finally {
       compositor.dispose();
     }
-    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
+    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { by: TEST_ENCODE });
     return { width: canvas.width, height: canvas.height, png: base64Of(bytes) };
   } finally {
     releaseCanvasImage(canvas);
@@ -444,7 +442,7 @@ async function renderPreviewAt(latest, scale, options) {
   const canvas = await previewAt(latest(), scale, options);
   try {
     // Not a save: the count of the saves encoded (getLastEncode) stays as it is.
-    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { count: false });
+    const bytes = await encodeCanvas(canvas, "image/png", undefined, null, { by: TEST_ENCODE });
     return { width: canvas.width, height: canvas.height, png: base64Of(bytes) };
   } finally {
     releaseCanvasImage(canvas);
@@ -657,9 +655,6 @@ async function openTool(h, latest, key, timeoutMs = 5000) {
   return { tool, panel };
 }
 
-// `latest()` is the handles bag of the latest render, for a method that
-// awaits: its own `h` is the one of the render it was called in. `given`: what getState
-// gave last, kept over renders ({ itemKey, ids }).
 // A whole document as one step, once rendered (the backdoor's loadDocument).
 async function loadDocument(h, latest, doc) {
   const problems = validateDoc(doc);
@@ -671,27 +666,37 @@ async function loadDocument(h, latest, doc) {
   await renderCaughtUp(latest, "loadDocument");
 }
 
-export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null }) {
-  return {
+/**
+ * The editor's methods, made once: each reads what it needs of the editor as it is when it is
+ * called.
+ * @param {() => object} latest  the bag of refs, values and callbacks of the latest render
+ *   (EditorOverlay's testBagRef). A method is given it as `h`; one that awaits reads it again
+ *   for what a render since then changed
+ * @param {object} hooks  createTestHooks's: what a test turns on, and what is counted
+ */
+export function createEditorTestApi(latest, hooks) {
+  // What getState gave last (withUnseen), over renders and photos.
+  const given = { itemKey: null, ids: null };
+  const methods = {
     // The save runs the latest executeSave (executeSaveRef) once the render
     // has caught up with the edits before it (renderCaughtUp).
     // Each step goes to the log (app-logs/ on CI): a save that hangs says where.
-    saveAs: async (path) => {
+    saveAs: async (h, path) => {
       const log = (step) => console.info(`[saveAs] ${step}`);
       log("waiting for the render");
       await renderCaughtUp(latest, "saveAs");
       log("rendered");
-      traceNextSave(log);
+      hooks.traceNextSave(log);
       try {
         return await latest().executeSaveRef.current?.(path);
       } finally {
-        traceNextSave(null);
+        hooks.traceNextSave(null);
         log("done");
       }
     },
     // Preview decoded. 18-editor-transform polls this while it deliberately
     // holds back viewport measurements, so it must not imply a measured stage.
-    getPreviewReady: () => !!h.previewSource,
+    getPreviewReady: (h) => !!h.previewSource,
     // Ready to EDIT: preview decoded AND the initial snapshot is in history.
     // waitForEditor({ preview: true }) waits for this — on a slow runner the
     // viewport measures late, the base snapshot lands after the test's first
@@ -699,8 +704,8 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // 2026-09-17). And reset for this photo: a reopened editor still holds
     // the last session's preview and snapshot until its picture is decided
     // (a RAW's HD, seconds on an Intel Mac), and an edit made then is wiped.
-    getEditReady: () => h.resetItemRef.current === h.itemKey && !!h.previewSource && !!h.baseSnapshotRef.current,
-    sampleSourcePixel: (fx = 0.5, fy = 0.5) => {
+    getEditReady: (h) => h.resetItemRef.current === h.itemKey && !!h.previewSource && !!h.baseSnapshotRef.current,
+    sampleSourcePixel: (h, fx = 0.5, fy = 0.5) => {
       const source = h.sourceImageRef.current;
       const { width, height } = getSourceDimensions(source);
       if (!source || !width || !height) return null;
@@ -712,21 +717,22 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       sample.getContext("2d").drawImage(source, sx, sy, 1, 1, 0, 0, 1, 1);
       return [...sample.getContext("2d").getImageData(0, 0, 1, 1).data];
     },
-    addTextLayer: (text) => h.addTextLayer(text),
+    addTextLayer: (h, text) => h.addTextLayer(text),
     // By id: an element of the template's (frame/<key>) is written as what the user
     // changed of it, one not there is deleted; a new one of the frame's (fromPreset) is the
     // user's own on the artboard, any other is the photo's (asWritten, boardTransition.write).
     // Missing is what getState gave and the array has not (withUnseen).
-    setTestLayers: (next) => {
+    setTestLayers: (h, next) => {
       const { layers, onBoard } = asWritten(next, h.editRef?.current.doc);
       h.commitLayers((now) => withUnseen(layers(now), now, given.itemKey === h.itemKey ? given.ids : null), { onBoard });
     },
     // A depth field (a file's path or a data URL) as the photo's, as if it had been
     // worked out.
-    // The test's depth stands in for the depth engine, saves included (executors/index.js).
-    loadTestDepth: (path) => {
-      adoptTestDepthEngine();
-      return h.adoptDepthField(path);
+    // The test's depth stands in for the depth engine, saves included, until the editor
+    // closes (testHooks' setDepthEngine).
+    loadTestDepth: (h, path) => {
+      hooks.setDepthEngine(true);
+      return adoptDepthField(h.depthAdopting, path);
     },
     // What hid a layer behind the subject on the stage, as a mask over the output's box:
     // { url, width, height } (R5's plan 丙11, its C4b): the occlusion the stage's layer
@@ -736,7 +742,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // depth, the photo where it is, the output as large, wherever it is panned to. Null for
     // a layer the layer canvas did not compose behind the subject (in front, none on the
     // stage, the tool not one of the layers').
-    getLayerMask: async (id) => {
+    getLayerMask: async (h, id) => {
       const shown = h.layerCanvasRef?.current?.stats()?.nodes.find((node) => node.id === id);
       const hid = shown?.occluded ? h.layerCompositor?.occlusionOf(id) : null;
       if (!hid) return null;
@@ -747,18 +753,18 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       releaseCanvasImage(canvas);
       return { url, width, height };
     },
-    getLayerCount: () => h.layers.length,
-    getTool: () => h.tool,
+    getLayerCount: (h) => h.layers.length,
+    getTool: (h) => h.tool,
     // The tool, and nothing else a click on the rail does (EditorOverlay's selectTool): a
     // run of layer edits still waiting is not made a step on the way into Split. openTool
     // goes as the rail does.
-    setTool: (t) => h.setTool(t),
+    setTool: (h, t) => h.setTool(t),
     // The tool `key` (editorTools.js), as a click on the rail opens it, once its panel is
     // there: { tool, panel }; "image", "artboard": Properties with the photo, the artboard
     // selected. A key that is no tool's, a label, and a tool this version lacks throw.
-    openTool: (key) => openTool(h, latest, key),
+    openTool: (h, key) => openTool(h, latest, key),
     // Characterization backdoor for the refactor safety-net (Phase 0).
-    getState: () => {
+    getState: (h) => {
       const s = h.editorStateRef.current;
       const { cropRect, imageZoom, imageOffsetX, imageOffsetY } = cropOnStage(h);
       Object.assign(given, { itemKey: h.itemKey, ids: new Set(h.layers.map(({ id }) => id)) });
@@ -857,18 +863,18 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       };
     },
     // The document of the edit as it is now (shared/editDocument.mjs), a copy of it.
-    getDocument: () => structuredClone(h.editRef.current.doc),
+    getDocument: (h) => structuredClone(h.editRef.current.doc),
     // A whole document as one step, once rendered: for what no other backdoor sets to the
     // decimal (a crop, an angle, a turn or mirror, a ground, a template, in any mix). It is
     // of the photo that is open: its sources are the live ones (getDocument's), and it is
     // sound (validateDoc), or nothing is done.
-    loadDocument: (doc) => loadDocument(h, latest, doc),
+    loadDocument: (h, doc) => loadDocument(h, latest, doc),
     // edit_asset's recipe (doc/agentRecipe.js) as loadDocument's document of the photo
     // that is open: what the agent's save draws, in the editor (e2e 159). Made as the
     // agent's save makes it (src/agent/editRecipe.js): the fonts loaded first, the
     // stickers for their sizes, the texts measured as the editor measures them; its
     // sources are the open photo's.
-    loadRecipe: async (recipe) => {
+    loadRecipe: async (h, recipe) => {
       const live = h.editRef.current.doc;
       const [sid] = Object.keys(live.sources);
       const sizes = new Map();
@@ -895,10 +901,10 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // What is wrong with the documents that became steps since the photo was opened:
     // [{ code, path }], none unless there is a bug.
-    getDocumentProblems: () => structuredClone(h.getDocumentProblems()),
+    getDocumentProblems: (h) => structuredClone(h.getDocumentProblems()),
     // How the edit is looked at, which is no part of it. The crop tool's window looks at
     // the middle of the crop, as a fraction of the photo as it is turned.
-    getView: () => {
+    getView: (h) => {
       const { cx, cy } = h.editorStateRef.current.crop;
       return {
         tool: h.tool,
@@ -910,56 +916,56 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // The spaces of the photo as it is edited now (makeFrames), in the px of the
     // "preview" or of the "full" picture. For in the page: M and P do not leave it.
-    getFrames: (rendition) => {
+    getFrames: (h, rendition) => {
       const source = rendition === "preview" ? h.previewSource : h.sourceImageRef.current;
       if (!source) return null;
       const { width, height } = getSourceDimensions(source);
       return makeFrames(photoOf(h.editRef.current.doc).geometry, { s1: { w: width, h: height } });
     },
-    setAspect: (key) => h.commitAspect(key),
+    setAspect: (h, key) => h.commitAspect(key),
     // The crop tool's zoom, which is no edit.
-    setView: ({ zoom }) => h.setCropView({ zoom }),
-    setPad: (pad) => {
+    setView: (h, { zoom }) => h.setCropView({ zoom }),
+    setPad: (h, pad) => {
       h.applyCanvasPad({ top: 0, right: 0, bottom: 0, left: 0, ...pad }, { record: true });
     },
-    clearFramePreset: () => h.clearFramePreset(),
+    clearFramePreset: (h) => h.clearFramePreset(),
     // How many sets of the Frame panel's thumbnails were made: one more each time they
     // are all made again and shown in the panel (useFrameTool).
-    getFrameThumbsMade: () => h.frameToolRef.current?.thumbsMade?.() ?? 0,
+    getFrameThumbsMade: () => hooks.thumbs().frame,
     // How many pictures the photo's row in the layers panel was drawn with (PhotoThumb):
     // one more each time the photo as it is seen changed and settled, the panel open.
-    getLayerThumbsMade: () => h.layerThumbsMadeRef?.current ?? 0,
-    applyFramePreset: (templateId) => {
+    getLayerThumbsMade: () => hooks.thumbs().layer,
+    applyFramePreset: (h, templateId) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === templateId);
       return tpl ? h.applyFramePreset(tpl) : undefined;
     },
-    deleteLayer: (id) => h.deleteLayer(id),
+    deleteLayer: (h, id) => h.deleteLayer(id),
     // In the v1 array (the Text tool's order of old).
-    moveLayer: (id, dir) => h.moveLayer(id, dir),
+    moveLayer: (h, id, dir) => h.moveLayer(id, dir),
     // Any of the rows of the layers panel (getLayerTree's ids).
-    selectLayers: (ids) => h.selectLayers(ids),
+    selectLayers: (h, ids) => h.selectLayers(ids),
     // The layers panel's commands (doc/layerCommands.js), each a step, none where nothing
     // changes. `fields`: { visible, locked, name }, each left as it is where undefined; the
     // photo and the artboard are neither hidden nor locked.
-    setLayerFields: (ids, fields) => h.setLayerFields(ids, fields),
+    setLayerFields: (h, ids, fields) => h.setLayerFields(ids, fields),
     // The children of `parentId` (the photo's or the artboard's id) in this order, the
     // first at the bottom.
-    orderLayers: (parentId, ids) => h.orderLayers(parentId, ids),
+    orderLayers: (h, parentId, ids) => h.orderLayers(parentId, ids),
     // Each one place up (1) or down (-1) among its siblings.
-    stepLayers: (ids, by) => h.stepLayers(ids, by),
-    deleteLayers: (ids) => h.deleteLayers(ids),
+    stepLayers: (h, ids, by) => h.stepLayers(ids, by),
+    deleteLayers: (h, ids) => h.deleteLayers(ids),
     // The layers panel's rows, top to bottom (layers/layerTree.js), every template's
     // instance open.
-    getLayerTree: () => {
+    getLayerTree: (h) => {
       const { doc } = h.editRef.current;
       const expanded = new Set(boardOf(doc).children.filter(({ type }) => type === "instance").map(({ id }) => id));
       return structuredClone(layerTreeOf(doc, h.layoutRef.current, { expanded, t: h.t }));
     },
     // The layers panel opened (true) or collapsed, remembered as its buttons do, and shown
     // so at once (collapsed all the same in a window too narrow for it).
-    setLayersPanel: (open) => h.setLayersPanel(open),
-    undo: () => h.undo(),
-    redo: () => h.redo(),
+    setLayersPanel: (h, open) => h.setLayersPanel(open),
+    undo: (h) => h.undo(),
+    redo: (h) => h.redo(),
     // A template laid out on a document of the photo (framedLike), in place of the edit's
     // document, until another is or another photo is opened; nothing of it is an edit.
     // `canvas`: margins and background as the user set them ({ pad, bg }); `wait`: until
@@ -967,7 +973,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // `ink`: with the colour of each picture. → { settled, version, measured: how many
     // widths the DOM was asked for meanwhile, layers (frameLayerOf), canvas (as
     // editorState has it) }
-    layoutOfTemplate: async (id, { canvas = null, wait = true, ink = false } = {}) => {
+    layoutOfTemplate: async (h, id, { canvas = null, wait = true, ink = false } = {}) => {
       const tpl = h.frameToolRef.current?.templates?.find((x) => x.id === id);
       if (!tpl) throw new Error(`layoutOfTemplate: there is no template ${id}`);
       const component = isUserTemplate(tpl) ? componentFromUserTemplate(tpl) : componentFromBuiltin(tpl);
@@ -989,20 +995,20 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
       };
     },
     // The edit's document laid out again, as it was before layoutOfTemplate.
-    layOutTheEdit: () => h.layoutEnv.tryOn(null),
+    layOutTheEdit: (h) => h.layoutEnv.tryOn(null),
     // The frame's layers of the edit (fromPreset) as layoutOfTemplate gives them.
-    getFrameLayers: ({ ink = false } = {}) => {
+    getFrameLayers: (h, { ink = false } = {}) => {
       const roleOf = rolesIn(h.editRef.current.doc);
       const ofFrame = h.layersRef.current.map((l) => ({ ...l, ...roleOf(l) })).filter((l) => l.fromPreset);
       return Promise.all(ofFrame.map((l) => frameLayerOf(l, { ink })));
     },
     // What a frame's resource of `kind` (logos, fonts, stickers, mockups) is asked for
     // from now on comes `how` ms late, or fails ("fail"); null, as it comes again.
-    holdResource: (kind, how) => h.layoutEnv.resources.hold(kind, how),
+    holdResource: (_h, kind, how) => hooks.hold(kind, how),
     // What a frame is laid out with: its version, and whether one is laid out. `sampled`:
     // the sizes of the canvases what is under its text is read from (render/sampleBase.js),
     // the photo as it is seen and the artboard, [w, h]; null where nothing is laid out.
-    getLayoutEnv: () => {
+    getLayoutEnv: (h) => {
       const { layout, version, needed, tried } = h.layoutEnv;
       let sampled = null;
       if (layout?.photo && h.transformedPreview) {
@@ -1017,12 +1023,12 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // getState()'s cropRectRendered and imageRect are the last render's
     // (130-turn-keeps-crop).
     waitForRender: () => renderCaughtUp(latest, "waitForRender"),
-    // Canvas saves encoded so far, and how the last one was: { count, path:
-    // "worker" | "main" } (encodeCanvas).
-    getLastEncode: () => lastEncode(),
+    // Canvases encoded so far, and how the last one was: { count, path: "worker" |
+    // "main", format } (encodeCanvas), or of those `by` asked for ("save", "sticker").
+    getLastEncode: (_h, by) => hooks.lastEncode(by),
     // The stage's picture of the photo: { draws, lastDrawMs, tier, key, settled, width,
     // height } (planCanvasOf).
-    getPlanCanvas: () => planCanvasOf(h),
+    getPlanCanvas: (h) => planCanvasOf(h, hooks.planDraws()),
     // The stage's canvas of the layers (R5's C4, PlanCanvas's LayerCanvas): { draws,
     // rasters, occlusionBuilds, settled, width, height, dpr, density, bytes, overBudget,
     // drafts, nodes }: the compositor's counts so far (draws: nodes drawn, rasters: pictures
@@ -1041,13 +1047,13 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // and fits (no cap at its density); and
     // `failed`, whether the plan's nodes could not be had of it (drawablesOf threw: the
     // layers go by the layout). Null while there is none (a tool that does not edit layers).
-    getLayerCanvas: () => {
+    getLayerCanvas: (h) => {
       const stats = h.layerCanvasRef?.current?.stats() ?? null;
       return stats && { ...stats, failed: !!h.layersFailed };
     },
     // The picture the layer canvas draws a sticker from (the plan's node's stickerPath), as a
     // URL an <img> loads; null for none.
-    getLayerPicture: (id) => {
+    getLayerPicture: (h, id) => {
       const path = h.layerNodes?.find((node) => node.id === id)?.layer.stickerPath;
       return path ? stickerSrc(path) : null;
     },
@@ -1056,19 +1062,19 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // pictures made so far after it, what was held (true: all), each node's size by id (a
     // text's fontSize, a sticker's scale, on the output), the words each text was drawn
     // with (the words typed in it, R5's C5; null: left out), and when it was composed
-    // (performance.now(), the clock a hold is timed by). The layer canvas's own (LayerCanvas's
-    // trace()): one put up anew in between has none; one that wrote down more than it keeps
+    // (performance.now(), the clock a hold is timed by). Of the layer canvas there is
+    // (testHooks' traceLayers): one put up anew in between has none; more than are kept
     // (LAYER_TRACE_MOST) throws.
-    traceLayerCanvas: (on) => {
-      const canvas = h.layerCanvasRef?.current;
+    traceLayerCanvas: (h, on) => {
+      const canvas = h.layerCanvasRef?.current?.canvas;
       if (!canvas) throw new Error("traceLayerCanvas: there is no layer canvas");
       if (on) {
-        canvas.trace(true);
+        hooks.traceLayers(canvas);
         return {
           sizes: Object.fromEntries((h.layerNodes ?? []).map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
         };
       }
-      const { composes, cut } = canvas.trace(false);
+      const { composes, cut } = hooks.layersTraced(canvas);
       if (cut) throw new Error(`traceLayerCanvas: more composes than the ${composes.length} kept`);
       return composes;
     },
@@ -1082,22 +1088,24 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // that is let go of after: nothing on the stage changes, and no save is counted
     // (getLastEncode).
     // `width` (in a frame, the scale null): the stage at that width, as it draws it (previewAt).
-    renderPreviewAt: (scale, { tier = "auto", raw = false, layers = false, at = null, width = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at, width }),
+    renderPreviewAt: (h, scale, { tier = "auto", raw = false, layers = false, at = null, width = null } = {}) => renderPreviewAt(latest, scale, { tier, raw, layers, at, width }),
     // The stage's layer `id` drawn again over `area` of its layer canvas, uncapped, or with
     // the stage's caps (`capped`): { width, height, png } (renderStageLayers; R5's C6).
-    renderStageLayers: (area, { id, capped = false } = {}) => renderStageLayers(h, area, { id, capped }),
-    // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker.
-    getWorkerReads: () => readsInWorker(),
-    // LUT tool (docs/lut-plan.md): getLutState, refreshLuts — the hook's own.
-    ...h.lutTool.testApi,
-    // Sticker tool: getStickerSelection, the part of the photo selected for
-    // detection ({ cx, cy, w, h } of the photo as it is turned), or null.
-    ...h.stickerTool.testApi,
+    renderStageLayers: (h, area, { id, capped = false } = {}) => renderStageLayers(h, area, { id, capped }),
+    // Copies of a canvas a worker read so far (inMemoryCopy): a read went to a worker. Of
+    // those `by` asked for: "frame-thumbs", "layer-thumb", "layout-samples" (what is under a
+    // frame's text), "palette" (the photo's colours), "other"; all of them without.
+    getWorkerReads: (_h, by) => hooks.workerReads(by),
+    // LUT tool (docs/lut-plan.md): getLutState, refreshLuts.
+    ...lutTestApi,
+    // Sticker tool: the part of the photo selected for detection ({ cx, cy, w, h } of the
+    // photo as it is turned), or null.
+    getStickerSelection: (h) => h.stickerTool.region,
     // The stage's picture of the whole photo as drawn (graded at the current strength),
     // 0..1 across the photo as it is turned: the preview, or the sharp raster where it is
     // drawn instead, null where that does not cover the point. Null in a frame, where the
     // artboard is drawn instead (sampleVisiblePixel).
-    sampleDisplayPixel: (fx = 0.5, fy = 0.5) => {
+    sampleDisplayPixel: (h, fx = 0.5, fy = 0.5) => {
       const drawn = h.planCanvasRef?.current?.drawn();
       if (drawn?.mode !== "photo") return null;
       const { canvas } = h.planCanvasRef.current;
@@ -1111,7 +1119,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The sharp raster (useRoiRaster): whether it is what is seen, going by the
     // page, and the LUT it is drawn graded by then. It is over the preview, or, in a
     // frame, what the photo on the artboard is cut out of.
-    getRoi: () => {
+    getRoi: (h) => {
       const drawn = seenPlan(h);
       const shown = drawn?.tier === "roi";
       const gradedId = drawn?.lutId;
@@ -1126,7 +1134,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // The artboard as it is laid out (doc/layout.js), in R: its size, its margins and of them
     // the template's bands, the photo's box, and each node's bounds by id ({ x, y, w, h }
     // around the corners of its box), a template's elements by theirs.
-    getLayout: () => {
+    getLayout: (h) => {
       const layout = h.layoutRef.current;
       return {
         size: { ...layout.size }, pad: { ...layout.pad }, bands: { ...layout.bands },
@@ -1136,7 +1144,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     },
     // The artboard, as it is drawn (PlanCanvas): { key, tier, lutId, width, height,
     // content, settled }. Null without a frame, and before it is drawn.
-    getArtboard: () => {
+    getArtboard: (h) => {
       const drawn = seenArtboard(h);
       if (!drawn) return null;
       const { mode: _mode, ...artboard } = drawn;
@@ -1146,7 +1154,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // the crop keeps: the raster's if it is seen, else the preview's. In a frame the
     // artboard's there, which on a camera's "screen" can be the camera. Null when
     // none is, and in the tools that show the whole photo.
-    sampleVisiblePixel: (fx = 0.5, fy = 0.5) => {
+    sampleVisiblePixel: (h, fx = 0.5, fy = 0.5) => {
       const drawn = seenPlan(h);
       if (drawn?.mode === "artboard") {
         const { content, width, height } = drawn;
@@ -1168,7 +1176,7 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
     // cut on ({ w, h }); `windows`: each panel on it, { left, top, width, height }, as the
     // panel and the header say. `boardRect`: the artboard's box on the stage; `picture`:
     // the stage picture's { status, generation } (useSplitPicture).
-    getSplitState: () => {
+    getSplitState: (h) => {
       const st = h.splitToolRef.current;
       const dest = h.splitDestRef.current;
       return {
@@ -1185,43 +1193,22 @@ export function buildEditorTestApi(h, latest, given = { itemKey: null, ids: null
         exporting: h.splitExportingRef.current,
       };
     },
-    exportSplit: (dir, subfolder) => h.splitExportRef.current?.(
+    exportSplit: (h, dir, subfolder) => h.splitExportRef.current?.(
       dir ?? h.splitDestRef.current.outputDir, subfolder ?? h.splitDestRef.current.subfolder,
     ),
     // The last split export: { route: "sharp" | "canvas", paths, windows, board, smaller }
     // (saveDocument's: the windows on the board the files were cut on), null before one
     // or while one runs.
-    lastSplitExport: () => h.splitLastExportRef?.current ?? null,
+    lastSplitExport: () => hooks.lastSplitExport(),
     // The split tool's first block of a tight crop decoded from the file off the main thread
     // (render/blockDecode.js), whatever the platform, where `on`; as the platform has it
     // (EditorOverlay's BLOCK_DECODE_PLATFORMS, none yet) where not. Kept until it is turned
-    // off, across photos. Gives whether it is on once that is rendered: false where blocks
-    // cannot be decoded here at all.
-    setSplitBlockDecode: async (on) => {
-      const want = h.setSplitBlockDecode(!!on);
-      const deadline = performance.now() + 5000;
-      while (latest().splitBlockDecode !== want && performance.now() < deadline) await nextTask();
-      return latest().splitBlockDecode;
+    // off, across photos; what the editor renders from now on goes by it. Gives whether it is
+    // on: false where blocks cannot be decoded here at all.
+    setSplitBlockDecode: async (h, on) => {
+      hooks.setSplitBlockDecode(on);
+      return h.splitDecodesBlocks();
     },
   };
-}
-
-// `handles` is the bag of refs, values and callbacks the methods read; pass
-// it fresh on every render.
-export function useEditorTestApi(open, handles) {
-  const handlesRef = useRef(handles);
-  handlesRef.current = handles;
-  const givenRef = useRef({ itemKey: null, ids: null });
-  const testApiRef = useRef(null);
-  testApiRef.current = buildEditorTestApi(handles, () => handlesRef.current, givenRef.current);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const keys = Object.keys(testApiRef.current);
-    const target = (window.__afterframeTest = window.__afterframeTest || {});
-    for (const k of keys) target[k] = (...args) => testApiRef.current[k](...args);
-    return () => {
-      for (const k of keys) delete target[k];
-    };
-  }, [open]);
+  return Object.fromEntries(Object.entries(methods).map(([name, run]) => [name, (...args) => run(latest(), ...args)]));
 }

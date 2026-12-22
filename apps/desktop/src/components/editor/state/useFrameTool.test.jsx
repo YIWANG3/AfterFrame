@@ -41,6 +41,7 @@ vi.mock("./frameThumbnails", () => ({
   },
 }));
 
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
@@ -58,6 +59,8 @@ import { useFrameTool } from "./useFrameTool";
 const CROP = { x: 0.1, y: 0.2, width: 0.5, height: 0.6 };
 const SIZE = { width: 1100, height: 880 }; // of it, of 2200×1467
 const item = { asset_id: "a" };
+
+const hooks = testHooksInPlace();
 
 // Just enough of a document for a component that draws nothing, with canvases that
 // log what they are told.
@@ -119,7 +122,7 @@ describe("the thumbnails", () => {
     await show();
     await later(300);
     expect(tool.thumbs.size).toBe(FRAME_TEMPLATES.length);
-    expect([drawn.sets.length, tool.thumbsMade()]).toEqual([1, 1]);
+    expect([drawn.sets.length, hooks().thumbs().frame]).toEqual([1, 1]);
     expect(drawn.sets[0]).toMatchObject({ doc: props.doc, templates: FRAME_TEMPLATES, photoKey: "as it is" });
     expect(plains).toHaveLength(1);
     const small = drawn.thumbs[0];
@@ -182,14 +185,14 @@ describe("the thumbnails", () => {
       await show({ doc: edit.template(builtin(id)).doc });
       await later(300);
     }
-    expect([plains.length, tool.thumbsMade()]).toEqual([1, 1]);
+    expect([plains.length, hooks().thumbs().frame]).toEqual([1, 1]);
     await show({ doc: edit.attach(ownText({ id: "words" })).doc });
     await later(100);
     await show({ doc: edit.run((d) => mapAttached(d, (node) => ({ ...node, text: "Other words" }))).doc });
     await later(100);
     expect(plains.length).toBe(1);
     await later(100);
-    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect([plains.length, hooks().thumbs().frame]).toEqual([2, 2]);
     expect(drawn.sets[1].doc).toBe(edit.doc);
   });
 
@@ -219,7 +222,7 @@ describe("the thumbnails", () => {
     stored.profile = { author: "Someone" };
     await show({ active: true });
     await later(300);
-    expect([plains.length, tool.thumbsMade()]).toEqual([2, 2]);
+    expect([plains.length, hooks().thumbs().frame]).toEqual([2, 2]);
     expect(drawn.sets[1].profile).toEqual({ author: "Someone" });
   });
 });

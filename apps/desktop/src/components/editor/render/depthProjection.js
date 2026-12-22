@@ -83,16 +83,6 @@ export function depthPlacement({ fw, fh }, s1) {
   return affine.mul(placementForField({ fw, fh }, s1), affine.translate(-1, -1));
 }
 
-/** S1 px → the output's px, the content being its `contentRect`
- *  ({ x, y, width, height }), which is also the clip: by the corner of the
- *  crop, not on the lattice of the photo's pixels the plan draws them on. The
- *  frozen save before the plan's (testing/legacySave.js) masks with it; the
- *  plan and the preview take the plan's matrix since R4's C7. */
-export function depthMatrixForOutput({ frames, contentRect: { x, y, width, height } }) {
-  const { s3 } = frames;
-  return affine.mul(affine.translate(x, y), affine.scale(width / s3.w, height / s3.h), frames.M("S1", "S3"));
-}
-
 /** Takes away what is hidden of what is on `ctx`, and leaves all the rest as
  *  it is: outside `clip` ({ x, y, width, height }, ctx px) nothing is hidden. */
 export function applyDepthOcclusion(ctx, occlusion, placement, matrix, clip = null, quality = "high") {

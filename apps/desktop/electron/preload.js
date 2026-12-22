@@ -81,6 +81,9 @@ contextBridge.exposeInMainWorld("mediaWorkspace", {
     return () => ipcRenderer.removeListener("workspace:catalog-changed", listener);
   },
   isPackaged: ipcRenderer.sendSync("workspace:is-packaged"),
+  // The flag of the e2e launchers and of scripts/bench-editor: with it the page loads the
+  // test api (src/testHooks.js), a packaged app's too.
+  testApi: process.env.AFTERFRAME_TEST_API === "1",
   // "darwin" | "win32" | "linux": picks the window shell (main.jsx adds
   // html.platform-<name>); feature availability goes through capabilities.
   platform: process.platform,

@@ -9,11 +9,13 @@
 import { act, StrictMode, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testHooksInPlace } from "../../testing/testHooksInPlace";
 import { recorder } from "./render/testing/recordingContext";
 import { createLayerCompositor } from "./render/layerCompositor";
 import { LayerCanvas } from "./components/PlanCanvas";
 import TextCanvas, { COMPOSING_HIGHLIGHT, composingLine } from "./TextCanvas";
 
+const hooks = testHooksInPlace();
 const HTML = "http://www.w3.org/1999/xhtml";
 const ACCENT = "rgb(210, 160, 90)";
 
@@ -281,11 +283,11 @@ describe.each([false, true])("typed in on the stage (StrictMode %s)", (strict) =
   });
 
   // R5's C7f: what an agent does to the text typed in. The words each compose draws it with
-  // (the layer canvas's trace: its draft's, or its own) from `run` on.
+  // (traced: its draft's, or its own) from `run` on.
   async function drawnWith(seen, run) {
-    seen.canvasRef.current.trace(true);
+    hooks().traceLayers(seen.canvasRef.current.canvas);
     await run();
-    return seen.canvasRef.current.trace(false).composes.map(({ texts }) => texts.t ?? null);
+    return hooks().layersTraced(seen.canvasRef.current.canvas).composes.map(({ texts }) => texts.t ?? null);
   }
 
   it("taken out while it is typed in and put back as it was: up again with the document's words, which are drawn, its draft gone with it, placed by the canvas", async () => {

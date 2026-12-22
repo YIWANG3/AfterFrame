@@ -29,6 +29,7 @@ import { textFace } from "../render/layerCompositor";
 import { RESIZE_SETTLE_MS, layerDensityOf, parentCornerOf } from "../render/stageLattice";
 import { WINDOW_LIMIT, artboardDeviceBox, windowCovers, windowOf, windowPutOff } from "../render/stageWindow";
 import { useDevicePixelRatio } from "../state/useDevicePixelRatio";
+import { testHooks } from "../../../testHooks";
 import { fontLoaded } from "../fontFaces";
 
 // The camera's picture, null until it has loaded; never another camera's.
@@ -480,10 +481,6 @@ export function PlanDepthMap({ field, preview, turn, style }) {
  *  (its `fallbacks`). */
 export const LAYER_CANVAS_FALLBACKS = Object.freeze({ zoomTransform: true, holdTextResize: true });
 
-// The most composes a trace keeps (the handle's trace(), the test api's traceLayerCanvas): one
-// past it and the trace says it was cut short, and keeps no more.
-export const LAYER_TRACE_MOST = 512;
-
 // What makes a sticker's picture slow to make again: an outline, shadows, a glow (乙6); a
 // text's: shadows, a glow (pressed under it; risk 18).
 const hasEffects = (layer) => (layer.outlineWidth || 0) > 0 || !!layer.shadow || !!layer.glow;
@@ -551,17 +548,12 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *               width not yet applied: a zoom), all of it held, nothing made; turned true,
  *               made at its size at once
  *   fallbacks   LAYER_CANVAS_FALLBACKS, or others in a unit test
- *   ref         gets { canvas, stats(), trace(on), draft(id, text, from) }: stats() is
+ *   ref         gets { canvas, stats(), draft(id, text, from) }: stats() is
  *               getLayerCanvas's (`view`: the output's box as it is drawn, on the page, css
  *               px; `target`: that box as it was composed, in the canvas's px; not settled
  *               while `settled` is false); draft() the words typed in text
  *               `id` drawn now (null: the document's again; `from` as the compositor's
- *               setDraft has it); trace(true)
- *               writes down each compose from then on (up to LAYER_TRACE_MOST), trace(false)
- *               stops and returns { composes, cut }: [{ rasters, held, sizes, texts, time }]
- *               (held: true for all; sizes: a text's fontSize, a sticker's scale, by id;
- *               texts: the words each text was drawn with, its draft's or its own; time: when,
- *               performance.now(), the clock what is held is timed by), and whether more came
+ *               setDraft has it)
  */
 export function LayerCanvas({
   compositor, nodes, rect, size, depth = null, wholePx = false, typed = null, typedBox = null, resizing = null, pictures,
@@ -586,8 +578,6 @@ export function LayerCanvas({
   // When each node's size last changed, for those held while it does: id → [size, at].
   const sizes = useRef(new Map());
   const loading = useRef(new Set());
-  // The composes written down while traced (trace()), or null.
-  const traceRef = useRef(null);
 
   function placeOf() {
     const canvas = canvasRef.current;
@@ -720,24 +710,24 @@ export function LayerCanvas({
       field: depth.field, feather: depth.feather, placement: depth.placement, ...depthOnTarget(depth, depth.planSize, view.width, view.height),
     };
     // `now`: the clock the compositor's still rule counts by (R5's C6), this draw's.
-    const { rasters } = compositor.compose(ctx, nodes, {
+    compositor.compose(ctx, nodes, {
       ...view, area: { x: 0, y: 0, width: canvas.width, height: canvas.height }, depth: depthOn, hold,
       panning: now < timers.current.panUntil, editing: typed, now,
     });
-    const { queued, waiting, nodes: drawn, drafts, stillIn = 0 } = compositor.stats();
+    const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters } = compositor.stats();
     // A piece waits for what it needs to stand still (R5's C6): drawn again once it has, or
     // once what is held is no longer, the later (`later` keeps one timer).
     if (stillIn > 0) later(Math.max(stillIn, timers.current.heldUntil - now));
-    const trace = traceRef.current;
-    if (trace && trace.composes.length >= LAYER_TRACE_MOST) trace.cut = true;
-    else if (trace) {
-      trace.composes.push({
-        rasters, held: hold === true ? true : hold ? [...hold] : null,
-        sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
-        texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
-        time: now,
-      });
-    }
+    // Written down for a test that traces this canvas: the pictures made so far, what was
+    // held (true: all), each node's size by id (a text's fontSize, a sticker's scale), the
+    // words each text was drawn with (its draft's or its own), and when, by the clock what is
+    // held is timed by.
+    testHooks()?.layersComposed(canvas, () => ({
+      rasters, held: hold === true ? true : hold ? [...hold] : null,
+      sizes: Object.fromEntries(nodes.map(({ id, layer }) => [id, layer.type === "sticker" ? layer.scale : layer.fontSize ?? null])),
+      texts: Object.fromEntries(nodes.filter(({ layer }) => layer.type === "text").map(({ id, layer }) => [id, drafts[id] ?? layer.text])),
+      time: now,
+    }));
     drawnRef.current = {
       width: view.width, dpr, view, place: place.key, density: place.density, nodes, depth, typed, wholePx, transformed: null,
     };
@@ -845,11 +835,6 @@ export function LayerCanvas({
     get canvas() { return canvasRef.current; },
     draft(id, text, from = null) {
       latest.current?.draft(id, text, from);
-    },
-    trace(on) {
-      const was = traceRef.current;
-      traceRef.current = on ? { composes: [], cut: false } : null;
-      return on ? undefined : was ?? { composes: [], cut: false };
     },
     stats() {
       const canvas = canvasRef.current;

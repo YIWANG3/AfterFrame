@@ -17,7 +17,7 @@ import { paint } from "../../../src/components/editor/render/executors/canvas2d"
 import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
 import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
 import {
-  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, lutPoolInfo, onLutReplaced,
+  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, onLutReplaced,
   releaseLutWorkers, thumbnailConcurrency,
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
@@ -66,12 +66,11 @@ function errorCode(error) {
 // and `flipY` turn the graded preview like the photo, and with `freeAngle` and
 // `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
 // preview, if there is one (useRoiRaster), and is not graded while the pointer
-// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`);
-// `sourcePath` is only reported by the test api.
+// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
 export function useLutTool({
   open, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
-  freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null, sourcePath = null,
+  freeAngle = 0, normalizedCrop = null, roi = null, roiBusy = false, viewTransform = null,
   apply, record, pushToast,
 }) {
   const { t } = useTranslation("lut");
@@ -626,39 +625,12 @@ export function useLutTool({
     return out;
   }, [library, query, view.filter, view.hideLog]);
 
-  // ── test backdoor (editorTestApi.js spreads this into window.__afterframeTest)
-  const testApi = {
-    getLutState: () => ({
-      lut: editorStateRef.current.lut,
-      // Graded with the LUT chosen now, by its file as the library has it (a switch,
-      // or another file in its place, shows the previous one until the new grade lands).
-      gradedReady: !!gradedTransformed && gradedId === editorStateRef.current.lut?.id && gradedRevision === revisionOf(gradedId),
-      grading,
-      base,
-      sourcePath,
-      library: library
-        ? {
-            ...library,
-            luts: library.luts.map((l) => ({
-              id: l.id, name: l.name, group: l.group, source: l.source, log: l.log, error: l.error,
-            })),
-          }
-        : null,
-      errors,
-      pool: lutPoolInfo(),
-    }),
-    refreshLuts: async () => {
-      const next = await refresh();
-      return next?.luts?.length ?? 0;
-    },
-  };
-
   return {
     library, loading, importing, query, setQuery, groups, errors,
     refresh, select, browseTo, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
     gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing,
-    gradedTransformed, shown, strength, base, grader, versionOf, testApi,
+    gradedTransformed, shown, strength, base, grader, versionOf,
     gradedRoi, gradeCurrent, whenGraded,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,
   };

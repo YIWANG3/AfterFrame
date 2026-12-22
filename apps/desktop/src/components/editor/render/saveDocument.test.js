@@ -21,9 +21,9 @@ vi.mock("../../../api", () => ({ default: api }));
 const encodeCanvas = vi.hoisted(() => vi.fn(async () => "bytes"));
 vi.mock("./encodeCanvas", () => ({ encodeCanvas }));
 
-const { saveDocument, traceNextSave } = await import("./saveDocument");
-const { setCanvasAreaLimit } = await import("./canvasLimit");
-const { LayerTooLarge, setLayerCanvasLimit } = await import("./layerCut");
+const { saveDocument } = await import("./saveDocument");
+const { LayerTooLarge } = await import("./layerCut");
+const { testHooksInPlace } = await import("../../../testing/testHooksInPlace");
 const { photoOf } = await import("../doc/commands");
 const { createTransition } = await import("../doc/transition");
 const { OverwriteRefused } = await import("../overwriteRefused");
@@ -43,6 +43,8 @@ const { boxToPx } = await import("../../../../shared/editGeometry.mjs");
 const { windowsOf } = await import("../../../../shared/splitGeometry.mjs");
 const { edgeGroups } = await import("./testing/saveCorpus");
 const { framed } = await import("../doc/testing/boardEdit");
+
+const hooks = testHooksInPlace();
 
 // A 1200 × 800 photo cropped to 840 × 640, as is (`bare`), with a text, with a LUT.
 const bare = sourceGroups().read().find(({ name }) => name === "source/changed-bare");
@@ -250,7 +252,7 @@ describe("a document with more on it than the photo", () => {
       encoded = [canvas.width, canvas.height];
       return "bytes";
     });
-    setCanvasAreaLimit(200_000);
+    hooks().setCanvasAreaLimit(200_000);
     const saved = await saveDocument(text.doc, envOf(text), AS);
     const { width, height } = saved;
     expect(saved).toMatchObject({ route: "canvas", smaller: { w: width, h: height } });
@@ -297,7 +299,7 @@ describe("a document with more on it than the photo", () => {
     expect(largest()).toBeGreaterThan(w * h); // the photo turned whole, at its own pixels
     for (const limit of [Math.floor(w * h * 0.5), w * h]) {
       r.log.length = 0;
-      setCanvasAreaLimit(limit);
+      hooks().setCanvasAreaLimit(limit);
       const saved = await saveDocument(entry.doc, envOf(entry), AS);
       expect(saved.width * saved.height).toBeLessThanOrEqual(limit);
       expect(largest()).toBeLessThanOrEqual(limit);
@@ -308,7 +310,7 @@ describe("a document with more on it than the photo", () => {
     }
     // Where the file fits, written over the photo all the same: it is the photo's own size.
     r.log.length = 0;
-    setCanvasAreaLimit(w * h);
+    hooks().setCanvasAreaLimit(w * h);
     expect(await saveDocument(entry.doc, envOf(entry), OVER)).toMatchObject({ route: "canvas", width: w, height: h, smaller: null });
     expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
     expect(largest()).toBeLessThanOrEqual(w * h);
@@ -325,7 +327,7 @@ describe("a document with more on it than the photo", () => {
       const { width: w, height: h } = await saveDocument(doc, envOf({ ...entry, doc }), AS);
       const limit = Math.floor(w * h * 0.5);
       r.log.length = 0;
-      setCanvasAreaLimit(limit);
+      hooks().setCanvasAreaLimit(limit);
       const saved = await saveDocument(doc, envOf({ ...entry, doc }), AS);
       expect(saved.width * saved.height, `blur ${blur}`).toBeLessThanOrEqual(limit);
       expect(largest(), `blur ${blur}`).toBeLessThanOrEqual(limit);
@@ -343,7 +345,7 @@ describe("a document with more on it than the photo", () => {
       return canvas;
     });
     r.log.length = 0;
-    setCanvasAreaLimit(Math.floor(w * h * 0.5));
+    hooks().setCanvasAreaLimit(Math.floor(w * h * 0.5));
     const saved = await saveDocument(graded.doc, envOf(graded, { grade }), AS);
     expect(saved).toMatchObject({ route: "canvas", smaller: { w: saved.width, h: saved.height } });
     expect(r.log.filter(([, method, source]) => method === "drawImage" && source === "photo")).toHaveLength(1);
@@ -352,14 +354,14 @@ describe("a document with more on it than the photo", () => {
   });
 
   it("past what a canvas draws is not written over the photo, but the photo turned and cut is, whole", async () => {
-    setCanvasAreaLimit(200_000);
+    hooks().setCanvasAreaLimit(200_000);
     await expect(saveDocument(text.doc, envOf(text), OVER)).rejects.toThrow("too large");
     expect(api.overwriteOriginal).not.toHaveBeenCalled();
     expect(encodeCanvas).not.toHaveBeenCalled();
     // The main process's: of the file, at its own size.
-    setCanvasAreaLimit(200_000);
+    hooks().setCanvasAreaLimit(200_000);
     expect(await saveDocument(bare.doc, envOf(bare), AS)).toMatchObject({ route: "sharp", width: 840, height: 640, smaller: null });
-    setCanvasAreaLimit(200_000);
+    hooks().setCanvasAreaLimit(200_000);
     expect(await saveDocument(bare.doc, envOf(bare), OVER)).toMatchObject({ route: "sharp", smaller: null });
     expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
     expect(encodeCanvas).not.toHaveBeenCalled();
@@ -457,12 +459,12 @@ describe("a document saved at a size in px", () => {
 describe("the steps of a save", () => {
   it("are said of the next save, the cut among them, and of no other", async () => {
     const steps = [];
-    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
+    hooks().traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
     await saveDocument(text.doc, envOf(text), AS);
     expect(steps).toEqual(["start", "fonts loaded", "decoded", "cut", "composed", "encoded", "written"]);
     await saveDocument(bare.doc, envOf(bare), AS);
     expect(steps).toHaveLength(7);
-    traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
+    hooks().traceNextSave((step) => steps.push(step.replace(/ \+\d+ms$/, "")));
     await saveDocument(bare.doc, envOf(bare), AS);
     expect(steps.slice(7)).toEqual(["start"]);
   });
@@ -775,7 +777,7 @@ describe("a photo drawn into its place in one go", () => {
     const { sid } = photoOf(doc).source;
     largest = 0;
     file = null;
-    if (limit) setCanvasAreaLimit(limit);
+    if (limit) hooks().setCanvasAreaLimit(limit);
     await saveDocument(doc, {
       layout,
       sources: { [sid]: { picture: ramps(), pixelPath: "/photos/photo.jpg", version: null } },
@@ -1090,7 +1092,7 @@ describe("the artboard's slices", () => {
   it("past what a canvas draws are cut of the artboard drawn as large as one draws, and say so", async () => {
     const { doc, env } = slicedOf(text, 3);
     const { region } = resolveSlices(doc, env.layout);
-    setCanvasAreaLimit(200_000);
+    hooks().setCanvasAreaLimit(200_000);
     const saved = await saveDocument(doc, env, { slices: { savePaths: PATHS(3) } });
     const { board } = saved;
     expect(board.w * board.h).toBeLessThanOrEqual(200_000);
@@ -1141,14 +1143,14 @@ describe("the artboard's slices", () => {
   // the e2e's backdoor): the save fails with LayerTooLarge, and nothing is written, as Save
   // As, over the photo or as slices (drawn once, before the first panel).
   it("with a layer too large to draw are not written, nor is the file or the photo", async () => {
-    setLayerCanvasLimit(1000);
+    hooks().setLayerCanvasLimit(1000);
     try {
       const { doc, env } = slicedOf(text, 3);
       await expect(saveDocument(doc, env, { slices: { savePaths: PATHS(3) } })).rejects.toBeInstanceOf(LayerTooLarge);
       await expect(saveDocument(text.doc, envOf(text), AS)).rejects.toBeInstanceOf(LayerTooLarge);
       await expect(saveDocument(text.doc, envOf(text), OVER)).rejects.toBeInstanceOf(LayerTooLarge);
     } finally {
-      setLayerCanvasLimit(null);
+      hooks().setLayerCanvasLimit(null);
     }
     expect(encodes).toEqual([]);
     expect(api.saveImage).not.toHaveBeenCalled();

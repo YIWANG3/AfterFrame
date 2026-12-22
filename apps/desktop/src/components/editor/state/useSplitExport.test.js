@@ -11,9 +11,12 @@ vi.mock("../../../components/confirm", () => dialog);
 vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { LayerTooLarge } from "../render/layerCut";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useSplitExport } from "./useSplitExport";
+
+const hooks = testHooksInPlace();
 
 const PHOTO = "/photos/a.jpg";
 const panel = (left) => ({ left, top: 0, width: 40, height: 60 });
@@ -175,19 +178,19 @@ describe("a split export", () => {
 
   it("is recorded for the e2e backdoor, and forgotten as another begins: one that fails leaves none, and says so", async () => {
     const host = mount();
-    expect(host.result.lastExportRef.current).toBe(null);
+    expect(hooks().lastSplitExport()).toBe(null);
     await host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(host.result.lastExportRef.current).toEqual({
+    expect(hooks().lastSplitExport()).toEqual({
       route: "sharp", paths: ["/out/a_split_01.jpg", "/out/a_split_02.jpg"], windows: WINDOWS, board: { w: 80, h: 60 }, smaller: null,
     });
     let fail;
     writeSlices = vi.fn(() => new Promise((resolve, reject) => { fail = reject; }));
     const exporting = host.result.exportSplit({ outputDir: "/out", subfolder: false });
-    expect(host.result.lastExportRef.current).toBe(null); // while it runs
+    expect(hooks().lastSplitExport()).toBe(null); // while it runs
     await settled();
     fail(new Error("disk full"));
     expect(await exporting).toBe(null);
-    expect(host.result.lastExportRef.current).toBe(null);
+    expect(hooks().lastSplitExport()).toBe(null);
     expect(toasts.at(-1)).toEqual(expect.objectContaining({ title: "split.failed", message: "disk full" }));
   });
 
@@ -199,7 +202,7 @@ describe("a split export", () => {
     });
     const host = mount();
     expect(await host.result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
-    expect(host.result.lastExportRef.current).toBe(null);
+    expect(hooks().lastSplitExport()).toBe(null);
     expect(toasts).toEqual([expect.objectContaining({ title: "split.failed", message: "overlay.layerTooLargeFullSize" })]);
     expect(joined).toEqual([]);
   });

@@ -4,25 +4,16 @@
 // (Electron 43.2.0, probed 2026-12-05). A save drawn on one is drawn smaller than that
 // instead (saveDocument.js), or not at all where it is to go over the photo.
 
+import { testHooks } from "../../../testHooks";
+
 export const CANVAS_MAX_AREA = 16384 * 16384;
 export const CANVAS_MAX_EDGE = 65535;
 /** Chromium's limit, as takeCanvasLimit gives it. */
 export const CANVAS_LIMIT = Object.freeze({ area: CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE });
 
-// The e2e backdoor's (window.__afterframeTest.setCanvasAreaLimit): the area the next save
-// takes for the limit, so that a spec need not make a photo of 268 million pixels.
-let nextArea = null;
-
-export function setCanvasAreaLimit(area) {
-  if (!(Number.isInteger(area) && area > 0)) throw new RangeError(`setCanvasAreaLimit: ${area} is no number of pixels`);
-  nextArea = area;
-}
-
-/** The limit a save goes by, { area, edge }: the backdoor's area, once, where it set one. */
+/** The limit a save goes by, { area, edge }: a test's area, once, where one set it. */
 export function takeCanvasLimit() {
-  const area = nextArea ?? CANVAS_MAX_AREA;
-  nextArea = null;
-  return { area, edge: CANVAS_MAX_EDGE };
+  return { area: testHooks()?.takeCanvasArea() ?? CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE };
 }
 
 /** Whether a canvas { w, h } is drawn under `limit` (takeCanvasLimit's). */

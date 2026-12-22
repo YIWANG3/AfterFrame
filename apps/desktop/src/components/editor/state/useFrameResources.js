@@ -6,12 +6,13 @@
 
 import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { testHooks } from "../../../testHooks";
 import { valueEquals } from "../../../../shared/editDocument.mjs";
-import { createFrameResources } from "../doc/frameResources";
+import { RESOURCE_KINDS as KINDS, createFrameResources } from "../doc/frameResources";
 import { FRAME_FONTS } from "../frameTemplates";
 import { loadLogoRegistry, subscribeBrandLogos } from "../render/brandLogos";
 import { brandIdForExif, cameraNamesFor, mineFor } from "../render/frameLogos";
-import { RESOURCE_KINDS as KINDS, frameLoaders } from "./frameLoaders";
+import { frameLoaders } from "./frameLoaders";
 
 export { loadedFonts } from "./frameLoaders";
 
@@ -223,7 +224,6 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
   // Had once for the photo (and failed once: it is drawn without it, as today). What
   // comes is told to whoever subscribed, by its kinds, a task later, when all that came
   // with it has settled. A font is told only where one was not loaded before.
-  const holdsRef = useRef({}); // kind → ms | "fail", for the tests
   const blobsRef = useRef(blobs);
   blobsRef.current = blobs;
   const listenersRef = useRef(new Set());
@@ -245,9 +245,8 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
     };
     const resources = createFrameResources({
       load: Object.fromEntries(KINDS.map((kind) => [kind, async (item) => {
-        const hold = holdsRef.current[kind];
-        if (hold === "fail") throw new Error(`The test held ${kind} back`);
-        if (hold) await new Promise((resolve) => { setTimeout(resolve, hold); });
+        const held = testHooks()?.heldBack(kind);
+        if (held) await held;
         const value = await load[kind](item);
         if (value != null) came.add(kind);
         return value;
@@ -276,12 +275,5 @@ export function useFrameResources({ active, needed = false, item, photoKey = ite
       && userTemplates === userTemplatesRef.current && logos === logosRef.current,
     /** Until the reads under way are done, however they end. */
     whenLoaded: () => Promise.allSettled([detailRef.current, userDataRef.current, logosPromiseRef.current]),
-    /** For the tests: what of `kind` is asked for from now on comes `ms` late, or fails
-     *  ("fail"); null, as it comes. */
-    hold(kind, how) {
-      if (!KINDS.includes(kind)) throw new RangeError(`No such resource: ${kind}`);
-      if (how !== null && how !== "fail" && !(Number.isFinite(how) && how >= 0)) throw new RangeError(`Hold ${kind} for ms, "fail" or null`);
-      holdsRef.current = { ...holdsRef.current, [kind]: how };
-    },
   };
 }

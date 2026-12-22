@@ -167,10 +167,12 @@ export function textFace(layer) {
  *   now: the clock of the budget
  *   pieces: a node past maxSide or maxPixels drawn as a piece of the view over its stand-in
  *     (R5's C6, above), not the whole at the density it fits at, stretched; the stage's
+ *   counts: what it has done so far is added up in, for a test (testHooks' layerCounts); not
+ *     counted without
  */
 export function createLayerCompositor({
   pictures = new Map(), budgetMs = 6, maxBytes = LAYER_CACHE_BYTES, maxSide = MAX_CANVAS_EDGE, maxPixels = MAX_CANVAS_PIXELS,
-  isLoaded = fontLoaded, now = () => performance.now(), pieces = false,
+  isLoaded = fontLoaded, now = () => performance.now(), pieces = false, counts = null,
 } = {}) {
   const kept = new Map(); // key → entry, used least lately first
   // Entries out of `kept` (made before their face had loaded) still drawn from until a node
@@ -190,7 +192,6 @@ export function createLayerCompositor({
   // Where the target last was on ctx, and when it last moved there at the same size.
   let lastView = null;
   let movedAt = -Infinity;
-  let pieceRasters = 0, standInRasters = 0;
   // Sticker path → generation, of a path that has a number (pathIds) only.
   const generations = new Map();
   // Sticker path → a number of its own, what the keys have of it: a handwriting's path is a
@@ -204,7 +205,7 @@ export function createLayerCompositor({
   const fields = new WeakMap(); // depth field → a number of its own
   let fieldCount = 0;
   let measuring = null;
-  let draws = 0, rasters = 0, occlusionBuilds = 0, bytes = 0, serials = 0;
+  let bytes = 0, serials = 0;
   // Of the last compose (stats'); as if none, once everything is let go of.
   const noneComposed = () => ({ settled: true, overBudget: false, nodes: [], waiting: [], queued: 0, stillIn: 0, margin: null });
   let last = noneComposed();
@@ -212,6 +213,13 @@ export function createLayerCompositor({
   // of a px (a pan going on): not settled.
   let offPhase = false;
   let releasing = null;
+
+  // A picture made; `kind`, one of those counted apart (a piece, a stand-in).
+  function counted(kind = null) {
+    if (!counts) return;
+    counts.rasters += 1;
+    if (kind) counts[kind] += 1;
+  }
 
   // ── What is kept ──────────────────────────────────────────────────────────
 
@@ -523,7 +531,7 @@ export function createLayerCompositor({
           record.drawn = true;
         }
       }
-      if (record.drawn) draws += 1;
+      if (counts && record.drawn) counts.draws += 1;
     }
     // What was retired and not drawn from now; then, past the budget, those used least lately
     // first, none of those drawn now nor those near that it has room for.
@@ -551,7 +559,7 @@ export function createLayerCompositor({
     const ready = (item) => (item.cut ? item.covered && !wantsStandIn(item) : !!item.entry);
     const settled = !waiting.length && seen.every(ready) && !offPhase && stillIn === 0;
     last = { settled, overBudget, nodes: report, waiting, queued: queue.length - made, stillIn, margin };
-    return { draws, rasters, settled };
+    return { ...(counts && { draws: counts.draws, rasters: counts.rasters }), settled };
 
     // The density an item is made at (`W`, or the cap's where its picture would be past
     // it), its key, its picture if kept, where it draws on ctx, its bytes, whether seen.
@@ -815,8 +823,7 @@ export function createLayerCompositor({
       releaseCanvasImage(raster.picture);
       raster.picture = null;
     }
-    rasters += 1;
-    standInRasters += 1;
+    counted("standInRasters");
     const face = faceToCome(layer);
     return keep(item.standInKey, {
       serial: ++serials, raster, W: d, measured: null, baseline: pictureBox(layer, d, { measured: head.measured, picture: item.picture, layout: "exact" }).baseline,
@@ -846,8 +853,7 @@ export function createLayerCompositor({
         x: (s.at.x - s.pad) * f - glyph.at.x - need.x, y: (s.at.y - s.pad) * f - glyph.at.y - need.y + dy, width: (s.effects.width / s.k) * f, height: (s.effects.height / s.k) * f,
       });
     }
-    rasters += 1;
-    pieceRasters += 1;
+    counted("pieceRasters");
     const had = pieceOf.get(id);
     if (had && kept.get(had.key) === had) forget(had.key);
     const key = JSON.stringify(["piece", id, item.key]);
@@ -921,7 +927,7 @@ export function createLayerCompositor({
       releaseCanvasImage(raster.picture);
       raster.picture = null;
     }
-    rasters += 1;
+    counted();
     // A text made before its face had loaded: made again at fontsLoaded once it has.
     const face = faceToCome(layer);
     return keep(item.key, {
@@ -1080,7 +1086,7 @@ export function createLayerCompositor({
     const block = drawOn(c, ox, oy);
     const hid = hiddenBy(layer, view);
     occludeOn(c, hid, ox, oy);
-    occlusionBuilds += 1;
+    if (counts) counts.occlusionBuilds += 1;
     return keep(okey, {
       occluded: true, key: okey, of, canvas, x: x0, y: y0, width: x1 - x0, height: y1 - y0, from: [view.x, view.y], cut, block, bytes: bytesOf(canvas), released: false,
     });
@@ -1105,21 +1111,21 @@ export function createLayerCompositor({
 
   // Past the cap (R5's C6): the pieces and stand-ins kept and their bytes, the smallest
   // margin of a piece drawn in the last compose, how long until a piece waiting to be still
-  // may be made (ms of `view.now`), and how many of each were made so far.
+  // may be made (ms of `view.now`), and how many of each were made so far (`counts`).
   function piecesStats() {
     const of = (which) => [...kept.values()].filter((entry) => entry[which]);
     const sum = (entries) => entries.reduce((total, entry) => total + entry.bytes, 0);
     const [made, standIns] = [of("piece"), of("standIn")];
     return {
       pieces: made.length, pieceBytes: sum(made), standIns: standIns.length, standInBytes: sum(standIns), margin: last.margin,
-      stillIn: last.stillIn, pieceRasters, standInRasters,
+      stillIn: last.stillIn, ...(counts && { pieceRasters: counts.pieceRasters, standInRasters: counts.standInRasters }),
     };
   }
 
   return {
     compose,
-    /** What it has done and holds: the nodes drawn and the pictures made so far, the
-     *  occluded pictures made, the bytes kept; of the last compose, whether it was settled
+    /** What it has done (`counts`: the nodes drawn and the pictures made so far, the
+     *  occluded pictures made) and holds: the bytes kept; of the last compose, whether it was settled
      *  and over budget, the stickers it waits for, how many it had yet to make (`queued`:
      *  none held), and each node (whether drawn, at what density, behind the subject, from a
      *  picture of before; where its block went on ctx, `box`, and about what place, `at`,
@@ -1128,7 +1134,8 @@ export function createLayerCompositor({
      *  stickers' paths it holds (`paths`: with a number or a generation, or waited for at
      *  the last compose; a handwriting's is a data: URL of megabytes). */
     stats: () => ({
-      draws, rasters, occlusionBuilds, bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
+      ...(counts && { draws: counts.draws, rasters: counts.rasters, occlusionBuilds: counts.occlusionBuilds }),
+      bytes, settled: last.settled, overBudget: last.overBudget, waiting: last.waiting,
       queued: last.queued, nodes: last.nodes, drafts: Object.fromEntries([...drafts].map(([id, { text }]) => [id, text])),
       provisional: [...kept.values()].filter((entry) => entry.provisional).length,
       // Counted when read (a test's): not at each draw.

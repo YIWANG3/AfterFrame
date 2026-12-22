@@ -1,16 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { CANVAS_MAX_AREA, CANVAS_MAX_EDGE, fitFactor, fitsCanvas, setCanvasAreaLimit, takeCanvasLimit } from "./canvasLimit";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
+import { CANVAS_MAX_AREA, CANVAS_MAX_EDGE, fitFactor, fitsCanvas, takeCanvasLimit } from "./canvasLimit";
 
 const CHROMIUM = { area: 16384 * 16384, edge: 65535 };
 
 describe("the canvas's limit", () => {
-  it("is Chromium's area and edge, but where the backdoor set another area for one save", () => {
+  const hooks = testHooksInPlace();
+
+  it("is Chromium's area and edge, but where a test set another area for one save", () => {
     expect(takeCanvasLimit()).toEqual(CHROMIUM);
     expect({ area: CANVAS_MAX_AREA, edge: CANVAS_MAX_EDGE }).toEqual(CHROMIUM);
-    setCanvasAreaLimit(1_000_000);
+    hooks().setCanvasAreaLimit(1_000_000);
     expect(takeCanvasLimit()).toEqual({ area: 1_000_000, edge: 65535 });
     expect(takeCanvasLimit()).toEqual(CHROMIUM);
-    for (const wrong of [0, -1, 2.5, "1000", null]) expect(() => setCanvasAreaLimit(wrong)).toThrow(RangeError);
+    for (const wrong of [0, -1, 2.5, "1000", null]) expect(() => hooks().setCanvasAreaLimit(wrong)).toThrow(RangeError);
     expect(takeCanvasLimit()).toEqual(CHROMIUM);
   });
 

@@ -62,7 +62,5 @@ export function useStickerTool({ itemKey = null, source = null, previewSource = 
     cropped: !!geometry && isCropped(geometry),
     ready: !!geometry && !!source,
     renderInput,
-    // Test backdoor (editorTestApi.js spreads it into window.__afterframeTest).
-    testApi: { getStickerSelection: () => region },
   };
 }

@@ -17,7 +17,7 @@ import TextCanvas from "./editor/TextCanvas";
 import { useFrameTool } from "./editor/state/useFrameTool";
 import { useFramePlacement } from "./editor/state/useFramePlacement";
 import { keyOfElement, useInstanceEdits } from "./editor/state/useInstanceEdits";
-import { useEditorTestApi } from "./editor/editorTestApi";
+import { testHooks } from "../testHooks";
 import { getSourceDimensions, buildTransformedCanvas } from "./editor/render/canvasHelpers";
 import { savedEdit } from "./editor/render/saveArgs";
 import { layerDrawer } from "./editor/render/drawLayers";
@@ -167,10 +167,13 @@ function planPhotoOn(rect, plan) {
 // macOS the photo is decoded already when the editor opens it, and in the app the worker
 // came later and higher: a 100 MP photo cropped to 30 % ready in about 430 ms against 330,
 // the renderer's peak about 920 MB against 600 to 820 (C5's S1, without the main thread's
-// 300 ms task). The web build and Windows have never had it. The test api turns it on
-// for a spec (setSplitBlockDecode), which holds that way to the file where it can run.
+// 300 ms task). The web build and Windows have never had it. A spec turns it on
+// (setSplitBlockDecode), and holds that way to the file where it can run.
 const BLOCK_DECODE_PLATFORMS = new Set();
-const splitBlockDecoder = (forced = false) => ((forced || BLOCK_DECODE_PLATFORMS.has(api.platform)) && canDecodeBlocks() ? decodeBlock : null);
+function splitBlockDecoder() {
+  const wanted = BLOCK_DECODE_PLATFORMS.has(api.platform) || testHooks()?.splitBlockDecode();
+  return wanted && canDecodeBlocks() ? decodeBlock : null;
+}
 
 // A picture's own pixels, { w, h }, or null before there is one.
 function sizeOfSource(source) {
@@ -193,16 +196,9 @@ export default function EditorOverlay({
   const presets = useExportPresets();
   const preset = api.can("fileSystem") ? presets.preset : null;
   const fileSaveFolder = api.can("fileSystem") ? folderJoin.folder : null;
-  // How many times the photo's picture on the stage was drawn, and how long the last
-  // draw took: each PlanCanvas of the stage's (the test api's getPlanCanvas, which the
-  // benchmarks read); and the framed artboard's window past its caps apart (R5's C6).
-  const planDrawsRef = useRef({ draws: 0, lastDrawMs: null, windowDraws: 0, lastWindowMs: null });
-  const countPlanDraw = useCallback((ms, which) => {
-    const was = planDrawsRef.current;
-    planDrawsRef.current = which === "window"
-      ? { ...was, windowDraws: was.windowDraws + 1, lastWindowMs: ms }
-      : { ...was, draws: was.draws + 1, lastDrawMs: ms };
-  }, []);
+  // Told of each draw of the photo's picture on the stage, and how long it took (the test
+  // api's getPlanCanvas, which the benchmarks read); none in the product.
+  const countPlanDraw = testHooks()?.planDrawn;
   // The stage's picture of the photo (PlanCanvas), whichever is mounted, for the test api.
   const planCanvasRef = useRef(null);
   const editorRootRef = useRef(null);
@@ -381,7 +377,7 @@ export default function EditorOverlay({
     setMapVisible: setDepthMapVisible,
     compute: handleComputeDepth,
     clear: handleClearDepth,
-    adoptField: adoptDepthField,
+    adopting: depthAdopting,
   } = useSceneDepth({ open, itemKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
 
   // Decoded sticker images for the layer renderer — the editor core's: layers
@@ -402,7 +398,7 @@ export default function EditorOverlay({
   // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
   // zoom.
   const layerCompositorRef = useRef(null);
-  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache, pieces: true });
+  layerCompositorRef.current ??= createLayerCompositor({ pictures: stickerImageCache, pieces: true, counts: testHooks()?.layerCounts() });
   const layerCompositor = layerCompositorRef.current;
   useEffect(() => {
     if (!open) layerCompositor.release();
@@ -848,7 +844,7 @@ export default function EditorOverlay({
     open, active: tool === "lut", previewSource, editorStateRef, lut: editorState.lut,
     // No thumbnails of the camera's JPEG only to throw them away.
     base: lutSource.base, baseReady: !lutSource.rendering,
-    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform: artboardView, sourcePath,
+    discreteRotationDeg, flipX, flipY, freeAngle, normalizedCrop, roi, roiBusy, viewTransform: artboardView,
     apply: applyState, record: recordState, pushToast,
   });
 
@@ -878,16 +874,12 @@ export default function EditorOverlay({
   });
   const bgPalette = useSettledPalette(frameAtHand, plain.palette);
   // The photo's row's picture in the layers panel (layers/PhotoThumb.jsx), made from it as
-  // the Frame tool's thumbnails are, again for another key; and how many were drawn (the
-  // test backdoor's getLayerThumbsMade).
-  const layerThumbsMadeRef = useRef(0);
+  // the Frame tool's thumbnails are, again for another key; a test counts those drawn.
   const photoThumb = {
     key: plain.key,
     ready: plain.ready,
     make: plain.draw,
-    onDrawn: () => {
-      layerThumbsMadeRef.current += 1;
-    },
+    onDrawn: testHooks()?.layerThumbMade,
   };
   // The size a template is laid out on.
   const contentDims = useMemo(
@@ -1094,14 +1086,13 @@ export default function EditorOverlay({
   // The artboard drawn for the split tool's stage and its panels' thumbnails, by the plan
   // the panels are cut by (useSplitPicture). What it is drawn with is buildSave's.
   const splitPictures = useMemo(() => layerDrawer(stickerImageCache), [stickerImageCache]);
-  const [splitDecode, setSplitDecode] = useState(() => splitBlockDecoder());
   const splitPicture = useSplitPicture({
     open, active: tool === "split", doc: edit.doc, layout: editLayout, box: splitBox,
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, preview: previewSource, source: sourceImage,
     env: {
       depth: depthField, grade: lutTool.grader, lutVersion: lutTool.versionOf, pictures: splitPictures, blobs,
       measure: layoutMeasureRef.current, pictureSize: layoutEnvRef.current?.pictureSize,
-      palette: plain.palette, roi: keptRoi, decodeBlock: splitDecode,
+      palette: plain.palette, roi: keptRoi, decodeBlock: splitBlockDecoder(),
     },
   });
   const splitExportRef = useRef(null);
@@ -1342,10 +1333,11 @@ export default function EditorOverlay({
     command: documentCommand, setSelectedIds, setTool, pushToast, t, inTurn: frameTurns.take, locked: layersLocked,
   });
 
-  // e2e backdoor (editorTestApi.js): the handles are passed fresh each render.
-  useEditorTestApi(open, {
+  // What the test api's methods read (editorTestApi.js), this render's: none in the product.
+  const testBagRef = useRef(null);
+  testBagRef.current = testHooks() && {
     executeSaveRef, previewSource, resetItemRef, itemKey, baseSnapshotRef, sourceImageRef,
-    addTextLayer, commitLayers, adoptDepthField, layers, tool, setTool, panel, t, layersLocked,
+    addTextLayer, commitLayers, depthAdopting, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
     edit, editRef, layoutRef, getDocumentProblems, command: documentCommand,
@@ -1353,34 +1345,30 @@ export default function EditorOverlay({
     cropRect, displayLayers, selectedIds, historyIndexRef, historyRef,
     imageRect, screenOutputRect, screenOutputView, viewTransform: shownTransform, placement, viewportSize,
     stageRect, stageLattice: latticeOn ? { W: stageView.plan?.size?.w ?? null, H: stageView.plan?.size?.h ?? null, density: layerDensityOf(viewportSize, dpr), exact: !!stageRect?.exact, windowed: !!stageRect?.windowed, settled: stageSettled, width: stageW } : null,
-    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layerThumbsMadeRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
+    commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
     orderLayers: (parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids)),
     stepLayers: stepRows,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
-    // What renderPreviewAt draws from, as the stage does, and getPlanCanvas's count; with
-    // `layers`, the stickers' pictures and the depth field a save draws them with.
-    stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null, planDrawsRef,
+    // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
+    // pictures and the depth field a save draws them with.
+    stageDraft, palette: plain.palette, contentDims, planCamera: mockupAsset ? camera : null,
     stickerImageCache, depthField,
     // getLayerCanvas and getLayerMask (R5's C4): the stage's layer canvas, and its compositor,
     // which says what hid a layer behind the subject.
     layerCanvasRef, layerCompositor, layerNodes, layersFailed: placingFailed,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
-    splitToolRef, splitDestRef, splitExportingRef, splitExportRef, splitLastExportRef: splitExport.lastExportRef,
+    splitToolRef, splitDestRef, splitExportingRef, splitExportRef,
     splitBox, splitPicture, saveBasePath,
-    splitBlockDecode: !!splitDecode,
-    setSplitBlockDecode: (on) => {
-      const next = splitBlockDecoder(on);
-      setSplitDecode(() => next);
-      return !!next;
-    },
+    splitDecodesBlocks: () => !!splitBlockDecoder(),
     layersPanel: { open: layersPanel === "open", shown: layersShown },
     setLayersPanel: (value) => {
       setLayersForced(false);
       rememberLayersPanel(value ? "open" : "collapsed");
     },
-  });
+  };
+  useEffect(() => (open ? testHooks()?.installEditor(() => testBagRef.current) : undefined), [open]);
 
   // Another tool drops the frame's changes still waiting, but for one between Properties and
   // Frame, which both put templates on (丙 10). The depth map's overlay goes for every tool

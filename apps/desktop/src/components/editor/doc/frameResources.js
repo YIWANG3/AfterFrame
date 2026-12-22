@@ -7,6 +7,9 @@
 
 import { stableHash } from "../../../../shared/editDocument.mjs";
 
+/** What an artboard needs loaded, by kind (layout.needsResources). */
+export const RESOURCE_KINDS = ["logos", "fonts", "stickers", "mockups"];
+
 /** How long a save waits. */
 const LIMIT = 10_000;
 

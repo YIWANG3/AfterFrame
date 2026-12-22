@@ -4,6 +4,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { validateDoc } from "../../../shared/editDocument.mjs";
+import { testHooks } from "../../testHooks";
+import { createTestHooks } from "../../testing/createTestHooks";
+import { testHooksInPlace } from "../../testing/testHooksInPlace";
 import { affine, geometryFromLegacy, makeFrames } from "../../../shared/editGeometry.mjs";
 import { boardOf, photoOf, setNodeFields } from "./doc/commands";
 import { componentFromBuiltin } from "./doc/components";
@@ -12,19 +15,21 @@ import { resolveArtboard } from "./doc/layout";
 import { frameOf, patchOverride, setHidden } from "./doc/frameCommands";
 import { UNKNOWN_CAMERA, openBoard, ownText } from "./doc/testing/boardEdit";
 import { EXIF, envOf } from "./doc/testing/todaysFrame";
-import { artboardLayersOf, asWritten, buildEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
+import { artboardLayersOf, asWritten, createEditorTestApi, framedLike, withUnseen } from "./editorTestApi";
 import { FRAME_TEMPLATES } from "./frameTemplates";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { depthPlacement } from "./render/depthProjection";
 import { drawablesOf } from "./render/drawables";
 import { drawLayersOnCanvas } from "./render/drawLayers";
-import { lastEncode } from "./render/encodeCanvas";
 import { exportPixelsOf, imageOf, planDocument } from "./render/renderPlan";
 import { roiRectInS2n } from "./render/roiRaster";
 import { recorder } from "./render/testing/recordingContext";
 import { editOf, screenCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer } from "./textState";
+
+// The methods over a bag of handles, or over what `latest` gives of it now.
+const buildEditorTestApi = (bag, latest = () => bag, hooks = createTestHooks()) => createEditorTestApi(latest, hooks);
 
 // A canvas on the page that says which of its pixels is read: [its name, x, y], and
 // [its name, x, y, "own"] for one read off it directly.
@@ -78,10 +83,10 @@ const planCanvas = (drawn, name, style) => ref({
   canvas: canvasOf(name, drawn?.width ?? 300, drawn?.height ?? 150, style), mode: drawn?.mode ?? "photo", drawn: () => drawn,
 });
 // The editor with the photo through its window: the raster drawn, unless `drawn` says else.
-const photo = ({ drawn = RASTER_DRAWN(), style, ...patch } = {}) => buildEditorTestApi({
-  lutTool: { testApi: {} }, stickerTool: { testApi: {} }, frames: frames(), roi: { key: "box", box: BOX, scale: 0.5 },
+const photo = ({ drawn = RASTER_DRAWN(), style, hooks, ...patch } = {}) => buildEditorTestApi({
+  lutTool: {}, stickerTool: {}, frames: frames(), roi: { key: "box", box: BOX, scale: 0.5 },
   planCanvasRef: planCanvas(drawn, drawn?.tier === "preview" ? "preview" : "raster", style), ...patch,
-});
+}, undefined, hooks);
 // The editor with the artboard.
 const DRAWN = {
   key: "plain", tier: "preview", lutId: null, width: 1200, height: 1000,
@@ -194,7 +199,7 @@ describe("the crop", () => {
   const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   const opened = (patch = {}) => {
     const handles = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey: 7, resetItemRef: ref(7),
+      lutTool: {}, stickerTool: {}, itemKey: 7, resetItemRef: ref(7),
       editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), displayLayers: [], selectedIds: [],
       cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE), historyRef: ref([{}, {}]), historyIndexRef: ref(1),
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
@@ -259,7 +264,7 @@ describe("the crop", () => {
     const settles = [];
     bag.layoutEnv = { settle: () => new Promise((resolve) => { settles.push(resolve); settle = resolve; }) };
     let done = false;
-    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const api = buildEditorTestApi(null, () => bag);
     const waited = api.waitForRender().then(() => { done = true; });
     await new Promise((resolve) => { setTimeout(resolve, 30); });
     expect([settles.length, done]).toEqual([1, false]);
@@ -276,7 +281,7 @@ describe("the crop", () => {
     const edit = { doc: {} };
     const view = {};
     const bag = { edit, editRef: ref(edit), cropView: view, cropViewRef: ref(view), layoutEnv: { settle: async () => false } };
-    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const api = buildEditorTestApi(null, () => bag);
     await expect(api.waitForRender()).rejects.toThrow(/waitForRender: what the frame is laid out with/);
   });
 
@@ -286,7 +291,7 @@ describe("the crop", () => {
     const now = bag[what];
     bag[what] = { ...now }; // the one before, of the same value
     let done = false;
-    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} } }, () => bag);
+    const api = buildEditorTestApi(null, () => bag);
     const waited = api.waitForRender().then(() => { done = true; });
     await new Promise((resolve) => { setTimeout(resolve, 30); });
     expect(done).toBe(false);
@@ -306,7 +311,7 @@ describe("a tool opened as the rail opens it", () => {
     vi.stubGlobal("document", { querySelector: (selector) => (selector === `[data-editor-panel="${onPage}"]` ? {} : null) });
     const edit = openBoard();
     const handles = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, tool: "crop", panel: "crop", switched: [], selected: [],
+      lutTool: {}, stickerTool: {}, tool: "crop", panel: "crop", switched: [], selected: [],
       editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
       layers: [], displayLayers: [], selectedIds: [], historyIndexRef: ref(0), historyRef: ref([{}]), layersPanel: {},
       editRef: ref({ doc: edit.doc }),
@@ -381,7 +386,7 @@ describe("the edit", () => {
     edits.setBaseline(BASE_STATE);
     edits.record(BASE_STATE);
     const api = buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      lutTool: {}, stickerTool: {},
       editRef: { get current() { return edits.live; } }, editorStateRef: { get current() { return edits.state; } },
       cropViewRef: { get current() { return view; } }, getDocumentProblems: () => edits.problems,
       sourceImageRef: ref({ naturalWidth: FULL.width, naturalHeight: FULL.height, width: 9, height: 9 }), previewSource: PREVIEW,
@@ -399,7 +404,7 @@ describe("the edit", () => {
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
     edits.commitLayers([...edits.layers, createDefaultLayer({ id: "a", text: "a" })]);
     const api = buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, t: (key) => `<${key}>`,
+      lutTool: {}, stickerTool: {}, t: (key) => `<${key}>`,
       editRef: { get current() { return edits.live; } }, layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
     });
     const rows = api.getLayerTree();
@@ -419,7 +424,7 @@ describe("the edit", () => {
     edits.record(BASE_STATE);
     edits.applyTemplate(componentFromBuiltin({ id: "bar-id" }), { exif: EXIF["Canon R5"] });
     const layoutRef = { get current() { return edits.layoutOf(edits.live.doc); } };
-    const api = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutRef });
+    const api = buildEditorTestApi({ lutTool: {}, stickerTool: {}, layoutRef });
     const layout = layoutRef.current;
     const got = api.getLayout();
     expect(got).toMatchObject({ size: layout.size, pad: layout.pad, bands: layout.bands, photo: layout.photo.box });
@@ -488,7 +493,7 @@ describe("the edit", () => {
     edits.setBaseline(BASE_STATE);
     edits.record(BASE_STATE);
     const bag = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, command: (make) => edits.command(make),
+      lutTool: {}, stickerTool: {}, command: (make) => edits.command(make),
       editRef: { get current() { return edits.live; } }, get edit() { return edits.live; },
       cropViewRef: { get current() { return view; } }, get cropView() { return view; },
     };
@@ -557,14 +562,14 @@ describe("a template laid out on a document of the photo", () => {
   it("has the sizes of what is read under its text", () => {
     const layout = { photo: { box: {} }, size: { w: 2, h: 1.25 } };
     const api = buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} },
+      lutTool: {}, stickerTool: {},
       layoutEnv: { layout, version: 3, needed: true, tried: () => null },
       transformedPreview: { width: 2200, height: 1400 }, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
       editorStateRef: ref({ freeAngle: 0 }),
     });
     // The cut: 1100 × 700, its short edge one R.
     expect(api.getLayoutEnv()).toEqual({ version: 3, needed: true, tried: true, sampled: { content: [1100, 700], board: [1400, 875] } });
-    const nothing = buildEditorTestApi({ lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layoutEnv: { layout: null, version: 0, needed: false, tried: null } });
+    const nothing = buildEditorTestApi({ lutTool: {}, stickerTool: {}, layoutEnv: { layout: null, version: 0, needed: false, tried: null } });
     expect(nothing.getLayoutEnv()).toEqual({ version: 0, needed: false, tried: false, sampled: null });
   });
 
@@ -575,7 +580,7 @@ describe("a template laid out on a document of the photo", () => {
     let measured = 10;
     const settles = [];
     const bag = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, blobs: null,
+      lutTool: {}, stickerTool: {}, blobs: null,
       frameToolRef: ref({ templates: FRAME_TEMPLATES }),
       sourceImageRef: ref({ naturalWidth: 6000, naturalHeight: 4000 }),
       layoutEnv: {
@@ -617,7 +622,7 @@ describe("a template laid out on a document of the photo", () => {
     const attached = createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 });
     const edit = openBoard().template(componentFromBuiltin({ id: "bar-id" })).add(ownText()).attach(attached);
     const api = buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, layersRef: ref([attached, ...edit.layers]), editRef: ref({ doc: edit.doc }),
+      lutTool: {}, stickerTool: {}, layersRef: ref([attached, ...edit.layers]), editRef: ref({ doc: edit.doc }),
     });
     expect((await api.getFrameLayers()).map(({ id, presetId, presetKey }) => [id, presetId, presetKey])).toEqual([
       ["frame/model", "bar-id", "model"], ["frame/lens", "bar-id", "lens"], ["frame/logo", "bar-id", "logo"], ["mine", null, null],
@@ -630,7 +635,7 @@ describe("what the specs read and write of the layers", () => {
   // The editor with these layers, as getState and setTestLayers see them.
   function opened({ layers, itemKey = 7, edit = null }) {
     const handles = {
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, itemKey,
+      lutTool: {}, stickerTool: {}, itemKey,
       editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(), viewportSize: { width: 0, height: 0 },
       layers, displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(-1),
       editRef: edit && { get current() { return { doc: edit.doc }; } }, layoutRef: edit && { get current() { return edit.board.layoutOf(edit.doc); } },
@@ -756,10 +761,10 @@ describe("the split", () => {
     board: { w: 1001, h: 600 }, windows: WINDOWS,
   };
   const split = (patch = {}) => buildEditorTestApi({
-    lutTool: { testApi: {} }, stickerTool: { testApi: {} },
-    splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false), splitLastExportRef: ref(null),
+    lutTool: {}, stickerTool: {},
+    splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false),
     splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, saveBasePath: "/photos/a.png", ...patch,
-  }, () => null);
+  });
 
   it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {
     expect(split().getSplitState()).toEqual({
@@ -785,16 +790,13 @@ describe("the split", () => {
     expect(split({ splitBox: null, splitPicture: null }).getSplitState()).toMatchObject({ boardRect: null, picture: null });
   });
 
-  // The block decoded from the file off the main thread, for a spec: on once the editor has
-  // rendered with it, off again; false where blocks cannot be decoded here.
-  it("setSplitBlockDecode turns the block's decode on and off, once it is rendered", async () => {
-    const handles = { lutTool: { testApi: {} }, stickerTool: { testApi: {} }, splitBlockDecode: false };
+  // The block decoded from the file off the main thread, for a spec: on, off again; false
+  // where blocks cannot be decoded here.
+  it("setSplitBlockDecode turns the block's decode on and off, and says which it is", async () => {
     let can = true;
-    handles.setSplitBlockDecode = (on) => {
-      setTimeout(() => { handles.splitBlockDecode = on && can; }, 10);
-      return on && can;
-    };
-    const api = buildEditorTestApi(handles, () => handles);
+    const hooks = createTestHooks();
+    const bag = { splitDecodesBlocks: () => can && hooks.splitBlockDecode() };
+    const api = buildEditorTestApi(bag, () => bag, hooks);
     expect(await api.setSplitBlockDecode(true)).toBe(true);
     expect(await api.setSplitBlockDecode(false)).toBe(false);
     can = false;
@@ -802,29 +804,33 @@ describe("the split", () => {
   });
 
   it("lastSplitExport is what the last export recorded, nothing before one", () => {
-    expect(split().lastSplitExport()).toBe(null);
+    const hooks = createTestHooks();
+    const api = buildEditorTestApi({}, () => ({}), hooks);
+    expect(api.lastSplitExport()).toBe(null);
     const last = { route: "sharp", paths: ["/a_split_01.png"], windows: [], board: { w: 1, h: 1 }, smaller: null };
-    expect(split({ splitLastExportRef: ref(last) }).lastSplitExport()).toBe(last);
+    hooks.splitExported(last);
+    expect(api.lastSplitExport()).toBe(last);
   });
 });
 
 describe("the thumbnails made", () => {
-  it("are the Frame tool's sets and the photo's row's pictures drawn so far, none before either is there", () => {
-    const tools = { lutTool: { testApi: {} }, stickerTool: { testApi: {} } };
-    const made = buildEditorTestApi({ ...tools, frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3) });
-    expect([made.getFrameThumbsMade(), made.getLayerThumbsMade()]).toEqual([2, 3]);
-    const none = buildEditorTestApi({ ...tools, frameToolRef: ref() });
-    expect([none.getFrameThumbsMade(), none.getLayerThumbsMade()]).toEqual([0, 0]);
+  it("are the Frame tool's sets and the photo's row's pictures drawn so far", () => {
+    const hooks = createTestHooks();
+    const api = buildEditorTestApi({}, () => ({}), hooks);
+    expect([api.getFrameThumbsMade(), api.getLayerThumbsMade()]).toEqual([0, 0]);
+    for (const made of [hooks.frameThumbsMade, hooks.frameThumbsMade, hooks.layerThumbMade]) made();
+    expect([api.getFrameThumbsMade(), api.getLayerThumbsMade()]).toEqual([2, 1]);
   });
 });
 
 describe("the stage's picture of the photo", () => {
   it("getPlanCanvas is the photo's canvas without a frame, the raster or the preview drawn on it, with the draws counted", () => {
     const counted = { draws: 3, lastDrawMs: 2.5, windowDraws: 0, lastWindowMs: null };
-    const draws = { planDrawsRef: ref(counted) };
-    expect(photo(draws).getPlanCanvas())
+    const hooks = createTestHooks();
+    for (const ms of [9, 4, 2.5]) hooks.planDrawn(ms);
+    expect(photo({ hooks }).getPlanCanvas())
       .toEqual({ ...counted, tier: "roi", key: "box", settled: true, width: 1200, height: 350, window: null, failed: false });
-    expect(photo({ ...draws, drawn: { ...PREVIEW_DRAWN, settled: false } }).getPlanCanvas())
+    expect(photo({ hooks, drawn: { ...PREVIEW_DRAWN, settled: false } }).getPlanCanvas())
       .toEqual({ ...counted, tier: "preview", key: "preview|1", settled: false, width: 2200, height: 1100, window: null, failed: false });
     // The split tool: the photo's canvas is there, hidden.
     const hidden = photo({ drawn: PREVIEW_DRAWN, style: { visibility: "hidden" } });
@@ -847,7 +853,7 @@ describe("the stage's picture of the photo", () => {
 
   it("getState's planTier is the tier the stage shows", () => {
     const state = (patch) => buildEditorTestApi({
-      lutTool: { testApi: {} }, stickerTool: { testApi: {} }, editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }),
+      lutTool: {}, stickerTool: {}, editorStateRef: ref(BASE_STATE), cropViewRef: ref({ zoom: 1 }),
       baseSnapshotRef: ref(), layers: [], displayLayers: [], selectedIds: [], historyRef: ref([]), historyIndexRef: ref(0),
       viewportSize: { width: 0, height: 0 }, ...patch,
     }).getState().planTier;
@@ -859,6 +865,7 @@ describe("the stage's picture of the photo", () => {
   });
 
   describe("renderPreviewAt", () => {
+    testHooksInPlace(); // what counts the encodes and the reads
     const S1 = { w: 1200, h: 800 };
     const PREVIEW = { width: 600, height: 400 };
     const FRAME_ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -886,21 +893,20 @@ describe("the stage's picture of the photo", () => {
       if (layers) edits.commitLayers(layers);
       const turned = state.quarterTurns % 2 ? { w: PREVIEW.height, h: PREVIEW.width } : { w: PREVIEW.width, h: PREVIEW.height };
       const handles = {
-        lutTool: { testApi: {}, shown: false, strength: 1 }, stickerTool: { testApi: {} },
+        lutTool: { shown: false, strength: 1 }, stickerTool: {},
         edit: edits.live, editRef: { get current() { return edits.live; } },
         layoutRef: { get current() { return edits.layoutOf(edits.live.doc); } },
         cropView: view, cropViewRef: { get current() { return view; } },
         sourceImageRef: ref({ naturalWidth: S1.w, naturalHeight: S1.h, width: S1.w, height: S1.h }), previewSource: rec.picture("source", PREVIEW.width, PREVIEW.height),
         transformedPreview: rec.picture("preview", turned.w, turned.h), normalizedCrop: { x: 0.25, y: 0.3, width: 0.5, height: 0.4 },
         editorState: edits.state, docFramed: !!template,
-        frameToolRef: ref({ thumbsMade: () => 2 }), layerThumbsMadeRef: ref(3),
         // The stage's draft: of the preview, and of the sharp raster where one is asked for.
         stageDraft: { tier: "preview", at: (tier) => (tier === "roi" ? null : rec.picture("plain", 300, 240)) },
         palette: { ready: true, get: () => null }, contentDims: { width: 300, height: 240 },
         blobs: edits.blobs,
         ...patch,
       };
-      return { api: buildEditorTestApi(handles, () => handles), doc: edits.live.doc, layout: handles.layoutRef.current };
+      return { api: buildEditorTestApi(handles, () => handles, testHooks()), doc: edits.live.doc, layout: handles.layoutRef.current };
     }
     const transforms = () => rec.log.filter(([, method]) => method === "setTransform").map(([, , ...m]) => m);
     const drawn = () => rec.log.filter(([, method]) => method === "drawImage").map(([, , what, ...at]) => [what, ...at]);
@@ -937,10 +943,10 @@ describe("the stage's picture of the photo", () => {
 
     it("leaves the stage as it was: the thumbnails made and the saves encoded are as many", async () => {
       const { api } = stage();
-      const before = [api.getFrameThumbsMade(), api.getLayerThumbsMade(), lastEncode()];
+      const before = [api.getFrameThumbsMade(), api.getLayerThumbsMade(), api.getLastEncode(), api.getWorkerReads()];
       await api.renderPreviewAt(0.25);
       await api.renderPreviewAt(null, { tier: "preview", raw: true });
-      expect([api.getFrameThumbsMade(), api.getLayerThumbsMade(), lastEncode()]).toEqual(before);
+      expect([api.getFrameThumbsMade(), api.getLayerThumbsMade(), api.getLastEncode(), api.getWorkerReads()]).toEqual(before);
       expect(rec.log.filter(([, method]) => method === "getImageData")).toEqual([]);
     });
 
@@ -948,7 +954,7 @@ describe("the stage's picture of the photo", () => {
     // an opaque photo; the stage mixes so from R4's C4.
     it("mixes in the LUT at its strength as the save does: added, each by its share", async () => {
       const lutTool = {
-        testApi: {}, shown: true, strength: 0.4, gradedId: "film",
+        shown: true, strength: 0.4, gradedId: "film",
         gradedTransformed: rec.picture("graded", 400, 600), gradedPreview: rec.picture("gradedSource", PREVIEW.width, PREVIEW.height),
       };
       const { api } = stage({ patch: { lutTool } });

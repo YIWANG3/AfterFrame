@@ -5,7 +5,11 @@ import { layerBox, lineBaselines, measureText, pictureBox, rasterLayer, setTextH
 import { pressedBox } from "./layerShadows";
 import { buildDepthOcclusion } from "./depthProjection";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
+import { createTestHooks } from "../../../testing/createTestHooks";
 import { recorder } from "./testing/recordingContext";
+
+// What a test counts of a compositor.
+const countsOf = () => createTestHooks().layerCounts();
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -30,7 +34,7 @@ function setup(options = {}) {
   target.width = W;
   target.height = H;
   const pictures = new Map([["/s.png", r.picture("sticker", 64, 48)], ["/t.png", r.picture("other", 32, 32)]]);
-  const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, ...options });
+  const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf(), ...options });
   return { r, ctx: target.getContext("2d"), pictures, comp, view: { width: W, height: H } };
 }
 // The log from `from` on, as plain data.
@@ -320,7 +324,7 @@ describe("layerCompositor", () => {
       probe.comp.compose(probe.ctx, [node(words("aa", 0.2))], probe.view);
       const each = probe.comp.stats().bytes;
       vi.stubGlobal("document", r.document);
-      const comp = createLayerCompositor({ isLoaded: () => true, now: () => 0, maxBytes: 2 * each });
+      const comp = createLayerCompositor({ isLoaded: () => true, now: () => 0, counts: countsOf(), maxBytes: 2 * each });
       comp.compose(ctx, [node(words("aa", 0.2))], view);
       comp.compose(ctx, [node(words("bb", 0.4))], view);
       comp.compose(ctx, [node(words("aa", 0.2))], view);
@@ -363,7 +367,7 @@ describe("layerCompositor", () => {
       const { r, ctx, pictures, view } = setup();
       const path = `data:image/png;base64,${"A".repeat(200_000)}`;
       pictures.set(path, r.picture("handwriting", 64, 48));
-      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
       const field = r.document.createElement("canvas");
       field.width = 4;
       field.height = 4;
@@ -394,7 +398,7 @@ describe("layerCompositor", () => {
       vi.useFakeTimers();
       const { r, ctx, view } = setup();
       const pictures = new Map();
-      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, pieces: true });
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf(), pieces: true });
       const megabyte = "A".repeat(1_000_000);
       const held = [];
       for (let round = 0; round < 2; round++) {
@@ -435,7 +439,7 @@ describe("layerCompositor", () => {
       const { r, ctx, view } = setup();
       const [drawn, waited] = ["data:image/png;base64,drawn", "data:image/png;base64,waited"];
       const pictures = new Map([[drawn, r.picture("drawn", 64, 48)], [waited, { complete: false, naturalWidth: 0 }]]);
-      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
       comp.compose(ctx, [node(sticker({ stickerPath: drawn }))], view);
       // Its picture come again (an undo to it): made again, of the next generation.
       comp.pictureLoaded(drawn);
@@ -450,7 +454,7 @@ describe("layerCompositor", () => {
     it("never gives a path the number of one let go of: a handwriting new beside another is drawn from its own picture", () => {
       const { r, ctx, view } = setup();
       const pictures = new Map([["data:a", r.picture("a", 64, 48)], ["data:b", r.picture("b", 64, 48)]]);
-      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
       const two = (p, q) => [node(sticker({ id: "p", stickerPath: p })), node(sticker({ id: "q", stickerPath: q, x: 0.2 }))];
       expect(comp.compose(ctx, two("data:a", "data:b"), view).rasters).toBe(2);
       // "a" recoloured to "c": the pictures let go of "a" (its number with it, at compose)
@@ -468,7 +472,7 @@ describe("layerCompositor", () => {
       const { r, ctx, view } = setup();
       const path = "data:image/png;base64,recoloured";
       const pictures = new Map([[path, r.picture("recoloured", 64, 48)]]);
-      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0 });
+      const comp = createLayerCompositor({ pictures, isLoaded: () => true, now: () => 0, counts: countsOf() });
       const nodes = [node(sticker({ stickerPath: path }))];
       // Drawn (numbered) once its <img> is complete, before its decode is done; then done
       // (PlanCanvas: loadStickers, pictureLoaded): made again, of its next generation.

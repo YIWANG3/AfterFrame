@@ -5,9 +5,13 @@ vi.mock("react", async (original) => ({ ...(await original()), ...(await import(
 vi.mock("../../../api", () => ({ default: api }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { useDepthModel } from "./useDepthModel";
 import { useRendition } from "./useRendition";
 import { useSceneDepth } from "./useSceneDepth";
+import { adoptDepthField } from "./testing/adoptDepthField";
+
+testHooksInPlace();
 
 const BUNDLED = "bundled:DepthAnythingV2SmallF16.mlpackage:1";
 const CUSTOM = "custom:4f2a";
@@ -456,14 +460,14 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
 
   it("shows a field out of a file the same way, before the picture is known or after", async () => {
     const host = mount({ ...A, rendition: null });
-    void host.result.adoptField("data:early");
+    void adoptDepthField(host.result.adopting, "data:early");
     await decode();
     expect(shown(host)).toBe("data:early");
     host.render(A);
     await answer("lookup");
     expect(shown(host)).toBe("data:early");
     host.result.clear();
-    void host.result.adoptField("data:later");
+    void adoptDepthField(host.result.adopting, "data:later");
     await decode();
     expect(shown(host)).toBe("data:later");
     host.render(B);

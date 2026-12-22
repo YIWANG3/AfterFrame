@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement, drawDepthField, occludeOn, projectDepthMask,
+  applyDepthOcclusion, buildDepthOcclusion, depthPlacement, drawDepthField, occludeOn, projectDepthMask,
 } from "./depthProjection";
 import { mockupById } from "../mockups";
 import { mockupOutputScale } from "./mockupLayout";
@@ -8,6 +8,7 @@ import { resolveCanvasPad } from "../imageMath";
 import { photoPoint } from "../../../testing/photoPoint";
 import { SoftCanvas } from "../../../testing/softCanvas";
 import { affine, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { depthMatrixForOutput } from "./testing/depthMatrixForOutput";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
 import { createTransition } from "../doc/transition";
 import { photoOf } from "../doc/commands";

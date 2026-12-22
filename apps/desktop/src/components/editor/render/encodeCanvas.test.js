@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TEST_ENCODE, createTestHooks } from "../../../testing/createTestHooks";
 
 // encodeCanvas keeps whether the worker can start in module state: a fresh
 // copy of the module for each test.
 async function load() {
   vi.resetModules();
-  return import("./encodeCanvas");
+  const { installTestHooks } = await import("../../../testHooks");
+  const hooks = createTestHooks(); // what counts the encodes
+  installTestHooks(hooks);
+  return { ...(await import("./encodeCanvas")), lastEncode: hooks.lastEncode };
 }
 
 // A canvas whose main-thread encode is visible: toBlob hands back "main".
@@ -330,18 +334,18 @@ describe("encodeCanvas", () => {
 
   // The test api's renderPreviewAt: an encode that is no save, which the specs that count
   // saves (getLastEncode) must not see.
-  it("does not count an encode it is told not to, in the worker or on the main thread", async () => {
+  it("does not count an encode of the test api's, in the worker or on the main thread", async () => {
     const { encodeCanvas, lastEncode } = await load();
     const workers = stubWorker();
     const canvas = fakeCanvas();
     await encodeCanvas(canvas, "image/jpeg");
     expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
-    await expect(encodeCanvas(canvas, "image/png", undefined, null, { count: false })).resolves.toBe("worker-bytes");
+    await expect(encodeCanvas(canvas, "image/png", undefined, null, { by: TEST_ENCODE })).resolves.toBe("worker-bytes");
     // The kept worker took both (#620: one that answered is used again).
     expect(workers).toHaveLength(1);
     expect(workers[0].posted).toHaveLength(2);
     vi.stubGlobal("Worker", undefined);
-    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { count: false })).resolves.toBe("main-bytes");
+    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { by: TEST_ENCODE })).resolves.toBe("main-bytes");
     expect(canvas.toBlob).toHaveBeenCalledTimes(1);
     expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
     await encodeCanvas(canvas, "image/webp", undefined, null, {});
@@ -358,10 +362,10 @@ describe("encodeCanvas", () => {
     const canvas = fakeCanvas();
     await expect(encodeCanvas(canvas, "image/jpeg")).resolves.toBe("bytes-1");
     // The worker that had answered fails; a new one takes the encode, uncounted.
-    await expect(encodeCanvas(canvas, "image/png", undefined, null, { count: false })).resolves.toBe("bytes-3");
+    await expect(encodeCanvas(canvas, "image/png", undefined, null, { by: TEST_ENCODE })).resolves.toBe("bytes-3");
     expect(workers).toHaveLength(2);
     // Twice in a row its answer cannot be read: the main thread's, uncounted.
-    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { count: false })).resolves.toBe("main-bytes");
+    await expect(encodeCanvas(canvas, "image/webp", undefined, null, { by: TEST_ENCODE })).resolves.toBe("main-bytes");
     expect(canvas.toBlob).toHaveBeenCalledTimes(1);
     expect(n).toBe(5);
     expect(lastEncode()).toEqual({ count: 1, path: "worker", format: "jpeg" });
@@ -371,7 +375,7 @@ describe("encodeCanvas", () => {
     const { encodeCanvas, lastEncode } = await load();
     const workers = stubWorker();
     const canvas = fakeCanvas();
-    await encodeCanvas(canvas, "image/png", undefined, { left: 1, top: 0, width: 2, height: 3 }, { count: false });
+    await encodeCanvas(canvas, "image/png", undefined, { left: 1, top: 0, width: 2, height: 3 }, { by: TEST_ENCODE });
     expect(createImageBitmap).toHaveBeenCalledWith(canvas, 1, 0, 2, 3);
     expect(workers[0].posted[0].message.quality).toBeUndefined();
     expect(lastEncode()).toEqual({ count: 0, path: null, format: null });

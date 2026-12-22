@@ -70,7 +70,7 @@ export default function PhotoThumb({ source, onDrawn, fallback = null, dimmed = 
         if (!content) return;
         const scaled = thumbPhoto(content);
         releaseCanvasImage(content);
-        const small = await inMemoryCopy(scaled);
+        const small = await inMemoryCopy(scaled, "layer-thumb");
         releaseCanvasImage(scaled);
         const canvas = canvasRef.current;
         if (alive && canvas) {
