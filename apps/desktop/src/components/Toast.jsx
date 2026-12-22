@@ -31,12 +31,17 @@ export function useToasts() {
     return id;
   }, []);
 
+  // Those of these keys, whichever are up: what they are about is over.
+  const dismissToasts = useCallback((keys) => {
+    setToasts((list) => (list.some((t) => keys.includes(t.key)) ? list.filter((t) => !keys.includes(t.key)) : list));
+  }, []);
+
   // A toast that stays (ttl 0) and says how far something got.
   const updateToast = useCallback((id, patch) => {
     setToasts((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   }, []);
 
-  return { toasts, pushToast, dismissToast, updateToast };
+  return { toasts, pushToast, dismissToast, dismissToasts, updateToast };
 }
 
 // `inline` skips the fixed positioning so the stack can live inside a shared

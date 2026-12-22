@@ -205,6 +205,7 @@ export default function Lightbox({
   onToggleProof,
   onAudition,
   onEdit,
+  onLeave = undefined, // the user closes it: before it has faded, which onClose is called after
   onClose,
   closeRef,
   // Escape leaves proof mode first.
@@ -367,7 +368,7 @@ export default function Lightbox({
   const showSheet = showInfo && sheet;
   const motion = usePhotoMotion({
     open, enabled: isPicture && !proofMode && !touch && !!currentItem,
-    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onClose,
+    assetId: currentItem?.asset_id, catalogKey, showInfo, imageRef, closeRef, onLeave, onClose,
   });
   // A failed thumbnail can still be replaced by a RAW preview or
   // the complete gallery row. Give those the same time as a slow load.

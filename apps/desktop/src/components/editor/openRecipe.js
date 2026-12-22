@@ -125,11 +125,18 @@ export function editedFromRow(answer, { capabilities = null } = {}) {
   };
 }
 
+/** The keys of the toasts that are about one opening (Toast.jsx): one card of each at most, and
+ *  App takes them down as that opening is over, the next one's photo not being what they say.
+ *    says: what is said of it as it opens
+ *    keptBack: why nothing of it can be saved, said as it turns out and at each save
+ *    fonts: those that are not here */
+export const OPENING_TOASTS = Object.freeze({ says: "opening", keptBack: "opening-kept-back", fonts: "opening-fonts" });
+
 /** What is said of an opening as one toast, or null where it says nothing.
  *  @param {function} say  (key, values) → the editor's string */
 export function toastOf(says, say) {
   const [title, ...rest] = says.map(({ key, values }) => say(key, values));
-  return title ? { title, ...(rest.length > 0 && { message: rest.join(" ") }), ttl: 20_000 } : null;
+  return title ? { key: OPENING_TOASTS.says, title, ...(rest.length > 0 && { message: rest.join(" ") }), ttl: 20_000 } : null;
 }
 
 const cameraIn = (doc) => frameOf(doc)?.params?.mockup?.id ?? null;

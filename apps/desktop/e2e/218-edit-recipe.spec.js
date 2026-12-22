@@ -60,13 +60,18 @@ async function expectSound(row, file, photo) {
   expect(read).toMatchObject({ readOnly: null });
 }
 
-// The open edit saved as `name` beside the photo: the toast that says so.
-async function saveAs(name) {
+// Save As pressed, and `name` beside the photo picked.
+async function pickSaveAs(name) {
   await dismissToasts(ctx.window);
   await ctx.app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, inDir(name));
   await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
+}
+
+// The open edit saved as `name` beside the photo: the toast that says so.
+async function saveAs(name) {
+  await pickSaveAs(name);
   const toast = ctx.window.getByTestId("toast-card").filter({ hasText: /^Saved/ });
   await expect(toast).toHaveCount(1, { timeout: 30_000 });
   return toast;
@@ -407,6 +412,15 @@ test("the original written over since: the file opens as it is, and from it only
 
   expect(textsOf(await press("cliff-post.jpg"))).toEqual([]);
   await says("Opened this file: the original changed since.");
+  // Of that opening only: gone with it, one card however often it is opened, and not over
+  // another photo that is opened over it.
+  await closeEditor(ctx.window);
+  await saysNothing();
+  for (let time = 0; time < 2; time += 1) await call("openEditor", await libraryRow("cliff-post.jpg"), { from: "original" });
+  await opened();
+  await says("The original changed since.");
+  await call("openEditor", await libraryRow("cliff.jpg"), { from: "file" });
+  await saysNothing();
   await closeEditor(ctx.window);
 
   expect(await openFrom("cliff-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null });
@@ -703,6 +717,76 @@ test("what is typed in one version of a photo does not go on in another opened o
   await closeEditor(ctx.window);
 });
 
+test("a photo that is still being looked up does not open once the user has gone elsewhere", async () => {
+  test.setTimeout(120_000);
+  await saveEditOf("quay.jpg", "quay-late.jpg", TEXT("late"));
+  // Both in the grid, which has only the cards that are on screen.
+  await ctx.window.locator("[data-toolbar-search]").fill("quay");
+  await expect(cardOf("reef.jpg")).toHaveCount(0);
+  await cardOf("quay.jpg").click();
+  await dismissToasts(ctx.window);
+  // The library does not say what a photo was saved with until it is told to.
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:get-edit-recipe";
+    const read = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    globalThis.asked = [];
+    ipcMain.handle(channel, (...args) => new Promise((resolve) => { globalThis.asked.push(() => resolve(read(...args))); }));
+    globalThis.askAsBefore = () => {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, read);
+    };
+  });
+  const asked = () => ctx.app.evaluate(() => globalThis.asked.length);
+  const answer = () => ctx.app.evaluate(() => { for (const go of globalThis.asked.splice(0)) go(); });
+  const lightbox = ctx.window.locator("[data-layer='lightbox']");
+  const settings = ctx.window.getByRole("navigation", { name: "Settings" });
+  const pressE = async (from) => {
+    await cardOf("quay-late.jpg")[from === lightbox ? "dblclick" : "click"]();
+    await expect(lightbox).toHaveCount(from === lightbox ? 1 : 0);
+    // The details ask too: that is over before.
+    await expect.poll(asked).toBeGreaterThan(0);
+    const before = await asked();
+    await ctx.window.keyboard.press("e");
+    await expect.poll(asked).toBeGreaterThan(before);
+  };
+  try {
+    const ways = {
+      "another photo picked in the grid": [null, () => cardOf("quay.jpg").click()],
+      "Settings opened": [null, () => ctx.window.keyboard.press("ControlOrMeta+,"), async () => {
+        await expect(settings).toBeVisible();
+        await ctx.window.keyboard.press("Escape");
+        await expect(settings).toHaveCount(0);
+      }],
+      "the lightbox on to the next photo": [lightbox, () => ctx.window.keyboard.press("ArrowRight"), () => ctx.window.keyboard.press("Escape")],
+      "the lightbox closed": [lightbox, () => ctx.window.keyboard.press("Escape")],
+    };
+    for (const [name, [from, leave, comeBack]] of Object.entries(ways)) {
+      await pressE(from);
+      await leave();
+      await answer();
+      await ctx.window.waitForTimeout(700); // it would be open by now
+      expect(await call("getEditorOpen"), name).toBe(false);
+      await comeBack?.();
+      await expect(lightbox).toHaveCount(0);
+      await cardOf("quay.jpg").click();
+      await answer();
+    }
+    // Where the user stays it opens.
+    await pressE(null);
+    await answer();
+    expect(textsOf(await opened())).toEqual(["late"]);
+    await answer();
+  } finally {
+    await ctx.app.evaluate(() => {
+      globalThis.askAsBefore();
+      for (const go of globalThis.asked.splice(0)) go();
+    });
+  }
+  await closeEditor(ctx.window);
+  await ctx.window.locator("[data-toolbar-search]").fill("");
+});
+
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
 const depthButton = (name) => ctx.window.getByRole("button", { name });
@@ -767,6 +851,30 @@ test("what was saved behind the subject has the depth made for it as it is opene
   await expect(overwriteButton()).toBeEnabled();
   await overwrite();
   expect(bytesOf("reef-post.jpg").equals(bytesOf("reef-again.jpg"))).toBe(false);
+  await closeEditor(ctx.window);
+
+  // It can't be made: a save that was waiting for it says so, and nothing says it again.
+  fs.rmSync(path.join(ctx.userDataDir, "depth-cache"), { recursive: true, force: true });
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const channel = "workspace:compute-depth";
+    const compute = ipcMain._invokeHandlers.get(channel);
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (event, options) => (options.checkOnly ? compute(event, options) : new Promise((_, reject) => {
+      globalThis.failDepth = () => {
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, compute);
+        reject(new Error("no depth"));
+      };
+    })));
+  });
+  await press("reef-again.jpg");
+  await expect.poll(() => ctx.app.evaluate(() => typeof globalThis.failDepth)).toBe("function");
+  await pickSaveAs("reef-never.jpg");
+  await expect(ctx.window.locator("[data-saving-spinner]")).toBeVisible();
+  await ctx.app.evaluate(() => globalThis.failDepth());
+  const why = toastWith("This edit’s depth can’t be computed. Clear it to save.");
+  await expect(why).toContainText("Save failed");
+  await expect(why).toHaveCount(1);
   await closeEditor(ctx.window);
 });
 

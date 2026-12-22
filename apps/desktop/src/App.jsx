@@ -39,7 +39,7 @@ import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
-import { toastOf } from "./components/editor/openRecipe";
+import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
 import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
@@ -89,7 +89,7 @@ import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { testHooks } from "./testHooks";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
-import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
+import { keyOwner, keyPressesControl, setAppShortcuts, useLayer, watchLayers } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
 import useCollectionTransfer from "./hooks/useCollectionTransfer";
@@ -145,7 +145,7 @@ setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
   // can report their result.
-  const { toasts, pushToast, dismissToast, updateToast } = useToasts();
+  const { toasts, pushToast, dismissToast, dismissToasts, updateToast } = useToasts();
   const { t } = useTranslation("app");
   const { t: tNav } = useTranslation("nav");
   const { t: tInspector } = useTranslation("inspector");
@@ -226,6 +226,10 @@ export default function App() {
   const editorItem = editorOpening.editing?.item ?? null;
   const setEditorItem = editorOpening.setItem;
   useBackCloses(touch && !!editorItem, () => setEditorItem(null));
+  // What was said of the edit that was open is not of what is there after it.
+  useEffect(() => {
+    if (!editorItem) dismissToasts(Object.values(OPENING_TOASTS));
+  }, [editorItem, dismissToasts]);
   editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
   // saves can join that folder, so it is taken at open time, like the collage's.
@@ -1536,6 +1540,17 @@ export default function App() {
     });
   }
 
+  // Where the user is, by the latest render. The editor opens once it is known what of a photo
+  // it opens, which can take the library a while: not over another photo, another view or
+  // something that was opened meanwhile.
+  const placeRef = useRef(null);
+  placeRef.current = [workspace.selectedAssetId, lightboxOpen, viewMode];
+  function watchPlace() {
+    const place = placeRef.current;
+    const hasOpened = watchLayers();
+    return () => !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
+  }
+
   /**
    * Opens the editor on a photo (its path, its id or a row of it; the one selected by
    * default), once it is known what of it: `from` "original", the photo it was saved from
@@ -1545,8 +1560,11 @@ export default function App() {
   async function openEditor(target, { from } = {}) {
     if (phoneLayout.phone) return { opened: false, editing: null, reason: "unavailable" };
     return editorOpening.open({
-      find: () => editorRow(target), from, shownDetail: workspace.detail,
-      onOpen: () => setEditorSourceId(workspace.activeCollectionId || null),
+      find: () => editorRow(target), from, shownDetail: workspace.detail, isWanted: watchPlace(),
+      onOpen: (isAnother) => {
+        setEditorSourceId(workspace.activeCollectionId || null);
+        if (isAnother) dismissToasts(Object.values(OPENING_TOASTS)); // of the edit it opens over
+      },
       onMissing: () => pushToast?.({
         title: t("missingTitle"),
         message: t("missingMsg"),
@@ -2430,6 +2448,7 @@ export default function App() {
           if (how === "copied") pushToast({ title: t("passOn.copied"), message: t("passOn.copiedHint"), ttl: 6000 });
           else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
         } : undefined}
+        onLeave={editorOpening.drop}
         onClose={closeLightbox}
         closeRef={requestLightboxClose}
         onEscape={proofMode && !featureView ? () => setProofMode(false) : undefined}

@@ -8,7 +8,7 @@ const reduce = () => window.matchMedia("(prefers-reduced-motion: reduce)").match
 
 // The viewport itself must never move: fit, pointer zoom and the GPU painter
 // measure it even as the preview is loading. Only its photo stack moves.
-export default function usePhotoMotion({ open, enabled, assetId, catalogKey, showInfo, imageRef, closeRef, onClose }) {
+export default function usePhotoMotion({ open, enabled, assetId, catalogKey, showInfo, imageRef, closeRef, onLeave, onClose }) {
   const root = useRef(null);
   const stack = useRef(null);
   const wasOpen = useRef(false);
@@ -90,6 +90,7 @@ export default function usePhotoMotion({ open, enabled, assetId, catalogKey, sho
     if (!run || reduce()) return onClose();
     if (run.closing) return;
     run.closing = true;
+    onLeave?.();
     const { opacity, backgroundColor } = getComputedStyle(root.current);
     run.fade?.cancel();
     // Escape during the entrance: turn around from the current frame,

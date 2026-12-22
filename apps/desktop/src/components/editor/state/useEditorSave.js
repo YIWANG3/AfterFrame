@@ -35,6 +35,7 @@ import { confirm } from "../../confirm";
 import { copyPathOf } from "../copyName";
 import { saveDocument } from "../render/saveDocument";
 import { overwriteTarget } from "./useHeldOriginal";
+import { OPENING_TOASTS } from "../openRecipe";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
 import { saveNotice } from "./saveNotice";
@@ -104,8 +105,8 @@ export function useEditorSave({
   const isNew = (edit, on = stay) => on.written === null || (on.written !== undefined && !sameOutput(outputOf(edit), on.written));
   const hasChanges = isNew(shownEdit);
 
-  function say(title, message) {
-    pushToast?.({ title, message, ttl: 20_000 });
+  function say(title, message, key) {
+    pushToast?.({ key, title, message, ttl: 20_000 });
   }
 
   // Until what the edit of the photo `on` is drawn with has come, or failed: then true.
@@ -135,7 +136,7 @@ export function useEditorSave({
   // Whether the edit may not be saved for now, which is said.
   function sayKeptBack() {
     const why = keptBackRef.current();
-    if (why) say(t("overlay.saveFailed"), why);
+    if (why) say(t("overlay.saveFailed"), why, OPENING_TOASTS.keptBack);
     return !!why;
   }
 

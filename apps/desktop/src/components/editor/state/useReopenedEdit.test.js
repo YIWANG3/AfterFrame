@@ -7,9 +7,10 @@ vi.mock("../fontFamilies", () => ({ loadSystemFontFamilies: env.loadSystemFontFa
 vi.mock("../render/drawLayers", () => ({ missingFonts: (texts) => env.missing.filter((name) => texts.includes(name)) }));
 vi.mock("../doc/layout", async (original) => ({ ...(await original()), needsResources: ({ fonts = [] }) => ({ fonts }) }));
 // What of the document is missing: openRecipe.test.js.
-vi.mock("../openRecipe", () => ({ isLacking: ({ lacks }) => !!lacks }));
+vi.mock("../openRecipe", async (original) => ({ ...(await original()), isLacking: ({ lacks }) => !!lacks }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { OPENING_TOASTS } from "../openRecipe";
 import { outputOf } from "./savedOutput";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useReopenedEdit } from "./useReopenedEdit";
@@ -60,7 +61,7 @@ function mount(patch = {}) {
         },
         settle: (...args) => settle(...args),
         savedOf: ({ layers: drawn, state }) => ({ layers: drawn, lut: state.lut, depthField: field }),
-        pushToast: (toast) => toasts.push(toast.title), t: (key, values) => (values ? `${key} ${values.names}` : key),
+        pushToast: ({ key, title }) => toasts.push([key, title]), t: (key, values) => (values ? `${key} ${values.names}` : key),
       }),
     };
   }, { owner: "a", recipe: recipeOf(), depth: {}, ...patch });
@@ -162,7 +163,8 @@ describe("the depth it was saved with", () => {
     compute = vi.fn(async () => null);
     const host = await begun({ recipe: WITH_DEPTH, layers: [BEHIND] });
     host.render();
-    expect([toasts, compute.mock.calls.length]).toEqual([["overlay.reedit.depth"], 1]);
+    // In the card a save that waited for it says it in too (useEditorSave).
+    expect([toasts, compute.mock.calls.length]).toEqual([[[OPENING_TOASTS.keptBack, "overlay.reedit.depth"]], 1]);
     expect(host.result.keptBack()).toBe("overlay.reedit.depth");
     expect(host.result.depthForSave).toBe(undefined);
     expect(written(host)).toBe(null); // there is another picture to write, whatever is done
@@ -196,7 +198,7 @@ describe("what is not on this computer", () => {
     const host = await begun({ doc: { fonts: ["Gone", "Inter"] } });
     host.render();
     await settled();
-    expect(toasts).toEqual(["overlay.reedit.fonts Gone"]);
+    expect(toasts).toEqual([[OPENING_TOASTS.fonts, "overlay.reedit.fonts Gone"]]);
   });
 
   it("is its LUT: nothing is saved while that is on the photo", async () => {

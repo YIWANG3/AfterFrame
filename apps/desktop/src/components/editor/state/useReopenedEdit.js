@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadSystemFontFamilies } from "../fontFamilies";
-import { isLacking } from "../openRecipe";
+import { OPENING_TOASTS, isLacking } from "../openRecipe";
 import { missingFonts } from "../render/drawLayers";
 import { needsResources } from "../doc/layout";
 import { outputOf } from "./savedOutput";
@@ -53,7 +53,7 @@ export function useReopenedEdit({
   // The latest render's, for what goes on after a wait.
   const latest = useRef(null);
   latest.current = { depth, luts, savedOf, settle, waits: !!now && (waitsForDepth || stay.written === undefined) };
-  const say = (text) => pushToast?.({ title: text, ttl: 20_000 });
+  const say = (key, text) => pushToast?.({ key, title: text, ttl: 20_000 });
 
   /** Its document is in the history, as it was saved but for what `isAsSaved` denies. */
   function begin({ isAsSaved }) {
@@ -71,8 +71,9 @@ export function useReopenedEdit({
     return () => { isOpen = false; };
   }, [waitsForDepth, picture, stay]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A save that waited for it says the same, in the same card.
   useEffect(() => {
-    if (depthFailed) say(t("overlay.reedit.depth"));
+    if (depthFailed) say(OPENING_TOASTS.keptBack, t("overlay.reedit.depth"));
   }, [depthFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -81,7 +82,7 @@ export function useReopenedEdit({
     const texts = needsResources(doc, envRef.current ?? {}).fonts;
     void loadSystemFontFamilies().then(() => {
       const names = isOpen ? missingFonts(texts) : [];
-      if (names.length) say(t("overlay.reedit.fonts", { names: names.join(", ") }));
+      if (names.length) say(OPENING_TOASTS.fonts, t("overlay.reedit.fonts", { names: names.join(", ") }));
     });
     // The versions of the LUTs' files, one of which is part of what the file holds.
     void Promise.resolve(recipe.lut && latest.current.luts.refresh()).then(() => { if (isOpen) setLutsOf(stay); });

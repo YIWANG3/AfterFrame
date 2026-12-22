@@ -7,7 +7,7 @@ import enEditor from "../../i18n/locales/en/editor.json";
 import enInspector from "../../i18n/locales/en/inspector.json";
 import zhEditor from "../../i18n/locales/zh-CN/editor.json";
 import zhInspector from "../../i18n/locales/zh-CN/inspector.json";
-import { UNREAD, editedFromRow, isLacking, openRecipe, toastOf, withCameraMissing } from "./openRecipe";
+import { OPENING_TOASTS, UNREAD, editedFromRow, isLacking, openRecipe, toastOf, withCameraMissing } from "./openRecipe";
 
 // ── An answer of api.getEditRecipe's ─────────────────────────────────────────
 
@@ -208,9 +208,11 @@ describe("what is said of an opening", () => {
 
   it("is one toast, the first of it its title, and none where nothing is", () => {
     expect(toastOf([], say)).toBe(null);
-    expect(toastOf([editor("reedit.lutMissing")], say)).toEqual({ title: "overlay.reedit.lutMissing", ttl: 20_000 });
+    expect(toastOf([editor("reedit.lutMissing")], say)).toEqual({ key: OPENING_TOASTS.says, title: "overlay.reedit.lutMissing", ttl: 20_000 });
     expect(toastOf([editor("reedit.sourceChanged"), editor("reedit.cropReset"), editor("reedit.pictures", { count: 2 })], say))
-      .toEqual({ title: "overlay.reedit.sourceChanged", message: "overlay.reedit.cropReset overlay.reedit.pictures 2", ttl: 20_000 });
+      .toEqual({
+        key: OPENING_TOASTS.says, title: "overlay.reedit.sourceChanged", message: "overlay.reedit.cropReset overlay.reedit.pictures 2", ttl: 20_000,
+      });
   });
 });
 

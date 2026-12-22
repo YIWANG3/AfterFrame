@@ -6,22 +6,26 @@
 import { useCallback, useRef, useState } from "react";
 import api from "../../../api";
 import { UNREAD, openRecipe } from "../openRecipe";
+import { openingOf } from "./useOpening";
 
 const NOT_OPENED = (reason) => ({ opened: false, editing: null, reason });
+const nameOf = ({ item, source = item }) => openingOf({ output: item, source });
 
-// Whether to ask the library what a photo was saved with. Its detail says whether it has
-// anything: its own row, where that is one (the Inspector's), or the one the Inspector shows.
-function mayHaveRecipe(item, shownDetail) {
+// Whether a photo was saved with a recipe, undefined where only the library can tell. Its
+// detail says it: its own row, where that is one (the Inspector's), or the one the Inspector
+// shows.
+function hasRecipe(item, shownDetail) {
   if (!item.asset_id || !api.has("getEditRecipe")) return false;
   const detail = Object.hasOwn(item, "edit_source") ? item : shownDetail?.asset_id === item.asset_id ? shownDetail : null;
-  return !detail || !!detail.edit_source;
+  return detail ? !!detail.edit_source : undefined;
 }
 
-// How a file with a recipe opens: openRecipe's answer, with the `recipe` and the `source` the
-// editor is given where it is the original that opens.
-async function lookUp(assetId, from) {
+// How a file that has a recipe, or may have one (`isKnown`), opens: openRecipe's answer, with
+// the `recipe` and the `source` the editor is given where it is the original that opens. With
+// no answer, nothing is said of an edit the photo is not known to have.
+async function lookUp(assetId, { from, isKnown }) {
   const options = { capabilities: api.capabilities, from };
-  const recipe = await api.getEditRecipe(assetId).catch(() => UNREAD);
+  const recipe = await api.getEditRecipe(assetId).catch(() => (isKnown ? UNREAD : null));
   const how = openRecipe(recipe, options);
   if (how.opens !== "original") return how;
   try {
@@ -35,11 +39,14 @@ async function lookUp(assetId, from) {
 
 export function useEditorOpening() {
   const [editing, setEditing] = useState(null); // { item, source, recipe }
+  const latest = useRef(null);
+  latest.current = editing;
   const asked = useRef(0);
+  const drop = useCallback(() => { asked.current += 1; }, []);
   const setItem = useCallback((item) => {
-    asked.current += 1;
+    drop();
     setEditing(item && { item });
-  }, []);
+  }, [drop]);
 
   return {
     /** What the editor is given: item, the row of the file; source and recipe, of its
@@ -48,39 +55,46 @@ export function useEditorOpening() {
     /** Opened on a row as it is, or closed with null. What is still being looked up opens no
      *  more: the photo it is of may be of another library by then. */
     setItem,
+    /** What is still being looked up opens no more, and what is open stays. */
+    drop,
     /**
      * @param {object} photo
      *   find(): the row of the photo, or a promise of it where that is to be read
      *   from: "original", "file", or undefined for what openRecipe takes by default
      *   shownDetail: the detail the Inspector shows
-     *   onOpen(): as it opens, in the same render; onMissing(): its file is not there;
+     *   isWanted(): false once the user has gone elsewhere: what is still being looked up then
+     *     opens no more
+     *   onOpen(isAnother): as it opens, in the same render, false where the same edit is open
+     *     by then, which goes on; onMissing(): its file is not there;
      *   onSay(says): what openRecipe has to say of a file that opens as it is
      * @returns {Promise<{ opened: boolean, editing: "original"|"file"|null, reason: string|null }>}
      *   once the editor is asked to open. Not opened: reason "notFound", "notAPhoto",
-     *   "fileMissing", or "superseded" where another was asked for meanwhile. Opened: why it
-     *   is not the original, by openRecipe, or null
+     *   "fileMissing", or "superseded" where another was asked for meanwhile, or this one is
+     *   not wanted any more. Opened: why it is not the original, by openRecipe, or null
      */
-    async open({ find, from, shownDetail = null, onOpen, onMissing, onSay }) {
+    async open({ find, from, shownDetail = null, isWanted = () => true, onOpen, onMissing, onSay }) {
       asked.current += 1;
       const nth = asked.current;
-      const isLast = () => asked.current === nth;
+      const isStill = () => asked.current === nth && isWanted();
       const found = find();
       const item = found instanceof Promise ? await found : found;
-      if (!isLast()) return NOT_OPENED("superseded");
+      if (!isStill()) return NOT_OPENED("superseded");
       if (!item) return NOT_OPENED("notFound");
       // The image editor (crop/text/stickers/repaint) doesn't apply to video.
       if (item.asset_type === "video" || item.asset_type === "audio") return NOT_OPENED("notAPhoto");
       // Decision (a): no full-quality editing on a missing original — the editor
       // would have only the downscaled preview to work from. Send them to relink.
       const isMissing = item.exists_on_disk === false;
-      const how = isMissing || from === "file" || !mayHaveRecipe(item, shownDetail) ? null : await lookUp(item.asset_id, from);
-      if (!isLast()) return NOT_OPENED("superseded");
+      const recipe = isMissing || from === "file" ? false : hasRecipe(item, shownDetail);
+      const how = recipe === false ? null : await lookUp(item.asset_id, { from, isKnown: recipe === true });
+      if (!isStill()) return NOT_OPENED("superseded");
       if (isMissing || how?.opens === null) {
         onMissing?.();
         return NOT_OPENED("fileMissing");
       }
-      onOpen?.();
-      setEditing({ item, source: how?.source, recipe: how?.recipe });
+      const next = { item, source: how?.source, recipe: how?.recipe };
+      onOpen?.(!latest.current || nameOf(latest.current) !== nameOf(next));
+      setEditing(next);
       const { opens: editing = "file", reason = null, says = [] } = how ?? {};
       if (editing === "file" && says.length) onSay?.(says);
       return { opened: true, editing, reason };

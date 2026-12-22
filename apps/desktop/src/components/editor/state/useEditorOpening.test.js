@@ -39,6 +39,20 @@ beforeEach(() => {
   host = effectHost(useEditorOpening);
 });
 
+it("tells whether it opens another edit than the one that is open, which goes on", async () => {
+  const isAnother = async (item, from) => {
+    let told;
+    await open(item, { from, onOpen: (is) => { told = is; } });
+    return told;
+  };
+  expect(await isAnother(POST)).toBe(true);
+  expect(await isAnother({ ...POST })).toBe(false);
+  expect(await isAnother(POST, "file")).toBe(true); // the file itself
+  expect(await isAnother(PLAIN, "file")).toBe(true);
+  host.result.setItem(null);
+  expect(await isAnother(PLAIN, "file")).toBe(true);
+});
+
 describe("a photo with no recipe", () => {
   const AS_FILE = { opened: true, editing: "file", reason: null };
 
@@ -59,6 +73,14 @@ describe("a photo with no recipe", () => {
     expect(await open(PLAIN, { shownDetail: { ...POST, edit_source: null } })).toEqual(AS_FILE);
     expect(host.result.editing).toMatchObject({ item: PLAIN, source: undefined, recipe: undefined });
     expect([asked(), told]).toEqual([[1, 0], ["open"]]);
+  });
+
+  // It may be any photo: nothing is said of an edit that it is not known to have.
+  it("is what a photo is taken for where nothing says so and no answer comes", async () => {
+    api.getEditRecipe.mockRejectedValueOnce(new Error("busy"));
+    expect(await open(PLAIN)).toEqual(AS_FILE);
+    expect(host.result.editing).toMatchObject({ item: PLAIN, source: undefined, recipe: undefined });
+    expect(told).toEqual(["open"]);
   });
 
   it("is what every photo is where the library has no recipes: the web", async () => {
@@ -87,7 +109,7 @@ describe("a file with a recipe", () => {
     api.getEditRecipe.mockResolvedValueOnce({ ...ANSWER, source: { ...SOURCE, state: "missing", version: null, changed: null } });
     expect(await open(POST, { from: "original" })).toEqual(as("missing"));
     api.getEditRecipe.mockRejectedValueOnce(new Error("busy"));
-    expect(await open(POST)).toEqual(as("unreadable"));
+    expect(await open(POST, { shownDetail: { ...POST, edit_source: { recipe: true } } })).toEqual(as("unreadable"));
     api.getAssetDetailById.mockRejectedValueOnce(new Error("busy"));
     expect(await open(POST)).toEqual(as("unreadable"));
     api.getAssetDetailById.mockResolvedValueOnce(null); // taken out of the library since
@@ -118,6 +140,33 @@ describe("what does not open", () => {
     api.getEditRecipe.mockResolvedValueOnce({ ...ANSWER, output: { ...OUTPUT, version: null, changed: null } });
     expect(await open(POST)).toEqual(not("fileMissing"));
     expect([host.result.editing, told]).toEqual([null, ["missing", "missing"]]);
+  });
+
+  // Another photo was picked, the lightbox closed or Settings opened by then (App.jsx).
+  it("is one that was still being looked up when the user went elsewhere", async () => {
+    for (const at of ["find", "recipe", "source"]) {
+      let isHere = true;
+      const leave = (answer) => async () => {
+        isHere = false;
+        return answer;
+      };
+      if (at === "recipe") api.getEditRecipe.mockImplementationOnce(leave(ANSWER));
+      if (at === "source") api.getAssetDetailById.mockImplementationOnce(leave(S));
+      const find = at === "find" ? leave(POST) : () => POST;
+      expect(await open(POST, { find, isWanted: () => isHere })).toEqual(not("superseded"));
+    }
+    expect([host.result.editing, told]).toEqual([null, []]);
+    expect(await open(POST, { isWanted: () => true })).toMatchObject({ opened: true, editing: "original" });
+  });
+
+  it("is one that was still being looked up when it was dropped, which leaves what is open", async () => {
+    await open(POST, { from: "file" });
+    api.getEditRecipe.mockImplementationOnce(async () => {
+      host.result.drop();
+      return ANSWER;
+    });
+    expect(await open(POST)).toEqual(not("superseded"));
+    expect(host.result.editing).toMatchObject({ item: POST, source: undefined });
   });
 
   it("is one that was still being looked up when another was opened, or the editor closed", async () => {

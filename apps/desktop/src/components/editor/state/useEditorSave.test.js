@@ -17,6 +17,7 @@ import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
 import { outputOf } from "./savedOutput";
 import { useEditorSave } from "./useEditorSave";
+import { OPENING_TOASTS } from "../openRecipe";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { filesOf } from "./useOpening";
 
@@ -856,6 +857,8 @@ describe("a save of an edit that is opened again", () => {
     for (const press of ["handleSaveAs", "handleOverwrite"]) await host.result[press]();
     expect(await host.result.ready()).toBe(false); // the split tool's
     expect(said()).toEqual([1, 2, 3].map(() => ["overlay.saveFailed", "the LUT is missing"]));
+    // One card of it, however often, which is the opening's too (useReopenedEdit).
+    expect(pushToast.mock.calls.map(([{ key }]) => key)).toEqual([1, 2, 3].map(() => OPENING_TOASTS.keptBack));
     expect([saveDocument.mock.calls, confirm.mock.calls, api.pickSavePath.mock.calls]).toEqual([[], [], []]);
     why = null;
     await host.result.handleOverwrite();
