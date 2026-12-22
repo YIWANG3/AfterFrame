@@ -60,7 +60,7 @@ function mount(patch = {}) {
     return {
       original,
       ...useSplitExport({
-        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
         buildSave: () => {
           edits.push(edit);
           return edit;
@@ -127,7 +127,7 @@ describe("a split export", () => {
     const host = effectHost(({ owner, buildSave }) => {
       const original = useHeldOriginal(owner);
       return useSplitExport({
-        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
         buildSave, getWindows: () => WINDOWS, t,
       });
     }, { owner: "a", buildSave: () => preview });
@@ -162,7 +162,7 @@ describe("a split export", () => {
   });
 
   it("is not where it may not be", async () => {
-    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { saveBasePath: null }]) {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }]) {
       expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
     }
     expect(ready).not.toHaveBeenCalled();

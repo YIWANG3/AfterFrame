@@ -1,9 +1,10 @@
-// The photo as it was, while the editor overwrites it. After the first
-// overwrite the file holds the edit, and the editor stays open with its layers
-// and its undo, so from then on the photo's pixels are read from a copy the
-// main process put aside just before (electron/heldOriginals.js). What names
-// the photo stays the file: its path, its record, the names of what is made of
-// it. The picture on screen is in memory already and is not loaded again.
+// The output (the file the editor was opened on) as it was, while the editor
+// overwrites it. After the first overwrite the file holds the edit, and the
+// editor stays open with its layers and its undo, so where the output is the
+// photo itself its pixels are read from then on from a copy the main process
+// put aside just before (electron/heldOriginals.js; useOpening.js, filesOf).
+// What names it stays the file: its path, its record, the names of what is made
+// of it. The picture on screen is in memory already and is not loaded again.
 
 import api from "../../../api";
 import { useEffect, useRef, useState } from "react";
@@ -11,14 +12,14 @@ import { overwriting } from "../../../utils/replacedFiles";
 import { OverwriteRefused } from "../overwriteRefused";
 import { exportFormatOf } from "../../../../shared/formats.mjs";
 
-/** The file Overwrite writes: the photo itself, in a format an edit is saved
- *  in. Null for a RAW, a HEIC and the rest, and without an original. */
-export function overwriteTarget(item) {
-  if (!item?.image_path || item.asset_type === "raw" || item.asset_type === "video" || item.asset_type === "audio") return null;
-  return exportFormatOf(item.image_path) ? item.image_path : null;
+/** The file Overwrite writes: the output, in a format an edit is saved in. Null
+ *  for a RAW, a HEIC and the rest, and where the output has no file. */
+export function overwriteTarget(output) {
+  if (!output?.image_path || output.asset_type === "raw" || output.asset_type === "video" || output.asset_type === "audio") return null;
+  return exportFormatOf(output.image_path) ? output.image_path : null;
 }
 
-// One stay on a photo: `owner` is which, null with the editor closed.
+// One stay on a photo: `owner` is which opening, null with the editor closed.
 //   held      { id, path }, the copy, once there is one
 //   written   what the file holds of the edit (savedOutput.js), once overwritten
 //   writing   the overwrite going on
@@ -58,8 +59,8 @@ export function useHeldOriginal(owner) {
       return work;
     },
     /** Runs write(held) with the copy of `file`, making it first if this stay
-     *  has none yet. `version`: of the file as the editor loaded it
-     *  (useEditorImage). It is not copied when it is another by now. */
+     *  has none yet. `version`: of the file as it was when the editor was
+     *  opened on it. It is not copied when it is another by now. */
     overwrite(about, file, version, write) {
       const run = async () => {
         if (!about.held) {

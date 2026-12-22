@@ -1,5 +1,7 @@
 // Export for the seamless split tool: N panel files into a subfolder next to
-// the original, each registered as a derived version of the source asset.
+// the original, each registered as a derived version of the source asset. They are
+// named by that photo too, not by the output the editor was opened on, which can be
+// a panel of an earlier export.
 //
 // The panels are the artboard's slices, written by saveDocument as Save As writes
 // the edit (useEditorSave's writeSlices): at the photo's own size, by the main
@@ -40,9 +42,9 @@ function splitPath(filePath) {
 
 // Where the panels land: the chosen target directory (default: the
 // original's folder), plus a <stem>_split subfolder when `subfolder` is on.
-export function resolveSplitOutputDir(saveBasePath, outputDir, subfolder = true) {
-  if (!saveBasePath) return null;
-  const { dir, stem } = splitPath(saveBasePath);
+export function resolveSplitOutputDir(originPath, outputDir, subfolder = true) {
+  if (!originPath) return null;
+  const { dir, stem } = splitPath(originPath);
   const base = outputDir || dir;
   // A Windows folder takes "\\" (C:\\Photos\\pano_split), not a mixed path.
   return subfolder ? `${base}${pathSeparator(base)}${stem}_split` : base;
@@ -51,8 +53,8 @@ export function resolveSplitOutputDir(saveBasePath, outputDir, subfolder = true)
 // The panels as a set (exports/exportSet.js): the folder they go into (default: the
 // original's), their own <stem>_split folder in it when `subfolder` is on, and their
 // names. The main process puts them together into the paths (export-set-targets).
-export function splitPanelSet(saveBasePath, outputDir, subfolder, count, preset = null) {
-  const { dir, stem, ext } = splitPath(saveBasePath);
+export function splitPanelSet(originPath, outputDir, subfolder, count, preset = null) {
+  const { dir, stem, ext } = splitPath(originPath);
   const base = stem.replace(/[/\\]/g, "_");
   return {
     dir: outputDir || dir,
@@ -63,13 +65,13 @@ export function splitPanelSet(saveBasePath, outputDir, subfolder, count, preset 
 
 /**
  * @param {object} options
- *   saveBasePath: the photo's file; original: useHeldOriginal's
+ *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
  *   ready(on, message), writeSlices(save, slices): useEditorSave's
  *   buildSave(): the document as it is and what it is drawn with (EditorOverlay's)
  *   getWindows(): the panels there are now
  */
 export function useSplitExport({
-  saveBasePath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null,
+  originPath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -82,7 +84,7 @@ export function useSplitExport({
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function runExport({ outputDir, subfolder = true } = {}) {
-    if (!saveBasePath || exportingRef.current) return null;
+    if (!originPath || exportingRef.current) return null;
     if (!canExportSplit({ windows: getWindows(), exporting: false })) return null;
     // Exporting first, so that a second press while this one waits is none; then the
     // edit as it was pressed on, for an editor closed meanwhile.
@@ -101,12 +103,12 @@ export function useSplitExport({
       let set;
       if (preset) {
         setChoosing(preset.destination === "ask");
-        const dir = await exportDirectory(preset, saveBasePath, t);
+        const dir = await exportDirectory(preset, originPath, t);
         setChoosing(false);
         if (!dir) return null;
-        set = splitPanelSet(saveBasePath, dir, false, count, preset);
+        set = splitPanelSet(originPath, dir, false, count, preset);
       } else {
-        set = splitPanelSet(saveBasePath, outputDir, subfolder, count);
+        set = splitPanelSet(originPath, outputDir, subfolder, count);
       }
       // Panels of these names there already: Replace, Keep Both or Cancel (a preset's
       // set takes a free name unasked).

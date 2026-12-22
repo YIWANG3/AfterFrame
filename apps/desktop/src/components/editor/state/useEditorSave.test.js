@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
-  holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(),
+  holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(), prepareExportDirectory: vi.fn(),
 }));
 const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -17,6 +17,7 @@ import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
 import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
+import { filesOf } from "./useOpening";
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 const layer = (text) => ({ id: "t", type: "text", text });
@@ -35,31 +36,38 @@ beforeEach(() => {
   api.holdOriginal.mockReset().mockResolvedValue({ id: "1", path: "/held/1/a.jpg" });
   api.releaseOriginal.mockReset().mockResolvedValue(undefined);
   api.isSameFile.mockReset().mockResolvedValue(false);
+  api.prepareExportDirectory.mockReset().mockImplementation(async (dir) => dir);
   saveDocument.mockReset().mockResolvedValue({ assetId: "a" });
   confirm.mockReset().mockResolvedValue(true);
 });
 
 // The editor around the hook: what is edited are its layers, `edit.layers` those
 // that nothing has rendered yet. The document a save is given stands for them, and so
-// does what goes into the file of it.
+// does what goes into the file of it. `source`: the photo that is edited, where `item` is
+// an output made of it.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, layers, edit = { layers }, ready, sourcePath, settle, exportNative }) => {
+  return effectHost(({ item, source = item, layers, edit = { layers }, ready, sourcePath, settle, exportNative, preset }) => {
     const original = useHeldOriginal(item?.asset_id ?? null);
-    const saveBasePath = item?.image_path ?? null;
+    const { originPath, outputPath, pixelPath } = filesOf({
+      output: item, source, sourcePath: sourcePath || source?.image_path || null, copyPath: original.copyPath,
+    });
     return {
       original,
       ...useEditorSave({
-        item, saveBasePath, sourceVersion: "as loaded", original, onSaveComplete, pushToast, joinFolder,
+        output: item, outputPath, outputVersion: source === item ? "as loaded" : "as opened",
+        source, originPath, sourceVersion: "as loaded",
+        original, onSaveComplete, pushToast, joinFolder,
         shownEdit: { layers },
         buildSave: () => ({
           doc: { layers: edit.layers }, env: { layout: "laid out" },
-          photo: { sid: SID, picture: "picture", pixelPath: original.copyPath || sourcePath || saveBasePath },
+          photo: { sid: SID, picture: "picture", pixelPath },
         }),
         savedEdit: () => ({ layers: edit.layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : values?.w ? `${key} ${values.w} × ${values.h}` : key),
         settle,
         exportNative,
+        preset,
       }),
     };
   }, { item: photo, layers: [], ready: true, ...patch }, { strict });
@@ -629,6 +637,55 @@ describe("a save waits for what the edit is drawn with", () => {
     const host = mount({ layers: [layer("without its logo")], settle: async () => true });
     await host.result.handleOverwrite();
     expect(savesOf().map(({ layers }) => layers)).toEqual([[layer("without its logo")]]);
+  });
+});
+
+// An output edited again from its original (RC1): each is asked for what is its own.
+describe("a save of an output that is edited from another file", () => {
+  const RAW = { asset_id: "s", asset_type: "raw", image_path: "/raws/s.cr3", preview_path: "/previews/s.webp" };
+  const edited = (patch = {}) => mount({ source: RAW, sourcePath: "/renders/s.jpg", layers: [layer("one")], ...patch });
+
+  it("is a version of the source, read as the source, and a copy is named by the output", async () => {
+    await edited().result.handleSaveAs();
+    expect(api.pickSavePath.mock.calls[0][0].defaultPath).toBe(`/photos/a${files}_edited.jpg`);
+    expect(saveOf(0)).toMatchObject({
+      savePath: "/out/copy.jpg", pixelPath: "/renders/s.jpg", version: null, originPath: "/raws/s.cr3", metadataPath: "/raws/s.cr3",
+    });
+    // Of a photo read from its own file, the version is that file's.
+    await edited({ source: { ...photo, asset_id: "s", image_path: "/photos/s.jpg" }, sourcePath: null }).result.handleSaveAs();
+    expect(saveOf(1)).toMatchObject({ pixelPath: "/photos/s.jpg", version: "as loaded", originPath: "/photos/s.jpg", metadataPath: undefined });
+    // Of a RAW whose file nothing says, there is only its picture to go by.
+    await edited({ source: { ...RAW, image_path: null } }).result.handleSaveAs();
+    expect(saveOf(2)).toMatchObject({ pixelPath: "/renders/s.jpg", version: "as loaded", originPath: "/renders/s.jpg", metadataPath: undefined });
+  });
+
+  it("goes beside the output with a preset that saves next to the photo", async () => {
+    await edited({ preset: { format: "jpeg", quality: 90, destination: "source", subfolder: "" } }).result.handleSaveAs();
+    expect(saveOf(0)).toMatchObject({ savePath: `/photos/a${files}_edited.jpg`, originPath: "/raws/s.cr3" });
+  });
+
+  it("goes over the output where that is of a format to, whatever the source is", () => {
+    expect(edited().result.canOverwrite).toBe(true);
+    expect(edited({ item: { ...photo, image_path: "/photos/a.tif" }, source: photo }).result.canOverwrite).toBe(false);
+  });
+
+  it("asks about the output, writes it as it was opened, and has it loaded anew", async () => {
+    const host = edited();
+    await host.result.handleOverwrite();
+    expect(confirm.mock.calls[0][0].title).toBe(`overlay.overwriteConfirmTitle a${files}.jpg`);
+    expect(api.holdOriginal.mock.calls).toEqual([[photo.image_path, "as opened"]]);
+    expect(saveOf(0)).toMatchObject({ savePath: photo.image_path, originPath: "/raws/s.cr3" });
+    expect([photo.image_path, photo.preview_path, RAW.image_path, RAW.preview_path].map(timesReplaced)).toEqual([1, 1, 0, 0]);
+    expect(onSaveComplete.mock.calls).toEqual([[photo.image_path]]);
+  });
+
+  it("is an overwrite where the output is picked, under any name of it", async () => {
+    const host = edited();
+    api.pickSavePath.mockResolvedValueOnce("/PHOTOS/A.JPG");
+    api.isSameFile.mockResolvedValueOnce(true);
+    await host.result.handleSaveAs();
+    expect(api.isSameFile).toHaveBeenCalledWith("/PHOTOS/A.JPG", photo.image_path);
+    expect(saveOf(0)).toMatchObject({ savePath: photo.image_path, overwrite: { id: "1" } });
   });
 });
 
