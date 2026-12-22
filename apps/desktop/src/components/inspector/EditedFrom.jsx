@@ -39,31 +39,35 @@ export default function EditedFrom({ source, state, relinking, onSelect, onEdit,
   const name = source.name || t("unknown");
   const [before, after] = t("editedFrom.title", { name: NAME }).split(NAME);
   const edit = (from) => () => void press(from, () => onEdit({ from }));
+  // In a narrow panel the name gives way to the word, but not all of it: from there on the
+  // word does. Half an em a letter is about the length of the name, of a short one all of it.
+  const nameFits = { flexShrink: 99999, minWidth: `min(4rem, ${name.length / 2}em)` };
 
   return (
     <div className="mt-1.5 text-[12px] leading-[1.4]" data-testid="inspector-edited-from">
-      <div className="flex items-center gap-1.5">
-        <div className="flex min-w-0 select-text whitespace-pre text-muted">
-          {before}
-          {source.asset_id ? (
-            <button
-              type="button"
-              className="min-w-0 cursor-pointer select-text truncate text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent/60"
-              onClick={() => onSelect?.(source.asset_id)}
-              title={name}
-              data-testid="inspector-edited-from-original"
-            >
-              {name}
-            </button>
-          ) : <span className="truncate text-text" title={name}>{name}</span>}
-          {after}
-        </div>
+      <div className="flex select-text items-center whitespace-pre text-muted">
+        {before}
+        {source.asset_id ? (
+          <button
+            type="button"
+            className="cursor-pointer select-text truncate text-accent underline decoration-accent/30 underline-offset-2 transition-colors hover:decoration-accent/60"
+            style={nameFits}
+            onClick={() => onSelect?.(source.asset_id)}
+            title={name}
+            data-testid="inspector-edited-from-original"
+          >
+            {name}
+          </button>
+        ) : <span className="truncate text-text" style={nameFits} title={name}>{name}</span>}
+        {after}
         {word ? (
-          <span className="shrink-0 rounded bg-warn/15 px-1.5 text-[10.5px] text-warn" data-testid="inspector-edited-from-word">{t(`editedFrom.${word}`)}</span>
+          <span className="ml-1.5 min-w-0 truncate rounded bg-warn/15 px-1.5 text-[10.5px] text-warn" title={t(`editedFrom.${word}`)} data-testid="inspector-edited-from-word">
+            {t(`editedFrom.${word}`)}
+          </span>
         ) : null}
       </div>
       {primary ? (
-        <div className="mt-1 flex justify-end gap-1.5">
+        <div className="mt-1 flex justify-end gap-0.5">
           <Action
             isPrimary={primary === "file"}
             isBusy={slow === "file"}

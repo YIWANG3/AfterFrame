@@ -149,6 +149,48 @@ test("each version says what it was edited from and what is wrong by now, and on
   await call("setLocale", "en");
 });
 
+test("in the narrowest panel the original keeps a part of its name, and nothing leaves the row", async () => {
+  const setWidth = (px) => w().evaluate((width) => localStorage.setItem("afterframe.pref.inspectorWidth", String(width)), px);
+  const width = await w().evaluate(() => localStorage.getItem("afterframe.pref.inspectorWidth"));
+  const reload = async () => {
+    await w().reload();
+    await expect(card(edited("kept"))).toBeVisible({ timeout: 15_000 });
+  };
+  await setWidth(240);
+  await reload();
+  try {
+    for (const [name, { word }] of Object.entries(STATES)) {
+      await select(edited(name));
+      await expect(wordIn(details())).toHaveText(word ? [word] : []);
+      const boxes = await rowIn(details()).evaluate((row) => {
+        const of = (node) => {
+          const { left, right } = node.getBoundingClientRect();
+          return { left, right, width: right - left, isCut: node.scrollWidth > node.clientWidth };
+        };
+        const named = [...row.querySelectorAll("[title]")];
+        return { row: of(row), name: of(named[0]), word: named[1] ? of(named[1]) : null, buttons: [...row.querySelectorAll("[data-primary]")].map(of) };
+      });
+      const said = `${name}: ${JSON.stringify(boxes)}`;
+      expect(boxes.name.width, said).toBeGreaterThan(35);
+      for (const { left, right } of [boxes.name, ...(boxes.word ? [boxes.word] : []), ...boxes.buttons]) {
+        expect(left, said).toBeGreaterThanOrEqual(boxes.row.left - 0.5);
+        expect(right, said).toBeLessThanOrEqual(boxes.row.right + 0.5);
+      }
+    }
+    // Where there is room the word is whole, and the name is what gives way to it.
+    await setWidth(300);
+    await reload();
+    await select(edited("removed"));
+    await expect(wordIn(details())).toHaveText(STATES.removed.word);
+    expect(await wordIn(details()).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  } finally {
+    await w().evaluate((was) => (was === null
+      ? localStorage.removeItem("afterframe.pref.inspectorWidth") : localStorage.setItem("afterframe.pref.inspectorWidth", was)), width);
+    await reload();
+    await select(edited("kept")); // the first photo is selected by the reload
+  }
+});
+
 test("a file that is gone itself has no way to be edited", async () => {
   fs.rmSync(edited("gone"));
   await select(edited("gone"));
