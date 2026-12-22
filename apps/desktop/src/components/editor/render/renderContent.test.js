@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { rotatedBounds } from "../../../../shared/editGeometry.mjs";
 import { buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
-import { contentRect, mixContent, mixInto, previewContent, previewContentRect, previewCutRect, renderContent } from "./renderContent";
+import { mixContent, mixInto, previewContent, renderContent } from "./renderContent";
+import { contentRect } from "./testing/legacyCuts";
 import { recorder } from "./testing/recordingContext";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,8 +34,14 @@ async function asSaved({ sourceImage, quarterTurns, flipX, flipY, freeAngle, nor
     releaseCanvasImage(content);
     content = graded;
   }
-  return { canvas: content, rect: contentSrc, fullW, fullH };
+  return { canvas: content, fullW, fullH };
 }
+
+// renderContent given the cut that save worked out.
+const cutAsSaved = ({ normalizedCrop, ...geometry }) => {
+  const turned = rotatedBounds(601, 399, geometry.quarterTurns * 90);
+  return renderContent({ ...geometry, cut: contentRect(normalizedCrop, turned.width, turned.height) });
+};
 
 // One run on fresh recording canvases: what was drawn, and what came back.
 async function run(render, geometry, graded) {
@@ -82,7 +90,7 @@ describe("renderContent", () => {
       for (const [cropped, normalizedCrop] of Object.entries(CROPS)) {
         for (const graded of [false, true]) {
           const label = `${cropped}${graded ? ", graded" : ""}`;
-          const now = await run(renderContent, { ...geometry, normalizedCrop }, graded);
+          const now = await run(cutAsSaved, { ...geometry, normalizedCrop }, graded);
           const then = await run(asSaved, { ...geometry, normalizedCrop }, graded);
           expect(now.log, label).toEqual(then.log);
           expect(now.out, label).toEqual(then.out);
@@ -95,7 +103,7 @@ describe("renderContent", () => {
           expect(now.out.canvas, label).toBe(graded ? (turnedCopy ? "c2" : "c1") : cut);
 
           // "cut" comes once the turned copy is gone, before the LUT.
-          const ungraded = graded ? (await run(renderContent, { ...geometry, normalizedCrop }, false)).log.length : now.log.length;
+          const ungraded = graded ? (await run(cutAsSaved, { ...geometry, normalizedCrop }, false)).log.length : now.log.length;
           expect(now.steps, label).toEqual([["cut", ungraded]]);
         }
       }
@@ -103,77 +111,17 @@ describe("renderContent", () => {
   }
 
   it("is the whole photo, untouched, without an edit", async () => {
-    const { log, out } = await run(renderContent, { ...still, normalizedCrop: null }, false);
+    const { log, out } = await run(renderContent, { ...still, cut: { x: 0, y: 0, width: 601, height: 399 } }, false);
     expect(log.filter(([, method]) => method === "drawImage")).toEqual([["c0.ctx", "drawImage", "photo", 0, 0, 601, 399, 0, 0, 601, 399]]);
-    expect(out).toEqual({ canvas: "c0", rect: { x: 0, y: 0, width: 601, height: 399 }, fullW: 601, fullH: 399, size: [601, 399] });
+    expect(out).toEqual({ canvas: "c0", fullW: 601, fullH: 399, size: [601, 399] });
   });
 
   it("hands on what the LUT throws", async () => {
     vi.stubGlobal("document", recorder().document);
     await expect(renderContent({
-      sourceImage: { width: 4, height: 4 }, ...still, normalizedCrop: null,
+      sourceImage: { width: 4, height: 4 }, ...still, cut: { x: 0, y: 0, width: 4, height: 4 },
       gradeContent: async () => { throw new Error("no such LUT"); },
     })).rejects.toThrow("no such LUT");
-  });
-});
-
-describe("contentRect", () => {
-  it("is in whole pixels, never empty, and not held inside the photo", () => {
-    expect(contentRect(null, 601, 399)).toEqual({ x: 0, y: 0, width: 601, height: 399 });
-    expect(contentRect({ x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 }, 601, 399)).toEqual({ x: 79, y: 31, width: 368, height: 222 });
-    expect(contentRect({ x: 0.5, y: 0.5, width: 0, height: 0 }, 601, 399)).toEqual({ x: 301, y: 200, width: 1, height: 1 });
-    expect(contentRect({ x: 0.42, y: -0.06, width: 0.16, height: 1.12 }, 601, 399)).toEqual({ x: 252, y: -24, width: 96, height: 447 });
-  });
-});
-
-describe("previewContentRect", () => {
-  const cut = { x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 };
-
-  it("is what the save cuts, for a crop inside the photo", () => {
-    for (const crop of [null, cut, { x: 0.5, y: 0.5, width: 0, height: 0 }]) {
-      expect(previewContentRect(crop, 601, 399)).toEqual(contentRect(crop, 601, 399));
-      expect(previewContentRect(crop, 601, 399, 7.3)).toEqual(contentRect(crop, 601, 399));
-    }
-  });
-
-  it("is moved back by the pixel that rounding put past the right and the bottom edge, and is of the same size", () => {
-    // From half a pixel to the edge: both its start and its length are rounded up.
-    const half = { x: 1100.5 / 2200, y: 600.5 / 1201, width: 1099.5 / 2200, height: 600.5 / 1201 };
-    expect(contentRect(half, 2200, 1201)).toEqual({ x: 1101, y: 601, width: 1100, height: 601 });
-    expect(previewContentRect(half, 2200, 1201)).toEqual({ x: 1100, y: 600, width: 1100, height: 601 });
-  });
-
-  it("ends inside the photo at every place a crop can end at its edge", () => {
-    for (let x = 0; x < 100; x += 1) {
-      const crop = { x: x / 137, y: x / 173, width: 1 - x / 137, height: 1 - x / 173 };
-      const r = previewContentRect(crop, 2201, 1467);
-      const saved = contentRect(crop, 2201, 1467);
-      expect([r.width, r.height]).toEqual([saved.width, saved.height]);
-      expect(r.x >= 0 && r.x + r.width <= 2201 && r.y >= 0 && r.y + r.height <= 1467, `${x}`).toBe(true);
-      expect(Math.abs(r.x - saved.x) <= 1 && Math.abs(r.y - saved.y) <= 1, `${x}`).toBe(true);
-    }
-  });
-
-  it("is the same for a crop on half a pixel, whichever way a zoom's float noise puts it", () => {
-    // A square of a 3:2 preview begins at 366.5, a 16:9 of it is 1237.5 high.
-    const square = { x: 366.5 / 2200, y: 0, width: 1467 / 2200, height: 1 };
-    const wide = { x: 0, y: 114.75 / 1467, width: 1, height: 1237.5 / 1467 };
-    for (const [crop, at] of [[square, { x: 367, y: 0, width: 1467, height: 1467 }], [wide, { x: 0, y: 115, width: 2200, height: 1238 }]]) {
-      for (const d of [0, 1e-15, -1e-15, 3e-14, -3e-14]) {
-        const noisy = { x: crop.x + d, y: crop.y - d, width: crop.width + d, height: crop.height + d };
-        expect(previewContentRect(noisy, 2200, 1467), `${d}`).toEqual(at);
-      }
-    }
-    // The save goes by the crop as it is.
-    expect(contentRect({ ...square, x: square.x - 1e-15 }, 2200, 1467).x).toBe(366);
-    // A crop really moved is another.
-    expect(previewContentRect({ ...square, x: 366.49 / 2200 }, 2200, 1467).x).toBe(366);
-  });
-
-  it("is left past the photo with an angle: the upright box of a straightened photo may be", () => {
-    const tall = { x: 0.42, y: -0.06, width: 0.16, height: 1.12 };
-    expect(previewContentRect(tall, 601, 399, 12)).toEqual({ x: 252, y: -24, width: 96, height: 447 });
-    expect(previewCutRect({ x: -3.2, y: 4.6, width: 50.4, height: 0.2 }, 60, 40, -5)).toEqual({ x: -3, y: 5, width: 50, height: 1 });
   });
 });
 

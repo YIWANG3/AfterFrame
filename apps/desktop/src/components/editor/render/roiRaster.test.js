@@ -3,7 +3,7 @@ import {
   createRoiStore, drawnWhole, paintRoi, planRoi, renderRoi, roiContentRect, roiCovers, roiDense, roiGradeKey, roiPaint,
   roiRectInS2n, roiServes,
 } from "./roiRaster";
-import { contentRect, previewCutRect } from "./renderContent";
+import { pictureCutOf } from "./renderPlan";
 import {
   affine, cropFits, d4Dims, d4MapNorm, geometryFromLegacy, makeFrames, mirrorGeometry, turnGeometry,
 } from "../../../../shared/editGeometry.mjs";
@@ -446,6 +446,10 @@ describe("roiRectInS2n", () => {
 // When a raster there is already does, and no other is made: it stays the picture
 // while the crop drifts, and nothing is made with every move of a drag.
 describe("roiContentRect", () => {
+  // What the draft is cut of the raster (stageDraft.js): px of the canvas it is shown on.
+  const cutOfRaster = (patch, frames, roi) => (
+    pictureCutOf(geometry(patch), { s1: S1, size: roiPaint(frames, roi).size, whole: roiContentRect(frames, roi, null) })
+  );
   // The crop as the editor has it: its top left corner, fractions of the turned photo.
   const normalized = ({ cx, cy, w, h }) => ({ x: cx - w / 2, y: cy - h / 2, width: w, height: h });
 
@@ -472,7 +476,7 @@ describe("roiContentRect", () => {
       const roi = plan(patch);
       const frames = framesOf(patch);
       const { w, h } = roiPaint(frames, roi).size;
-      const r = previewCutRect(roiContentRect(frames, roi, normalized(patch.crop)), w, h);
+      const r = cutOfRaster(patch, frames, roi);
       expect(r.x >= 0 && r.y >= 0 && r.x + r.width <= w && r.y + r.height <= h, label).toBe(true);
     }
   });
@@ -484,12 +488,13 @@ describe("roiContentRect", () => {
       if (roi.scale !== 1) continue;
       const frames = framesOf(patch);
       const { w: W, h: H } = frames.s2;
-      const crop = normalized(patch.crop);
       const place = roiRectInS2n(frames, roi.box); // of the raster on the turned photo
-      const { w, h } = roiPaint(frames, roi).size;
-      const r = previewCutRect(roiContentRect(frames, roi, crop), w, h, patch.angle);
-      const saved = contentRect(crop, W, H);
-      expect({ ...r, x: r.x + Math.round(place.x * W), y: r.y + Math.round(place.y * H) }, label).toEqual(saved);
+      const r = cutOfRaster(patch, frames, roi);
+      const saved = pictureCutOf(geometry(patch), { s1: S1, size: frames.s2 }); // pictureCut.test.js
+      // Straightened, it begins on no whole pixel: the same to a thousandth of one.
+      expect(Math.abs(r.x + Math.round(place.x * W) - saved.x), label).toBeLessThanOrEqual(patch.angle ? 1.1e-3 : 0);
+      expect(Math.abs(r.y + Math.round(place.y * H) - saved.y), label).toBeLessThanOrEqual(patch.angle ? 1.1e-3 : 0);
+      expect([r.width, r.height], label).toEqual([saved.width, saved.height]);
       compared += 1;
     }
     expect(compared).toBeGreaterThan(20);

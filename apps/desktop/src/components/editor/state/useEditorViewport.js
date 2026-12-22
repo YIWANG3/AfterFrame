@@ -48,11 +48,11 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
 
   // Of the crop's numbers, not of the state: what is cut and drawn goes by it, and is
   // not made anew for a margin or a LUT.
-  const { crop: { cx, cy, w, h }, freeAngle, canvas } = editorState;
+  const { crop: { cx, cy, w, h }, freeAngle, overflow, canvas } = editorState;
   const placed = !!placement;
   const normalizedCrop = useMemo(
-    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle }) : null),
-    [placed, cx, cy, w, h, freeAngle],
+    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle, overflow }) : null),
+    [placed, cx, cy, w, h, freeAngle, overflow],
   );
 
   // Where the crop box and the photo are on the stage, and the composed output view

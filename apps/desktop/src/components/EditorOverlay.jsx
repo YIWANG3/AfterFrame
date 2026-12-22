@@ -41,6 +41,7 @@ import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
+import { plainCutOf } from "./editor/render/plainLayer";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
 import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
 import { placeOnTarget } from "./editor/render/planOnTarget";
@@ -117,7 +118,6 @@ import {
   PANEL_WIDTH,
   canvasMockupAsset,
   canvasShapeEquals,
-  getContentDims,
   layersInsetFor,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
@@ -441,6 +441,8 @@ export default function EditorOverlay({
     quarterTurns,
     flipX,
     flipY,
+    crop,
+    overflow,
   } = editorState;
   const discreteRotationDeg = quarterTurns * 90;
   const showCropUi = tool === "crop";
@@ -857,7 +859,10 @@ export default function EditorOverlay({
     transformedPreview, gradedTransformed: lutTool.gradedTransformed,
     roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
   };
-  const turns = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
+  const turns = useMemo(
+    () => ({ quarterTurns, flipX, flipY, freeAngle, crop, overflow }),
+    [quarterTurns, flipX, flipY, freeAngle, crop, overflow],
+  );
   const grading = {
     strength: lutTool.strength, gradedRevision: lutTool.gradedRevision, gradeCurrent: lutTool.gradeCurrent,
   };
@@ -881,10 +886,10 @@ export default function EditorOverlay({
     make: plain.draw,
     onDrawn: testHooks()?.layerThumbMade,
   };
-  // The size a template is laid out on.
+  // The size of the photo as it is seen, the plain layer's.
   const contentDims = useMemo(
-    () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
-    [transformedPreview, normalizedCrop],
+    () => (transformedPreview ? plainCutOf(turns, { s1, base: transformedPreview }) : null),
+    [transformedPreview, turns, s1],
   );
 
   // The stage's plan is made once (usePlanView): in a frame it is drawn; without one the

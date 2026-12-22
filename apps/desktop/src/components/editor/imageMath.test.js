@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
-  getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  getBasePlacement, getContentDims, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
-import { contentRect } from "./render/renderContent";
+import { contentRect, getOutputDimensions } from "./render/testing/legacyCuts";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
@@ -72,6 +72,11 @@ describe("the crop box as fractions of the photo", () => {
     for (const freeAngle of [10, -0.1]) {
       expect(getNormalizedCrop({ crop, freeAngle })).toEqual({ x: -0.25, y: -0.125, width: 1.5, height: 1.25 });
     }
+  });
+
+  it("keeps one that may leave the photo (an agent's) where it is, upright too", () => {
+    const crop = { cx: 0.25, cy: 0.5, w: 0.75, h: 1.25 };
+    expect(getNormalizedCrop({ crop, freeAngle: 0, overflow: true })).toEqual({ x: -0.125, y: -0.125, width: 0.75, height: 1.25 });
   });
 
   it("without an angle the box stays inside the photo", () => {

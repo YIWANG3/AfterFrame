@@ -7,13 +7,13 @@
 // Its whole pixels are latticeOf's (R2's C4).
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
-import { affine, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
+import { affine, d4Dims, d4Invert, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
-import { previewContentRect } from "./renderContent";
+import { steady } from "../../../utils/math";
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 const EDGES = ["top", "right", "bottom", "left"];
@@ -63,7 +63,7 @@ const nearShare = (extra, near, far) => (extra % 2 && far <= 0 && near > 0 ? Mat
  *      axis' far margin, or to the photo where it has none; with a ratio the other axis
  *      likewise.
  *   7. The far margins are what is left. None is less than nothing.
- * The photo is cut as the main process cuts it (sharpLattice), where the crop is inside it.
+ * The photo is cut as the main process cuts it (cutOf).
  * @param {object} frames  makeFrames() of the photo, of the pixels it is drawn from
  * @param {object} layout  doc/layout.js's
  * @param {object} options
@@ -139,27 +139,82 @@ export function latticeOf(frames, layout, { board, pxPerR: asked, scale = NATIVE
   };
 }
 
-// What a canvas cuts of the turned photo: where the crop is inside it, the pixels the main
-// process cuts (sharpLattice: whole ones, a box that rounds past an edge moved back, and
-// with an angle turned about the point that samples the same). Else the box on whole
-// pixels, and without an angle moved back inside as the preview has it (previewCutRect),
-// but a box an agent asks for out past the photo (`overflow`), which stays where it is.
+// What the main process cuts of the photo's file (sharpLattice's): of a crop inside the
+// photo, or of a straightened photo not cropped (an agent's, its corners empty), which is
+// the size of the photo all the same (but of one so long that it is narrower turned). Null
+// for any other crop past the photo's edges (an agent's), which only a canvas cuts
+// (sharpRoute.js).
+function mainCutOf(frames, saved) {
+  const { crop, angle, s2 } = frames;
+  const uncropped = [crop.cx - s2.w / 2, crop.cy - s2.h / 2, crop.w - s2.w, crop.h - s2.h].every((d) => Math.abs(d) < 1e-6);
+  if (!saved.sharp && !(angle && uncropped)) return null;
+  const lattice = sharpLattice(frames);
+  return lattice.extract.width === saved.size.w && lattice.extract.height === saved.size.h ? lattice : null;
+}
+
+// What is cut of the turned photo, by a canvas and by the main process alike: the pixels
+// the main process cuts, where it does (mainCutOf: whole ones, a box that rounds past an
+// edge moved back, and with an angle turned about the point that samples the same). Else
+// the box on whole pixels, and without an angle moved back inside, but a box an agent asks
+// for out past the photo (`overflow`), which stays where it is.
 function cutOf(frames, saved, overflow) {
   const { crop, angle, s2 } = frames;
   const { w, h } = saved.size;
-  if (saved.sharp) {
-    const { extract, centreS2 } = sharpLattice(frames);
+  const lattice = mainCutOf(frames, saved);
+  if (lattice) {
+    const { extract, centreS2 } = lattice;
     return angle
       ? { x: centreS2.x - w / 2, y: centreS2.y - h / 2, width: w, height: h }
       : { x: extract.left, y: extract.top, width: extract.width, height: extract.height };
   }
   if (angle) return { x: crop.cx - w / 2, y: crop.cy - h / 2, width: w, height: h };
-  const inside = (at, length, whole) => (overflow || length > whole ? at : Math.min(Math.max(at, 0), whole - length));
   return {
-    x: inside(Math.round(crop.cx - crop.w / 2), w, s2.w),
-    y: inside(Math.round(crop.cy - crop.h / 2), h, s2.h),
+    x: heldIn(Math.round(crop.cx - crop.w / 2), w, s2.w, overflow),
+    y: heldIn(Math.round(crop.cy - crop.h / 2), h, s2.h, overflow),
     width: w,
     height: h,
+  };
+}
+
+// Where a cut `length` px long begins on a picture `whole` px long: inside it, but one that
+// may leave it, or that is longer.
+const heldIn = (at, length, whole, overflow) => (overflow || length > whole ? at : Math.min(Math.max(at, 0), whole - length));
+
+/**
+ * What the file is cut of the photo (cutOf), on another picture of it, turned as it is: the
+ * preview, or the sharp raster of a part of it. The same block, as near as that picture's
+ * whole pixels are: of the photo's own size the very numbers. Straightened it is turned about
+ * the same point, which is on no whole pixel there. Worked out to a thousandth of a pixel
+ * (steady): the same cut of a crop that is the same but for a rounding, as one that is
+ * another is made anew.
+ * @param {object} geometry  the photo's
+ * @param {object} o
+ *   s1: the photo's own size { w, h }; the picture's, upright, where it is not known
+ *   size: the picture's { w, h }
+ *   whole: where all of the photo is on it, { x, y, width, height } in its px (a raster has
+ *     only a part): the picture itself where it is not given
+ * @returns {{ x, y, width, height }} px of the picture, for cutRotatedCrop
+ */
+export function pictureCutOf(geometry, { s1, size, whole = { x: 0, y: 0, width: size.w, height: size.h } }) {
+  const frames = makeFrames(geometry, { s1: s1 ?? d4Dims(d4Invert(geometry.orient), size.w, size.h) });
+  const cut = cutOf(frames, rasterize(frames, 1), geometry.overflow);
+  const kx = whole.width / frames.s2.w;
+  const ky = whole.height / frames.s2.h;
+  const px = (length) => Math.max(1, Math.round(steady(length)));
+  const [width, height] = [px(cut.width * kx), px(cut.height * ky)];
+  if (geometry.angle) {
+    return {
+      x: steady(whole.x + (cut.x + cut.width / 2) * kx - width / 2),
+      y: steady(whole.y + (cut.y + cut.height / 2) * ky - height / 2),
+      width,
+      height,
+    };
+  }
+  return {
+    x: heldIn(Math.round(steady(whole.x + cut.x * kx)), width, size.w, geometry.overflow),
+    y: heldIn(Math.round(steady(whole.y + cut.y * ky)), height, size.h, geometry.overflow),
+    width,
+    height,
   };
 }
 
@@ -281,7 +336,7 @@ export function planDocument(doc, layout, target, env = {}) {
 
   // The edit as the save before the plan has it (transition.state, savedEdit).
   const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
-  const normalizedCrop = getNormalizedCrop({ crop: photo.geometry.crop, freeAngle: turns.freeAngle });
+  const normalizedCrop = getNormalizedCrop({ ...turns, crop: photo.geometry.crop });
   const { pad, aspect } = board.size;
   const canvas = {
     pad: { ...pad },
@@ -346,8 +401,8 @@ const NATIVE = Object.freeze({ mode: "native" });
  *               long edge to `maxEdge` (4096): planRegion. Not graded
  *   before-lut  the same of the crop, `maxEdge` long (the LUT thumbnails' 280). Not graded
  *   plain       as it is seen, graded: cut of the turned picture of the photo `tier`
- *               ({ w, h }, transformedPreview's) as the preview cuts it, whole pixels of it
- *               (previewContentRect); drawn by cutting that picture, not through a matrix
+ *               ({ w, h }, transformedPreview's), the block the file has (pictureCutOf); drawn
+ *               by cutting that picture, not through a matrix
  *   finished    (a camera's screen, the thumbnails) is not drawn alone yet
  * `size` is in the stage's px; `source.matrix` M(S1 → them), where the photo's pixels are
  * known; `source.cut` the plain cut, in px of `tier`.
@@ -365,13 +420,13 @@ function layerPlan(doc, layout, target, env) {
   }
   if (stage === "before-lut" && !(target.maxEdge > 0)) throw new RangeError("planDocument: a layer before its LUT is drawn `maxEdge` long");
   const { normalizedCrop: _box, aspectKey: _key, customAspect: _custom, ...turns } = legacyFromGeometry(photo.geometry);
-  const normalizedCrop = getNormalizedCrop({ crop: photo.geometry.crop, freeAngle: turns.freeAngle });
+  const normalizedCrop = getNormalizedCrop({ ...turns, crop: photo.geometry.crop });
   const picture = env.sources?.[photo.source.sid] ?? null;
   const s1 = picture?.w > 0 && picture?.h > 0 ? { w: picture.w, h: picture.h } : null;
 
   let drawn;
   if (stage === "plain") {
-    const cut = previewContentRect(normalizedCrop, target.tier.w, target.tier.h, turns.freeAngle);
+    const cut = pictureCutOf(photo.geometry, { s1, size: target.tier });
     const size = { w: cut.width, h: cut.height };
     drawn = { geometry: photo.geometry, size, scale: null, cut, matrix: s1 && plainMatrix(photo.geometry, s1, target.tier, cut), tooSmall: false };
   } else {
@@ -554,20 +609,11 @@ function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice,
   };
 }
 
-// What the main process cuts of the photo's file (sharpLattice), as the picture says it
-// does: a crop inside the photo, or a straightened photo not cropped (an agent's, its
-// corners empty), which is the size of the photo all the same. Null for any other crop
-// past the photo's edges (an agent's): the main process cuts that as it did before the
-// plan. `expected` is null where the picture is not the file's own pixels: the main
-// process works them out of the file.
+// What the main process cuts of the photo's file (mainCutOf), for it to hold to; null where
+// it does not cut it. `expected` is null where the picture is not the file's own pixels: the
+// main process works them out of the file.
 function fileLattice(frames, saved, tier) {
-  let lattice = saved.sharp;
-  const { crop, s2 } = frames;
-  const uncropped = [crop.cx - s2.w / 2, crop.cy - s2.h / 2, crop.w - s2.w, crop.h - s2.h].every((d) => Math.abs(d) < 1e-6);
-  if (!lattice && frames.angle && uncropped) {
-    const { extract, bounds } = sharpLattice(frames);
-    if (extract.width === saved.size.w && extract.height === saved.size.h) lattice = { extract, bounds };
-  }
+  const lattice = mainCutOf(frames, saved);
   if (!lattice) return null;
   const { extract, bounds } = lattice;
   return { expected: tier === "full" ? { extract: { ...extract }, bounds: { ...bounds } } : null };

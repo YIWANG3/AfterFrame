@@ -10,7 +10,7 @@ import {
   aspectCrop, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
-import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
+import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./testing/cropPixels.reference";
 import { BASE_STATE } from "./editorStateModel";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];

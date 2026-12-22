@@ -427,6 +427,10 @@ test("a ratio of its own goes there and back, and is none without the pair", () 
   assert.deepEqual({ aspect: read.aspectKey, customAspect: read.customAspect }, custom);
   assert.deepEqual(geometryFromLegacy(read), geometry(custom));
   assert.equal(legacyFromGeometry(geometry({ aspect: "1:1" })).customAspect, null);
+  // A crop that may leave the photo says so both ways, and only such a one.
+  const past = geometry({ crop: { cx: 0.2, cy: 0.5, w: 0.6, h: 0.5 }, overflow: true });
+  assert.deepEqual(geometryFromLegacy(legacyFromGeometry(past)), past);
+  assert.ok(!("overflow" in legacyFromGeometry(geometry())));
   for (const given of [{ aspectKey: "custom" }, { aspectKey: "custom", customAspect: null }, {}]) {
     assert.deepEqual(geometryFromLegacy(given), geometry());
   }

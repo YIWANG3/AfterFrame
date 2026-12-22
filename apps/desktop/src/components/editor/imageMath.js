@@ -135,11 +135,11 @@ export function effectiveCanvasPad(canvas, transformedPreview, crop) {
 // of it. Without an angle the box lies inside the photo and the clamp takes off
 // float noise. With one, what lies inside is the turned box (cropGestures.js); the
 // upright one may reach past the photo, and clamped, a long crop would be saved
-// short, or moved.
-export function getNormalizedCrop({ crop, freeAngle }) {
+// short, or moved. So would one that may leave the photo (`overflow`, an agent's).
+export function getNormalizedCrop({ crop, freeAngle, overflow = false }) {
   const x = crop.cx - crop.w / 2;
   const y = crop.cy - crop.h / 2;
-  if (freeAngle) return { x, y, width: crop.w, height: crop.h };
+  if (freeAngle || overflow) return { x, y, width: crop.w, height: crop.h };
   return { x: clamp(x, 0, 1), y: clamp(y, 0, 1), width: clamp(crop.w, 0, 1), height: clamp(crop.h, 0, 1) };
 }
 
@@ -154,9 +154,8 @@ export function outputShapeEquals(a, b) {
 }
 
 // The CONTENT the border wraps: the crop sub-rect when a crop is active, else
-// the full photo. Rounded the same way the save path rounds its export rect
-// (renderContent.contentRect) so preview fractions and saved pixels share one basis,
-// and the same for a crop that is (steady), as the cut the preview shows is.
+// the full photo. In whole pixels, and the same for a crop that is (steady), as the cut the
+// preview shows is (renderPlan.pictureCutOf).
 export function getContentDims(transformedPreview, crop) {
   const w = transformedPreview.width;
   const h = transformedPreview.height;
@@ -164,18 +163,6 @@ export function getContentDims(transformedPreview, crop) {
   return {
     width: Math.max(1, Math.round(steady(crop.width * w))),
     height: Math.max(1, Math.round(steady(crop.height * h))),
-  };
-}
-
-// Output canvas = the content (cropped photo) expanded by `pad` margins
-// (fractions of the content's SHORT edge). No margins: the content itself.
-export function getOutputDimensions(transformedPreview, pad, crop) {
-  const p = { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) };
-  const c = getContentDims(transformedPreview, crop);
-  const short = Math.min(c.width, c.height);
-  return {
-    width: Math.round(c.width + (p.left + p.right) * short),
-    height: Math.round(c.height + (p.top + p.bottom) * short),
   };
 }
 
@@ -247,29 +234,6 @@ export function fitViewTransformToStage(outputRect, viewportSize, placement) {
   // Rounding: not a transform.
   if (Math.abs(scale - 1) < 1e-9 && Math.abs(x) < 1e-6 && Math.abs(y) < 1e-6) return IDENTITY_VIEW_TRANSFORM;
   return { scale, x, y };
-}
-
-// The photo turns under the axis-aligned crop box about the box's centre, so
-// the box, seen from the photo, is a rectangle rotated by -angle. Its bounding
-// box (same centre) is what must stay inside the photo — otherwise a corner of
-// the crop pokes past the photo's edge and exports transparent. Angle 0 → the
-// box itself.
-export function cropExtentForAngle(cropRect, freeAngle = 0) {
-  if (!cropRect) return null;
-  if (!freeAngle) return cropRect;
-  const rad = (freeAngle * Math.PI) / 180;
-  const c = Math.abs(Math.cos(rad));
-  const s = Math.abs(Math.sin(rad));
-  // +2px: with the extent touching the photo edge exactly, the two touching
-  // corners sample half-outside and export a transparent pixel or two.
-  const width = cropRect.width * c + cropRect.height * s + 2;
-  const height = cropRect.width * s + cropRect.height * c + 2;
-  return {
-    x: cropRect.x + cropRect.width / 2 - width / 2,
-    y: cropRect.y + cropRect.height / 2 - height / 2,
-    width,
-    height,
-  };
 }
 
 // The photo rect on the stage, zoomed and panned (cropGestures.screenCrop). Canvas

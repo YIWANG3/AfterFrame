@@ -16,12 +16,12 @@ import { photoDoc } from "../doc/photoDoc";
 import { newReport, runEdit } from "../doc/testing/editOperations";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
-import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../imageMath";
+import { canvasActive, canvasMockupAsset, resolveCanvasPad } from "../imageMath";
 import { exportLimitOf, exportSizeOf } from "../layers/exportSize";
 import { mockupOutputScale } from "./mockupLayout";
-import { contentRect, previewContentRect } from "./renderContent";
-import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
+import { REGION_MAX_EDGE, drawOrder, exportPixelsOf, imageOf, latticeOf, pictureCutOf, planDocument, planRegion, savedScaleOf, stageOwnWidthOf } from "./renderPlan";
 import { sharpArgsOf } from "./sharpRoute";
+import { contentRect, getOutputDimensions } from "./testing/legacyCuts";
 import { legacySavedEdit } from "./testing/legacySave";
 import { corpusEnv, corpusGroups, marginGroups } from "./testing/saveCorpus";
 
@@ -482,8 +482,7 @@ describe("a document's render plan", () => {
       expect(layerOf({}, { stage: "before-lut", maxEdge: 280 }, { w: 200, h: 100 }).size).toEqual({ w: 200, h: 100 });
     });
 
-    // Pinned to the cut the preview makes of its turned picture (previewContentRect): what
-    // the layout samples, the photo row's and the templates' thumbnails (usePlainLayer).
+    // The file's cut on the turned picture (pictureCut.test.js): what the layout samples, the photo row's and the templates' thumbnails (usePlainLayer).
     it("as it is seen is the preview's cut of its turned picture, in that picture's whole pixels", () => {
       for (const legacy of [
         {}, { quarterTurns: 1, flipX: true }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } },
@@ -495,8 +494,7 @@ describe("a document's render plan", () => {
         const plan = layerOf(legacy, { stage: "plain", tier });
         const image = imageOf(plan);
         const freeAngle = legacy.freeAngle ?? 0;
-        const crop = getNormalizedCrop({ crop: geometry.crop, freeAngle });
-        const cut = previewContentRect(crop, tier.w, tier.h, freeAngle);
+        const cut = pictureCutOf(geometry, { s1: S1, size: tier });
         const at = JSON.stringify(legacy);
         expect(image.source.cut, at).toEqual(cut);
         expect(plan.size, at).toEqual({ w: cut.width, h: cut.height });

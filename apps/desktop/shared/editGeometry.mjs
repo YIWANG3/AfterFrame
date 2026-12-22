@@ -1,10 +1,10 @@
 // The editor's geometry: one definition of how a photo is turned, mirrored,
 // straightened, cropped and placed, which BOTH processes are moving to, as every
-// copy of this math rounds and composes a little differently. What they share
-// today is the orientation algebra and rotatedBounds (ipc/saveFile.js, and
-// canvasHelpers.buildTransformedCanvas in the renderer). Straightening, cropping
-// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop
-// and splitMath.js (the render plan cuts as saveFile.js does: sharpLattice).
+// copy of this math rounds and composes a little differently. The renderer's is
+// here: what a crop takes up (cropExtent), and the pixels cut (sharpLattice, by the
+// render plan for the preview and the file). The main process shares the orientation
+// algebra, rotatedBounds and the lattice a plan's save has it cut
+// (ipc/saveFile.js); what comes to it without one it still rounds by itself.
 //
 // Plain ESM with no imports and no DOM, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process
@@ -287,7 +287,7 @@ function cropFromLegacy(box) {
 // box is its `crop`, as the state and the save options call it, or `normalizedCrop`
 // where that is given: the centre and size { cx, cy, w, h } of it, or the corner and
 // size { x, y, width, height }, as fractions of the turned photo. Null is the whole
-// photo.
+// photo. `overflow` is said only where the box may leave the photo.
 export function geometryFromLegacy(state = {}) {
   const box = state.normalizedCrop === undefined ? state.crop : state.normalizedCrop;
   return {
@@ -295,7 +295,7 @@ export function geometryFromLegacy(state = {}) {
     angle: (state.freeAngle || 0) + 0,
     crop: cropFromLegacy(box),
     ...aspectFromLegacy(state),
-    overflow: false,
+    overflow: !!state.overflow,
     warp: null,
   };
 }
@@ -315,6 +315,7 @@ export function legacyFromGeometry(geometry) {
     normalizedCrop: { x: crop.cx - crop.w / 2, y: crop.cy - crop.h / 2, width: crop.w, height: crop.h },
     aspectKey: geometry.aspect,
     customAspect: geometry.customAspect,
+    ...(geometry.overflow ? { overflow: true } : null),
   };
 }
 

@@ -2,7 +2,8 @@
 // graded, with no margins and no nodes, of the picture pickPicture picks. The artboard is
 // drawn around it (drawView.drawFramed), as the saved frame is around the export's cut. Of
 // the preview it is the photo's plain layer (plainLayer.js); of the sharp raster of the
-// crop (roiRaster.js), the raster turned as the photo is and cut as the preview is.
+// crop (roiRaster.js), the raster turned as the photo is and cut as the preview is: both
+// the block the file has (renderPlan.pictureCutOf).
 //
 // Under a LUT the cut without it and the cut with the whole of it are kept, and mixed at the
 // strength (renderContent.mixContent): a step of the strength slider is one mix, and a
@@ -10,10 +11,12 @@
 //
 // Pure: no React. state/useStageDraft.js keeps one for the editor.
 
+import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { cutRotatedCrop, releaseCanvasImage } from "./canvasHelpers";
 import { pickPicture } from "./pickPicture";
 import { drawPlainLayer, plainLayerPlan, plainPartsKey } from "./plainLayer";
-import { mixContent, previewCutRect } from "./renderContent";
+import { mixContent } from "./renderContent";
+import { pictureCutOf } from "./renderPlan";
 import { paintRoi, roiContentRect, roiPaint } from "./roiRaster";
 import { createViewStore } from "./viewStore";
 
@@ -23,7 +26,7 @@ const part = (key, from, cut) => ({ key, from, cut });
 
 function previewParts(picture, { edit, s1, grade }) {
   const { base, graded, size } = picture.turned;
-  const key = plainPartsKey({ base, crop: edit.normalizedCrop, freeAngle: edit.freeAngle });
+  const key = plainPartsKey(edit, { s1, base });
   const plan = () => plainLayerPlan(edit, { s1, tier: size });
   return {
     base: part(key, base, () => drawPlainLayer(plan(), picture, 0)),
@@ -32,10 +35,11 @@ function previewParts(picture, { edit, s1, grade }) {
 }
 
 function roiParts(picture, { roi, frames, edit, grade }) {
-  const { normalizedCrop: crop, freeAngle } = edit;
+  const freeAngle = edit.freeAngle || 0;
   const { q, flop } = frames.orient;
-  const { w, h } = roiPaint(frames, roi).size;
-  const rect = previewCutRect(roiContentRect(frames, roi, crop), w, h, freeAngle);
+  const rect = pictureCutOf(geometryFromLegacy(edit), {
+    s1: frames.s1, size: roiPaint(frames, roi).size, whole: roiContentRect(frames, roi, null),
+  });
   const key = [roi.key, `${q}${flop ? "m" : ""}`, Object.values(rect).join(), freeAngle].join("|");
   // The raster lies as the photo was decoded; the cut is of the photo as it is turned.
   const cutFrom = (canvas) => () => {
@@ -56,12 +60,12 @@ function roiParts(picture, { roi, frames, edit, grade }) {
  * What to make the draft of. Null without a picture, or without the one of `tier`.
  * @param {object} o
  *   pictures: pickPicture's input (EditorOverlay's)
- *   edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }
+ *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
  *   strength: the LUT's, 0..1; gradedRevision: which version of the LUT's file it is graded
  *     by (a file replaced in place keeps its id)
  *   tier: "auto" (the stage's), "preview" or "roi"
  * @returns {{ tier, lutId, key, strength, shown, preview }}  key says what the pixels are:
- *   the picture, the rect in whole px, the angle, and the LUT and its strength if there is
+ *   the picture, the rect cut of it, the angle, and the LUT and its strength if there is
  *   one. Moving or zooming the view leaves it alone
  */
 export function planDraft({ pictures, edit, strength = 1, gradedRevision = null, tier = "auto" }) {

@@ -241,14 +241,14 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
 
   /** The v1 state. Its turns and mirrors are the orientation's: a mirror left to right,
    *  then quarter turns. `overflow` is there, and true, only where the crop may leave the
-   *  photo (an agent's): what is shown of it is cut where it is. It is read, never
-   *  written: geometryOf says of a state that is written whether its crop still may. */
+   *  photo (an agent's). It is read, never written: a tool's state has it from the one it
+   *  is made of, and geometryOf says whether the crop still may. */
   function state(doc) {
     const { geometry } = photoOf(doc);
     const { canvas, lut } = slotsOf(doc);
     return statesFor([geometry, canvas, lut], () => {
       const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
-      return { ...read, crop: geometry.crop, canvas, lut, ...(geometry.overflow ? { overflow: true } : null) };
+      return { ...read, crop: geometry.crop, canvas, lut };
     });
   }
 

@@ -13,7 +13,7 @@ import { framedDocument } from "../components/editor/doc/frameDocument";
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
 import { buildPreviewSource, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
-import { previewContent, previewContentRect } from "../components/editor/render/renderContent";
+import { previewContent } from "../components/editor/render/renderContent";
 import { saveDocument } from "../components/editor/render/saveDocument";
 import { envFor } from "../components/editor/state/frameEnv";
 import { exifFromItem } from "../components/editor/state/useFrameResources";
@@ -71,7 +71,7 @@ export async function saveFrame(payload, { picture, mine = [], profile = {}, log
   try {
     const frame = envFor({
       sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs,
-      cut: () => previewContent({ base: preview, rect: previewContentRect(null, preview.width, preview.height, 0) }),
+      cut: () => previewContent({ base: preview, rect: { x: 0, y: 0, width: preview.width, height: preview.height } }),
     });
     const doc = framedDocument(base, template, { options, exif: frame.exif });
     const layout = await frame.settle(doc, limit ? { limit } : undefined);

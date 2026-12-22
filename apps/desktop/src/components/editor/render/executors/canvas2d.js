@@ -57,9 +57,9 @@ function cutsWithin(picture, { quarterTurns, flipX, flipY, freeAngle }, cut, lim
 async function contentOf(picture, image, { grade, trace, inMemory, attrs, limit }) {
   const { edit, cut } = image.source;
   if (cutsWithin(picture, edit, cut, limit)) {
-    const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+    const { quarterTurns, flipX, flipY, freeAngle } = edit;
     const { canvas } = await renderContent({
-      sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut, gradeContent: grade, trace, inMemory,
+      sourceImage: picture, quarterTurns, flipX, flipY, freeAngle, cut, gradeContent: grade, trace, inMemory,
     });
     return canvas;
   }
@@ -228,10 +228,10 @@ export async function cutPicture(plan, picture, { grade = null, copy = inMemoryC
     frames.M("S2", "S1"),
   );
   const box = affine.bbox(affine.quad(toTurned, { x: cut.x, y: cut.y, w: cut.width, h: cut.height }));
-  const { quarterTurns, flipX, flipY, freeAngle, normalizedCrop } = edit;
+  const { quarterTurns, flipX, flipY, freeAngle } = edit;
   const around = !freeAngle && !onWholePixels(box) ? wholeAround(box, rotatedBounds(width, height, quarterTurns * 90)) : null;
   const { canvas } = await renderContent({
-    sourceImage: picture.base, quarterTurns, flipX, flipY, freeAngle, normalizedCrop,
+    sourceImage: picture.base, quarterTurns, flipX, flipY, freeAngle,
     cut: around ?? { x: box.x, y: box.y, width: box.w, height: box.h },
     gradeContent: grade ? gradingInMemory(grade, copy) : null,
   });
