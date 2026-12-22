@@ -1,0 +1,102 @@
+// What of an agent's recipe the save would leave out, or draw otherwise than it says, and not
+// say so: found here, for it to be refused (givenRecipe.js). It is all sound, as a document
+// may have what this app has no use for. A recipe of the app's own has none of it. What the
+// page alone can tell, a colour and a camera, src/agent/checkDocument.js has.
+
+const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, walkNodes } = require("../../shared/editDocument.mjs");
+const { PHOTO_ID } = require("../../shared/editRecipe.mjs");
+const { FILL } = require("./recipeWords");
+
+const WHERE = "where a layer is is its anchor on the photo, its place on the artboard";
+const SOURCE = "a picture is its source: { kind: \"file\", path }";
+// By the names edit_asset's `layers` and the app itself have for them.
+const OTHER_NAMES = {
+  content: "the words are its text", size: "the size of a text is its fontSize, of a picture its scale on the photo, its width or height on the artboard",
+  color: "the colour of a text is its fillColor", font: "the font is its fontFamily", x: WHERE, y: WHERE,
+  path: SOURCE, src: SOURCE, stickerPath: SOURCE,
+  outline: "the outline of a text is strokeEnabled, strokeColor and strokeWidth",
+};
+// Here they are true or false, with what they look like in fields of their own.
+const SWITCHES = {
+  glow: "a glow is glow: true, with glowColor, glowBlur and glowOpacity",
+  shadow: "a shadow is shadow: true, with shadowColor, shadowX, shadowY, shadowBlur and shadowOpacity",
+};
+const LOGOS = ["brand-logo", "personal-logo"];
+
+const isOf = (holder, key) => holder[key] !== undefined && holder[key] !== null;
+
+// Of a layer, or of what a frame has otherwise of an element: { field, why }, or null.
+function fieldUndrawn(holder, { isWash = false } = {}) {
+  const other = Object.keys(OTHER_NAMES).find((key) => isOf(holder, key) && !(isWash && key === "color"));
+  if (other) return { field: other, why: OTHER_NAMES[other] };
+  const parted = Object.keys(SWITCHES).find((key) => isOf(holder, key) && typeof holder[key] === "object");
+  if (parted) return { field: parted, why: SWITCHES[parted] };
+  const faint = Object.keys(holder).find((key) => /opacity$/i.test(key) && isOf(holder, key) && !isPercent(holder[key]));
+  if (faint) return { field: faint, why: `an opacity is a number from 0 to 100, and this is ${JSON.stringify(holder[faint])}` };
+  const camera = holder.source?.kind === "brand-logo" && ["id", "brand"].find((key) => isOf(holder.source.logoRef ?? {}, key));
+  if (camera) return { field: `source.logoRef.${camera}`, why: "a brand-logo is the logo of the camera that took the photo, and no other can be named" };
+  const [field, from] = isOf(holder, "bind") ? ["bind.from", holder.bind.from] : ["source.bind", holder.source?.bind];
+  return (from ?? "driver") === "driver" || from === PHOTO_ID ? null : { field, why: "what is read of the photo is read of \"driver\", or of the photo by its id" };
+}
+
+// Between 0 and 1 it is a fraction, as edit_asset's `layers` have them.
+const isPercent = (value) => typeof value === "number" && (value === 0 || value >= 1) && value <= 100;
+
+// A photo has one LUT, over all of it; nothing else is graded. A logo on the photo is drawn
+// of its pixels alone: only on the artboard is one found for it. On the photo a picture's
+// width and height are not looked at, and one that says no size has none.
+function pictureUndrawn(node, parent) {
+  const isPhoto = node.id === PHOTO_ID;
+  const extra = node.adjustments.findIndex((item, i) => !isPhoto || i > 0 || item.mask);
+  if (extra >= 0) return { field: `adjustments[${extra}]`, why: "a photo has one LUT, over all of it, and nothing else has any" };
+  if (isPhoto) {
+    if (node.visible && node.opacity === 100) return null;
+    return { field: node.visible ? "opacity" : "visible", why: "the photo itself is always there, and drawn full" };
+  }
+  const isOnPhoto = parent.type === "image";
+  if (isOnPhoto && LOGOS.includes(node.source.kind) && !node.pixels) return { field: "pixels", why: "a logo on the photo is drawn of its pixels" };
+  const sizes = isOnPhoto ? [node.scale] : [node.width, node.scale, node.height];
+  return sizes.some((size) => size > 0) ? null
+    : { field: null, why: "a picture has a size: its scale on the photo, its width or height on the artboard" };
+}
+
+// The elements of a frame's template: { [key]: whether it is a wash } (resolveInstance.js).
+function elementsOf({ format, def } = {}) {
+  if (format === BUILTIN_FRAME_FORMAT) return Object.fromEntries([...(def.canvas?.scrim ? [["scrim", true]] : []), ...(def.elements ?? []).map(({ key }) => [key, false])]);
+  return format === USER_FRAME_FORMAT ? Object.fromEntries((def.layers ?? []).map(({ type }, i) => [`l${i}`, type === "overlay"])) : {};
+}
+
+function overrideUndrawn({ overrides }, component) {
+  const elements = elementsOf(component);
+  for (const [key, override] of Object.entries(overrides)) {
+    const field = `overrides["${key}"]`;
+    if (!Object.hasOwn(elements, key)) return { field, why: `the frame has no such element: it has ${Object.keys(elements).join(", ") || "none"}` };
+    const undrawn = override && fieldUndrawn(override, { isWash: elements[key] });
+    if (undrawn) return { field: `${field}.${undrawn.field}`, why: undrawn.why };
+  }
+  return null;
+}
+
+/**
+ * The first thing of a recipe's document that would not be drawn as it says.
+ * @param {object} doc  as it is read: sound, all it leaves out filled in
+ * @param {object} raw  the same as it was given: of a text without words that is not to be seen in `doc`
+ * @returns {{ at, why } | null}
+ */
+function undrawnIn(doc, raw) {
+  let found = null;
+  const at = (path, undrawn) => { if (undrawn) found ??= { at: undrawn.field ? `${path}.${undrawn.field}` : path, why: undrawn.why }; };
+  const [{ fill }] = doc.artboards;
+  if (fill?.kind === "gradient" && !isOf(fill, "gradient")) at("artboards[0]", { field: "fill.gradient", why: FILL });
+  const wordless = new Set();
+  walkNodes(raw, (node, { path }) => { if (node.type === "text" && !isOf(node, "text") && !isOf(node, "bind")) wordless.add(path); });
+  walkNodes(doc, (node, { parent, path }) => {
+    at(path, fieldUndrawn(node, { isWash: node.type === "shape" }));
+    if (wordless.has(path)) at(path, { field: "text", why: "a text has its words here" });
+    if (node.type === "image") at(path, pictureUndrawn(node, parent));
+    if (node.type === "instance") at(path, overrideUndrawn(node, doc.components[node.component]));
+  });
+  return found;
+}
+
+module.exports = { undrawnIn };

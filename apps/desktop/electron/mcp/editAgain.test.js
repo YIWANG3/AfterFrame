@@ -11,8 +11,10 @@ const path = require("node:path");
 const { createRecipe, storedDoc } = require("../../shared/editRecipe.mjs");
 const { createMcpServer } = require("./server");
 const { WHY } = require("./editAgain");
+const { fingerprintOf } = require("../editRecipes");
 const { framed } = require("../../shared/fixtures/edit-document.json");
 
+const HASH = "a".repeat(40);
 const PRINT = { size: 10, mtimeMs: 1, quick: "0".repeat(40) };
 
 // The framed example without its LUT and with nothing behind the subject, of the photo `assetId`.
@@ -38,9 +40,10 @@ const recipeOf = (doc, { slice = null, format = "jpeg", maskKeys = { s1: { rendi
  * @param {object} options
  *   recipe: out's; null for none. answer: what of getEditRecipe's answer is otherwise
  *   refusal: the renderer's word on whether the frame can be replaced; cannot: what it
- *   answers for one it couldn't draw; more: other assets, { [id]: { recipe, source } }
+ *   answers for one it couldn't draw; more: other assets, { [id]: { recipe, source } };
+ *   made: what of its answer for one it drew is otherwise
  */
-async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, refusal = null, cannot = null, view = null, more = {} } = {}) {
+async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, refusal = null, cannot = null, view = null, more = {}, made = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-again-"));
   const file = (name) => path.join(dir, name);
   fs.writeFileSync(file("raw.dng"), "a RAW");
@@ -63,6 +66,7 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
       },
       getAssetLocation: async () => null,
       listRepaintHistory: async () => [],
+      ensureHdPreviews: async () => null,
       getEditRecipe: async (id) => (assets[id] ? { asset_id: id, recipe_text: recipes[id] ? JSON.stringify(recipes[id].recipe) : null, source: recipes[id] ? { asset_id: recipes[id].source } : null } : null),
       renderRawFull: async (_raw, target) => { fs.writeFileSync(target, "a render"); return { renderer: "libraw" }; },
     },
@@ -72,6 +76,7 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
     getUserDataPath: () => file("user-data"),
     media: { isAllowedMediaPathLoaded: async (at) => at.startsWith(dir) },
     services: {
+      luts: { read: async () => ({ text: "", hash: HASH }), idOfHash: async () => null },
       editRecipes: {
         getEditRecipe: async (id) => recipes[id] && {
           assetId: id, recipe: recipes[id].recipe, doc: recipes[id].recipe.doc, readOnly: null,
@@ -90,7 +95,7 @@ async function server(t, { recipe = recipeOf(docOf("original")), answer = {}, re
         if (kind === "frameCheck") return {};
         if (kind === "open_view") return view;
         if (cannot && payload.document) return { cannot };
-        return { asset: { asset_id: `new${asked.length}` }, saved_path: payload.savePath, width: 64, height: 48, recipe: { stored: true } };
+        return { asset: { asset_id: `new${asked.length}` }, saved_path: payload.savePath, width: 64, height: 48, recipe: { stored: true }, ...made };
       },
     },
   }, { port: 0 });
@@ -124,6 +129,25 @@ test("get_edit_recipe gives the recipe as it is stored, and what there is of its
     recipe, read_only: null, output_changed: false, slice: null,
   });
   assert.deepEqual((await call("get_asset", { asset_id: "out" })).edit_source, { asset_id: "original", name: "IMG_1.jpg", slice: null });
+});
+
+test("a text bound to the photo's data is given with what it said, for edit_asset to tell words that were changed", async (t) => {
+  const doc = docOf("original");
+  const [photo] = doc.artboards[0].children;
+  // As a text of a frame's that was made a layer of its own is stored.
+  photo.children = [{ ...photo.children[0], text: "50mm", bind: { exif: { fields: ["focal"], labeled: false }, from: "driver" } }];
+  const { call, drawn } = await server(t, { recipe: recipeOf(doc) });
+  const given = async (text) => {
+    const { recipe } = await call("get_edit_recipe", { asset_id: "out" });
+    const [words] = recipe.doc.artboards[0].children[0].children;
+    assert.equal(words.bind.resolved, "50mm");
+    if (text) words.text = text;
+    await call("edit_asset", { asset_id: "out", recipe });
+    return drawn().at(-1).document.artboards[0].children[0].children[0];
+  };
+  assert.deepEqual((await given()).bind, { exif: { fields: ["focal"], labeled: false }, from: "driver", resolved: "50mm" });
+  const changed = await given("Fifty");
+  assert.deepEqual([changed.text, changed.bind], ["Fifty", null]);
 });
 
 test("get_edit_recipe says what is gone, changed, a slice, or not to be drawn here", async (t) => {
@@ -211,6 +235,22 @@ test("where the original can't be read, the edit is not put on the file a second
   assert.match((await changed.call("edit_asset", { asset_id: "out", recipe })).note, /^The original has changed since/);
 });
 
+test("that the original has changed is said where it is named itself, too", async (t) => {
+  const { call, assets } = await server(t);
+  fs.writeFileSync(assets.original.image_path, "a photo");
+  const doc = docOf("original");
+  const noteWith = async (fingerprint, assetId = "original") => {
+    doc.sources.s1.fingerprint = fingerprint;
+    return (await call("edit_asset", { asset_id: assetId, recipe: doc })).note;
+  };
+  assert.match(await noteWith(PRINT), /^The original has changed since the recipe was stored/);
+  assert.equal(await noteWith(await fingerprintOf(assets.original.image_path)), undefined);
+  assert.equal(await noteWith(null), undefined); // it says nothing of the file
+  assert.equal(await noteWith(PRINT, "other"), undefined); // it is of another photo
+  fs.rmSync(assets.original.image_path);
+  assert.equal(await noteWith(PRINT), undefined);
+});
+
 test("a recipe is the whole edit, and what is refused of it is refused before a photo is looked up", async (t) => {
   const recipe = recipeOf(docOf("original"));
   const { call, asked } = await server(t, { recipe });
@@ -244,6 +284,49 @@ test("a RAW is drawn from its neutral render where the recipe was made on that, 
   fs.rmSync(path.join(dir, "raw.dng"));
   assert.match((await call("edit_asset", { asset_id: "raw", recipe: doc })).error, /the RAW could not be rendered for its LUT/);
   assert.equal(drawn().length, 1);
+});
+
+test("a RAW that was saved with its LUT on the camera's own picture is drawn on that again; one that gets a LUT is not", async (t) => {
+  const lut = { id: "lut-1", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k2383", name: "Kodak 2383", input: "display" } };
+  const graded = (hash) => {
+    const doc = docOf("raw");
+    doc.sources.s1.rendition = "raw-hd";
+    doc.artboards[0].children[0].adjustments = [{ ...lut, lut: { ...lut.lut, ...(hash && { hash }) } }];
+    return doc;
+  };
+  const plain = docOf("raw");
+  plain.sources.s1.rendition = "raw-hd";
+  // `out` was saved from the RAW: by its id, and by the RAW's own.
+  const neutralFor = async (stored, assetId, doc) => {
+    const { call, drawn, assets } = await server(t, { recipe: recipeOf(stored), answer: { source: { assetId: "raw", state: "present", changed: false } } });
+    assert.equal((await call("edit_asset", { asset_id: assetId, recipe: doc })).error, undefined);
+    assert.equal(drawn()[0].originPath, assets.raw.image_path);
+    return !!drawn()[0].neutral;
+  };
+  assert.equal(await neutralFor(graded(HASH), "out", graded(HASH)), false);
+  assert.equal(await neutralFor(graded(HASH), "raw", graded(HASH)), false);
+  // Put in by the agent: whatever it says of a hash, where the file's own recipe is there to ask.
+  assert.equal(await neutralFor(plain, "out", graded()), true);
+  assert.equal(await neutralFor(plain, "out", graded(HASH)), true);
+  assert.equal(await neutralFor(plain, "raw", graded()), true);
+  // One of another photo's is new to this one.
+  const others = graded(HASH);
+  others.sources.s1.assetId = "other";
+  assert.equal(await neutralFor(plain, "raw", others), true);
+});
+
+test("what is not to be seen on the file is said: layers by name, and pictures that could not be drawn", async (t) => {
+  const recipe = recipeOf(docOf("original"));
+  const note = async (made, tool = "edit_asset", args = { asset_id: "original", recipe }) => (await server(t, { recipe, made })).call(tool, args);
+  assert.equal((await note({})).note, undefined);
+  assert.equal((await note({ unseen: [{ id: "far", why: "outside" }, { id: "t", why: "empty" }, { id: "gone", why: "outside" }, { id: "mark", why: "noLogo" }] })).note,
+    'Nothing is seen of layer "t": there are no words in it on this photo. Nothing is seen of layer "far", "gone": it is outside the picture. Nothing is seen of layer "mark": the photo\'s camera has no logo.');
+  assert.equal((await note({ missing: 1 })).note, "1 of the pictures could not be drawn, and is not on the file.");
+  // Beside what there is to say of the recipe itself.
+  const panel = recipeOf(docOf("original"), { slice: { index: 0, count: 2 } });
+  assert.match((await note({ missing: 1 }, "edit_asset", { asset_id: "original", recipe: panel })).note, /one panel of a split photo.*\. 1 of the pictures/);
+  const { results: [row] } = await note({ missing: 2 }, "apply_frame", { asset_ids: ["other"], template: "border-stack" });
+  assert.equal(row.note, "2 of the pictures could not be drawn, and are not on the file.");
 });
 
 // ── apply_frame ──────────────────────────────────────────────────────────────

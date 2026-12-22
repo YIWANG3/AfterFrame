@@ -3,6 +3,7 @@
 
 const fs = require("node:fs");
 const { readOnlyKind, readRecipe } = require("../../../shared/editRecipe.mjs");
+const { withKnownWords } = require("../boundWords");
 const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
@@ -228,7 +229,8 @@ module.exports = (ctx) => {
         "recipe, read_only (null, or the reason and where in the recipe it is, for one this app or this computer can't " +
         "draw: don't hand that back), output_changed (another program has changed the file since, so the recipe is not " +
         "all that is in it) and slice (which panel of a split photo it is, or null; the recipe is of the whole " +
-        "picture). With no recipe, recipe is null and note says why.",
+        "picture). A text with bind says what the photo's data does (its camera, lens, date); bind.resolved is what that " +
+        "was. With no recipe, recipe is null and note says why.",
       inputSchema: {
         type: "object",
         properties: { asset_id: { type: "string", description: "The saved file's" } },
@@ -251,7 +253,9 @@ module.exports = (ctx) => {
         return {
           asset_id: assetId,
           sources: [{ asset_id: source?.assetId ?? was, missing: source?.state !== "present", changed: source?.changed ?? null }],
-          recipe,
+          // With what each text bound to the photo's data said, for edit_asset to tell words
+          // that were changed (../boundWords.js).
+          recipe: readOnly ? recipe : { ...recipe, doc: withKnownWords(recipe.doc) },
           read_only: readOnly && { reason: `${readOnlyKind(readOnly)} (${readOnly.code})`, at: readOnly.at },
           output_changed: output.changed,
           slice: recipe?.file?.slice ?? null,

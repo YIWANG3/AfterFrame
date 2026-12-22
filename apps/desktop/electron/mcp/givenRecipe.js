@@ -13,32 +13,15 @@ const {
   FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, assetPathOf, mapPictures, readRecipe,
 } = require("../../shared/editRecipe.mjs");
 const { isWhole, lutOf, withLut } = require("../editRecipes");
+const { withTypedWords } = require("./boundWords");
+const { said, refused } = require("./recipeWords");
+const { undrawnIn } = require("./undrawnRecipe");
 
 // A document's own values are about a dozen deep. Whatever reads one goes down it by calling
 // itself, and one that is all brackets would take more stack than there is.
 const MAX_NESTING = 64;
 
-// What an agent can do about it, for the codes that don't say it.
-const WORDS = {
-  kind: "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone",
-  schema: "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone",
-  "unimplemented-adjustment": "AfterFrame doesn't make this adjustment yet, only a LUT",
-  "unknown-adjustment": "AfterFrame has no such adjustment, only a LUT",
-  "no-executor": "this computer can't draw it",
-  "mask-unavailable": "this computer can't work out how deep the photo is",
-  "duplicate-id": "each layer has an id of its own",
-  sources: "it is of one photo, so it has one source",
-  photo: "the artboard hugs one photo, its driver, whose source is { kind: \"source\", sid }",
-  frame: "it has one frame, on the artboard",
-  layer: "a layer over the photo is a text, an image or the frame",
-  picture: "a picture is { kind: \"file\", path } or { kind: \"asset\", sha1, ext }",
-  path: "a picture's path is an absolute one",
-  asset: "a kept picture is named by the 40 hex digits of its sha1, and png, jpg or webp",
-};
-
 const isObject = (value) => value !== null && typeof value === "object";
-const refused = (at, why) => new Error(`recipe${at ? `.${at}` : ""}: ${why}`);
-const said = (code) => (WORDS[code] ? `${WORDS[code]} (${code})` : code);
 
 // Where it goes deeper than a document does, or null.
 function tooDeepIn(value) {
@@ -121,28 +104,15 @@ function withOwnNames(raw) {
 
 // ── What of it is drawn ──────────────────────────────────────────────────────
 
-const LOGOS = ["brand-logo", "personal-logo"];
-
-// A photo has one LUT, over all of it; nothing else is graded. A logo on the photo is drawn
-// of its pixels alone: only on the artboard is one found for it. And a picture that says no
-// size has none. The save would leave each of these out and not say so.
-function undrawnIn(doc) {
-  let found = null;
-  walkNodes(doc, (node, { parent, path: at }) => {
-    if (found || node.type !== "image") return;
-    const extra = node.adjustments.findIndex((item, i) => node.id !== PHOTO_ID || i > 0 || item.mask);
-    if (extra >= 0) found = { at: `${at}.adjustments[${extra}]`, why: "a photo has one LUT, over all of it, and nothing else has any" };
-    else if (parent.type === "image" && LOGOS.includes(node.source.kind) && !node.pixels) {
-      found = { at: `${at}.pixels`, why: "a logo on the photo is drawn of its pixels" };
-    } else if (node.id !== PHOTO_ID && ![node.width, node.scale, node.height].some((size) => size > 0)) {
-      found = { at, why: "a picture has a size: its scale on the photo, its width or height on the artboard" };
-    }
-  });
-  return found;
-}
-
 // A LUT that is turned off is not drawn, so it need not be there.
 const lutAdjustmentOf = (doc) => doc.artboards[0].children[0].adjustments.find(({ enabled }) => enabled) ?? null;
+
+// 1 of 100 is next to nothing: whoever writes it most likely means all of it.
+const faintLayers = (doc) => {
+  const ids = [];
+  walkNodes(doc, ({ id, opacity }) => { if (opacity === 1) ids.push(`"${id}"`); });
+  return ids;
+};
 
 const isBehind = (doc) => doc.artboards[0].children[0].children.some(({ visible, occlusion }) => visible && occlusion && occlusion.z < 1);
 
@@ -200,8 +170,9 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
    *   doc: the document to draw, sound, by the editor's names, its pictures by their paths; of
    *     its source only the shape is what was given
    *   photoId: the asset it says it is of, or null
-   *   isNeutral: whether a RAW is to be the neutral render: the one it was made on, or that a
-   *     LUT is for
+   *   photo: what else it says of that: { rendition, fingerprint }, as they were given
+   *   lut: { isStored } of the LUT it is graded with, or null: whether it has its file's
+   *     hash, which one an agent puts in has not
    *   needsDepth: false where the file it was read of was drawn without: what is behind the
    *     subject goes in front, as in that file
    *   encode: { format, quality } of the file it was read of, else as the document says
@@ -212,16 +183,17 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     checkSize(value);
     const isAlone = value.kind === undefined;
     const within = (at) => (isAlone ? at : `doc.${at}`);
-    const named = withOwnNames(isAlone ? value : value.doc);
+    const raw = isAlone ? value : value.doc;
+    const named = withOwnNames(raw);
     const given = named?.sources[SOURCE_ID];
     const own = named && {
-      ...named,
+      ...withTypedWords(named),
       // What it says of the photo's file is asked of the file: only its shape is the edit's.
       sources: { [SOURCE_ID]: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, s1Aspect: given.s1Aspect } },
     };
     const { doc: read, readOnly } = readRecipe(own ? (isAlone ? own : { ...value, doc: own }) : value, { capabilities: capabilities(), given: true });
-    if (readOnly) throw refused(readOnly.at, said(readOnly.at === "kind" ? "kind" : readOnly.code));
-    const undrawn = undrawnIn(read);
+    if (readOnly) throw refused(readOnly.at, said(readOnly.at === "kind" ? "kind" : readOnly.code, readOnly.at));
+    const undrawn = undrawnIn(read, raw);
     if (undrawn) throw refused(within(undrawn.at), undrawn.why);
 
     const root = catalogPath();
@@ -235,7 +207,10 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const { doc, isAnother } = await withLutNow(placed, within);
 
     const needsDepth = isAlone || value.render?.maskKeys !== null;
+    const faint = faintLayers(doc);
+    const lut = lutAdjustmentOf(placed)?.lut;
     const notes = [
+      faint.length > 0 && `An opacity is counted from 0 to 100, and that of ${faint.join(", ")} is 1: next to nothing of it is seen.`,
       isAnother && "The LUT's file is another one than when the recipe was stored: it is drawn with today's.",
       !needsDepth && isBehind(doc) && "The file this recipe is of was drawn without the photo's depth, so what is behind the subject is drawn in front. Pass the recipe's doc alone to have it behind.",
       !isAlone && value.file?.slice && "The recipe is of one panel of a split photo: this is the whole picture.",
@@ -243,7 +218,8 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     return {
       doc,
       photoId: given.assetId == null ? null : String(given.assetId),
-      isNeutral: given.rendition === "raw-neutral" || !!lutAdjustmentOf(doc),
+      photo: { rendition: given.rendition, fingerprint: given.fingerprint ?? null },
+      lut: lut ? { isStored: typeof lut.hash === "string" } : null,
       needsDepth,
       encode: isAlone ? doc.encode : { format: value.file?.format ?? doc.encode?.format, quality: value.file?.quality ?? doc.encode?.quality },
       note: notes.join(" ") || null,

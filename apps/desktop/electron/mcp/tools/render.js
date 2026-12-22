@@ -29,6 +29,19 @@ async function inCatalogOrRemoved(savePath, ask) {
   }
 }
 
+// What of an edit its file is without, as sentences: the layers nothing is seen of, by the
+// renderer's word for why (src/agent/checkDocument.js unseenIn), and the pictures that could
+// not be drawn.
+const UNSEEN = { empty: "there are no words in it on this photo", outside: "it is outside the picture", noLogo: "the photo's camera has no logo" };
+function notSeenOn({ unseen = [], missing = 0 }) {
+  const layers = Object.entries(UNSEEN).flatMap(([why, words]) => {
+    const ids = unseen.filter((layer) => layer.why === why).map(({ id }) => `"${id}"`);
+    return ids.length ? [`Nothing is seen of layer ${ids.join(", ")}: ${words}.`] : [];
+  });
+  return missing ? [...layers, `${missing} of the pictures could not be drawn, and ${missing > 1 ? "are" : "is"} not on the file.`] : layers;
+}
+const noteOf = (sentences) => (sentences.some(Boolean) ? { note: sentences.filter(Boolean).join(" ") } : null);
+
 // What a frame's words are read from.
 const exifItemOf = (detail) => ({ image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata });
 
@@ -94,6 +107,7 @@ module.exports = (ctx) => {
       ...smallerOf(out),
       ...sourceOf(edit, out),
       ...recipeErrorOf(out.recipe),
+      ...noteOf(notSeenOn(out)),
     };
   }
 
@@ -103,7 +117,7 @@ module.exports = (ctx) => {
     const assetId = String(args.asset_id);
     const given = await readGivenRecipe(args.recipe);
     const { format, quality } = encodeOf(args, given.encode);
-    const { detail, isRebased, note } = await photoOfRecipe(assetId, given.photoId);
+    const { detail, isRebased, isNeutral, note } = await photoOfRecipe(assetId, given);
     const photoId = isRebased ? String(detail.asset_id) : assetId;
     const made = await renderEdit(photoId, {
       document: given.doc,
@@ -111,12 +125,11 @@ module.exports = (ctx) => {
       exifItem: exifItemOf(detail),
       ...(isRebased ? { derivedFrom: assetId } : null),
       quality,
-    }, { format, detail, neutral: given.isNeutral });
-    const notes = [note, given.note].filter(Boolean).join(" ");
+    }, { format, detail, neutral: isNeutral });
     return {
       ...made,
       ...(isRebased ? { source_asset_id: assetId, original_asset_id: photoId, rebased: true } : null),
-      ...(notes ? { note: notes } : null),
+      ...noteOf([note, given.note, made.note]),
     };
   }
 
@@ -321,7 +334,8 @@ module.exports = (ctx) => {
         "another in the recipe you got, and pass that. Which asset_id goes with it: the file you read the recipe of (it " +
         "is drawn again on that file's original, and the result says rebased: true and original_asset_id), or the original " +
         "itself; both come out the same. With another photo's asset_id the edit is put on that photo, which must be of the " +
-        "same shape. What can't be drawn as the recipe says is an error that says where in it, and nothing is saved. " +
+        "same shape. What can't be drawn as the recipe says is an error that says where in it, and nothing is saved; what of " +
+        "it is not to be seen on the file (words outside the picture, a camera without a logo) is in note. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
@@ -386,7 +400,13 @@ module.exports = (ctx) => {
             description: "The whole edit, in place of geometry, canvas and layers: get_edit_recipe's `recipe` as you got it but for " +
               "what you changed, or the `doc` in it alone. Start from one that was read; don't write one from nothing. New " +
               "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
-              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has",
+              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has. Its names are not " +
+              "those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
+              "picture's scale is of the photo's width, beside it a layer is at place. Opacities are 0-100; fontSize, outlines, glows " +
+              "and shadows are in 1/1920 of the photo's width, beside the photo of the cropped photo's short edge; colors are " +
+              "#rrggbb. A text with bind says what the photo's data does until its text is changed. A frame's words are changed " +
+              "in the frame's overrides, { [key of the element in components]: { text } }, not in its template. A brand-logo is " +
+              "always that of the camera that took the photo",
           },
           format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg; with a recipe, what its file is" },
           quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}, or with a recipe its file's; a PNG has none` },
@@ -499,6 +519,7 @@ module.exports = (ctx) => {
               thumbnail_url: out.asset?.asset_id ? thumbnailUrl(port, out.asset.asset_id) : undefined,
               ...sourceOf(edit, out),
               ...recipeErrorOf(out.recipe),
+              ...noteOf(notSeenOn(out)),
             });
           } catch (error) {
             results.push({ source_asset_id: id, error: error.message });

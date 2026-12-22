@@ -7,9 +7,11 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createImageLayer, findNode, validateDoc } = require("../../shared/editDocument.mjs");
+const { USER_FRAME_FORMAT, createImageLayer, findNode, validateDoc } = require("../../shared/editDocument.mjs");
 const { MAX_RECIPE_BYTES, assetPathOf } = require("../../shared/editRecipe.mjs");
+const { withKnownWords, withTypedWords } = require("./boundWords");
 const { createGivenRecipe } = require("./givenRecipe");
+const { said } = require("./recipeWords");
 const { framed } = require("../../shared/fixtures/edit-document.json");
 
 const PLACE = { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" };
@@ -73,7 +75,9 @@ test("a stored recipe comes back as its document, its photo's file left for the 
   assert.deepEqual(given.doc.sources, { s1: { assetId: null, path: null, rendition: "original", fingerprint: null, orientation: 1, s1Aspect: 0.6667 } });
   assert.deepEqual(node(given.doc, "star").source, { ...asset, path: keptAt });
   assert.equal(given.photoId, "a1");
-  assert.equal(given.isNeutral, true); // it has a LUT
+  // What it says of the photo's file, and whether its LUT is one that was stored (this one
+  // has no hash of its file), is for who looks the photo up (editAgain.js).
+  assert.deepEqual([given.photo, given.lut], [{ rendition: "original", fingerprint: framed.sources.s1.fingerprint ?? null }, { isStored: false }]);
   assert.equal(given.needsDepth, true);
   assert.equal(given.note, null);
   assert.equal(photoIn(given.doc).adjustments[0].lut.hash, "a".repeat(40));
@@ -93,7 +97,7 @@ test("whatever the agent calls the photo, its source and its frame, they are s1,
   Object.assign(bar, { id: "the bar", slots: { photo: "p-1" }, overrides: { model: { bind: { content: "{camera_model}", from: "p-1" } } } });
   board.size.target = "the bar";
   board.children.find(({ id }) => id === "sig").bind = { content: "{author}", from: "p-1" };
-  board.children.push(createImageLayer({ id: "mark", place: PLACE, height: 0.1, source: { kind: "brand-logo", logoRef: { id: "leica" }, bind: "p-1" } }));
+  board.children.push(createImageLayer({ id: "mark", place: PLACE, height: 0.1, source: { kind: "brand-logo", logoRef: { variant: "symbol" }, bind: "p-1" } }));
 
   const { doc: now } = await read(doc);
   assert.deepEqual(validateDoc(now, { forWrite: true }), []);
@@ -194,7 +198,8 @@ test("the LUT is found by its id, else by what is in it; without one nothing is 
   // One that is off is not drawn, so it need not be there.
   const off = withHash(null, "gone");
   photoIn(off).adjustments[0].enabled = false;
-  assert.equal((await read(off)).isNeutral, false);
+  assert.equal((await read(off)).lut, null);
+  assert.deepEqual((await read(withHash("a".repeat(40)))).lut, { isStored: true });
 });
 
 test("what the save would leave out is refused: a second LUT, one of a sticker, a logo without its pixels, a picture of no size", async (t) => {
@@ -208,7 +213,7 @@ test("what the save would leave out is refused: a second LUT, one of a sticker, 
   assert.match(await why(read(masked)), /^recipe\.artboards\[0\]\.children\[0\]\.adjustments\[0\]: a photo has one LUT/);
   assert.match(await why(read(withSticker({ source: { kind: "file", path: star }, adjustments: [lut] }))),
     /^recipe\.artboards\[0\]\.children\[0\]\.children\[1\]\.adjustments\[0\]: a photo has one LUT/);
-  assert.equal(await why(read(withSticker({ source: { kind: "brand-logo", logoRef: { id: "leica" }, bind: "driver" } }))),
+  assert.equal(await why(read(withSticker({ source: { kind: "brand-logo", logoRef: { variant: "symbol" }, bind: "driver" } }))),
     "recipe.artboards[0].children[0].children[1].pixels: a logo on the photo is drawn of its pixels");
   assert.match(await why(read(withSticker({ source: { kind: "file", path: star }, scale: undefined }))),
     /^recipe\.artboards\[0\]\.children\[0\]\.children\[1\]: a picture has a size/);
@@ -237,9 +242,9 @@ test("a recipe that isn't one is refused, with what one is", async (t) => {
   assert.equal(await why(read({})), `recipe.schema: ${what} (schema)`);
   assert.equal(await why(read({ asset_id: "1", recipe: envelope(example()) })), `recipe.schema: ${what} (schema)`);
   assert.equal(await why(read({ kind: "other", v: 1, doc: example() })), `recipe.kind: ${what} (kind)`);
-  assert.match(await why(read(envelope(example(), { v: 2 }))), /^recipe\.v: newer-recipe$/);
+  assert.match(await why(read(envelope(example(), { v: 2 }))), /^recipe\.v: a later version of AfterFrame made it \(newer-recipe\)$/);
   assert.match(await why(read(envelope(null))), /^recipe\.doc: /);
-  assert.equal(await why(read({ ...example(), version: 9 })), "recipe.version: newer-version");
+  assert.equal(await why(read({ ...example(), version: 9 })), "recipe.version: a later version of AfterFrame made it (newer-version)");
 });
 
 test("ids of two, a photo of two, and a tree that is not one are refused where they are", async (t) => {
@@ -261,10 +266,10 @@ test("ids of two, a photo of two, and a tree that is not one are refused where t
   assert.match(await why(read(two)), /^recipe\.sources: .*\(sources\)$/);
   const cropped = example();
   photoIn(cropped).geometry.crop.w = 3;
-  assert.equal(await why(read(cropped)), "recipe.artboards[0].children[0].geometry.crop: crop-fits");
+  assert.match(await why(read(cropped)), /^recipe\.artboards\[0\]\.children\[0\]\.geometry\.crop: the crop leaves the turned photo: .*overflow: true \(crop-fits\)$/);
   const typed = example();
   typed.artboards[0].children[2].fontSize = "big";
-  assert.equal(await why(read(typed)), "recipe.artboards[0].children[2].fontSize: bad-number");
+  assert.match(await why(read(typed)), /^recipe\.artboards\[0\]\.children\[2\]\.fontSize: it is a number.*\(bad-number\)$/);
 });
 
 test("too much of it is refused before it is read: a million layers, or brackets without end", async (t) => {
@@ -291,11 +296,134 @@ test("a file drawn without the depth keeps what is behind in front, and that is 
   assert.equal((await read(without)).note, null);
 });
 
-test("a RAW's neutral render is asked for by the recipe made on it", async (t) => {
-  const { read } = computer(t);
+// ── What would be left out, and not said ─────────────────────────────────────
+
+const words = (patch) => ({ id: "t", type: "text", text: "new", anchor: ANCHOR, ...patch });
+const withWords = (patch) => {
   const doc = example();
-  photoIn(doc).adjustments = [];
-  assert.equal((await read(doc)).isNeutral, false);
-  doc.sources.s1.rendition = "raw-neutral";
-  assert.equal((await read(doc)).isNeutral, true);
+  photoIn(doc).children.push(words(patch));
+  return doc;
+};
+const onBoard = (node) => {
+  const doc = example();
+  doc.artboards[0].children.push({ id: "x", place: PLACE, ...node });
+  return doc;
+};
+
+test("words that were changed are the text's own; those that were not stay the photo's data", async (t) => {
+  const { read } = computer(t);
+  const bind = { content: "{lens_model}", from: "photo", resolved: "50mm" };
+  const bound = async (patch) => node((await read(withWords({ text: "50mm", bind, ...patch }))).doc, "t");
+  assert.deepEqual((await bound()).bind, bind);
+  const changed = await bound({ text: "Fifty" });
+  assert.deepEqual([changed.text, changed.bind], ["Fifty", null]);
+  // The binding changed, not the words: it is the binding that is drawn.
+  const other = { ...bind, content: "{camera_model}" };
+  assert.deepEqual((await bound({ bind: other })).bind, other);
+  // One of its own says what it is bound to, and need not say what the words are.
+  assert.deepEqual((await bound({ text: "", bind: { content: "{date}", from: "photo" } })).bind, { content: "{date}", from: "photo" });
+  assert.equal(await why(read(withWords({ text: "", bind: { content: "{date}", from: "nobody" } }))),
+    'recipe.artboards[0].children[0].children[1].bind.from: what is read of the photo is read of "driver", or of the photo by its id');
+  // On the artboard as well.
+  const sig = async (text) => node((await read(onBoard({ type: "text", text, bind }))).doc, "x").bind;
+  assert.deepEqual([await sig("50mm"), await sig("Fifty")], [bind, null]);
+});
+
+test("the words of a template of the user's are told the same way, and what the binding said is not kept in it", () => {
+  const doc = example();
+  const layer = (text, resolved) => ({ id: "a", type: "text", text, x: 0.5, y: 0.5, tokenSource: { content: "{lens_model}", ...(resolved && { resolved }) } });
+  const [key] = Object.keys(doc.components);
+  doc.components[key] = { format: USER_FRAME_FORMAT, def: { layers: [layer("50mm", "50mm"), layer("Fifty", "50mm"), layer("50mm")] } };
+  const given = withTypedWords(withKnownWords(doc)).components[key].def.layers;
+  assert.deepEqual(given.map(({ text, tokenSource }) => [text, tokenSource]), [["50mm", { content: "{lens_model}" }], ["Fifty", null], ["50mm", { content: "{lens_model}" }]]);
+});
+
+test("a picture on the photo has the size its scale says, and no other", async (t) => {
+  const { read, star } = computer(t);
+  const source = { kind: "file", path: star };
+  for (const size of [{ width: 0.1 }, { height: 0.1 }, { width: 0.1, height: 0.1 }]) {
+    assert.match(await why(read(withSticker({ source, scale: undefined, ...size }))), /children\[1\]: a picture has a size: its scale on the photo/);
+  }
+  for (const size of [{ width: 0.1 }, { height: 0.1 }, { scale: 0.1 }]) assert.equal(await why(read(onBoard({ type: "image", source, ...size }))), null);
+});
+
+test("a name the document has another for is refused, with that", async (t) => {
+  const { read, star } = computer(t);
+  const at = "recipe.artboards[0].children[0].children[1]";
+  for (const [patch, field, says] of [
+    [{ text: undefined, content: "Hi" }, "content", "its text"], [{ size: 60 }, "size", "its fontSize"], [{ color: "#ff0000" }, "color", "its fillColor"],
+    [{ font: "Inter" }, "font", "its fontFamily"], [{ outline: { width: 2 } }, "outline", "strokeWidth"], [{ glow: { radius: 9 } }, "glow", "glowBlur"], [{ shadow: { x: 1 } }, "shadow", "shadowX"], [{ x: 0.1 }, "x", "its anchor on the photo"], [{ y: 0.1 }, "y", "its anchor on the photo"],
+  ]) {
+    const refusal = await why(read(withWords(patch)));
+    assert.ok(refusal.startsWith(`${at}.${field}: `) && refusal.includes(says), refusal);
+  }
+  for (const field of ["src", "path", "stickerPath"]) {
+    assert.equal(await why(read(withSticker({ source: { kind: "file", path: star }, [field]: star }))), `${at}.${field}: a picture is its source: { kind: "file", path }`);
+  }
+  // A wash has a colour.
+  const wash = { id: "w", type: "shape", shape: "wash", mode: "solid", color: "#112233", opacity: 30, edge: "full", coverage: 1 };
+  const washed = example();
+  photoIn(washed).children.push(wash);
+  assert.equal(await why(read(washed)), null);
+});
+
+test("an opacity is of 100: a fraction, a word and more than all are refused, and a 1 is remarked on", async (t) => {
+  const { read, star } = computer(t);
+  const at = "recipe.artboards[0].children[0].children[1]";
+  for (const [field, value] of [["opacity", 0.5], ["opacity", 0.99], ["fillOpacity", 0.8], ["strokeOpacity", 101], ["shadowOpacity", -1], ["bgOpacity", "50"], ["glowOpacity", true]]) {
+    assert.match(await why(read(withWords({ [field]: value }))), new RegExp(`^recipe\\.artboards\\[0\\]\\.children\\[0\\]\\.children\\[1\\]\\.${field}: `));
+  }
+  assert.equal(await why(read(withWords({ opacity: 0.5 }))), `${at}.opacity: an opacity is a number from 0 to 100, and this is 0.5`);
+  for (const opacity of [0, 50, 62.5, 100, null]) assert.equal(await why(read(withWords({ fillOpacity: opacity }))), null);
+  assert.equal((await read(withWords({ opacity: 100 }))).note, null);
+  assert.match((await read(withSticker({ source: { kind: "file", path: star }, opacity: 1 }))).note, /^An opacity is counted from 0 to 100, and that of "star" is 1/);
+});
+
+test("a text without words, a fill without its gradient, and a photo that is clear or hidden are refused", async (t) => {
+  const { read } = computer(t);
+  assert.equal(await why(read(withWords({ text: undefined }))), "recipe.artboards[0].children[0].children[1].text: a text has its words here");
+  assert.equal(await why(read(withWords({ text: "" }))), null); // said when it is drawn
+  const filled = (fill) => { const doc = example(); doc.artboards[0].fill = fill; return doc; };
+  assert.match(await why(read(filled({ kind: "gradient", from: "#000000", to: "#ffffff" }))), /^recipe\.artboards\[0\]\.fill\.gradient: a fill is .*gradient: \{ angle, stops/);
+  assert.match(await why(read(filled({ kind: "mesh" }))), /^recipe\.artboards\[0\]\.fill\.kind: a fill is .*\(unsupported\)$/);
+  assert.equal(await why(read(filled({ kind: "gradient", gradient: { from: "#000000", to: "#ffffff" } }))), null);
+  for (const [field, value] of [["opacity", 40], ["visible", false]]) {
+    const doc = example();
+    photoIn(doc)[field] = value;
+    assert.equal(await why(read(doc)), `recipe.artboards[0].children[0].${field}: the photo itself is always there, and drawn full`);
+  }
+});
+
+test("a frame has only its own elements, each by the names a layer has", async (t) => {
+  const { read } = computer(t);
+  const over = (overrides) => { const doc = example(); doc.artboards[0].children.find(({ type }) => type === "instance").overrides = overrides; return doc; };
+  assert.equal(await why(read(over({ model: { text: "Mine", fillOpacity: 80 } }))), null);
+  assert.match(await why(read(over({ title: { text: "Mine" } }))), /^recipe\.artboards\[0\]\.children\[1\]\.overrides\["title"\]: the frame has no such element: it has .*model/);
+  assert.match(await why(read(over({ constructor: { text: "Mine" } }))), /overrides\["constructor"\]: the frame has no such element/);
+  assert.match(await why(read(over({ model: { stickerPath: "/x.png" } }))), /overrides\["model"\]\.stickerPath: a picture is its source/);
+  assert.match(await why(read(over({ model: { fillOpacity: 0.8 } }))), /overrides\["model"\]\.fillOpacity: an opacity is a number from 0 to 100/);
+});
+
+test("a camera's logo is the photo's own camera's: another is not named", async (t) => {
+  const { read } = computer(t);
+  const mark = (logoRef) => onBoard({ type: "image", height: 0.1, source: { kind: "brand-logo", logoRef, bind: "photo" } });
+  assert.equal(await why(read(mark({ variant: "wordmark", kind: null, strict: false, scope: "brand" }))), null);
+  for (const field of ["id", "brand"]) {
+    assert.equal(await why(read(mark({ [field]: "leica" }))), `recipe.artboards[0].children[3].source.logoRef.${field}: a brand-logo is the logo of the camera that took the photo, and no other can be named`);
+  }
+});
+
+test("no refusal is a bare word of the code's", async (t) => {
+  const { read } = computer(t);
+  const refusals = await Promise.all([
+    withWords({ anchor: undefined }), withWords({ anchor: { u: "left", v: 0 } }), onBoard({ type: "text", text: "x", place: undefined }), withWords({ id: undefined }),
+    withWords({ type: "sticker" }), withWords({ occlusion: { mask: "depth", z: 4 } }), withWords({ blend: "multiply" }), withWords({ bind: { content: "{iso}", from: "photo" } }),
+    withWords({ bind: { exif: { fields: ["speed"] }, from: "photo" } }), withWords({ visible: "yes" }), { ...example(), artboards: [] },
+  ].map((doc) => why(read(doc))));
+  for (const refusal of refusals) assert.match(refusal, /^recipe[^ ]*: .{12,} \([a-z0-9-]+\)$/);
+  assert.match(refusals[0], /anchor: \{ u, v \}/);
+  assert.match(refusals[2], /place: \{ h: \{ edge, d \}/);
+  assert.match(refusals[6], /blend is "normal"/);
+  assert.match(refusals[7], /\{lens_model\}.*focal, aperture, shutter, iso/);
+  assert.equal(said("a-code-of-tomorrow"), "it is not as get_edit_recipe gives it (a-code-of-tomorrow)");
 });

@@ -7,6 +7,7 @@
 
 const { DEFAULT_QUALITY, qualityOf } = require("../../shared/saveQuality.mjs");
 const { EXPORT_FORMATS } = require("../../shared/formats.mjs");
+const { fingerprintOf, isUnchanged, lutOf } = require("../editRecipes");
 
 // Those words as an agent is told them: what is so, for a sentence to go on with.
 const WHY = {
@@ -26,6 +27,27 @@ const WHY = {
 const whyOf = (word) => WHY[word] ?? word;
 
 const idOf = (value) => (value === null || value === undefined ? null : String(value));
+
+const CHANGED = "The original has changed since the recipe was stored: it is drawn on it as it is now.";
+
+// Whether a photo's file is another by now than the recipe's fingerprint is of. One that can't
+// be read, or that the recipe says nothing of, is not said to be.
+async function hasChanged(fingerprint, file) {
+  return !!fingerprint && !!(await fingerprintOf(file, { quick: false })) && !(await isUnchanged(fingerprint, file));
+}
+
+/**
+ * Whether a RAW is to be the neutral render: the one the edit was made on, or what a LUT is
+ * for that is new to the edit. One that was saved on the camera's own picture with its LUT (the
+ * render had failed, or not come yet) is drawn on that again, as the editor and apply_frame do.
+ * @param {object} given  readGivenRecipe's
+ * @param {boolean} isOwn  whether it goes on the photo it says it is of
+ * @param {object|null} stored  the document its file was saved with, where that was read
+ */
+function needsNeutral({ photo, lut }, isOwn, stored = null) {
+  if (photo.rendition === "raw-neutral") return true;
+  return !!lut && !(isOwn && (stored ? !!lutOf(stored) : lut.isStored));
+}
 
 // Whether a stored recipe has a frame template on, by its text: one this version can't read
 // is asked too.
@@ -63,13 +85,17 @@ function createEditAgain({ commands, deps }) {
    * The photo a recipe is drawn on where an agent names `assetId` with it: that asset; or its
    * original, where the asset is a file saved with its edit and the recipe is of the original.
    * On the file itself the edit would be there twice.
-   * @param {string|null} photoId  the asset the recipe says it is of
-   * @returns {Promise<{ detail, isRebased, note }>}
+   * @param {object} given  readGivenRecipe's (givenRecipe.js)
+   * @returns {Promise<{ detail, isRebased, isNeutral, note }>} isNeutral: needsNeutral's
    */
-  async function photoOfRecipe(assetId, photoId) {
+  async function photoOfRecipe(assetId, given) {
+    const { photoId } = given;
     const detail = await originalOf({ assetId });
-    const itself = { detail, isRebased: false, note: null };
-    if (!photoId || photoId === assetId || !detail.edit_source) return itself;
+    if (photoId === assetId) {
+      return { detail, isRebased: false, isNeutral: needsNeutral(given, true), note: await hasChanged(given.photo.fingerprint, detail.image_path) ? CHANGED : null };
+    }
+    const itself = { detail, isRebased: false, isNeutral: needsNeutral(given, false), note: null };
+    if (!photoId || !detail.edit_source) return itself;
     const answer = await deps.getEditRecipe(assetId);
     const source = answer?.source;
     // Its original may have another id by now than when it was saved.
@@ -82,7 +108,8 @@ function createEditAgain({ commands, deps }) {
     return {
       detail: await originalOf(source),
       isRebased: true,
-      note: source.changed ? "The original has changed since the asset was saved: the recipe is drawn on it as it is now." : null,
+      isNeutral: needsNeutral(given, true, answer.recipe.doc),
+      note: source.changed ? CHANGED : null,
     };
   }
 
