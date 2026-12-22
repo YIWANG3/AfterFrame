@@ -194,7 +194,7 @@ def register_image_file(
     if edit_recipe_file:
         edit_recipe = store_edit_recipe(connection, asset_id, image_path, edit_recipe_file, origin_asset_id=origin_asset_id)
     elif drop_recipe:
-        edit_recipe = drop_edit_recipe(connection, asset_id)
+        edit_recipe = drop_edit_recipe(connection, asset_id, image_path)
 
     preview_service = PreviewService(catalog)
     if rewritten:

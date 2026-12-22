@@ -8,8 +8,8 @@ needs itself is read off it (`kind`, `v`, `assets`, `file.fingerprint`,
 `file.slice`, and the original's `assetId` and `path` in the document).
 
 An original taken out of the library leaves its outputs' recipes behind, each
-as a row from the output to itself (keep_recipes_of): the photo added again has
-the id it had, which the document names.
+as a row from the output to itself (keep_recipes_of): the photo added again is
+found by what the document says of it (original_of).
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ SOURCE_ID = "s1"  # the photo's name among a document's sources
 # copies its pictures there before its recipe is stored.
 ASSET_KEEP_SECONDS = 7 * 24 * 3600
 _ASSET_NAME = re.compile(r"[0-9a-f]{40}\.(?:png|jpg|webp)")
+_UNFINISHED_NAME = re.compile(r"\.afterframe-.+\.tmp")  # one being written there (atomicReplace.js)
 
 
 # ── What a recipe says ──
@@ -81,7 +82,7 @@ def _is_of(recipe: dict[str, Any], file: Path) -> bool:
     except OSError:
         return False
     fingerprint = _within(recipe, "file", "fingerprint")
-    return (fingerprint["size"], fingerprint["mtimeMs"]) == (stat.st_size, stat.st_mtime_ns // 1_000_000)
+    return (fingerprint.get("size"), fingerprint.get("mtimeMs")) == (stat.st_size, stat.st_mtime_ns // 1_000_000)
 
 
 # ── Storing ──
@@ -112,6 +113,13 @@ def _in_library(connection: sqlite3.Connection, asset_id: object) -> bool:
     ).fetchone() is not None
 
 
+def _photo_at(connection: sqlite3.Connection, path: object) -> str | None:
+    row = connection.execute(
+        "SELECT asset_id FROM asset_files WHERE path = ?", (path,)
+    ).fetchone() if isinstance(path, str) else None
+    return row["asset_id"] if row else None
+
+
 def store_edit_recipe(
     connection: sqlite3.Connection,
     asset_id: str,
@@ -124,12 +132,13 @@ def store_edit_recipe(
     """Keep the recipe in `recipe_file` with the output `asset_id`, the file at
     `file`, in place of the one it had: {"stored": true}, or {"stored": false,
     "reason": one of editRecipe.mjs's NOT_STORED}. The original is the one the
-    document names, or where the library lacks it `origin_asset_id`.
+    document names, or where the library lacks it `origin_asset_id`, or the
+    photo at the path the document has.
 
-    One that cannot be stored takes the old one away, which is of another
-    picture, unless `keep_old`. But where the file is not the recipe's any
-    more, this is a save that comes late, and what is there may be of a later
-    one: it stays.
+    One that cannot be stored takes the old one away (_drop), unless
+    `keep_old`. But where the file is not the recipe's any more, it was
+    written again since, by a later save or by another program, and what is
+    there stays as it is.
 
     In a transaction of its own. The file is looked at once the catalog is
     locked, so that of two saves of one file the later has the last word."""
@@ -140,33 +149,46 @@ def store_edit_recipe(
         if reason is None and not _is_of(recipe, file):
             reason = "file_changed"
         if reason is None:
-            named = _within(recipe, "doc", "sources", SOURCE_ID).get("assetId")
-            source = next((known for known in (named, origin_asset_id) if _in_library(connection, known)), None)
+            named = _within(recipe, "doc", "sources", SOURCE_ID)
+            photos = (named.get("assetId"), origin_asset_id, _photo_at(connection, named.get("path")))
+            source = next((photo for photo in photos if _in_library(connection, photo)), None)
             if source is None:
                 reason = "source_not_in_library"
             elif source == asset_id:
                 reason = "invalid"  # written over its original: there is none to edit it from
-        if reason is None or not (keep_old or reason == "file_changed"):
-            _delete(connection, asset_id)
         if reason is None:
+            _delete(connection, asset_id)
             connection.execute(
                 "INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)"
                 " VALUES (?, ?, ?, ?, ?)",
                 (f"link_{RELATION}_{asset_id}", asset_id, source, RELATION, text),
             )
+        elif not keep_old and reason != "file_changed":
+            _drop(connection, asset_id, file)
     return {"stored": True} if reason is None else {"stored": False, "reason": reason}
 
 
-def drop_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, bool]:
-    """The file is another picture now, without a recipe."""
+def drop_edit_recipe(connection: sqlite3.Connection, asset_id: str, file: Path) -> dict[str, bool]:
+    """The output's file, at `file`, is another picture now, without a recipe."""
+    connection.execute("BEGIN IMMEDIATE")
     with connection:
-        return {"dropped": _delete(connection, asset_id)}
+        return {"dropped": _drop(connection, asset_id, file)}
 
 
-def _delete(connection: sqlite3.Connection, asset_id: str) -> bool:
-    return connection.execute(
-        "DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = ?", (asset_id, RELATION)
-    ).rowcount > 0
+def _drop(connection: sqlite3.Connection, asset_id: str, file: Path) -> bool:
+    """The recipe goes that is of the picture the file was before. One of the
+    file as it is stays: this save comes late, and that is a later one's."""
+    row = connection.execute(
+        "SELECT recipe_json FROM asset_links WHERE parent_asset_id = ? AND relation_type = ?", (asset_id, RELATION)
+    ).fetchone()
+    if row is None or _is_of(_parsed(row["recipe_json"]), file):
+        return False
+    _delete(connection, asset_id)
+    return True
+
+
+def _delete(connection: sqlite3.Connection, asset_id: str) -> None:
+    connection.execute("DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = ?", (asset_id, RELATION))
 
 
 def keep_recipes_of(connection: sqlite3.Connection, original_id: str) -> None:
@@ -183,11 +205,14 @@ def keep_recipes_of(connection: sqlite3.Connection, original_id: str) -> None:
 def original_of(connection: sqlite3.Connection, asset_id: str, child_id: str, text: str) -> str | None:
     """The original of the output `asset_id`, whose row has `child_id` and
     `text`: the child or, for a row to itself, the photo its document names
-    where the library has that again."""
+    where the library has that again. By its path where the id is gone: an id
+    is made of the content too, so a photo that was written over before it was
+    removed comes back with another."""
     if child_id != asset_id:
         return child_id
-    named = _within(_parsed(text), "doc", "sources", SOURCE_ID).get("assetId")
-    return named if named != asset_id and _in_library(connection, named) else None
+    named = _within(_parsed(text), "doc", "sources", SOURCE_ID)
+    photos = (named.get("assetId"), _photo_at(connection, named.get("path")))
+    return next((photo for photo in photos if photo != asset_id and _in_library(connection, photo)), None)
 
 
 def known_originals(connection: sqlite3.Connection) -> dict[str, str | None]:
@@ -230,21 +255,14 @@ def get_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, 
 
 def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
     """What the details say of an output: which photo it was made from (`name`,
-    its file's; `asset_id`, null once that was taken out of the library), and
-    which piece of a set it is. None: it has no recipe."""
-    row = connection.execute(
-        """
-        SELECT al.child_asset_id, al.recipe_json, a.canonical_path
-        FROM asset_links al JOIN assets a ON a.asset_id = al.child_asset_id
-        WHERE al.parent_asset_id = ? AND al.relation_type = ?
-        """,
-        (asset_id, RELATION),
-    ).fetchone()
-    if row is None:
+    its file's; `asset_id`, null while that is not in the library), and which
+    piece of a set it is. None: it has no recipe."""
+    stored = get_edit_recipe(connection, asset_id)
+    if stored is None or stored["recipe_text"] is None:
         return None
-    recipe = _parsed(row["recipe_json"])
-    if row["child_asset_id"] != asset_id:
-        source_id, name = row["child_asset_id"], os.path.basename(row["canonical_path"])
+    recipe, source = _parsed(stored["recipe_text"]), stored["source"]
+    if source:
+        source_id, name = source["asset_id"], os.path.basename(source["path"])
     else:
         path = _within(recipe, "doc", "sources", SOURCE_ID).get("path")
         # It may have been saved on another system.
@@ -256,12 +274,12 @@ def list_edit_outputs(connection: sqlite3.Connection, asset_id: str) -> list[dic
     """The files made from this original, in the order they were saved."""
     rows = connection.execute(
         """
-        SELECT a.asset_id, a.canonical_path, al.recipe_json
+        SELECT a.asset_id, a.canonical_path, al.child_asset_id, al.recipe_json
         FROM asset_links al JOIN assets a ON a.asset_id = al.parent_asset_id
-        WHERE al.child_asset_id = ? AND al.relation_type = ? AND al.parent_asset_id != al.child_asset_id
+        WHERE al.relation_type = ? AND al.child_asset_id IN (?, al.parent_asset_id)
         ORDER BY al.created_at, a.canonical_path
         """,
-        (asset_id, RELATION),
+        (RELATION, asset_id),
     ).fetchall()
     return [
         {
@@ -271,6 +289,7 @@ def list_edit_outputs(connection: sqlite3.Connection, asset_id: str) -> list[dic
             "slice": _slice_of(_parsed(row["recipe_json"])),
         }
         for row in rows
+        if original_of(connection, row["asset_id"], row["child_asset_id"], row["recipe_json"]) == asset_id
     ]
 
 
@@ -289,17 +308,32 @@ def _assets_in_use(connection: sqlite3.Connection) -> tuple[set[str], str | None
     return names, None
 
 
+def _cleared(file: Path) -> bool:
+    """Whether it went: not while a save touched it in the last week."""
+    try:
+        if time.time() - file.stat().st_mtime <= ASSET_KEEP_SECONDS:
+            return False
+        file.unlink()
+    except OSError:
+        return False  # open, on Windows: the next round's
+    return True
+
+
 def gc_edit_assets(connection: sqlite3.Connection, folder: Path) -> dict[str, Any]:
     """Delete the pictures in `folder` (the catalog's edit-assets) that no
     recipe names and no save has touched for a week. None at all while one
     recipe cannot be read, "unreadable" or of a "newer" version of the app
-    (`skipped`): what it uses is not known. `kept` counts what is left."""
-    files = [path for path in folder.glob("[0-9a-f][0-9a-f]/*") if _ASSET_NAME.fullmatch(path.name)]
-    removed = 0
+    (`skipped`): what it uses is not known. What is left of one the app was
+    stopped at writing goes whatever the recipes say, which cannot name it.
+    `kept` counts what is left of both."""
+    files = list(folder.glob("[0-9a-f][0-9a-f]/*"))
+    unfinished = [path for path in files if _UNFINISHED_NAME.fullmatch(path.name)]
+    pictures = [path for path in files if _ASSET_NAME.fullmatch(path.name)]
+    removed = sum(_cleared(path) for path in unfinished)
     skipped: str | None = None
     names: set[str] = set()
     read_at = None
-    for path in files:
+    for path in pictures:
         # A save meanwhile names more: this changes with every commit another
         # connection makes.
         version = connection.execute("PRAGMA data_version").fetchone()[0]
@@ -308,12 +342,6 @@ def gc_edit_assets(connection: sqlite3.Connection, folder: Path) -> dict[str, An
             names, skipped = _assets_in_use(connection)
         if skipped:
             break
-        if path.name in names:
-            continue
-        try:
-            if time.time() - path.stat().st_mtime > ASSET_KEEP_SECONDS:
-                path.unlink()
-                removed += 1
-        except OSError:
-            continue  # open, on Windows: the next round's
-    return {"removed": removed, "kept": len(files) - removed, "skipped": skipped}
+        if path.name not in names:
+            removed += _cleared(path)
+    return {"removed": removed, "kept": len(unfinished) + len(pictures) - removed, "skipped": skipped}

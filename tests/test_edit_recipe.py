@@ -36,7 +36,7 @@ from media_workspace.metadata import quick_fingerprint
 from media_workspace.preview_service import PreviewService
 from media_workspace.reverse_lookup import index_raw_file, iter_image_files, resolve_image_batch
 from media_workspace.scanner import iter_candidate_paths
-from media_workspace.watched import refresh_overwritten, scan_new_media
+from media_workspace.watched import changed_media, refresh_overwritten, scan_new_media
 
 DNG = Path(__file__).resolve().parents[1] / "apps" / "desktop" / "e2e" / "fixtures" / "raw" / "luna-morning.dng"
 RED, GREEN, BLUE = (200, 20, 20), (20, 200, 20), (20, 20, 200)
@@ -71,13 +71,13 @@ class EditRecipeCase(unittest.TestCase):
     def original(self, name: str = "shot.jpg") -> str:
         return register_image_file(self.connection, self.catalog, self.photo(name))["asset_id"]
 
-    def recipe(self, output: Path, source_id: str | None, **changes) -> dict:
+    def recipe(self, output: Path, source_id: str | None, path: str | Path = "/Volumes/CARD/shot.jpg", **changes) -> dict:
         """As shared/editRecipe.mjs makes one of a file just written, in what is read of it here."""
         stat = output.stat()
         return {
             "kind": "afterframe.edit-recipe",
             "v": 1,
-            "doc": {"schema": "afterframe.edit", "sources": {"s1": {"assetId": source_id, "path": "/Volumes/CARD/shot.jpg"}}, "text": "长安街"},
+            "doc": {"schema": "afterframe.edit", "sources": {"s1": {"assetId": source_id, "path": str(path)}}, "text": "长安街"},
             "file": {"slice": None, "fingerprint": {"size": stat.st_size, "mtimeMs": stat.st_mtime_ns // 1_000_000, "quick": None}},
             "assets": [],
             **changes,
@@ -156,6 +156,7 @@ class StoreTest(EditRecipeCase):
         self.assertNotIn("edit_recipe", register_image_file(self.connection, self.catalog, output, origin_path=self.root / "shot.jpg"))
         self.assertEqual(self.rows(), [(output_id, source_id)])
         # A collage written over it: its photos are another matter.
+        self.photo(output.name, BLUE)
         collage = register_image_file(self.connection, self.catalog, output, collage_source_ids=[source_id], drop_recipe=True)
         self.assertEqual((collage["asset_id"], collage["edit_recipe"]), (output_id, {"dropped": True}))
         self.assertEqual(self.rows(), [])
@@ -227,13 +228,47 @@ class StoreTest(EditRecipeCase):
                     given = {**self.recipe(output, named), "file": {"fingerprint": fingerprint}}
                     self.assertEqual(self.saved(output, None, given)["edit_recipe"], {"stored": False, "reason": "file_changed"})
                     self.assertEqual(self.text_of(output_id), kept)
+        # Nor is what is there taken away where another program wrote the file since, and it is of neither.
+        self.photo(output.name, RED)
+        self.assertEqual(self.saved(output, None, late)["edit_recipe"]["reason"], "file_changed")
+        self.assertEqual(self.text_of(output_id), kept)
+
+    def test_a_late_save_without_a_recipe_leaves_the_later_ones(self) -> None:
+        """Two saves of one file, both written by the time either is registered."""
+        def refused(broken: str):
+            return lambda output: self.saved(output, None, broken)["edit_recipe"]["reason"]
+
+        def dropped(output: Path) -> bool:
+            return register_image_file(self.connection, self.catalog, output, drop_recipe=True)["edit_recipe"]["dropped"]
+
+        for name, late, first, last in (
+            ("too large", refused("x" * (recipes.MAX_RECIPE_BYTES + 1)), "too_large", "too_large"),
+            ("invalid", refused("[]"), "invalid", "invalid"),
+            ("dropped", dropped, True, False),
+        ):
+            with self.subTest(name):
+                source_id, output_id, output = self.edited(f"{name}.jpg")
+                self.photo(output.name, RED)
+                self.photo(output.name, BLUE)
+                later = {**self.recipe(output, source_id), "later": True}
+                # In their order: the recipe there was is of neither.
+                self.assertEqual(late(output), first)
+                self.assertIsNone(self.text_of(output_id))
+                self.assertEqual(self.saved(output, None, later)["edit_recipe"], {"stored": True})
+                # And crossed.
+                self.assertEqual(late(output), last)
+                self.assertTrue(json.loads(self.text_of(output_id))["later"])
 
     def test_the_original_is_the_one_the_document_names_else_where_the_file_came_from(self) -> None:
-        named, came_from = self.original("named.jpg"), self.original("came-from.jpg")
+        named, came_from, there = (self.original(name) for name in ("named.jpg", "came-from.jpg", "there.jpg"))
+        origin = self.root / "came-from.jpg"
         output = self.photo("shot_edited.jpg", GREEN)
-        for given, expected in ((named, named), (None, came_from), ("image_gone", came_from), ({"no": "id"}, came_from)):
-            with self.subTest(given):
-                answer = self.saved(output, self.root / "came-from.jpg", self.recipe(output, given))
+        for given, came, expected in (
+            (named, origin, named), (None, origin, came_from), ("image_gone", origin, came_from), ({"no": "id"}, origin, came_from),
+            ("image_gone", None, there),  # the photo where the document says it is
+        ):
+            with self.subTest(given, came=came):
+                answer = self.saved(output, came, self.recipe(output, given, self.root / "there.jpg"))
                 self.assertEqual(answer["edit_recipe"], {"stored": True})
                 self.assertEqual(self.rows(), [(answer["asset_id"], expected)])
 
@@ -333,6 +368,7 @@ class RawSourceTest(EditRecipeCase):
         repair_resource_sets(self.connection)
         self.assertNotEqual(self.set_of(self.output_id), self.set_of(other))
         # Without a recipe there is only the name.
+        self.photo(self.output.name, BLUE)
         self.saved(self.output, self.raw, "")
         repair_resource_sets(self.connection)
         self.assertEqual(self.set_of(self.output_id), self.set_of(other))
@@ -344,7 +380,7 @@ class OriginalGoneTest(EditRecipeCase):
 
     def test_the_recipe_waits_for_the_original_to_be_added_again(self) -> None:
         # The names say nothing of it.
-        source_id, output_id, _ = self.edited("poster.jpg", "beach.jpg")
+        source_id, output_id, output = self.edited("poster.jpg", "beach.jpg")
         text = self.text_of(output_id)
         self.remove(source_id)
         self.assertEqual(self.rows(), [(output_id, output_id)])
@@ -360,11 +396,56 @@ class OriginalGoneTest(EditRecipeCase):
             get_edit_recipe(self.connection, output_id)["source"],
             {"asset_id": source_id, "asset_type": "image", "path": str(self.root / "beach.jpg")},
         )
+        self.assertEqual(
+            self.command("asset-detail", "--asset-id", output_id)["edit_source"], {"asset_id": source_id, "name": "beach.jpg", "slice": None}
+        )
+        self.assertEqual([row["asset_id"] for row in self.command("list-edit-outputs", "--asset-id", source_id)], [output_id])
         # And it is a version of it again.
         repair_resource_sets(self.connection)
         self.assertEqual(self.set_of(output_id), self.set_of(source_id))
         placed = get_resource_set_for_asset(self.connection, output_id)
         self.assertEqual((placed["role"], placed["version_kind"], placed["parent_asset_id"]), ("version", "derived", source_id))
+        # It is known by its id first: another photo may be where it was.
+        self.original("other.jpg")
+        text = json.dumps(self.recipe(output, source_id, self.root / "other.jpg"))
+        self.connection.execute("UPDATE asset_links SET recipe_json = ?", (text,))
+        self.assertEqual(get_edit_recipe(self.connection, output_id)["source"]["asset_id"], source_id)
+
+    def test_an_original_written_over_before_it_was_removed_is_known_by_its_path(self) -> None:
+        # An id is made of the content too: the photo comes back with another.
+        beach = self.root / "beach.jpg"
+        source_id = self.original("beach.jpg")
+
+        def poster(name: str) -> str:
+            output = self.photo(name, GREEN)
+            return self.saved(output, beach, self.recipe(output, source_id, beach))["asset_id"]
+
+        before = poster("before.jpg")
+        self.photo("beach.jpg", BLUE)
+        self.assertEqual(refresh_overwritten(self.connection, self.catalog, beach)["asset_id"], source_id)
+        outputs = [before, poster("after.jpg")]
+        self.remove(source_id)
+        resolve_image_batch(self.connection, [beach])
+        [back] = [row["asset_id"] for row in self.connection.execute("SELECT asset_id FROM asset_files WHERE path = ?", (str(beach),))]
+        self.assertNotEqual(back, source_id)
+        for output_id in outputs:
+            self.assertEqual(
+                get_edit_recipe(self.connection, output_id)["source"], {"asset_id": back, "asset_type": "image", "path": str(beach)}
+            )
+            self.assertEqual(self.command("asset-detail", "--asset-id", output_id)["edit_source"]["asset_id"], back)
+        self.assertCountEqual([row["asset_id"] for row in self.command("list-edit-outputs", "--asset-id", back)], outputs)
+        # And, where it was left alone, it is a version of it again.
+        self.remove(before)
+        repair_resource_sets(self.connection)
+        self.assertEqual(self.set_of(outputs[1]), self.set_of(back))
+
+    def test_an_output_put_where_its_original_was_is_not_its_own(self) -> None:
+        source_id, output_id, output = self.edited(path=self.root / "shot.jpg")
+        self.remove(source_id)
+        relink_asset(self.connection, output_id, Path(shutil.move(output, self.root / "shot.jpg")))
+        self.assertIsNone(get_edit_recipe(self.connection, output_id)["source"])
+        self.assertIsNone(self.command("asset-detail", "--asset-id", output_id)["edit_source"]["asset_id"])
+        self.assertEqual(self.command("list-edit-outputs", "--asset-id", output_id), [])
 
     def test_a_version_of_a_version_ends_in_the_same_stack(self) -> None:
         # Made one of the other: beach.jpg, beach_edited.jpg, poster.jpg. The first two are removed and added again.
@@ -505,6 +586,7 @@ class CommandTest(EditRecipeCase):
         self.assertEqual(self.command(*overwrite, "--edit-recipe-file", str(file))["edit_recipe"], {"stored": True})
         self.assertIn('"second":true', self.command("get-edit-recipe", "--asset-id", output_id)["recipe_text"])
 
+        self.photo(output.name, RED)
         self.assertEqual(self.command(*register, "--drop-edit-recipe")["edit_recipe"], {"dropped": True})
         self.assertEqual(
             self.command("get-edit-recipe", "--asset-id", output_id),
@@ -540,7 +622,7 @@ class CommandTest(EditRecipeCase):
         source_id, output_id, _ = self.edited()
         delete_image_asset_from_catalog(self.connection, self.catalog.root, source_id)
         for text, name in {
-            '{"doc": {"sources": {"s1": {"assetId": 7, "path": 7}}}, "file": {"slice": {"index": "0", "count": 2}}}': None,
+            '{"doc": {"sources": {"s1": {"assetId": 7, "path": [7]}}}, "file": {"slice": {"index": "0", "count": 2}}}': None,
             '{"doc": {"sources": {"s1": {"path": "D:\\\\Photos\\\\长安街.jpg"}}}, "file": {"slice": 3}}': "长安街.jpg",
             '{"doc": []}': None,
             "[]": None,
@@ -596,6 +678,24 @@ class CleaningUpTest(EditRecipeCase):
                 self.connection.commit()
                 self.assertEqual(self.clean(), {"removed": 0, "kept": 1, "skipped": skipped})
 
+    def test_what_a_save_that_was_stopped_left_of_a_picture_goes(self) -> None:
+        """The main process writes one under another name first (atomicReplace.js)."""
+        used, unused = self.asset("a"), self.asset("b")
+
+        def unfinished(name: str, age: float) -> Path:
+            file = used.with_name(f".afterframe-{name}.tmp")
+            file.write_bytes(b"pict")
+            os.utime(file, (time.time() - age, time.time() - age))
+            return file
+
+        left, writing = unfinished("0b8d", WEEK + 60), unfinished("77c1", WEEK - 60)
+        self.edited(assets=[used.name])
+        # No recipe names it, so none has to be read.
+        self.connection.execute("UPDATE asset_links SET recipe_json = '{'")
+        self.connection.commit()
+        self.assertEqual(self.clean(), {"removed": 1, "kept": 3, "skipped": "unreadable"})
+        self.assertEqual([path.exists() for path in (left, writing, used, unused)], [False, True, True, True])
+
     def test_a_recipe_stored_meanwhile_keeps_its_pictures(self) -> None:
         paths = [self.asset(digit) for digit in "ab"]
         source_id = self.original()
@@ -645,6 +745,15 @@ class ScanTest(EditRecipeCase):
         assets = self.root / "demo.afcatalog" / "edit-assets"
         self.assertEqual(list(iter_image_files([assets, assets / "ab" / "d.png"])), [])
         self.assertEqual(resolve_image_batch(self.connection, [self.root])["processed"], 3)
+
+    def test_a_watched_folder_reports_none_of_them(self) -> None:
+        mine = self.photo("Shoot/a.jpg")
+        theirs = [self.photo(f"Shoot/Other.afcatalog/{folder}/d.png") for folder in ("previews/im", "previews-hd/im", "edit-assets/ab")]
+        went = theirs[0].with_name("went.png")  # written anew meanwhile
+        self.assertEqual(
+            changed_media(self.connection, [str(path) for path in (mine, *theirs, went)]),
+            {"changed": [str(mine)], "unchanged": 4, "present_asset_ids": []},
+        )
 
 
 if __name__ == "__main__":

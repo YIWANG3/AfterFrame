@@ -21,6 +21,7 @@ from typing import Any
 
 from .catalog import CatalogPaths
 from .db import STALE_PREVIEW, list_assets_for_preview, mark_previews_stale, store_edit_recipe, upsert_image_asset
+from .file_types import is_ignored_path
 from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
 from .reverse_lookup import iter_image_files, resolve_image_batch, unchanged_asset_id
@@ -76,11 +77,13 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
     change? The folder reports more than new and rewritten files: AirDrop, a
     Finder tag or opening the photo in another app only writes its extended
     attributes. Dropped: a file the catalog holds as it is on disk (present,
-    same size and mtime: what the importer itself compares), and one the
-    user removed that hasn't been rewritten since (the auto import skips it
-    the same way). A photo as it was whose XMP sidecar appeared, changed or
-    went (Lightroom re-rating a RAW writes only the sidecar) has changed
-    too. The rest, unreadable paths included, are the import's to decide.
+    same size and mtime: what the importer itself compares), one the user
+    removed that hasn't been rewritten since (the auto import skips it the
+    same way), and one no import takes (is_ignored_path): a preview, say, that
+    another catalog in the folder writes. A photo as it was whose XMP sidecar
+    appeared, changed or went (Lightroom re-rating a RAW writes only the
+    sidecar) has changed too. The rest, unreadable paths included, are the
+    import's to decide.
 
     `present_asset_ids` are the dropped files the catalog holds. Browsing
     stats files live and leaves exists_on_disk alone, so a photo moved out
@@ -92,6 +95,9 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
     for given in paths:
         try:
             path = Path(given).resolve()
+            if is_ignored_path(path):
+                unchanged += 1
+                continue
             stat = path.stat()
         except OSError:
             changed.append(given)
