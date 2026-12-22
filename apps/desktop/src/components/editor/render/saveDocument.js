@@ -94,8 +94,8 @@ function leftOut(pictures) {
  *   pictures: { loadLayerPictures, drawLayersToCtx, missing } (drawLayers.layerDrawer), one
  *     for each save
  *   grade: ({ id, name, strength }) => the LUT's step, or null for one of no strength
- *     (useLutTool's grader): an edit with a LUT is not saved without its step. Its
- *     `revision`: the version of the LUT's file it grades by, where that is known
+ *     (useLutTool's grader): an edit with a LUT is not saved without its step. Its `hash()`,
+ *     where it has one: prepareRecipe's lutHash
  *   mockupImage: (id) => Promise of a camera's picture; api: the bridge (src/api)
  *   capabilities: this build's flags, by default the bridge's
  *   measure: a text's width, as the layout's env has it: what is attached to the photo
@@ -196,7 +196,7 @@ export async function saveDocument(doc, env, target) {
   // Every new file goes to the catalog by this: `made` is its size, its fingerprint, the way
   // it was made and, of the slices, which it is.
   const prepared = recipe && bridge.has("prepareEditRecipe")
-    ? prepareRecipe(bridge, doc, { blobs, source: { ...recipe.source, pixelPath }, lutRevision: grade?.revision }) : null;
+    ? prepareRecipe(bridge, doc, { blobs, source: { ...recipe.source, pixelPath }, lutHash: grade?.hash }) : null;
   const field = isBehind ? depth[sid] : null;
   const maskKeys = field && { [sid]: { renditionKey: field.renditionKey, modelKey: field.modelKey } };
   const record = (path, { route, ...made }) => (prepared

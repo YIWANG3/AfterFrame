@@ -16,12 +16,14 @@ function picturesInMemory(doc, blobs) {
  * What a document is stored as: prepareEditRecipe's answer, { doc, reason }. Its pictures are
  * read out before anything is waited for, as the session lets go of those no step has any
  * more. It fails no save: that there is none is its answer.
- * @param {object} source  what is known of the photo, as prepareEditRecipe has it; its
- *   `lutRevision` too
+ * @param {object} source  what is known of the photo, as prepareEditRecipe has it
+ * @param {function} lutHash  () → Promise of the hash of the LUT it is graded by, where the
+ *   grade knows (useLutTool's grader)
  */
-export async function prepareRecipe(bridge, doc, { blobs, source, lutRevision = null }) {
+export async function prepareRecipe(bridge, doc, { blobs, source, lutHash = null }) {
   try {
-    return await bridge.prepareEditRecipe({ doc, blobs: picturesInMemory(doc, blobs), source, lutRevision });
+    const request = { doc, blobs: picturesInMemory(doc, blobs), source };
+    return await bridge.prepareEditRecipe(lutHash ? { ...request, lutHash: await lutHash() } : request);
   } catch (error) {
     console.warn("[saveDocument] no recipe:", error?.message || error);
     return { doc: null, reason: "invalid" };

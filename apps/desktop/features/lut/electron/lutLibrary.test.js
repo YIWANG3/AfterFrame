@@ -284,9 +284,7 @@ test("a LUT's revision is of its file as it is: another one however the file is 
       assert.equal(lut.id, id, how);
       assert.ok(!seen.has(lut.revision), how);
       seen.add(lut.revision);
-      assert.equal(library.hashOf(id, lut.revision), null, how);
       assert.deepEqual(await library.read(id), { text, revision: lut.revision, hash: sha1(text) }, how);
-      assert.equal(library.hashOf(id, lut.revision), sha1(text), how);
     };
     // Written over, as long as it was. (Later than one tick of the coarsest clock.)
     const tick = () => new Promise((resolve) => { setTimeout(resolve, 20); });
@@ -306,7 +304,6 @@ test("a LUT's revision is of its file as it is: another one however the file is 
     // Of another size.
     fs.writeFileSync(own, cube(2));
     await isAnother(cube(2), "another size");
-    assert.equal(library.hashOf(id, first), sha1(colour(0, 0, 1)), "of the first, which was read, still");
   } finally {
     cleanup();
   }

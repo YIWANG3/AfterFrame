@@ -328,19 +328,11 @@ test("a LUT is stored with the hash it has in the library today, and as it is wh
 });
 
 // The window goes on grading by what it read of the LUT (features/lut/renderer/lut/lutPool.js).
-test("a LUT whose file was replaced since is stored with the hash of the version the picture is graded by", async (t) => {
+test("a LUT whose file was replaced since is stored with the hash of what the picture is graded by", async (t) => {
   const { services, call, doc } = await setup(t);
-  const { id } = lutOf(doc);
-  const read = { "graded by": "a".repeat(40) };
-  services.luts = {
-    hashOf: (of, revision) => (of === id && read[revision]) || null,
-    read: async () => ({ text: "", revision: "now", hash: "b".repeat(40) }),
-  };
-  const hash = async (lutRevision) => lutOf((await call("prepare-edit-recipe", { doc, lutRevision })).doc).hash;
-  assert.equal(await hash("graded by"), "a".repeat(40));
-  // One that was not read before, or that nobody names: the file as it is.
-  assert.equal(await hash("never read"), "b".repeat(40));
-  assert.equal(await hash(null), "b".repeat(40));
+  services.luts = { read: async () => ({ text: "", revision: "now", hash: "b".repeat(40) }) };
+  const { doc: stored } = await call("prepare-edit-recipe", { doc, lutHash: "a".repeat(40) });
+  assert.equal(lutOf(stored).hash, "a".repeat(40));
 });
 
 test("what cannot be stored is an answer, with why and where", async (t) => {

@@ -17,7 +17,7 @@ import { paint } from "../../../src/components/editor/render/executors/canvas2d"
 import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
 import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
 import {
-  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, onLutReplaced,
+  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, hashOfGrade, isLutFault, LutError, onLutReplaced,
   releaseLutWorkers, thumbnailConcurrency,
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
@@ -337,12 +337,13 @@ export function useLutTool({
   // The LUT of what is saved as a full-resolution step for the save and split
   // paths: the photo (cropped, not yet framed) in, the graded copy out. Null
   // when there is nothing to grade. By the version of the LUT's file the library
-  // has as the save begins, the preview's; `revision` is that, for the recipe.
+  // has as the save begins, the preview's. `hash()`: the file's it is graded by, for
+  // the recipe.
   const grader = useCallback((chosen) => {
     if (!chosen || !(chosen.strength > 0)) return null;
     const revision = revisionOf(chosen.id);
     const grade = (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true, revision });
-    return Object.assign(grade, { revision });
+    return Object.assign(grade, { hash: () => hashOfGrade(chosen.id, revision) });
   }, []);
   // Which version of a LUT's file a grade of it is of, for what keeps one (the split tool's
   // picture, useSplitPicture): its revision as the library was last read, null where it was

@@ -99,13 +99,12 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     return ref.asset ? { ...ref, asset: await confirmed(root, ref.asset) } : undefined;
   }
 
-  // Its LUT's hash, of the version of its file the picture is graded by, which finds it on
-  // another computer or once it was moved. The session knows a LUT by its id.
-  async function withLutHash(doc, revision) {
+  // Its LUT's hash, which finds it on another computer or once it was moved: the session knows
+  // a LUT by its id. `graded`: of what the picture is graded by, as its file may be another by
+  // now; where nobody says, the file's.
+  async function withLutHash(doc, graded) {
     const lut = lutOf(doc);
-    const library = lut && luts();
-    if (!library) return doc;
-    const hash = (revision && library.hashOf(lut.id, revision)) || (await library.read(lut.id).catch(() => null))?.hash;
+    const hash = lut && (graded ?? (await luts()?.read(lut.id).catch(() => null))?.hash);
     return hash ? withLut(doc, { hash }) : doc;
   }
 
@@ -130,12 +129,12 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
    *     before it was loaded (a RAW's: the RAW's), and the file the pixels were read from,
    *     which has the orientation; anything else is put over the document's own `sources.s1`
    *     ({ assetId, path, rendition })
-   *   lutRevision: the version of its LUT's file it is graded by (lutLibrary's), null for the
-   *     file as it is
+   *   lutHash: the hash of the LUT it is graded by (lutLibrary's `read`), null for the hash of
+   *     its file as it is
    * @returns {Promise<object>} { doc, reason, at }: createRecipe's `doc`; or null, with why
    *   (NOT_STORED) and where in the document
    */
-  return async function prepareEditRecipe({ doc, blobs = {}, source = {}, lutRevision = null } = {}) {
+  return async function prepareEditRecipe({ doc, blobs = {}, source = {}, lutHash = null } = {}) {
     const none = (reason, at = "") => ({ doc: null, reason, at });
     const [unsound] = validateDoc(doc);
     if (unsound) return none("invalid", unsound.path);
@@ -152,7 +151,7 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     const ready = await withLutHash(storedDoc(doc, {
       source: await sourceOf(doc.sources?.[SOURCE_ID] ?? {}, source ?? {}),
       keep: (ref) => stored.get(stableHash(ref)),
-    }), lutRevision);
+    }), lutHash);
     const problem = checkStoredDoc(ready);
     return problem ? none(problem.reason, problem.at) : { doc: ready, reason: null, at: null };
   };
