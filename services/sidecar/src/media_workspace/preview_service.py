@@ -423,13 +423,15 @@ class PreviewService:
             # Videos: a poster frame via the video tool (AVFoundation on the
             # Mac, FFmpeg on Windows). Where there is Quick Look it is the
             # fallback; elsewhere the tool's own error is the one to report,
-            # not "qlmanage not found".
+            # not "qlmanage not found". Not for a video macOS can't read:
+            # `qlmanage -t` never returns on it, and each one (every MKV and
+            # WebM) held a render thread for the whole timeout.
             def _poster(tmp: Path) -> None:
                 if not video.poster(source_path, tmp, max_edge=KIND_SIZES[kind]):
                     raise RuntimeError("video poster unavailable")
             try:
                 rendered = self._atomic(output_path, _poster, validate=validate)
-            except SourceNotReadyError:
+            except (SourceNotReadyError, video.UnreadableVideoError):
                 raise
             except Exception as error:
                 if _full(error) or not has_image_io():
