@@ -23,7 +23,9 @@ function bytesOfDataUrl(url) {
   return /;base64$/i.test(url.slice(0, comma)) ? Buffer.from(body, "base64") : Buffer.from(decodeURIComponent(body));
 }
 
-// As it is stored: its own bytes in a format media:// serves by its name, else a PNG.
+// As it is stored: its own bytes in a format media:// serves by its name, else a PNG. Of the
+// size the picture says it is, an SVG too, though it is softer than it was drawn: a sticker's
+// outline is in its picture's own pixels (render/layerRaster.js, stickerGeometry).
 async function storable(bytes) {
   const { format } = await sharp(bytes, { limitInputPixels: false }).metadata();
   if (EXTENSION_OF[format]) return { bytes, ext: EXTENSION_OF[format] };
