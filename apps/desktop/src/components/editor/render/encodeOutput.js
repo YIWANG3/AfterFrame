@@ -1,6 +1,6 @@
 // A drawn target to the bytes of a file of a format (render plan, encode): JPEG and WebP at
-// a quality of 1 to 100, PNG lossless. The page encodes it (encodeCanvas.js); a quality of
-// 92 is the 0.92 the editor has always encoded at, to the byte.
+// a quality of 1 to 100, PNG lossless. The page encodes it (encodeCanvas.js), which takes
+// it as 0 to 1: DEFAULT_QUALITY / 100 is the 0.92 the editor has always encoded at.
 //
 // A WebP the main process writes (the desktop's saveImage and Overwrite) it encodes itself,
 // from lossless pixels: the page hands it a PNG, and the file is one lossy generation, not

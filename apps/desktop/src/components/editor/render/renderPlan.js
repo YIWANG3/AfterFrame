@@ -8,6 +8,7 @@
 
 import { ADJUSTMENT_KINDS, PROCESS_VERSION } from "../../../../shared/editDocument.mjs";
 import { affine, d4Dims, d4Invert, legacyFromGeometry, makeFrames, rasterize, sharpLattice } from "../../../../shared/editGeometry.mjs";
+import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
@@ -306,7 +307,7 @@ function boardNodesOf(board, photo, layout) {
  *     artboard's children in their order: the photo { op: "image", … } (imagePlan below),
  *     first where the document is sound (driver-order), and what is on the artboard
  *     { op: "node", id, from, node }, from "element" (a template's) or "placed"
- *   encode { format, quality }: the document's, quality 92 where it says none; null for a
+ *   encode { format, quality }: the document's, DEFAULT_QUALITY where it says none; null for a
  *     view and a layer, which are not encoded
  *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
  *     (drawables.js)
@@ -379,7 +380,7 @@ export function planDocument(doc, layout, target, env = {}) {
     size: lattice?.size ?? null,
     fill: { drawn, bg: fillToLegacy(board.fill) },
     ops: [...(asset ? [{ op: "camera", spec: canvas.mockup, asset }] : []), ...order.map((item) => (item === PHOTO ? image : item))],
-    encode: view ? null : thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? 92 },
+    encode: view ? null : thumbnail ? { format: "jpeg", quality: 82 } : { format: doc.encode?.format ?? null, quality: doc.encode?.quality ?? DEFAULT_QUALITY },
     layout,
     exportScale: thumbnail ? NATIVE : saved,
     shrink,

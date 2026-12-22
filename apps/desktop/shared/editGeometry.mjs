@@ -1,10 +1,8 @@
 // The editor's geometry: one definition of how a photo is turned, mirrored,
-// straightened, cropped and placed, which BOTH processes are moving to, as every
-// copy of this math rounds and composes a little differently. The renderer's is
-// here: what a crop takes up (cropExtent), and the pixels cut (sharpLattice, by the
-// render plan for the preview and the file). The main process shares the orientation
-// algebra, rotatedBounds and the lattice a plan's save has it cut
-// (ipc/saveFile.js); what comes to it without one it still rounds by itself.
+// straightened, cropped and placed, for BOTH processes, as every copy of this math
+// rounds and composes a little differently. What a crop takes up is cropExtent; the
+// pixels cut are sharpLattice's, by the render plan for the preview and the file, and
+// by the main process for every file it cuts (ipc/saveFile.js), with a plan or without.
 //
 // Plain ESM with no imports and no DOM, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process
@@ -619,18 +617,17 @@ function roundAway(value) {
 //   bounds    that raster's size { width, height }
 //   centreS2  { x, y } in S2 px: T(width/2, height/2) · R(angle) · T(-centreS2)
 //             is the matrix from S2 to the extract
-// The extract is worked out as ipc/saveFile.js does: the box's rotated centre,
-// taking the photo's centre to be the middle of the bounds. libvips does not put
-// it quite there: it turns pixel INDICES about the raster's first pixel and
-// rounds where the box starts, up to a pixel off. centreS2 follows what it
-// really does.
+// The extract is put by the box's rotated centre, taking the photo's centre to be
+// the middle of the bounds. libvips does not put it quite there: it turns pixel
+// INDICES about the raster's first pixel and rounds where the box starts, up to a
+// pixel off. centreS2 follows what it really does.
 //
-// The integers are saveFile.js's with two exceptions. It starts from the box's
-// corner and this from its centre, so where the cut starts on an exact half pixel
-// (a centred box often does) this can round the other way, one pixel over;
+// The integers are those the main process rounded by itself until RC1 (kept as
+// savedRegion in editGeometry.test.mjs), with two exceptions. It started from the
+// box's corner and this from its centre, so where the cut starts on an exact half
+// pixel (a centred box often does) this can round the other way, one pixel over;
 // without an angle that is a difference from boxToPx too. And without an angle a
-// box that rounds past the photo's edge is moved back inside, where saveFile.js
-// cuts it short.
+// box that rounds past the photo's edge is moved back inside, where it was cut short.
 export function sharpLattice(frames) {
   const { s2, angle, crop } = frames;
   if (!angle) {

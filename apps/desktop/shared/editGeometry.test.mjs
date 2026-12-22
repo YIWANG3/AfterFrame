@@ -867,8 +867,9 @@ test("rotatedBounds gives the numbers ipc/saveFile.js has always cut by", () => 
   assert.deepEqual(rotatedBounds(600, 400, 30), { width: 720, height: 646 });
 });
 
-// ipc/saveFile.js buildRegionPipeline, on a w0 × h0 raster: what it extracts, and
-// where that started before it was rounded.
+// What the main process cut until RC1, rounding by itself (ipc/saveFile.js), on a
+// w0 × h0 raster: what it extracted, and where that started before it was rounded. It is
+// still what a file that is not the size its header said is cut by, straightened.
 function savedRegion(w0, h0, freeAngle, crop) {
   const box = { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 };
   const cw = Math.max(1, Math.round(box.width));
@@ -897,7 +898,7 @@ function savedRegion(w0, h0, freeAngle, crop) {
   };
 }
 
-test("sharpLattice cuts the pixels ipc/saveFile.js cuts, half-pixel ties apart", () => {
+test("sharpLattice cuts the pixels the main process rounded to by itself, half-pixel ties apart", () => {
   const crops = [
     { x: 0, y: 0, width: 1, height: 1 },
     { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
@@ -908,7 +909,7 @@ test("sharpLattice cuts the pixels ipc/saveFile.js cuts, half-pixel ties apart",
     for (const orient of D4) {
       for (const freeAngle of [0, 0.1, 0.5, 2.37, 5, -5, 12.5, -12.5, 30, 44.9, 45, -45]) {
         for (const normalizedCrop of crops) {
-          if (!freeAngle && normalizedCrop.width > 1) continue; // past the edge: cut short there, moved back here
+          if (!freeAngle && normalizedCrop.width > 1) continue; // past the edge: cut short then, moved back now
           const frames = makeFrames({ ...geometryFromLegacy({ freeAngle, normalizedCrop }), orient }, { s1: { w, h } });
           const { extract, bounds } = sharpLattice(frames);
           const label = JSON.stringify({ w, h, orient, freeAngle, normalizedCrop });

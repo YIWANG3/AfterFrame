@@ -461,12 +461,12 @@ const ratioOf = (aspect) => {
 
 // How far a straightened photo is moved from the save before's, which turned it about the
 // middle of its whole-pixel cut `was`: now it is about the point sharp samples the same pixels
-// about, or where the main process cannot cut it, the crop's own middle. In px, each way: the
-// photo's own as it is before it is turned; and what is on it on the file, which the save
-// before put by the cut's corner and not through the turn.
-function turnedBy(frames, was) {
+// about, or where the main process cannot cut it (`uncut`), the crop's own middle. In px, each
+// way: the photo's own as it is before it is turned; and what is on it on the file, which the
+// save before put by the cut's corner and not through the turn.
+function turnedBy(frames, was, uncut) {
   const { angle, crop } = frames;
-  const at = rasterize(frames, 1).sharp ? sharpLattice(frames).centreS2 : { x: crop.cx, y: crop.cy };
+  const at = uncut ? { x: crop.cx, y: crop.cy } : sharpLattice(frames).centreS2;
   const before = { x: was.x + was.width / 2, y: was.y + was.height / 2 };
   const [x, y] = affine.apply(affine.rotateDeg(angle), [crop.cx - at.x, crop.cy - at.y]);
   return [before.x - at.x, before.y - at.y, x + before.x - crop.cx, y + before.y - crop.cy];
@@ -516,7 +516,9 @@ function featuresOf(entry, transition, encoded) {
     downsampled,
     angle,
     camera: plan.ops.some(({ op }) => op === "camera"),
-    turnedBy: angle ? turnedBy(frames, before) : [],
+    turnedBy: angle ? turnedBy(frames, before, image.source.lattice === null) : [],
+    // An agent's straightened photo not cropped, its corners empty: no crop inside the photo.
+    uncropped: angle && !rasterize(frames, 1).sharp && image.source.lattice !== null,
     maskedBy: image.masks?.depth ? maskedBy(image, frames, photo) : [],
     // Of a camera above the photo whose display the photo covers: the box it is drawn to there,
     // now and by the save before.
@@ -634,9 +636,16 @@ const KNOWN = [
     // (turnedBy), up to 1.39 px over the corpus and 1.65 px over 1,000 random edits. A number
     // is off by just that, and by what another row has of its own on top of it.
     id: "K1", commit: "C4", witness: "edge/5472x3648/straight-7-text",
-    applies: ({ angle }) => angle,
+    applies: ({ angle, uncropped }) => angle && !uncropped,
     shifts: ({ turnedBy: by }) => by.flatMap((d) => [d, -d]),
     why: "A straightened photo is turned about the point sharp samples the same pixels about (sharpLattice's centreS2).",
+  },
+  {
+    // No threshold, as K1: up to 1.27 px over the corpus.
+    id: "K1-whole", commit: "RC1", witness: "agent/straight-far-layers",
+    applies: ({ uncropped }) => uncropped,
+    shifts: ({ turnedBy: by }) => by.flatMap((d) => [d, -d]),
+    why: "A photo an agent straightens and does not crop is turned about that point too, where words or margins have a canvas draw it: the file is then where the main process cuts it without them.",
   },
   {
     // Most: the four roundings of MOST. Seen: 2.000 of 2 px.
