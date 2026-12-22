@@ -30,6 +30,14 @@ async function inCatalogOrRemoved(savePath, ask) {
 
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, withRawHdPreviews, derivedOutputDir, editSourceFor } = ctx;
+
+  // First in every tool here: without a window nothing is drawn, and a RAW must not be
+  // rendered for seconds before that is said. There is no other drawing to fall back on.
+  function requireRenderer() {
+    if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+    deps.requireWindow();
+  }
+
   // The file an edit reads the asset's pixels from (a RAW's rendition), and what it is,
   // for the result: { source, source_error? }. A HEIC, PSD or TIFF drawn on a canvas is
   // drawn from the JPEG the app makes of it (media/protocol.js serves that), as
@@ -40,20 +48,7 @@ module.exports = (ctx) => {
     ...(edit.error ? { source_error: edit.error } : null),
   });
 
-  function versionOf(assetId, newId, file) {
-    if (!newId || !file) throw new Error("No registered version returned for the edit.");
-    rememberPreview(newId, null, null);
-    deps.broadcastCatalogChanged?.("assets", { ids: [assetId] });
-    return {
-      source_asset_id: assetId,
-      new_asset_id: newId,
-      path: file,
-      thumbnail_url: thumbnailUrl(port, newId),
-    };
-  }
-
   async function renderEdit(assetId, recipe, format) {
-    if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
     const detail = await commands.assetDetail({ assetId });
     if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
     // Resolve the pixels before the renderer's timeout starts: a RAW's
@@ -74,8 +69,15 @@ module.exports = (ctx) => {
     // add_text has always returned the catalog's canonical path, even
     // when its derived directory is reached through a symlink.
     const file = recipe.textOverlay ? out.asset?.image_path ?? out.saved_path : out.saved_path;
+    const newId = out.asset?.asset_id;
+    if (!newId || !file) throw new Error("No registered version returned for the edit.");
+    rememberPreview(newId, null, null);
+    deps.broadcastCatalogChanged?.("assets", { ids: [assetId] });
     return {
-      ...versionOf(assetId, out.asset?.asset_id, file),
+      source_asset_id: assetId,
+      new_asset_id: newId,
+      path: file,
+      thumbnail_url: thumbnailUrl(port, newId),
       width: out.width,
       height: out.height,
       ...smallerOf(out),
@@ -95,7 +97,7 @@ module.exports = (ctx) => {
       inputSchema: { type: "object", properties: {} },
       async handler() {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         return await deps.askRenderer("capabilities", {}, { timeoutMs: 15_000 });
       },
     },
@@ -127,7 +129,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (ids.length < 2) throw new Error("render_collage needs at least 2 asset_ids.");
         const perPage = args.per_page ? Math.max(1, Math.min(12, Math.round(args.per_page))) : ids.length;
@@ -192,9 +194,9 @@ module.exports = (ctx) => {
       effect: "add",
       description:
         "Add one text block to a new version of a photo. The block center (x,y) uses fractions of the upright " +
-        "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. With the app window open this " +
-        "uses edit_asset's text renderer, retaining JPEG, PNG or WebP and saving other formats as JPEG. " +
-        "Without a window the sidecar draws the text with system fonts on supported originals. Handles CJK.",
+        "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. Drawn by edit_asset's text " +
+        "renderer; a JPEG, PNG or WebP stays one, other formats are saved as JPEG. Handles CJK. " +
+        "Requires the app window to be open.",
       inputSchema: {
         type: "object",
         properties: {
@@ -213,7 +215,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        const assetId = String(args.asset_id);
+        requireRenderer();
         const text = String(args.text ?? "");
         if (!text.trim()) throw new Error("text is empty");
         if (args.align && !["left", "center", "right"].includes(args.align)) throw new Error("align must be left, center or right");
@@ -223,13 +225,7 @@ module.exports = (ctx) => {
           color: args.color, strokeColor: args.stroke_color, strokeWidth: args.stroke_width,
           opacity: args.opacity, align: args.align,
         };
-        // On macOS the last window can close while MCP stays up. Decide before
-        // dispatch: a timed-out renderer could still register its version.
-        if (deps.getMainWindow && !deps.getMainWindow()) {
-          const saved = await commands.addText({ assetId, ...textOverlay });
-          return versionOf(assetId, saved.asset_id, saved.image_path || saved.path);
-        }
-        return renderEdit(assetId, { textOverlay, quality: 95 });
+        return renderEdit(String(args.asset_id), { textOverlay, quality: 95 });
       },
     },
     {
@@ -321,6 +317,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
+        requireRenderer();
         const { geometry, canvas, layers } = args;
         if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
         const quality = qualityOf(args.quality);
@@ -374,7 +371,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
         const quality = qualityOf(args.quality);

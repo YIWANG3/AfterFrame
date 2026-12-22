@@ -15,7 +15,8 @@ import { measureTextWidthDOM } from "../components/editor/textState";
 
 // add_text uses the upright photo's height for its font, and whole pixels
 // for the stroke. Convert once, after decoding (EXIF can swap the axes).
-// Keep Pillow's minimum sizes and nearest-even rounding at half pixels.
+// The least sizes, and a half pixel going to the even one, are from when Pillow drew
+// it: what an agent asks for has stayed the size it was.
 function pixels(value) {
   const rounded = Math.round(value);
   return rounded - value === 0.5 && rounded % 2 ? rounded - 1 : rounded;

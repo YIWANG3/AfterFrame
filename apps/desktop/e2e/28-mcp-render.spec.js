@@ -705,15 +705,28 @@ test.describe("MCP render bridge tools", () => {
     expect(res.asset_id).toBe(photoIds[0]);
   });
 
-  // Last, as the app outlives its last window only on macOS.
-  test("add_text still creates a version when the last window is closed", async () => {
+  // Last, as the app outlives its last window only on macOS. Everything these tools make is
+  // drawn in the window, a line of text too: without one they say so, and make nothing.
+  test("with the last window closed, add_text, edit_asset and apply_frame are refused and nothing is made", async () => {
     test.skip(process.platform !== "darwin", "needs the app to outlive its window");
     const asset_id = await gridPhoto("landscape");
+    const inCatalog = async () => {
+      const { assets } = await callToolOk(ctx.mcpPort, "search_assets", { limit: 200 });
+      const { version_siblings } = await callToolOk(ctx.mcpPort, "get_asset", { asset_id });
+      return { assets: assets.map((a) => a.asset_id).sort(), versions: version_siblings.map((s) => s.asset_id).sort() };
+    };
+    const files = () => fs.readdirSync(path.join(ctx.catalogDir, "derived")).sort();
+    const before = { ...(await inCatalog()), files: files() };
     await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].destroy());
-    const out = await callToolOk(ctx.mcpPort, "add_text", { asset_id, text: "无窗口" });
-    expect(out.source_asset_id).toBe(asset_id);
-    expect(await imageMeta(out.path)).toMatchObject(SHAPES.landscape);
-    const version = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: out.new_asset_id });
-    expect(version.version_siblings.map((s) => s.asset_id)).toContain(asset_id);
+    for (const [name, args] of [
+      ["add_text", { asset_id, text: "无窗口" }],
+      ["edit_asset", { asset_id, geometry: { quarter_turns: 1 } }],
+      ["apply_frame", { asset_ids: [asset_id], template: "bar-id" }],
+    ]) {
+      const refused = await mcpCall(ctx.mcpPort, "tools/call", { name, arguments: args });
+      expect(refused.isError, name).toBe(true);
+      expect(refused.content[0].text, name).toContain("App window is not available");
+    }
+    expect({ ...(await inCatalog()), files: files() }).toEqual(before);
   });
 });

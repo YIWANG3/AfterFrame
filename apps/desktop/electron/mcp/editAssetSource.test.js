@@ -10,12 +10,15 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
+const { createAgentBridge } = require("../agentBridge");
 const { createMcpServer } = require("./server");
 
 // A server with a photo, a HEIC, a RAW whose HD preview is its own size and a RAW on a
 // drive that is not there, and the edits its renderer is asked for. `reply(kind,
-// payload)`: the renderer's answer, by default a file saved and registered.
-async function server(t, { reply = null, getMainWindow = () => ({}), addText } = {}) {
+// payload)`: the renderer's answer, by default a file saved and registered; `agentBridge`:
+// another bridge to the window than one that asks it. `looked`: the photos looked up, which
+// comes before their pixels are read.
+async function server(t, { reply = null, agentBridge = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-edit-source-"));
   const photo = path.join(dir, "photo.jpg");
   const raw = path.join(dir, "IMG_1.dng");
@@ -31,13 +34,14 @@ async function server(t, { reply = null, getMainWindow = () => ({}), addText } =
     gone: { asset_id: "gone", asset_type: "raw", image_path: path.join(dir, "Gone", "IMG_3.RAF"), image_preview_hd_path: path.join(dir, "none.jpg") },
   };
   const asked = [];
+  const looked = [];
   const mcp = createMcpServer({
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
-    getMainWindow,
-    commands: { addText, async assetDetail({ assetId }) { return assets[assetId]; } },
+    commands: { async assetDetail({ assetId }) { looked.push(assetId); return assets[assetId]; } },
     tasks: {},
     services: {},
-    agentBridge: {
+    agentBridge: agentBridge ?? {
+      requireWindow() {},
       async askRenderer(kind, payload) {
         asked.push({ kind, payload });
         if (reply) return reply(kind, payload);
@@ -61,7 +65,7 @@ async function server(t, { reply = null, getMainWindow = () => ({}), addText } =
     // A tool's error as the server words it: "Error: " and the message.
     return result.isError ? { error: text.replace(/^Error: /, "") } : JSON.parse(text);
   }
-  return { assets, asked, call, hd, dir };
+  return { assets, asked, looked, call, hd, dir };
 }
 
 // What the renderer was asked to draw: not apply_frame's check of its template.
@@ -104,30 +108,32 @@ test("add_text sends the original units to the editor and returns a derived vers
   assert.equal(asked.length, 1);
 });
 
-test("add_text uses Pillow only without a window, never to retry a renderer that may still register", async (t) => {
-  let window = {};
-  const sidecar = [];
+// A renderer that did not answer in time may still put its version in the catalog: the
+// call ends with its error, and nothing draws the text another way.
+test("a renderer that does not answer is not followed by another drawing", async (t) => {
   const { asked, call } = await server(t, {
-    getMainWindow: () => window,
-    reply() {
-      window = null;
-      throw new Error("The renderer did not answer in 120 s");
-    },
-    addText(options) {
-      sidecar.push(options);
-      return { asset_id: "new", image_path: "/derived/photo_text.jpg" };
-    },
+    reply() { throw new Error("The renderer did not answer in 120 s"); },
   });
-  const args = { asset_id: "photo", text: "雪", stroke_width: 0, opacity: 0.35 };
-  assert.equal((await call("add_text", args)).error, "The renderer did not answer in 120 s");
-  assert.equal(sidecar.length, 0);
-  const out = await call("add_text", args);
-  assert.equal(asked.length, 1);
-  assert.equal(sidecar.length, 1);
-  const [{ assetId, text, strokeWidth, opacity }] = sidecar;
-  assert.deepEqual([assetId, text, strokeWidth, opacity], ["photo", "雪", 0, 0.35]);
-  assert.deepEqual([out.source_asset_id, out.new_asset_id, out.path], ["photo", "new", "/derived/photo_text.jpg"]);
-  assert.ok(out.thumbnail_url.includes("new"));
+  assert.equal((await call("add_text", { asset_id: "photo", text: "雪", stroke_width: 0, opacity: 0.35 })).error, "The renderer did not answer in 120 s");
+  assert.deepEqual(asked.map(({ kind }) => kind), ["edit"]);
+});
+
+// On macOS the app, and this server, outlive the last window. A RAW's first render takes
+// seconds: it is not made to say afterwards that there is no window to draw in.
+test("without a window every tool that draws in it is refused before a photo is looked at", async (t) => {
+  const bridge = createAgentBridge({ BrowserWindow: { getAllWindows: () => [] }, ipcMain: { on() {} } });
+  const { looked, call, dir } = await server(t, { agentBridge: bridge });
+  for (const [tool, args] of [
+    ["add_text", { asset_id: "raw", text: "雪" }],
+    ["edit_asset", { asset_id: "raw", geometry: CROP }],
+    ["apply_frame", { asset_ids: ["raw", "photo"], template: "bar-id" }],
+    ["render_collage", { asset_ids: ["raw", "photo"] }],
+    ["get_editor_capabilities", {}],
+  ]) {
+    assert.deepEqual(await call(tool, args), { error: "App window is not available — rendering tools need the AfterFrame window open." }, tool);
+  }
+  assert.deepEqual(looked, []);
+  assert.equal(fs.existsSync(path.join(dir, "derived")), false);
 });
 
 test("edit_asset: a RAW's pixels from its HD, a version of the RAW, and the result says so", async (t) => {

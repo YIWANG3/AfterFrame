@@ -14,12 +14,18 @@
 
 ### MCP 单段文字（#524 F5）
 
-有应用窗口时，`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，和旧版 Pillow 的像素可能有差别。中文等缺字的回退也和编辑器一致。
+`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，中文等缺字的回退也和编辑器一致。
 
 - `x`、`y` 仍指文字块中心，默认 (0.5, 0.9)。`align` 只决定块内各行的对齐方式，默认居中。
 - `add_text.size` 仍按解码后正向图片的**高度**计算，默认 0.05。取整后至少 8 px，再除以实际宽度转成 `edit_asset` 的字号。`stroke_width` 仍是像素，默认取字号的 5% 并取整，至少 1 px，显式传 0 可关闭描边。两处取整都在正好半像素时取偶数。默认白字黑边，`opacity` 默认 1，限制在 0 到 1，按编辑器的百分比精度绘制。两个入口都支持短十六进制颜色和带透明度的十六进制颜色。
-- 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。有窗口时还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
-- macOS 关闭最后一个窗口后，MCP 仍可用。只有在派发前确实没有窗口时，`add_text` 才沿用 sidecar 的 Pillow、系统字体和它支持的原件格式。渲染报错或超时直接返回错误，避免同一请求登记两个版本。Python CLI 的 `add-text` 仍走 Pillow，`--output` 只生成预览，不登记版本。
+- 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
+- macOS 关闭最后一个窗口后，MCP 仍可用，但没有地方画。`add_text`、`edit_asset`、`apply_frame`、`render_collage` 和 `get_editor_capabilities` 都先看窗口在不在（`electron/agentBridge.js` 的 `requireWindow`），不在就报 `App window is not available`，不查照片、不渲染 RAW、不写文件、不登记。渲染报错或超时直接返回错误，不换一种画法再试，避免同一请求登记两个版本。
+
+> 状态：2026-12-22 RC1 的第一个 PR（`fix/rc1-geometry`，docs/edit-document.md 第 11 节 RC1）里和这几个工具有关的：
+>
+> - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
+> - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
+> - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
 
 > 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
 >

@@ -81,6 +81,15 @@ test("revealAssetsInApp: brings the window forward, resolves with the renderer's
   assert.deepEqual(await createAgentBridge(noWindow).revealAssetsInApp(["x"]), { shown: false, error: "App window is not available." });
 });
 
+test("requireWindow is the window that renders, and an error where there is none or it is gone", () => {
+  const app = fakeApp();
+  const bridge = createAgentBridge(app);
+  assert.equal(bridge.requireWindow(), app.win);
+  app.win.destroyed = true;
+  assert.throws(() => bridge.requireWindow(), /App window is not available/);
+  assert.throws(() => createAgentBridge(fakeApp({ windows: 0 })).requireWindow(), /App window is not available/);
+});
+
 test("askRenderer: one request at a time, the renderer's error becomes a rejection, no window rejects", async () => {
   const order = [];
   const app = fakeApp({
