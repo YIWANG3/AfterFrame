@@ -180,10 +180,14 @@ describe("a split export", () => {
   it("says in its one message what there is to say of the panels, where they can be found", async () => {
     writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: false, reason: "too_large" } }));
     await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { unregistered: true }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
     writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: true } }));
     await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
     expect(toasts.map(({ title, message }) => [title, message])).toEqual([
-      ['split.done {"count":2}', "overlay.savedWithoutRecipe"], ['split.done {"count":2}', "/out"],
+      ['split.done {"count":2}', "overlay.savedWithoutRecipe overlay.notStored.too_large"],
+      ['split.done {"count":2}', "overlay.savedNotInLibrary"],
+      ['split.done {"count":2}', "/out"],
     ]);
     expect(toasts[0].actions).toHaveLength(1);
   });

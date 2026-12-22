@@ -127,12 +127,15 @@ export function useSplitExport({
         route: made.route, paths: files.map(({ path }) => path), windows: made.windows, board: made.board, smaller: made.smaller,
       });
       await joinFolder?.(made.files.map(({ assetId }) => assetId));
+      const notice = saveNotice(made, t);
       const reveal = api.has("revealPath") ? [{ label: t("split.reveal"), primary: true, onClick: () => api.revealPath(files[0].path) }] : [];
       pushToast?.({
         title: made.smaller
           ? t("split.doneSmaller", { count: files.length, size: panelSizeLabel(made.windows) })
           : t("split.done", { count: files.length }),
-        message: saveNotice(made, t)?.title ?? (made.smaller ? t("overlay.savedSmallerMsg") : parentDir(savePaths[0])),
+        message: notice
+          ? [notice.title, notice.message].filter(Boolean).join(" ") // the reason with it: the title is of the panels
+          : made.smaller ? t("overlay.savedSmallerMsg") : parentDir(savePaths[0]),
         ttl: 20_000,
         actions: reveal,
       });
