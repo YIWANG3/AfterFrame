@@ -208,7 +208,7 @@ export default function EditorOverlay({
   // a release on every key up and click, Cmd and Shift included, and recording the live
   // state there could cut off the redo steps.
   const zoomSliderFromRef = useRef(null);
-  const bgLiveRef = useRef(false); // a slider shows a background that is no step yet
+  const bgLiveRef = useRef(false); // a slider or the colour picker shows a background that is no step yet
   // How the edit is looked at, which is no part of it.
   const editorView = useEditorView();
   const { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView } = editorView;
@@ -533,8 +533,8 @@ export default function EditorOverlay({
     commitTurn(change);
   }
 
-  // The changes of the frame still waiting are not made any more. A background a slider
-  // has put on screen stays there, so it becomes a step of its own.
+  // The changes of the frame still waiting are not made any more. A background a slider or
+  // the colour picker has put on screen stays there, so it becomes a step of its own.
   function dropFrameChanges() {
     frameTurns.drop();
     if (!bgLiveRef.current) return;
@@ -1746,7 +1746,7 @@ export default function EditorOverlay({
     },
     onCanvasPadCommit: () => recordState(editorStateRef.current),
     onCanvasBg: (nextBg, { live = false } = {}) => {
-      // A slider mid-drag: show it, record on release.
+      // A slider, or the colour picker, mid-drag: show it, record on release.
       if (live) {
         const s = editorStateRef.current;
         bgLiveRef.current = true;
@@ -1756,6 +1756,13 @@ export default function EditorOverlay({
       // A margin, corners and a shadow come with a background made
       // from the photo, as apply_frame gives them (photoBgPatch).
       recordCanvasInTurn((canvas) => photoBgPatch(canvas, nextBg));
+    },
+    // The colour picker let go of: the background it has put on screen, as it is now. None
+    // (a press that chose nothing, the picker closed after a drag): no step.
+    onCanvasBgCommit: () => {
+      if (!bgLiveRef.current) return;
+      const { bg } = editorStateRef.current.canvas;
+      recordCanvasInTurn((canvas) => photoBgPatch(canvas, bg));
     },
     onCanvasAspect: (aspect) => recordCanvasInTurn(() => ({ aspect })),
     canvasOrientation: orientation,

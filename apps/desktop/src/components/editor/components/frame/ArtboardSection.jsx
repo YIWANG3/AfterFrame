@@ -3,7 +3,8 @@
 // all four together, an asymmetric margin unlinks them), the background (a colour, a
 // gradient, or made from the photo: its colours or a blur of it), the photo's corners, shadow
 // and inner border, the size it is exported at, and Split, which opens that tool. Margins are fractions
-// of the photo's short edge; a scrub or slider drag is live, and one step when it is let go of.
+// of the photo's short edge; a scrub, or a drag of a slider or in the colour picker, is live,
+// and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,7 +42,7 @@ export function exportChoiceOf(scale) {
 }
 
 export default function ArtboardSection({
-  pad, onPad, onPadCommit, bg, onBg, aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
+  pad, onPad, onPadCommit, bg, onBg, onBgCommit, aspect = null, onAspect, photo = null, onPhoto, onPhotoCommit, palette = null, paletteNow,
   // Which ratio cell the artboard is, and whether the other way round (orientationOf); null:
   // by `aspect` alone. `landscape`: wider than tall, which the button turns upright.
   // `rotateLocked`: a camera is around the photo, which its own Holding turns.
@@ -181,9 +182,11 @@ export default function ArtboardSection({
           {pickerOpen && (
             <ColorPickerPopover
               anchorEl={swatchRef.current}
-              onClose={() => setPickerOpen(false)}
+              // One closed in the middle of a drag (Escape) keeps what it had come to.
+              onClose={() => { setPickerOpen(false); onBgCommit?.(); }}
+              onCommit={onBgCommit}
               color={bgColor}
-              onChange={(hex) => onBg({ ...bg, mode: "solid", color: hex })}
+              onChange={(hex) => onBg({ ...bg, mode: "solid", color: hex }, { live: true })}
               presets={COLOR_SWATCHES}
               availableModes={["solid", "gradient"]}
               mode={photoBg ? "solid" : bgMode}
@@ -194,7 +197,7 @@ export default function ArtboardSection({
                 onBg({ ...bg, mode: m, gradient: colors ? paletteGradient(colors) : bg?.gradient || DEFAULT_GRAD });
               }}
               gradient={grad}
-              onGradientChange={(patch) => onBg({ ...bg, mode: "gradient", gradient: { ...grad, ...patch } })}
+              onGradientChange={(patch) => onBg({ ...bg, mode: "gradient", gradient: { ...grad, ...patch } }, { live: true })}
               multiStop
             />
           )}
