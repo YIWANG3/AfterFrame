@@ -95,9 +95,14 @@ jobs:
     # GPU, so the specs that skip without WebGPU (127) run there.
     #
     # MAC_E2E_RUNNER=auto prefers the idle mini when it is online or recently
-    # passed a job. It also takes overflow when GitHub's Macs are busy.
+    # ran a job. It also takes overflow when GitHub's Macs are busy.
     # `mini` requests the mini explicitly. Unset and forks use GitHub's Macs.
     # .github/scripts/route-mac-e2e.mjs has the rules and what it reads.
+    # Only reserve a turn for runs that need a Mac. Other runs look for
+    # this job by name until the Mac job appears.
+    name: route
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
