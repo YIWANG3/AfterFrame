@@ -1,7 +1,7 @@
 // Frame backgrounds made from the photo (its colours, the photo blurred), the
-// canvas ratio, the photo's corners and shadow, and round corners on a text
-// background — chosen in the panels, shown in the preview, and in the saved
-// file. The fixture has a blue top half, an orange bottom half and a white
+// canvas ratio, the photo's corners, shadow and inner border, and round corners
+// on a text background — chosen in the panels, shown in the preview, and in the
+// saved file. The fixture has a blue top half, an orange bottom half and a white
 // square in its top-left corner, so colours and rounded corners can be read
 // back from the export. Recolouring a template's text needs a camera: the
 // test catalog's Canon photo.
@@ -11,7 +11,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, openTool } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 
 const SRC_W = 1600, SRC_H = 1000;
@@ -470,5 +470,322 @@ test.describe("Frame backgrounds made from the photo", () => {
     s = await state();
     expect(s.canvasAspect).toBe("1:1");
     expect(s.canvasPhoto).toBeNull();
+  });
+
+  // ── The inner border ───────────────────────────────────────────────────────
+
+  const backdoor = (name, ...args) => window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
+  const BLACK = [0, 0, 0], WHITE = [255, 255, 255], RED = [245, 91, 91], GOLD = [245, 212, 91];
+  const border = () => window.getByTestId("frame-photo-inner-border");
+  const borderSide = (title) => window.locator("[data-frame-inner-border]").getByRole("button", { name: title, exact: true });
+  const litSides = () => window.locator("[data-frame-inner-border] [aria-pressed='true']").evaluateAll((els) => els.map((el) => el.title));
+  // The stage's pixel at (x, y) of the photo, 0..1 across it and past either end in the
+  // margins.
+  const onStage = async (x, y) => (await backdoor("sampleVisiblePixel", x, y))?.slice(0, 3);
+  const steps = async () => (await state()).historyLength;
+  // FIX in the frame tool, as it opens.
+  async function openPlain() {
+    await clearToasts();
+    await backdoor("closeEditor");
+    await backdoor("openEditor", FIX);
+    await waitForEditor(window, { preview: true });
+    await backdoor("setTool", "frame");
+    await expect(border()).toBeVisible();
+  }
+  async function slide(slider, value) {
+    await slider.fill(String(value));
+    await slider.dispatchEvent("pointerup");
+    await expect(slider).toHaveValue(String(value));
+  }
+  async function setMargin(edge, value) {
+    const input = window.getByTitle(edge, { exact: true }).getByRole("spinbutton");
+    await input.fill(String(value));
+    await input.press("Enter");
+  }
+  const unlinkMargins = () => window.getByTitle("Edges linked — drag any to move all", { exact: true }).click();
+  const isNear = (a, b, by = 8) => a.every((v, c) => Math.abs(v - b[c]) <= by);
+
+  test("the inner border is a line in the margins, no wider than one, on the stage and in the file", async () => {
+    await openPlain();
+    // Without a margin there is nowhere for it: the photo is as it was, and the output its size.
+    await slide(border(), 100);
+    expect(await onStage(0.5, 0.004)).toEqual(await onStage(0.5, 0.03));
+    // A line of 5% of the short edge, 50 px of 1000, in margins of 100; 20 on the right.
+    await setMargin("Top", 10);
+    await unlinkMargins();
+    await setMargin("Right", 2);
+    await expect.poll(() => onStage(0.5, -0.025)).toEqual(BLACK);
+    expect(await onStage(0.5, -0.06)).toEqual(WHITE);
+    expect(await onStage(0.5, 1.025)).toEqual(BLACK);
+    expect(await onStage(-0.025 * (SRC_H / SRC_W), 0.5)).toEqual(BLACK);
+    expect(await onStage(1 + 0.01 * (SRC_H / SRC_W), 0.5)).toEqual(BLACK);
+    await window.screenshot({ path: path.join(SHOTS, "inner-border.png") });
+
+    const { info, at } = await readPixels(await saveTo("inner-border.png"));
+    expect(info).toMatchObject({ width: SRC_W + 120, height: SRC_H + 200 }); // the line takes no room
+    for (const [x, y] of [[900, 51], [900, 98], [51, 600], [98, 600], [900, 1101], [900, 1148], [1701, 600], [1719, 600]]) {
+      expect(at(x, y), `the line at ${x}, ${y}`).toEqual(BLACK);
+    }
+    for (const [x, y] of [[900, 48], [48, 600], [900, 1151]]) expect(at(x, y), `the margin at ${x}, ${y}`).toEqual(WHITE);
+    // Square corners, and the photo to its edge.
+    expect([at(51, 51), at(48, 48), at(51, 1148), at(48, 1151)]).toEqual([BLACK, WHITE, BLACK, WHITE]);
+    expect(isNear(at(900, 101), BLUE)).toBe(true);
+    expect(isNear(at(900, 1098), ORANGE)).toBe(true);
+  });
+
+  test("the inner border's sides are turned off and on, each an undo step", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    await expect(window.locator("[data-frame-inner-border]")).toHaveCount(0);
+    await slide(border(), 60);
+    expect(await litSides()).toEqual(["Border on top", "Border at the bottom", "Border on the left", "Border on the right"]);
+    const before = await steps();
+    for (const side of ["Border on top", "Border on the left", "Border on the right"]) await borderSide(side).click();
+    expect(await steps()).toBe(before + 3);
+    expect((await state()).canvasPhoto).toEqual({ innerBorderWidth: 60, innerBorderSides: ["bottom"] });
+    expect(await litSides()).toEqual(["Border at the bottom"]);
+    await expect.poll(() => onStage(0.5, -0.015)).toEqual(WHITE);
+    expect(await onStage(0.5, 1.015)).toEqual(BLACK);
+    await window.screenshot({ path: path.join(SHOTS, "inner-border-bottom.png") });
+
+    // 30 px under the photo, as long as the photo is wide.
+    const { at } = await readPixels(await saveTo("inner-border-bottom.png"));
+    expect([at(101, 1101), at(1698, 1128), at(900, 1132)]).toEqual([BLACK, BLACK, WHITE]);
+    expect([at(98, 1115), at(1701, 1115), at(900, 98), at(98, 600), at(1701, 600)]).toEqual(Array(5).fill(WHITE));
+    await clearToasts();
+
+    await backdoor("undo");
+    await expect.poll(litSides).toEqual(["Border at the bottom", "Border on the right"]);
+    await expect.poll(() => onStage(1 + 0.015 * (SRC_H / SRC_W), 0.5)).toEqual(BLACK);
+  });
+
+  test("around round corners the inner border is round, and a bottom one alone runs out up them", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    await slide(window.getByTestId("frame-photo-radius"), 100); // 100 px
+    await slide(border(), 100); // 50 px
+    // The bottom right corner's arcs are about (1600, 1000): the photo's of 100, the line's of 150.
+    const from = (r, deg) => [1600 + r * Math.cos((deg * Math.PI) / 180), 1000 + r * Math.sin((deg * Math.PI) / 180)];
+    const all = await readPixels(await saveTo("inner-border-round.png"));
+    for (const deg of [5, 25, 45, 65, 85]) {
+      expect(isNear(all.at(...from(96, deg)), ORANGE), `the photo at ${deg}°`).toBe(true);
+      for (const r of [104, 125, 146]) expect(all.at(...from(r, deg)), `the line at ${deg}°, ${r}`).toEqual(BLACK);
+      expect(all.at(...from(154, deg)), `the margin at ${deg}°`).toEqual(WHITE);
+    }
+    for (const side of ["Border on top", "Border on the left", "Border on the right"]) await borderSide(side).click();
+    await window.screenshot({ path: path.join(SHOTS, "inner-border-round-bottom.png") });
+    const one = await readPixels(await saveTo("inner-border-round-bottom.png"));
+    // Between the photo's arc and an ellipse 100 across and 150 down: nothing at the side,
+    // its whole width underneath.
+    const thick = (deg) => {
+      const [c, n] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      return 1 / Math.hypot(c / 100, n / 150) - 100;
+    };
+    for (const deg of [1, 30, 45, 60, 89]) {
+      if (thick(deg) > 6) expect(one.at(...from(100 + thick(deg) / 2, deg)), `the line at ${deg}°`).toEqual(BLACK);
+      expect(one.at(...from(100 + thick(deg) + 4, deg)), `the margin at ${deg}°`).toEqual(WHITE);
+    }
+    expect([one.at(1703, 600), one.at(900, 97), one.at(900, 1147)]).toEqual([WHITE, WHITE, BLACK]);
+    await clearToasts();
+  });
+
+  test("a drag of the inner border is one step, and one out and back none", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    const before = await steps();
+    const box = await border().boundingBox();
+    const to = (t) => window.mouse.move(box.x + 8 + (box.width - 16) * t, box.y + box.height / 2);
+    await to(0);
+    await window.mouse.down();
+    for (const t of [0.2, 0.5, 0.8]) await to(t);
+    await expect.poll(() => onStage(0.5, -0.02)).toEqual(BLACK);
+    expect(await steps()).toBe(before);
+    for (const t of [0.4, 0.1, -0.1]) await to(t);
+    await window.mouse.up();
+    await expect(border()).toHaveValue("0");
+    // The style is the one it was, none: the margins alone are the edit.
+    expect([(await state()).canvasPhoto, await steps()]).toEqual([null, before]);
+
+    await to(0);
+    await window.mouse.down();
+    for (const t of [0.3, 0.6, 1.1]) await to(t);
+    await window.mouse.up();
+    expect([(await state()).canvasPhoto, await steps()]).toEqual([{ innerBorderWidth: 100 }, before + 1]);
+    await backdoor("undo");
+    await expect(border()).toHaveValue("0");
+    await expect.poll(() => onStage(0.5, -0.02)).toEqual(WHITE);
+  });
+
+  test("the inner border's colour: a drag in the picker is one step, and a swatch another", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    await slide(border(), 100);
+    const swatch = window.getByTitle("Border color", { exact: true });
+    const picker = window.getByTestId("color-picker-popover");
+    const colour = async () => (await state()).canvasPhoto?.innerBorderColor ?? null;
+    await swatch.click();
+    await expect(picker).toBeVisible();
+    await expect(window.getByTestId("color-picker-opacity-slider")).toHaveCount(0); // it is drawn opaque
+    const before = await steps();
+    // Over the square above the hue strip, to its bright saturated corner.
+    const hue = await window.getByTestId("color-picker-hue-slider").boundingBox();
+    const [left, bottom] = [hue.x, hue.y - 14];
+    await window.mouse.move(left + 40, bottom - 40);
+    await window.mouse.down();
+    const seen = new Set();
+    for (const t of [0.3, 0.5, 0.7, 0.9]) {
+      await window.mouse.move(left + 206 * t, bottom - 180 * t);
+      seen.add(await colour());
+    }
+    expect(seen.size).toBe(4); // live
+    expect(await steps()).toBe(before);
+    await window.mouse.up();
+    expect(await steps()).toBe(before + 1);
+    await picker.getByTitle("#f55b5b", { exact: true }).click();
+    expect([await colour(), await steps()]).toEqual(["#f55b5b", before + 2]);
+    await swatch.click();
+    await expect(picker).toHaveCount(0);
+    expect(await steps()).toBe(before + 2);
+    await expect.poll(() => onStage(0.5, -0.025)).toEqual(RED);
+    const { at } = await readPixels(await saveTo("inner-border-colour.png"));
+    expect([at(900, 75), at(900, 40)]).toEqual([RED, WHITE]);
+    await clearToasts();
+
+    // Back over the drag as one, to black.
+    await backdoor("undo");
+    await backdoor("undo");
+    await expect.poll(colour).toBeNull();
+    await expect.poll(() => onStage(0.5, -0.025)).toEqual(BLACK);
+  });
+
+  test("the inner border presets: a black line around a white border's photo, a gold one over a black bar", async () => {
+    await openPlain();
+    const presets = window.locator("[data-frame-templates]");
+    const white = presets.getByTitle("White Margin · Black Inner Border", { exact: true });
+    await expect(white.locator("img")).toBeVisible();
+    await white.click();
+    await expect(border()).toHaveValue("22");
+    await expect.poll(() => onStage(0.5, -0.005)).toEqual(BLACK);
+    expect(await onStage(0.5, -0.03)).toEqual(WHITE);
+    const framed = await readPixels(await saveTo("inner-border-white.png"));
+    expect(framed.info).toMatchObject({ width: SRC_W + 225, height: SRC_H + 113 + 270 }); // 0.075 and 0.18 of 1.5
+    for (const [x, y] of [[900, 107], [107, 600], [900, 1119], [1719, 600]]) expect(framed.at(x, y), `the line at ${x}, ${y}`).toEqual(BLACK);
+    expect([framed.at(900, 98), framed.at(98, 600)]).toEqual([WHITE, WHITE]);
+    await clearToasts();
+
+    const gold = presets.getByTitle("Bar · Gold Inner Border", { exact: true });
+    await expect(gold.locator("img")).toBeVisible();
+    await gold.click();
+    await expect(border()).toHaveValue("18");
+    expect(await litSides()).toEqual(["Border at the bottom"]);
+    await expect.poll(() => onStage(0.5, 1.0045)).toEqual(GOLD);
+    expect(await onStage(0.5, 1.03)).toEqual([12, 12, 12]);
+    const bar = await readPixels(await saveTo("inner-border-gold.png"));
+    expect(bar.info).toMatchObject({ width: SRC_W, height: SRC_H + 183 });
+    expect([bar.at(3, SRC_H + 2), bar.at(SRC_W - 4, SRC_H + 7), bar.at(800, SRC_H + 12)]).toEqual([GOLD, GOLD, [12, 12, 12]]);
+    await clearToasts();
+
+    // One that says nothing of it takes it away.
+    await backdoor("applyFramePreset", "bar-id");
+    await expect(border()).toHaveValue("0");
+    expect((await state()).canvasPhoto).toBeNull();
+  });
+
+  // The document with the photo's style, and what `change` makes of the rest of it.
+  const LINE = { radius: 60, shadow: 40, innerBorderWidth: 100, innerBorderColor: "#f5d45b" };
+  async function restyled(style, change = () => {}) {
+    const doc = await backdoor("getDocument");
+    const board = doc.artboards[0];
+    const photo = board.children.find(({ id }) => id === board.driver);
+    photo.style = style;
+    change({ board, photo });
+    await backdoor("loadDocument", doc);
+    await backdoor("waitForRender");
+  }
+  // The stage and the file at each side (off its middle, where the photo's two halves meet) and
+  // across two corners: in the photo, on the line, past it. In px of a short edge of 1000.
+  async function comparePlaces(name, { short = SRC_H } = {}) {
+    await expect.poll(async () => (await backdoor("getArtboard"))?.settled ?? false).toBe(true);
+    const { size, photo } = await backdoor("getLayout"); // in R
+    const { info, at } = await readPixels(await saveTo(`${name}.png`));
+    const k = info.width / size.w, px = short / 1000;
+    const box = { x: photo.x * k, y: photo.y * k, w: photo.w * k, h: photo.h * k };
+    expect(info.height / info.width).toBeCloseTo(size.h / size.w, 2);
+    const places = [];
+    for (const d of [-20, 12, 25, 38, 62]) {
+      const [cx, cy, o] = [box.w * 0.6, box.h * 0.6, d * px];
+      places.push([`top ${d}`, cx, -o], [`right ${d}`, box.w + o, cy], [`bottom ${d}`, cx, box.h + o], [`left ${d}`, -o, cy]);
+      const r = (60 * px), e = (r + o) / Math.SQRT2;
+      places.push([`top left ${d}`, r - e, r - e], [`bottom right ${d}`, box.w - r + e, box.h - r + e]);
+    }
+    let lined = 0;
+    const apart = [];
+    for (const [where, x, y] of places) {
+      const [fx, fy] = [box.x + x, box.y + y];
+      if (fx < 2 || fy < 2 || fx > info.width - 3 || fy > info.height - 3) continue;
+      const [shown, saved] = [await onStage(x / box.w, y / box.h), at(fx, fy)];
+      if (isNear(saved, GOLD)) lined++;
+      if (!isNear(shown, saved, 14)) apart.push(`${where}: ${shown} on the stage, ${saved} in the file`);
+    }
+    expect(apart, name).toEqual([]);
+    await clearToasts();
+    return lined;
+  }
+
+  test("the file has the inner border the stage has: with a ratio, a turned photo, a hidden template, a camera", async () => {
+    await openPlain();
+    const pad = { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 };
+    await restyled(LINE, ({ board }) => { board.size = { ...board.size, pad, aspect: "4:5" }; });
+    expect(await comparePlaces("inner-border-ratio")).toBe(18); // the line at three depths, in six places
+    // The sides are the artboard's, as the margins are: they don't turn with the photo.
+    await restyled({ ...LINE, innerBorderSides: ["top", "left"] }, ({ board, photo }) => {
+      board.size = { ...board.size, aspect: null };
+      photo.geometry = { ...photo.geometry, orient: { q: 1, flop: false } };
+    });
+    expect((await state()).canvasPhoto.innerBorderSides).toEqual(["top", "left"]);
+    expect(await comparePlaces("inner-border-turned")).toBe(9); // the top, the left, their corner
+
+    await openPlain();
+    await backdoor("applyFramePreset", "bar-inner-gold");
+    await expect(border()).toHaveValue("18");
+    await restyled({ ...LINE, innerBorderSides: ["bottom"] }, ({ board }) => { board.children.find(({ type }) => type === "instance").visible = false; });
+    expect(await comparePlaces("inner-border-hidden")).toBeGreaterThanOrEqual(3);
+
+    await openPlain();
+    await backdoor("applyFramePreset", "camera-screen-stack");
+    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("stack");
+    await restyled(LINE);
+    expect(await comparePlaces("inner-border-camera")).toBe(18);
+    // On the camera's screen the photo has none, and no controls for it.
+    await backdoor("applyFramePreset", "camera-screen");
+    await expect.poll(async () => (await state()).canvasMockup?.layout).toBe("screen");
+    await expect(border()).toHaveCount(0);
+  });
+
+  test("Split cuts the inner border with the artboard", async () => {
+    await openPlain();
+    await restyled(LINE, ({ board }) => { board.size = { ...board.size, pad: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 } }; });
+    const whole = await readPixels(await saveTo("inner-border-whole.png"));
+    await openTool(window, "split");
+    await expect.poll(async () => (await backdoor("getSplitState")).windows, { timeout: 10_000 }).toBeTruthy();
+    const { windows } = await backdoor("getSplitState");
+    expect(windows.length).toBeGreaterThan(1);
+    const dir = fs.mkdtempSync(path.join(tmp, "split-"));
+    const files = await backdoor("exportSplit", dir, false);
+    expect(files).toHaveLength(windows.length);
+    let lined = 0;
+    for (const [i, { left, top, width, height }] of windows.entries()) {
+      const panel = await readPixels(files[i].path);
+      expect(panel.info).toMatchObject({ width, height });
+      for (const x of [3, Math.round(width / 2), width - 4]) {
+        // Down the middle of the line over the photo, where this panel has it.
+        const y = 75 - top;
+        if (y < 0 || y >= height) continue;
+        expect(isNear(panel.at(x, y), whole.at(left + x, 75), 14), `panel ${i + 1} at ${x}`).toBe(true);
+        if (isNear(panel.at(x, y), GOLD, 14)) lined++;
+      }
+    }
+    expect(lined).toBeGreaterThan(0);
+    await backdoor("setTool", "frame");
   });
 });

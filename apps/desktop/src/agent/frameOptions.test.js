@@ -115,6 +115,14 @@ describe("frameOptionsToCommands", () => {
     expect(styleOf(options(framed("blur-card"), { photoCorner: 0 }))).toEqual({ radius: 0, shadow: 45 });
   });
 
+  it("keeps a template's inner border under a corner or a shadow given", () => {
+    const line = { innerBorderWidth: 18, innerBorderColor: "#f5d45b", innerBorderSides: ["bottom"] };
+    expect(styleOf(framed("bar-inner-gold"))).toEqual({ radius: 0, shadow: 0, ...line });
+    expect(styleOf(options(framed("bar-inner-gold"), { photoCorner: 30 }))).toEqual({ radius: 30, shadow: 0, ...line });
+    expect(styleOf(options(framed("bar-inner-gold"), { photoShadow: 40, background: "blur" }))).toEqual({ radius: 0, shadow: 40, ...line });
+    expect(styleOf(options(framed("bar-inner-gold"), { ratio: "4:5" }))).toEqual({ radius: 0, shadow: 0, ...line });
+  });
+
   it("writes a colour as a solid fill, with no type of the old renderer's", () => {
     expect(boardOf(options(framed("bar-id"), { background: "#000000" })).fill).toEqual({ kind: "solid", color: "#000000" });
     expect(boardOf(options(framed("bar-id"), { background: "#ABCDEF" })).fill).toEqual({ kind: "solid", color: "#abcdef" });

@@ -297,3 +297,67 @@ describe("composeArtboard's calls, as they are today", () => {
     expect(Object.keys(kept).sort()).toEqual(Object.keys(KINDS).sort());
   });
 });
+
+// ── The inner border ────────────────────────────────────────────────────────
+
+describe("the inner border", () => {
+  const contentRect = { x: 61.7, y: 80.25, width: 601, height: 399 };
+  const PLAIN = { radius: 35, shadow: 60 };
+  const drawn = (photoStyle, { mockup = null, rect = contentRect } = {}) => {
+    const r = record();
+    const asset = mockup && mockupById(mockup.id);
+    composeArtboard(artboard(r).ctx, {
+      W: 900, H: 700, contentRect: rect, short: 399, photo: r.photo, bg: BACKGROUNDS["a colour"], photoStyle,
+      mockup: asset && { asset, spec: mockup, image: camera.image },
+    });
+    return JSON.parse(JSON.stringify(r.log));
+  };
+  const line = 0.2 * 0.05 * 399; // of { innerBorderWidth: 20 }
+  const fills = (log) => log.map((call, i) => [call, log[i - 1]]).filter(([[, method, rule]]) => method === "fill" && rule === "evenodd");
+
+  it("that is off draws as no border does, to the call", () => {
+    for (const mockup of [null, screen, stack]) {
+      for (const style of [PLAIN, { radius: 0, shadow: 0 }]) {
+        const plain = drawn(style, { mockup });
+        expect(drawn({ ...style, innerBorderWidth: 0 }, { mockup })).toEqual(plain);
+        expect(drawn({ ...style, innerBorderColor: "#f5d45b", innerBorderSides: ["bottom"] }, { mockup })).toEqual(plain);
+        expect(drawn({ ...style, innerBorderWidth: 20, innerBorderSides: [] }, { mockup })).toEqual(plain);
+        // Nor does one with no margin to be in.
+        const whole = { x: 0, y: 0, width: 900, height: 700 };
+        expect(drawn({ ...style, innerBorderWidth: 20 }, { rect: whole })).toEqual(drawn(style, { rect: whole }));
+      }
+    }
+  });
+
+  it("is drawn after the shadow and before the photo, from under the photo's edge", () => {
+    const log = drawn({ ...PLAIN, innerBorderWidth: 20, innerBorderColor: "#f5d45b" });
+    const at = (method, ...args) => log.findIndex(([, name, ...rest]) => name === method && args.every((arg, i) => rest[i] === arg));
+    const ring = at("fill", "evenodd");
+    expect(at("shadowBlur")).toBeGreaterThan(-1);
+    expect(at("shadowBlur")).toBeLessThan(ring);
+    expect(ring).toBeLessThan(at("drawImage", "photo"));
+    expect(log.slice(0, ring).filter(([, name]) => name === "fillStyle").at(-1)[2]).toBe("#f5d45b");
+    const [outer, inner] = log.slice(0, ring).filter(([, name]) => name === "roundRect").slice(-2).map(([, , ...box]) => box);
+    outer.slice(0, 4).forEach((v, i) => expect(v).toBeCloseTo([61.7 - line, 80.25 - line, 601 + 2 * line, 399 + 2 * line][i], 6));
+    inner.slice(0, 4).forEach((v, i) => expect(v).toBeCloseTo([62.7, 81.25, 599, 397][i], 6));
+  });
+
+  it("has the shadow go around the two of them", () => {
+    const around = (style) => drawn(style).find(([, name]) => name === "roundRect").slice(2, 6);
+    expect(around(PLAIN)).toEqual([61.7, 80.25, 601, 399]);
+    around({ ...PLAIN, innerBorderWidth: 20 }).forEach((v, i) => expect(v).toBeCloseTo([61.7 - line, 80.25 - line, 601 + 2 * line, 399 + 2 * line][i], 6));
+  });
+
+  it("goes under the photo only on the sides it is on", () => {
+    const log = drawn({ innerBorderWidth: 20, innerBorderSides: ["bottom"] });
+    const [outer, inner] = log.filter(([, name]) => name === "rect").map(([, , ...box]) => box);
+    outer.forEach((v, i) => expect(v).toBeCloseTo([61.7, 80.25, 601, 399 + line][i], 6));
+    inner.forEach((v, i) => expect(v).toBeCloseTo([61.7, 80.25, 601, 398][i], 6));
+  });
+
+  it("is around the photo above or below a camera, and not on a camera's screen", () => {
+    const style = { ...PLAIN, innerBorderWidth: 20 };
+    expect(fills(drawn(style, { mockup: stack }))).toHaveLength(1);
+    expect(drawn(style, { mockup: screen })).toEqual(drawn(PLAIN, { mockup: screen }));
+  });
+});

@@ -1,8 +1,8 @@
 // The Frame panel's artboard: its ratio (null: the photo's) and a button that turns it the
 // other way round, the margins around the photo (four scrub inputs with a link: linked moves
 // all four together, an asymmetric margin unlinks them), the background (a colour, a
-// gradient, or made from the photo: its colours or a blur of it), the photo's corners and
-// shadow, the size it is exported at, and Split, which opens that tool. Margins are fractions
+// gradient, or made from the photo: its colours or a blur of it), the photo's corners, shadow
+// and inner border, the size it is exported at, and Split, which opens that tool. Margins are fractions
 // of the photo's short edge; a scrub or slider drag is live, and one step when it is let go of.
 
 import { useEffect, useRef, useState } from "react";
@@ -14,11 +14,14 @@ import { COLOR_SWATCHES } from "../../textState";
 import { bgToCss, gradientToCss } from "../../render/canvasHelpers";
 import { DEFAULT_BG_BLUR, bgUsesPhoto, paletteGradient } from "../../render/frameBackdrop";
 import { CANVAS_ASPECTS } from "../../imageMath";
+import { patchPhotoStyle } from "../../photoStyle";
 import { SegGroup } from "../../text/controls";
 import ToolRow from "../../inspect/ToolRow";
+import InnerBorderRows from "./InnerBorderRows";
 
 const EDGE_KEYS = ["top", "bottom", "left", "right"];
 const EDGE_ICON = { top: PanelTop, bottom: PanelBottom, left: PanelLeft, right: PanelRight };
+const EDGES = EDGE_KEYS.map((edge) => [edge, EDGE_ICON[edge]]);
 const toPct = (v) => Math.round((v || 0) * 100);
 const DEFAULT_GRAD = { from: "#ffffff", to: "#000000", fromOpacity: 1, toOpacity: 1, angle: 180 };
 // Backgrounds made from the photo itself, in the order the row shows them.
@@ -70,7 +73,7 @@ export default function ArtboardSection({
   // The swatch's CSS; the artboard draws the background on its canvas (composeArtboard).
   const swatchBg = bgToCss(photoBg ? { color: bgColor } : (bg || { color: bgColor }));
   const photoStyle = { radius: 0, shadow: 0, ...(photo || {}) };
-  const setPhoto = (patch) => onPhoto?.({ ...photoStyle, ...patch });
+  const setPhoto = (patch) => onPhoto?.(patchPhotoStyle(photo, patch));
   // A ratio the other way round lights the cell it is the other way of.
   const lit = (key) => (orientation ? orientation.cell === (key || "photo") : (aspect ?? null) === key);
   const TurnIcon = landscape ? RectangleVertical : RectangleHorizontal;
@@ -225,7 +228,7 @@ export default function ArtboardSection({
         </div>
       </div>
 
-      {/* One slider stack, so blur → corners → shadow sit evenly apart. */}
+      {/* One slider stack, so blur → corners → shadow → border sit evenly apart. */}
       {(photoBg === "blur" || onPhoto) && (
         <div className="flex flex-col gap-1.5" data-frame-sliders="true">
           {photoBg === "blur" && (
@@ -259,6 +262,7 @@ export default function ArtboardSection({
                 onCommit={() => onPhotoCommit?.()}
                 testId="frame-photo-shadow"
               />
+              <InnerBorderRows photo={photo} onPhoto={onPhoto} onPhotoCommit={onPhotoCommit} edges={EDGES} />
             </div>
           )}
         </div>

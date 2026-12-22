@@ -9,6 +9,7 @@ import tables from "./fixtures/frameTemplates.json";
 const KEYS = {
   "bar-id": ["model", "lens", "logo"],
   "bar-dark": ["model", "lens", "logo"],
+  "bar-inner-gold": ["model", "lens", "logo"],
   "bar-exif": ["logo", "exif"],
   "bar-full": ["model", "lens", "logo", "exif"],
   "camera-screen": ["model", "exif"],
@@ -23,6 +24,7 @@ const KEYS = {
   "margin-gold": ["logo"],
   "border-stack": ["logo", "model", "lens"],
   "gallery-split": ["model", "lens", "exif"],
+  "border-inner-white": ["model", "lens", "exif"],
   "margin-tb": ["logo", "exif"],
   "text-margin": ["model", "exif"],
   "mag-cover": ["model", "exif", "logo"],
