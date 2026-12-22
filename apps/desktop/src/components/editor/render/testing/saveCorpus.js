@@ -19,6 +19,7 @@ import { componentFromBuiltin, componentFromUserTemplate } from "../../doc/compo
 import { applyTemplate, frameOf, setHidden, setMockup } from "../../doc/frameCommands";
 import { setShown } from "../../doc/layerCommands";
 import { adjustmentsFromLegacy, docFromLegacy, fillFromLegacy } from "../../doc/legacy";
+import { createTransition } from "../../doc/transition";
 import { EXIF, envOf, savedTemplate } from "../../doc/testing/todaysFrame";
 
 export const CAMERA_EXIF = EXIF["Canon R5"];
@@ -51,17 +52,19 @@ const PAD0 = { top: 0, right: 0, bottom: 0, left: 0 };
  *   depth: the photo has a depth field
  *   throws: the error the save ends in, where it ends in one
  *   camera: "loaded", or "missing" where a camera's picture cannot be loaded
+ *   canvasArea: the most pixels a canvas of the document's save has, where it is not
+ *     Chromium's (canvasLimit.js): a save past it without so large a document
  *   e2e: false where the built app cannot be given it
  */
 function entry(name, { doc, blobs }, more = {}) {
   const {
     s1, orientation = 1, source = "file", format = "png", overwrite = null, depth = false, throws = null, exif = CAMERA_EXIF,
-    camera = "loaded",
+    camera = "loaded", canvasArea = null,
   } = more;
   const plain = source === "file" && !overwrite && !depth && !throws && !photoOf(doc).adjustments.length;
   return {
-    name, doc, blobs, s1, exif, orientation, source, format, overwrite, depth, throws, camera,
-    e2e: more.e2e ?? (plain && camera === "loaded" && !usesBlobs(doc)),
+    name, doc, blobs, s1, exif, orientation, source, format, overwrite, depth, throws, camera, canvasArea,
+    e2e: more.e2e ?? (plain && camera === "loaded" && !canvasArea && !usesBlobs(doc)),
   };
 }
 
@@ -224,6 +227,54 @@ export function edgeGroups() {
         entry("edge/square-off/1x1", fromLegacy({ s1: square, state: { normalizedCrop: squareCrop, canvas: { aspect: "1:1", bg: { mode: "solid", color: "#ff0000" } } } }), { s1: square }),
         entry("edge/5472x3648/straight-7", withGeometry(fromLegacy({ s1: { w: 5472, h: 3648 } }), fitted({ w: 5472, h: 3648 }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } })), { s1: { w: 5472, h: 3648 }, format: "jpg" }),
         entry("edge/5472x3648/straight-7-text", withGeometry(fromLegacy({ s1: { w: 5472, h: 3648 }, layers: [TEXTS.plain()] }), fitted({ w: 5472, h: 3648 }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } })), { s1: { w: 5472, h: 3648 } }),
+      ];
+    },
+    // What long random edits came to (docs/edit-document.md, T2), each cut down to what makes
+    // the save differ from the one before the plan: a row of the parity test's KNOWN each,
+    // which says why.
+    met: () => {
+      const [big, whole, fourK] = [{ w: 5472, h: 3648 }, { w: 6000, h: 4000 }, { w: 4032, h: 3024 }];
+      const bg = { mode: "solid", color: "#f0f0f0" };
+      const inMargins = (k, more) => ({ pad: { top: k, right: k, bottom: k, left: k }, bg, ...more });
+      const strip = (height) => ({ x: 0.02, y: 0.4, width: 0.96, height });
+      // A text on a photo straightened by 9°, a third of it kept.
+      const straight = (canvas) => withGeometry(
+        fromLegacy({ s1: big, state: { canvas }, layers: [text()] }),
+        fitted(big, { freeAngle: 9, normalizedCrop: { x: 0.2013, y: 0.1721, width: 0.3573, height: 0.4413 } }),
+      );
+      // A crop on a camera's display, in margins `pad`.
+      const onCamera = (crop, template, camera, pad, { s1 = fourK, layers = [] } = {}) => {
+        const made = framed(fromLegacy({ s1, state: { normalizedCrop: crop }, layers }), componentFromBuiltin({ id: template }));
+        const doc = setMockup(made.doc, camera, { exif: CAMERA_EXIF });
+        return { ...made, doc: patchBoard(doc, { size: { ...boardOf(doc).size, pad } }) };
+      };
+      // A tall narrow crop small on a camera's display, and a text at the file's other end.
+      const farText = () => {
+        const crop = { x: 0.3, y: 0.02, width: 0.14, height: 0.96 };
+        const made = onCamera(crop, "camera-screen-plain", { id: "leica-m11-p", layout: "screen", fit: "contain" }, { ...inMargins(0.34).pad, top: 0 });
+        const transition = createTransition({ s1: fourK, blobs: made.blobs, env: () => corpusEnv() });
+        const far = text({ id: "far", x: crop.x + 4 * crop.width, y: 0.5, fontSize: 40 });
+        return { ...made, doc: transition.writeLayers(made.doc, [...transition.layers(made.doc), far], null, { onBoard: ["far"] }) };
+      };
+      return [
+        entry("edge/straight-pad-text", straight(inMargins(0.05)), { s1: big }),
+        entry("edge/straight-ratio-text", straight(inMargins(0.0457, { aspect: "16:9" })), { s1: big }),
+        // A text on a straightened photo held in a camera's display: at a scale, whose last
+        // digits are no turn of the text.
+        entry("edge/straight-camera-text", withGeometry(
+          onCamera({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 }, "camera-screen-plain", { id: "canon-eos-r5", layout: "screen", fit: "contain" }, inMargins(0.1).pad, { s1: whole, layers: [text()] }),
+          fitted(whole, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } }),
+        ), { s1: whole }),
+        entry("edge/ratio-margins", fromLegacy({
+          s1: whole, state: { normalizedCrop: { x: 0.1013, y: 0.0721, width: 0.7777, height: 0.8123 }, canvas: inMargins(0.0457, { aspect: "16:9" }) },
+        }), { s1: whole }),
+        entry("edge/strip/9x16-blur", fromLegacy({ s1: whole, state: { normalizedCrop: strip(0.1234), canvas: inMargins(0.05, { aspect: "9:16", bg: { mode: "blur" } }) } }), { s1: whole }),
+        entry("edge/strip/camera-fill", onCamera(strip(0.099), "camera-screen", { id: "canon-eos-r5", layout: "stack", fit: "fill" }, inMargins(0.18).pad), { s1: fourK }),
+        entry("edge/strip/camera-far-text", farText(), { s1: fourK }),
+        // A strip in a tall ratio, past the most pixels a canvas is given here.
+        entry("edge/past-the-limit", fromLegacy({
+          s1: whole, state: { normalizedCrop: strip(0.1234), canvas: { aspect: "9:16", bg } }, layers: [text({ x: 0.45, y: 0.45 })],
+        }), { s1: whole, canvasArea: 20_000_000 }),
       ];
     },
     cameras: () => {

@@ -169,6 +169,10 @@ function mulPair(m, n) {
   );
 }
 
+// How much of a matrix's scale counts as no turn: over the longest canvas there is
+// (65,535 px) it is a ten-millionth of a pixel.
+const NO_TURN = 1e-12;
+
 export const affine = {
   identity() {
     return matrix(1, 0, 0, 0, 1, 0);
@@ -208,6 +212,14 @@ export const affine = {
 
   scale(sx, sy = sx) {
     return matrix(sx, 0, 0, 0, sy, 0);
+  },
+
+  /** The degrees a matrix turns what it draws, clockwise as rotateDeg's. Exactly 0 where
+   *  that is only the last digits: a straightened photo turned one way and back the other
+   *  leaves some 1e-17 of its scale, and who asks whether anything is turned is to hear no
+   *  (a text that is not is put on whole pixels, render/layerRaster.js finishLayer). */
+  turnOf([a, , , b]) {
+    return Math.abs(b) <= NO_TURN * a ? 0 : (Math.atan2(b, a) * 180) / Math.PI;
   },
 
   // Clockwise, like CSS rotate and canvas rotate. Exact for quarter turns.

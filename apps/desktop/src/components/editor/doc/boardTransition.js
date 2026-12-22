@@ -209,11 +209,18 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
       layer[TEMPLATES] ??= new Set();
       layer[TEMPLATES].add(componentOf(doc, frame).id);
     }
-    reads = [found, ...reads.filter((read) => read !== found)].slice(0, KEPT);
-    // A layer none of these has is forgotten: a sticker's has its pixels.
-    const kept = new Set(reads.flatMap((read) => idsOf([...read.onPhoto, ...read.onBoard])));
-    for (const id of lastById.keys()) if (!kept.has(id)) lastById.delete(id);
+    keepRead(found);
     return found;
+  }
+
+  // The newest of the reads, whose layers the next one's are held against.
+  function keepRead(read) {
+    if (reads[0] === read) return;
+    reads = [read, ...reads.filter((other) => other !== read)].slice(0, KEPT);
+    for (const layer of [...read.onPhoto, ...read.onBoard]) lastById.set(layer.id, layer);
+    // A layer none of these has is forgotten: a sticker's has its pixels.
+    const kept = new Set(reads.flatMap(({ onPhoto, onBoard }) => idsOf([...onPhoto, ...onBoard])));
+    for (const id of lastById.keys()) if (!kept.has(id)) lastById.delete(id);
   }
 
   const readOf = new WeakMap(); // layout → what was read of it: all there is to say of it
@@ -225,7 +232,11 @@ export function createBoardLayers({ s1, blobs, env, layOut = resolveArtboard, fr
     if (boardOf(doc).children.length === 1) return NOTHING;
     const layout = layoutOf(doc);
     if (!readOf.has(layout)) readOf.set(layout, readAnew(doc, layout));
-    return readOf.get(layout);
+    const found = readOf.get(layout);
+    // One known by its layout is the newest again, as in layoutOf: a layout kept for longer
+    // than the reads are would else have layers the next document's are not held against.
+    keepRead(found);
+    return found;
   }
 
   function layersOf(doc) {

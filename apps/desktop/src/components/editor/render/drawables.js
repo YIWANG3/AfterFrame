@@ -17,8 +17,6 @@ import { projectAttached } from "../doc/projectLayers";
 import { scaledSizes } from "../layerSizeFields";
 import { drawnNodes, imageOf } from "./renderPlan";
 
-const degrees = (radians) => (radians * 180) / Math.PI;
-
 /**
  * A node on the artboard (with `place`), where it is drawn on the target, as
  * projectAttached has one attached to the photo: its centre and sizes, and the scale of a
@@ -38,7 +36,7 @@ export function projectPlaced(node, { frames, toTarget, target, layout }) {
   const k = Math.hypot(a, b) / target.w;
   return {
     ...node,
-    rotation: (node.rotation ?? 0) + degrees(Math.atan2(b, a)),
+    rotation: (node.rotation ?? 0) + affine.turnOf(fromBoard),
     x: x / target.w,
     y: y / target.h,
     ...scaledNodeSizes(node, k),
@@ -70,10 +68,9 @@ function onTarget(layer, { x, y }, { place, target, turn, k }) {
 export function drawablesOf(plan, { layout = plan.layout, blobs }) {
   const image = imageOf(plan);
   const frames = makeFrames(image.geometry, { s1: image.s1 });
-  const [a, , , b] = image.toTarget;
   const ctx = {
     frames, toTarget: image.toTarget, target: plan.size, layout, place: image.place,
-    turn: degrees(Math.atan2(b, a)), k: (frames.s2.w * image.k) / plan.size.w,
+    turn: affine.turnOf(image.toTarget), k: (frames.s2.w * image.k) / plan.size.w,
   };
   return drawnNodes(plan).map(({ id, from, node }) => {
     if (from === "attached") return { id, layer: onTarget(legacyFromAttached(withLaidOutWords(node, layout?.texts), frames, { blobs }), projectAttached(node, ctx), ctx) };

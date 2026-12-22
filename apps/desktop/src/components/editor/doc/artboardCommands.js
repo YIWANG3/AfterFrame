@@ -84,6 +84,11 @@ function isTurnedPhoto(doc, layout) {
  * or a margin made of it. Else `after` as it is. Kept as a number (rotateArtboard), a
  * stored ratio would else stay the photo's from before: no cell lit, and turned back, not
  * the photo's own ratio (the review of 2026-12-06).
+ * The first of `known` with the ratio says which it is, so the current step comes before
+ * the live document: a ratio of the step's own can be the photo's turned for as long as the
+ * photo is turned on the way, and is that one again when the photo is turned back.
+ * @param {(object|null)[]} known  the current step's document, if there is one, and the one
+ *   before the write
  * @param {function} layoutOf  a document → its layout (resolveArtboard's)
  */
 export function followTurn(after, known, layoutOf) {
@@ -91,7 +96,8 @@ export function followTurn(after, known, layoutOf) {
   if (size.mode !== "hug" || size.aspect == null) return after;
   const ratio = ratioOf(size.aspect);
   const sameRatio = (doc) => doc && boardOf(doc).size.aspect != null && near(ratioOf(boardOf(doc).size.aspect), ratio);
-  if (!known.some((doc) => sameRatio(doc) && isTurnedPhoto(doc, layoutOf(doc)))) return after;
+  const from = known.find(sameRatio);
+  if (!from || !isTurnedPhoto(from, layoutOf(from))) return after;
   const layout = layoutOf(after);
   if (!layout?.photo) return after;
   // The same ratio, as numbers or as a string (a write of the legacy state makes one of
