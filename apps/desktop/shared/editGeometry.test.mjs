@@ -347,6 +347,21 @@ test("affine: composition, inverse and the canvas's six numbers", () => {
   assert.deepEqual(affine.bbox([[0, 0], [0, 4], [-2, 4], [-2, 0]]), { x: -2, y: 0, w: 2, h: 4 });
 });
 
+test("affine: how far a matrix turns, and that its last digits are no turn", () => {
+  for (const deg of [-179, -90, -0.001, 0, 1e-6, 30, 90, 180]) {
+    assertNear([affine.turnOf(affine.mul(affine.translate(5, 7), affine.rotateDeg(deg), affine.scale(3)))], [deg], 1e-9, `${deg}`);
+  }
+  // A photo straightened by each tenth of a degree up to 45 and drawn as it is seen, at a
+  // scale: turned one way and back the other. A third of them are not 0 to the last digit.
+  let dusty = 0;
+  for (let i = -450; i <= 450; i += 1) {
+    const m = affine.mul(affine.scale(0.4512, 0.4513), affine.rotateDeg(i / 10), affine.rotateDeg(-i / 10));
+    if (m[3] !== 0) dusty += 1;
+    assert.equal(affine.turnOf(m), 0, `${i / 10}°`);
+  }
+  assert.ok(dusty > 100, `${dusty} of them have a last digit`);
+});
+
 test("affine: axis alignment, and a perspective matrix is divided but never drawn", () => {
   for (const g of D4) assert.ok(affine.isAxisAligned(d4Matrix(g, 4000, 3000)));
   assert.ok(affine.isAxisAligned(affine.mul(affine.rotateDeg(30), affine.scale(2), affine.rotateDeg(60))));

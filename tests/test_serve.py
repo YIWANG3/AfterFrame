@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -7,12 +8,36 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from media_workspace import cli
 
 SIDECAR_SRC = Path(__file__).resolve().parents[1] / "services" / "sidecar" / "src"
 
 
 class ServeProtocolTest(unittest.TestCase):
     """Line-delimited JSON protocol of the resident `serve` mode."""
+
+    def test_failed_refresh_does_not_break_the_next_request(self) -> None:
+        # A refresh can race a file being moved. Exercise the resident
+        # handler's exception path without depending on filesystem timing.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog = Path(temp_dir) / "demo.afcatalog"
+            argv = ["refresh-assets", "--path", str(Path(temp_dir) / "photo.jpg")]
+            requests = "".join(json.dumps({"id": i, "argv": argv}) + "\n" for i in (1, 2))
+            with (
+                patch("sys.stdin", io.StringIO(requests)),
+                patch("sys.stdout", io.StringIO()) as output,
+                patch.object(cli, "refresh_paths", side_effect=[OSError("file moved"), {"refreshed": 1}]),
+            ):
+                self.assertEqual(cli.main(["--catalog", str(catalog), "serve"]), 0)
+
+            ready, failed, retried = map(json.loads, output.getvalue().splitlines())
+            self.assertTrue(ready["ready"])
+            self.assertEqual((failed["id"], failed["code"], failed["stdout"]), (1, 1, ""))
+            self.assertIn("OSError: file moved", failed["error"])
+            self.assertEqual((retried["id"], retried["code"], retried["error"]), (2, 0, None))
+            self.assertEqual(json.loads(retried["stdout"]), {"refreshed": 1})
 
     def test_roundtrip_and_error_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

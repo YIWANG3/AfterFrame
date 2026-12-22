@@ -17,11 +17,15 @@ vi.mock("../../../src/api", () => ({
 vi.mock("../../../src/components/confirm", () => ({ confirm: async () => true }));
 
 // Grading is done when the test says so: every request waits in `jobs`.
-const pool = vi.hoisted(() => ({ jobs: [], gradeCanvas: null }));
+const pool = vi.hoisted(() => ({ jobs: [], gradeCanvas: null, replaced: new Set() }));
 vi.mock("./lut/lutPool", () => ({
-  gradePixels: (id, pixels) => new Promise((resolve, reject) => {
-    pool.jobs.push({ id, base: pixels[0], resolve: () => resolve(pixels), reject });
+  gradePixels: (id, pixels, strength, { revision }) => new Promise((resolve, reject) => {
+    pool.jobs.push({ id, revision, base: pixels[0], resolve: () => resolve(pixels), reject });
   }),
+  onLutReplaced: (listener) => {
+    pool.replaced.add(listener);
+    return () => pool.replaced.delete(listener);
+  },
   gradeCanvas: (...args) => pool.gradeCanvas(...args),
   thumbnailConcurrency: () => 2,
   fullSizeParallelism: () => 3,
@@ -90,6 +94,11 @@ async function finishAll() {
   }
 }
 const underWay = () => pool.jobs.map((job) => `${job.id} of photo ${job.base}`);
+// The library read again, of these LUTs: [id, the version of its file].
+const listed = (...luts) => act(async () => {
+  library.luts = luts.map(([id, revision]) => ({ id, name: id, group: "Pack", source: "user", root: "", recent: -1, revision }));
+  await tool.refresh();
+});
 
 beforeEach(() => {
   const container = stubDocument();
@@ -264,10 +273,6 @@ describe("the sharp raster's grade", () => {
     await finish("preview");
     await wait(150);
   }
-  const listed = (...luts) => act(async () => {
-    library.luts = luts.map(([id, bytes]) => ({ id, name: id, group: "Pack", source: "user", root: "", recent: -1, bytes }));
-    await tool.refresh();
-  });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -297,11 +302,11 @@ describe("the sharp raster's grade", () => {
     const { source, canvas } = gradings[0];
     expect(source).toBe(roi.canvas);
     await finish("roi");
-    expect(tool.gradedRoi).toMatchObject({ id: "a", key: "crop 1|a:undefined" });
+    expect(tool.gradedRoi).toMatchObject({ id: "a", key: "crop 1|a:null" });
     expect([tool.gradedRoi.canvas.width, tool.gradedRoi.canvas.height]).toEqual([2000, 1000]);
     expect(tool.gradedRoi.canvas).not.toBe(canvas); // a copy of it: the other is released
     expect(canvas.width).toBe(0);
-    expect(roi.store.get("crop 1|a:undefined")).toBe(tool.gradedRoi.canvas);
+    expect(roi.store.get("crop 1|a:null")).toBe(tool.gradedRoi.canvas);
     await wait(1000);
     expect(underWay()).toEqual([]);
   });
@@ -366,7 +371,7 @@ describe("the sharp raster's grade", () => {
     put("more 1");
     expect([first, roi.canvas].map(isKept)).toEqual([true, true]);
     await finish("roi");
-    const firstGraded = store.get("crop 1|a:undefined");
+    const firstGraded = store.get("crop 1|a:null");
     await wait(0);
     expect(gradings[0].source).toBe(roi.canvas);
     await finish("roi");
@@ -400,12 +405,12 @@ describe("the sharp raster's grade", () => {
   it("by one worker up to 4 megapixels, by all of them above", async () => {
     await use("a");
     await landed();
-    expect(gradings[0].options).toEqual({ parallel: 1 });
+    expect(gradings[0].options).toEqual({ parallel: 1, revision: null });
     await finish("roi");
     roi = raster("large", 4.2);
     await use("a");
     await wait(0);
-    expect(gradings[0].options).toEqual({ parallel: 3 });
+    expect(gradings[0].options).toEqual({ parallel: 3, revision: null });
   });
 
   it("follows the preview: the old LUT's until the new one's grade is shown, then none until its own", async () => {
@@ -497,7 +502,7 @@ describe("the sharp raster's grade", () => {
     await wait(0);
     expect(gradings[0].source).toBe(roi.canvas);
     await finish("roi");
-    expect(tool.gradedRoi.key).toBe("crop 2|a:undefined");
+    expect(tool.gradedRoi.key).toBe("crop 2|a:null");
     roi = first;
     await use("a");
     expect(tool.gradedRoi.canvas).toBe(canvas);
@@ -527,40 +532,38 @@ describe("the sharp raster's grade", () => {
     expect(underWay()).toEqual(["roi by b"]);
   });
 
-  it("is of the file the preview was graded by: not by another put in its place", async () => {
-    await listed(["x", 1000]);
+  it("is of the version of the file the preview was graded by, and made again after the preview's when that is", async () => {
+    await listed(["x", "v1"]);
     await use("x");
     await landed();
     await finish("roi");
-    expect(tool.gradedRoi.key).toBe("crop 1|x:1000");
-    // Replaced on disk: the preview keeps the old grade, and so does its raster.
-    await listed(["x", 1001]);
-    expect(tool.gradedRoi.key).toBe("crop 1|x:1000");
-    // A raster of another crop would be graded by the new file.
-    roi = raster("crop 2");
-    await use("x");
+    expect(tool.gradedRoi.key).toBe("crop 1|x:v1");
+    // Replaced on disk: the old ones stand in until the preview's new grade is there.
+    await listed(["x", "v2"]);
+    expect(underWay()).toEqual(["preview by x"]);
+    expect(gradings[0].options).toMatchObject({ revision: "v2" });
+    expect(tool.gradedRoi.key).toBe("crop 1|x:v1");
     await wait(1000);
-    expect(underWay()).toEqual([]);
-    expect(tool.gradedRoi).toBe(null);
-    // Chosen again, both are by the new one.
-    await use(null);
-    await use("x");
+    expect(underWay()).toEqual(["preview by x"]); // no raster meanwhile
     await landed();
+    expect(tool.gradedRoi).toBe(null);
+    expect(underWay()).toEqual(["roi by x"]);
+    expect(gradings[0].options).toMatchObject({ revision: "v2" });
     await finish("roi");
-    expect(tool.gradedRoi.key).toBe("crop 2|x:1001");
+    expect(tool.gradedRoi.key).toBe("crop 1|x:v2");
   });
 
   it("is dropped when the file is replaced while it is made", async () => {
-    await listed(["x", 1000]);
+    await listed(["x", "v1"]);
     await use("x");
     await landed();
-    await listed(["x", 1001]);
+    await listed(["x", "v2"]);
     const { canvas } = gradings[0];
     await finish("roi");
     expect(canvas.width).toBe(0);
     expect(roi.store.bytes).toBe(0);
     await wait(1000);
-    expect(underWay()).toEqual([]);
+    expect(underWay()).toEqual(["preview by x"]);
   });
 });
 
@@ -569,7 +572,18 @@ describe("the save's grade", () => {
     await show();
     const canvas = photo(1);
     tool.grader({ id: "a", name: "A", strength: 0.5 })(canvas);
-    expect(pool.gradeCanvas).toHaveBeenCalledWith(canvas, "a", 0.5, { parallel: 3, save: true });
+    expect(pool.gradeCanvas).toHaveBeenCalledWith(canvas, "a", 0.5, { parallel: 3, save: true, revision: null });
+  });
+
+  it("is by the version of the file the library had as the save began", async () => {
+    await show();
+    await listed(["y", "v1"]);
+    const grade = tool.grader({ id: "y", name: "Y", strength: 1 });
+    await listed(["y", "v2"]);
+    grade(photo(1));
+    expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v1" });
+    tool.grader({ id: "y", name: "Y", strength: 1 })(photo(1));
+    expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v2" });
   });
 
   it("is none without a LUT, or with one that shows nothing", async () => {
@@ -621,7 +635,7 @@ describe("the grade that is asked for", () => {
     const asked = asking();
     expect(await settled(asked)).toBe(false);
     await done("a");
-    expect([tool.gradeCurrent, tool.shown, tool.gradedId, tool.gradedBytes]).toEqual([true, true, "a", null]);
+    expect([tool.gradeCurrent, tool.shown, tool.gradedId, tool.gradedRevision]).toEqual([true, true, "a", null]);
     expect(await settled(asked)).toBe(true);
     expect(await settled(asking())).toBe(true);
   });
@@ -724,13 +738,95 @@ describe("the grade that is asked for", () => {
     root = createRoot(stubDocument());
   });
 
-  it("is told by the size of the file it was made from", async () => {
-    library.luts = [{ id: "a", name: "a", group: "Pack", source: "user", root: "", recent: -1, bytes: 1000 }];
-    await use(null);
-    await act(async () => { await tool.refresh(); });
-    await use("a");
-    expect(tool.gradedBytes).toBe(null);
-    await done("a");
-    expect(tool.gradedBytes).toBe(1000);
+  it("is of the file as it is: replaced in place, the old grade stands in until the new one is there", async () => {
+    await listed(["r", "v1"]);
+    await use("r");
+    await done("r");
+    expect([tool.gradeCurrent, tool.gradedRevision, tool.versionOf("r")]).toEqual([true, "v1", "v1"]);
+    await listed(["r", "v1"]);
+    expect(gradings).toEqual([]); // read again, the same: nothing to make
+    await listed(["r", "v2"]);
+    expect([tool.gradeCurrent, tool.shown, tool.gradedRevision, tool.versionOf("r")]).toEqual([false, true, "v1", "v2"]);
+    const asked = asking();
+    await done("r");
+    expect([tool.gradeCurrent, tool.shown, tool.gradedRevision]).toEqual([true, true, "v2"]);
+    expect(await settled(asked)).toBe(true);
+  });
+
+  it("of a LUT that is gone stays: there is no other file to grade by", async () => {
+    await listed(["g", "v1"]);
+    await use("g");
+    await done("g");
+    await listed();
+    expect(gradings).toEqual([]);
+    expect([tool.gradeCurrent, tool.shown, tool.versionOf("g")]).toEqual([true, true, "v1"]);
+  });
+
+  it("one that could not be made is made of the file put in its place", async () => {
+    await listed(["m", "broken"]);
+    await use("m");
+    await fail("m");
+    expect([tool.shown, tool.errors.m]).toEqual([false, "failed"]);
+    await listed(["m", "mended"]);
+    expect(tool.gradeCurrent).toBe(false);
+    await done("m");
+    expect([tool.gradeCurrent, tool.shown, tool.errors.m]).toEqual([true, true, undefined]);
+  });
+
+  it("the library is read again where a grade read another version of a file than it has, while the editor is open", async () => {
+    await listed(["s", "v1"]);
+    await use("s");
+    await done("s");
+    library.luts = [{ ...library.luts[0], revision: "v2" }];
+    await act(async () => pool.replaced.forEach((listener) => listener("s")));
+    expect(tool.versionOf("s")).toBe("v2");
+    expect(gradings.map(({ id }) => id)).toEqual(["s"]);
+    await show({ open: false });
+    expect(pool.replaced.size).toBe(0);
+  });
+
+  it("the library is read again as the window comes back, in any tool, with a LUT on the photo", async () => {
+    let focus = null;
+    window.addEventListener = (name, listener) => { if (name === "focus") focus = listener; };
+    window.removeEventListener = (name, listener) => { if (focus === listener) focus = null; };
+    await listed(["f", "v1"]);
+    await use(null, {}, { active: false });
+    expect(focus).toBe(null);
+    await use("f", {}, { active: false });
+    library.luts = [{ ...library.luts[0], revision: "v2" }];
+    await act(async () => focus());
+    expect(tool.versionOf("f")).toBe("v2");
+  });
+});
+
+describe("LUT thumbnails when a LUT's file is replaced", () => {
+  const revisions = () => pool.jobs.map((job) => `${job.id} ${job.revision}`);
+
+  it("only that LUT's is made again, once its cell asks", async () => {
+    await show({ previewSource: photo(1) });
+    await listed(["a", "v1"], ["b", "v1"]);
+    await ask("a", "b");
+    await finishAll();
+    await leave("a", "b");
+    await listed(["a", "v2"], ["b", "v1"]);
+    expect([tool.thumbFor("a"), tool.thumbFor("b")]).toEqual([undefined, "photo 1"]);
+    await ask("a");
+    expect(revisions()).toEqual(["a v2"]);
+    await finishAll();
+    expect(tool.thumbFor("a")).toBe("photo 1");
+  });
+
+  it("one under way is made of the new file, and the old file's is dropped, though its cell asks once", async () => {
+    await show({ previewSource: photo(1) });
+    await listed(["a", "v1"]);
+    await ask("a");
+    await listed(["a", "v2"]);
+    expect(revisions()).toEqual(["a v1", "a v2"]);
+    const [old, fresh] = pool.jobs.splice(0);
+    await act(async () => old.resolve());
+    expect(tool.thumbFor("a")).toBe(undefined);
+    await act(async () => fresh.resolve());
+    expect(tool.thumbFor("a")).toBe("photo 1");
+    expect(underWay()).toEqual([]);
   });
 });

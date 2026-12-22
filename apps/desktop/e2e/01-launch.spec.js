@@ -18,10 +18,6 @@ test.describe("App launch", () => {
     await closeApp(app, userDataDir);
   });
 
-  test("main window opens", async () => {
-    expect(window).toBeTruthy();
-  });
-
   test("title is AfterFrame", async () => {
     const title = await window.title();
     expect(title.toLowerCase()).toContain("afterframe");
@@ -31,14 +27,7 @@ test.describe("App launch", () => {
     // Startup is over once the seeded catalog is on screen: the sidecar
     // answered the first browse and the gallery painted it.
     await expect(galleryCards(window).first()).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole("button", { name: /^All Assets/ }).first()).toBeVisible();
     expect(errors).toEqual([]);
-  });
-
-  test("sidebar navigation renders", async () => {
-    // Either the welcome/empty state OR the sidebar is visible — both are valid.
-    // We just check that *some* recognisable UI shows up.
-    await expect(
-      window.locator("body").getByText(/AfterFrame|Stickers|All Assets|Folders|Welcome|catalog/i).first(),
-    ).toBeVisible({ timeout: 15_000 });
   });
 });

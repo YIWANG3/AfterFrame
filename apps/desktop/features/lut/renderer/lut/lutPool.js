@@ -8,6 +8,11 @@
 // it is used. Where workers can't start, the same kernel runs here, on the
 // main thread.
 //
+// A LUT is asked for by its id and its revision (which version of its file: the library's,
+// lutLibrary.js), and what is kept of one here and in the workers is kept by both. So a file
+// replaced in place is read and parsed again, by every worker, and a picture is graded by one
+// reading of the file from its first row to its last, however many workers grade it.
+//
 // Everything cached here is bounded: a library can hold thousands of LUTs
 // of up to 7 MB of text each, and the panel touches every one it shows.
 
@@ -47,30 +52,52 @@ export class LutError extends Error {
   }
 }
 
-const texts = new Map(); // id → Promise<string>, most recently used last
-function lutText(id) {
-  let p = lruGet(texts, id);
+const keyOf = (id, revision) => `${id}@${revision ?? ""}`;
+
+// Told of a LUT whose file is no longer the version it was asked for by: the library, as
+// the caller has it, was read before the file was replaced.
+const replacedListeners = new Set();
+export function onLutReplaced(listener) {
+  replacedListeners.add(listener);
+  return () => replacedListeners.delete(listener);
+}
+
+// Readings of LUT files, most recently used last: key → Promise<{ key, text }>, `key` of the
+// version that was read.
+const texts = new Map();
+function readingOf(id, revision) {
+  const asked = keyOf(id, revision);
+  let p = lruGet(texts, asked);
   if (!p) {
     p = api.readLut(id).then((res) => {
-      if (typeof res?.text === "string") return res.text;
-      throw new LutError(res?.error || "unreadable");
+      if (typeof res?.text !== "string") throw new LutError(res?.error || "unreadable");
+      const reading = { key: keyOf(id, res.revision ?? revision), text: res.text };
+      if (reading.key !== asked) {
+        // Another version than asked for: kept as what it is.
+        if (texts.get(asked) === p) {
+          texts.delete(asked);
+          lruSet(texts, reading.key, p, TEXTS_MAX);
+        }
+        if (revision != null) for (const listener of replacedListeners) listener(id);
+      }
+      return reading;
     });
-    p.catch(() => texts.delete(id)); // a LUT fixed on disk can be tried again
-    lruSet(texts, id, p, TEXTS_MAX);
+    p.catch(() => texts.delete(asked)); // a LUT fixed on disk can be tried again
+    lruSet(texts, asked, p, TEXTS_MAX);
   }
   return p;
 }
 
-// Forget what is known about a LUT (it was deleted, or replaced on disk).
+// Forget what is known about a LUT, whichever version (it was deleted).
 export function forgetLut(id) {
-  texts.delete(id);
-  inline.delete(id);
-  for (const slot of slots || []) slot.loaded.delete(id);
+  for (const map of [texts, inline, ...(slots || []).map((slot) => slot.loaded)]) {
+    for (const key of [...map.keys()]) if (key.startsWith(`${id}@`)) map.delete(key);
+  }
 }
 
 // ── workers ─────────────────────────────────────────────────────────────
 
-// [{ worker, loaded: Map<id, Promise>, pending: Map<reqId, {resolve, reject}>,
+// [{ worker, loaded: Map<key, Promise>, pending: Map<reqId, {resolve, reject}>,
 //    saves: how many saves it is grading for, released: the editor closed }]
 let slots = null;
 let workersBroken = false;
@@ -131,51 +158,59 @@ function send(slot, message, transfer = []) {
   });
 }
 
-function ensureLoaded(slot, id) {
-  let p = lruGet(slot.loaded, id);
+// The worker has the table of this reading of a LUT.
+function load(slot, { key, text }) {
+  let p = lruGet(slot.loaded, key);
   if (!p) {
-    p = lutText(id).then((text) => send(slot, { type: "load", id, text }));
-    p.catch(() => slot.loaded.delete(id));
-    lruSet(slot.loaded, id, p, LOADED_MAX);
+    p = send(slot, { type: "load", key, text });
+    p.catch(() => slot.loaded.delete(key));
+    lruSet(slot.loaded, key, p, LOADED_MAX);
   }
   return p;
 }
 
-async function applyInWorker(slot, id, pixels, strength) {
-  await ensureLoaded(slot, id);
-  const buffer = pixels.buffer.byteLength === pixels.byteLength ? pixels.buffer : pixels.slice().buffer;
-  try {
-    const res = await send(slot, { type: "apply", id, buffer, strength }, [buffer]);
+// Grades by the version of a LUT `key` names, or, where the worker hasn't its table, by the
+// one `read` gives.
+async function applyInWorker(slot, key, read, pixels, strength) {
+  const loadRead = async () => {
+    const reading = await read();
+    await load(slot, reading);
+    return reading.key;
+  };
+  const apply = async (by, buffer) => {
+    const res = await send(slot, { type: "apply", key: by, buffer, strength }, [buffer]);
     return new Uint8ClampedArray(res.buffer);
+  };
+  const loaded = lruGet(slot.loaded, key);
+  if (loaded) await loaded;
+  const by = loaded ? key : await loadRead();
+  try {
+    return await apply(by, pixels.buffer.byteLength === pixels.byteLength ? pixels.buffer : pixels.slice().buffer);
   } catch (error) {
-    if (error.code === "not_loaded") {
-      // The worker's cache let it go: load again and retry once.
-      slot.loaded.delete(id);
-      await ensureLoaded(slot, id);
-      const res = await send(slot, { type: "apply", id, buffer: error.buffer, strength }, [error.buffer]);
-      return new Uint8ClampedArray(res.buffer);
-    }
-    throw error;
+    if (error.code !== "not_loaded") throw error;
+    // The worker's cache let it go: load again and retry once.
+    slot.loaded.delete(by);
+    return await apply(await loadRead(), error.buffer);
   }
 }
 
 // ── main-thread fallback ────────────────────────────────────────────────
 
-const inline = new Map(); // id → Promise<prepared LUT>
-function inlineLut(id) {
-  let p = lruGet(inline, id);
-  if (!p) {
-    p = lutText(id).then((text) => {
-      try {
-        return prepareLut(parseCube(text));
-      } catch (error) {
-        throw error instanceof CubeError ? new LutError(error.code, error.detail) : error;
-      }
-    });
-    p.catch(() => inline.delete(id));
-    lruSet(inline, id, p, INLINE_MAX);
+const inline = new Map(); // key → prepared LUT
+async function inlineLut(key, read) {
+  const parsed = lruGet(inline, key);
+  if (parsed) return parsed;
+  const reading = await read();
+  let lut = inline.get(reading.key);
+  if (!lut) {
+    try {
+      lut = prepareLut(parseCube(reading.text));
+    } catch (error) {
+      throw error instanceof CubeError ? new LutError(error.code, error.detail) : error;
+    }
   }
-  return p;
+  lruSet(inline, reading.key, lut, INLINE_MAX);
+  return lut;
 }
 
 function hashId(id) {
@@ -189,18 +224,21 @@ function hashId(id) {
 /**
  * Grades RGBA pixels with LUT `id` and resolves to the graded copy (the
  * array passed in may be detached: its buffer travels to a worker). For
- * small images: the thumbnails, spread over the workers by LUT.
+ * small images: the thumbnails, spread over the workers by LUT. `revision`:
+ * the library's, of the LUT's file; without one, the file as it is now.
  */
-export async function gradePixels(id, pixels, strength = 1) {
+export async function gradePixels(id, pixels, strength = 1, { revision = null } = {}) {
+  const key = keyOf(id, revision);
+  const read = () => readingOf(id, revision);
   const pool = workerSlots(fullSizeParallelism());
   if (pool) {
     try {
-      return await applyInWorker(pool[hashId(id) % pool.length], id, pixels, strength);
+      return await applyInWorker(pool[hashId(id) % pool.length], key, read, pixels, strength);
     } catch (error) {
       if (error.code !== "worker_failed") throw error;
     }
   }
-  return applyLut(pixels, await inlineLut(id), strength);
+  return applyLut(pixels, await inlineLut(key, read), strength);
 }
 
 // Can thumbnails be made side by side (one per worker)?
@@ -219,9 +257,13 @@ export function isLutFault(error) {
  * as a new canvas of the same size. Works band by band — one band of rows per
  * worker, read and written back in place — so a 100 MP photo holds the canvas
  * plus one copy of it, not three. A save (`save`) goes on when the editor
- * closes, and keeps its workers until it is done.
+ * closes, and keeps its workers until it is done. `revision` as gradePixels's:
+ * where the file is another version by now, all of the canvas is graded by that
+ * one (and the listeners of onLutReplaced are told), never some of its bands.
  */
-export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save = false } = {}) {
+export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save = false, revision = null } = {}) {
+  let key = keyOf(id, revision);
+  let read = () => readingOf(id, revision);
   const width = source.width;
   const height = source.height;
   const canvas = document.createElement("canvas");
@@ -234,12 +276,20 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save
     const per = Math.ceil(height / pool.length);
     if (save) for (const slot of pool) slot.saves += 1;
     try {
+      if (pool.length > 1) {
+        // One reading for all the bands, held until they are done: a worker that has the
+        // table of the version asked for would grade by it, and one that reads the file now
+        // by what is there now.
+        const reading = await read();
+        key = reading.key;
+        read = () => reading;
+      }
       await Promise.all(pool.map(async (slot, i) => {
         const y = i * per;
         const rows = Math.min(per, height - y);
         if (rows <= 0) return;
         const band = ctx.getImageData(0, y, width, rows);
-        const graded = await applyInWorker(slot, id, band.data, strength);
+        const graded = await applyInWorker(slot, key, read, band.data, strength);
         ctx.putImageData(new ImageData(graded, width, rows), 0, y);
       }));
       return canvas;
@@ -256,7 +306,7 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save
       }
     }
   }
-  const lut = await inlineLut(id);
+  const lut = await inlineLut(key, read);
   const BAND = 512;
   for (let y = 0; y < height; y += BAND) {
     const rows = Math.min(BAND, height - y);

@@ -224,8 +224,11 @@ test("1: with nothing of the box's own, ⌘Z and ⇧⌘Z do nothing; typed, ⌘Z
   await press(REDO);
   await expectBox("Hello", before, "⇧⌘Z, nothing typed");
   await type(" world");
+  await expectBox("Hello world", before, "the draft is visible");
+  expect(await wordsOf(), "the document still has the original text").toBe("Hello");
   await press(UNDO);
   await expectBox("Hello", before, "typed, ⌘Z");
+  expect(await wordsOf()).toBe("Hello");
   await press(UNDO);
   await expectBox("Hello", before, "⌘Z again");
   expect(await wordsOf()).toBe("Hello");
@@ -233,6 +236,7 @@ test("1: with nothing of the box's own, ⌘Z and ⇧⌘Z do nothing; typed, ⌘Z
   await press("ControlOrMeta+Enter");
   await expect(box()).toHaveCount(0);
   await backdoor("waitForRender");
+  expect(await wordsOf()).toBe("Hello");
   expect(await steps(), "left with the words as they were").toEqual(before);
   // Typed and done: one step, which ⌘Z (the editor's) takes back whole.
   await startTyping();

@@ -116,7 +116,7 @@ describe("the stage's draft in a frame", () => {
           const { pictures, edit } = picturesOf(asked);
           const today = todaysPlan({
             base: pictures.transformedPreview, graded: pictures.gradedTransformed, gradedId: pictures.gradedId,
-            gradedBytes: 1000, strength: strength ?? 1, lutShown: lut, crop: edit.normalizedCrop, freeAngle: edit.freeAngle,
+            gradedRevision: "1", strength: strength ?? 1, lutShown: lut, crop: edit.normalizedCrop, freeAngle: edit.freeAngle,
             roi: pictures.roi ?? null, gradedRoi: pictures.gradedRoi ?? null, frames: pictures.frames,
           });
           const made = todaysDraft(today);
@@ -124,7 +124,7 @@ describe("the stage's draft in a frame", () => {
 
           fresh();
           const again = picturesOf(asked);
-          const plan = planDraft({ pictures: again.pictures, edit: again.edit, strength: strength ?? 1, gradedBytes: 1000 });
+          const plan = planDraft({ pictures: again.pictures, edit: again.edit, strength: strength ?? 1, gradedRevision: "1" });
           expect([plan.tier, plan.lutId], at).toEqual([today.tier, today.lutId]);
           expect(plan.tier, at).toBe(raster ? "roi" : "preview");
           const store = createDraftStore();
@@ -148,7 +148,7 @@ describe("the stage's draft in a frame", () => {
   it("keeps the cuts: a strength is one mix, the same draft nothing new", () => {
     const { pictures, edit } = picturesOf({ lut: true });
     const store = createDraftStore();
-    const at = (strength) => store.content(planDraft({ pictures, edit, strength, gradedBytes: 1 }));
+    const at = (strength) => store.content(planDraft({ pictures, edit, strength, gradedRevision: "1" }));
     const first = at(0.4);
     const cuts = r.log.filter(([, method]) => method === "rotate" || method === "translate").length;
     expect(at(0.4)).toBe(first);
@@ -168,7 +168,7 @@ describe("the stage's draft in a frame", () => {
   it("has a key that changes with whatever changes the pixels, and only with that", () => {
     const { pictures, edit } = picturesOf({ lut: true });
     const keyOf = (patch = {}, editPatch = {}, picturesPatch = {}) => planDraft({
-      pictures: { ...pictures, ...picturesPatch }, edit: { ...edit, ...editPatch }, strength: 0.5, gradedBytes: 1000, ...patch,
+      pictures: { ...pictures, ...picturesPatch }, edit: { ...edit, ...editPatch }, strength: 0.5, gradedRevision: "1", ...patch,
     }).key;
     const key = keyOf();
     const changed = {
@@ -176,7 +176,7 @@ describe("the stage's draft in a frame", () => {
       "another crop": keyOf({}, { normalizedCrop: { ...CROP, x: 0.5 } }),
       "another angle": keyOf({}, { freeAngle: 2.5 }),
       "another LUT": keyOf({}, {}, { gradedId: "other" }),
-      "the LUT's file replaced": keyOf({ gradedBytes: 1001 }),
+      "the LUT's file replaced": keyOf({ gradedRevision: "2" }),
       "another strength": keyOf({ strength: 0.51 }),
       "no LUT": keyOf({}, {}, { lutShown: false }),
     };

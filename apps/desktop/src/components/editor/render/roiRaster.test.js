@@ -303,12 +303,12 @@ describe("planRoi: the key", () => {
     expect(keys.size).toBeLessThanOrEqual(3);
   });
 
-  it("a graded copy's names the raster, the LUT and the LUT file's size", () => {
+  it("a graded copy's names the raster, the LUT and the version of its file", () => {
     const roiKey = key(base);
-    const graded = roiGradeKey(roiKey, { id: "pack/Film.cube", bytes: 1000 });
-    expect(graded).toBe(`${roiKey}|pack/Film.cube:1000`);
-    expect(roiGradeKey(roiKey, { id: "pack/Film.cube", bytes: 1001 })).not.toBe(graded);
-    expect(roiGradeKey(key(base, { targetEdge: 1800 }), { id: "pack/Film.cube", bytes: 1000 })).not.toBe(graded);
+    const graded = roiGradeKey(roiKey, { id: "pack/Film.cube", revision: "1" });
+    expect(graded).toBe(`${roiKey}|pack/Film.cube:1`);
+    expect(roiGradeKey(roiKey, { id: "pack/Film.cube", revision: "2" })).not.toBe(graded);
+    expect(roiGradeKey(key(base, { targetEdge: 1800 }), { id: "pack/Film.cube", revision: "1" })).not.toBe(graded);
   });
 });
 

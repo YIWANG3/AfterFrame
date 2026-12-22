@@ -58,12 +58,46 @@ npm run test:e2e:coverage   # same suite, with line coverage for renderer / main
 npm run test:coverage       # unit suites + e2e, reported side by side
 ```
 
-The root commands set the sidecar `PYTHONPATH` automatically. Every PR runs the
-whole Electron suite (`.github/workflows/quality.yml`) on macOS (`electron-e2e`)
-and on Windows (`windows-e2e`, one retry), in shards (four on
-the Mac, three on Windows; each check waits for its shards): a new
-`e2e/*.spec.js` is in CI on both as soon as it exists. To rerun one shard's
-part locally: `npx playwright test --shard=2/4` in `apps/desktop`.
+The root commands set the sidecar `PYTHONPATH` automatically. For changes
+to the app, Quality runs the whole Electron suite on macOS and Windows.
+The hosted jobs split files across four Macs and three Windows runners
+(one retry on Windows). The Mac mini runs the whole suite with three
+workers and one retry. Clipboard specs still run one at a time per machine.
+
+Quality uses GitHub's Macs for forks and when `MAC_E2E_RUNNER` is unset.
+With `auto`, a busy mini or an earlier run still choosing a runner sends
+the suite to GitHub. Otherwise an online mini gets the suite. Only the
+optional `RUNNER_STATUS_TOKEN` can check live status. Without it, Quality
+prefers the mini if it ran a job within 24 hours, or if fewer than four
+hosted Macs appear free. It checks active runs and up to 20 completed
+Quality runs. A job cancelled after starting still counts as activity.
+One cancelled while waiting does not. A mini that goes offline can leave
+a job waiting. Later runs see the queue and use GitHub. Setting `mini`
+explicitly allows jobs to queue on the mini unless it is known to be offline.
+
+To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
+for that command. The prefix picks the timing estimates. Playwright still
+uses the local OS for platform checks. Omit the variable to run everything.
+
+```bash
+AFTERFRAME_E2E_SHARD=mac:2/4 npx playwright test
+AFTERFRAME_E2E_SHARD=win:2/3 npx playwright test --list
+```
+
+`scripts/lib/e2e-shards.cjs` assigns the longest files first, each to the
+runner with the least work so far. It discovers files in `e2e/` on each run.
+A new file gets an estimate of 12 seconds on Mac and 8 on Windows, so it
+runs immediately. All runners read the same commit. No job needs a GitHub
+token or a cache hit to decide which tests to run.
+
+`scripts/lib/e2e-seconds.json` holds pairs of seconds per file in Mac,
+Windows order. To refresh a slow or substantially changed file, take the
+median wall time across recent successful, single-worker hosted jobs.
+Use timestamped job logs, measuring from the previous file's last test
+(or the Playwright start line) to this file's last test. That includes
+app startup. The initial estimates use the last ten such PR runs per
+platform through 2026-12-21, rounded to at least a second, with adjustments
+for the merged import and typing tests. Stale entries have no effect.
 
 The web suite is `npm run e2e:web` in `apps/desktop`. It reuses whatever server
 is on port 5190, so run from a worktree it can test another worktree's code.
@@ -220,10 +254,12 @@ with fails there too. `R2_PARITY_UPDATE=1` writes the hashes anew (only when
 the change was meant, and say so in the PR); `R2_PARITY_RUNS=n` adds n long
 random edits (one by default, as on CI), e.g. `R2_PARITY_RUNS=40 npx vitest
 run src/components/editor/render/saveDocument.parity.test.js` in
-`apps/desktop`. Above 518 it also runs seeds 519 and 548, which fail inside the
-random edits themselves (`runEdit` in `doc/testing/editOperations.js`, on main
-too), before any save is compared: an editor bug recorded in
-`docs/review/2026-12-01-编辑管线梳理.md` ("R2 的记录"), not a save's.
+`apps/desktop`; 1,000 pass, in about three minutes. An edit that fails gets an
+answer: the code fixed, or a row of `KNOWN` with a witness and the formula of
+what it allows (`R2_PARITY_READINGS=1` prints how near each row came to it),
+never a wider number; and its number goes into `FAILED`, whose edits always
+run. `doc/editHistory.sequences.test.js` has the same list for the history's
+(`EDIT_FUZZ_RUNS=50`, `EDIT_FUZZ_SEED=1`).
 
 To click through the editor by hand without the dev server (port 5173 is
 `strictPort`, and a dev app may already be on it), build and start Electron on

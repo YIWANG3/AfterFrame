@@ -57,18 +57,18 @@ function roiParts(picture, { roi, frames, edit, grade }) {
  * @param {object} o
  *   pictures: pickPicture's input (EditorOverlay's)
  *   edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }
- *   strength: the LUT's, 0..1; gradedBytes: the LUT file's size (a file replaced in place
- *     keeps its id)
+ *   strength: the LUT's, 0..1; gradedRevision: which version of the LUT's file it is graded
+ *     by (a file replaced in place keeps its id)
  *   tier: "auto" (the stage's), "preview" or "roi"
  * @returns {{ tier, lutId, key, strength, shown, preview }}  key says what the pixels are:
  *   the picture, the rect in whole px, the angle, and the LUT and its strength if there is
  *   one. Moving or zooming the view leaves it alone
  */
-export function planDraft({ pictures, edit, strength = 1, gradedBytes = null, tier = "auto" }) {
+export function planDraft({ pictures, edit, strength = 1, gradedRevision = null, tier = "auto" }) {
   const picture = pickPicture(pictures, { tier });
   if (!picture) return null;
   const lut = !!picture.turned.graded && strength > 0;
-  const grade = lut ? `${picture.lutId}:${gradedBytes}` : null;
+  const grade = lut ? `${picture.lutId}:${gradedRevision}` : null;
   const s1 = pictures.s1 ?? pictures.frames?.s1;
   const previewPicture = picture.tier === "roi" ? picture.lower : picture;
   const preview = previewParts(previewPicture, { edit, s1, grade });

@@ -17,8 +17,8 @@ import { paint } from "../../../src/components/editor/render/executors/canvas2d"
 import { inMemoryCopy } from "../../../src/components/editor/render/inMemoryCopy";
 import { roiGradeKey } from "../../../src/components/editor/render/roiRaster";
 import {
-  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, releaseLutWorkers,
-  thumbnailConcurrency,
+  forgetLut, fullSizeParallelism, gradeCanvas, gradePixels, isLutFault, LutError, onLutReplaced,
+  releaseLutWorkers, thumbnailConcurrency,
 } from "./lut/lutPool";
 import { lutThumbKey, lutThumbPlan } from "./lut/lutThumb";
 
@@ -34,8 +34,11 @@ const ROI_ONE_WORKER_PX = 4e6; // a larger one is graded by as many as a save
 // One scan shared by every editor session: rescanning on each open is cheap
 // (the main process caches headers) but there is no need to.
 let cachedLibrary = null;
-// The size of a LUT's file, as last scanned: a file replaced in place keeps its id.
-const lutBytes = (id) => cachedLibrary?.luts?.find((l) => l.id === id)?.bytes;
+// Which version of its file each LUT is (`revision`, lutLibrary.js), as last scanned: a file
+// replaced in place keeps its id. One that is gone keeps the last it had, so that what was
+// graded by it stays. In `revisions` of the library as it is kept here: id → revision.
+const revisionsOf = (luts) => new Map([...(cachedLibrary?.revisions ?? []), ...luts.map((l) => [l.id, l.revision ?? null])]);
+const revisionOf = (id) => cachedLibrary?.revisions.get(id) ?? null;
 
 // A LUT chosen on a photo with none yet starts at the strength last set
 // (utils/prefs.js): someone who grades at 60 % keeps grading at 60 %.
@@ -63,7 +66,7 @@ function errorCode(error) {
 // and `flipY` turn the graded preview like the photo, and with `freeAngle` and
 // `normalizedCrop` the thumbnails too; `roi` is the sharp raster laid over the
 // preview, if there is one (useRoiRaster), and is not graded while the pointer
-// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`);
+// holds the view or the crop (`roiBusy`) nor while the view moves (`viewTransform`).
 export function useLutTool({
   open, active, previewSource, editorStateRef, lut,
   base = null, baseReady = true, discreteRotationDeg = 0, flipX = false, flipY = false,
@@ -76,8 +79,8 @@ export function useLutTool({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [errors, setErrors] = useState({}); // id → code
-  const [graded, setGraded] = useState(null); // { key, source, canvas, bytes, at }
-  const [failed, setFailed] = useState(null); // { key, source }: the grade that could not be made
+  const [graded, setGraded] = useState(null); // { key, revision, source, canvas, at }
+  const [failed, setFailed] = useState(null); // { key, revision, source }: the grade that could not be made
   const [grading, setGrading] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [thumbVersion, setThumbVersion] = useState(0);
@@ -90,16 +93,19 @@ export function useLutTool({
     setLoading(true);
     refreshingRef.current = (async () => {
       try {
-        const next = await api.listLuts();
-        // A file replaced in place keeps its id: forget what was made from it.
-        const before = new Map((cachedLibrary?.luts || []).map((l) => [l.id, l.bytes]));
-        for (const l of next.luts) {
-          if (before.has(l.id) && before.get(l.id) !== l.bytes) {
-            forgetLut(l.id);
-            thumbsRef.current.delete(l.id);
-          }
-        }
+        const listed = await api.listLuts();
+        const before = cachedLibrary?.revisions;
+        const next = { ...listed, revisions: revisionsOf(listed.luts) };
         cachedLibrary = next;
+        // A file replaced in place: its thumbnail is made again. A cell that had it asks
+        // for the new one; one still waiting for it doesn't, so it is queued here.
+        for (const [id, revision] of next.revisions) {
+          if (!before?.has(id) || before.get(id) === revision) continue;
+          thumbsRef.current.delete(id);
+          retriesRef.current.delete(id);
+          if (wantedRef.current.has(id) && !queueRef.current.includes(id)) queueRef.current.push(id);
+        }
+        pumpRef.current();
         setLibrary(next);
         return next;
       } catch (error) {
@@ -116,8 +122,9 @@ export function useLutTool({
   // Scan when the tool is first shown in a session, and again whenever the
   // window comes back to the front while it's open: LUTs dropped into (or
   // taken out of) the library folder or an added folder in Finder show up
-  // without a button to press. Imports, deletions and folder changes rescan
-  // on their own.
+  // without a button to press. Also with a LUT on the photo, whatever the
+  // tool: its file may have been replaced. Imports, deletions and folder
+  // changes rescan on their own.
   const scannedRef = useRef(false);
   useEffect(() => {
     if (!open) {
@@ -133,12 +140,16 @@ export function useLutTool({
       void refresh();
     }
   }, [open, active, refresh]);
+  const lutId = lut?.id || null;
+  const follows = open && (active || !!lutId);
   useEffect(() => {
-    if (!open || !active) return undefined;
+    if (!follows) return undefined;
     const onFocus = () => { void refresh(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [open, active, refresh]);
+  }, [follows, refresh]);
+  // A grade read another version of a file than the library has: it is out of date.
+  useEffect(() => (open ? onLutReplaced(() => { void refresh(); }) : undefined), [open, refresh]);
 
   // ── selection ───────────────────────────────────────────────────────────
   // A LUT settled on goes first among the recent ones; the list reorders in
@@ -202,8 +213,10 @@ export function useLutTool({
   }, [editorStateRef, apply, record]);
 
   // ── graded preview ──────────────────────────────────────────────────────
-  const lutId = lut?.id || null;
+  // Again for another version of the LUT's file, too: until that grade is there, the old
+  // one's stands in, as another LUT's does.
   const gradeKey = open && lutId && previewSource ? lutId : null;
+  const gradeRevision = (gradeKey && library?.revisions?.get(gradeKey)) ?? null;
   useEffect(() => {
     setFailed(null);
     if (!gradeKey) {
@@ -211,30 +224,29 @@ export function useLutTool({
       return undefined;
     }
     let cancelled = false;
-    const bytes = lutBytes(gradeKey);
     setGrading(true);
-    gradeCanvas(previewSource, gradeKey, 1)
+    gradeCanvas(previewSource, gradeKey, 1, { revision: gradeRevision })
       .then((canvas) => {
         if (cancelled) return;
-        setGraded({ key: gradeKey, source: previewSource, canvas, bytes, at: performance.now() });
+        setGraded({ key: gradeKey, revision: gradeRevision, source: previewSource, canvas, at: performance.now() });
         setErrors((e) => (e[gradeKey] ? { ...e, [gradeKey]: undefined } : e));
       })
       .catch((error) => {
         if (cancelled) return;
         setGraded(null);
-        setFailed({ key: gradeKey, source: previewSource });
+        setFailed({ key: gradeKey, revision: gradeRevision, source: previewSource });
         setErrors((e) => ({ ...e, [gradeKey]: errorCode(error) }));
       })
       .finally(() => { if (!cancelled) setGrading(false); });
     return () => { cancelled = true; };
-  }, [gradeKey, previewSource]);
+  }, [gradeKey, gradeRevision, previewSource]);
   // Switching from one LUT to another keeps showing the previous grade until
   // the new one is ready (~0.1 s), rather than flashing the ungraded photo in
   // between. Only clearing the LUT, a new picture or a LUT that fails drops it.
   const current = gradeKey && graded && graded.source === previewSource ? graded : null;
   const gradedPreview = current?.canvas || null;
   const gradedId = current?.key || null;
-  const gradedBytes = current?.bytes ?? null;
+  const gradedRevision = current?.revision ?? null;
 
   // ── preview composition ─────────────────────────────────────────────────
   // The preview graded at full strength, turned like the photo, for the
@@ -250,8 +262,8 @@ export function useLutTool({
   // Is the preview under the LUT that is chosen, if any: not while that one's grade
   // is made and the last one's, or none, stands in. One that can't be made leaves the
   // photo as it is, and there is nothing to wait for.
-  const gradeFailed = failed?.key === gradeKey && failed?.source === previewSource;
-  const gradeCurrent = !gradeKey || strength === 0 || gradedId === gradeKey || gradeFailed;
+  const isAsked = (grade) => grade?.key === gradeKey && grade.revision === gradeRevision && grade.source === previewSource;
+  const gradeCurrent = !gradeKey || strength === 0 || isAsked(graded) || isAsked(failed);
   // Waits until it is (or the editor closes), for what is worked out from the photo
   // as it is seen: a frame's colours. By then it is the last LUT chosen meanwhile.
   const gradeWaitersRef = useRef(null); // resolvers; null when there is nothing to wait for
@@ -279,7 +291,7 @@ export function useLutTool({
   const [roiGrade, setRoiGrade] = useState(null); // { key, id, canvas }
   const [roiGrading, setRoiGrading] = useState(null); // the key of the raster one is being made from
   const roiFailedRef = useRef(null); // a key not to try again
-  const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, bytes: current.bytes }) : null;
+  const roiWanted = roi && current ? roiGradeKey(roi.key, { id: current.key, revision: current.revision }) : null;
   const gradedRoi = roiWanted && roiGrade?.key === roiWanted ? roiGrade : null;
   const movedAtRef = useRef(0);
   useLayoutEffect(() => {
@@ -287,23 +299,23 @@ export function useLutTool({
   }, [viewTransform, normalizedCrop, strength]);
   useLayoutEffect(() => {
     if (!roiWanted) return undefined;
-    const { key: id, bytes, at } = current;
+    const { key: id, revision, at } = current;
     const { store } = roi;
     const kept = store.get(roiWanted);
     if (kept) {
       setRoiGrade((was) => (was?.canvas === kept ? was : { key: roiWanted, id, canvas: kept }));
       return undefined;
     }
-    // Not for a LUT on its way out, nor by a file put in the old one's place since.
-    if (id !== gradeKey || bytes !== lutBytes(id) || roiGrading || roiFailedRef.current === roiWanted) return undefined;
+    // Not for a LUT on its way out, nor for the version of one whose file was replaced.
+    if (id !== gradeKey || revision !== revisionOf(id) || roiGrading || roiFailedRef.current === roiWanted) return undefined;
     if (roiBusy) return undefined;
     const grade = async () => {
       const since = store.generation;
       setRoiGrading(roi.key);
       try {
         const parallel = roi.size.w * roi.size.h > ROI_ONE_WORKER_PX ? fullSizeParallelism() : 1;
-        const canvas = drawnCopy(await gradeCanvas(roi.canvas, id, 1, { parallel }), roi.size);
-        if (bytes === lutBytes(id)) store.put(roiWanted, canvas, since);
+        const canvas = drawnCopy(await gradeCanvas(roi.canvas, id, 1, { parallel, revision }), roi.size);
+        if (revision === revisionOf(id)) store.put(roiWanted, canvas, since);
         else releaseCanvasImage(canvas);
       } catch (error) {
         if (error?.code !== "released") roiFailedRef.current = roiWanted; // the preview stays
@@ -324,18 +336,17 @@ export function useLutTool({
   // ── save ────────────────────────────────────────────────────────────────
   // The LUT of what is saved as a full-resolution step for the save and split
   // paths: the photo (cropped, not yet framed) in, the graded copy out. Null
-  // when there is nothing to grade.
-  const grader = useCallback((chosen) => (
-    chosen && chosen.strength > 0
-      ? (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true })
-      : null
-  ), []);
+  // when there is nothing to grade. By the version of the LUT's file the library
+  // has as the save begins, the preview's.
+  const grader = useCallback((chosen) => {
+    if (!chosen || !(chosen.strength > 0)) return null;
+    const revision = revisionOf(chosen.id);
+    return (canvas) => gradeCanvas(canvas, chosen.id, chosen.strength, { parallel: fullSizeParallelism(), save: true, revision });
+  }, []);
   // Which version of a LUT's file a grade of it is of, for what keeps one (the split tool's
-  // picture, useSplitPicture): its size as the library was last read, null where it is not
-  // in it. A file replaced in place keeps its id, and the library read again (refresh) gives
-  // another function where a size changed. Only the size, as the workers keep the first
-  // table they read of an id (lutWorker.js): a LUT's revision is to come (#615).
-  const versionOf = useCallback((id) => library?.luts?.find((l) => l.id === id)?.bytes ?? null, [library]);
+  // picture, useSplitPicture): its revision as the library was last read, null where it was
+  // never in it.
+  const versionOf = useCallback((id) => library?.revisions?.get(id) ?? null, [library]);
 
   // ── thumbnails ──────────────────────────────────────────────────────────
   // The photo as the crop leaves it, ungraded, small: its layer before the LUT
@@ -392,7 +403,7 @@ export function useLutTool({
   const thumbBase = thumbRead && thumbRead.key === thumbPlan?.key ? thumbRead : null;
 
   const queueRef = useRef([]);
-  const inFlightRef = useRef(new Set()); // { id, base }
+  const inFlightRef = useRef(new Set()); // { id, base, revision }
   // A LUT can be on screen twice (in Favourites and in its pack): count the
   // cells that want it, and give its place in the queue up only when none do.
   const wantedRef = useRef(new Map()); // id → cells in view with no thumbnail yet
@@ -421,13 +432,15 @@ export function useLutTool({
       const id = queueRef.current.shift();
       const base = thumbBaseRef.current;
       if (!base || thumbsRef.current.has(id)) continue;
-      // Under way for the picture before is no reason to skip it for this one.
-      if ([...inFlightRef.current].some((job) => job.id === id && job.base === base)) continue;
-      const job = { id, base };
+      // Under way for the picture before, or by the file before, is no reason to skip it.
+      const revision = revisionOf(id);
+      if ([...inFlightRef.current].some((job) => job.id === id && job.base === base && job.revision === revision)) continue;
+      const job = { id, base, revision };
+      const isPast = () => base !== thumbBaseRef.current || revision !== revisionOf(id);
       inFlightRef.current.add(job);
-      gradePixels(id, base.pixels.slice(), 1)
+      gradePixels(id, base.pixels.slice(), 1, { revision })
         .then((pixels) => {
-          if (base !== thumbBaseRef.current) return;
+          if (isPast()) return;
           // In memory: its JPEG is encoded of what is there, nothing read back from the GPU.
           const canvas = document.createElement("canvas");
           canvas.width = base.width;
@@ -438,7 +451,7 @@ export function useLutTool({
           setErrors((e) => (e[id] ? { ...e, [id]: undefined } : e));
         })
         .catch((error) => {
-          if (base !== thumbBaseRef.current) return;
+          if (isPast()) return;
           const tries = (retriesRef.current.get(id) || 0) + 1;
           retriesRef.current.set(id, tries);
           if (isLutFault(error) || tries >= 3) {
@@ -616,7 +629,7 @@ export function useLutTool({
     library, loading, importing, query, setQuery, groups, errors,
     refresh, select, browseTo, cursor, setStrength, importPaths, addFolder, relocateFolder, removeFolder,
     setLogMark, toggleFavorite, trash, view, setView,
-    gradedPreview, gradedId, gradedBytes, grading, comparing, setComparing,
+    gradedPreview, gradedId, gradedRevision, grading, comparing, setComparing,
     gradedTransformed, shown, strength, base, grader, versionOf,
     gradedRoi, gradeCurrent, whenGraded,
     requestThumb, cancelThumb, thumbFor, thumbVersion, thumbAspect: thumbPlan ? thumbPlan.plan.size.w / thumbPlan.plan.size.h : 1,

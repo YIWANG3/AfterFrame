@@ -1921,14 +1921,13 @@ test("under a LUT, Split's picture from the preview is where the file's is: turn
 });
 
 // A LUT replaced in place while the editor is open (#615's R1): Split's picture is graded by
-// the save's grader, as the panels are, so each of its rows is of the table the same rows of
-// the panels are of. Which table, the old one or the new, is not asked: a grade is not tied
-// to a LUT's revision yet (docs/edit-document.md, §11 R4), and each of the LUT's workers keeps
-// the first table it read, so the rows are of the old or the new by the band of them each
-// worker grades. A photo of one red; a 3³ LUT that swaps red and blue chosen (the preview and
-// its thumbnail graded by it), then its file a 5³ one that swaps red and green, the library
-// read again, and Split. Graded by the LUT tool's grade of the preview, Split was all blue.
-test("a LUT replaced in place while the editor is open: each row of Split's picture is graded as the same rows of the panel", async () => {
+// the save's grader, as the panels are, and by the LUT's file as it is now (its revision,
+// lutLibrary.js): each row of both is of the new table, whichever worker graded it. The
+// editor's other pictures of a replaced LUT are 215's. A photo of one red; a 3³ LUT that
+// swaps red and blue chosen (the preview and its thumbnail graded by it), then its file a 5³
+// one that swaps red and green, the library read again, and Split. Graded by the LUT tool's
+// grade of the preview, Split was all blue.
+test("a LUT replaced in place while the editor is open: each row of Split's picture, and of the panel, is graded by the new one", async () => {
   test.skip(lacks("lut"), "this build has no LUTs");
   test.setTimeout(120_000);
   const photo = path.join(tmp, "red.png");
@@ -1954,7 +1953,7 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
   const { last } = await exportTo("replaced");
   const panel = await readRaw(last.paths[0]);
   const k = panel.height / w.height;
-  // #0d20de under the old table, #20de0d under the new; a row across two bands is neither.
+  // #0d20de under the old table, #20de0d under the new.
   const tableOf = ([r, g, b]) => (b > 180 && r < 80 && g < 80 ? "old" : g > 180 && r < 80 && b < 80 ? "new" : null);
   const runs = (names) => names.reduce((out, name) => {
     if (out.at(-1)?.[0] === name) out.at(-1)[1] += 1;
@@ -1964,11 +1963,8 @@ test("a LUT replaced in place while the editor is open: each row of Split's pict
   const onStage = rows.map(({ rgb }) => tableOf(rgb));
   const inPanel = rows.map(({ at }) => tableOf(pixelAt(panel, Math.floor(panel.width / 2), Math.min(panel.height - 1, Math.floor(at * k)))));
   test.info().annotations.push({ type: "Split's rows; the panel's at them", description: `${runs(onStage)}; ${runs(inPanel)}` });
-  const across = onStage.filter((name) => name === null).length;
-  const apart = onStage.filter((name, i) => name !== null && name !== inPanel[i]).length;
-  // Four bands, one a worker: a row across each edge between two, at most.
-  expect(across, "rows across two bands").toBeLessThanOrEqual(3);
-  expect(apart, `rows of another table than the panel's: ${runs(onStage)} against ${runs(inPanel)}`).toBeLessThanOrEqual(3);
+  expect(runs(onStage), "Split's picture").toBe(`new×${rows.length}`);
+  expect(runs(inPanel), "the panel").toBe(`new×${rows.length}`);
   await clearToasts();
 });
 

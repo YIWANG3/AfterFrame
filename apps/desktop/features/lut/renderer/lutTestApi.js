@@ -4,11 +4,11 @@
 import { lutPoolInfo } from "./lut/lutPool";
 
 export const lutTestApi = {
-  getLutState: ({ editorStateRef, sourcePath, lutTool: { library, errors, grading, base, gradedTransformed, gradedId } }) => ({
+  getLutState: ({ editorStateRef, sourcePath, lutTool: { library, errors, grading, base, gradedTransformed, gradedId, gradedRevision, versionOf } }) => ({
     lut: editorStateRef.current.lut,
-    // Graded with the LUT chosen now (a switch shows the previous one
-    // until the new grade lands).
-    gradedReady: !!gradedTransformed && gradedId === editorStateRef.current.lut?.id,
+    // Graded with the LUT chosen now, by its file as the library has it (a switch,
+    // or another file in its place, shows the previous one until the new grade lands).
+    gradedReady: !!gradedTransformed && gradedId === editorStateRef.current.lut?.id && gradedRevision === versionOf(gradedId),
     grading,
     base,
     sourcePath,
