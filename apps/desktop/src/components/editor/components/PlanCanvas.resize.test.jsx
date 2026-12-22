@@ -57,13 +57,13 @@ function planOf({ rect, contentRect }) {
 let resized; // the stage's ResizeObserver
 function Editor({ size, base, state }) {
   const { viewportRef, viewportSize, placement, normalizedCrop: crop, outputView } = useEditorViewport({
-    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1,
+    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1, pad: PAD,
   });
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   useArtboardFit({
-    kind: "artboard", hasPicture: true, viewportSize, turned: false, editorState: state, editorStateRef: { current: state },
-    fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
+    kind: "artboard", hasPicture: true, viewportSize, turned: false,
+    fit: () => setView(fitTransformFor("artboard", { ...state, pad: PAD }, { transformedPreview: base, viewportSize, placement })),
   });
   const s1 = { w: 6000, h: 4000 };
   const edit = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop };

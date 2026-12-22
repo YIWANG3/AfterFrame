@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
-  getBasePlacement, getContentDims, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
-import { contentRect, getOutputDimensions } from "./render/testing/legacyCuts";
+import { contentRect, getContentDims, getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
@@ -96,7 +96,7 @@ describe("the output", () => {
   function opened(preview, viewport, box = { x: 0, y: 0, width: 1, height: 1 }, canvas = NO_CANVAS) {
     const placement = getBasePlacement(viewport, preview);
     const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
-    const { outputView: view, ...on } = placeEdit({ crop, freeAngle: 0, canvas }, 1, preview, placement);
+    const { outputView: view, ...on } = placeEdit(laidOut({ crop, freeAngle: 0, canvas }, preview), 1, preview, placement);
     return { ...on, placement, view };
   }
 

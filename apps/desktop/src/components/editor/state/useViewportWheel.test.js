@@ -25,6 +25,7 @@ import { getBasePlacement, getNormalizedCrop } from "../imageMath";
 import { MOCKUPS } from "../mockups";
 import { plainCutOf } from "../render/plainLayer";
 import { planDocument } from "../render/renderPlan";
+import { laidOut } from "../render/testing/legacyCuts";
 import { cropFromScreen, screenCrop } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, maxScaleFor, placeEdit, zoomViewBy } from "./editorView";
@@ -309,9 +310,10 @@ describe("the wheel on the editor", () => {
         ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...canvas },
         crop: cropFromScreen({ cropRect, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, picture, { fitScale: 1 }),
       };
-      const { outputView } = placeEdit(state, 1, picture, placed);
+      const laid = laidOut(state, picture);
+      const { outputView } = placeEdit(laid, 1, picture, placed);
       const plainKey = JSON.stringify(plainCutOf(state, { s1: { w: width, h: height }, base: picture }));
-      let transform = fitTransformFor("artboard", state, { transformedPreview: picture, viewportSize: viewport, placement: placed });
+      let transform = fitTransformFor("artboard", laid, { transformedPreview: picture, viewportSize: viewport, placement: placed });
       const maxScale = maxScaleFor("artboard", transform.scale, 1);
       openOn("artboard", state);
       view.zoom.mockImplementation((factor) => { transform = zoomViewBy(transform, factor, { rect: outputView.rect, placement: placed, maxScale }); });

@@ -5,7 +5,8 @@ import { setImmediate } from "node:timers";
 import { useLayoutEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getBasePlacement, transformOutputView } from "../imageMath";
+import { getBasePlacement, getStageBounds, transformOutputView } from "../imageMath";
+import { laidOut } from "../render/testing/legacyCuts";
 import { carryCrop, turnedSize } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, placeEdit } from "./editorView";
@@ -57,25 +58,29 @@ async function rest() {
 function Editor({ source, kind, inset = 0 }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
-  const { editorState, editorStateRef, apply, mapHistory } = edits;
+  const { editorState, editorStateRef, layout, layoutRef, apply, mapHistory } = edits;
   const { quarterTurns } = editorState;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
-  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, inset });
+  const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, pad: layout.pad, inset });
   const { viewportSize, placement, outputView } = viewport;
   const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+  const fitTransform = () => fitTransformFor(
+    kind, { ...editorStateRef.current, pad: layoutRef.current.pad }, { transformedPreview, viewportSize, placement },
+  );
   useArtboardFit({
-    kind, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1, editorState, editorStateRef,
-    fit: (state) => view.setArtboardView(fitTransformFor(kind, state, { transformedPreview, viewportSize, placement })),
+    kind, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1,
+    fit: () => view.setArtboardView(fitTransform()),
   });
   useLayoutEffect(() => {
     commits.push({ turn, rect: outputView && transformOutputView(outputView, view.artboardView).rect });
   });
-  editor = { ...view, ...edits, ...viewport, carried };
+  editor = { ...view, ...edits, ...viewport, carried, fitTransform };
   return <div ref={viewport.viewportRef} />;
 }
 const show = (source = EMBEDDED, kind = "artboard", inset = 0) => root.render(<Editor source={source} kind={kind} inset={inset} />);
-const fitted = (state, source, viewportSize) => {
-  const transformedPreview = turnedSize(state, source);
+const fitted = (given, source, viewportSize) => {
+  const transformedPreview = turnedSize(given, source);
+  const state = laidOut(given, transformedPreview);
   const placement = getBasePlacement(viewportSize, transformedPreview);
   return transformOutputView(
     placeEdit(state, 1, transformedPreview, placement).outputView,
@@ -163,11 +168,40 @@ describe("the artboard's view", () => {
     editor.record(wide);
     await rest();
     for (const [step, state] of [["undo", CROPPED], ["redo", wide]]) {
-      const geometry = { transformedPreview: EMBEDDED, viewportSize: LARGE, placement: editor.placement };
-      editor.stepWithView(editor[step], editor.editorStateRef, (s) => fitTransformFor("artboard", s, geometry));
+      editor.stepWithView(editor[step], editor.editorStateRef, editor.fitTransform);
       await rest();
       expect(commits.at(-1).rect).toEqual(fitted(state, EMBEDDED, LARGE));
     }
+  });
+
+  // Two undos before React gets to either: each fits the layout there is after it, not the
+  // one the last leaves.
+  it("is fitted in the margins the document is laid out with after the step", async () => {
+    await open("artboard");
+    editor.setPhoto({ s1: { w: EMBEDDED.width, h: EMBEDDED.height }, source: null });
+    const framed = { ...CROPPED, canvas: { ...CROPPED.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }, aspect: "9:16" } };
+    editor.record(framed);
+    await rest();
+    expect(editor.layoutRef.current.pad.left).toBeGreaterThan(0.11); // widened to the ratio
+    const stage = getStageBounds(LARGE);
+    for (const [step, ratio] of [["undo", (0.2 * EMBEDDED.width) / (0.6 * EMBEDDED.height)], ["redo", 9 / 16]]) {
+      editor.stepWithView(editor[step], editor.editorStateRef, editor.fitTransform);
+      await rest();
+      const { x, y, width, height } = commits.at(-1).rect;
+      expect(width / height).toBeCloseTo(ratio, 9);
+      expect(height).toBeCloseTo(0.94 * stage.height, 9);
+      expect([x + width / 2, y + height / 2]).toEqual([expect.closeTo(editor.placement.centerX, 6), expect.closeTo(editor.placement.centerY, 6)]);
+    }
+    // To the frame, then past it.
+    editor.record({ ...framed, canvas: { ...framed.canvas, aspect: "1:1" } });
+    await rest();
+    const { undo, editorStateRef, fitTransform } = editor;
+    for (const aspect of ["9:16", null]) {
+      editor.stepWithView(undo, editorStateRef, fitTransform);
+      expect(editorStateRef.current.canvas.aspect).toBe(aspect);
+    }
+    await rest();
+    expect(commits.at(-1).rect).toEqual(fitted(CROPPED, EMBEDDED, LARGE));
   });
 
   it("of a photo turned onto its side is fitted to that", async () => {

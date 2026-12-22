@@ -2,7 +2,7 @@
 // where the image rect lives, how to fit it to the stage, and where the
 // layers and the margins go around what the crop keeps of it.
 
-import { clamp, steady } from "../../utils/math";
+import { clamp } from "../../utils/math";
 import { mockupById } from "./mockups";
 import { mockupBodyPad } from "./render/mockupLayout";
 
@@ -123,14 +123,6 @@ export function resolveCanvasPad(canvas, contentW, contentH) {
   return p;
 }
 
-// resolveCanvasPad for the editor's preview content (the crop of the
-// transformed preview).
-export function effectiveCanvasPad(canvas, transformedPreview, crop) {
-  if (!transformedPreview) return { top: 0, right: 0, bottom: 0, left: 0, ...(canvas?.pad || {}) };
-  const c = getContentDims(transformedPreview, crop);
-  return resolveCanvasPad(canvas, c.width, c.height);
-}
-
 // The crop box by its corner, as fractions of the photo: what is drawn and saved
 // of it. Without an angle the box lies inside the photo and the clamp takes off
 // float noise. With one, what lies inside is the turned box (cropGestures.js); the
@@ -153,19 +145,6 @@ export function outputShapeEquals(a, b) {
   return ["w", "h"].every((side) => Math.abs(a.crop[side] - b.crop[side]) <= 0.005 * Math.max(a.crop[side], b.crop[side]));
 }
 
-// The CONTENT the border wraps: the crop sub-rect when a crop is active, else
-// the full photo. In whole pixels, and the same for a crop that is (steady), as the cut the
-// preview shows is (renderPlan.pictureCutOf).
-export function getContentDims(transformedPreview, crop) {
-  const w = transformedPreview.width;
-  const h = transformedPreview.height;
-  if (!crop) return { width: w, height: h };
-  return {
-    width: Math.max(1, Math.round(steady(crop.width * w))),
-    height: Math.max(1, Math.round(steady(crop.height * h))),
-  };
-}
-
 // Where the WHOLE photo is fitted into the stage: the crop tool's workspace,
 // which neither the crop nor the margins move.
 export function getBasePlacement(viewportSize, transformedPreview) {
@@ -182,17 +161,15 @@ export function getBasePlacement(viewportSize, transformedPreview) {
 
 // The composed OUTPUT view: where the output canvas (content + margins), the
 // content window (the crop box, `cropRect`) and the full photo (`imageRect`) land
-// on the stage. `crop` is the box by its corner (getNormalizedCrop). Without margins
-// the output is the content window. `laidOut`: the margins as a document's layout has
-// them (doc/layout.js), which the file is saved with; else they are worked out here.
-export function getOutputView(canvas, transformedPreview, crop, { cropRect: contentRect, imageRect }, laidOut = null) {
-  const pad = laidOut ?? effectiveCanvasPad(canvas, transformedPreview, crop);
+// on the stage. `pad`: the margins the document is laid out with (doc/layout.js), which
+// the file is saved with. Without margins the output is the content window.
+export function getOutputView(pad, { cropRect: contentRect, imageRect }) {
   const short = Math.min(contentRect.width, contentRect.height);
   const rect = {
-    x: contentRect.x - (pad.left || 0) * short,
-    y: contentRect.y - (pad.top || 0) * short,
-    width: contentRect.width + ((pad.left || 0) + (pad.right || 0)) * short,
-    height: contentRect.height + ((pad.top || 0) + (pad.bottom || 0)) * short,
+    x: contentRect.x - (pad?.left || 0) * short,
+    y: contentRect.y - (pad?.top || 0) * short,
+    width: contentRect.width + ((pad?.left || 0) + (pad?.right || 0)) * short,
+    height: contentRect.height + ((pad?.top || 0) + (pad?.bottom || 0)) * short,
   };
   return { rect, contentRect, photoRect: imageRect };
 }

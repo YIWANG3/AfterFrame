@@ -1,12 +1,14 @@
 // The whole pixels a crop came to before every cut was the render plan's (RC1's P1-C2;
 // renderPlan.js: latticeOf's cut, pictureCutOf), frozen: the canvas save's (contentRect,
-// getOutputDimensions) and the preview's (previewCutRect, previewContentRect), as
-// render/renderContent.js and imageMath.js had them. What the frozen save and draft are made
-// with (legacySave.js, todaysDraft.js), and what the plan's are compared with. Only tests
-// import this.
+// getOutputDimensions) and the preview's (previewCutRect, previewContentRect,
+// getContentDims), as render/renderContent.js and imageMath.js had them. What the frozen
+// save and draft are made with (legacySave.js, todaysDraft.js), and what the plan's are
+// compared with. And the margins the view was fitted by, worked out of a state on the
+// preview's pixels (laidOut): what a document's layout has in the margins, but for the
+// rounding of those. Only tests import this.
 
 import { steady } from "../../../../utils/math";
-import { getContentDims } from "../../imageMath";
+import { getNormalizedCrop, resolveCanvasPad } from "../../imageMath";
 
 const wholePixels = ({ x, y, width, height }) => ({
   x: Math.round(x),
@@ -35,6 +37,23 @@ export function previewCutRect(rect, W, H, freeAngle = 0) {
 /** contentRect for a cut the preview made of a W×H picture. */
 export function previewContentRect(crop, W, H, freeAngle = 0) {
   return previewCutRect(cropIn(crop, W, H), W, H, freeAngle);
+}
+
+/** The crop of the turned preview, or all of it without one, in whole pixels. */
+export function getContentDims(transformedPreview, crop) {
+  const w = transformedPreview.width;
+  const h = transformedPreview.height;
+  if (!crop) return { width: w, height: h };
+  return {
+    width: Math.max(1, Math.round(steady(crop.width * w))),
+    height: Math.max(1, Math.round(steady(crop.height * h))),
+  };
+}
+
+/** A state with the margins it comes to on this preview, as editorView's placeEdit has them. */
+export function laidOut(state, transformedPreview) {
+  const { width, height } = getContentDims(transformedPreview, getNormalizedCrop(state));
+  return { ...state, pad: resolveCanvasPad(state.canvas, width, height) };
 }
 
 /** The content expanded by `pad` margins (fractions of its short edge); without margins

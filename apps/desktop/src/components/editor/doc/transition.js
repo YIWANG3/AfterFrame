@@ -74,9 +74,8 @@ export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc,
 // The camera is the template's, which only its commands change (frameCommands.js); an
 // old scrim is one of its elements by now. With its instance hidden there is none: the
 // layout draws no camera and has none of its body in the margins (layout.js cameraAround),
-// as the whole conversion reads it (legacy.js). The view is fitted by the state's margins
-// (editorView.fitTransformFor), and an undo or a redo of the hiding is another shape
-// (outputShapeEquals). The slices are no part of the state: the split tool writes them
+// as the whole conversion reads it (legacy.js). So an undo or a redo of the hiding is
+// another shape, and the view is fitted again (outputShapeEquals). The slices are no part of the state: the split tool writes them
 // into the document itself (doc/slices.js).
 function partsOf(doc) {
   const { size, fill } = boardOf(doc);
