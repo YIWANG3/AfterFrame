@@ -7,7 +7,7 @@ const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, walkNodes } = require("../../sh
 const { PHOTO_ID } = require("../../shared/editRecipe.mjs");
 const { FILL } = require("./recipeWords");
 
-const WHERE = "where a layer is is its anchor on the photo, its place on the artboard";
+const WHERE = "a layer is put there by its anchor on the photo, by its place on the artboard";
 const SOURCE = "a picture is its source: { kind: \"file\", path }";
 // By the names edit_asset's `layers` and the app itself have for them.
 const OTHER_NAMES = {
