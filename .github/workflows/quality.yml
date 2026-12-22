@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 
-# GitHub gives the account five Macs in all, and the rest wait (the Mac mini
-# takes the Mac E2E when they're taken: see `route` below). A push to a
+# GitHub gives the account five Macs in all. The Mac mini can take the
+# whole suite when idle (see `route` below). A push to a
 # pull request cancels the run of the commit before it, whose result nobody
 # needs. On main one run goes at a time and is never cancelled; of the runs
 # that wait for it, GitHub keeps the newest and cancels the others before they
@@ -92,14 +92,11 @@ jobs:
     # suite in one job on the Mac mini, a self-hosted runner labelled
     # `afterframe-mini` and nothing else (no `self-hosted`, `macOS`, `ARM64`,
     # so a workflow has to name it): an M1 with 8 GB on macOS 14 and a real
-    # GPU, so the specs that skip without WebGPU (127) run there. Its three
-    # workers take the suite in about 15 minutes; a shard here takes 13 to 17,
-    # once one of the account's five Macs is free (they waited 5 to 13 minutes
-    # when three were taken, 2026-12-14).
+    # GPU, so the specs that skip without WebGPU (127) run there.
     #
-    # The repository variable MAC_E2E_RUNNER decides: `auto`, GitHub's Macs
-    # while four are free and the mini when they aren't; `mini`, the mini
-    # always; unset, GitHub's always. A fork's run never goes to the mini.
+    # MAC_E2E_RUNNER=auto prefers the idle mini when it is online or recently
+    # passed a job. It also takes overflow when GitHub's Macs are busy.
+    # `mini` requests the mini explicitly. Unset and forks use GitHub's Macs.
     # .github/scripts/route-mac-e2e.mjs has the rules and what it reads.
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -137,7 +134,7 @@ jobs:
     needs: [changes, route]
     if: ${{ !cancelled() && needs.route.result == 'success' && needs.changes.outputs.outside_app != 'true' }}
     runs-on: ${{ needs.route.outputs.runner }}
-    timeout-minutes: 40   # the longest took 17 (2026-12-02)
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

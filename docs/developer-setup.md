@@ -64,6 +64,16 @@ The hosted jobs split files across four Macs and three Windows runners
 (one retry on Windows). The Mac mini runs the whole suite with three
 workers and one retry. Clipboard specs still run one at a time per machine.
 
+Quality uses GitHub's Macs for forks and when `MAC_E2E_RUNNER` is unset.
+With `auto`, a busy mini or an earlier run still choosing a runner sends
+the suite to GitHub. Otherwise an online mini gets the suite. Only the
+optional `RUNNER_STATUS_TOKEN` can check live status. Without it, Quality
+prefers the mini if its latest job passed within 24 hours (active runs and
+the last five completed Quality runs), or if fewer than four hosted Macs
+appear free. A mini that goes offline can leave a job waiting. Later runs
+see the queued job and use GitHub. Setting `mini` explicitly allows jobs to
+queue on the mini unless it is known to be offline.
+
 To reproduce a hosted shard in `apps/desktop`, set `AFTERFRAME_E2E_SHARD`
 for that command. The prefix picks the timing estimates. Playwright still
 uses the local OS for platform checks. Omit the variable to run everything.

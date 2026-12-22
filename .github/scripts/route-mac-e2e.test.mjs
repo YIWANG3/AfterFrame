@@ -21,10 +21,12 @@ test("only Mac jobs waiting for a runner or running on one count, GitHub's and t
   assert.deepEqual(countBusy(jobs), { hostedBusy: 2, miniBusy: 2 });
 });
 
-test("auto: GitHub's Macs while four are free, the mini when they aren't and it is idle", () => {
+test("auto prefers an online idle mini and still uses it for overflow without a status token", () => {
   const auto = (hostedBusy, miniBusy, miniOnline) => decide({ mode: "auto", fork: false, hostedBusy, miniBusy, miniOnline }).mini;
   assert.equal(auto(0, 0), false);
   assert.equal(auto(1, 0), false);
+  assert.equal(auto(0, 0, true), true);
+  assert.equal(auto(0, 1, true), false);
   assert.equal(auto(2, 0), true);   // three free: a shard would wait
   assert.equal(auto(9, 0), true);   // jobs already waiting for one
   assert.equal(auto(4, 1), false);  // both busy: GitHub's shards start as Macs come free
@@ -35,7 +37,7 @@ test("auto: GitHub's Macs while four are free, the mini when they aren't and it 
 
 test("a fork never goes to the mini, whatever the variable says", () => {
   for (const mode of ["auto", "mini", ""]) {
-    assert.equal(decide({ mode, fork: true, hostedBusy: 5, miniBusy: 0 }).mini, false, mode);
+    assert.equal(decide({ mode, fork: true, hostedBusy: 5, miniBusy: 0, miniOnline: true, recentMini: true }).mini, false, mode);
   }
 });
 
@@ -90,12 +92,13 @@ function busyRepo(url) {
 
 test("auto with GitHub's Macs taken: the mini, read off the repository's runs, this run left out", async () => {
   const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto" }, busyRepo);
-  assert.match(stdout, /on the Mac mini: 1 of GitHub's 5 Macs free; the mini is idle/);
+  assert.match(stdout, /on the Mac mini: 1 of GitHub's 5 Macs free/);
   assert.deepEqual(out, outputs(true));
 });
 
 test("auto: this run's own jobs don't count against it", async () => {
   const api = (url) => {
+    if (url.pathname.endsWith("/workflows/quality.yml/runs")) return { workflow_runs: [] };
     if (url.pathname === "/repos/owner/repo/actions/runs") {
       return { workflow_runs: url.searchParams.get("status") === "queued" ? [] : [{ id: 100 }, { id: 101 }] };
     }
@@ -104,7 +107,79 @@ test("auto: this run's own jobs don't count against it", async () => {
   };
   const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto" }, api);
   assert.match(stdout, /on GitHub's Macs: 4 of GitHub's 5 Macs free/);
+  assert.doesNotMatch(stdout, /::warning::/);
   assert.deepEqual(out, outputs(false));
+});
+
+// This run is 100. Run 99 can still be waiting for its Windows jobs.
+// Run 98 has finished.
+function quietRepo(active = [], previous = []) {
+  return (url, auth) => {
+    if (auth !== "Bearer github-token") return null;
+    if (url.pathname.endsWith("/actions/runs")) {
+      return { workflow_runs: url.searchParams.get("status") === "queued" ? [] : [{ id: 99 }, { id: 100 }] };
+    }
+    if (url.pathname.endsWith("/runs/99/jobs")) return { jobs: active };
+    if (url.pathname.endsWith("/workflows/quality.yml/runs")) {
+      return { workflow_runs: [{ id: 98, updated_at: new Date().toISOString() }] };
+    }
+    if (url.pathname.endsWith("/runs/98/jobs")) return { jobs: previous };
+    return null;
+  };
+}
+
+test("auto uses a recent mini success with all hosted Macs free, even after an overnight gap", async () => {
+  const yesterday = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+  const passed = { ...job("completed", "afterframe-mini"), conclusion: "success", completed_at: yesterday };
+  for (const api of [quietRepo([passed]), quietRepo([], [passed])]) {
+    const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto" }, api);
+    assert.match(stdout, /passed its last job within 24 hours/);
+    assert.deepEqual(out, outputs(true));
+  }
+  const cancelled = { ...passed, conclusion: "cancelled", completed_at: new Date().toISOString() };
+  for (const previous of [
+    [{ ...passed, conclusion: "failure" }],
+    [{ ...passed, completed_at: "2020-01-01T00:00:00Z" }],
+    [passed, cancelled],
+  ]) {
+    const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto" }, quietRepo([], previous));
+    assert.doesNotMatch(stdout, /::warning::/);
+    assert.deepEqual(out, outputs(false));
+  }
+});
+
+test("auto falls back when history is unreadable and never uses a previous attempt of this run", async () => {
+  for (const body of [null, { workflow_runs: [{ id: 100, updated_at: new Date().toISOString() }] }]) {
+    const api = (url, auth) => url.pathname.endsWith("/workflows/quality.yml/runs") ? body : quietRepo()(url, auth);
+    const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto" }, api);
+    assert.deepEqual(out, outputs(false));
+    assert.equal(stdout.includes("::warning::"), body === null);
+  }
+});
+
+test("auto respects the mini queue and lets the earlier of two overlapping route jobs choose first", async () => {
+  const passed = { ...job("completed", "afterframe-mini"), conclusion: "success", completed_at: new Date().toISOString() };
+  const routing = { ...job("in_progress", "ubuntu-latest"), name: "route", run_id: 99 };
+  for (const [other, expected] of [
+    [job("queued", "afterframe-mini"), false],
+    [routing, false],
+    [{ ...routing, run_id: 101 }, true],
+    [{ ...routing, status: "completed" }, true],
+  ]) {
+    const { out } = await run({ MAC_E2E_RUNNER: "auto" }, quietRepo([other], [passed]));
+    assert.deepEqual(out, outputs(expected));
+  }
+});
+
+test("auto checks live status before preferring an idle mini and respects a busy runner", async () => {
+  for (const busy of [false, true]) {
+    const api = (url, auth) => url.pathname.endsWith("/actions/runners")
+      ? auth === "Bearer status-token" && { runners: [{ status: "online", busy, labels: [{ name: "afterframe-mini" }] }] }
+      : quietRepo()(url, auth);
+    const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, api);
+    assert.doesNotMatch(stdout, /::warning::/);
+    assert.deepEqual(out, outputs(!busy));
+  }
 });
 
 test("auto with the mini asked and offline: GitHub's Macs", async () => {
@@ -112,7 +187,7 @@ test("auto with the mini asked and offline: GitHub's Macs", async () => {
     ? auth === "Bearer status-token" && { runners: [{ status: "offline", busy: false, labels: [{ name: "afterframe-mini" }] }] }
     : busyRepo(url);
   const { stdout, out } = await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, api);
-  assert.match(stdout, /on GitHub's Macs: .* the mini is offline/);
+  assert.match(stdout, /on GitHub's Macs: the mini is offline/);
   assert.deepEqual(out, outputs(false));
 });
 
@@ -122,9 +197,16 @@ test("auto when the API fails: GitHub's Macs, with a warning", async () => {
   assert.deepEqual(out, outputs(false));
 });
 
+test("auto falls back to GitHub when a configured status check fails, even under load", async () => {
+  const { out, stdout } = await run({ MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token" }, busyRepo);
+  assert.match(stdout, /::warning::The mini's status couldn't be read/);
+  assert.deepEqual(out, outputs(false));
+});
+
 test("a fork's run asks nothing and stays on GitHub's Macs", async () => {
   let asked = 0;
-  const { out } = await run({ MAC_E2E_RUNNER: "auto", FORK: "true" }, (url) => { asked++; return busyRepo(url); });
+  const env = { MAC_E2E_RUNNER: "auto", RUNNER_STATUS_TOKEN: "status-token", FORK: "true" };
+  const { out } = await run(env, (url) => { asked++; return busyRepo(url); });
   assert.equal(asked, 0);
   assert.deepEqual(out, outputs(false));
 });
