@@ -23,6 +23,9 @@
 
 > 状态：2026-12-22 RC1 的第一个 PR（`fix/rc1-geometry`，docs/edit-document.md 第 11 节 RC1）里和这几个工具有关的：
 >
+> - `crop_assets` 的 `ratio` 模式改在主进程切，和 `rect`、转向一条路（`electron/mcp/cropGeometry.js`），sidecar 的 `create-derived` 命令删了。因此（【行为变】）：RAW、HEIC、PSD 也能按比例切，以前报错；TIFF、GIF、BMP 出 JPEG；带方向标签的 WebP 按编辑器看到的方向切；每行结果都带 `width`、`height`、`source`。
+> - `crop_assets` 的参数先查完再读照片，不对就整个调用报错：`quarter_turns` 不是整数、`rect` 缺 `w` 或 `h` 或不大于 0、`ratio` 或 `gravity` 不认识。整个在照片外面的 `rect` 那张报错，以前左边、上边的会切成别的地方（【行为变】）。
+> - 半个像素的取整和编辑器一样了：边正好落在半像素上的框可能比以前长 1 px。
 > - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
 > - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
 > - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
@@ -163,7 +166,7 @@
 
 ### 第三档：编辑与导出（中频，差异化卖点——Eagle 做不到）
 
-- "把这几张裁成 4:3 / 1:1" → `crop_assets`，依赖新增 sidecar 命令 `create-derived --asset-id X --crop-ratio 4:3`（Pillow 实现，产物写入 `derived/`，注册进 resource_sets 版本族，不覆盖原图，保留 EXIF）
+- "把这几张裁成 4:3 / 1:1" → `crop_assets`，依赖新增 sidecar 命令 `create-derived --asset-id X --crop-ratio 4:3`（RC1 起删了，改在主进程切；Pillow 实现，产物写入 `derived/`，注册进 resource_sets 版本族，不覆盖原图，保留 EXIF）
 - "导出这个合集到某目录，长边 2048、转 JPEG" → `export_assets`。注意：批量导出目前**任何一层都不存在**——`saveFile.js` 只能导出编辑器画布成品，离开 UI 不可用。需在 sidecar 新写 CLI 命令（Pillow 缩放/转码/按模板重命名），与 `create-derived` 同层，可跑成 job 进 JobDock，UI 以后也可复用
 - 导出按模板批量重命名
 
