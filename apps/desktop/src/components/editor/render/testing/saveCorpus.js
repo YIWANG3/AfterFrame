@@ -339,8 +339,8 @@ export function layerGroups() {
       // In the margin below the photo: the user's own on the artboard.
       on("margin-text", [text({ y: 1.0, fillColor: "#222222" }), TEXTS.plain()], { canvas: margins }),
       on("margin-sticker", [sticker("dot", { y: 1.02, scale: 0.08 })], { canvas: margins }),
-      // Its height on the artboard is of its ink's shape, and the built app has the page
-      // decoded too, whose shape it must not be laid out in.
+      // Its height on the artboard is of its ink's shape. The page it was generated as is
+      // not loaded for the layout, and would have no say in it (layout.test.js).
       on("handwriting-margin", [handwriting({ y: 0.985, scale: 0.3, rotation: 0 })], { canvas: margins }),
       on("margin-gradient-bg", [text({ y: 1.0 })], { canvas: { ...margins, bg: { mode: "gradient", gradient: { angle: 37, stops: [{ pos: 0, color: "#112233", opacity: 1 }, { pos: 1, color: "#ffffff", opacity: 0.5 }] } } } }),
       on("margin-blur-bg", [text({ y: 1.0 })], { canvas: { ...margins, bg: { mode: "blur", blur: 40 } } }),

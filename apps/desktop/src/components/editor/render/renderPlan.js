@@ -187,7 +187,8 @@ const heldIn = (at, length, whole, overflow) => (overflow || length > whole ? at
  * whole pixels are: of the photo's own size the very numbers. Straightened it is turned about
  * the same point, which is on no whole pixel there. Worked out to a thousandth of a pixel
  * (steady): the same cut of a crop that is the same but for a rounding, as one that is
- * another is made anew.
+ * another is made anew. But for one that begins on half a pixel of the photo, where the
+ * file's own cut goes one way or the other: this goes with it.
  * @param {object} geometry  the photo's
  * @param {object} o
  *   s1: the photo's own size { w, h }; the picture's, upright, where it is not known

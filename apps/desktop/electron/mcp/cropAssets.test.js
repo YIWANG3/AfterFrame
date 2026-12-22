@@ -428,7 +428,7 @@ test("a ratio is cut as a rect is, the way up the photo shows, at quality 95", a
     const label = `${id} ${gravity}`;
     const result = await cropOne(id, { ratio: "1:1", gravity });
     assert.deepEqual([result.width, result.height, result.source], [399, 399, "original"], label);
-    // "_crop" is what the sidecar knows a ratio's by (tests/test_resource_sets.py).
+    // "_crop" is what the sidecar knows a ratio's by (tests/test_derived.py).
     assert.match(path.basename(result.path), new RegExp(`_crop(_\\d{3}){6}\\.${id}$`), label);
     assert.equal(calls.saves.at(-1).quality, 95);
     assert.deepEqual(calls.registered.at(-1), { imagePath: result.path, originPath: photos[id] });
