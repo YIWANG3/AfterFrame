@@ -27,14 +27,16 @@
 
 - **`get_edit_recipe(asset_id)`**：成品的 id，不是原片的。返回 `{ asset_id, sources, recipe, read_only, output_changed, slice }`。
   - `sources`：`[{ asset_id, missing, changed }]`，现在只有一个。`missing` 是原片现在读不到（不见了，或所在的盘没连上）；`changed` 是它和编辑时不是同一个文件了，读不到时为 `null`。
-  - `recipe`：存着的整个信封，原样。`read_only`：`null`，或 `{ reason, at }`，新版 App 存的、这台电脑画不了的、读不懂的；`at` 是配方里的位置。
+  - `recipe`：存着的整个信封，原样；只多一处：跟着照片信息走的文字（`bind`），`bind.resolved` 里写上它当时显示的字，好让 `edit_asset` 看出字是不是被改过。`read_only`：`null`，或 `{ reason, at }`，新版 App 存的、这台电脑画不了的、读不懂的；`at` 是配方里的位置。
   - `output_changed`：成品后来被别的软件改过，配方就不是它的全部了。`slice`：切图里的哪一片 `{ index, count }`，配方是整张的。
   - 没有配方时 `recipe: null`，`note` 说为什么，不报错；图库里没有这个 id 才报错。
 - **`edit_asset(asset_id, recipe)`**：`recipe` 是上面那个信封，或只是其中的 `doc`；和 `geometry`、`canvas`、`layers` 二选一。画在哪张上：
   - `asset_id` 是成品、配方是它原片的：从原片重画，`rebased: true`，加 `original_asset_id`。画在成品上，同一次编辑就叠了两遍。
   - `asset_id` 就是原片：直接画，出来的一样。
   - 别的照片：把这次编辑套到那张上。长宽比差出 0.5% 就报错，写明两边的比例。
+  - 改字就改 `text`：带 `bind` 的文字，`text` 和 `bind.resolved` 不一样就是 Agent 自己写了字，解除绑定，和编辑器里打字一样；没改就继续跟着照片信息走，套到别的照片上也是。边框里的字改边框实例的 `overrides[元素的 key].text`，不改 `components` 里的模板。
   - `format`、`quality` 不给时用配方自己的。切图那一片的配方画的是整张，`note` 会说。
+  - `note` 也会说成品上看不见的东西：没有字的文字（绑定的信息这张照片没有）、整个在画面外的图层、没有 logo 可画的相机，按图层 id 列出来；还有写文件时画不出来的图片有几张（`apply_frame` 的每一行也是）。
 - **`apply_frame` 用在有配方的成品上**：从原片重画，拿掉旧边框换上新的，保留用户加的文字和贴纸，`rebased: true`；没给的选项按新模板的。画不成时照以前那样给整张图加框，`rebased: false` 加 `reason`：原片不见了或改过、成品改过、有图或 LUT 找不到、边距和边上的字不是模板的（Agent 自己加的白边和说明就是）、它的原片自己就带边框。切图里的一片报错，给出原片的 id。没有配方的照片，调用、结果和像素都和以前一样。
 - **`show_in_app` 的 `editor`**：返回 `opened`（`editor`，什么都没打开时为 `null`）、`editing`（`original` 或 `file`）、`reason`（为什么打开的不是原片，一句话）。
 - `edit_asset`、`add_text`、`crop_assets`、`apply_frame` 都存配方；存不下时文件照常保存，结果里有 `recipe_error`。
@@ -43,10 +45,13 @@ Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片
 
 - 大小（256 KiB）和嵌套深度；结构按 `shared/editRecipe.mjs` 的 `readRecipe`；重复的 id。照片、来源、边框实例的 id 改成 App 用的 `photo`、`s1`、`frame`，引用它们的地方一起改。
 - 图片只收 `{ kind: "file", path }`（绝对路径，图库允许显示的文件夹里的）和 `{ kind: "asset", sha1, ext }`（图库里留着的那份，内容核对过哈希）；`blob`、相对路径、不是 40 位十六进制的 `sha1` 都拒绝。`asset` 自带的 `path` 不看。
-- 配方里说的原片路径、指纹、方向一律不用，问图库要。
-- 画不出来的不会悄悄少画：还没做的调整（`exposure` 等）、第二个 LUT、贴纸上的 LUT、用户没有的 LUT 或 logo、没写大小的图片，都报错。文字缺字体、字号、颜色时按编辑器新建文字的默认值。
+- 配方里说的原片路径、方向一律不用，问图库要。指纹只用来说一句：原片已经不是编辑时那个文件了，写在 `note` 里，用成品的 id 或原片的 id 都会说。
+- 画不出来的不会悄悄少画：还没做的调整（`exposure` 等）、第二个 LUT、贴纸上的 LUT、用户没有的 LUT 或 logo、没写大小的图片（照片上的只看 `scale`，边距里的看 `width`、`scale`、`height`），都报错。文字缺字体、字号、颜色时按编辑器新建文字的默认值。
+- 写了却不起作用的也报错，并说该写什么：别的工具的字段名（`content`、`size`、`color`、`font`、`x`、`y`、`path`、`src`、`stickerPath`、`outline`，还有写成对象的 `glow`、`shadow`）、没有 `text` 的文字、0 到 1 之间的不透明度（配方里是 0 到 100）、没有 `gradient` 的渐变底色、照片本身的不透明度和隐藏、边框模板里没有的 `overrides` 键、给 `brand-logo` 指定相机（它总是拍这张照片的相机）、`bind` 指向照片以外的图层。颜色和机模要页面才知道，由 `src/agent/checkDocument.js` 在读照片之前查：颜色是 `#rrggbb`，机模是 `frame_cameras` 里有的。
+- 报错里的代码都带一句话，说这个位置该写什么（`electron/mcp/recipeWords.js`）。
 - 主体后面的图层要景深：算不出来就报错；成品当初就是没有景深存的，配方会记着，那就照当初画在前面，`note` 会说。
-- 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。
+- 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。成品当初是带着 LUT 从相机自带的预览存的（那时渲染失败，或还没好），重画时还是从预览出发，不会换一种颜色；LUT 是 Agent 新加的，或这次编辑套到了别的 RAW 上，才用中性渲染。
+- 同一条路径的贴纸被别的软件重写过，画的是现在的文件：每次保存各读一遍，不用 Chromium 记着的那份。
 
 渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。
 

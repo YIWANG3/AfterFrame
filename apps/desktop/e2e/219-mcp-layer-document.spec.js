@@ -19,6 +19,7 @@ const CROP = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }; // 1200 × 800
 const PAD = 0.2; // 160 px under it
 const TEXT = { size: 0.06, color: "#ff2020", bold: true, align: "center" };
 const ON_PHOTO = { ...TEXT, type: "text", text: "HARBOUR", x: 0.5, y: 0.3 };
+const LENSES = { "wide.jpg": "RF16mm F2.8 STM", "long.jpg": "RF100-400mm F5.6-8 IS USM" };
 const IN_MARGIN = { ...TEXT, type: "text", text: "CAPTION", x: 0.5, y: 0.98 };
 
 let ctx;
@@ -64,6 +65,10 @@ test.beforeAll(async () => {
   await plain("harbour.jpg", WIDTH, HEIGHT, "#4a78a0");
   await plain("bridge.jpg", WIDTH, HEIGHT, "#a0784a");
   await plain("tower.jpg", HEIGHT, WIDTH, "#789a50");
+  for (const [name, LensModel] of Object.entries(LENSES)) {
+    await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background: "#4a78a0" } })
+      .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2" }, IFD2: { LensModel } }).jpeg().toFile(inDir(name));
+  }
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
   photo = await assetOf(inDir("harbour.jpg"));
   // Beside the photos, and no photo of the library.
@@ -113,6 +118,38 @@ test("an edit is read back, one thing in it changed, and drawn again with that t
   expect(JSON.stringify(family)).toContain(changed.new_asset_id);
 });
 
+test("words that say what the photo's data does are another photo's on that, and the text's own once they are changed", async () => {
+  test.setTimeout(120_000);
+  const [wide, long] = [await assetOf(inDir("wide.jpg")), await assetOf(inDir("long.jpg"))];
+  const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }));
+  await openEditorOn(ctx.window, rows.find(({ asset_id: id }) => id === wide));
+  await waitForEditor(ctx.window);
+  await testApi("applyFramePreset", "margin-gold");
+  await testApi("waitForRender");
+  await ctx.window.locator("[data-layer='editor']").getByRole("button", { name: "Frame", exact: true }).click();
+  await ctx.window.locator("[data-token='lens_model']").click();
+  await expect.poll(async () => JSON.stringify(await testApi("getDocument"))).toContain('"bind":{"content":"{lens_model}"');
+  await testApi("saveAs", inDir("wide-lens.jpg"));
+  await closeEditor(ctx.window);
+  const saved = await assetOf(inDir("wide-lens.jpg"));
+
+  const withWords = async (id, change) => {
+    const recipe = await recipeOf(saved);
+    const words = textOf(recipe, LENSES["wide.jpg"]);
+    expect(words.bind).toMatchObject({ content: "{lens_model}", resolved: LENSES["wide.jpg"] });
+    Object.assign(words, change);
+    const made = await tool("edit_asset", { asset_id: id, recipe });
+    expect(made.note).toBeUndefined();
+    return made;
+  };
+  const typed = (id, text) => withWords(id, { text, bind: null });
+  expect(await apart((await withWords(long, {})).path, (await typed(long, LENSES["long.jpg"])).path)).toBeLessThan(SAME);
+  const changed = await withWords(saved, { text: "FIFTY" });
+  expect(await apart(changed.path, (await typed(saved, "FIFTY")).path)).toBeLessThan(SAME);
+  expect(textOf(await recipeOf(changed.new_asset_id), "FIFTY").bind).toBe(null);
+  expect(await apart(changed.path, (await withWords(saved, {})).path)).toBeGreaterThan(2 * SAME); // and that is seen
+});
+
 test("an edit is put on another photo of the shape, and not on one of another", async () => {
   test.setTimeout(90_000);
   const [bridge, tower] = [await assetOf(inDir("bridge.jpg")), await assetOf(inDir("tower.jpg"))];
@@ -149,6 +186,15 @@ test("a new layer: a picture of the library's folders, and words that say no fon
   const again = await recipeOf(more.new_asset_id);
   expect(nodesOf(again).find(({ id }) => id === "star").source).toMatchObject({ kind: "asset", ext: "png" });
   expect(await apart((await tool("edit_asset", { asset_id: more.new_asset_id, recipe: again })).path, more.path)).toBeLessThan(SAME);
+
+  // Written over by another program since, it is drawn as it is now; and of words that are
+  // outside the picture it is said that they are.
+  await sharp({ create: { width: 80, height: 80, channels: 4, background: "#0022ff" } }).png().toFile(inDir("star.png"));
+  picture.children.push({ id: "far", type: "text", text: "far", anchor: { u: 3, v: 0.5 } });
+  const since = await tool("edit_asset", { asset_id: made.new_asset_id, recipe });
+  const now = (await pixelsOf(since.path)).data.subarray((HEIGHT * 0.8 * width + WIDTH * 0.8) * 3).subarray(0, 3);
+  expect(now[0] < 30 && now[2] > 230, `the star: ${[...now]}`).toBe(true);
+  expect(since.note).toBe('Nothing is seen of layer "far": it is outside the picture.');
 });
 
 test("a frame on a file with one goes in its place, and twice is once", async () => {
@@ -243,6 +289,17 @@ test("what can't be drawn is refused with where in the recipe it is, and nothing
   expect(await spoilt((node) => node.children.push(image({ kind: "file", path: "/etc/hosts" })))).toContain(`${at}.children[1].source: no picture this library can use`);
   expect(await spoilt((node) => node.children.push(image({ kind: "blob", sha1: "b" })))).toContain(`${at}.children[1].source: `);
   expect(await spoilt((node) => node.children.push({ ...node.children[0] }))).toContain(`${at}.children[1]: `);
+  // What would be drawn otherwise than it says: a name of another tool's, a fraction, a word for a
+  // colour, a camera there is no picture of.
+  expect(await spoilt((node) => { node.children[0].size = 0.1; })).toContain(`${at}.children[0].size: `);
+  expect(await spoilt((node) => { node.children[0].opacity = 0.5; })).toContain(`${at}.children[0].opacity: an opacity is a number from 0 to 100`);
+  expect(await spoilt((node) => { node.children[0].fillColor = "reddish"; })).toContain('children[0].fillColor is "reddish", and a colour is #rrggbb');
+  const { new_asset_id: framed, path: framedPath } = await frame(photo, "bar-id");
+  const withCamera = await recipeOf(framed);
+  withCamera.doc.artboards[0].children.find(({ type }) => type === "instance").params.mockup = { id: "no-such-camera" };
+  expect(await refusal("edit_asset", { asset_id: framed, recipe: withCamera })).toContain('around the camera "no-such-camera"');
+  before.push(path.basename(framedPath));
+  before.sort();
   // More than a recipe holds, less than a request may.
   expect(await spoilt((node) => { node.children = Array.from({ length: 2000 }, (_, i) => ({ ...node.children[0], id: `t${i}` })); })).toContain("(too-large)");
   expect(await refusal("edit_asset", { asset_id: made.new_asset_id, recipe: { doc: 1 } })).toContain("get_edit_recipe");
