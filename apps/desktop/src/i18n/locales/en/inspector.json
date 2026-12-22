@@ -10,6 +10,17 @@
     "reject": "Not this one",
     "failed": "Couldn't change the RAW source"
   },
+  "editedFrom": {
+    "title": "Edited from {{name}}",
+    "original": "Edit from Original",
+    "file": "Edit This File",
+    "changed": "Changed since",
+    "sourceChanged": "Original changed",
+    "notInLibrary": "Original not in library",
+    "missing": "Original missing",
+    "offline": "Original offline",
+    "unreadable": "Can’t reopen this edit"
+  },
   "colors": {
     "swatch": "{{hex}}, {{share}}% of the picture. Click to filter by this colour"
   },
