@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
-const { nameSuffix, thumbnailUrl } = require("./shared");
+const { nameSuffix, recipeErrorOf, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
 // shape (saveDocument's `smaller`), and the result says so.
@@ -38,8 +38,9 @@ module.exports = (ctx) => {
     deps.requireWindow();
   }
 
-  // The file an edit reads the asset's pixels from (a RAW's rendition), and what it is,
-  // for the result: { source, source_error? }. A HEIC, PSD or TIFF drawn on a canvas is
+  // The file an edit reads the asset's pixels from (a RAW's rendition), what it is and which
+  // version of the asset's own file (server.js editSourceFor), for its recipe and the
+  // result: { source, source_error? }. A HEIC, PSD or TIFF drawn on a canvas is
   // drawn from the JPEG the app makes of it (media/protocol.js serves that), as
   // crop_assets says of its own: "transcode". The main process's save reads the file.
   const pixelsOf = async (detail) => (editSourceFor ? editSourceFor(detail) : { path: detail.image_path, source: "original" });
@@ -61,6 +62,8 @@ module.exports = (ctx) => {
     const savePath = path.join(derivedOutputDir(), name);
     const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
       pixelPath: edit.path,
+      source: edit.source,
+      version: edit.version ?? null,
       originPath: detail.image_path,
       assetId: detail.asset_id ?? assetId,
       savePath,
@@ -82,6 +85,7 @@ module.exports = (ctx) => {
       height: out.height,
       ...smallerOf(out),
       ...sourceOf(edit, out),
+      ...recipeErrorOf(out.recipe),
     };
   }
 
@@ -396,7 +400,10 @@ module.exports = (ctx) => {
             const savePath = path.join(derivedDir, `${stem}_frame_${nameSuffix()}.jpg`);
             const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
               pixelPath: edit.path,
+              source: edit.source,
+              version: edit.version ?? null,
               originPath: detail.image_path,
+              assetId: detail.asset_id ?? id,
               templateId: String(args.template),
               exifItem: { image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata },
               savePath,
@@ -414,6 +421,7 @@ module.exports = (ctx) => {
               path: out.saved_path,
               thumbnail_url: out.asset?.asset_id ? thumbnailUrl(port, out.asset.asset_id) : undefined,
               ...sourceOf(edit, out),
+              ...recipeErrorOf(out.recipe),
             });
           } catch (error) {
             results.push({ source_asset_id: id, error: error.message });

@@ -27,12 +27,14 @@ const { cropBox } = require("./cropGeometry");
 // for sharp's withExif, or null (../exif.js). `request` is cropRequest's,
 // `options` the rest of processAndSave's: the files and the quality. What comes
 // of it is processAndSave's, with `source: "transcode"` where it was cut from
-// the render: crop_assets says so.
+// the render: crop_assets says so. `cut` is what it was, for its recipe
+// (./cropRecipe.js): what processAndSave was given and the size of the file it cut.
 async function saveGeometry({ processAndSave, sizeOf = uprightSize, transcodeToJpeg, readSourceExif }, options, request) {
   const { quarterTurns, freeAngle, flipX, flipY } = request;
   const cut = async (file) => {
-    const { crop } = cropBox(request, await sizeOf(file.sourcePath));
-    return processAndSave({ ...options, ...file, quarterTurns, freeAngle, flipX, flipY, crop });
+    const s1 = await sizeOf(file.sourcePath);
+    const given = { ...options, ...file, quarterTurns, freeAngle, flipX, flipY, crop: cropBox(request, s1).crop };
+    return { ...(await processAndSave(given)), cut: { options: given, s1 } };
   };
   const { sourcePath } = options;
   try {

@@ -3,10 +3,11 @@
 
 const os = require("node:os");
 const path = require("node:path");
-const { nameSuffix, thumbnailUrl } = require("./shared");
+const { nameSuffix, recipeErrorOf, thumbnailUrl } = require("./shared");
 const { removeFromLibrary } = require("../../derivedFiles");
 const { readSourceExif } = require("../../exif");
 const { GRAVITIES, cropRequest } = require("../cropGeometry");
+const { cropRecipe } = require("../cropRecipe");
 const { saveGeometry } = require("../saveGeometry");
 const { EXPORT_FORMATS, EXPORT_FORMAT_NAMES, exportFormatForTarget } = require("../../../shared/formats.mjs");
 
@@ -245,7 +246,10 @@ module.exports = (ctx) => {
               // What a ratio's crops have always been encoded at.
               ...(request.ratio ? { quality: 95 } : null),
             }, request);
-            const payload = await commands.quickRegister({ imagePath: savePath, originPath: src });
+            const { recipe, reason } = await cropRecipe(deps.prepareEditRecipe, {
+              photo: { assetId: detail.asset_id ?? id, path: src, version: edit.version ?? null }, saved, source: edit.source,
+            });
+            const payload = await commands.quickRegister({ imagePath: savePath, originPath: src, editRecipe: recipe });
             rememberPreview(payload.asset_id, null, null);
             results.push({
               source_asset_id: id,
@@ -256,6 +260,7 @@ module.exports = (ctx) => {
               thumbnail_url: thumbnailUrl(port, payload.asset_id),
               source: saved.source ?? edit.source,
               ...(edit.error ? { source_error: edit.error } : null),
+              ...recipeErrorOf(recipe ? payload.edit_recipe : { stored: false, reason }),
             });
           } catch (error) {
             results.push({ source_asset_id: id, error: error.message });

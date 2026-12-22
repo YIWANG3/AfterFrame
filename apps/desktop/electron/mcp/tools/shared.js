@@ -1,6 +1,7 @@
 // What several tool files share: the compact asset record search results
 // return, the facet-condition schema and parser search_assets and smart
-// collection rules have in common, the thumbnail URL, and the end of an output's name.
+// collection rules have in common, the thumbnail URL, the end of an output's name, and
+// why an output has no recipe.
 
 const { randomInt } = require("node:crypto");
 const { needsSearchMode } = require("../../../shared/searchTerms.mjs");
@@ -26,6 +27,10 @@ function nameSuffix() {
   const digits = `${lastStamp}${String(randomInt(1e5)).padStart(5, "0")}`;
   return digits.match(/\d{2}/g).join("_");
 }
+
+// For a result row: why the file has no recipe (shared/editRecipe.mjs NOT_STORED), so that
+// the edit can't be read back and changed. The file is in the library all the same.
+const recipeErrorOf = (recipe) => (recipe?.stored === false ? { recipe_error: recipe.reason } : null);
 
 function compactAsset(row, port) {
   const meta = row.image_metadata || {};
@@ -195,4 +200,4 @@ const ANY_OF_ARG = {
     "E.g. (5 stars from Canon) or anything tagged 'night': any_of [{camera: 'Canon EOS R5', rating_min: 5}, {tag: 'night'}].",
 };
 
-module.exports = { thumbnailUrl, nameSuffix, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };
+module.exports = { thumbnailUrl, nameSuffix, recipeErrorOf, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };

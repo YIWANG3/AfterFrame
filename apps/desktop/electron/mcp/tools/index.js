@@ -21,7 +21,8 @@
 //   rememberPreview / forgetPreview / resolvePreviewPaths / withRawHdPreviews
 //                        the preview-path cache behind /assets/{id}
 //   editSourceFor(detail) the file an edit reads an asset's pixels from, and
-//                        which: { path, source, error? } (../../rawEditSource.js)
+//                        which: { path, source, error? } (../../rawEditSource.js), with
+//                        `version`: which one of the asset's own file that is of
 
 const { loadMcpToolGroups } = require("../../features");
 
