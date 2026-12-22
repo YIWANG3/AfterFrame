@@ -482,7 +482,8 @@ describe("a document's render plan", () => {
       expect(layerOf({}, { stage: "before-lut", maxEdge: 280 }, { w: 200, h: 100 }).size).toEqual({ w: 200, h: 100 });
     });
 
-    // The file's cut on the turned picture (pictureCut.test.js): what the layout samples, the photo row's and the templates' thumbnails (usePlainLayer).
+    // The file's cut on the turned picture (pictureCut.test.js): what the layout samples, the
+    // photo row's and the templates' thumbnails (usePlainLayer).
     it("as it is seen is the preview's cut of its turned picture, in that picture's whole pixels", () => {
       for (const legacy of [
         {}, { quarterTurns: 1, flipX: true }, { freeAngle: 7, normalizedCrop: { x: 0.1, y: 0.2, width: 0.7, height: 0.6 } },
