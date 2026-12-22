@@ -18,7 +18,7 @@ from media_workspace import raw_decode
 from media_workspace.catalog import ensure_catalog
 from media_workspace.color_profiles import adobe_rgb_icc
 from media_workspace.db import connect, init_db
-from media_workspace.preview_service import BlackRenderError, PreviewService, _reject_black
+from media_workspace.preview_service import BlackRenderError, PreviewService, _image_io_opens, _reject_black
 from media_workspace.reverse_lookup import index_raw_file
 
 # A DNG whose raw data is JPEG XL, which LibRaw can't decode without Adobe's
@@ -284,6 +284,7 @@ class RawPreviewOrderTest(unittest.TestCase):
         image_io_errors: dict[str, Exception] | None = None,
         decode_fails: bool = False,
         metadata: dict | None = None,
+        opens: bool = True,
     ) -> Image.Image:
         service = PreviewService(self.catalog)
         embedded = None
@@ -318,6 +319,7 @@ class RawPreviewOrderTest(unittest.TestCase):
             patch.object(raw_decode, "decode_in_child", side_effect=decode),
             patch.object(raw_decode, "available", return_value=True),
             patch("media_workspace.preview_service.has_image_io", return_value=sips),
+            patch("media_workspace.preview_service._image_io_opens", return_value=opens),
             patch.object(service, "_render_with_quicklook", side_effect=image_io("quicklook")),
             patch.object(service, "_render_raw_fullres", side_effect=image_io("sips")),
         ):
@@ -341,6 +343,17 @@ class RawPreviewOrderTest(unittest.TestCase):
         image = self._render("preview", (160, 120), sips=True, image_io_errors={"quicklook": subprocess.TimeoutExpired("qlmanage", 90)})
         self.assertEqual(self.calls, ["quicklook:512", "libraw:512"])
         self.assertGreater(image.getpixel((5, 5))[0], 150)  # LibRaw's
+
+    def test_macos_never_asks_quick_look_for_a_raw_image_io_cannot_open(self) -> None:
+        # Quick Look would hang on it for the whole timeout.
+        image = self._render("preview", (160, 120), sips=True, opens=False)
+        self.assertEqual(self.calls, ["libraw:512"])
+        self.assertGreater(image.getpixel((5, 5))[0], 150)  # LibRaw's
+        self.calls.clear()
+        # LibRaw can't decode it either (JPEG XL): the small embedded preview.
+        image = self._render("preview", (256, 144), sips=True, opens=False, decode_fails=True)
+        self.assertEqual(self.calls, ["libraw:512"])
+        self.assertEqual(image.size, (256, 144))
 
     def test_macos_hd_tries_quick_look_only_for_what_sips_turned_black(self) -> None:
         self._render("preview-hd", (1620, 1080), sips=True)
@@ -394,6 +407,63 @@ class RawPreviewOrderTest(unittest.TestCase):
         self.assertIsNone(thumbnail.getexif().get(0x010F))  # thumbnails carry only the orientation
         srgb = self._render("preview", (6000, 4000), sips=True, metadata={**metadata, "color_space": 1})
         self.assertIsNone(srgb.info.get("icc_profile"))  # untagged, like every other preview
+
+
+class ImageIOProbeTest(unittest.TestCase):
+    """What sips says of a RAW decides whether Quick Look is run. The commands
+    are mocked: Windows has neither."""
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.raw = self.root / "IMG_0001.DNG"
+        self.raw.write_bytes(b"raw")
+
+    def _thumbnail(self, size: str) -> tuple[list[str], tuple[int, int]]:
+        """The commands a thumbnail runs when sips prints `size` for the
+        RAW's width and height, and the size of the thumbnail."""
+        commands: list[str] = []
+
+        def run(cmd, **_options):
+            commands.append(" ".join(cmd[:2]))
+            if cmd[0] == "qlmanage":
+                Image.new("RGB", (64, 48), (10, 120, 200)).save(Path(cmd[5]) / f"{self.raw.name}.png")
+            elif "--out" in cmd:
+                Image.new("RGB", (64, 48), (10, 120, 200)).save(cmd[cmd.index("--out") + 1], "JPEG")
+            return subprocess.CompletedProcess(cmd, 0, f"{self.raw}\n  pixelWidth: {size}\n  pixelHeight: {size}\n", "")
+
+        def decode(source, target, long_edge):
+            commands.append("libraw")
+            Image.new("RGB", (32, 24), (200, 20, 20)).save(target, "JPEG")
+
+        catalog = ensure_catalog(self.root / "demo.afcatalog")
+        row = {"asset_id": "raw_abcdef123456", "canonical_path": str(self.raw), "width": 6000, "height": 4000}
+        with (
+            patch.object(raw_decode, "embedded_preview", return_value=None),
+            patch.object(raw_decode, "available", return_value=True),
+            patch.object(raw_decode, "decode_in_child", side_effect=decode),
+            patch("media_workspace.preview_service.has_image_io", return_value=True),
+            patch("media_workspace.preview_service.subprocess.run", side_effect=run),
+        ):
+            result = PreviewService(catalog).generate_for_row(row, "preview", force=True)
+        with Image.open(catalog.root / result.relative_path) as image:
+            return commands, image.size
+
+    def test_a_readable_raw_still_goes_to_quick_look(self) -> None:
+        self.assertEqual(self._thumbnail("6000"), (["sips -g", "qlmanage -t", "sips -s"], (64, 48)))
+
+    def test_a_raw_without_a_size_goes_straight_to_libraw(self) -> None:
+        self.assertEqual(self._thumbnail("<nil>"), (["sips -g", "libraw"], (32, 24)))
+
+    def test_a_probe_that_fails_or_hangs_is_a_no(self) -> None:
+        for error in (
+            subprocess.CalledProcessError(13, "sips"),
+            subprocess.TimeoutExpired("sips", 90),
+            FileNotFoundError("sips"),
+        ):
+            with self.subTest(error=error), patch("media_workspace.preview_service.subprocess.run", side_effect=error):
+                self.assertFalse(_image_io_opens(self.raw))
 
 
 class AdobeRgbProfileTest(unittest.TestCase):
