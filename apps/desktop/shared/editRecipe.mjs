@@ -24,7 +24,7 @@ export const MAX_RECIPE_BYTES = 256 * 1024; // of its JSON in UTF-8; the sidecar
 export const NOT_STORED = /* @__PURE__ */ Object.freeze([
   "too_large",
   "assets", // a picture is still where only this session finds it, or could not be copied
-  "invalid",
+  "invalid", // no recipe of this version, or none that could be made or written down at all
   "source_not_in_library",
   "no_library",
   "file_changed", // the file is not the one the recipe is of any more

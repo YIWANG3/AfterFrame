@@ -23,7 +23,7 @@ export async function prepareRecipe(bridge, doc, { blobs, source }) {
     return await bridge.prepareEditRecipe({ doc, blobs: picturesInMemory(doc, blobs), source });
   } catch (error) {
     console.warn("[saveDocument] no recipe:", error?.message || error);
-    return { doc: null, reason: "assets" };
+    return { doc: null, reason: "invalid" };
   }
 }
 

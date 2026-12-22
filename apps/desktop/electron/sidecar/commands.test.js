@@ -116,7 +116,7 @@ test("a recipe that cannot be stored fails no save: a new file loses the old one
   const long = aRecipe();
   findNode(long.doc, "t1").node.text = "字".repeat(100_000);
   const full = { write: async () => { throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); } };
-  for (const [files, recipe, reason] of [[{}, long, "too_large"], [{}, { ...aRecipe(), v: 2 }, "invalid"], [full, aRecipe(), "assets"]]) {
+  for (const [files, recipe, reason] of [[{}, long, "too_large"], [{}, { ...aRecipe(), v: 2 }, "invalid"], [full, aRecipe(), "invalid"]]) {
     const { commands, asked } = withRecipeFiles(files);
     assert.deepEqual(await commands.quickRegister({ imagePath: "/b.jpg", editRecipe: recipe }), { asset_id: "a1", edit_recipe: { stored: false, reason } });
     assert.deepEqual(await commands.refreshOverwritten("/b.jpg", { editRecipe: recipe }), { asset_id: "a1", edit_recipe: { stored: false, reason } });

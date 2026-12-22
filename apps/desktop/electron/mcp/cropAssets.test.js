@@ -573,5 +573,5 @@ test("a crop whose recipe is not stored is a crop all the same, and says so", as
     const { new_asset_id: id, recipe_error: reason } = await cropOne("a", { quarter_turns: 1 });
     answers.push([id, reason, calls.recipes[0] === null]);
   }
-  assert.deepEqual(answers, [["new1", "assets", true], ["new1", "assets", true], ["new1", "source_not_in_library", false]]);
+  assert.deepEqual(answers, [["new1", "assets", true], ["new1", "invalid", true], ["new1", "source_not_in_library", false]]);
 });

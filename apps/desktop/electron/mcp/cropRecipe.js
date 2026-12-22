@@ -54,7 +54,7 @@ async function cropRecipe(prepareEditRecipe, { photo: { version, ...photo }, sav
   }).catch((error) => {
     // The photo is cut: that there is no recipe fails nothing.
     console.warn("[crop-assets] no recipe:", error?.message || error);
-    return { doc: null, reason: "assets" };
+    return { doc: null, reason: "invalid" };
   });
   if (!doc) return { recipe: null, reason };
   const { width, height, fingerprint = null } = saved;

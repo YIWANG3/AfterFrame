@@ -176,7 +176,7 @@ describe("a save without a recipe", () => {
     expect(await save(bare)).toMatchObject({ assetId: "new", recipe: { stored: false, reason: "too_large" } });
     expect(registered()).toEqual([[AS.savePath, ORIGIN, { editRecipe: null }]]);
     bridge.prepareEditRecipe.mockRejectedValueOnce(new Error("the main process is gone"));
-    expect(await save(text)).toMatchObject({ assetId: "new", recipe: { stored: false, reason: "assets" } });
+    expect(await save(text)).toMatchObject({ assetId: "new", recipe: { stored: false, reason: "invalid" } });
     expect(recipes()[1]).toBe(null);
   });
 

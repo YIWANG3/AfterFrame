@@ -61,7 +61,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
         file = await recipeFiles.write(recipe);
       } catch (err) {
         console.warn("[edit-recipe] not written for the sidecar:", err?.message || err);
-        reason = "assets"; // a file of it that could not be written: the nearest word there is
+        reason = "invalid";
       }
     }
     try {
