@@ -65,9 +65,10 @@ test("legacy cleanup preserves unrelated files and can resume after a failed cat
 
 // createSampleCatalog: the first open copies the bundled originals, switches,
 // registers the photos root and imports; a later open only switches; reset
-// removes the folder with the sidecar paused. prepareCatalogPath runs the
-// sidecar migrations only for a catalog that has a database.
-function fakeWiring(dir, { hasDb }) {
+// removes the folder with the sidecar paused. Each names the import it started,
+// for the window to follow. prepareCatalogPath runs the sidecar migrations only
+// for a catalog that has a database.
+function fakeWiring(dir, { hasDb, isSample = () => false }) {
   const calls = [];
   const samplePath = path.join(dir, "sample.afcatalog");
   const catalog = {
@@ -75,8 +76,9 @@ function fakeWiring(dir, { hasDb }) {
     hasDb: () => hasDb(),
     hasDbAt: (p) => p === samplePath && hasDb(),
     samplePath: () => samplePath,
-    isSample: () => false,
+    isSample,
   };
+  let imports = 0;
   const { createSampleCatalog } = require("./sampleCatalog");
   const sample = createSampleCatalog({
     catalog, source,
@@ -84,9 +86,18 @@ function fakeWiring(dir, { hasDb }) {
     commands: {
       splitSharedAssets: async () => calls.push(["splitSharedAssets"]),
       repairResourceSets: async () => { calls.push(["repairResourceSets"]); throw new Error("best effort"); },
+      listActiveJobs: async () => [],
+      assetDetail: async ({ imagePath }) => { throw new Error(`unknown export asset: ${imagePath}`); },
     },
-    startImportTask: async (options) => calls.push(["import", options.mode, options.imageDirs.length]),
-    switchCatalogTo: async (p) => calls.push(["switch", p]),
+    startImportTask: async (options) => {
+      calls.push(["import", options.mode, options.imageDirs.length]);
+      return { jobId: `import-${++imports}`, running: true };
+    },
+    // As main.js does it: the switch prepares the catalog it opens.
+    switchCatalogTo: async (p) => {
+      calls.push(["switch", p]);
+      return { importJobId: isSample() ? await sample.prepareCatalogPath() : null };
+    },
     registerRoots: async (type, roots) => calls.push(["roots", type, roots]),
   });
   return { sample, samplePath, calls };
@@ -97,7 +108,7 @@ test("openSampleCatalog: fresh copy + import on the first open, a plain switch a
   try {
     let populated = false;
     const { sample, samplePath, calls } = fakeWiring(dir, { hasDb: () => populated });
-    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: true });
+    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: true, importJobId: "import-1" });
     assert.equal(fs.readdirSync(path.join(samplePath, "photos")).length, 15);
     assert.deepEqual(calls, [
       ["switch", samplePath],
@@ -106,13 +117,30 @@ test("openSampleCatalog: fresh copy + import on the first open, a plain switch a
     ]);
     populated = true;
     calls.length = 0;
-    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: false });
+    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: false, importJobId: null });
     assert.deepEqual(calls, [["switch", samplePath]]);
     calls.length = 0;
     populated = false;
-    assert.deepEqual(await sample.openSampleCatalog({ reset: true }), { path: samplePath, fresh: true });
+    assert.deepEqual(await sample.openSampleCatalog({ reset: true }), { path: samplePath, fresh: true, importJobId: "import-2" });
     assert.equal(calls[0][0], "paused");
     assert.deepEqual(calls.slice(1).map((c) => c[0]), ["switch", "roots", "import"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openSampleCatalog: names the import that resumes an old sample library after its cleanup", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-sample-resume-"));
+  try {
+    const { sample, samplePath, calls } = fakeWiring(dir, { hasDb: () => true, isSample: () => true });
+    const previews = path.join(samplePath, "photos", "previews");
+    fs.mkdirSync(previews, { recursive: true });
+    fs.writeFileSync(path.join(previews, "sample-01.jpg"), "bundled thumbnail");
+    fs.writeFileSync(path.join(samplePath, "photos", "sample-01.jpg"), "original");
+    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: false, importJobId: "import-1" });
+    assert.deepEqual(calls.at(-1), ["import", "processed_only", 1]);
+    // Cleaned up once: the next open has nothing to resume.
+    assert.deepEqual(await sample.openSampleCatalog(), { path: samplePath, fresh: false, importJobId: null });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

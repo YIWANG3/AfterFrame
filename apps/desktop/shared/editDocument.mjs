@@ -98,6 +98,9 @@ const SCALE_MODES = ["native", "width", "long-edge", "factor"];
 const FITS = ["crop", "fill"];
 const MATTE_KINDS = ["luminance"];
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
+// The sides a photo's inner border can be on (style.innerBorderSides), in the order they
+// are written in.
+export const PHOTO_SIDES = /* @__PURE__ */ Object.freeze(["top", "right", "bottom", "left"]);
 
 // Layers nest about four deep. Nothing is read further down than this, where a
 // document not made here could take more stack than there is.
@@ -557,6 +560,7 @@ function checkTemplate(component, path, add) {
     else if (format === USER_FRAME_FORMAT) checkSavedLayer(part, at, add);
   });
   if (format === BUILTIN_FRAME_FORMAT) checkStops(def.canvas?.scrim, `${path}.canvas.scrim`, add);
+  checkPhotoStyle(def.canvas?.photo, `${path}.canvas.photo`, add);
 }
 
 // What an element makes is called by its key, which is of its own in the template.
@@ -642,6 +646,23 @@ function checkLogo({ source, tint }, path, add) {
   if (source?.kind !== "brand-logo" && source?.kind !== "personal-logo") return;
   checkStrings(source, ["bind", "key"], `${path}.source`, add);
   checkStrings(source.logoRef, ["id"], `${path}.source.logoRef`, add);
+}
+
+// A photo's corners, shadow and inner border, on its layer or in the template that gives
+// them. A width under nothing is no width, and a side is one of the four, once.
+function checkPhotoStyle(style, path, add) {
+  if (style == null) return;
+  if (!isPlain(style)) {
+    add(path, "not-an-object");
+    return;
+  }
+  checkNumbers(style, ["radius", "shadow"], path, add);
+  checkNumbers(style, ["innerBorderWidth"], path, add, { least: 0 });
+  checkStrings(style, ["innerBorderColor"], path, add);
+  const sides = style.innerBorderSides;
+  if (sides == null) return;
+  if (!Array.isArray(sides)) add(`${path}.innerBorderSides`, "not-a-list");
+  else sides.forEach((side, i) => { if (!PHOTO_SIDES.includes(side) || sides.indexOf(side) !== i) add(`${path}.innerBorderSides[${i}]`, "side"); });
 }
 
 // NaN and the infinities are written as null, so what is read again would be
@@ -791,6 +812,7 @@ function checkImage(layer, path, { doc, add }) {
   if (layer.source?.kind === "source" && !own(doc.sources, layer.source.sid)) add(`${path}.source`, "source");
   checkLogo(layer, path, add);
   checkNumbers(layer.natural, ["w", "h"], `${path}.natural`, add);
+  checkPhotoStyle(layer.style, `${path}.style`, add);
   checkLists(layer, ["adjustments", "masks", "sourceVersions"], `${path}.`, add);
   checkItems(layer.adjustments, `${path}.adjustments`, "adjustment", add);
   checkItems(layer.masks, `${path}.masks`, "mask", add);

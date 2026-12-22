@@ -458,7 +458,7 @@ describe("the depth's place in a file against the photo's, over the corpus", () 
         if (by > 1e-9) off += 1;
       }
     }
-    expect({ measured, off }).toEqual({ measured: 374, off: 0 });
+    expect({ measured, off }).toEqual({ measured: 380, off: 0 });
     expect(most.straight).toBeLessThanOrEqual(1e-9);
     expect(most.straightened).toBeLessThanOrEqual(1e-9);
     expect(Object.keys(ofDepth)).toEqual([

@@ -45,6 +45,13 @@ describe("user frame templates", () => {
     expect(template.canvas.bg).not.toBe(bg);
   });
 
+  it("keeps the photo's inner border, in a list of its own", () => {
+    const photo = { innerBorderWidth: 20, innerBorderColor: "#f5d45b", innerBorderSides: ["bottom"] };
+    const { template } = templateFromLayers({ id: "user:3", name: "Line", layers: [caption], geom: landscape, pad: PAD, bg: null, photo, measure });
+    expect(template.canvas.photo).toEqual(photo);
+    expect(template.canvas.photo.innerBorderSides).not.toBe(photo.innerBorderSides);
+  });
+
   it("saves no ratio and no photo style as nulls", () => {
     const { template } = save();
     expect(template.canvas.aspect).toBeNull();

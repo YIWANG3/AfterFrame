@@ -1,14 +1,15 @@
 // The frame's canvas beyond a flat colour: a gradient taken from the photo's
 // own colours (the Instagram-story look) and the photo blurred to fill the
-// canvas. Also the photo's own rounded corners and drop shadow. All of it is
-// drawn through composeArtboard, on screen, in the file and in the template
-// thumbnails, so they can't drift apart.
+// canvas. Also the photo's own rounded corners, drop shadow and inner border.
+// All of it is drawn through composeArtboard, on screen, in the file and in
+// the template thumbnails, so they can't drift apart.
 //
-// Sizes: blur, corner radius and shadow are fractions of the CONTENT's short
-// edge (the cropped photo), like the margins, so a preview at screen size and
-// the export at full resolution look the same.
+// Sizes: blur, corner radius, shadow and inner border are fractions of the
+// CONTENT's short edge (the cropped photo), like the margins, so a preview at
+// screen size and the export at full resolution look the same.
 
-import { IN_MEMORY, angledLinearGradient, scratchCanvas } from "./canvasHelpers";
+import { PHOTO_SIDES, innerBorderOf } from "../photoStyle";
+import { IN_MEMORY, angledLinearGradient, parseCssColor, scratchCanvas } from "./canvasHelpers";
 import { CANVAS_LIMIT, fitFactor, fitsCanvas } from "./canvasLimit";
 
 export const PHOTO_BG_MODES = ["palette", "blur"];
@@ -17,6 +18,8 @@ export const DEFAULT_BG_BLUR = 50;
 const BLUR_FRACTION_AT_100 = 0.08;
 // 100 on the corner slider = a radius of 10% of the short edge.
 const RADIUS_FRACTION_AT_100 = 0.1;
+// 100 on the inner border slider = a line 5% of the short edge wide.
+const INNER_BORDER_FRACTION_AT_100 = 0.05;
 
 export function bgUsesPhoto(bg) {
   return PHOTO_BG_MODES.includes(bg?.mode);
@@ -326,7 +329,7 @@ function roundRectPath(ctx, x, y, w, h, r) {
   else ctx.rect(x, y, w, h);
 }
 
-// ── The photo's corners and shadow ──────────────────────────────────────────
+// ── The photo's corners, shadow and inner border ─────────────────────────────
 
 export function photoRadiusPx(photoStyle, short) {
   return ((photoStyle?.radius || 0) / 100) * RADIUS_FRACTION_AT_100 * short;
@@ -343,12 +346,48 @@ export function photoShadow(photoStyle, short) {
   };
 }
 
-export function photoStyleActive(photoStyle) {
-  return !!(photoStyle && (photoStyle.radius > 0 || photoStyle.shadow > 0));
+/**
+ * How wide the inner border is on each side, ctx px: its width where the side has it, no
+ * wider than the margin there is, and nothing on the others.
+ * @param {object} photoStyle  canvas.photo
+ * @param {number} short       the photo's short edge
+ * @param {object} margins     from the photo to the artboard's edges, { top, right, bottom, left }
+ * @returns {object|null} { top, right, bottom, left }; null where no side has any
+ */
+export function innerBorderPx(photoStyle, short, margins) {
+  const { width, sides } = innerBorderOf(photoStyle);
+  const most = (Math.min(100, width) / 100) * INNER_BORDER_FRACTION_AT_100 * short;
+  if (!(most > 0)) return null;
+  const px = Object.fromEntries(PHOTO_SIDES.map((side) => [side, sides.includes(side) ? Math.max(0, Math.min(most, margins[side])) : 0]));
+  return PHOTO_SIDES.some((side) => px[side] > 0) ? px : null;
 }
 
-/** Draw the photo's shadow (under where the photo goes). */
-export function drawPhotoShadow(ctx, rect, photoStyle, short) {
+/**
+ * The photo's rect grown by `grow` on each side ({ top, right, bottom, left }, ctx px; less
+ * than nothing takes away), and its corners, clockwise from the top left. As CSS draws a
+ * border's: a square corner stays square, and a round one's radius grows by the width at
+ * either end of it, so between a side with a line and one without the line runs out along
+ * the corner.
+ */
+export function grownPhoto(rect, radius, { top, right, bottom, left }) {
+  const corner = (across, down) => (radius > 0 ? { x: Math.max(0, radius + across), y: Math.max(0, radius + down) } : { x: 0, y: 0 });
+  return {
+    x: rect.x - left, y: rect.y - top, width: rect.width + left + right, height: rect.height + top + bottom,
+    corners: [corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)],
+  };
+}
+
+// The photo's radius, as roundRectPath has it: half the photo at most.
+const radiusOn = (rect, photoStyle, short) => Math.max(0, Math.min(photoRadiusPx(photoStyle, short), rect.width / 2, rect.height / 2));
+
+function addGrown(ctx, { x, y, width, height, corners }) {
+  if (corners.some((corner) => corner.x > 0) && typeof ctx.roundRect === "function") ctx.roundRect(x, y, width, height, corners);
+  else ctx.rect(x, y, width, height);
+}
+
+/** Draw the photo's shadow (under where the photo goes): with an inner border (`border`,
+ *  innerBorderPx), the shadow of the two together. */
+export function drawPhotoShadow(ctx, rect, photoStyle, short, border = null) {
   const sh = photoShadow(photoStyle, short);
   if (!sh) return;
   ctx.save();
@@ -356,8 +395,33 @@ export function drawPhotoShadow(ctx, rect, photoStyle, short) {
   ctx.shadowBlur = sh.blur;
   ctx.shadowOffsetY = sh.offsetY;
   ctx.fillStyle = "#000";
-  roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, photoRadiusPx(photoStyle, short));
+  if (border) {
+    ctx.beginPath();
+    addGrown(ctx, grownPhoto(rect, radiusOn(rect, photoStyle, short), border));
+  } else {
+    roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, photoRadiusPx(photoStyle, short));
+  }
   ctx.fill();
+  ctx.restore();
+}
+
+// How far the inner border goes in under the photo, ctx px. Where the photo's edge is a part
+// of a pixel, or its corner is round, the background would show between the two.
+const UNDER_PHOTO = 1;
+
+/** Draw the inner border: a line from the photo's edge outward, as wide on each side as
+ *  `border` (innerBorderPx) has it. The photo is drawn after it, over its inner edge. */
+export function drawInnerBorder(ctx, rect, photoStyle, short, border) {
+  if (!border) return;
+  const radius = radiusOn(rect, photoStyle, short);
+  // A side without a line has no edge under the photo either: it would show through there.
+  const under = Object.fromEntries(PHOTO_SIDES.map((side) => [side, border[side] > 0 ? -UNDER_PHOTO : 0]));
+  ctx.save();
+  ctx.fillStyle = parseCssColor(innerBorderOf(photoStyle).color).hex;
+  ctx.beginPath();
+  addGrown(ctx, grownPhoto(rect, radius, border));
+  addGrown(ctx, grownPhoto(rect, radius, under));
+  ctx.fill("evenodd");
   ctx.restore();
 }
 

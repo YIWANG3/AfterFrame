@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
+import { patchPhotoStyle } from "../photoStyle";
 import { carriedNodes, carryCrop } from "../state/cropGestures";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
@@ -1254,6 +1255,15 @@ describe("a change on its way", () => {
     expect(onItsWay()).toBe(true);
     h.redo();
     expect(onItsWay()).toBe(false);
+  });
+
+  it("is none for the inner border slid out and back, and there is no step and nothing edited", () => {
+    const index = h.index;
+    for (const photo of [{ innerBorderWidth: 12 }, { innerBorderWidth: 40 }, patchPhotoStyle({ innerBorderWidth: 40 }, { innerBorderWidth: 0 })]) {
+      h.apply({ ...h.state, canvas: { ...h.state.canvas, photo } });
+    }
+    h.record({ ...h.state, canvas: { ...h.state.canvas, photo: null } });
+    expect([h.index, onItsWay(), photoOf(h.live.doc).style]).toEqual([index, false, null]);
   });
 
   it("is none where the release changed nothing, though no step was made", () => {

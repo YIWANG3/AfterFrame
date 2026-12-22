@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawBlurredCover, drawCanvasBackground, mixedPalette,
+  averageBlocks, bgBlurPx, bgUsesPhoto, colorDelta, dominantColor, drawBlurredCover, drawCanvasBackground, grownPhoto, innerBorderPx, mixedPalette,
   paletteFromPixels, photoPalette, photoRadiusPx, photoShadow, textBgRadius, vividHex,
 } from "./frameBackdrop";
 import { CANVAS_LIMIT } from "./canvasLimit";
@@ -380,6 +380,50 @@ describe("the photo's corners and shadow", () => {
     expect(sh.blur).toBeCloseTo(90);
     expect(sh.offsetY).toBeCloseTo(25);
     expect(photoShadow({ shadow: 100 }, 500)).toEqual({ color: sh.color, blur: sh.blur / 2, offsetY: sh.offsetY / 2 });
+  });
+});
+
+describe("the photo's inner border", () => {
+  const ROOM = { top: 500, right: 500, bottom: 500, left: 500 };
+  const LINE = { innerBorderWidth: 100 };
+
+  it("is a share of the short edge, and none at zero", () => {
+    expect(innerBorderPx(LINE, 1000, ROOM)).toEqual({ top: 50, right: 50, bottom: 50, left: 50 });
+    expect(innerBorderPx({ innerBorderWidth: 50 }, 2000, ROOM)).toEqual({ top: 50, right: 50, bottom: 50, left: 50 });
+    for (const style of [null, {}, { radius: 20, shadow: 20 }, { innerBorderWidth: 0 }, { ...LINE, innerBorderSides: [] }]) {
+      expect(innerBorderPx(style, 1000, ROOM), JSON.stringify(style)).toBeNull();
+    }
+  });
+
+  it("is on the sides chosen", () => {
+    for (const side of ["top", "right", "bottom", "left"]) {
+      expect(innerBorderPx({ ...LINE, innerBorderSides: [side] }, 1000, ROOM)).toEqual({ top: 0, right: 0, bottom: 0, left: 0, [side]: 50 });
+    }
+  });
+
+  it("is no wider on a side than the margin there, and nothing where there is none", () => {
+    expect(innerBorderPx(LINE, 1000, { top: 30, right: 0, bottom: 80, left: 50 })).toEqual({ top: 30, right: 0, bottom: 50, left: 50 });
+    // Side by side with one that has room, a margin less than nothing is none.
+    expect(innerBorderPx(LINE, 1000, { ...ROOM, right: -1e-13 }).right).toBe(0);
+    expect(innerBorderPx(LINE, 1000, { top: 0, right: 0, bottom: 0, left: 0 })).toBeNull();
+    expect(innerBorderPx({ ...LINE, innerBorderSides: ["right"] }, 1000, { ...ROOM, right: 0 })).toBeNull();
+  });
+
+  const PHOTO = { x: 100, y: 200, width: 600, height: 400 };
+
+  it("goes outward from the photo, square around a square photo", () => {
+    expect(grownPhoto(PHOTO, 0, { top: 10, right: 20, bottom: 30, left: 40 })).toEqual({
+      x: 60, y: 190, width: 660, height: 440, corners: Array(4).fill({ x: 0, y: 0 }),
+    });
+  });
+
+  it("around round corners is rounded by the photo's radius and its own width", () => {
+    const even = grownPhoto(PHOTO, 25, { top: 10, right: 10, bottom: 10, left: 10 });
+    expect(even.corners).toEqual(Array(4).fill({ x: 35, y: 35 }));
+    // The bottom alone: its ends run up the photo's corners to nothing, and the top's are the photo's.
+    const { corners, ...box } = grownPhoto(PHOTO, 25, { top: 0, right: 0, bottom: 10, left: 0 });
+    expect(box).toEqual({ x: 100, y: 200, width: 600, height: 410 });
+    expect(corners).toEqual([{ x: 25, y: 25 }, { x: 25, y: 25 }, { x: 25, y: 35 }, { x: 25, y: 35 }]);
   });
 });
 
