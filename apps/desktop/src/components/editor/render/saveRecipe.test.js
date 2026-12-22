@@ -113,6 +113,13 @@ describe("a new file's recipe", () => {
     expect(bridge.prepareEditRecipe.mock.calls[0][0].source).toEqual({ ...RECIPE.source, pixelPath: ORIGIN });
   });
 
+  it("asks for its LUT's hash by the version of the file it is graded by, where that is known", async () => {
+    for (const revision of ["v1", undefined]) {
+      await save(graded, {}, { grade: () => Object.assign(async (canvas) => canvas, { revision }) });
+      expect(bridge.prepareEditRecipe.mock.lastCall[0].lutRevision).toBe(revision ?? null);
+    }
+  });
+
   it("of what is drawn on a canvas, at its own size, format and quality", async () => {
     const saved = await save(text, { savePath: "/out/a.webp", quality: 70 });
     expect(saved).toMatchObject({ route: "canvas", recipe: { stored: true } });

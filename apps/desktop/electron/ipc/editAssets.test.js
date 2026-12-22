@@ -7,7 +7,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { register } = require("./editAssets");
 const { fileIdentity, orientationOf } = require("./renditionInfo");
-const { fingerprintOf } = require("../editRecipes");
+const { fingerprintOf, lutOf } = require("../editRecipes");
 const EXAMPLES = require("../../shared/fixtures/edit-document.json");
 const { USER_FRAME_FORMAT, createImageLayer, findNode } = require("../../shared/editDocument.mjs");
 const { assetPathOf, checkRecipe, createRecipe, mapPictures } = require("../../shared/editRecipe.mjs");
@@ -325,6 +325,22 @@ test("a LUT is stored with the hash it has in the library today, and as it is wh
   assert.deepEqual(await lut(), known);
   services.luts = { read: async () => { throw new Error("offline"); } };
   assert.deepEqual(await lut(), known);
+});
+
+// The window goes on grading by what it read of the LUT (features/lut/renderer/lut/lutPool.js).
+test("a LUT whose file was replaced since is stored with the hash of the version the picture is graded by", async (t) => {
+  const { services, call, doc } = await setup(t);
+  const { id } = lutOf(doc);
+  const read = { "graded by": "a".repeat(40) };
+  services.luts = {
+    hashOf: (of, revision) => (of === id && read[revision]) || null,
+    read: async () => ({ text: "", revision: "now", hash: "b".repeat(40) }),
+  };
+  const hash = async (lutRevision) => lutOf((await call("prepare-edit-recipe", { doc, lutRevision })).doc).hash;
+  assert.equal(await hash("graded by"), "a".repeat(40));
+  // One that was not read before, or that nobody names: the file as it is.
+  assert.equal(await hash("never read"), "b".repeat(40));
+  assert.equal(await hash(null), "b".repeat(40));
 });
 
 test("what cannot be stored is an answer, with why and where", async (t) => {

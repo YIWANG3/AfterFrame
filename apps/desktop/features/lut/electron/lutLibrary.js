@@ -124,6 +124,7 @@ async function describe(file, stat) {
 function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, logger = console }) {
   let index = null;
   let byId = new Map(); // id → { path, source } from the last scan
+  const readHashes = new Map(); // `${id}@${revision}` → hash, of each version of a file that was read
 
   function loadIndex() {
     if (index) return index;
@@ -259,7 +260,11 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
           if (stat.size > MAX_FILE_BYTES) return { error: "too_large" };
           const bytes = await handle.readFile();
           const revision = revisionOf(stat);
-          if (revisionOf(await handle.stat()) === revision) return { text: bytes.toString("utf8"), revision, hash: sha1(bytes) };
+          if (revisionOf(await handle.stat()) === revision) {
+            const hash = sha1(bytes);
+            readHashes.set(`${id}@${revision}`, hash);
+            return { text: bytes.toString("utf8"), revision, hash };
+          }
         } finally {
           await handle.close();
         }
@@ -269,6 +274,10 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       return { error: "missing" };
     }
   }
+
+  // The hash of a version of a LUT that was read here, with another in its place by now too:
+  // the window goes on grading by what it read (lutPool.js). Null for one that was not.
+  const hashOf = (id, revision) => readHashes.get(`${id}@${revision}`) ?? null;
 
   // Light check of a whole file before it is copied in: a usable header and
   // N³ data rows. The numbers themselves are checked when the LUT is applied
@@ -460,6 +469,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     libraryDir,
     list,
     read,
+    hashOf,
     idOfHash,
     importPaths,
     addFolder,

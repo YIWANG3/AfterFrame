@@ -582,6 +582,7 @@ describe("the save's grade", () => {
     await listed(["y", "v2"]);
     grade(photo(1));
     expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v1" });
+    expect(grade.revision).toBe("v1"); // what the recipe takes the LUT's hash of
     tool.grader({ id: "y", name: "Y", strength: 1 })(photo(1));
     expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v2" });
   });

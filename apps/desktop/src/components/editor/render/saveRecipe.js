@@ -16,11 +16,12 @@ function picturesInMemory(doc, blobs) {
  * What a document is stored as: prepareEditRecipe's answer, { doc, reason }. Its pictures are
  * read out before anything is waited for, as the session lets go of those no step has any
  * more. It fails no save: that there is none is its answer.
- * @param {object} source  what is known of the photo, as prepareEditRecipe has it
+ * @param {object} source  what is known of the photo, as prepareEditRecipe has it; its
+ *   `lutRevision` too
  */
-export async function prepareRecipe(bridge, doc, { blobs, source }) {
+export async function prepareRecipe(bridge, doc, { blobs, source, lutRevision = null }) {
   try {
-    return await bridge.prepareEditRecipe({ doc, blobs: picturesInMemory(doc, blobs), source });
+    return await bridge.prepareEditRecipe({ doc, blobs: picturesInMemory(doc, blobs), source, lutRevision });
   } catch (error) {
     console.warn("[saveDocument] no recipe:", error?.message || error);
     return { doc: null, reason: "invalid" };
