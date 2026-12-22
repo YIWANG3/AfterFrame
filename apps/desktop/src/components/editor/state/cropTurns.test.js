@@ -83,6 +83,28 @@ const BOXES = {
 const ORIENTATIONS = [0, 1, 2, 3].flatMap((q) => [false, true].map((flop) => ({ q, flop })));
 
 describe("turnEdit", () => {
+  // An agent's, which only a drag, a ratio, the ruler or the zoom brings inside.
+  it("turns a crop that may leave the photo and leaves it as large: turned back it is the one it was", () => {
+    for (const edit of [
+      cropped({ x: -0.1, y: 0.2, width: 0.7, height: 0.9 }, { overflow: true }),
+      cropped(WHOLE, { angle: 6, overflow: true }),
+      cropped({ x: 0.4, y: -0.3, width: 1.2, height: 0.8 }, { angle: -20, overflow: true, zoom: 1.5 }),
+    ]) {
+      for (const [name, photo] of Object.entries(PHOTOS)) {
+        for (const names of [["flipH", "flipH"], ["flipV", "flipV"], ["left", "right"], ["right", "right", "right", "right"]]) {
+          let at = edit;
+          for (const button of names) {
+            const turned = BUTTONS[button].turn(at.geometry);
+            at = press(button, at, photo);
+            expect(at.geometry, `${name} ${button}`).toEqual(turned);
+          }
+          for (const key of ["cx", "cy", "w", "h"]) expect(at.geometry.crop[key], `${name} ${names}`).toBeCloseTo(edit.geometry.crop[key], 12);
+          expect(at.geometry.overflow).toBe(true);
+        }
+      }
+    }
+  });
+
   for (const [photoName, photo] of Object.entries(PHOTOS)) {
     for (const [boxName, box] of Object.entries(BOXES)) {
       it(`keeps the same part of a ${photoName} photo in the box (${boxName})`, () => {

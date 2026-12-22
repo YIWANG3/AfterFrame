@@ -177,11 +177,14 @@ export function placedFields(node, was, now, ctx) {
     // colour, which may be the layout's.
     const isAnother = !!ctx.layout.logos[node.id]?.src && !valueEquals(ctx.layout.logos[node.id].natural, node.natural);
     const isRestored = isAnother && (isMoved || isResized || hasOther);
+    // Ink of another shape (a new colour of a page that is another by now) is as wide as
+    // the ink before it, about the same centre, as on the photo.
+    const isReshaped = !!now.handwriting && (changed.has("naturalWidth") || changed.has("naturalHeight"));
     const picture = (hasOther || isRestored) && pictureFieldsOf(now, ctx.blobs);
     if (hasOther) Object.assign(fields, picture);
     else if (isRestored) Object.assign(fields, { pixels: picture.pixels, natural: picture.natural });
-    if (changed.has("scale") || isRestored) Object.assign(fields, { height: sizeOf(now, ctx).h, width: undefined });
-    isResized ||= isRestored;
+    if (changed.has("scale") || isRestored || isReshaped) Object.assign(fields, { height: sizeOf(now, ctx).h, width: undefined });
+    isResized ||= isRestored || isReshaped;
   }
   const place = changedPlace(node.place, changed, now, { ...ctx, isResized });
   return place ? { ...fields, place: { ...node.place, ...place } } : fields;

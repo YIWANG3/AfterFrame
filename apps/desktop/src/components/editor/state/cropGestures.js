@@ -202,16 +202,19 @@ function refitFactor({ width, height }, zoom, viewport) {
 // What a turn or a mirror of what is on screen comes to: `turned` is turnGeometry's or
 // mirrorGeometry's of `geometry`, whose crop box goes with the part of the photo under
 // it. The zoom stays, unless the box has been laid on its side and has to be refitted
-// to the stage. `source` is the preview's size as it is not turned.
+// to the stage. A crop that may leave the photo (`overflow`, an agent's) is the same crop,
+// turned: turned back it is the one it was. `source` is the preview's size as it is not turned.
 export function turnEdit({ geometry, zoom }, turned, source, viewport) {
   const preview = sizeOf(turned.orient, source);
   // Inside the photo, as every gesture leaves it. What no gesture made need not be.
-  const { crop } = constrainCrop(turned, { w: preview.width, h: preview.height });
+  const { crop } = turned.overflow ? turned : constrainCrop(turned, { w: preview.width, h: preview.height });
   const { cropRect } = screenCrop({ crop, zoom }, preview, getBasePlacement(viewport, preview));
   const swaps = d4SwapsAxes(turned.orient) !== d4SwapsAxes(geometry.orient);
   const refit = swaps ? refitFactor(cropRect, zoom, viewport) : 1;
   // Multiplied back, the factor up to the largest zoom can be a bit past it.
-  const to = settle({ crop, zoom: Math.min(zoom * refit, MAX_IMAGE_ZOOM), angle: turned.angle }, preview);
+  const nearer = Math.min(zoom * refit, MAX_IMAGE_ZOOM);
+  if (turned.overflow) return { geometry: turned, zoom: nearer };
+  const to = settle({ crop, zoom: nearer, angle: turned.angle }, preview);
   return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
 }
 

@@ -431,6 +431,22 @@ describe("what is changed of what the user put there", () => {
       expect(edit.layer("hw").scale).toBeCloseTo(0.08, 12);
       expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo((0.08 * WIDTH * 180) / 600, 12);
     });
+
+    // A new colour can come with another ink, where the page has been generated anew since.
+    it("ink of another shape is as wide as the ink before it, where that was", () => {
+      const inkOf = (w, h) => ({ stickerPath: `data:ink${w}`, naturalWidth: w, naturalHeight: h });
+      for (const at of [{ x: 0.3, y: 1.06 }, { x: 0.9, y: 1.08 }, { x: 0.12, y: 1.05, rotation: 30 }]) {
+        const ink = createStickerLayer(inkOf(600, 600), {
+          id: "hw", scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } }, ...at,
+        });
+        const edit = framed("bar-full").add(ink);
+        const was = edit.layer("hw");
+        edit.change("hw", { ...inkOf(900, 300), handwriting: { ...was.handwriting, fill: { mode: "solid", color: "#ff0000" } } });
+        const now = edit.layer("hw");
+        for (const key of ["x", "y", "scale"]) expect(now[key], `${key} at ${at.x}, ${at.y}`).toBeCloseTo(was[key], 12);
+        expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo((0.05 * WIDTH) / 3, 12);
+      }
+    });
   });
 
   it("with a width, it is as big as it is given", () => {

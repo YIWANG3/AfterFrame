@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_FEATHER, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, d4ToLegacy, mirrorGeometry, turnGeometry } from "../../../../shared/editGeometry.mjs";
 import { patchPhotoStyle } from "../photoStyle";
-import { carriedNodes, carryCrop } from "../state/cropGestures";
+import { carriedNodes, carryCrop, turnEdit } from "../state/cropGestures";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { resolveTokens } from "../render/frameRender";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -158,8 +158,12 @@ describe("a crop that may leave the photo", () => {
     h.command((doc) => setExportScale(doc, { mode: "long-edge", px: 800 }));
     h.undo();
     h.redo();
-    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
-    h.recordGeometry(mirrorGeometry(geometryOf(h.live), "h"));
+    // As the crop panel's buttons write them (useCropTool).
+    const press = (turned) => h.recordGeometry(turnEdit({ geometry: geometryOf(h.live), zoom: 1 }, turned, { width: 2200, height: 1464 }, { width: 1440, height: 860 }).geometry);
+    press(turnGeometry(geometryOf(h.live), 1));
+    expect(geometryOf(h.live).crop).toEqual({ cx: expect.closeTo(1 - OUT.cy, 12), cy: OUT.cx, w: OUT.h, h: OUT.w });
+    press(mirrorGeometry(geometryOf(h.live), "h"));
+    expect(geometryOf(h.live).crop).toEqual({ cx: expect.closeTo(OUT.cy, 12), cy: OUT.cx, w: OUT.h, h: OUT.w });
     expect(h.steps).toHaveLength(8);
     for (const { doc } of h.steps.slice(1)) {
       expect(photoOf(doc).geometry.overflow).toBe(true);
