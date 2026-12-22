@@ -21,6 +21,37 @@
 - 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
 - macOS 关闭最后一个窗口后，MCP 仍可用，但没有地方画。`add_text`、`edit_asset`、`apply_frame`、`render_collage` 和 `get_editor_capabilities` 都先看窗口在不在（`electron/agentBridge.js` 的 `requireWindow`），不在就报 `App window is not available`，不查照片、不渲染 RAW、不写文件、不登记。渲染报错或超时直接返回错误，不换一种画法再试，避免同一请求登记两个版本。
 
+### 已保存的编辑，读回来再改（RC1 P2-C8）
+
+一次编辑和成品一起存在图库里（docs/edit-document.md 第 9 节）。`get_edit_recipe` 读，`edit_asset` 的 `recipe` 交回来。
+
+- **`get_edit_recipe(asset_id)`**：成品的 id，不是原片的。返回 `{ asset_id, sources, recipe, read_only, output_changed, slice }`。
+  - `sources`：`[{ asset_id, missing, changed }]`，现在只有一个。`missing` 是原片现在读不到（不见了，或所在的盘没连上）；`changed` 是它和编辑时不是同一个文件了，读不到时为 `null`。
+  - `recipe`：存着的整个信封，原样。`read_only`：`null`，或 `{ reason, at }`，新版 App 存的、这台电脑画不了的、读不懂的；`at` 是配方里的位置。
+  - `output_changed`：成品后来被别的软件改过，配方就不是它的全部了。`slice`：切图里的哪一片 `{ index, count }`，配方是整张的。
+  - 没有配方时 `recipe: null`，`note` 说为什么，不报错；图库里没有这个 id 才报错。
+- **`edit_asset(asset_id, recipe)`**：`recipe` 是上面那个信封，或只是其中的 `doc`；和 `geometry`、`canvas`、`layers` 二选一。画在哪张上：
+  - `asset_id` 是成品、配方是它原片的：从原片重画，`rebased: true`，加 `original_asset_id`。画在成品上，同一次编辑就叠了两遍。
+  - `asset_id` 就是原片：直接画，出来的一样。
+  - 别的照片：把这次编辑套到那张上。长宽比差出 0.5% 就报错，写明两边的比例。
+  - `format`、`quality` 不给时用配方自己的。切图那一片的配方画的是整张，`note` 会说。
+- **`apply_frame` 用在有配方的成品上**：从原片重画，拿掉旧边框换上新的，保留用户加的文字和贴纸，`rebased: true`；没给的选项按新模板的。画不成时照以前那样给整张图加框，`rebased: false` 加 `reason`：原片不见了或改过、成品改过、有图或 LUT 找不到、边距和边上的字不是模板的（Agent 自己加的白边和说明就是）、它的原片自己就带边框。切图里的一片报错，给出原片的 id。没有配方的照片，调用、结果和像素都和以前一样。
+- **`show_in_app` 的 `editor`**：返回 `opened`（`editor`，什么都没打开时为 `null`）、`editing`（`original` 或 `file`）、`reason`（为什么打开的不是原片，一句话）。
+- `edit_asset`、`add_text`、`crop_assets`、`apply_frame` 都存配方；存不下时文件照常保存，结果里有 `recipe_error`。
+
+Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片之前先查，不对就报错，写明在配方的哪个位置（如 `recipe.doc.artboards[0].children[0].adjustments[0]`），什么都不写：
+
+- 大小（256 KiB）和嵌套深度；结构按 `shared/editRecipe.mjs` 的 `readRecipe`；重复的 id。照片、来源、边框实例的 id 改成 App 用的 `photo`、`s1`、`frame`，引用它们的地方一起改。
+- 图片只收 `{ kind: "file", path }`（绝对路径，图库允许显示的文件夹里的）和 `{ kind: "asset", sha1, ext }`（图库里留着的那份，内容核对过哈希）；`blob`、相对路径、不是 40 位十六进制的 `sha1` 都拒绝。`asset` 自带的 `path` 不看。
+- 配方里说的原片路径、指纹、方向一律不用，问图库要。
+- 画不出来的不会悄悄少画：还没做的调整（`exposure` 等）、第二个 LUT、贴纸上的 LUT、用户没有的 LUT 或 logo、没写大小的图片，都报错。文字缺字体、字号、颜色时按编辑器新建文字的默认值。
+- 主体后面的图层要景深：算不出来就报错；成品当初就是没有景深存的，配方会记着，那就照当初画在前面，`note` 会说。
+- 带 LUT 的 RAW 从中性渲染出发，和编辑器一样；渲染不出来就报错。
+
+渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。
+
+> 状态：2026-12-22 RC1 的第二个 PR（docs/edit-document.md 第 9 节、第 11 节 RC1）：41 tools。新增 `get_edit_recipe`；`edit_asset` 加 `recipe`；`get_asset` 多了 `edit_source`。【行为变】`apply_frame` 用在有配方的成品上是换边框，以前是在旧边框外面再加一层；以前存的成品没有配方，还是再加一层。【行为变】`show_in_app` 的 `editor` 多了 `editing` 和 `reason`，有配方的成品打开的是原片。细节见上面「已保存的编辑，读回来再改」。改了主进程，拉下来后要重启 dev。
+
 > 状态：2026-12-22 RC1 的第一个 PR（`fix/rc1-geometry`，docs/edit-document.md 第 11 节 RC1）里和这几个工具有关的：
 >
 > - `crop_assets` 的 `ratio` 模式改在主进程切，和 `rect`、转向一条路（`electron/mcp/cropGeometry.js`），sidecar 的 `create-derived` 命令删了。因此（【行为变】）：RAW、HEIC、PSD 也能按比例切，以前报错；TIFF、GIF、BMP 出 JPEG；带方向标签的 WebP 按编辑器看到的方向切；每行结果都带 `width`、`height`、`source`。

@@ -10,7 +10,7 @@
 |---|---|
 | [developer-setup.md](developer-setup.md) | 开发环境、命令、质量门（lint / 单测 / E2E / Python ruff+mypy） |
 | [../apps/desktop/features/README.md](../apps/desktop/features/README.md) | feature module 的目录形状和约定（清单、`electron/`、`renderer/`、测试和 lint 怎么找到它们）；已迁：LUT（#257）、AI 重绘（#258）、贴纸提取（#259）；清单 v2 的字段表在文末；每个功能自己的 i18n namespace |
-| [agent-native-mcp.md](agent-native-mcp.md) | 内嵌 MCP server 设计与 38 个 tool 的现状（顶部状态行持续更新） |
+| [agent-native-mcp.md](agent-native-mcp.md) | 内嵌 MCP server 设计与 41 个 tool 的现状（顶部状态行持续更新） |
 | [web-scope.md](web-scope.md) | 在线体验支持的操作、手机布局、照片和密钥的存储范围、功能取舍与验证 |
 | [settings-scope.md](settings-scope.md) | 哪些设置属于 app、哪些属于 catalog |
 | [auto-update.md](auto-update.md) | 应用内更新：去哪找新版本、每个 Mac 包的 channel、发版要传的文件、发版前怎么手动验真替换 |
