@@ -17,10 +17,14 @@ import { renderCollagePage } from "../components/collage/collageRender";
 import { GROUP_SIZE_OPTIONS, MAX_TEMPLATE_COUNT } from "../components/collage/collageBatch";
 import { FONT_OPTIONS } from "../components/editor/textState";
 import { FRAME_TEMPLATES } from "../components/editor/frameTemplates";
-import { loadLogoRegistry } from "../components/editor/render/brandLogos";
+import { exifFromItem } from "../components/editor/state/useFrameResources";
+import { frameOf } from "../components/editor/doc/frameCommands";
+import { labelledExif, loadLogoRegistry } from "../components/editor/render/brandLogos";
 import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
 import { FRAME_RATIOS, frameCameras } from "./frameOptions";
 import { saveRecipe } from "./editRecipe";
+import { readyToSave } from "./layerDocument";
+import { reframeRefusal, reframed } from "./reframe";
 import api from "../api";
 
 function loadImage(filePath) {
@@ -88,13 +92,22 @@ async function handleCollage(payload) {
   return { saved_path: savePath, template_id: template.id, width: canvas.width, height: canvas.height, asset };
 }
 
+// What a frame, or a document that may have one, is drawn with of the app's.
+async function frameContext() {
+  const [profile, logos] = await Promise.all([api.getWatermarkProfile?.().catch(() => null), loadLogoRegistry()]);
+  return { profile: profile || {}, logos };
+}
+
 // Recipe-driven edit: geometry + canvas pad/bg/scrim + text/sticker layers, as a
-// document saved by the editor's own save (editRecipe.js). The photo's pixels are
+// document saved by the editor's own save (editRecipe.js); or the whole `document`, as
+// get_edit_recipe gives one (layerDocument.js). The photo's pixels are
 // read from `pixelPath` (a RAW's rendition); the result is a version of
 // `originPath`, with its EXIF, and in the catalog, or the edit failed.
 async function handleEdit(payload) {
   const picture = await loadImage(payload.pixelPath);
-  const saved = await saveRecipe(payload, { picture, loadImage });
+  const saved = payload.document
+    ? await (await readyToSave(payload.document, payload, { picture, loadImage, ...await frameContext() })).save()
+    : await saveRecipe(payload, { picture, loadImage });
   return {
     saved_path: saved.path,
     layers: payload.textOverlay ? 1 : payload.layers?.length ?? 0,
@@ -114,16 +127,35 @@ const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch((
 // panel's commands, saved by the editor's own save (applyFrame.js). The photo's pixels are
 // read from `pixelPath` (a RAW's rendition); the result is a version of `originPath`,
 // with its EXIF, and in the catalog, or the frame failed.
+// With a `document`, the edit stored with a file made of that photo, the template goes in
+// place of the frame it has (reframe.js). What of it can't be drawn is no error then but the
+// answer, { cannot }: the file can still be framed as it is.
 async function handleFrame(payload) {
   const mine = await userFrameTemplates();
   // What is refused, before anything is loaded.
-  frameTemplateOf(payload, mine);
-  const [picture, profile, logos] = await Promise.all([
-    loadImage(payload.pixelPath),
-    api.getWatermarkProfile?.().catch(() => null),
-    loadLogoRegistry(),
-  ]);
-  const saved = await saveFrame(payload, { picture, mine, profile: profile || {}, logos });
+  const template = frameTemplateOf(payload, mine);
+  if (payload.document) return replaceFrame(payload, template);
+  const [picture, context] = await Promise.all([loadImage(payload.pixelPath), frameContext()]);
+  return frameAnswer(await saveFrame(payload, { picture, mine, ...context }));
+}
+
+async function replaceFrame(payload, template) {
+  let ready;
+  try {
+    const [picture, context] = await Promise.all([loadImage(payload.pixelPath), frameContext()]);
+    const exif = labelledExif(exifFromItem(payload.exifItem || {}), context.logos);
+    ready = await readyToSave(reframed(payload.document, template, { options: payload.options, exif }), payload, { picture, loadImage, ...context });
+  } catch (error) {
+    return { cannot: error?.message || String(error) };
+  }
+  return frameAnswer({ ...await ready.save(), template, camera: frameOf(ready.doc)?.params.mockup?.id });
+}
+
+// Whether the frame of a file saved with its edit can be replaced: { refusal }, null where it
+// can (reframe.js). `answer`: getEditRecipe's of it.
+const handleReframe = async ({ answer }) => ({ refusal: reframeRefusal(answer, { capabilities: api.capabilities }) });
+
+function frameAnswer(saved) {
   return {
     saved_path: saved.path, template_id: saved.template.id, camera: saved.camera,
     width: saved.width, height: saved.height, asset: saved.asset, route: saved.route, smaller: saved.smaller,
@@ -171,6 +203,7 @@ const HANDLERS = {
   edit: handleEdit,
   frame: handleFrame,
   frameCheck: handleFrameCheck,
+  reframe: handleReframe,
   capabilities: handleCapabilities,
   // open_view is injected via deps at registration time
 };

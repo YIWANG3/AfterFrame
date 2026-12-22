@@ -1,0 +1,325 @@
+// A whole document drawn for an agent (layerDocument.js) and a frame put in place of another
+// (reframe.js), by the bridge's own messages: edit_asset's `recipe` and apply_frame's on a file
+// saved with its edit. What may be handed in is electron/mcp/givenRecipe.test.js's; what is
+// asked for when, editAgain.test.js's; the pictures that come out, e2e 219's.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
+import { storedDoc } from "../../shared/editRecipe.mjs";
+import { recorder } from "../components/editor/render/testing/recordingContext";
+import { createDefaultLayer } from "../components/editor/textState";
+
+const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
+const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], depth: null, can: {}, lut: null, loads: [] }));
+vi.mock("../api", () => ({
+  default: {
+    onAgentRender: (handler) => { io.handler = handler; return () => {}; },
+    sendAgentRenderResult: (_id, result) => { io.reply = result; },
+    has: (name) => ["processAndSave", "fileVersion", "prepareEditRecipe", "computeDepth"].includes(name),
+    can: (name) => io.can[name] !== false,
+    capabilities: null,
+    computeDepth: async (request) => { io.calls.push(["computeDepth", request]); return io.depth(request); },
+    prepareEditRecipe: async (request) => {
+      const { version: _version, pixelPath: _pixelPath, ...source } = request.source;
+      return { doc: storedDoc(request.doc, { source: { ...source, fingerprint: PRINT } }), reason: null };
+    },
+    fileVersion: async () => "v1",
+    processAndSave: async (args) => {
+      io.calls.push(["processAndSave", args]);
+      return { path: args.savePath, width: 600, height: 400, fingerprint: PRINT };
+    },
+    saveImage: async (...args) => { io.calls.push(["saveImage", ...args]); return { path: args[0], fingerprint: PRINT }; },
+    listFrameTemplates: async () => [],
+    quickRegister: async (path, origin, { editRecipe }) => {
+      io.calls.push(["quickRegister", path, origin, editRecipe]);
+      return { asset_id: "new", image_path: path, edit_recipe: { stored: true } };
+    },
+  },
+}));
+vi.mock("../components/editor/render/brandLogos", async (original) => ({ ...(await original()), loadLogoRegistry: async () => null }));
+vi.mock("../components/editor/render/encodeCanvas", () => ({ encodeCanvas: async () => new Uint8Array([1]) }));
+vi.mock("../../features/lut/renderer/lut/lutPool", () => ({
+  fullSizeParallelism: () => 1,
+  gradeCanvas: async (source, id, strength, options) => {
+    io.calls.push(["gradeCanvas", id, strength, !!options?.save]);
+    if (io.lut) throw io.lut;
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, { width: source.width, height: source.height });
+    return canvas;
+  },
+}));
+
+const PICTURE = { width: 1200, height: 800 };
+class Picture {
+  naturalWidth = PICTURE.width;
+  naturalHeight = PICTURE.height;
+  width = PICTURE.width;
+  height = PICTURE.height;
+  complete = true;
+  decode = async () => {};
+  set src(value) {
+    this.url = decodeURIComponent(value);
+    io.loads.push(this.url);
+    queueMicrotask(() => (this.url.includes("gone") ? this.onerror?.() : this.onload?.()));
+  }
+  get src() { return this.url; }
+}
+
+const { registerRenderBridge } = await import("./renderBridge");
+const { TEXT_DEFAULTS } = await import("./layerDocument");
+registerRenderBridge();
+
+beforeEach(() => {
+  vi.stubGlobal("Image", Picture);
+  vi.stubGlobal("document", recorder().document);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  Object.assign(io, {
+    calls: [], reply: null, can: {}, lut: null, loads: [],
+    depth: async () => ({ outputPath: "/cache/depth.png", srcW: 1200, srcH: 800, renditionKey: "r", modelKey: "m" }),
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const PHOTO = { pixelPath: "/photos/a.jpg", originPath: "/photos/a.jpg", assetId: "7", source: "original", version: "v1" };
+const calls = (name) => io.calls.filter(([call]) => call === name).map(([, ...args]) => args);
+async function ask(kind, payload) {
+  io.calls = [];
+  await io.handler({ requestId: 1, kind, payload: { savePath: `/out/${kind}.jpg`, ...PHOTO, ...payload } });
+  return io.reply;
+}
+// The recipe stored with the last file.
+const stored = () => calls("quickRegister").at(-1)[2];
+const at = (doc, id) => findNode(doc, id).node;
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+const CAPTION = { type: "text", text: "AFTERFRAME", x: 0.35, y: 0.5, size: 0.05 };
+const EDIT = { geometry: { crop: { x: 0.1, y: 0.1, w: 0.6, h: 0.6 }, quarter_turns: 1, free_angle: 3 }, canvas: { pad: { bottom: 0.2 } }, layers: [CAPTION, { ...CAPTION, text: "margin", y: 0.95 }] };
+
+// The document of an edit_asset, as it was stored with the file.
+async function edited(recipe = EDIT) {
+  await ask("edit", recipe);
+  return copy(stored().doc);
+}
+// And one with a frame on.
+async function framed(templateId = "bar-id", options) {
+  await ask("frame", { templateId, options });
+  return copy(stored().doc);
+}
+
+describe("a document handed back", () => {
+  it("is drawn as the edit it was read of, to the call, and stored as the same", async () => {
+    const drawn = [];
+    const record = () => { const { document, log } = recorder(); drawn.push(log); vi.stubGlobal("document", document); };
+    record();
+    const doc = await edited();
+    const first = { ...io.reply };
+    record();
+    const again = await ask("edit", { document: doc });
+    expect(again).toMatchObject({ width: first.width, height: first.height, route: "canvas", recipe: { stored: true } });
+    expect(stored().doc).toEqual(doc);
+    // The canvas the file is of: the last the photo is drawn on, whatever came before it.
+    const words = (log) => log.filter(([, call]) => ["fillText", "strokeText", "font", "rotate"].includes(call)).map(([, ...call]) => call);
+    expect(words(drawn[1])).toEqual(words(drawn[0]));
+    expect(words(drawn[0]).filter(([call, text]) => call === "fillText" && text).length).toBeGreaterThan(0);
+  });
+
+  it("goes the main process's way where the edit is a cut alone", async () => {
+    const doc = await edited({ geometry: { crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } } });
+    const [[first]] = calls("processAndSave");
+    expect((await ask("edit", { document: doc })).route).toBe("sharp");
+    expect(calls("processAndSave")[0][0]).toEqual(first);
+  });
+
+  it("is a version of the photo it is drawn on, made from the file it was read of", async () => {
+    const doc = await edited();
+    await ask("edit", { ...PHOTO, assetId: "8", originPath: "/photos/b.jpg", pixelPath: "/photos/b.jpg", document: doc, derivedFrom: "out" });
+    expect(calls("quickRegister")[0].slice(0, 2)).toEqual(["/out/edit.jpg", "/photos/b.jpg"]);
+    expect(stored().doc.sources.s1).toMatchObject({ assetId: "8", path: "/photos/b.jpg" });
+    expect(stored().provenance).toMatchObject({ via: "agent", derivedFrom: "out" });
+  });
+
+  it("on a photo of another shape is an error with both, and one a hair apart is held to it", async () => {
+    const doc = await edited();
+    const other = copy(doc);
+    other.sources.s1.s1Aspect = 0.75;
+    expect((await ask("edit", { document: other })).error).toBe("The recipe is of a photo 0.750 wide to its height, and this one is 1.500 (1200 × 800). Nothing was saved.");
+    expect(io.calls).toEqual([]);
+    const near = copy(doc);
+    near.sources.s1.s1Aspect = 1.503;
+    expect((await ask("edit", { document: near })).error).toBe(undefined);
+    expect(stored().doc.sources.s1.s1Aspect).toBe(1.5);
+  });
+
+  it("of a RAW's neutral render says so", async () => {
+    const doc = await edited();
+    await ask("edit", { document: doc, source: "full-render", neutral: true, originPath: "/photos/a.dng" });
+    expect(stored().doc.sources.s1.rendition).toBe("raw-neutral");
+  });
+});
+
+describe("what a document is drawn with", () => {
+  it("a text says no font, size or colour: a new one's of the editor, and no more is filled in", async () => {
+    const { fontFamily, fontSize, align, fillColor, strokeColor, bgColor } = createDefaultLayer();
+    expect(TEXT_DEFAULTS).toEqual({ fontFamily, fontSize, align, fillColor, strokeColor, bgColor });
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    at(doc, "photo").children = [
+      createTextLayer({ id: "bare", text: "new", anchor: { u: 0.5, v: 0.5 } }),
+      createTextLayer({ id: "own", text: "own", anchor: { u: 0.5, v: 0.6 }, fontFamily: "Inter", fontSize: 30 }),
+    ];
+    await ask("edit", { document: doc });
+    expect(at(stored().doc, "bare")).toMatchObject(TEXT_DEFAULTS);
+    expect(at(stored().doc, "bare")).not.toHaveProperty("fontWeight");
+    expect(at(stored().doc, "own")).toMatchObject({ fontFamily: "Inter", fontSize: 30, align: "center" });
+  });
+
+  it("a picture that can't be loaded is an error, and nothing is written", async () => {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    at(doc, "photo").children.push(createImageLayer({ id: "star", anchor: { u: 0.5, v: 0.5 }, scale: 0.2, source: { kind: "file", path: "/gone.png" } }));
+    expect((await ask("edit", { document: doc })).error).toBe("could not load image: /gone.png");
+    expect(io.calls).toEqual([]);
+  });
+
+  it("a LUT grades the file at its strength, and one that fails is an error", async () => {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    at(doc, "photo").adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k", name: "K", hash: null, input: "display" } }];
+    expect((await ask("edit", { document: doc })).error).toBe(undefined);
+    // The preview the frame's colours are of, whole; then the file.
+    expect(calls("gradeCanvas")).toEqual([["k", 1, false], ["k", 0.7, true]]);
+    io.lut = new Error("unreadable");
+    expect((await ask("edit", { document: doc })).error).toBe("unreadable");
+    expect(calls("saveImage")).toEqual([]);
+  });
+
+  describe("a layer behind the subject", () => {
+    const behind = async () => {
+      const doc = await edited({ geometry: {}, layers: [CAPTION] });
+      const photo = at(doc, "photo");
+      photo.masks = [{ id: "depth", kind: "depth", v: 1, feather: 0.08, model: null }];
+      photo.children[0].occlusion = { mask: "depth", invert: false, z: 0.4 };
+      return doc;
+    };
+
+    it("has the photo's depth worked out, and says of which picture", async () => {
+      expect((await ask("edit", { document: await behind() })).error).toBe(undefined);
+      expect(calls("computeDepth")).toEqual([[{ sourcePath: PHOTO.pixelPath }]]);
+      expect(stored().render.maskKeys).toEqual({ s1: { renditionKey: "r", modelKey: "m" } });
+    });
+
+    it("is an error where that can't be, and is not drawn in front instead", async () => {
+      const doc = await behind();
+      const why = "A layer is behind the photo's subject, and how deep the photo is cannot be worked out";
+      io.depth = async () => { throw new Error("no model"); };
+      expect((await ask("edit", { document: doc })).error).toBe(`${why}: no model`);
+      io.depth = async () => ({ outputPath: null });
+      expect((await ask("edit", { document: doc })).error).toBe(`${why}. Nothing was saved.`);
+      // Of another photo: the file was written over meanwhile.
+      io.depth = async () => ({ outputPath: "/cache/depth.png", srcW: 800, srcH: 1200 });
+      expect((await ask("edit", { document: doc })).error).toBe(`${why}. Nothing was saved.`);
+      io.can = { depth: false };
+      expect((await ask("edit", { document: doc })).error).toBe(`${why} on this computer. Nothing was saved.`);
+      expect(calls("saveImage")).toEqual([]);
+    });
+
+    it("is drawn in front where the file it is of was", async () => {
+      io.can = { depth: false };
+      expect((await ask("edit", { document: await behind(), needsDepth: false })).error).toBe(undefined);
+      expect(calls("computeDepth")).toEqual([]);
+      expect(stored().render.maskKeys).toBe(null);
+    });
+
+    it("needs none where it is hidden", async () => {
+      const doc = await behind();
+      at(doc, "photo").children[0].visible = false;
+      expect((await ask("edit", { document: doc })).error).toBe(undefined);
+      expect(calls("computeDepth")).toEqual([]);
+    });
+  });
+});
+
+describe("another frame in place of the one a file has", () => {
+  const instances = (doc) => doc.artboards[0].children.filter(({ type }) => type === "instance");
+
+  it("is the frame a photo is given, whatever the one before", async () => {
+    const plain = await framed("border-stack");
+    const from = await framed("bar-id", { ratio: "1:1", background: "#123456" });
+    const reply = await ask("frame", { templateId: "border-stack", document: from });
+    expect(reply).toMatchObject({ template_id: "border-stack", recipe: { stored: true } });
+    // The ratio and the colour of the one before are not the new one's.
+    expect(stored().doc).toEqual(plain);
+    expect(instances(stored().doc).map(({ component }) => component)).toEqual(["builtin:border-stack@1"]);
+  });
+
+  it("takes the options that are given", async () => {
+    const from = await framed("bar-id");
+    await ask("frame", { templateId: "border-stack", document: from, options: { ratio: "1:1" } });
+    expect(stored().doc.artboards[0].size.aspect).not.toBe(null);
+  });
+
+  it("keeps the edit's own layers and what was placed beside the photo", async () => {
+    const from = await framed("bar-id");
+    at(from, "photo").children.push(createTextLayer({ ...TEXT_DEFAULTS, id: "mine", text: "TOKYO", anchor: { u: 0.5, v: 0.5 } }));
+    from.artboards[0].children.push(createTextLayer({ ...TEXT_DEFAULTS, id: "sign", text: "me", place: { h: { edge: "left", d: 0 }, v: { edge: "bottom", d: 0 }, of: "parent" } }));
+    await ask("frame", { templateId: "border-stack", document: from });
+    expect(at(stored().doc, "mine").text).toBe("TOKYO");
+    expect(at(stored().doc, "sign").text).toBe("me");
+  });
+
+  it("the same template goes on without what the user took out of it, or that would be there twice", async () => {
+    const from = await framed("bar-id");
+    instances(from)[0].detached = ["model"];
+    await ask("frame", { templateId: "bar-id", document: from });
+    expect(instances(stored().doc)[0].detached).toEqual(["model"]);
+    await ask("frame", { templateId: "border-stack", document: from });
+    expect(instances(stored().doc)[0]).not.toHaveProperty("detached");
+  });
+
+  it("that can't be drawn is an answer and no error, and nothing is written; one that isn't saved is an error", async () => {
+    const from = await framed("bar-id");
+    at(from, "photo").children.push(createImageLayer({ id: "star", anchor: { u: 0.5, v: 0.5 }, scale: 0.2, source: { kind: "file", path: "/gone.png" } }));
+    expect(await ask("frame", { templateId: "border-stack", document: from })).toEqual({ cannot: "could not load image: /gone.png" });
+    expect(io.calls).toEqual([]);
+    expect((await ask("frame", { templateId: "no-such", document: from })).error).toMatch(/^unknown frame template/);
+  });
+});
+
+describe("whether a file's frame can be replaced", () => {
+  const answerOf = (doc, patch) => ({
+    assetId: "out", doc, readOnly: null, missing: [], lut: null,
+    recipe: { kind: "afterframe.edit-recipe", v: 1, doc, file: { format: "jpeg", quality: 92, width: 1, height: 1, slice: null, fingerprint: PRINT }, render: { route: "canvas", app: "0", maskKeys: null }, provenance: { via: "agent" }, assets: [] },
+    source: { assetId: "7", state: "present", changed: false }, output: { version: "1", changed: false }, ...patch,
+  });
+  const refusal = async (doc, patch) => (await ask("reframe", { answer: answerOf(doc, patch) })).refusal;
+
+  it("is where it has a template's, or no margins at all", async () => {
+    expect(await refusal(await framed())).toBe(null);
+    expect(await refusal(await edited({ geometry: { quarter_turns: 1 }, layers: [CAPTION] }))).toBe(null);
+  });
+
+  it("is not where the margins, or what is in them, are the user's own", async () => {
+    expect(await refusal(await edited())).toBe("ownMargins");
+    // Empty ones, too.
+    expect(await refusal(await edited({ canvas: { pad: { bottom: 0.2 } } }))).toBe("ownMargins");
+    const placed = await edited({ geometry: {}, layers: [CAPTION] });
+    placed.artboards[0].size.aspect = "1:1";
+    expect(await refusal(placed)).toBe("ownMargins");
+    placed.artboards[0].size.aspect = null;
+    placed.artboards[0].children.push(createTextLayer({ ...TEXT_DEFAULTS, id: "sign", text: "me", place: { h: { edge: "left", d: 0 }, v: { edge: "bottom", d: 0 }, of: "parent" } }));
+    expect(await refusal(placed)).toBe("ownMargins");
+  });
+
+  it("is not where the editor wouldn't open the original, or not draw all of it", async () => {
+    const doc = await framed();
+    expect(await refusal(doc, { source: null })).toBe("notInLibrary");
+    expect(await refusal(doc, { source: { state: "missing", changed: null } })).toBe("missing");
+    expect(await refusal(doc, { source: { state: "present", changed: true } })).toBe("sourceChanged");
+    expect(await refusal(doc, { output: { version: "2", changed: true } })).toBe("outputChanged");
+    expect(await refusal(doc, { readOnly: { reason: "newer-recipe", at: "v" } })).toBe("newer");
+    expect(await refusal(doc, { missing: [{}] })).toBe("pictures");
+    expect(await refusal(doc, { lut: { state: "missing" } })).toBe("lut");
+    expect(await refusal(doc, { lut: { state: "changed" } })).toBe("lut");
+    expect(await refusal(doc, { lut: { state: "same" } })).toBe(null);
+  });
+});

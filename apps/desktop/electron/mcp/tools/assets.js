@@ -184,7 +184,9 @@ module.exports = (ctx) => {
         "RAW is cut from the picture the editor edits it from (the first time may take seconds while the RAW " +
         "is rendered), paired with the RAW and the first of a version stack of its own, as an edit the editor saves " +
         "of a RAW is; each result has its width and height, and says what it was cut from (source: original, hd, " +
-        "full-render or transcode).",
+        "full-render or transcode). The crop is stored with each result, to be changed later (get_edit_recipe); " +
+        "recipe_error says why where it could not be. A file that is an edit itself is cut as the picture it is: to crop " +
+        "the photo under its text and frame, change its recipe instead (edit_asset recipe).",
       inputSchema: {
         type: "object",
         properties: {

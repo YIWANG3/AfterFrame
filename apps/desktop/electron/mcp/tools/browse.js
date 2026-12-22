@@ -2,6 +2,7 @@
 // Shape and ctx: see tools/index.js.
 
 const fs = require("node:fs");
+const { readOnlyKind, readRecipe } = require("../../../shared/editRecipe.mjs");
 const { asksForMissing, ANY_OF_ARG, EXCLUDE_ARG, ONE_OR_MANY, compactAsset, facetFiltersFrom, nearToBounds, sweepIfAskingForMissing, withLiveSources } = require("./shared");
 
 const VIEW_MAX_ASSETS = 8;
@@ -13,7 +14,7 @@ const STATS_SECTIONS = ["overview", "gear", "exposure", "orientation", "formats"
 const FIND_KEYWORD_MAX = 500;
 
 module.exports = (ctx) => {
-  const { commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
+  const { deps, commands, port, requireCatalog, rememberPreview, resolvePreviewPaths, sharp } = ctx;
   return [
     {
       name: "get_catalog_info",
@@ -191,7 +192,9 @@ module.exports = (ctx) => {
       description:
         "Full detail for one asset by id: complete EXIF metadata, RAW match status and candidates, " +
         "version siblings in its resource set (crops, AI repaints), duplicates, effective location " +
-        "(GPS or AI-resolved) and AI-repaint history.",
+        "(GPS or AI-resolved) and AI-repaint history. edit_source is there for a file that was saved with its edit: the " +
+        "photo it was made from (asset_id, null while that is not in the library; name), and slice, which panel of a " +
+        "split photo it is (index from 0, count) or null. Read the edit itself with get_edit_recipe.",
       inputSchema: {
         type: "object",
         properties: { asset_id: { type: "string" } },
@@ -211,6 +214,47 @@ module.exports = (ctx) => {
           ...detail,
           location: location || null,
           repaint_history: repaintHistory?.length ? repaintHistory : undefined,
+        };
+      },
+    },
+    {
+      name: "get_edit_recipe",
+      effect: "read",
+      description:
+        "The edit a file was saved with: the crop, text, stickers, frame, LUT and margins, as a recipe to change and " +
+        "hand back to edit_asset. For files saved with Save As, Save All or Split, and by edit_asset, add_text, " +
+        "crop_assets and apply_frame. asset_id is the saved file's, not its original's. Returns sources (the photo it " +
+        "was made from: asset_id; missing: its file can't be read now; changed: it is another file than was edited), " +
+        "recipe, read_only (null, or the reason and where in the recipe it is, for one this app or this computer can't " +
+        "draw: don't hand that back), output_changed (another program has changed the file since, so the recipe is not " +
+        "all that is in it) and slice (which panel of a split photo it is, or null; the recipe is of the whole " +
+        "picture). With no recipe, recipe is null and note says why.",
+      inputSchema: {
+        type: "object",
+        properties: { asset_id: { type: "string", description: "The saved file's" } },
+        required: ["asset_id"],
+      },
+      async handler(args) {
+        requireCatalog();
+        const assetId = String(args.asset_id);
+        const answer = await deps.getEditRecipe(assetId);
+        if (!answer) {
+          await commands.assetDetail({ assetId }); // of an id that is no asset's, an error
+          return {
+            asset_id: assetId, sources: [], recipe: null, read_only: null, output_changed: false, slice: null,
+            note: "This file has no edit stored: it is a photo as it was imported, a collage or an AI repaint, or it was saved before edits were stored, or as a file that can't have one.",
+          };
+        }
+        const { recipe, source, output } = answer;
+        const readOnly = answer.readOnly ?? readRecipe(recipe, { capabilities: deps.capabilities() }).readOnly;
+        const was = recipe?.doc?.sources?.s1?.assetId ?? null;
+        return {
+          asset_id: assetId,
+          sources: [{ asset_id: source?.assetId ?? was, missing: source?.state !== "present", changed: source?.changed ?? null }],
+          recipe,
+          read_only: readOnly && { reason: `${readOnlyKind(readOnly)} (${readOnly.code})`, at: readOnly.at },
+          output_changed: output.changed,
+          slice: recipe?.file?.slice ?? null,
         };
       },
     },

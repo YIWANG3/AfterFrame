@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
+const { createEditAgain, encodeOf } = require("../editAgain");
 const { nameSuffix, recipeErrorOf, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
@@ -28,8 +29,12 @@ async function inCatalogOrRemoved(savePath, ask) {
   }
 }
 
+// What a frame's words are read from.
+const exifItemOf = (detail) => ({ image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata });
+
 module.exports = (ctx) => {
-  const { deps, commands, port, requireCatalog, rememberPreview, withRawHdPreviews, derivedOutputDir, editSourceFor } = ctx;
+  const { deps, commands, port, requireCatalog, rememberPreview, withRawHdPreviews, derivedOutputDir, editSourceFor, readGivenRecipe } = ctx;
+  const { photoOfRecipe, toReframe } = createEditAgain({ commands, deps });
 
   // First in every tool here: without a window nothing is drawn, and a RAW must not be
   // rendered for seconds before that is said. There is no other drawing to fall back on.
@@ -43,32 +48,35 @@ module.exports = (ctx) => {
   // result: { source, source_error? }. A HEIC, PSD or TIFF drawn on a canvas is
   // drawn from the JPEG the app makes of it (media/protocol.js serves that), as
   // crop_assets says of its own: "transcode". The main process's save reads the file.
-  const pixelsOf = async (detail) => (editSourceFor ? editSourceFor(detail) : { path: detail.image_path, source: "original" });
+  // `neutral`: a RAW's neutral render (server.js), for an edit made on it.
+  const pixelsOf = async (detail, { neutral = false } = {}) => (editSourceFor ? editSourceFor(detail, { neutral }) : { path: detail.image_path, source: "original" });
+  // What the renderer is told of the photo it draws on, and of what is read of it.
+  const photoFor = (detail, assetId, edit) => ({
+    pixelPath: edit.path,
+    source: edit.source,
+    version: edit.version ?? null,
+    originPath: detail.image_path,
+    assetId: detail.asset_id ?? assetId,
+    ...(edit.neutral ? { neutral: true } : null),
+  });
   const sourceOf = (edit, out) => ({
     source: edit.source === "original" && TRANSCODE_RE.test(String(edit.path)) && out?.route !== "sharp" ? "transcode" : edit.source,
     ...(edit.error ? { source_error: edit.error } : null),
   });
 
-  async function renderEdit(assetId, recipe, format) {
-    const detail = await commands.assetDetail({ assetId });
+  // `detail`: the asset's, where it is known.
+  async function renderEdit(assetId, recipe, { format, detail: known = null, neutral = false } = {}) {
+    const detail = known ?? await commands.assetDetail({ assetId });
     if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
     // Resolve the pixels before the renderer's timeout starts: a RAW's
     // first render takes seconds. Register against the asset's own file.
-    const edit = await pixelsOf(detail);
+    const edit = await pixelsOf(detail, { neutral });
     const stem = path.parse(detail.image_path).name;
     const name = recipe.textOverlay
       ? `${stem}_text_${randomUUID().slice(0, 8)}.${exportExtension(detail.image_path)}`
-      : `${stem}_edit_${nameSuffix()}.${format === "png" ? "png" : "jpg"}`;
+      : `${stem}_edit_${nameSuffix()}.${["png", "webp"].includes(format) ? format : "jpg"}`;
     const savePath = path.join(derivedOutputDir(), name);
-    const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
-      pixelPath: edit.path,
-      source: edit.source,
-      version: edit.version ?? null,
-      originPath: detail.image_path,
-      assetId: detail.asset_id ?? assetId,
-      savePath,
-      ...recipe,
-    }));
+    const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", { ...photoFor(detail, assetId, edit), savePath, ...recipe }));
     // add_text has always returned the catalog's canonical path, even
     // when its derived directory is reached through a symlink.
     const file = recipe.textOverlay ? out.asset?.image_path ?? out.saved_path : out.saved_path;
@@ -87,6 +95,56 @@ module.exports = (ctx) => {
       ...sourceOf(edit, out),
       ...recipeErrorOf(out.recipe),
     };
+  }
+
+  // edit_asset's `recipe`: the whole edit, drawn on the asset it is given with, or on that
+  // one's original where the recipe is of it (editAgain.js).
+  async function renderRecipe(args) {
+    const assetId = String(args.asset_id);
+    const given = await readGivenRecipe(args.recipe);
+    const { format, quality } = encodeOf(args, given.encode);
+    const { detail, isRebased, note } = await photoOfRecipe(assetId, given.photoId);
+    const photoId = isRebased ? String(detail.asset_id) : assetId;
+    const made = await renderEdit(photoId, {
+      document: given.doc,
+      needsDepth: given.needsDepth,
+      exifItem: exifItemOf(detail),
+      ...(isRebased ? { derivedFrom: assetId } : null),
+      quality,
+    }, { format, detail, neutral: given.isNeutral });
+    const notes = [note, given.note].filter(Boolean).join(" ");
+    return {
+      ...made,
+      ...(isRebased ? { source_asset_id: assetId, original_asset_id: photoId, rebased: true } : null),
+      ...(notes ? { note: notes } : null),
+    };
+  }
+
+  // apply_frame on one photo: { edit, out }, the pixels it was drawn of and the renderer's
+  // answer. `again`: what that is told of an edit it draws anew (editAgain.js toReframe).
+  async function renderFrame(assetId, detail, edit, asked, again = null) {
+    const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
+    const savePath = path.join(derivedOutputDir(), `${stem}_frame_${nameSuffix()}.jpg`);
+    return inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
+      ...photoFor(detail, assetId, edit), exifItem: exifItemOf(detail), savePath, ...asked, ...again,
+    }));
+  }
+
+  // The same on a file saved with its edit: on its original, in place of the frame it has.
+  // { edit, out, said }, or { said } where it can't be, for the file to be framed as it is.
+  async function replaceFrame(assetId, again, asked) {
+    const asItIs = (why) => ({ said: { rebased: false, reason: `Framed as the picture it is, with all that is on it: ${why.replace(/\.?( Nothing was saved\.)?$/, "")}.` } });
+    if (again.reason) return asItIs(again.reason);
+    const { original, edit: { neutral, ...document } } = again;
+    let edit;
+    try {
+      edit = await pixelsOf(original, { neutral });
+    } catch (error) {
+      return asItIs(error.message);
+    }
+    const originalId = String(original.asset_id);
+    const out = await renderFrame(originalId, original, edit, asked, document);
+    return out.cannot ? asItIs(out.cannot) : { edit, out, said: { original_asset_id: originalId, rebased: true } };
   }
 
   return [
@@ -200,7 +258,9 @@ module.exports = (ctx) => {
         "Add one text block to a new version of a photo. The block center (x,y) uses fractions of the upright " +
         "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. Drawn by edit_asset's text " +
         "renderer; a JPEG, PNG or WebP stays one, other formats are saved as JPEG. Handles CJK. " +
-        "Requires the app window to be open.",
+        "The edit is stored with the result (get_edit_recipe reads it; recipe_error says why where it could not be). To " +
+        "change words that are on a file already, don't write over them: change its recipe (edit_asset recipe). " +
+        "Requires the app window to be open: without one it is an error, and nothing is read.",
       inputSchema: {
         type: "object",
         properties: {
@@ -254,7 +314,14 @@ module.exports = (ctx) => {
         "large as it can be, same shape, and says so (smaller: the width and height it saved). " +
         "Non-destructive: the result is a new derived version in the original's version stack (a RAW's is paired with " +
         "the RAW, with its EXIF, and heads a stack of its own); a file that could not be registered in the catalog is an " +
-        "error, and removed. " +
+        "error, and removed. The edit is stored with the result, to be changed later: get_edit_recipe reads it, and " +
+        "recipe_error says why where it could not be stored (the file is saved all the same). " +
+        "Two ways to say the edit: geometry, canvas and layers, as above; or recipe, the whole of it. To change an edit " +
+        "that was saved (its words, the crop, a layer, the frame), read it with get_edit_recipe, change what is to be " +
+        "another in the recipe you got, and pass that. Which asset_id goes with it: the file you read the recipe of (it " +
+        "is drawn again on that file's original, and the result says rebased: true and original_asset_id), or the original " +
+        "itself; both come out the same. With another photo's asset_id the edit is put on that photo, which must be of the " +
+        "same shape. What can't be drawn as the recipe says is an error that says where in it, and nothing is saved. " +
         "Requires the app window to be open. For a plain crop use crop_assets; for a single text block use add_text (size relative to height).",
       inputSchema: {
         type: "object",
@@ -314,8 +381,15 @@ module.exports = (ctx) => {
             description: "Overlay layers: on the photo in the order given, those in a margin over them. type 'text': {text, x, y, size, font, color, align, bold, italic, rotation, opacity, outline{width,color}, glow{radius,color,opacity}, shadow{x,y,blur,color,opacity}}. type 'sticker': {path, x, y, scale, rotation, opacity}",
             items: { type: "object" },
           },
-          format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg" },
-          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}; a PNG has none` },
+          recipe: {
+            type: "object",
+            description: "The whole edit, in place of geometry, canvas and layers: get_edit_recipe's `recipe` as you got it but for " +
+              "what you changed, or the `doc` in it alone. Start from one that was read; don't write one from nothing. New " +
+              "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
+              "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has",
+          },
+          format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg; with a recipe, what its file is" },
+          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}, or with a recipe its file's; a PNG has none` },
         },
         required: ["asset_id"],
       },
@@ -323,7 +397,11 @@ module.exports = (ctx) => {
         requireCatalog();
         requireRenderer();
         const { geometry, canvas, layers } = args;
-        if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
+        if (args.recipe !== undefined) {
+          if (geometry || canvas || layers) throw new Error("A recipe is the whole edit: pass it without geometry, canvas and layers.");
+          return renderRecipe(args);
+        }
+        if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers, or a recipe.");
         const quality = qualityOf(args.quality);
         // What the renderer refuses, before the pixels are read: a RAW's first render
         // takes seconds.
@@ -331,7 +409,7 @@ module.exports = (ctx) => {
         if (refused) throw new Error(refused);
         return renderEdit(String(args.asset_id), {
           geometry: geometry || {}, canvas: canvas || {}, layers: layers || [], quality,
-        }, args.format);
+        }, { format: args.format === "png" ? "png" : "jpeg" });
       },
     },
     {
@@ -357,7 +435,14 @@ module.exports = (ctx) => {
         "Past what a canvas can draw (16384 × 16384 pixels in all, or 65535 px along an edge) the result is drawn as " +
         "large as it can be, same shape, and says so (smaller: the width and height it saved). " +
         "Non-destructive: each result is a new derived version (a RAW's is paired with the RAW, with its EXIF); a file " +
-        "that could not be registered in the catalog is an error, and removed. Requires the app window to be open.",
+        "that could not be registered in the catalog is an error, and removed. " +
+        "On a file that was saved with its edit (get_asset edit_source), pass that file: the frame goes in place of the " +
+        "one it has, drawn again on the original with the edit's own text and stickers, and the result, filed with the " +
+        "original, says rebased: true and original_asset_id. Options not given are the new template's, not the old " +
+        "frame's. Where that can't be, or the margins are no template's, the picture is framed as it is, around " +
+        "whatever frame it has: rebased: false, and reason. One panel of a split photo is an error that names the " +
+        "original to frame. The edit is stored with each result (get_edit_recipe; recipe_error says why where it could " +
+        "not be). Requires the app window to be open.",
       inputSchema: {
         type: "object",
         properties: {
@@ -389,30 +474,22 @@ module.exports = (ctx) => {
         const refused = await deps.askRenderer("frameCheck", { templateId: String(args.template), options })
           .then(() => null, (error) => error.message);
         if (refused) return { template: args.template, results: ids.map((id) => ({ source_asset_id: id, error: refused })) };
-        const derivedDir = derivedOutputDir();
+        const asked = { templateId: String(args.template), options, quality };
         const results = [];
         for (const id of ids) {
           try {
             const detail = await commands.assetDetail({ assetId: id });
             if (!detail?.image_path) throw new Error("no file path for asset");
-            const edit = await pixelsOf(detail);
-            const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
-            const savePath = path.join(derivedDir, `${stem}_frame_${nameSuffix()}.jpg`);
-            const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
-              pixelPath: edit.path,
-              source: edit.source,
-              version: edit.version ?? null,
-              originPath: detail.image_path,
-              assetId: detail.asset_id ?? id,
-              templateId: String(args.template),
-              exifItem: { image_metadata: detail.image_metadata, raw_metadata: detail.raw_metadata },
-              savePath,
-              options,
-              quality,
-            }));
+            const again = await toReframe(id, detail);
+            let { edit, out, said } = again ? await replaceFrame(id, again, asked) : {};
+            if (!out) {
+              edit = await pixelsOf(detail);
+              out = await renderFrame(id, detail, edit, asked);
+            }
             rememberPreview(out.asset?.asset_id, null, null);
             results.push({
               source_asset_id: id,
+              ...said,
               new_asset_id: out.asset?.asset_id,
               camera: out.camera,
               width: out.width,
