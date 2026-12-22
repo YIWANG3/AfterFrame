@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drawLayersOnCanvas, layerDrawer, lineBaselines, loadLayerFonts, TEXT_RENDERING } from "./drawLayers";
+import { drawLayersOnCanvas, layerDrawer, lineBaselines, loadLayerFonts, missingFonts, TEXT_RENDERING } from "./drawLayers";
+import { loadSystemFontFamilies } from "../fontFamilies";
 import { createDefaultLayer, createOverlayLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
 
@@ -121,6 +122,40 @@ describe("layerDrawer", () => {
     expect(pictures).toHaveLength(1);
     expect(drawn).toContain(pictures[0]);
     expect(cache.size).toBe(0);
+  });
+});
+
+describe("what is drawn without", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const text = (fontFamily, id = fontFamily) => ({ ...createDefaultLayer({ text: "a", fontFamily }), id });
+  const sticker = (id, stickerPath) => ({ id, type: "sticker", stickerPath, x: 0.5, y: 0.5, scale: 0.1 });
+
+  it("names each sticker whose picture is not there once, however often it is drawn", () => {
+    const r = recorder();
+    vi.stubGlobal("document", r.document);
+    const unreadable = { complete: true, naturalWidth: 0 };
+    const drawer = layerDrawer(new Map([["/cat.png", r.picture("cat", 300, 100)], ["/broken.png", unreadable], ["/late.png", { complete: false, naturalWidth: 0 }]]));
+    expect(drawer.missing()).toEqual({ stickers: [], fonts: [] });
+    const layers = [sticker("cat", "/cat.png"), sticker("broken", "/broken.png"), sticker("late", "/late.png"), sticker("gone", "/gone.png"), text("Inter")];
+    const ctx = document.createElement("canvas").getContext("2d");
+    for (let strip = 0; strip < 2; strip += 1) drawer.drawLayersToCtx(ctx, 400, 200, layers);
+    expect(drawer.missing()).toEqual({ stickers: ["broken", "late", "gone"], fonts: [] });
+    expect(r.log.filter(([, method, name]) => method === "drawImage" && name === "cat")).toHaveLength(2);
+  });
+
+  it("names each font that is neither the app's, the page's nor the computer's", async () => {
+    const r = recorder();
+    vi.stubGlobal("document", { ...r.document, fonts: [{ family: '"Outfit"' }] });
+    const layers = [text("Inter"), text("Outfit"), text("Avenir"), text("Futura"), text("Futura", "again"), { ...sticker("s", "/s.png"), fontFamily: "Zapfino" }];
+    // Before the computer's fonts were listed nobody knows.
+    expect(missingFonts(layers)).toEqual([]);
+    vi.stubGlobal("window", { queryLocalFonts: async () => [{ family: "Avenir" }] });
+    await loadSystemFontFamilies();
+    expect(missingFonts(layers)).toEqual(["Futura"]);
+    const drawer = layerDrawer(new Map());
+    drawer.drawLayersToCtx(document.createElement("canvas").getContext("2d"), 400, 200, layers);
+    expect(drawer.missing()).toEqual({ stickers: ["s"], fonts: ["Futura"] });
   });
 });
 
