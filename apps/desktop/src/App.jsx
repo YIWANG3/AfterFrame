@@ -1903,6 +1903,14 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // The photo the lightbox shows: the selected one. One picked that is not among the rows yet
+  // (the original's name in the details, outside the search) has the one before stay until it
+  // is, not the first of the rows.
+  const shownInLightboxRef = useRef(null);
+  if (selectedIndex >= 0) shownInLightboxRef.current = workspace.selectedAssetId;
+  const lightboxIndex = selectedIndex >= 0 || !lightboxOpen ? selectedIndex
+    : currentItems.findIndex(({ asset_id: id }) => id === shownInLightboxRef.current);
+
   const closeLightbox = () => {
     setProofMode(false);
     setLightboxOpen(false);
@@ -2433,7 +2441,7 @@ export default function App() {
         onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}
         items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
-        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
+        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(lightboxIndex, 0)}
         slideshow={show}
         deferDetail={paging.deferDetail}
         onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}

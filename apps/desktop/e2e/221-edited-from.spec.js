@@ -303,6 +303,35 @@ test("the lightbox says the same in its details, and its pencil is named for wha
   await expect(w().locator("[data-layer='lightbox']")).toHaveCount(0);
 });
 
+test("the original's name in the lightbox goes on to the original, with no other photo on the way", async () => {
+  const lightbox = w().locator("[data-layer='lightbox']");
+  // The search has the versions and none of their originals; this one is not the first of it.
+  await w().locator("[data-toolbar-search]").fill("_edited");
+  await expect(card(inDir("kept.jpg"))).toHaveCount(0);
+  const first = await galleryCards(w()).first().getAttribute("data-image-path");
+  const version = ["kept", "newer"].map(edited).find((file) => file !== first);
+  await card(version).dblclick();
+  await expect(rowIn(lightboxDetails()).or(lightbox)).not.toHaveCount(0);
+  if (!(await lightboxDetails().isVisible())) await w().keyboard.press("i");
+  await expect(rowIn(lightboxDetails())).toContainText("Edited from");
+  await w().evaluate(() => {
+    const title = () => document.querySelector("[data-lightbox-title]")?.textContent;
+    window.__seen = [title()];
+    window.__watch = new MutationObserver(() => window.__seen.push(title()));
+    window.__watch.observe(document.querySelector("[data-layer='lightbox']"), { subtree: true, childList: true, characterData: true });
+  });
+  await rowIn(lightboxDetails()).getByTestId("inspector-edited-from-original").click();
+  const original = path.basename(version).replace("_edited", "");
+  await expect(w().locator("[data-lightbox-title]")).toHaveText(original);
+  const seen = await w().evaluate(() => { window.__watch.disconnect(); return window.__seen; });
+  expect([...new Set(seen)]).toEqual([path.basename(version), original]);
+  await w().keyboard.press("i");
+  await w().keyboard.press("Escape");
+  await expect(lightbox).toHaveCount(0);
+  await w().locator("[data-toolbar-search]").fill("");
+  await expect(card(edited("kept"))).toBeVisible();
+});
+
 test("an original on a drive that is not connected is offline, not missing", async () => {
   test.skip(process.platform !== "darwin", "mounts a disk image with hdiutil");
   test.setTimeout(120_000);
