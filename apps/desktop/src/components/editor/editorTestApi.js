@@ -26,9 +26,9 @@ import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
 import { drawFramed } from "./render/drawView";
 import { pickPicture } from "./render/pickPicture";
-import { imageOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
+import { imageOf, pictureCutOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
 import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
-import { mixInto, previewContentRect } from "./render/renderContent";
+import { mixInto } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
@@ -230,7 +230,11 @@ function previewGraded(base, lut) {
 // left out).
 function previewPixels(h) {
   const base = h.transformedPreview;
-  const { x, y, width, height } = previewContentRect(h.normalizedCrop, base.width, base.height, 0);
+  const own = getSourceDimensions(h.sourceImageRef.current);
+  const { x, y, width, height } = pictureCutOf(
+    { ...photoOf(h.editRef.current.doc).geometry, angle: 0 },
+    { s1: { w: own.width, h: own.height }, size: { w: base.width, h: base.height } },
+  );
   const { canvas, ctx } = targetOf(width, height, false);
   drawMixed(ctx, affine.translate(-x, -y), base, previewGraded(base, h.lutTool ?? {}), h.lutTool?.strength);
   return canvas;
@@ -1011,9 +1015,8 @@ export function createEditorTestApi(latest, hooks) {
     getLayoutEnv: (h) => {
       const { layout, version, needed, tried } = h.layoutEnv;
       let sampled = null;
-      if (layout?.photo && h.transformedPreview) {
-        const { width, height } = previewContentRect(h.normalizedCrop, h.transformedPreview.width, h.transformedPreview.height, h.editorStateRef.current.freeAngle);
-        const content = [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
+      if (layout?.photo && h.contentDims) {
+        const content = [h.contentDims.width, h.contentDims.height];
         const k = Math.min(...content);
         sampled = { content, board: [Math.round(layout.size.w * k), Math.round(layout.size.h * k)] };
       }

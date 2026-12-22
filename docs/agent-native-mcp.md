@@ -14,12 +14,23 @@
 
 ### MCP 单段文字（#524 F5）
 
-有应用窗口时，`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，和旧版 Pillow 的像素可能有差别。中文等缺字的回退也和编辑器一致。
+`add_text` 把参数转为 `edit_asset` 的一层文字，共用字体加载、排版、`saveDocument` 和版本登记。字体、行距、抗锯齿和编码随编辑器，中文等缺字的回退也和编辑器一致。
 
 - `x`、`y` 仍指文字块中心，默认 (0.5, 0.9)。`align` 只决定块内各行的对齐方式，默认居中。
 - `add_text.size` 仍按解码后正向图片的**高度**计算，默认 0.05。取整后至少 8 px，再除以实际宽度转成 `edit_asset` 的字号。`stroke_width` 仍是像素，默认取字号的 5% 并取整，至少 1 px，显式传 0 可关闭描边。两处取整都在正好半像素时取偶数。默认白字黑边，`opacity` 默认 1，限制在 0 到 1，按编辑器的百分比精度绘制。两个入口都支持短十六进制颜色和带透明度的十六进制颜色。
-- 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。有窗口时还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
-- macOS 关闭最后一个窗口后，MCP 仍可用。只有在派发前确实没有窗口时，`add_text` 才沿用 sidecar 的 Pillow、系统字体和它支持的原件格式。渲染报错或超时直接返回错误，避免同一请求登记两个版本。Python CLI 的 `add-text` 仍走 Pillow，`--output` 只生成预览，不登记版本。
+- 仍在 `derived/` 下生成 `*_text_<8 位随机码>`，返回原件和新版本的 ID、登记路径与缩略图地址。JPEG、PNG、WebP 保留格式，质量参数为 95（PNG 忽略）。其他可读格式按编辑器规则存 JPEG。还返回 `width`、`height`、`source`，RAW 配对、转码、画布上限和 `smaller` 都沿用 `edit_asset` 规则。
+- macOS 关闭最后一个窗口后，MCP 仍可用，但没有地方画。`add_text`、`edit_asset`、`apply_frame`、`render_collage` 和 `get_editor_capabilities` 都先看窗口在不在（`electron/agentBridge.js` 的 `requireWindow`），不在就报 `App window is not available`，不查照片、不渲染 RAW、不写文件、不登记。渲染报错或超时直接返回错误，不换一种画法再试，避免同一请求登记两个版本。
+
+> 状态：2026-12-22 RC1 的第一个 PR（`fix/rc1-geometry`，docs/edit-document.md 第 11 节 RC1）里和这几个工具有关的：
+>
+> - `crop_assets` 的 `ratio` 模式改在主进程切，和 `rect`、转向一条路（`electron/mcp/cropGeometry.js`），sidecar 的 `create-derived` 命令删了。因此（【行为变】）：RAW、HEIC、PSD 也能按比例切，以前报错；TIFF、GIF、BMP 出 JPEG；带方向标签的 WebP 按编辑器看到的方向切；每行结果都带 `width`、`height`、`source`。
+> - `crop_assets` 的参数先查完再读照片，不对就整个调用报错：`quarter_turns` 不是整数、`rect` 缺 `w` 或 `h` 或不大于 0、`ratio` 或 `gravity` 不认识。整个在照片外面的 `rect` 那张报错，以前左边、上边的会切成别的地方（【行为变】）。
+> - 半个像素的取整和编辑器一样了：边正好落在半像素上的框可能比以前长 1 px。
+> - 拉直过（`free_angle`）、没裁剪、又带文字、LUT 或边距的 `edit_asset`，切的位置比以前挪了最多 1.4 px，和不带它们时切的是同一块（【输出变】）。
+> - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
+> - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
+> - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
+> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成时间加 5 位随机数，两位一组，如 `IMG_1_edit_17_97_95_72_33_48_87_63_30.jpg`（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。时间在前，同一种工具出的按名字排就是先后顺序；两位一组，按清单找图（三位起）不会撞上；只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`crop_assets` 的 `ratio` 模式还是 `_crop_`（以前是 `_crop4x3_<8 位随机码>`）：原图移出图库再加回来时，sidecar 靠它把裁剪放回原图下面。RAW 的除外，是 `_edit_`：它自己是一组的第一张，叫 `_crop_` 会被放到别处同名的 JPG 下面。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
 
 > 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
 >
@@ -156,7 +167,7 @@
 
 ### 第三档：编辑与导出（中频，差异化卖点——Eagle 做不到）
 
-- "把这几张裁成 4:3 / 1:1" → `crop_assets`，依赖新增 sidecar 命令 `create-derived --asset-id X --crop-ratio 4:3`（Pillow 实现，产物写入 `derived/`，注册进 resource_sets 版本族，不覆盖原图，保留 EXIF）
+- "把这几张裁成 4:3 / 1:1" → `crop_assets`，依赖新增 sidecar 命令 `create-derived --asset-id X --crop-ratio 4:3`（RC1 起删了，改在主进程切；Pillow 实现，产物写入 `derived/`，注册进 resource_sets 版本族，不覆盖原图，保留 EXIF）
 - "导出这个合集到某目录，长边 2048、转 JPEG" → `export_assets`。注意：批量导出目前**任何一层都不存在**——`saveFile.js` 只能导出编辑器画布成品，离开 UI 不可用。需在 sidecar 新写 CLI 命令（Pillow 缩放/转码/按模板重命名），与 `create-derived` 同层，可跑成 job 进 JobDock，UI 以后也可复用
 - 导出按模板批量重命名
 
@@ -190,7 +201,7 @@
 | `update_assets(ids, {tags, star, annotation})` | 元数据批量写；`add_tags` 的新标签按词表落组，`tag_group` 指定组 | 2 |
 | `list_tags(group?, query?, limit?)` / `manage_tags(action, …)` | 标签按组列出；组与标签的管理（移组 / 改名 / 合并 / 删除 / 置顶） | 2 |
 | `manage_collection(action, ...)` | collection CRUD + 增删条目 | 2 |
-| `crop_assets(ids, ratio, gravity)` | 新增 create-derived | 3 |
+| `crop_assets(ids, ratio, gravity)` | 新增 create-derived（RC1 起删了，改在主进程切） | 3 |
 | `export_assets(ids \| collection, dir, opts)` | 待定（可能新增） | 3 |
 | `list_jobs()` / `cancel_job(id)` | jobs 命令 | 4 |
 | `delete_assets(ids)`（进回收站） | assets delete | 4 |
@@ -199,7 +210,7 @@
 
 1. **MCP server v1**：主进程嵌 streamable-HTTP MCP + `/assets` 端点；tool：search / get_asset / view_assets / import_directory / jobs。验收："导入我桌面的 photos 目录"、"找 XX 并展示缩略图"。
 2. **整理能力**：get_selection、update_assets、manage_collection、annotate_assets。验收："把我选中的这几张打上 tag 并加进合集"。
-3. **编辑下沉**：sidecar 新增 `create-derived`（裁剪），接入 `crop_assets`；评估 `export_assets`。验收："把这几张裁成 4:3"。
+3. **编辑下沉**：sidecar 新增 `create-derived`（裁剪；RC1 起删了），接入 `crop_assets`；评估 `export_assets`。验收："把这几张裁成 4:3"。
 4. **打磨**：AGENTS.md、`.mcp.json`、设置页一键接入、（可选）escape-hatch 脚本 tool。
 
 ## 已定决策（2026-06-11）

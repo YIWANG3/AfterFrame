@@ -28,6 +28,14 @@ function createAgentBridge({ BrowserWindow, ipcMain }) {
     return win && !win.isDestroyed() ? win : null;
   };
 
+  // The window that renders, or the error of there being none (on macOS the app
+  // outlives its last one). A tool asks before it reads a photo, askRenderer again.
+  function requireWindow() {
+    const win = mainWindow();
+    if (!win) throw new Error("App window is not available — rendering tools need the AfterFrame window open.");
+    return win;
+  }
+
   // Send `channel` with a fresh requestId; resolve with what the renderer
   // sends back on `${resultPrefix}:${requestId}`, or reject after timeoutMs.
   function ask(win, channel, resultPrefix, payload, timeoutMs) {
@@ -72,8 +80,7 @@ function createAgentBridge({ BrowserWindow, ipcMain }) {
   let chain = Promise.resolve();
   function askRenderer(kind, payload, { timeoutMs = 120_000 } = {}) {
     const run = async () => {
-      const win = mainWindow();
-      if (!win) throw new Error("App window is not available — rendering tools need the AfterFrame window open.");
+      const win = requireWindow();
       let result;
       try {
         result = await ask(win, "workspace:agent-render", "workspace:agent-render-result", { kind, payload }, timeoutMs);
@@ -90,6 +97,7 @@ function createAgentBridge({ BrowserWindow, ipcMain }) {
 
   return {
     askRenderer,
+    requireWindow,
     revealAssetsInApp,
     broadcastCatalogChanged,
     getCurrentSelection: () => currentSelection,

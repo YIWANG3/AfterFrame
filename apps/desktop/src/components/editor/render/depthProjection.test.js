@@ -431,7 +431,8 @@ function withLayerBehind(doc) {
 // ("layers/depth-behind-straight"). Now none, to 1e-9. Each document is planned with a
 // layer behind the subject, so that every one has its depth drawn. 374 from R5's C4b: the
 // corpus has edge/4032x3024/pad-text, the parity test's K3-text's witness. 388 from T2:
-// eight more, what the long random edits came to (saveCorpus.js, `met`).
+// eight more, what the long random edits came to (saveCorpus.js, `met`). 390 from RC1: two
+// with a handwriting (`layers/handwriting`, `layers/handwriting-margin`).
 describe("the depth's place in a file against the photo's, over the corpus", () => {
   it("is where the photo is: off by nothing", () => {
     const most = { straight: 0, straightened: 0 };
@@ -460,7 +461,7 @@ describe("the depth's place in a file against the photo's, over the corpus", () 
         if (by > 1e-9) off += 1;
       }
     }
-    expect({ measured, off }).toEqual({ measured: 388, off: 0 });
+    expect({ measured, off }).toEqual({ measured: 390, off: 0 });
     expect(most.straight).toBeLessThanOrEqual(1e-9);
     expect(most.straightened).toBeLessThanOrEqual(1e-9);
     expect(Object.keys(ofDepth)).toEqual([

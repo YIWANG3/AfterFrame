@@ -1,10 +1,10 @@
 // Files AfterFrame made itself inside the catalog folder, in <catalog>/derived/:
-// edits, crops, text, collages and frames (the sidecar's derived.py and the
-// MCP render tools). Removing such a photo from the library sends its file to
-// the Trash too. Once the record is gone nothing points at the file, and
-// nothing outside the app shows that folder, so it only took room: removed
-// photos' files stayed there forever (review 2026-11-27, disk growth). An
-// original the user imported is never touched; Delete from Disk is for those.
+// edits, crops, text, collages and frames (what the MCP tools make). Removing
+// such a photo from the library sends its file to the Trash too. Once the
+// record is gone nothing points at the file, and nothing outside the app shows
+// that folder, so it only took room: removed photos' files stayed there forever
+// (review 2026-11-27, disk growth). An original the user imported is never
+// touched; Delete from Disk is for those.
 
 const fs = require("node:fs");
 const path = require("node:path");

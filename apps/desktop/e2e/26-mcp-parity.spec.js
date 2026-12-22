@@ -3,6 +3,7 @@
 // the people fixture for the people tools. Everything goes over real HTTP
 // against the embedded server, like 08-mcp-http.spec.js.
 
+const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, mcpCall, callToolOk, waitForMcp } = require("./helpers/app");
 
@@ -84,6 +85,32 @@ test.describe("MCP parity — assets, geo, maintenance", () => {
     const detail = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: result.new_asset_id });
     // Same version stack as the source — that's what "non-destructive" means here.
     expect(detail.resource_set?.set_id || detail.resource_set_id).toBe(src.resource_set_id);
+  });
+
+  test("crop_assets ratio mode cuts the largest box of the ratio, and says the size it has", async () => {
+    const { assets } = await callToolOk(ctx.mcpPort, "search_assets", { asset_type: "image", limit: 1 });
+    const source = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: assets[0].asset_id });
+    // The photo upright, as it shows.
+    const { info: upright } = await sharp(source.image_path).rotate().toBuffer({ resolveWithObject: true });
+    const side = Math.min(upright.width, upright.height);
+    const out = await callToolOk(ctx.mcpPort, "crop_assets", { asset_ids: [source.asset_id], ratio: "1:1", gravity: "top" });
+    const result = out.results[0];
+    expect(result.error).toBeUndefined();
+    expect([result.width, result.height, result.source]).toEqual([side, side, "original"]);
+    const written = await sharp(result.path).metadata();
+    expect([written.width, written.height]).toEqual([side, side]);
+    const detail = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: result.new_asset_id });
+    expect(detail.resource_set?.set_id || detail.resource_set_id).toBe(assets[0].resource_set_id);
+  });
+
+  test("crop_assets refuses a turn that is not a whole number, and a rect outside the photo", async () => {
+    const { assets } = await callToolOk(ctx.mcpPort, "search_assets", { asset_type: "image", limit: 1 });
+    const ids = [assets[0].asset_id];
+    const half = await mcpCall(ctx.mcpPort, "tools/call", { name: "crop_assets", arguments: { asset_ids: ids, quarter_turns: 0.5 } });
+    expect(half.isError).toBe(true);
+    expect(half.content[0].text).toContain("quarter_turns must be a whole number: 0.5");
+    const { results } = await callToolOk(ctx.mcpPort, "crop_assets", { asset_ids: ids, rect: { x: 1, y: 0, w: 0.5, h: 1 } });
+    expect(results).toEqual([{ source_asset_id: ids[0], error: expect.stringContaining("rect is outside the photo") }]);
   });
 
   test("crop_assets rejects mixing ratio and rect modes", async () => {

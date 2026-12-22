@@ -3,9 +3,10 @@
 
 const os = require("node:os");
 const path = require("node:path");
-const { thumbnailUrl } = require("./shared");
+const { nameSuffix, thumbnailUrl } = require("./shared");
 const { removeFromLibrary } = require("../../derivedFiles");
 const { readSourceExif } = require("../../exif");
+const { GRAVITIES, cropRequest } = require("../cropGeometry");
 const { saveGeometry } = require("../saveGeometry");
 const { EXPORT_FORMATS, EXPORT_FORMAT_NAMES, exportFormatForTarget } = require("../../../shared/formats.mjs");
 
@@ -173,23 +174,28 @@ module.exports = (ctx) => {
         "Crop / rotate / flip photos. Two modes: (1) `ratio` (e.g. '4:3', '1:1') with optional gravity — " +
         "aspect-ratio crop; (2) `rect` (normalized 0-1 {x,y,w,h}) and/or quarter_turns / free_angle / " +
         "flip_x / flip_y — the same arbitrary geometry the app's editor offers, applied at full source " +
-        "resolution. Non-destructive: each result becomes a new derived version in the original's version " +
-        "stack — the original is untouched. EXIF is preserved and the RAW pairing is inherited. Mode 2 takes a " +
-        "RAW too, cut from the picture the editor edits it from (the first time may take seconds while the RAW " +
+        "resolution. A PNG or WebP stays one, any other photo is written as a JPEG. A rect is of the photo: past the " +
+        "right or bottom edge it is cut short, one that starts before the left or top edge is moved in to it, and one " +
+        "with nothing of the photo in it is an error; under a free_angle it is held to the rectangle around the turned photo " +
+        "instead: moved in where it would pass it, cut down to it where it is larger, and what the photo does not cover is " +
+        "empty (edit_asset keeps the size asked for). Non-destructive: each result becomes a new derived version in the original's version " +
+        "stack — the original is untouched. EXIF is preserved and the RAW pairing is inherited. A " +
+        "RAW is cut from the picture the editor edits it from (the first time may take seconds while the RAW " +
         "is rendered), paired with the RAW and the first of a version stack of its own, as an edit the editor saves " +
-        "of a RAW is; each result says what it was cut from (source: original, hd, full-render or transcode).",
+        "of a RAW is; each result has its width and height, and says what it was cut from (source: original, hd, " +
+        "full-render or transcode).",
       inputSchema: {
         type: "object",
         properties: {
           asset_ids: { type: "array", items: { type: "string" } },
           ratio: { type: "string", description: "Mode 1: target aspect ratio like '4:3', '1:1', '16:9', '3:4'" },
-          gravity: { type: "string", enum: ["center", "top", "bottom", "left", "right"], description: "Mode 1: which part to keep. Default center" },
+          gravity: { type: "string", enum: [...GRAVITIES], description: "Mode 1: which part to keep. Default center" },
           rect: {
             type: "object",
             description: "Mode 2: normalized crop rectangle (0-1, relative to the rotated image)",
             properties: { x: { type: "number" }, y: { type: "number" }, w: { type: "number" }, h: { type: "number" } },
           },
-          quarter_turns: { type: "number", description: "Mode 2: 90° clockwise turns (0-3)" },
+          quarter_turns: { type: "number", description: "Mode 2: 90° clockwise turns (0-3), a whole number: any other angle is free_angle's" },
           free_angle: { type: "number", description: "Mode 2: additional fine rotation in degrees (-45..45)" },
           flip_x: { type: "boolean" },
           flip_y: { type: "boolean" },
@@ -203,68 +209,53 @@ module.exports = (ctx) => {
         const advanced = !!(args.rect || args.quarter_turns || args.free_angle || args.flip_x || args.flip_y);
         if (!advanced && !args.ratio) throw new Error("Pass ratio, or rect / rotation / flip arguments.");
         if (advanced && args.ratio) throw new Error("ratio and rect/rotation modes are mutually exclusive.");
-        if (advanced && !deps.processAndSave) throw new Error("Geometry pipeline unavailable.");
+        if (!deps.processAndSave) throw new Error("Geometry pipeline unavailable.");
+        const request = cropRequest(args);
         const results = [];
         // Sequential: SQLite single-writer + full-res image decode per call.
         for (const id of ids) {
           try {
-            let payload;
-            // What mode 2 cut the result from: { source, source_error? }.
-            let cutFrom = null;
-            if (!advanced) {
-              payload = await commands.createDerived({
-                assetId: id,
-                ratio: String(args.ratio),
-                gravity: String(args.gravity || "center"),
-              });
-            } else {
-              const detail = await commands.assetDetail({ assetId: id });
-              if (!detail?.image_path) throw new Error("no file path for asset");
-              const src = detail.image_path;
-              // The pixels: the file, or a RAW's rendition (editSourceFor). The
-              // result is a version of the file all the same, with its EXIF.
-              const edit = editSourceFor ? await editSourceFor(detail) : { path: src, source: "original" };
-              // A PNG or WebP stays one; anything else (JPEG, HEIC, TIFF…) is written as JPEG.
-              const ext = EXPORT_FORMATS[exportFormatForTarget(src)].extension;
-              // Same destination as the sidecar's own derived outputs — never
-              // next to the source (that would litter the user's folders).
-              const derivedDir = derivedOutputDir();
-              const savePath = path.join(
-                derivedDir,
-                `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${Date.now()}${ext}`,
-              );
-              const rect = args.rect;
-              // A HEIC or PSD is cut from the render the editor works on. The
-              // arguments mean what they mean in shared/editGeometry.mjs: the
-              // flips, then the turns, then the angle about the middle of the
-              // rect, which is of the turned photo. Without a rect the angle
-              // keeps the photo's own size, and its corners come out empty.
-              const saved = await saveGeometry({
-                processAndSave: deps.processAndSave,
-                transcodeToJpeg: deps.transcodeToJpeg,
-                readSourceExif: (file) => readSourceExif(commands.readImageMetadata, file),
-              }, {
-                sourcePath: edit.path,
-                ...(edit.path !== src ? { metadataPath: src } : null),
-                savePath,
-                quarterTurns: Number(args.quarter_turns) || 0,
-                freeAngle: Number(args.free_angle) || 0,
-                flipX: !!args.flip_x,
-                flipY: !!args.flip_y,
-                crop: rect ? { x: Number(rect.x) || 0, y: Number(rect.y) || 0, width: Number(rect.w), height: Number(rect.h) } : undefined,
-              });
-              payload = await commands.quickRegister({ imagePath: savePath, originPath: src });
-              cutFrom = { source: saved?.source ?? edit.source, ...(edit.error ? { source_error: edit.error } : null) };
-            }
+            const detail = await commands.assetDetail({ assetId: id });
+            if (!detail?.image_path) throw new Error("no file path for asset");
+            const src = detail.image_path;
+            // The pixels: the file, or a RAW's rendition (editSourceFor). The
+            // result is a version of the file all the same, with its EXIF.
+            const edit = editSourceFor ? await editSourceFor(detail) : { path: src, source: "original" };
+            // A PNG or WebP stays one; anything else (JPEG, HEIC, TIFF…) is written as JPEG.
+            const ext = EXPORT_FORMATS[exportFormatForTarget(src)].extension;
+            // The catalog's derived/, as every tool's results — never next to
+            // the source (that would litter the user's folders). A ratio's says "crop": by
+            // that the sidecar puts it back under its photo where the photo was removed from
+            // the library and added again (resource_sets.py, _infer_origin_stem). Not a RAW's:
+            // that is never under the RAW, and would go under another photo of its name.
+            const kind = request.ratio && detail.asset_type !== "raw" ? "crop" : "edit";
+            const savePath = path.join(
+              derivedOutputDir(),
+              `${path.basename(src).replace(/\.[^.]+$/, "")}_${kind}_${nameSuffix()}${ext}`,
+            );
+            // A HEIC or PSD is cut from the render the editor works on.
+            const saved = await saveGeometry({
+              processAndSave: deps.processAndSave,
+              transcodeToJpeg: deps.transcodeToJpeg,
+              readSourceExif: (file) => readSourceExif(commands.readImageMetadata, file),
+            }, {
+              sourcePath: edit.path,
+              ...(edit.path !== src ? { metadataPath: src } : null),
+              savePath,
+              // What a ratio's crops have always been encoded at.
+              ...(request.ratio ? { quality: 95 } : null),
+            }, request);
+            const payload = await commands.quickRegister({ imagePath: savePath, originPath: src });
             rememberPreview(payload.asset_id, null, null);
             results.push({
               source_asset_id: id,
               new_asset_id: payload.asset_id,
-              width: payload.width,
-              height: payload.height,
+              width: saved.width,
+              height: saved.height,
               path: payload.image_path,
               thumbnail_url: thumbnailUrl(port, payload.asset_id),
-              ...cutFrom,
+              source: saved.source ?? edit.source,
+              ...(edit.error ? { source_error: edit.error } : null),
             });
           } catch (error) {
             results.push({ source_asset_id: id, error: error.message });

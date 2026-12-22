@@ -4,8 +4,9 @@
 
 import { cutRotatedCrop, releaseCanvasImage } from "../canvasHelpers";
 import { pickTier } from "../pickPicture";
-import { mixContent, previewContentRect, previewCutRect } from "../renderContent";
+import { mixContent } from "../renderContent";
 import { paintRoi, roiContentRect, roiPaint, sourceId } from "../roiRaster";
+import { previewContentRect, previewCutRect } from "./legacyCuts";
 
 const part = (key, from, cut) => ({ key, from, cut });
 

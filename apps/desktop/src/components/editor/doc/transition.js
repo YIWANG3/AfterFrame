@@ -74,9 +74,8 @@ export const layOutColoured = (doc, env) => withColors(doc, resolveArtboard(doc,
 // The camera is the template's, which only its commands change (frameCommands.js); an
 // old scrim is one of its elements by now. With its instance hidden there is none: the
 // layout draws no camera and has none of its body in the margins (layout.js cameraAround),
-// as the whole conversion reads it (legacy.js). The view is fitted by the state's margins
-// (editorView.fitTransformFor), and an undo or a redo of the hiding is another shape
-// (outputShapeEquals). The slices are no part of the state: the split tool writes them
+// as the whole conversion reads it (legacy.js). So an undo or a redo of the hiding is
+// another shape, and the view is fitted again (outputShapeEquals). The slices are no part of the state: the split tool writes them
 // into the document itself (doc/slices.js).
 function partsOf(doc) {
   const { size, fill } = boardOf(doc);
@@ -240,7 +239,9 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const statesFor = memoizedBy();
 
   /** The v1 state. Its turns and mirrors are the orientation's: a mirror left to right,
-   *  then quarter turns. */
+   *  then quarter turns. `overflow` is there, and true, only where the crop may leave the
+   *  photo (an agent's). It is read, never written: a tool's state has it from the one it
+   *  is made of, and geometryOf says whether the crop still may. */
   function state(doc) {
     const { geometry } = photoOf(doc);
     const { canvas, lut } = slotsOf(doc);
@@ -254,10 +255,17 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
 
   // `head` below is the document of the history's current entry, if there is one yet.
 
-  function geometryOf(given, { geometry }, head) {
-    const read = geometryFromLegacy(given);
-    const made = cropEquals(read.crop, geometry.crop) ? { ...read, crop: geometry.crop } : read;
+  // A crop an agent has out past the photo (`overflow`) stays where it is, and may, for as
+  // long as it is that box at that angle: the document's, the head's, or that of the one a
+  // drag began on. Any other is a tool's, which are all inside the photo. Carried over to
+  // another rendition it is still the one it was.
+  function geometryOf(given, doc, head, { carried, from }) {
+    const { geometry } = photoOf(doc);
     const own = head && photoOf(head).geometry;
+    const read = geometryFromLegacy(given);
+    const mayLeave = (known) => !!known?.overflow && known.angle === read.angle && cropEquals(known.crop, read.crop);
+    const overflow = carried ? geometry.overflow : [geometry, own, from && photoOf(from).geometry].some(mayLeave);
+    const made = { ...read, overflow, ...(cropEquals(read.crop, geometry.crop) ? { crop: geometry.crop } : null) };
     return own && valueEquals(own, made) ? own : made;
   }
 
@@ -278,7 +286,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  the state it began with again and again (useCropTool). */
   function writeState(doc, given, head = null, { carried = false, from = null } = {}) {
     const cameraPad = carried ? (out) => turned(out, doc, head) : (out, at = doc) => turned(cameraPadOf(out, at, head), doc, head);
-    const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
+    const out = setGeometry(doc, geometryOf(given, doc, head, { carried, from }));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.lut === was.lut) return cameraPad(out, doc, head);
 

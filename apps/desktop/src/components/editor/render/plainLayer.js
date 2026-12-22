@@ -8,13 +8,13 @@
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { photoDoc } from "../doc/photoDoc";
 import { paint } from "./executors/canvas2d";
-import { planDocument } from "./renderPlan";
-import { previewContentRect } from "./renderContent";
+import { pictureCutOf, planDocument } from "./renderPlan";
 import { sourceId } from "./roiRaster";
 
 /**
  * The plan of it.
- * @param {object} edit  { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }
+ * @param {object} edit  what geometryFromLegacy takes: { quarterTurns, flipX, flipY,
+ *   freeAngle, crop, overflow }, the editor's state's
  * @param {object} o  s1: the photo's own size { w, h }; tier: the turned preview's { w, h }
  */
 export function plainLayerPlan(edit, { s1, tier }) {
@@ -37,11 +37,18 @@ export function drawPlainLayer(plan, picture, strength) {
 }
 
 /**
- * What its pixels are, without the strength: the turned preview, the cut in whole px, the
- * angle and the LUT it is graded by (`grade`, null for none). A view moved or zoomed leaves
- * it alone.
+ * What of the turned preview `base` it is, { x, y, width, height } in its px: plainLayerPlan's
+ * cut, without the plan.
  */
-export function plainPartsKey({ base, crop, freeAngle = 0, grade = null }) {
-  const rect = previewContentRect(crop, base.width, base.height, freeAngle);
-  return [sourceId(base), Object.values(rect).join(), freeAngle, grade ?? "none"].join("|");
+export function plainCutOf(edit, { s1, base }) {
+  return pictureCutOf(geometryFromLegacy(edit), { s1, size: { w: base.width, h: base.height } });
+}
+
+/**
+ * What its pixels are, without the strength: the turned preview `base`, the cut, the angle
+ * and the LUT it is graded by (`grade`, null for none). A view moved or zoomed leaves it
+ * alone.
+ */
+export function plainPartsKey(edit, { s1, base, grade = null }) {
+  return [sourceId(base), Object.values(plainCutOf(edit, { s1, base })).join(), edit.freeAngle || 0, grade ?? "none"].join("|");
 }

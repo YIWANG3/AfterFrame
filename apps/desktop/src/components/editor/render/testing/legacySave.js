@@ -8,18 +8,20 @@
 // artboard's scrim is `scrim` here, where the live code called it canvasScrim
 // (gone since C10).
 //
-// The helpers it draws with (renderContent, composeArtboard, getOutputDimensions,
-// resolveCanvasPad, mockupOutputScale …) are the live ones, but depthMatrixForOutput.
+// The helpers it draws with (renderContent, composeArtboard, resolveCanvasPad,
+// mockupOutputScale …) are the live ones, but depthMatrixForOutput and what the crop
+// comes to in whole pixels (legacyCuts.js), which renderContent worked out itself then.
 // What they do for these callers must not change; the parity test keeps a hash of
 // the calls this file makes over the whole corpus and fails when one drifts.
 
 import api from "../../../../api";
-import { drawScrim, inferMimeType, releaseCanvasImage, decodeWithin } from "../canvasHelpers";
+import { drawScrim, getSourceDimensions, inferMimeType, releaseCanvasImage, decodeWithin } from "../canvasHelpers";
 import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
 import { encodeCanvas } from "../encodeCanvas";
 import { depthMatrixForOutput } from "./depthMatrixForOutput";
-import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../../imageMath";
-import { contentRect, renderContent } from "../renderContent";
+import { canvasActive, canvasMockupAsset, getNormalizedCrop, resolveCanvasPad } from "../../imageMath";
+import { renderContent } from "../renderContent";
+import { contentRect as cutRect, getOutputDimensions } from "./legacyCuts";
 import { composeArtboard } from "../composeArtboard";
 import { loadMockupImage } from "../../mockups";
 import { mockupOutputScale } from "../mockupLayout";
@@ -32,7 +34,7 @@ import { FRAME_ID } from "../../doc/legacy";
 import { cameraOf } from "../../doc/layout";
 import { isOverlayLayer, isStickerLayer, isTextLayer } from "../../layerStack";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS } from "../../textState";
-import { affine, geometryFromLegacy, makeFrames } from "../../../../../shared/editGeometry.mjs";
+import { affine, geometryFromLegacy, makeFrames, rotatedBounds } from "../../../../../shared/editGeometry.mjs";
 
 // ── render/saveArgs.js ───────────────────────────────────────────────────────
 
@@ -193,8 +195,11 @@ export async function legacySaveEditedImage(ctx) {
   if (typeof HTMLImageElement !== "undefined" && sourceImage instanceof HTMLImageElement) {
     await decodeWithin(sourceImage, "saveImage");
   }
-  const { canvas: content, rect: contentSrc, fullW, fullH } = await renderContent({
-    sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, gradeContent,
+  const { width, height } = getSourceDimensions(sourceImage);
+  const { width: fullW, height: fullH } = rotatedBounds(width, height, quarterTurns * 90);
+  const contentSrc = cutRect(normalizedCrop, fullW, fullH);
+  const { canvas: content } = await renderContent({
+    sourceImage, quarterTurns, flipX, flipY, freeAngle, cut: contentSrc, gradeContent,
   });
 
   let outputCanvas;
@@ -442,7 +447,7 @@ const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
  */
 export function legacyLattice(frames, layout, { normalizedCrop, canvas }) {
   const { w: fullW, h: fullH } = frames.s2;
-  const cut = contentRect(normalizedCrop, fullW, fullH);
+  const cut = cutRect(normalizedCrop, fullW, fullH);
   const short = Math.min(cut.width, cut.height);
   const today = (size, photo, k, onTarget) => ({
     size, photo, k, cut, short: onTarget,

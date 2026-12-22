@@ -171,7 +171,7 @@ test("a render that fails, or an old file whose metadata can't be read, changes 
   const held = await hold(photo);
 
   await assert.rejects(overwrite(held.id, { bytes: await solid("#c0c0c0").jpeg().toBuffer() }), /the sidecar stopped/);
-  await assert.rejects(overwrite(held.id, { transform: { crop: { x: 2, y: 2, width: 1, height: 1 } } }));
+  await assert.rejects(overwrite(held.id, { transform: { crop: { x: 0, y: 0, width: NaN, height: 1 } } }));
   await assert.rejects(overwrite(held.id, {}), /Nothing to write/);
   assert.ok(fs.readFileSync(photo).equals(before));
   assert.deepEqual(fs.readdirSync(photos), ["a.jpg"]);

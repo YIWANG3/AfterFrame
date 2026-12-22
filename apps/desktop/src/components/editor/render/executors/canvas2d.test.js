@@ -11,11 +11,10 @@ import { openBoard, ownText } from "../../doc/testing/boardEdit";
 import { EXIF, envOf } from "../../doc/testing/todaysFrame";
 import { thumbnailBase, thumbnailDepth } from "../../doc/thumbnailDoc";
 import { createTransition } from "../../doc/transition";
-import { getNormalizedCrop } from "../../imageMath";
 import { layerDrawer } from "../drawLayers";
 import { pickPicture } from "../pickPicture";
-import { previewContent, previewContentRect } from "../renderContent";
-import { imageOf, planDocument } from "../renderPlan";
+import { previewContent } from "../renderContent";
+import { imageOf, pictureCutOf, planDocument } from "../renderPlan";
 import { corpusEnv, corpusGroups, layerGroups } from "../testing/saveCorpus";
 import { recorder } from "../testing/recordingContext";
 import { cutPicture, gradingInMemory, paint, prepare, run } from "./canvas2d";
@@ -253,7 +252,7 @@ describe("prepare and paint", () => {
         const { freeAngle } = legacyFromGeometry(photo.geometry);
         const turnedSize = photo.geometry.orient.q % 2 ? { w: 400, h: 600 } : { w: 600, h: 400 };
         const plan = planOf(of, { kind: "layer", stage: "plain", tier: turnedSize });
-        const rect = previewContentRect(getNormalizedCrop({ crop: photo.geometry.crop, freeAngle }), turnedSize.w, turnedSize.h, freeAngle);
+        const rect = pictureCutOf(photo.geometry, { s1: of.s1, size: turnedSize });
         expect(plan.size, at).toEqual({ w: rect.width, h: rect.height });
 
         r = recorder();

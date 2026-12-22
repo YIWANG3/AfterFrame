@@ -9,12 +9,13 @@
 // sizes of what is attached to a photo are 1/1920 of its width. Nothing in a
 // document depends on the rendition's pixels or on the window.
 //
-// Plain ESM with no DOM, like editGeometry.mjs, its only import: Vite bundles it
-// into the renderer (its tables are marked pure, so only those that are used) and
+// Plain ESM with no DOM, like the two it imports: Vite bundles it into the
+// renderer (its tables are marked pure, so only those that are used) and
 // the main process can require() it. Laying a document out
 // needs text measured and images loaded, so it is not here.
 
-import { cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
+import { cropExtent, cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
+import { DEFAULT_QUALITY } from "./saveQuality.mjs";
 
 export { stableHash };
 
@@ -151,7 +152,7 @@ function filled(defaults, value) {
 export function createDoc(patch = {}) {
   return {
     ...filled({ schema: DOC_SCHEMA, version: DOC_VERSION, sources: {}, components: {}, artboards: [] }, patch),
-    encode: filled({ format: null, quality: 92 }, patch.encode),
+    encode: filled({ format: null, quality: DEFAULT_QUALITY }, patch.encode),
   };
 }
 
@@ -833,10 +834,7 @@ function checkImage(layer, path, { doc, add }) {
 // The least of the photo a crop takes up, whatever the photo's shape: turned, its
 // width still goes w·cos across it and its height h·cos down it. What each adds
 // to the other depends on the shape, and is left out.
-function leastExtent(geometry) {
-  const cos = Math.abs(Math.cos((geometry.angle * Math.PI) / 180));
-  return { ...geometry, angle: 0, crop: { ...geometry.crop, w: geometry.crop.w * cos, h: geometry.crop.h * cos } };
-}
+const leastExtent = (geometry) => ({ ...geometry, angle: 0, crop: cropExtent(geometry.crop, geometry.angle, { across: 0 }) });
 
 function isSoundGeometry(geometry) {
   const { orient, angle, crop, overflow } = isPlain(geometry) ? geometry : {};

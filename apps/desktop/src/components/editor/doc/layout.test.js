@@ -574,6 +574,20 @@ describe("a node's box", () => {
     for (const natural of [{ w: 0, h: 0 }, { w: 1e-300, h: 200 }, { w: 300, h: 1e-300 }]) expect(sizeOfBox(boxIn(sticker({ height: 0.2, natural })).box)).toEqual([near(0.2), near(0.2)]);
   });
 
+  // It is drawn of its ink, which its `natural` is the size of; its source is the file the
+  // ink was cut out of. Of no known size it is a square.
+  it("is handwriting's by its ink, whatever is decoded", () => {
+    const hand = (natural) => createImageLayer({
+      id: "k", source: { kind: "file", path: "/raw.png" }, generation: { kind: "handwriting", text: "爱" }, height: 0.2, natural,
+      place: pin({ edge: "left", d: 0 }, { edge: "top", d: 0 }),
+    });
+    for (const pictureSize of [undefined, () => null, () => ({ w: 1536, h: 512 })]) {
+      const sizeFor = (natural) => sizeOfBox(resolveArtboard(plain({ artboardChildren: [hand(natural)] }), { ...env, pictureSize }).boxes.k);
+      expect(sizeFor({ w: 600, h: 180 })).toEqual([near((0.2 * 600) / 180), near(0.2)]);
+      for (const natural of [null, { w: 0, h: 0 }]) expect(sizeFor(natural)).toEqual([near(0.2), near(0.2)]);
+    }
+  });
+
   it("is a point for a picture of no size, and for what is on it", () => {
     const place = pin({ edge: "left", d: 0.3 }, { edge: "bottom", d: 0.2 });
     const source = { kind: "library", id: "ab" };
@@ -1257,6 +1271,15 @@ describe("what has to be loaded", () => {
     expect(needs.logos.map((need) => need.id)).toEqual(["me", "you"]);
   });
 
+  // A sticker's picture is loaded for its shape, which handwriting's own size says.
+  it("is a sticker's picture, but not the file handwriting was generated as", () => {
+    const source = { kind: "file", path: "/raw.png" };
+    const picture = (more) => createImageLayer({ id: "k", source, height: 0.1, place: pin({ edge: "left", d: 0 }, { edge: "top", d: 0 }), natural: { w: 6, h: 2 }, ...more });
+    const stickersOf = (node) => needsResources(plain({ artboardChildren: [node] }), env).stickers;
+    expect(stickersOf(picture())).toEqual([source]);
+    expect(stickersOf(picture({ pixels: { kind: "blob", sha1: "b1" }, generation: { kind: "handwriting", rawPath: "/raw.png" } }))).toEqual([]);
+  });
+
   it("is a user template's", () => {
     const tpl = templateFromLayers({
       id: "user:1", name: "Mine",
@@ -1324,6 +1347,15 @@ describe("the layout's key", () => {
       keyWith(() => {}, { version: 2 }),
     ];
     expect(new Set([same, ...keys]).size).toBe(keys.length + 1);
+  });
+
+  it("tells handwriting, laid out by its own size, from another picture of the same file, and not one text of it from another", () => {
+    const keyOf = (more) => layoutKey(plain({ artboardChildren: [createImageLayer({
+      id: "k", source: { kind: "file", path: "/raw.png" }, height: 0.1, place: pin({ edge: "left", d: 0 }, { edge: "top", d: 0 }), natural: { w: 6, h: 2 }, ...more,
+    })] }), env);
+    const written = keyOf({ generation: { kind: "handwriting", text: "a" } });
+    expect(written).not.toBe(keyOf());
+    expect(keyOf({ generation: { kind: "handwriting", text: "b" } })).toBe(written);
   });
 
   it("is that of the camera logos by their version", () => {

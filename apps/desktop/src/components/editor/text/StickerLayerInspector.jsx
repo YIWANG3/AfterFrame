@@ -49,7 +49,12 @@ function filledHandwriting(handwriting, alpha, patch) {
   if (fill.mode === "gradient" && fill.from === undefined) {
     Object.assign(fill, { from: "#ffd76a", fromOpacity: 1, to: "#ff7a59", toOpacity: 1, angle: 90 });
   }
-  return { stickerPath: colorizeHandwriting(alpha, fill).toDataURL("image/png"), handwriting: { ...handwriting, fill } };
+  // With the size of this ink, which is what the layer is laid out by (layout.pictureShapeOf):
+  // the ink it had, unless the file or how it is cut out is another by now.
+  return {
+    stickerPath: colorizeHandwriting(alpha, fill).toDataURL("image/png"), naturalWidth: alpha.width, naturalHeight: alpha.height,
+    handwriting: { ...handwriting, fill },
+  };
 }
 
 export default function StickerLayerInspector({ layer, update, hasSceneDepth, onDepthPosition, onDepthCommit }) {

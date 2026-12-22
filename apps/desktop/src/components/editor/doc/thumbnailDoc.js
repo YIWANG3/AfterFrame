@@ -46,9 +46,9 @@ export function thumbnailBase(doc, small) {
  * Where the photo's depth field is on `small` (R4's 乙 15): the field is of the photo's
  * own pixels, which thumbnailBase's document no longer has, so a thumbnail's plan is told
  * (planDocument's env.depth). The photo is taken as one high, of the edit's geometry; the
- * small picture is what is seen of it (S3), stretched to its size. The preview cuts that on
- * its own whole pixels (previewContentRect), under a px and a half of them from S3: a
- * fraction of one of the small picture's.
+ * small picture is what is seen of it (S3), stretched to its size. What it is made of is cut
+ * on whole pixels (renderPlan.pictureCutOf), under a px and a half of the preview's from S3:
+ * a fraction of one of the small picture's.
  * @param {object} doc  the edit's
  * @param {{ width, height }} small
  * @returns {{ s1, toS1 }} the photo's size, and M(its px → small's)

@@ -5,30 +5,8 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
-const { thumbnailUrl } = require("./shared");
-
-// A JPEG's quality as an agent asks for it, 92 where it does not: checked before the
-// renderer is asked.
-function qualityOf(args) {
-  const quality = args.quality ?? 92;
-  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
-    throw new Error(`quality is a whole number from 1 to 100, not ${JSON.stringify(args.quality)}.`);
-  }
-  return quality;
-}
-
-// What the renderer refuses of an edit_asset recipe (src/components/editor/doc/agentRecipe.js,
-// in its words), refused before the pixels are read: a RAW's first render takes seconds.
-function recipeError({ geometry, layers }) {
-  const turns = Number(geometry?.quarter_turns) || 0;
-  if (!Number.isInteger(turns)) return `quarter_turns must be a whole number: ${turns}`;
-  for (const layer of layers || []) {
-    if (layer?.type !== "text" && layer?.type !== "sticker") return `unsupported layer type: ${layer?.type} (supported: text, sticker)`;
-    if (layer.type === "text" && !layer.text) return "text layer requires text";
-    if (layer.type === "sticker" && !layer.path) return "sticker layer requires path (absolute file path of a PNG)";
-  }
-  return null;
-}
+const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
+const { nameSuffix, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
 // shape (saveDocument's `smaller`), and the result says so.
@@ -52,6 +30,14 @@ async function inCatalogOrRemoved(savePath, ask) {
 
 module.exports = (ctx) => {
   const { deps, commands, port, requireCatalog, rememberPreview, withRawHdPreviews, derivedOutputDir, editSourceFor } = ctx;
+
+  // First in every tool here: without a window nothing is drawn, and a RAW must not be
+  // rendered for seconds before that is said. There is no other drawing to fall back on.
+  function requireRenderer() {
+    if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+    deps.requireWindow();
+  }
+
   // The file an edit reads the asset's pixels from (a RAW's rendition), and what it is,
   // for the result: { source, source_error? }. A HEIC, PSD or TIFF drawn on a canvas is
   // drawn from the JPEG the app makes of it (media/protocol.js serves that), as
@@ -62,20 +48,7 @@ module.exports = (ctx) => {
     ...(edit.error ? { source_error: edit.error } : null),
   });
 
-  function versionOf(assetId, newId, file) {
-    if (!newId || !file) throw new Error("No registered version returned for the edit.");
-    rememberPreview(newId, null, null);
-    deps.broadcastCatalogChanged?.("assets", { ids: [assetId] });
-    return {
-      source_asset_id: assetId,
-      new_asset_id: newId,
-      path: file,
-      thumbnail_url: thumbnailUrl(port, newId),
-    };
-  }
-
   async function renderEdit(assetId, recipe, format) {
-    if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
     const detail = await commands.assetDetail({ assetId });
     if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
     // Resolve the pixels before the renderer's timeout starts: a RAW's
@@ -84,7 +57,7 @@ module.exports = (ctx) => {
     const stem = path.parse(detail.image_path).name;
     const name = recipe.textOverlay
       ? `${stem}_text_${randomUUID().slice(0, 8)}.${exportExtension(detail.image_path)}`
-      : `${stem}_edit_${Date.now()}.${format === "png" ? "png" : "jpg"}`;
+      : `${stem}_edit_${nameSuffix()}.${format === "png" ? "png" : "jpg"}`;
     const savePath = path.join(derivedOutputDir(), name);
     const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
       pixelPath: edit.path,
@@ -96,8 +69,15 @@ module.exports = (ctx) => {
     // add_text has always returned the catalog's canonical path, even
     // when its derived directory is reached through a symlink.
     const file = recipe.textOverlay ? out.asset?.image_path ?? out.saved_path : out.saved_path;
+    const newId = out.asset?.asset_id;
+    if (!newId || !file) throw new Error("No registered version returned for the edit.");
+    rememberPreview(newId, null, null);
+    deps.broadcastCatalogChanged?.("assets", { ids: [assetId] });
     return {
-      ...versionOf(assetId, out.asset?.asset_id, file),
+      source_asset_id: assetId,
+      new_asset_id: newId,
+      path: file,
+      thumbnail_url: thumbnailUrl(port, newId),
       width: out.width,
       height: out.height,
       ...smallerOf(out),
@@ -117,7 +97,7 @@ module.exports = (ctx) => {
       inputSchema: { type: "object", properties: {} },
       async handler() {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         return await deps.askRenderer("capabilities", {}, { timeoutMs: 15_000 });
       },
     },
@@ -149,7 +129,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (ids.length < 2) throw new Error("render_collage needs at least 2 asset_ids.");
         const perPage = args.per_page ? Math.max(1, Math.min(12, Math.round(args.per_page))) : ids.length;
@@ -169,14 +149,14 @@ module.exports = (ctx) => {
           previewPath: detail.image_preview_hd_path || detail.image_preview_path || null,
         }));
         const derivedDir = derivedOutputDir();
-        const stamp = Date.now();
+        const batch = nameSuffix();
         const pages = [];
         for (let i = 0; i < files.length; i += perPage) pages.push(files.slice(i, i + perPage));
         // A trailing 1-photo remainder still renders (template "1-full").
         const results = [];
         for (let p = 0; p < pages.length; p++) {
           const page = pages[p];
-          const savePath = path.join(derivedDir, `collage_${stamp}_p${p + 1}.jpg`);
+          const savePath = path.join(derivedDir, `collage_${batch}_p${p + 1}.jpg`);
           try {
             const out = await deps.askRenderer("collage", {
               files: page,
@@ -214,9 +194,9 @@ module.exports = (ctx) => {
       effect: "add",
       description:
         "Add one text block to a new version of a photo. The block center (x,y) uses fractions of the upright " +
-        "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. With the app window open this " +
-        "uses edit_asset's text renderer, retaining JPEG, PNG or WebP and saving other formats as JPEG. " +
-        "Without a window the sidecar draws the text with system fonts on supported originals. Handles CJK.",
+        "photo. Size is a fraction of its HEIGHT and stroke_width is in pixels. Drawn by edit_asset's text " +
+        "renderer; a JPEG, PNG or WebP stays one, other formats are saved as JPEG. Handles CJK. " +
+        "Requires the app window to be open.",
       inputSchema: {
         type: "object",
         properties: {
@@ -235,7 +215,7 @@ module.exports = (ctx) => {
       },
       async handler(args) {
         requireCatalog();
-        const assetId = String(args.asset_id);
+        requireRenderer();
         const text = String(args.text ?? "");
         if (!text.trim()) throw new Error("text is empty");
         if (args.align && !["left", "center", "right"].includes(args.align)) throw new Error("align must be left, center or right");
@@ -245,13 +225,7 @@ module.exports = (ctx) => {
           color: args.color, strokeColor: args.stroke_color, strokeWidth: args.stroke_width,
           opacity: args.opacity, align: args.align,
         };
-        // On macOS the last window can close while MCP stays up. Decide before
-        // dispatch: a timed-out renderer could still register its version.
-        if (deps.getMainWindow && !deps.getMainWindow()) {
-          const saved = await commands.addText({ assetId, ...textOverlay });
-          return versionOf(assetId, saved.asset_id, saved.image_path || saved.path);
-        }
-        return renderEdit(assetId, { textOverlay, quality: 95 });
+        return renderEdit(String(args.asset_id), { textOverlay, quality: 95 });
       },
     },
     {
@@ -337,15 +311,18 @@ module.exports = (ctx) => {
             items: { type: "object" },
           },
           format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg" },
-          quality: { type: "number", description: "JPEG quality, a whole number 1-100, default 92; a PNG has none" },
+          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}; a PNG has none` },
         },
         required: ["asset_id"],
       },
       async handler(args) {
         requireCatalog();
+        requireRenderer();
         const { geometry, canvas, layers } = args;
         if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
-        const quality = qualityOf(args);
+        const quality = qualityOf(args.quality);
+        // What the renderer refuses, before the pixels are read: a RAW's first render
+        // takes seconds.
         const refused = recipeError(args);
         if (refused) throw new Error(refused);
         return renderEdit(String(args.asset_id), {
@@ -388,16 +365,16 @@ module.exports = (ctx) => {
           photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
           photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
           camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },
-          quality: { type: "number", description: "JPEG quality, a whole number 1-100, default 92" },
+          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}` },
         },
         required: ["asset_ids", "template"],
       },
       async handler(args) {
         requireCatalog();
-        if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
+        requireRenderer();
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
-        const quality = qualityOf(args);
+        const quality = qualityOf(args.quality);
         // The renderer checks them against the template (src/agent/frameOptions.js).
         const options = {
           background: args.background, backgroundBlur: args.background_blur, ratio: args.ratio,
@@ -416,7 +393,7 @@ module.exports = (ctx) => {
             if (!detail?.image_path) throw new Error("no file path for asset");
             const edit = await pixelsOf(detail);
             const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
-            const savePath = path.join(derivedDir, `${stem}_frame_${Date.now()}.jpg`);
+            const savePath = path.join(derivedDir, `${stem}_frame_${nameSuffix()}.jpg`);
             const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
               pixelPath: edit.path,
               originPath: detail.image_path,

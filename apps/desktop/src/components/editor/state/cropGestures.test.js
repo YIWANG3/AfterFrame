@@ -10,7 +10,7 @@ import {
   aspectCrop, carriedNodes, carryCrop, cropFromScreen, edgeOf, minZoomOf, panCrop, resizeCrop, screenCrop,
   straighten, turnEdit, wheelZoom, zoomCrop,
 } from "./cropGestures";
-import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./cropPixels.reference";
+import { clampImagePlacement, getMinZoomForCrop, getNormalizedCrop, transformCrop } from "./testing/cropPixels.reference";
 import { BASE_STATE } from "./editorStateModel";
 
 const WINDOWS = [{ width: 1440, height: 860 }, { width: 1100, height: 700 }, { width: 2000, height: 1200 }];
@@ -604,6 +604,21 @@ describe("another rendition of the photo", () => {
       // And one that fits there is as it was.
       const back = carryCrop(carried, to, to, true);
       expect(back).toBe(carried);
+    }
+  });
+
+  // No one has touched it: over the same of the picture it is out as far as it was.
+  it("a crop that may leave the photo (an agent's) is not held inside it", () => {
+    for (const freeAngle of [0, 5]) {
+      const state = { ...BASE_STATE, freeAngle, crop: { cx: 0.25, cy: 0.65, w: 0.7, h: 0.9 }, overflow: true };
+      expect(carryCrop(state, JPEG, { width: 2200, height: 1460 }, true)).toBe(state);
+      const { crop, ...rest } = carryCrop(state, JPEG, RENDER, true);
+      const by = (RENDER.width / RENDER.height) / (JPEG.width / JPEG.height);
+      expect([crop.cx, crop.w]).toEqual([0.25, 0.7]);
+      expect(crop.cy).toBeCloseTo(0.5 + 0.15 * by, 12);
+      expect(crop.h).toBeCloseTo(0.9 * by, 12);
+      expect({ ...rest, crop: state.crop }).toEqual(state);
+      expect(carryCrop({ ...state, overflow: false }, JPEG, RENDER, true).crop).not.toEqual(crop);
     }
   });
 

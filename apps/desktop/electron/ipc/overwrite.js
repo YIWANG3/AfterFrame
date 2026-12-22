@@ -5,9 +5,7 @@
 
 const fs = require("node:fs");
 const { replaceFile } = require("../atomicReplace");
-
-// What a save encodes at where it asks for no quality (./saveFile.js).
-const QUALITY = 92;
+const { DEFAULT_QUALITY } = require("../../shared/saveQuality.mjs");
 
 // The catalog can be busy for a while (an import writes to it). Asked again
 // after these pauses, by a process that waits its turn the way a job does; the
@@ -76,7 +74,7 @@ function register({
 
   // Pixels and metadata come from the copy, the format from the file being replaced.
   // `quality`: what a lossy file is encoded at.
-  async function render(held, { bytes, transform, original, quality = QUALITY } = {}) {
+  async function render(held, { bytes, transform, original, quality = DEFAULT_QUALITY } = {}) {
     if (original) return fs.promises.readFile(held.copy);
     if (bytes) {
       return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), held.copy, { quality });
@@ -112,8 +110,8 @@ function register({
   // edit: { bytes }, what the canvas rendered (a PNG for a WebP: it is encoded
   // here); { transform }, what the fast path renders ({ quarterTurns, freeAngle,
   // flipX, flipY, crop, lattice }); either with the `quality` a lossy file is
-  // encoded at, 92 where none is given; or { original: true }, the file as it
-  // was opened, byte for byte.
+  // encoded at, DEFAULT_QUALITY where none is given; or { original: true }, the
+  // file as it was opened, byte for byte.
   // → { path, catalog }: `catalog` null when it still has the photo as it was.
   ipcMain.handle("workspace:overwrite-original", (_event, id, edit) => orRefused(async () => {
     const { held, takenIn } = await heldOriginals.inTurn(id, async (hold) => {

@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { docEquals } from "../../../../shared/editDocument.mjs";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
+import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { savedEdit } from "../render/saveArgs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -192,6 +192,35 @@ describe("a photo's text dragged towards a margin", () => {
     for (const id of ["s", "hw"]) dropped(h, id, { y: 0.5 });
     expect(photoOf(h.live.doc).children.map(({ id }) => id)).toEqual(["s", "hw"]);
     expect(layerOf(h, "hw").handwriting).toEqual(handwriting.handwriting);
+  });
+
+  // Issue 615's M3. While nothing is on the artboard nothing says the size of any picture,
+  // nor once something is until that is decoded. Its ink, a square here, is what is drawn,
+  // selected and laid out, whatever the size of the file it was cut out of, a band of 3:1.
+  it("handwriting is as large in the margin as it was on the photo, before the file it was generated as is decoded and after", () => {
+    const env = { ...ENV };
+    const h = opened({ template: null, pad: { bottom: 0.5 }, env });
+    added(h, createStickerLayer({ stickerPath: "data:image/png;base64,hw", naturalWidth: 600, naturalHeight: 600 }, {
+      id: "hw", x: 0.5, y: 0.5, scale: 0.08, handwriting: { rawPath: "/h/raw.png", text: "爱", fill: { mode: "solid", color: "#336699" } },
+    }));
+    // Its size as the tools have it, of the photo's width, and its box in R: that is 1.5.
+    const sizes = () => {
+      const { w, h: high } = affine.bbox(h.layoutOf(h.live.doc).boxes.hw.quad);
+      return [layerOf(h, "hw").scale, w, high];
+    };
+    const near = (...values) => values.map((value) => expect.closeTo(value, 12));
+    dropped(h, "hw", { y: 1.25 });
+    expect(whose(h, "hw")).toBe("board");
+    expect(sizes()).toEqual(near(0.08, 0.12, 0.12));
+    Object.assign(env, { pictureSize: () => ({ w: 1536, h: 512 }), version: 2 });
+    expect(sizes()).toEqual(near(0.08, 0.12, 0.12));
+    dropped(h, "hw", { scale: 0.1 });
+    expect(sizes()).toEqual(near(0.1, 0.15, 0.15));
+    h.undo();
+    expect(sizes()).toEqual(near(0.08, 0.12, 0.12));
+    dropped(h, "hw", { y: 0.5 });
+    expect(whose(h, "hw")).toBe("photo");
+    expect(layerOf(h, "hw").scale).toBeCloseTo(0.08, 12);
   });
 
   it("but not as words bound to the photo's data, a camera's logo, the user's own logo, a wash or a template's element", () => {

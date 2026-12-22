@@ -10,10 +10,11 @@ const { windowsOf, windowsTile } = require("../../shared/splitGeometry.mjs");
 // The orientation algebra, the rotated bounding box and the pixels a crop cuts,
 // likewise one copy.
 const {
-  D4_ID, boxToPx, d4Compose, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4SwapsAxes, d4ToSharp, geometryFromLegacy,
+  D4_ID, boxToPx, d4Compose, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4ToSharp, geometryFromLegacy,
   makeFrames, rotatedBounds, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
+const { DEFAULT_QUALITY, qualityOf } = require("../../shared/saveQuality.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
 const { savePickList } = require("../pickList");
@@ -27,6 +28,14 @@ const iccColorSpace = (icc) => icc.toString("latin1", 16, 20);
 const sameLattice = (a, b) =>
   ["left", "top", "width", "height"].every((key) => a.extract?.[key] === b.extract[key]) &&
   ["width", "height"].every((key) => a.bounds?.[key] === b.bounds[key]);
+
+// A picture's size { w, h } as the editor shows it, upright, of sharp's metadata().
+const uprightSizeOf = (meta) => d4Dims(d4FromExif(orientationOf(meta)), meta.width, meta.height);
+
+// The same of a file, off its header; sharp's error for one it cannot read.
+async function uprightSize(file) {
+  return uprightSizeOf(await sharp(file, { limitInputPixels: false }).metadata());
+}
 
 // The pixels to cut out of the turned photo (shared/editGeometry.mjs, sharpLattice),
 // worked out of the file's own size `s1` (upright): { extract, bounds }. The editor's
@@ -70,23 +79,15 @@ async function removeIfMade({ file, dev, ino }) {
   if (now?.isFile() && now.dev === dev && now.ino === ino) await fs.promises.rm(file, { force: true }).catch(() => {});
 }
 
-// The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
-// asks for none, as every save has been.
-function qualityOf(options) {
-  const quality = options?.quality ?? 92;
-  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
-    throw new Error(`quality must be a whole number from 1 to 100, not ${JSON.stringify(options?.quality)}`);
-  }
-  return quality;
-}
-
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
 // make a dialog modal to the asking window where the platform wants that.
 // t: returns a translator for the app's language (../i18n). A caller names
 // its own title or button (the collage's "Save Collage"); the rest are these
 // defaults, in that language. commands: the sidecar's (readImageMetadata, for
 // processAndSave's metadataPath). readSourceParts (../imageMetadata.js): a
-// source's metadata, read once for the many panels of a split.
+// source's metadata, read once for the many panels of a split. strictRounding: a cut
+// that falls back to the rounding from before the lattice is an error, as in every
+// launch the tests make (buildRegionPipeline).
 function register({
   ipcMain,
   dialogs,
@@ -96,7 +97,10 @@ function register({
   media: { addAllowedMediaDir },
   t,
   commands = null,
+  strictRounding = process.env.AFTERFRAME_TEST_API === "1",
 }) {
+  let oldRoundings = 0; // cuts that fell back (roundAsBefore), for a test to ask
+
   ipcMain.handle("workspace:pick-save-path", async (event, options) => {
     const translate = t();
     const result = await dialogs.showSaveDialogFor(event, {
@@ -149,12 +153,12 @@ function register({
 
   ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath, options) => {
     if (!targetPath) throw new Error("Missing target path");
-    const quality = qualityOf(options);
+    const quality = qualityOf(options?.quality);
     addAllowedMediaDir?.(path.dirname(targetPath));
     const output = Buffer.from(arrayBuffer);
     // The editor's canvas save sends a JPEG for a JPEG target: that is written
     // as it is, the metadata spliced in. Anything else is encoded to the
-    // target's format at the quality asked for, 92 where none is (sharp's
+    // target's format at the quality asked for, ours where none is (sharp's
     // default would be 80). The editor sends a lossless PNG for a WebP, and
     // collages always do, so this is their only lossy pass; a .png target
     // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
@@ -178,16 +182,20 @@ function register({
       flipX = false,
       flipY = false,
       crop,
-      // The editor's save (render/sharpRoute.js): { expected } cuts whole pixels
-      // the way its plan does (latticeOfFile). Without it, the crop is rounded
-      // as it was before the plan (crop_assets, the split export).
+      // The editor's save (render/sharpRoute.js): { expected }, the whole pixels its
+      // plan cuts, held against the file's (latticeOfFile).
       lattice = null,
       keepSource = false, // see encodeRegion
     } = options || {};
 
-    const mismatch = (what, instead) => {
-      if (strict) throw new Error(`lattice-mismatch: ${what} (${sourcePath})`);
+    const mismatch = (what, instead, fatal = strict) => {
+      if (fatal) throw new Error(`lattice-mismatch: ${what} (${sourcePath})`);
       console.warn(`[process-and-save] lattice mismatch: ${what} → ${instead} (${sourcePath})`);
+    };
+    // Nothing is known to come to this: it is counted, and an error in a test.
+    const roundAsBefore = (what) => {
+      oldRoundings += 1;
+      mismatch(what, "rounding as before", strict || strictRounding);
     };
 
     // Read metadata (fast — no pixel decode)
@@ -205,9 +213,7 @@ function register({
     // one. It turns a WebP by its tag too, which is turned back here.
     const byTag = keepSource ? d4FromExif(meta.orientation) : D4_ID;
     const orient = d4ToSharp(d4Compose(turn, d4Invert(byTag)));
-    const cut = lattice
-      ? latticeOfFile(options, d4Dims(fromExif, meta.width, meta.height), lattice.expected, mismatch)
-      : null;
+    const cut = latticeOfFile(options, uprightSizeOf(meta), lattice?.expected, mismatch);
 
     // Stage 1 — orientation + user quarter turns + flips, merged into ONE
     // rotate + at most one flop. This is the basis the editor's crop rect and
@@ -220,12 +226,6 @@ function register({
     if (!meta.icc && (meta.space === "rgb16" || meta.space === "grey16")) pipeline = pipeline.pipelineColourspace("srgb");
     pipeline = pipeline.rotate(orient.angle);
     if (orient.flop) pipeline = pipeline.flop();
-
-    // Output dimensions: the source's, swapped when the composed rotation is a
-    // quarter turn. (Mirrors never change the bounding box.)
-    let w = meta.width;
-    let h = meta.height;
-    if (d4SwapsAxes(turn)) [w, h] = [h, w];
 
     if (freeAngle !== 0) {
       // Stage 2 — the free angle. The editor turns the photo under an
@@ -246,11 +246,13 @@ function register({
       pipeline = sharp(data, { limitInputPixels: false })
         .rotate(freeAngle, { background: { r: 0, g: 0, b: 0, alpha: 0 } });
       const { width: bw, height: bh } = rotatedBounds(w0, h0, freeAngle);
-      if (cut && cut.bounds.width === bw && cut.bounds.height === bh) {
+      if (cut.bounds.width === bw && cut.bounds.height === bh) {
         pipeline = pipeline.extract(cut.extract);
         return { pipeline, meta, width: cut.extract.width, height: cut.extract.height };
       }
-      if (cut) mismatch(`the file turns to ${bw}×${bh}, not ${cut.bounds.width}×${cut.bounds.height}`, "rounding as before");
+      // Not the size its header said (the file was written anew between the two reads):
+      // the box is rounded here, for the size it has.
+      roundAsBefore(`the file turns to ${bw}×${bh}, not ${cut.bounds.width}×${cut.bounds.height}`);
       // Crop box in the stage-1 basis (default: the whole photo, corners cut).
       const box = crop
         ? { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 }
@@ -268,30 +270,15 @@ function register({
       pipeline = pipeline.extract({ left, top, width, height });
       return { pipeline, meta, width, height };
     }
-    if (cut && (cut.bounds.width !== w || cut.bounds.height !== h)) {
-      mismatch(`the file is ${w}×${h}, not ${cut.bounds.width}×${cut.bounds.height}`, "rounding as before");
-    } else if (cut) {
-      const { left, top, width, height } = cut.extract;
-      if (left === 0 && top === 0 && width === w && height === h) return { pipeline, meta, width, height };
-      // As below: a mirror on its own comes after the extract.
-      const extractLeft = orient.angle === 0 && orient.flop ? w - left - width : left;
-      pipeline = pipeline.extract({ left: extractLeft, top, width, height });
-      return { pipeline, meta, width, height };
-    }
-    if (crop) {
-      // Normalized crop → pixel rect
-      const left = Math.max(0, Math.round(crop.x * w));
-      const top = Math.max(0, Math.round(crop.y * h));
-      const cw = Math.min(Math.round(w) - left, Math.max(1, Math.round(crop.width * w)));
-      const ch = Math.min(Math.round(h) - top, Math.max(1, Math.round(crop.height * h)));
-      // sharp mirrors before it extracts only when it also rotates. A mirror
-      // on its own comes after the extract, so the rect is mirrored back into
-      // the un-mirrored picture it is cut from.
-      const extractLeft = orient.angle === 0 && orient.flop ? w - left - cw : left;
-      pipeline = pipeline.extract({ left: extractLeft, top, width: cw, height: ch });
-      return { pipeline, meta, width: cw, height: ch };
-    }
-    return { pipeline, meta, width: Math.round(w), height: Math.round(h) };
+    const { left, top, width, height } = cut.extract;
+    const { width: w, height: h } = cut.bounds; // the turned photo's
+    if (left === 0 && top === 0 && width === w && height === h) return { pipeline, meta, width, height };
+    // sharp mirrors before it extracts only when it also rotates. A mirror
+    // on its own comes after the extract, so the rect is mirrored back into
+    // the un-mirrored picture it is cut from.
+    const extractLeft = orient.angle === 0 && orient.flop ? w - left - width : left;
+    pipeline = pipeline.extract({ left: extractLeft, top, width, height });
+    return { pipeline, meta, width, height };
   }
 
   // Everything the source's file says, but for the turn its pixels have by now.
@@ -308,7 +295,7 @@ function register({
   // `keepSource` (Overwrite): the source is about to go, so what a saved copy
   // does without is kept too: its own colour profile.
   async function encodeRegion(options, format) {
-    const { quality = 92, exif, keepSource = false } = options || {};
+    const { quality = DEFAULT_QUALITY, exif, keepSource = false } = options || {};
     const region = await buildRegionPipeline(options);
     // Keep EXIF and XMP, but the pixels are upright now: a surviving
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
@@ -338,7 +325,7 @@ function register({
   // Sharp-based "fast path" — bypasses canvas entirely and works at the
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
-  // crop_assets tool's rect/rotate mode (hence the named function).
+  // crop_assets tool (hence the named function).
   // `exif` ({ IFD0, IFD2, IFD3 }, ../exif.js buildExifPayload) is merged over
   // the source's own: crop_assets passes the original's when `sourcePath` is
   // a render of it (../mcp/saveGeometry.js). `metadataPath`: the file whose
@@ -390,7 +377,7 @@ function register({
   // save-image's exifPath. Resolves to { size, panels }: the cut's { w, h }, and each
   // panel's { path, width, height, index, window }.
   async function cutSlices(options) {
-    const { sourcePath, savePaths, region, count, size = null, quality = 92, metadataPath = null } = options;
+    const { sourcePath, savePaths, region, count, size = null, quality = DEFAULT_QUALITY, metadataPath = null } = options;
     if (savePaths.length !== count) throw new Error(`${savePaths.length} save paths for ${count} panels`);
     const t0 = Date.now();
     const { pipeline } = await buildRegionPipeline(options, { strict: !!options.lattice?.expected });
@@ -440,8 +427,9 @@ function register({
   ipcMain.handle("workspace:process-and-save", (_event, options) => processAndSave(options));
   ipcMain.handle("workspace:process-and-save-panels", (_event, options) => processAndSavePanels(options));
 
-  return { processAndSave, encodeRegion };
+  return { processAndSave, encodeRegion, oldRoundings: () => oldRoundings };
 }
 
+// uprightSize: crop_assets' box is worked out of it (../mcp/saveGeometry.js).
 // rotatedBounds: for saveFile.test.js, which checks it against sharp itself.
-module.exports = { register, rotatedBounds };
+module.exports = { register, uprightSize, rotatedBounds };

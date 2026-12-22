@@ -11,7 +11,7 @@
 // to the bit, in every window. `preview` is the turned photo's { width, height }.
 
 import {
-  constrainCrop, d4Dims, d4FromLegacy, d4SwapsAxes,
+  constrainCrop, cropExtent, d4Dims, d4FromLegacy, d4SwapsAxes,
 } from "../../../../shared/editGeometry.mjs";
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
@@ -61,28 +61,26 @@ export function cropFromScreen({ cropRect, imageZoom, imageOffsetX, imageOffsetY
 // on a tiny picture, which would be all edge.
 export const edgeOf = ({ width, height }) => Math.min(1.5, 0.01 * Math.min(width, height));
 
-// What has to be inside the photo: seen from it the box is turned by -angle, and this
-// is the box around that.
+// The edge of a gesture at this angle: none of an upright box, which is cut in whole pixels.
+const edgeAt = (angle, preview) => (angle ? edgeOf(preview) : 0);
+
+// What of the photo has to be inside it: the box around the box as the photo sees it.
 function extentOf({ width, height }, angle) {
-  if (!angle) return { width, height };
-  const rad = (angle * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(rad));
-  const sin = Math.abs(Math.sin(rad));
-  return { width: width * cos + height * sin, height: width * sin + height * cos };
+  const { w, h } = cropExtent({ cx: 0, cy: 0, w: width, h: height }, angle);
+  return { width: w, height: h };
 }
 
-// The zoom from which the photo holds a box of this size (at HOME).
-function minZoomFor(box, angle, preview) {
+// The zoom from which the photo holds a box of this size (at HOME), `edge` px clear of it.
+function minZoomFor(box, angle, preview, edge = edgeAt(angle, preview)) {
   const extent = extentOf(box, angle);
-  const edge = angle ? edgeOf(preview) : 0;
   return Math.max(extent.width / (preview.width - 2 * edge), extent.height / (preview.height - 2 * edge));
 }
 
-// The photo zoomed and pushed until the box is inside it (at HOME).
-function clampPx(px, preview) {
+// The photo zoomed and pushed until the box is inside it (at HOME), `edge` px clear of it.
+function clampPx(px, preview, edge = edgeAt(px.freeAngle, preview)) {
   const { freeAngle } = px;
   let box = px.cropRect;
-  let min = minZoomFor(box, freeAngle, preview);
+  let min = minZoomFor(box, freeAngle, preview, edge);
   // It zooms in no further: the box gives way.
   if (min > MAX_IMAGE_ZOOM) {
     box = boxAround(HOME, (box.width * MAX_IMAGE_ZOOM) / min, (box.height * MAX_IMAGE_ZOOM) / min);
@@ -90,7 +88,6 @@ function clampPx(px, preview) {
   }
   const imageZoom = clamp(px.imageZoom, min, MAX_IMAGE_ZOOM);
   const extent = extentOf(box, freeAngle);
-  const edge = freeAngle ? edgeOf(preview) : 0;
   const reach = (side) => Math.max(0, ((preview[side] - 2 * edge) * imageZoom - extent[side]) / 2);
   return {
     ...px,
@@ -205,16 +202,19 @@ function refitFactor({ width, height }, zoom, viewport) {
 // What a turn or a mirror of what is on screen comes to: `turned` is turnGeometry's or
 // mirrorGeometry's of `geometry`, whose crop box goes with the part of the photo under
 // it. The zoom stays, unless the box has been laid on its side and has to be refitted
-// to the stage. `source` is the preview's size as it is not turned.
+// to the stage. A crop that may leave the photo (`overflow`, an agent's) is the same crop,
+// turned: turned back it is the one it was. `source` is the preview's size as it is not turned.
 export function turnEdit({ geometry, zoom }, turned, source, viewport) {
   const preview = sizeOf(turned.orient, source);
   // Inside the photo, as every gesture leaves it. What no gesture made need not be.
-  const { crop } = constrainCrop(turned, { w: preview.width, h: preview.height });
+  const { crop } = turned.overflow ? turned : constrainCrop(turned, { w: preview.width, h: preview.height });
   const { cropRect } = screenCrop({ crop, zoom }, preview, getBasePlacement(viewport, preview));
   const swaps = d4SwapsAxes(turned.orient) !== d4SwapsAxes(geometry.orient);
   const refit = swaps ? refitFactor(cropRect, zoom, viewport) : 1;
   // Multiplied back, the factor up to the largest zoom can be a bit past it.
-  const to = settle({ crop, zoom: Math.min(zoom * refit, MAX_IMAGE_ZOOM), angle: turned.angle }, preview);
+  const nearer = Math.min(zoom * refit, MAX_IMAGE_ZOOM);
+  if (turned.overflow) return { geometry: turned, zoom: nearer };
+  const to = settle({ crop, zoom: nearer, angle: turned.angle }, preview);
   return { geometry: to.crop === turned.crop ? turned : { ...turned, crop: to.crop }, zoom: to.zoom };
 }
 
@@ -237,7 +237,8 @@ function shapeChange(from, to, first) {
 // The state with its crop over the same of the picture in another rendition of it,
 // whose preview is `to` and not `from` (neither turned): a RAW's own render can be of
 // another shape than the camera's JPEG, and fractions of the one are not those of the
-// other.
+// other. It is held inside the photo, but one that may leave it (`overflow`, an agent's),
+// which no one has touched.
 export function carryCrop(state, from, to, first) {
   const was = turnedSize(state, from);
   const preview = turnedSize(state, to);
@@ -249,7 +250,7 @@ export function carryCrop(state, from, to, first) {
     crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
   }
   // Of the same shape too: at an angle it can still reach past the edge.
-  crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
+  if (!state.overflow) crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
   return crop === state.crop ? state : { ...state, crop };
 }
 

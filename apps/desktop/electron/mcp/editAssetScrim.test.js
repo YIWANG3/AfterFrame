@@ -58,6 +58,7 @@ async function server(t) {
     tasks: {},
     services: {},
     agentBridge: {
+      requireWindow() {},
       async askRenderer(kind, payload) {
         edits.push({ kind, payload });
         return { asset: { asset_id: `edit${edits.length}` }, saved_path: payload.savePath };

@@ -3,46 +3,11 @@
 // the background and the layers go on after (composeArtboard, saveImage).
 //
 // renderContent makes it at the photo's own resolution, for a file. previewContent
-// makes it from pictures that are turned, and graded, already: the preview's.
+// makes it from pictures that are turned, and graded, already: the preview's. What is cut
+// is the render plan's to say (renderPlan.js: latticeOf's cut, pictureCutOf).
 
 import { affine } from "../../../../shared/editGeometry.mjs";
-import { steady } from "../../../utils/math";
 import { IN_MEMORY, buildTransformedCanvas, cutRotatedCrop, getSourceDimensions, releaseCanvasImage } from "./canvasHelpers";
-
-const wholePixels = ({ x, y, width, height }) => ({
-  x: Math.round(x),
-  y: Math.round(y),
-  width: Math.max(1, Math.round(width)),
-  height: Math.max(1, Math.round(height)),
-});
-
-const cropIn = (crop, W, H) => (crop
-  ? { x: crop.x * W, y: crop.y * H, width: crop.width * W, height: crop.height * H }
-  : { x: 0, y: 0, width: W, height: H });
-
-/** The crop in the pixels of a W×H photo, or the whole photo without one. Rounded
- *  like the preview basis (getOutputDimensions/getContentDims), so both pipelines
- *  share pixels; but not from steady lengths, which only what is on screen needs. */
-export function contentRect(crop, W, H) {
-  return wholePixels(cropIn(crop, W, H));
-}
-
-/** A rect of a W×H picture as the preview cuts it: whole pixels, of the size
- *  getContentDims gives (and contentRect, but for a length within a thousandth of half
- *  a pixel), and moved back by the pixel that rounding can put it past the right or the
- *  bottom edge, where the cut would end in a transparent line. With an angle it stays:
- *  the upright box of a straightened photo may reach past it. The same cut of a crop
- *  that is the same but for a rounding (steady), as a cut that is another is made anew. */
-export function previewCutRect(rect, W, H, freeAngle = 0) {
-  const r = wholePixels({ x: steady(rect.x), y: steady(rect.y), width: steady(rect.width), height: steady(rect.height) });
-  if (freeAngle) return r;
-  return { ...r, x: Math.max(0, Math.min(r.x, W - r.width)), y: Math.max(0, Math.min(r.y, H - r.height)) };
-}
-
-/** contentRect for a cut the preview makes of a W×H picture. */
-export function previewContentRect(crop, W, H, freeAngle = 0) {
-  return previewCutRect(cropIn(crop, W, H), W, H, freeAngle);
-}
 
 /**
  * Cut the edit's content out of the photo, at the photo's own resolution. The
@@ -55,18 +20,15 @@ export function previewContentRect(crop, W, H, freeAngle = 0) {
  * @param {boolean} o.flipX
  * @param {boolean} o.flipY
  * @param {number} o.freeAngle
- * @param {object|null} o.normalizedCrop  fractions of the turned photo
- * @param {object} [o.cut]  what to cut instead, px of the turned photo (a render plan's,
- *   renderPlan.latticeOf): turned by the angle about its centre; contentRect of the crop
- *   where it is not given
+ * @param {object} o.cut  what to cut, px of the turned photo { x, y, width, height }, turned
+ *   by the angle about its centre
  * @param {Function|null} [o.gradeContent]  the LUT: async (canvas) => graded canvas
  * @param {Function} [o.trace]  called with the name of each step done
  * @param {boolean} [o.inMemory]  the canvases it makes kept in memory (IN_MEMORY), for a
  *   source that is: read without the GPU
- * @returns {Promise<{canvas, rect, fullW, fullH}>} the content, its rect in
- *   the turned photo, and the turned photo's size
+ * @returns {Promise<{canvas, fullW, fullH}>} the content, and the turned photo's size
  */
-export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, normalizedCrop, cut = null, gradeContent = null, trace, inMemory = false }) {
+export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, freeAngle, cut, gradeContent = null, trace, inMemory = false }) {
   const attrs = inMemory ? IN_MEMORY : undefined;
   const { width: sourceWidth, height: sourceHeight } = getSourceDimensions(sourceImage);
   // Quarter turns + flips only: that is the basis the preview, the crop rect and
@@ -86,8 +48,7 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
   const fullW = transformedFull ? transformedFull.width : sourceWidth;
   const fullH = transformedFull ? transformedFull.height : sourceHeight;
 
-  const rect = cut ?? contentRect(normalizedCrop, fullW, fullH);
-  let canvas = cutRotatedCrop(basis, rect, freeAngle, attrs);
+  let canvas = cutRotatedCrop(basis, cut, freeAngle, attrs);
   // The turned copy was only there to cut from.
   releaseCanvasImage(transformedFull);
   trace?.("cut");
@@ -97,7 +58,7 @@ export async function renderContent({ sourceImage, quarterTurns, flipX, flipY, f
     releaseCanvasImage(canvas);
     canvas = graded;
   }
-  return { canvas, rect, fullW, fullH };
+  return { canvas, fullW, fullH };
 }
 
 const isIdentity = (m) => m.every((v, i) => v === IDENTITY[i]);
@@ -150,7 +111,7 @@ export function mixContent(baseCut, gradedCut, strength) {
  * @param {HTMLCanvasElement} o.base
  * @param {HTMLCanvasElement|null} [o.graded]  `base` under the whole of the LUT
  * @param {number} [o.strength]  the LUT's, 0..1
- * @param {object} o.rect  what to cut, px of `base` (previewContentRect)
+ * @param {object} o.rect  what to cut, px of `base` (renderPlan.pictureCutOf)
  * @param {number} [o.freeAngle]
  */
 export function previewContent({ base, graded = null, strength = 1, rect, freeAngle = 0 }) {

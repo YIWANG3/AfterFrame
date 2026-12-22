@@ -164,7 +164,8 @@ describe("a template's sticker that is a data: URL", () => {
     expect(layer).toMatchObject({ stickerPath: PIXELS, naturalWidth: 200, naturalHeight: 400, ...patch });
     for (const field of ["x", "y", "scale"]) expect(layer[field]).toBeCloseTo(today[field], 9);
     expect(layer.stickerPath).toBe(today.stickerPath);
-    expect(needsResources(doc, env).stickers).toEqual([{ kind: "file", path: patch.handwriting?.rawPath ?? PIXELS }]);
+    // Loaded for its shape, which a handwriting's own size says.
+    expect(needsResources(doc, env).stickers).toEqual(patch.handwriting ? [] : [{ kind: "file", path: PIXELS }]);
     expect(blobKeysOf(doc.artboards[0].children)).toEqual(new Set());
   });
 

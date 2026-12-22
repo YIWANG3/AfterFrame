@@ -8,7 +8,7 @@ import { createDraftStore, planDraft } from "../render/stageDraft";
  * @param {object} o
  *   open: whether the editor is
  *   pictures: pickPicture's input (EditorOverlay's)
- *   edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }
+ *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
  *   strength, gradedRevision, gradeCurrent: useLutTool's
  * @returns {object}
  *   key, tier, lutId: planDraft's, null without a picture

@@ -141,7 +141,7 @@ export function placedFromLegacy(layer, frames, board, ctx = {}) {
  * sticker's `scale` in R. A node with its centre at `centre` (R) of the artboard { w, h }.
  * `pictureSize`: resolveArtboard's env's; with it a sticker is its picture's shape as
  * decoded, as the layout has it (pictureShapeOf), and without it the shape of its `natural`
- * (a logo's always: the layout's is the logo's).
+ * (a logo's always, the layout's is the logo's; and handwriting's, its ink's).
  */
 export function placedAt(layer, centre, { w, h }, { measure, blobs, index, pictureSize } = {}) {
   const { scale: width, ...fields } = nodeFields(layer, index);

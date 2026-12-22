@@ -139,12 +139,10 @@ describe("placedAt", () => {
       expect([node.height, asked]).toEqual([expect.closeTo(0.2 / 3, 12), []]);
     });
 
-    // R4's C1, for handwriting too: its picture's source is the generated file (rawPath,
-    // 1024 × 1024 here), not the cropped ink it is drawn of (600 × 180). Laid out in that
-    // file's shape, as the layout has it (pictureShapeOf), it is put down as wide as it was
-    // put down. Before C1 it came out 180 / 600 of that wide. (R5: a handwriting picture's
-    // shape is the raw file's in pictureShapeOf, placedAt and sizeOf alike.)
-    it("handwriting is as wide as it was put down, in the shape of the file it was generated as", () => {
+    // Its picture's source is the file it was generated as (rawPath, 1024 × 1024 here), not
+    // the cropped ink it is drawn of (600 × 180), which its `natural` is the size of: 0.2
+    // wide, it is 0.2 × 180 / 600 = 0.06 high.
+    it("handwriting is as wide as it was put down, in the shape of its ink", () => {
       const raw = { w: 1024, h: 1024 };
       const pictureSize = (source) => (source?.path === "/gen/raw.png" ? raw : null);
       const shownHw = { ...env, pictureSize };
@@ -154,8 +152,26 @@ describe("placedAt", () => {
       const node = placedAt(ink, { x: 0.75, y: 1.2 }, size, { measure, blobs: createBlobStore(), pictureSize });
       expect(node.source).toEqual({ kind: "file", path: "/gen/raw.png" });
       expect(node.natural).toEqual({ w: 600, h: 180 });
-      expect(node.height).toBeCloseTo(0.2, 12);
+      expect(node.height).toBeCloseTo(0.06, 12);
       expect(affine.bbox(resolveArtboard(docOf([node]), shownHw).boxes[node.id].quad).w).toBeCloseTo(0.2, 12);
+    });
+
+    // Issue 615's M3: put down before that file is decoded (or with nothing else on the
+    // artboard, when nothing says the size of any picture), and decoded after.
+    it("handwriting is one box whether or not the file it was generated as is decoded, whenever it was put down", () => {
+      const ink = createStickerLayer({ stickerPath: "data:image/png;base64,AAAA", naturalWidth: 600, naturalHeight: 600 }, {
+        id: "hw", scale: 0.08, handwriting: { rawPath: "/gen/raw.png", text: "爱", fill: { mode: "solid", color: "#000000" } },
+      });
+      const sizes = { none: undefined, "not yet": () => null, decoded: () => ({ w: 1536, h: 512 }) };
+      const nodes = Object.values(sizes).map((pictureSize) => placedAt(ink, { x: 0.75, y: 1.2 }, size, { measure, blobs: createBlobStore(), pictureSize }));
+      for (const node of nodes) {
+        expect(node).toEqual({ ...nodes[0], pixels: node.pixels });
+        const boxes = Object.values(sizes).map((pictureSize) => resolveArtboard(docOf([node]), { ...env, pictureSize }).boxes.hw);
+        expect(boxes[1]).toEqual(boxes[0]);
+        expect(boxes[2]).toEqual(boxes[0]);
+        const { w, h } = affine.bbox(boxes[0].quad);
+        expect([w, h]).toEqual([expect.closeTo(0.08, 12), expect.closeTo(0.08, 12)]);
+      }
     });
   });
 });

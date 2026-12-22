@@ -5,7 +5,7 @@ import logos from "../../../../../frame-logos/logos.json";
 import {
   logoElementOf, logoRefOf, outputGeometry, templateFromLayers, tokenSourceOf,
 } from "../../frameUserTemplates";
-import { effectiveCanvasPad, resolveCanvasPad } from "../../imageMath";
+import { resolveCanvasPad } from "../../imageMath";
 import { layerSize, scaledSizes, sizeFieldsOf } from "../../layerSizeFields";
 import { isOfFrame } from "../legacyLayers";
 import { layerBoxes, readableLogoColor, readableTextColor } from "../../logoPlacement";
@@ -301,7 +301,7 @@ export function todaysUser(asGiven, { view, exif }) {
  */
 export async function todaysFrameColors(layers, canvas, { view, layoutPlain, palette, brandLogoFor }) {
   const geom = outputGeometry({ fullW: view.width, fullH: view.height, pad: canvas?.pad || {} });
-  const layout = outputGeometry({ fullW: view.width, fullH: view.height, pad: effectiveCanvasPad(canvas, view, null) });
+  const layout = outputGeometry({ fullW: view.width, fullH: view.height, pad: resolveCanvasPad(canvas, view.width, view.height) });
   let content = null;
   const photoLight = (spot) => {
     content ??= layoutPlain(view, null, 0);

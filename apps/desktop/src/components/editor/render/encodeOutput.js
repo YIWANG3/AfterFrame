@@ -1,6 +1,6 @@
 // A drawn target to the bytes of a file of a format (render plan, encode): JPEG and WebP at
-// a quality of 1 to 100, PNG lossless. The page encodes it (encodeCanvas.js); a quality of
-// 92 is the 0.92 the editor has always encoded at, to the byte.
+// a quality of 1 to 100, PNG lossless. The page encodes it (encodeCanvas.js), which takes
+// it as 0 to 1: DEFAULT_QUALITY / 100 is the 0.92 the editor has always encoded at.
 //
 // A WebP the main process writes (the desktop's saveImage and Overwrite) it encodes itself,
 // from lossless pixels: the page hands it a PNG, and the file is one lossy generation, not
@@ -16,6 +16,7 @@
 // of the block's pixels, which is what is copied.
 
 import { EXPORT_FORMATS } from "../../../../shared/formats.mjs";
+import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 import { encodeCanvas } from "./encodeCanvas";
 
 /** The most pixels of a WebP the page hands the main process as a PNG. */
@@ -32,7 +33,7 @@ export const MAIN_ENCODES_MAX_PIXELS = 24e6;
  *     pixels inside it); the whole canvas where it is not given
  * @returns {Promise<ArrayBuffer>}
  */
-export function encodeOutput(canvas, { format, quality = 92, mainEncodes = false, rect = null }) {
+export function encodeOutput(canvas, { format, quality = DEFAULT_QUALITY, mainEncodes = false, rect = null }) {
   const { mime } = EXPORT_FORMATS[format];
   const block = rect ? [rect] : [];
   const pixels = rect ? rect.width * rect.height : canvas.width * canvas.height;

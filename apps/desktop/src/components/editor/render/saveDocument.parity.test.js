@@ -78,7 +78,7 @@ const { fontHasGlyph } = await import("./frameGlyphs");
 const { isTextLayer } = await import("../layerStack");
 const { runEdit, newReport } = await import("../doc/testing/editOperations");
 const { imageOf, planDocument } = await import("./renderPlan");
-const { contentRect } = await import("./renderContent");
+const { contentRect } = await import("./testing/legacyCuts");
 const { CANVAS_LIMIT, fitsCanvas } = await import("./canvasLimit");
 const { MAIN_ENCODES_MAX_PIXELS } = await import("./encodeOutput");
 const { boardOf, patchBoard } = await import("../doc/commands");
@@ -366,10 +366,11 @@ function coversCanvas(log, at) {
  * the depth's mask (masking, above), `to` which of the four numbers a part of a picture is
  * drawn to it is (0 to 3, x, y, width and height; none of any other number, the part's own
  * four among them), and of those `covers`, whether the picture covers its canvas in both; the
- * main process given the plan's whole pixels besides ("lattice"), or the quality it is to
- * encode at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no
- * row explains. What the user moved off the artboard is referenceOf's ("off-board").
+ * main process given the plan's whole pixels besides ("lattice"), the whole photo for no crop
+ * ("whole"), or the quality it is to encode at ("quality"); a WebP handed to it as a PNG
+ * ("webp"); anything else ("other") no row explains. What the user moved off the artboard is referenceOf's ("off-board").
  */
+const WHOLE_PHOTO = { x: 0, y: 0, width: 1, height: 1 };
 function deltasOf(planned, frozen) {
   const deltas = [];
   const other = (text) => deltas.push({ kind: "other", text });
@@ -406,10 +407,14 @@ function deltasOf(planned, frozen) {
       }
       const [args, given] = call[1] === "processAndSave" ? [call[2], was[2]] : [call[3]?.transform, was[3]?.transform];
       if (call[0] === "api" && (call[1] === "processAndSave" || call[1] === "overwriteOriginal") && args) {
-        const { lattice, ...rest } = args;
+        const { lattice, ...asked } = args;
+        // The whole photo as a box, where the save before gave none.
+        const isWhole = given?.crop === null && !!asked.crop && !differences(asked.crop, WHOLE_PHOTO).length;
+        const rest = isWhole ? { ...asked, crop: null } : asked;
         const restCall = call[1] === "processAndSave" ? [...call.slice(0, 2), rest] : [...call.slice(0, 3), { ...call[3], transform: rest }];
         if (differences(restCall, was, { eps: 1e-6 }).length) other(text);
         else if (lattice && !given?.lattice) deltas.push({ kind: "lattice", lattice, transform: rest, text });
+        if (isWhole) deltas.push({ kind: "whole", text });
         continue;
       }
       for (let k = 2; k < call.length; k += 1) {
@@ -456,12 +461,12 @@ const ratioOf = (aspect) => {
 
 // How far a straightened photo is moved from the save before's, which turned it about the
 // middle of its whole-pixel cut `was`: now it is about the point sharp samples the same pixels
-// about, or where the main process cannot cut it, the crop's own middle. In px, each way: the
-// photo's own as it is before it is turned; and what is on it on the file, which the save
-// before put by the cut's corner and not through the turn.
-function turnedBy(frames, was) {
+// about, or where the main process cannot cut it (`uncut`), the crop's own middle. In px, each
+// way: the photo's own as it is before it is turned; and what is on it on the file, which the
+// save before put by the cut's corner and not through the turn.
+function turnedBy(frames, was, uncut) {
   const { angle, crop } = frames;
-  const at = rasterize(frames, 1).sharp ? sharpLattice(frames).centreS2 : { x: crop.cx, y: crop.cy };
+  const at = uncut ? { x: crop.cx, y: crop.cy } : sharpLattice(frames).centreS2;
   const before = { x: was.x + was.width / 2, y: was.y + was.height / 2 };
   const [x, y] = affine.apply(affine.rotateDeg(angle), [crop.cx - at.x, crop.cy - at.y]);
   return [before.x - at.x, before.y - at.y, x + before.x - crop.cx, y + before.y - crop.cy];
@@ -511,7 +516,9 @@ function featuresOf(entry, transition, encoded) {
     downsampled,
     angle,
     camera: plan.ops.some(({ op }) => op === "camera"),
-    turnedBy: angle ? turnedBy(frames, before) : [],
+    turnedBy: angle ? turnedBy(frames, before, image.source.lattice === null) : [],
+    // An agent's straightened photo not cropped, its corners empty: no crop inside the photo.
+    uncropped: angle && !rasterize(frames, 1).sharp && image.source.lattice !== null,
     maskedBy: image.masks?.depth ? maskedBy(image, frames, photo) : [],
     // Of a camera above the photo whose display the photo covers: the box it is drawn to there,
     // now and by the save before.
@@ -585,6 +592,13 @@ const KNOWN = [
     why: "The main process is given the plan's whole pixels to hold the file's to (lattice.expected): the file's own, or none for a smaller picture of it.",
   },
   {
+    // The editor's own has none only upright; straightened, its crop fits the photo.
+    id: "K-whole", commit: "RC1", witness: "agent/straight",
+    applies: ({ agent }) => agent,
+    explains: (delta) => delta.kind === "whole",
+    why: "A photo an agent straightens and does not crop is given to the main process with the whole photo as its crop, which is what that cuts where it is given none (saveFile.js, the free angle's box).",
+  },
+  {
     // A long random edit also makes a box further out than rounding does (the crop not
     // held inside the photo): it is moved back as far, as the preview shows it.
     // Most: exactly the whole pixels it is moved back by, worked out of each document.
@@ -622,9 +636,16 @@ const KNOWN = [
     // (turnedBy), up to 1.39 px over the corpus and 1.65 px over 1,000 random edits. A number
     // is off by just that, and by what another row has of its own on top of it.
     id: "K1", commit: "C4", witness: "edge/5472x3648/straight-7-text",
-    applies: ({ angle }) => angle,
+    applies: ({ angle, uncropped }) => angle && !uncropped,
     shifts: ({ turnedBy: by }) => by.flatMap((d) => [d, -d]),
     why: "A straightened photo is turned about the point sharp samples the same pixels about (sharpLattice's centreS2).",
+  },
+  {
+    // No threshold, as K1: up to 1.27 px over the corpus.
+    id: "K1-whole", commit: "RC1", witness: "agent/straight-far-layers",
+    applies: ({ uncropped }) => uncropped,
+    shifts: ({ turnedBy: by }) => by.flatMap((d) => [d, -d]),
+    why: "A photo an agent straightens and does not crop is turned about that point too, where words or margins have a canvas draw it: the file is then where the main process cuts it without them.",
   },
   {
     // Most: the four roundings of MOST. Seen: 2.000 of 2 px.

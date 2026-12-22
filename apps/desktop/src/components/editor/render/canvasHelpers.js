@@ -4,6 +4,7 @@
 import { fileName } from "../../../utils/format";
 import { affine, d4FromLegacy, d4Matrix, rotatedBounds } from "../../../../shared/editGeometry.mjs";
 import { exportExtension, mimeForExport } from "../../../../shared/formats.mjs";
+import { DEFAULT_QUALITY } from "../../../../shared/saveQuality.mjs";
 
 const PREVIEW_MAX_EDGE = 2200;
 
@@ -345,12 +346,15 @@ export function buildTransformedCanvas(source, width, height, rotationDeg, flipX
 // box's centre. angle 0 is an exact integer blit (no resampling).
 //
 // That is S2 → S3 in shared/editGeometry.mjs, on a whole-pixel raster: with an
-// angle, what rasterize() gives as photoMatrix for the very rect passed in. The
-// saves pass one already rounded to pixels, whose centre is up to about a pixel
-// off the crop box's. It is issued as calls, not as that matrix: ctx.rotate works
-// in float32, so setTransform with Math.cos / Math.sin, or with the box's origin
-// folded into the translation, resamples a straightened photo to slightly
-// different pixels. `attrs`: the canvas's context options (IN_MEMORY).
+// angle, what rasterize() gives as photoMatrix for the very rect passed in. What
+// is passed is the render plan's cut (renderPlan.js: cutOf, or pictureCutOf for a
+// preview or a sharp raster), a whole number of pixels wide and high. Without an
+// angle it starts on whole pixels; with one its centre is the point the main
+// process turns the photo about, up to about 2 px off the crop box's, or the crop
+// box's own where that goes out past the photo. It is issued as calls, not as that
+// matrix: ctx.rotate works in float32, so setTransform with Math.cos / Math.sin, or
+// with the box's origin folded into the translation, resamples a straightened
+// photo to slightly different pixels. `attrs`: the canvas's context options (IN_MEMORY).
 export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));
@@ -389,10 +393,10 @@ export function inferMimeType(filePath) {
   return mimeForExport(filePath);
 }
 
-// The quality the editor encodes at: none for PNG (lossless), 0.92 otherwise.
+// The quality the editor encodes at, as toBlob takes it: none for PNG (lossless).
 // One place for toBlob here and the worker encode (encodeCanvas.js).
 export function encodeQuality(mimeType) {
-  return mimeType === "image/png" ? undefined : 0.92;
+  return mimeType === "image/png" ? undefined : DEFAULT_QUALITY / 100;
 }
 
 // Decodes `image` ahead of a draw, waiting no longer than `ms`: the decode

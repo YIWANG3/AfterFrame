@@ -21,10 +21,11 @@ import { createBlobStore } from "../doc/blobStore";
 import { photoOf } from "../doc/commands";
 import { docFromLegacy } from "../doc/legacy";
 import { createTransition } from "../doc/transition";
-import { getBasePlacement, getContentDims, getNormalizedCrop } from "../imageMath";
+import { getBasePlacement, getNormalizedCrop } from "../imageMath";
 import { MOCKUPS } from "../mockups";
-import { previewContentRect } from "../render/renderContent";
+import { plainCutOf } from "../render/plainLayer";
 import { planDocument } from "../render/renderPlan";
+import { laidOut } from "../render/testing/legacyCuts";
 import { cropFromScreen, screenCrop } from "./cropGestures";
 import { BASE_STATE } from "./editorStateModel";
 import { fitTransformFor, maxScaleFor, placeEdit, zoomViewBy } from "./editorView";
@@ -291,7 +292,7 @@ describe("the wheel on the editor", () => {
     const doc = docFromLegacy({ editorState: state, layers: [] }, { normalizedCrop: crop, s1, blobs, env: {} });
     const layout = createTransition({ s1, blobs, env: () => ({}) }).layoutOf(doc);
     const plan = planDocument(doc, layout, { kind: "view", scale: 1 }, { sources: { [photoOf(doc).source.sid]: s1 } });
-    return framedViewOf(plan, { draft: { key: draftKey }, contentDims: getContentDims({ width, height }, crop) }).keys.content;
+    return framedViewOf(plan, { draft: { key: draftKey }, contentDims: plainCutOf(state, { s1, base: { width, height } }) }).keys.content;
   };
   it.each([
     ["a 16:9 crop on a 9:16 canvas", [2200, 1467], 16 / 9, { pad: even(0.06), aspect: "9:16" }],
@@ -309,10 +310,10 @@ describe("the wheel on the editor", () => {
         ...BASE_STATE, canvas: { ...BASE_STATE.canvas, ...canvas },
         crop: cropFromScreen({ cropRect, imageZoom: 1, imageOffsetX: 0, imageOffsetY: 0 }, picture, { fitScale: 1 }),
       };
-      const { outputView } = placeEdit(state, 1, picture, placed);
-      const crop = getNormalizedCrop(state);
-      const plainKey = JSON.stringify(previewContentRect(crop, width, height));
-      let transform = fitTransformFor("artboard", state, { transformedPreview: picture, viewportSize: viewport, placement: placed });
+      const laid = laidOut(state, picture);
+      const { outputView } = placeEdit(laid, 1, picture, placed);
+      const plainKey = JSON.stringify(plainCutOf(state, { s1: { w: width, h: height }, base: picture }));
+      let transform = fitTransformFor("artboard", laid, { transformedPreview: picture, viewportSize: viewport, placement: placed });
       const maxScale = maxScaleFor("artboard", transform.scale, 1);
       openOn("artboard", state);
       view.zoom.mockImplementation((factor) => { transform = zoomViewBy(transform, factor, { rect: outputView.rect, placement: placed, maxScale }); });

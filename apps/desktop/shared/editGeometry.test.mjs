@@ -10,6 +10,7 @@ import {
   affine,
   boxToPx,
   constrainCrop,
+  cropExtent,
   cropFits,
   d4Compose, d4Det, d4Dims, d4FromExif, d4FromLegacy, d4Invert, d4MapNorm, d4Matrix, d4SwapsAxes, d4ToLegacy, d4ToSharp,
   geometryFromLegacy,
@@ -426,6 +427,10 @@ test("a ratio of its own goes there and back, and is none without the pair", () 
   assert.deepEqual({ aspect: read.aspectKey, customAspect: read.customAspect }, custom);
   assert.deepEqual(geometryFromLegacy(read), geometry(custom));
   assert.equal(legacyFromGeometry(geometry({ aspect: "1:1" })).customAspect, null);
+  // A crop that may leave the photo says so both ways, and only such a one.
+  const past = geometry({ crop: { cx: 0.2, cy: 0.5, w: 0.6, h: 0.5 }, overflow: true });
+  assert.deepEqual(geometryFromLegacy(legacyFromGeometry(past)), past);
+  assert.ok(!("overflow" in legacyFromGeometry(geometry())));
   for (const given of [{ aspectKey: "custom" }, { aspectKey: "custom", customAspect: null }, {}]) {
     assert.deepEqual(geometryFromLegacy(given), geometry());
   }
@@ -576,6 +581,25 @@ test("cropFits is all four turned corners inside the photo, at every edge of it,
   }
 });
 
+test("cropExtent is the box around the turned box, and without what the sides add across each other never more", () => {
+  const px = { cx: 210, cy: 130, w: 300, h: 80 };
+  const s2 = { w: 600, h: 400 };
+  assert.deepEqual(cropExtent(px, 0), px);
+  // 3-4-5: at the angle whose cosine is 0.8, 300 × 0.8 + 80 × 0.6 by 300 × 0.6 + 80 × 0.8.
+  const angle = (Math.acos(0.8) * 180) / Math.PI;
+  assertNear(Object.values(cropExtent(px, angle)), [210, 130, 288, 244], 1e-9, "3-4-5");
+  assertNear(Object.values(cropExtent(px, -angle)), [210, 130, 288, 244], 1e-9, "the other way");
+  assertNear(Object.values(cropExtent(px, angle, { across: 0 })), [210, 130, 240, 64], 1e-9, "each side alone");
+  for (const degrees of [0.1, 12.5, -30, 45, 90, 135]) {
+    const g = geometry({ angle: degrees, crop: { cx: px.cx / s2.w, cy: px.cy / s2.h, w: px.w / s2.w, h: px.h / s2.h } });
+    const { x, y, w, h } = affine.bbox(cornersOnPhoto(g, s2));
+    const extent = cropExtent(px, degrees);
+    assertNear(Object.values(extent), [x + w / 2, y + h / 2, w, h], 1e-9, `${degrees}°`);
+    const least = cropExtent(px, degrees, { across: 0 });
+    assert.ok(least.w <= extent.w && least.h <= extent.h, `${degrees}°`);
+  }
+});
+
 test("constrainCrop gives the nearest box that fits, of the same shape", () => {
   const s2 = { w: 600, h: 400 };
   for (const size of [s2, { w: 400, h: 600 }]) {
@@ -612,6 +636,10 @@ test("constrainCrop gives the nearest box that fits, of the same shape", () => {
   assert.equal(constrainCrop(inside, s2), inside);
   const agents = geometry({ angle: 5, overflow: true });
   assert.equal(constrainCrop(agents, s2), agents);
+  // Half a pixel out: moved back, but where as much is allowed.
+  const out = geometry({ crop: { cx: 0.5 + 0.5 / 600, cy: 0.5, w: 1, h: 1 } });
+  assert.deepEqual(constrainCrop(out, s2).crop, { cx: 0.5, cy: 0.5, w: 1, h: 1 });
+  assert.equal(constrainCrop(out, s2, 0.6), out);
 });
 
 // ── Frames ───────────────────────────────────────────────────────────────────
@@ -839,8 +867,9 @@ test("rotatedBounds gives the numbers ipc/saveFile.js has always cut by", () => 
   assert.deepEqual(rotatedBounds(600, 400, 30), { width: 720, height: 646 });
 });
 
-// ipc/saveFile.js buildRegionPipeline, on a w0 × h0 raster: what it extracts, and
-// where that started before it was rounded.
+// What the main process cut until RC1, rounding by itself (ipc/saveFile.js), on a
+// w0 × h0 raster: what it extracted, and where that started before it was rounded. It is
+// still what a file that is not the size its header said is cut by, straightened.
 function savedRegion(w0, h0, freeAngle, crop) {
   const box = { x: crop.x * w0, y: crop.y * h0, width: crop.width * w0, height: crop.height * h0 };
   const cw = Math.max(1, Math.round(box.width));
@@ -869,7 +898,7 @@ function savedRegion(w0, h0, freeAngle, crop) {
   };
 }
 
-test("sharpLattice cuts the pixels ipc/saveFile.js cuts, half-pixel ties apart", () => {
+test("sharpLattice cuts the pixels the main process rounded to by itself, half-pixel ties apart", () => {
   const crops = [
     { x: 0, y: 0, width: 1, height: 1 },
     { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
@@ -880,7 +909,7 @@ test("sharpLattice cuts the pixels ipc/saveFile.js cuts, half-pixel ties apart",
     for (const orient of D4) {
       for (const freeAngle of [0, 0.1, 0.5, 2.37, 5, -5, 12.5, -12.5, 30, 44.9, 45, -45]) {
         for (const normalizedCrop of crops) {
-          if (!freeAngle && normalizedCrop.width > 1) continue; // past the edge: cut short there, moved back here
+          if (!freeAngle && normalizedCrop.width > 1) continue; // past the edge: cut short then, moved back now
           const frames = makeFrames({ ...geometryFromLegacy({ freeAngle, normalizedCrop }), orient }, { s1: { w, h } });
           const { extract, bounds } = sharpLattice(frames);
           const label = JSON.stringify({ w, h, orient, freeAngle, normalizedCrop });

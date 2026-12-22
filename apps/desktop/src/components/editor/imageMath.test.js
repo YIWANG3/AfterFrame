@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createCenteredCrop } from "./cropMath";
 import {
   aspectRatioOf, CANVAS_ASPECTS, canvasShapeEquals, fitViewTransformToStage,
-  getBasePlacement, getContentDims, getNormalizedCrop, getOutputDimensions, getStageBounds, IDENTITY_VIEW_TRANSFORM,
+  getBasePlacement, getNormalizedCrop, getStageBounds, IDENTITY_VIEW_TRANSFORM,
   layersInset, layersInsetFor, LAYERS_MIN_STAGE, outputShapeEquals, padEquals, resolveCanvasPad, stageCenterX,
   transformOutputView,
 } from "./imageMath";
-import { contentRect } from "./render/renderContent";
+import { getOutputDimensions, laidOut } from "./render/testing/legacyCuts";
 import { aspectCrop, panCrop, straighten, zoomCrop } from "./state/cropGestures";
 import { BASE_STATE } from "./state/editorStateModel";
 import { placeEdit } from "./state/editorView";
@@ -74,6 +74,11 @@ describe("the crop box as fractions of the photo", () => {
     }
   });
 
+  it("keeps one that may leave the photo (an agent's) where it is, upright too", () => {
+    const crop = { cx: 0.25, cy: 0.5, w: 0.75, h: 1.25 };
+    expect(getNormalizedCrop({ crop, freeAngle: 0, overflow: true })).toEqual({ x: -0.125, y: -0.125, width: 0.75, height: 1.25 });
+  });
+
   it("without an angle the box stays inside the photo", () => {
     expect(getNormalizedCrop({ crop: { cx: 0.5, cy: 0.5, w: 1.5, h: 1.25 }, freeAngle: 0 })).toEqual({ x: 0, y: 0, width: 1, height: 1 });
     expect(getNormalizedCrop({ crop: { cx: 0.375, cy: 0.5, w: 0.25, h: 0.5 }, freeAngle: 0 }))
@@ -91,7 +96,7 @@ describe("the output", () => {
   function opened(preview, viewport, box = { x: 0, y: 0, width: 1, height: 1 }, canvas = NO_CANVAS) {
     const placement = getBasePlacement(viewport, preview);
     const crop = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, w: box.width, h: box.height };
-    const { outputView: view, ...on } = placeEdit({ crop, freeAngle: 0, canvas }, 1, preview, placement);
+    const { outputView: view, ...on } = placeEdit(laidOut({ crop, freeAngle: 0, canvas }, preview), 1, preview, placement);
     return { ...on, placement, view };
   }
 
@@ -110,22 +115,7 @@ describe("the output", () => {
   });
 
   it("a square crop on a square canvas is the crop, not the photo with white beside it", () => {
-    const dims = getOutputDimensions(photo, { top: 0, right: 0, bottom: 0, left: 0 }, { x: 0.1, y: 0, width: 0.625, height: 1 });
-    expect(dims).toEqual({ width: 1000, height: 1000 });
     expect(resolveCanvasPad({ ...NO_CANVAS, aspect: "1:1" }, 1000, 1000)).toEqual(NO_CANVAS.pad);
-    expect(getOutputDimensions(photo, null, null)).toEqual(photo);
-    expect(getOutputDimensions(photo, { bottom: 0.1 }, { x: 0, y: 0, width: 0.5, height: 1 })).toEqual({ width: 800, height: 1080 });
-  });
-
-  it("goes by the whole pixels of the crop that is cut out of the photo", () => {
-    expect(getContentDims(photo, null)).toEqual(photo);
-    for (const crop of [
-      { x: 0.1, y: 0, width: 0.625, height: 1 }, { x: 0.1313, y: 0.0777, width: 0.613, height: 0.557 }, { x: 0.5, y: 0.5, width: 1e-6, height: 1e-6 },
-    ]) {
-      const { width, height } = contentRect(crop, photo.width, photo.height);
-      expect(getContentDims(photo, crop)).toEqual({ width, height });
-      expect(getOutputDimensions(photo, null, crop)).toEqual({ width, height });
-    }
   });
 
   it("a crop of a canvas's ratio has no margins, though it is a pixel off it", () => {

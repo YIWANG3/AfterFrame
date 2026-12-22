@@ -564,10 +564,9 @@ describe("a template laid out on a document of the photo", () => {
     const api = buildEditorTestApi({
       lutTool: {}, stickerTool: {},
       layoutEnv: { layout, version: 3, needed: true, tried: () => null },
-      transformedPreview: { width: 2200, height: 1400 }, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
-      editorStateRef: ref({ freeAngle: 0 }),
+      contentDims: { width: 1100, height: 700 },
     });
-    // The cut: 1100 × 700, its short edge one R.
+    // The cut's short edge is one R.
     expect(api.getLayoutEnv()).toEqual({ version: 3, needed: true, tried: true, sampled: { content: [1100, 700], board: [1400, 875] } });
     const nothing = buildEditorTestApi({ lutTool: {}, stickerTool: {}, layoutEnv: { layout: null, version: 0, needed: false, tried: null } });
     expect(nothing.getLayoutEnv()).toEqual({ version: 0, needed: false, tried: false, sampled: null });

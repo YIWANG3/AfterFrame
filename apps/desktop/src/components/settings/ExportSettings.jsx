@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
+import { DEFAULT_QUALITY } from "../../../shared/saveQuality.mjs";
 import api from "../../api";
 import { setPresets, useExportPresets, validSubfolder } from "../../exports/presets";
 import ExportPresetPicker from "../ExportPresetPicker";
@@ -16,7 +17,7 @@ export default function ExportSettings() {
     while (presets.some((p) => p.name === t("newName", { n }))) n++;
     const next = {
       id: crypto.randomUUID(), name: t("newName", { n }),
-      destination: "ask", folder: "", subfolder: "", format: "jpeg", quality: 92,
+      destination: "ask", folder: "", subfolder: "", format: "jpeg", quality: DEFAULT_QUALITY,
     };
     setPresets([...presets, next], next.id);
   }

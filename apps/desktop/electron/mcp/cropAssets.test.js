@@ -1,9 +1,9 @@
-// crop_assets' rect / turn / flip mode, from the agent's arguments to the file
-// on disk: the real JSON-RPC endpoint, tool and sharp pipeline
-// (../ipc/saveFile.js), with a fake sidecar. What it must land on is the
-// shared geometry (../../shared/editGeometry.mjs), the one the editor previews
-// with — above all for what only an agent asks for: a free angle without a
-// crop box, whose corners no photo covers. e2e 108-mcp-crop-heic runs the same
+// crop_assets, from the agent's arguments to the file on disk: the real JSON-RPC
+// endpoint, tool and sharp pipeline (../ipc/saveFile.js), with a fake sidecar.
+// What it must land on is the shared geometry (../../shared/editGeometry.mjs),
+// the one the editor previews with — above all for what only an agent asks for:
+// a free angle without a crop box, whose corners no photo covers. Which box the
+// arguments mean is cropGeometry.test.js's; e2e 108-mcp-crop-heic runs the same
 // tool in the app.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -17,9 +17,6 @@ const saveFile = require("../ipc/saveFile");
 const {
   cropFits, d4FromExif, d4Invert, d4ToSharp, geometryFromLegacy, makeFrames, rasterize, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
-const {
-  createArtboard, createDoc, createImageLayer, stableHash, validateDoc,
-} = require("../../shared/editDocument.mjs");
 
 // A RAW's EXIF, read where a cut's pixels are another file's (metadataPath).
 const RAW_METADATA = { camera_make: "Synthetic", camera_model: "Synthetic DNG" };
@@ -30,6 +27,7 @@ const { processAndSave } = saveFile.register({
   writeImageWithSourceMetadata: async () => {},
   media: { addAllowedMediaDir: () => {} },
   commands: { readImageMetadata: async () => RAW_METADATA },
+  strictRounding: true,
 });
 
 const EXIF_TAGS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -38,7 +36,7 @@ const EXIF_TAGS = [1, 2, 3, 4, 5, 6, 7, 8];
 // served by a running MCP server. A RAW is rendered by renderRawFull.
 async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFull } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-crop-"));
-  const calls = { saves: [], registered: [], derived: [] };
+  const calls = { saves: [], registered: [] };
   const mcp = createMcpServer({
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
     getUserDataPath: () => path.join(dir, "userData"),
@@ -52,10 +50,6 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
       async quickRegister(options) {
         calls.registered.push(options);
         return { asset_id: `new${calls.registered.length}`, image_path: options.imagePath };
-      },
-      async createDerived(options) {
-        calls.derived.push(options);
-        return { asset_id: "ratio", image_path: "/derived/ratio.jpg", width: 4, height: 3 };
       },
       async readImageMetadata() {
         return imageMetadata || null;
@@ -90,12 +84,14 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
     return result.isError ? { error: text } : JSON.parse(text);
   }
 
-  // One photo, which must work: the result row.
+  // One photo, which must work: the result row. In every mode it has the file's size.
   async function cropOne(id, args) {
     const { error, results } = await crop({ asset_ids: [id], ...args });
     assert.equal(error, undefined);
     assert.equal(results.length, 1);
     assert.equal(results[0].error, undefined);
+    const { width, height } = await sharp(results[0].path).metadata();
+    assert.deepEqual([results[0].width, results[0].height], [width, height]);
     return results[0];
   }
 
@@ -221,7 +217,7 @@ test("free_angle without a rect: the photo's own size, turned about its centre, 
         freeAngle: angle,
         flipX: false,
         flipY: false,
-        crop: undefined,
+        crop: null,
       }, label);
 
       const image = await readPixels(result.path);
@@ -315,8 +311,9 @@ test("the rect is of the turned photo; a turn goes round the circle", async (t) 
     [{ quarter_turns: 1 }, [601, 399], BLUE],
     [{ quarter_turns: -1 }, [601, 399], GREEN],
     [{ quarter_turns: 4 }, [399, 601], RED],
-    [{ rect: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }, [199, 300], YELLOW],
-    [{ rect: { x: 0, y: 0.5, w: 0.25, h: 0.5 }, quarter_turns: 1 }, [150, 199], YELLOW],
+    // Halves of an odd side: 199.5 × 300.5 is 200 × 301, up to the far edges.
+    [{ rect: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }, [200, 301], YELLOW],
+    [{ rect: { x: 0, y: 0.5, w: 0.25, h: 0.5 }, quarter_turns: 1 }, [150, 200], YELLOW],
     [{ rect: { x: 0.8, y: 0.8, w: 0.5, h: 0.5 } }, [80, 120], YELLOW], // past the edge: cut short
   ]) {
     const label = JSON.stringify(args);
@@ -349,10 +346,13 @@ test("a HEIC's free_angle turns the render the editor shows, by the render's own
   assert.equal(path.dirname(result.path), path.join(dir, "derived"));
   // Registered as a version of the HEIC, not of its render.
   assert.deepEqual(calls.registered, [{ imagePath: result.path, originPath: photos.heic }]);
-  const [first, retry] = calls.saves;
-  assert.equal(calls.saves.length, 2);
-  assert.equal(first.sourcePath, photos.heic);
-  assert.deepEqual({ ...retry, exif: undefined }, { ...first, sourcePath: render, exif: undefined });
+  // This one's header can't be read either, so only the render is cut (one whose pixels
+  // alone can't, which is tried first, is saveGeometry.test.js's).
+  assert.equal(result.source, "transcode");
+  assert.equal(calls.saves.length, 1);
+  assert.deepEqual({ ...calls.saves[0], exif: undefined }, {
+    sourcePath: render, savePath: result.path, quarterTurns: 0, freeAngle: 6, flipX: false, flipY: false, crop: null, exif: undefined,
+  });
 
   const image = await readPixels(result.path);
   assert.deepEqual([image.width, image.height], [399, 601]);
@@ -415,28 +415,73 @@ test("a photo that cannot be cut is its own error; the others go on", async (t) 
   assert.ok(fs.existsSync(results[2].path));
 });
 
-test("a ratio goes to the sidecar; a rect or an angle does not mix with it; an angle of 0 is none", async (t) => {
-  const { calls, crop } = await library(t, { a: "/photos/a.jpg" });
-  const { results } = await crop({ asset_ids: ["a"], ratio: "4:3", gravity: "top" });
-  assert.equal(results[0].new_asset_id, "ratio");
-  assert.deepEqual(calls.derived, [{ assetId: "a", ratio: "4:3", gravity: "top" }]);
-  assert.match((await crop({ asset_ids: ["a"], ratio: "4:3", free_angle: 3 })).error, /mutually exclusive/);
-  assert.match((await crop({ asset_ids: ["a"], free_angle: 0, quarter_turns: 0 })).error, /Pass ratio, or rect/);
-  assert.equal(calls.derived.length, 1);
-  assert.deepEqual(calls.saves, []);
+// The ratio mode was the sidecar's (Pillow): the same pixels, at the same quality.
+test("a ratio is cut as a rect is, the way up the photo shows, at quality 95", async (t) => {
+  const s1 = { w: 399, h: 601 };
+  const photos = {};
+  const { dir, calls, cropOne } = await library(t, photos);
+  photos.jpg = await writePhoto(path.join(dir, "portrait.jpg"), { width: s1.w, height: s1.h, tag: 6, pixel: quarters(s1.w, s1.h) });
+  photos.png = await writePhoto(path.join(dir, "portrait.png"), { width: s1.w, height: s1.h, pixel: quarters(s1.w, s1.h) });
+
+  // 399 × 399 of it; from the top 300.5 rows are red and green, from the bottom blue and yellow.
+  for (const [id, gravity, corner] of [["jpg", "top", RED], ["jpg", "bottom", BLUE], ["png", undefined, RED]]) {
+    const label = `${id} ${gravity}`;
+    const result = await cropOne(id, { ratio: "1:1", gravity });
+    assert.deepEqual([result.width, result.height, result.source], [399, 399, "original"], label);
+    // "_crop" is what the sidecar knows a ratio's by (tests/test_derived.py).
+    assert.match(path.basename(result.path), new RegExp(`_crop(_\\d{2}){9}\\.${id}$`), label);
+    assert.equal(calls.saves.at(-1).quality, 95);
+    assert.deepEqual(calls.registered.at(-1), { imagePath: result.path, originPath: photos[id] });
+    const image = await readPixels(result.path);
+    assertNear(image.at(8, gravity === "bottom" ? 390 : 8).slice(0, 3), corner, 45, label);
+  }
+  // Centred: the 202 rows to spare are 101 above and 101 below, so blue begins at 300.5 - 101.
+  const centred = await readPixels(calls.registered.at(-1).imagePath);
+  assert.deepEqual(centred.at(8, 198).slice(0, 3), RED);
+  assert.deepEqual(centred.at(8, 201).slice(0, 3), BLUE);
+  // The other modes keep the save's own quality.
+  await cropOne("jpg", { flip_x: true });
+  assert.equal(calls.saves.at(-1).quality, undefined);
 });
 
-// Nothing in the main process reads documents yet. A crop will be one of only a
-// geometry (docs/edit-document.md, 9.5), so the module has to load here too.
-test("a crop as a document: the module loads in the main process, over the geometry already loaded", () => {
-  const geometry = geometryFromLegacy({ quarterTurns: 1, normalizedCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.4 } });
-  const doc = createDoc({
-    sources: { s1: { assetId: "a", path: "/a.jpg", rendition: "original", fingerprint: null, s1Aspect: 1.5, orientation: 1 } },
-    artboards: [createArtboard({
-      id: "artboard", driver: "photo",
-      children: [createImageLayer({ id: "photo", source: { kind: "source", sid: "s1" }, geometry })],
-    })],
-  });
-  assert.deepEqual(validateDoc(doc, { forWrite: true }), []);
-  assert.equal(stableHash, require("../../shared/editGeometry.mjs").stableHash);
+// By the clock two crops in one millisecond had one name, and the second wrote over the first.
+test("two crops of a photo in one millisecond are two files", async (t) => {
+  const photos = {};
+  const { dir, cropOne } = await library(t, photos);
+  photos.a = await writePhoto(path.join(dir, "IMG_1.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
+  t.mock.method(Date, "now", () => 1_766_361_600_000);
+  const [left, all] = await Promise.all([cropOne("a", { rect: { x: 0, y: 0, w: 0.5, h: 1 } }), cropOne("a", { quarter_turns: 1 })]);
+  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit(_\d{2}){9}\.jpg$/);
+  assert.notEqual(left.path, all.path);
+  assert.deepEqual([left.width, left.height, all.width, all.height], [30, 40, 40, 60]);
+});
+
+test("a ratio of a RAW is of the picture the editor edits it from", async (t) => {
+  const photos = {};
+  const { dir, calls, cropOne } = await library(t, photos);
+  const file = path.join(dir, "a.dng");
+  fs.writeFileSync(file, "a RAW sharp never reads");
+  const hd = await writePhoto(path.join(dir, "a_hd.jpg"), { width: 400, height: 300, pixel: quarters(400, 300) });
+  photos.raw = { asset_type: "raw", image_path: file, image_preview_hd_path: hd, image_metadata: { width: 400, height: 300 } };
+  const result = await cropOne("raw", { ratio: "2:1", gravity: "bottom" });
+  assert.deepEqual([result.width, result.height, result.source], [400, 200, "hd"]);
+  assert.equal(calls.registered[0].originPath, file);
+  // Not "_crop": the sidecar would put it under any JPEG of the RAW's name (repair_resource_sets).
+  assert.match(path.basename(result.path), /^a_edit(_\d{2}){9}\.jpg$/);
+});
+
+test("arguments that are wrong for every photo are refused before one is read; a rect may miss one photo", async (t) => {
+  const photos = {};
+  const { dir, calls, crop } = await library(t, photos);
+  photos.a = await writePhoto(path.join(dir, "a.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
+  const refusal = async (args) => (await crop({ asset_ids: ["a"], ...args })).error;
+  assert.match(await refusal({ ratio: "4:3", free_angle: 3 }), /mutually exclusive/);
+  assert.match(await refusal({ free_angle: 0, quarter_turns: 0 }), /Pass ratio, or rect/);
+  assert.match(await refusal({ quarter_turns: 0.5 }), /quarter_turns must be a whole number: 0\.5$/);
+  assert.match(await refusal({ ratio: "wide" }), /invalid ratio "wide"; expected like '4:3'/);
+  assert.match(await refusal({ rect: { x: 0.1, y: 0.1 } }), /rect needs a w and an h above 0/);
+  const { results } = await crop({ asset_ids: ["a"], rect: { x: 1.1, y: 0, w: 0.5, h: 1 } });
+  assert.deepEqual(results, [{ source_asset_id: "a", error: 'rect is outside the photo: {"x":1.1,"y":0,"w":0.5,"h":1}' }]);
+  assert.deepEqual([calls.saves, calls.registered], [[], []]);
+  assert.deepEqual(fs.existsSync(path.join(dir, "derived")) ? fs.readdirSync(path.join(dir, "derived")) : [], []);
 });

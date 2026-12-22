@@ -5,6 +5,7 @@
 // browser downloads.
 
 import exifr from "exifr";
+import { DEFAULT_QUALITY } from "../../../shared/saveQuality.mjs";
 import { countWebSkipped, webImportKind } from "../../utils/webImport";
 import { assets, emitCatalogChanged, hydrateAsset, jobStatus, newAssetId } from "./state";
 import { getInitialLocale } from "./settings";
@@ -205,7 +206,7 @@ const isPngBytes = (buffer) => {
 };
 
 // A collage hands saveImage a lossless PNG and leaves the encoding to the save
-// (sharp, on desktop). Here the browser does it, once, at the same 0.92.
+// (sharp, on desktop). Here the browser does it, once, at the same quality.
 async function encodePngAsJpeg(buffer) {
   const bmp = await createImageBitmap(new Blob([buffer], { type: "image/png" }));
   const canvas = document.createElement("canvas");
@@ -213,7 +214,7 @@ async function encodePngAsJpeg(buffer) {
   canvas.height = bmp.height;
   canvas.getContext("2d", { alpha: false }).drawImage(bmp, 0, 0);
   bmp.close();
-  const jpeg = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.92));
+  const jpeg = await new Promise((r) => canvas.toBlob(r, "image/jpeg", DEFAULT_QUALITY / 100));
   if (!jpeg) throw new Error("Failed to encode image");
   return jpeg;
 }

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBasePlacement, layersInsetFor } from "../imageMath";
+import { laidOut } from "../render/testing/legacyCuts";
 import { BASE_STATE } from "./editorStateModel";
 import { placeEdit } from "./editorView";
 import { useEditorViewport } from "./useEditorViewport";
@@ -119,29 +120,31 @@ it("another margin, ratio, angle or crop moves what is shown of it", () => {
     // At an angle a long box may be longer than the photo is wide, upright it is not.
     { crop: { cx: 0.5, cy: 0.5, w: 1.1, h: 0.1 } }, { freeAngle: 30 }, { crop: STATE.crop },
   ]) {
-    const before = placeEdit(state, 1, PREVIEW, placement);
+    const before = placeEdit(laidOut(state, PREVIEW), 1, PREVIEW, placement);
     state = { ...state, ...patch };
-    show({ kind: "artboard", editorState: state });
+    const laid = laidOut(state, PREVIEW);
+    show({ kind: "artboard", editorState: state, pad: laid.pad });
     const { cropRect, imageRect, outputView } = result;
-    expect({ cropRect, imageRect, outputView }).toEqual(placeEdit(state, 1, PREVIEW, placement));
+    expect({ cropRect, imageRect, outputView }).toEqual(placeEdit(laid, 1, PREVIEW, placement));
     expect(outputView).not.toEqual(before.outputView);
   }
 });
 
-it("has the output in the margins it is given, as laid out", () => {
+it("has the output in the margins it is given, as laid out, whatever the state's are", () => {
   const ratio = { ...STATE, canvas: { ...STATE.canvas, aspect: "9:16" } };
   show({ kind: "artboard", editorState: ratio });
   measure(SIZE);
-  const placement = getBasePlacement(SIZE, PREVIEW);
   show({ kind: "artboard", editorState: ratio, pad: PAD });
   const { cropRect, outputView } = result;
   const short = Math.min(cropRect.width, cropRect.height);
   expect(outputView.rect).toEqual({
     x: cropRect.x - 0.1 * short, y: cropRect.y - 0.1 * short, width: cropRect.width + 0.2 * short, height: cropRect.height + 0.2 * short,
   });
-  expect(outputView).toEqual(placeEdit({ ...ratio, pad: PAD }, 1, PREVIEW, placement).outputView);
+  // Another background, in the same margins: the very same.
+  show({ kind: "artboard", editorState: { ...ratio, canvas: { ...ratio.canvas, bg: { color: "#123456" } } }, pad: PAD });
+  expect(result.outputView).toBe(outputView);
   show({ kind: "artboard", editorState: ratio, pad: null });
-  expect(result.outputView).toEqual(placeEdit(ratio, 1, PREVIEW, placement).outputView);
+  expect(result.outputView.rect).toEqual(result.cropRect);
 });
 
 describe("the crop's fractions are the same ones", () => {

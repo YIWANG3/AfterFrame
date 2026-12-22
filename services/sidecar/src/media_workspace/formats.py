@@ -16,8 +16,8 @@ A row is one format family (JPEG, with .jpg/.jpeg/...), with:
   the editor can load it over media://;
 - `transcode_for_browser`: Chromium can't, but media:// renders it to a JPEG
   first (HEIF, PSD, TIFF); the lightbox treats these as showable too;
-- `export_source`: Pillow reads it well enough to be the source of a crop,
-  a text overlay or a transcoded export (derived.py);
+- `export_source`: Pillow reads it well enough to be the source of a
+  transcoded export (derived.py);
 - `mime`: the type the media range server answers with.
 
 RAW rows are one per extension, because LibRaw, the Inspector and the format

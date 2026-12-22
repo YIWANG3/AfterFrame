@@ -39,6 +39,7 @@ async function renderCollage(assets, assetIds, extra = {}) {
     tasks: {},
     services: {},
     agentBridge: {
+      requireWindow() {},
       async askRenderer(kind, payload) {
         rendered.push(payload.files);
         return { asset: { asset_id: "collage_1" }, template_id: "t", width: 1, height: 1, saved_path: payload.savePath };

@@ -8,8 +8,8 @@
 // ctx (built in server.js):
 //   deps                 assembled in server.js from the host (../host.js): the
 //                        agent bridge (revealAssetsInApp, askRenderer,
-//                        getCurrentSelection, broadcastCatalogChanged), task
-//                        starters, the watcher, annotation / save-file apis,
+//                        requireWindow, getCurrentSelection,
+//                        broadcastCatalogChanged), task starters, the watcher, annotation / save-file apis,
 //                        the media:// transcoder (transcodeToJpeg)
 //   commands             sidecar verb layer
 //   getCatalogState      catalog.state

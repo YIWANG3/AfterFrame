@@ -1,10 +1,8 @@
 // The editor's geometry: one definition of how a photo is turned, mirrored,
-// straightened, cropped and placed, which BOTH processes are moving to, as every
-// copy of this math rounds and composes a little differently. What they share
-// today is the orientation algebra and rotatedBounds (ipc/saveFile.js, and
-// canvasHelpers.buildTransformedCanvas in the renderer). Straightening, cropping
-// and rounding are still each one's own: saveFile.js, canvasHelpers.cutRotatedCrop
-// and splitMath.js (the render plan cuts as saveFile.js does: sharpLattice).
+// straightened, cropped and placed, for BOTH processes, as every copy of this math
+// rounds and composes a little differently. What a crop takes up is cropExtent; the
+// pixels cut are sharpLattice's, by the render plan for the preview and the file, and
+// by the main process for every file it cuts (ipc/saveFile.js), with a plan or without.
 //
 // Plain ESM with no imports and no DOM, for the same reason as
 // splitGeometry.mjs: Vite bundles it into the renderer and the main process
@@ -287,7 +285,7 @@ function cropFromLegacy(box) {
 // box is its `crop`, as the state and the save options call it, or `normalizedCrop`
 // where that is given: the centre and size { cx, cy, w, h } of it, or the corner and
 // size { x, y, width, height }, as fractions of the turned photo. Null is the whole
-// photo.
+// photo. `overflow` is said only where the box may leave the photo.
 export function geometryFromLegacy(state = {}) {
   const box = state.normalizedCrop === undefined ? state.crop : state.normalizedCrop;
   return {
@@ -295,7 +293,7 @@ export function geometryFromLegacy(state = {}) {
     angle: (state.freeAngle || 0) + 0,
     crop: cropFromLegacy(box),
     ...aspectFromLegacy(state),
-    overflow: false,
+    overflow: !!state.overflow,
     warp: null,
   };
 }
@@ -315,6 +313,7 @@ export function legacyFromGeometry(geometry) {
     normalizedCrop: { x: crop.cx - crop.w / 2, y: crop.cy - crop.h / 2, width: crop.w, height: crop.h },
     aspectKey: geometry.aspect,
     customAspect: geometry.customAspect,
+    ...(geometry.overflow ? { overflow: true } : null),
   };
 }
 
@@ -370,11 +369,21 @@ function cropToPx({ cx, cy, w, h }, s2) {
   return { cx: cx * s2.w, cy: cy * s2.h, w: w * s2.w, h: h * s2.h };
 }
 
-// The photo turns under the box, so seen from the photo the box is turned by
-// -angle, and what must stay inside the photo is the box around that.
-function cropExtent({ cx, cy, w, h }, angle) {
+/**
+ * What of the photo a crop box takes up: the photo turns under the box, so seen from the
+ * photo the box is turned by -angle, and what must stay inside the photo is the box around
+ * that. The one place it is worked out; how far inside it has to be, or how far out it may
+ * go, is a parameter of each who asks: cropFits' and constrainCrop's `eps`, rasterize's
+ * slack, the gestures' `edge` (state/cropGestures.js).
+ * @param {{ cx, cy, w, h }} box  in px of any scale, the same across and down
+ * @param {number} angle  degrees
+ * @param {object} [o]  across: how much is counted of what each side adds across the other:
+ *   all of it, or 0 where the photo's shape is not known and nothing can be said of it
+ *   (editDocument.mjs, leastExtent)
+ */
+export function cropExtent({ cx, cy, w, h }, angle, { across = 1 } = {}) {
   const [cos, , , sin] = affine.rotateDeg(angle).map(Math.abs);
-  return { cx, cy, w: w * cos + h * sin, h: w * sin + h * cos };
+  return { cx, cy, w: w * cos + h * sin * across, h: w * sin * across + h * cos };
 }
 
 function defaultSlack(s2) {
@@ -393,9 +402,9 @@ export function cropFits(geometry, s2, eps = defaultSlack(s2)) {
 
 // The nearest box that fits: shrunk about its centre, keeping its shape, then
 // pushed back inside. Fits exactly, without cropFits' slack. A geometry that
-// already does, or that is allowed to overflow, comes back as it is.
-export function constrainCrop(geometry, s2) {
-  if (geometry.overflow || cropFits(geometry, s2, 1e-9 * Math.min(s2.w, s2.h))) return geometry;
+// already does, to `eps` px, or that is allowed to overflow, comes back as it is.
+export function constrainCrop(geometry, s2, eps = 1e-9 * Math.min(s2.w, s2.h)) {
+  if (geometry.overflow || cropFits(geometry, s2, eps)) return geometry;
   const box = cropExtent(cropToPx(geometry.crop, s2), geometry.angle);
   const factor = Math.min(1, s2.w / box.w, s2.h / box.h);
   const push = (centre, extent, size) => Math.min(Math.max(centre, extent / 2), size - extent / 2);
@@ -608,18 +617,17 @@ function roundAway(value) {
 //   bounds    that raster's size { width, height }
 //   centreS2  { x, y } in S2 px: T(width/2, height/2) · R(angle) · T(-centreS2)
 //             is the matrix from S2 to the extract
-// The extract is worked out as ipc/saveFile.js does: the box's rotated centre,
-// taking the photo's centre to be the middle of the bounds. libvips does not put
-// it quite there: it turns pixel INDICES about the raster's first pixel and
-// rounds where the box starts, up to a pixel off. centreS2 follows what it
-// really does.
+// The extract is put by the box's rotated centre, taking the photo's centre to be
+// the middle of the bounds. libvips does not put it quite there: it turns pixel
+// INDICES about the raster's first pixel and rounds where the box starts, up to a
+// pixel off. centreS2 follows what it really does.
 //
-// The integers are saveFile.js's with two exceptions. It starts from the box's
-// corner and this from its centre, so where the cut starts on an exact half pixel
-// (a centred box often does) this can round the other way, one pixel over;
+// The integers are those the main process rounded by itself until RC1 (kept as
+// savedRegion in editGeometry.test.mjs), with two exceptions. It started from the
+// box's corner and this from its centre, so where the cut starts on an exact half
+// pixel (a centred box often does) this can round the other way, one pixel over;
 // without an angle that is a difference from boxToPx too. And without an angle a
-// box that rounds past the photo's edge is moved back inside, where saveFile.js
-// cuts it short.
+// box that rounds past the photo's edge is moved back inside, where it was cut short.
 export function sharpLattice(frames) {
   const { s2, angle, crop } = frames;
   if (!angle) {

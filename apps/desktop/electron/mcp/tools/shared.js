@@ -1,11 +1,30 @@
 // What several tool files share: the compact asset record search results
 // return, the facet-condition schema and parser search_assets and smart
-// collection rules have in common, and the thumbnail URL.
+// collection rules have in common, the thumbnail URL, and the end of an output's name.
 
+const { randomInt } = require("node:crypto");
 const { needsSearchMode } = require("../../../shared/searchTerms.mjs");
 
 function thumbnailUrl(port, assetId) {
   return `http://127.0.0.1:${port}/assets/${assetId}`;
+}
+
+let lastStamp = 0;
+
+// Ends the name of a file a tool makes: IMG_1_edit_17_97_95_72_33_48_87_63_30.jpg.
+//   - The time first, in ms, so that what one tool made of a photo sorts by name in the
+//     order it was made: the name breaks a tie in the library's sorts, and a photo's
+//     versions share a capture time.
+//   - Never the same one twice: two calls in one millisecond had one name by the clock
+//     alone, and the second wrote over the first. The random end is for another process.
+//   - Digits, never letters: an edit is matched to a RAW by its name without the "edit" and
+//     the numbers after it (the sidecar's metadata.py, stem_key), and letters would stay.
+//   - In twos: Find by List looks for a client's file number anywhere in a name, from three
+//     digits on (pickList.js), and the time's first ones are in every name.
+function nameSuffix() {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  const digits = `${lastStamp}${String(randomInt(1e5)).padStart(5, "0")}`;
+  return digits.match(/\d{2}/g).join("_");
 }
 
 function compactAsset(row, port) {
@@ -176,4 +195,4 @@ const ANY_OF_ARG = {
     "E.g. (5 stars from Canon) or anything tagged 'night': any_of [{camera: 'Canon EOS R5', rating_min: 5}, {tag: 'night'}].",
 };
 
-module.exports = { thumbnailUrl, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };
+module.exports = { thumbnailUrl, nameSuffix, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };

@@ -17,8 +17,9 @@
 // decode smaller; a photo whose own pixels are past it is in the file all the same.
 //
 // And edit_asset (R2's C7): the agent's recipe is the editor's document, saved as the
-// editor saves it, with what is in a margin over what is on the photo; past what a canvas
-// draws it says so, at the size it saved, and of a HEIC that it drew its transcode.
+// editor saves it, with what is in a margin over what is on the photo, and a crop out past
+// the photo kept by an edit in the editor; past what a canvas draws it says so, at the size
+// it saved, and of a HEIC that it drew its transcode.
 //
 // And apply_frame (R2's C8): a template and its options are put on as the Frame panel puts
 // them on and saved as the editor saves them, so an agent's frame is the editor's file of
@@ -35,6 +36,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, openEditorOn, closeEditor, expectSoundDocument, callToolOk, waitForMcp } = require("./helpers/app");
+const { previewRaw } = require("./helpers/parity");
 const { readRaw, pixelAt, crop, meanOf, difference } = require("./helpers/pixels");
 
 const HEIC_FIXTURE = path.resolve(__dirname, "fixtures", "heic", "iphone-style.heic");
@@ -823,6 +825,42 @@ test("edit_asset draws what the editor draws of its recipe", async () => {
   expect([editor.width, editor.height]).toEqual([agent.width, agent.height]);
   const { mean } = difference(agent, editor);
   expect(mean, "the mean difference, in levels").toBeLessThan(1);
+  await close();
+});
+
+// An agent's crop may reach past the photo, which ends inside it: what is beside it there
+// is the ground. The editor shows the block edit_asset saves, keeps it through an edit of
+// something else, and saves it.
+test("a recipe cropped out past the photo is kept by an edit in the editor, shown and saved where edit_asset has it", async () => {
+  // 1200 × 800 from (600, 100) of a photo 1500 wide: its right 300 px are no photo.
+  const recipe = { ...RECIPE, geometry: { crop: { x: 0.4, y: 0.1, w: 0.8, h: 0.8 } } };
+  const PHOTO_W = 900;
+  const agent = await readRaw(await editAsset(photos.ramp, recipe));
+  expect([agent.width, agent.height]).toEqual([1280, 984]);
+  await open(photos.ramp, "frame");
+  await backdoor("loadRecipe", recipe);
+  const photoOf = async () => (await backdoor("getDocument")).artboards[0].children.find(({ id }) => id === "photo");
+  const { geometry } = await photoOf();
+  expect(geometry.overflow).toBe(true);
+  const { mean } = difference(agent, await previewRaw(ctx.window, 1));
+  expect(mean, "the stage against edit_asset's file, in levels").toBeLessThan(1);
+
+  await ctx.window.locator("[data-frame-aspect]").getByRole("button", { name: "1:1", exact: true }).click();
+  await expect.poll(async () => (await state()).canvasAspect).toBe("1:1");
+  await expectSoundDocument(ctx.window);
+  expect((await photoOf()).geometry).toEqual(geometry);
+  await backdoor("waitForRender");
+  const saved = await readRaw(await saveTo("past-the-photo.png"));
+  expect([saved.width, saved.height]).toEqual([1280, 1280]);
+  // The margins widened evenly: 148 px more at the top and at the bottom.
+  const [left, top] = [40, 40 + 148];
+  for (const y of [top + 5, top + 400, top + 795]) {
+    expect(near(pixelAt(saved, left + PHOTO_W - 1, y), pixelAt(agent, left + PHOTO_W - 1, y - 148), 2), `the photo's last column, row ${y}`).toBe(true);
+    expect(near(pixelAt(saved, left + PHOTO_W - 1, y), WHITE, 40), `is photo, row ${y}`).toBe(false);
+    expect(near(pixelAt(saved, left + PHOTO_W, y), WHITE, 1), `the ground beside it, row ${y}`).toBe(true);
+  }
+  const shown = difference(saved, await previewRaw(ctx.window, 1));
+  expect(shown.mean, "the stage against the editor's file, in levels").toBeLessThan(1);
   await close();
 });
 

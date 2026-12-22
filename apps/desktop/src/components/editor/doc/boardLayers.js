@@ -72,8 +72,8 @@ export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize
  *   frames: makeFrames() of the photo, at any size; layout: resolveArtboard's of the
  *   document, with what is attached or without it; measure: a text's width, as
  *   resolveArtboard's env has it; blobs: the document's pixels; pictureSize: the env's, a
- *   sticker's picture's size as decoded, which it is drawn in the shape of where it is
- *   given (pictureShapeOf), but for handwriting, drawn of its ink (quadOfLayer) */
+ *   sticker's picture's size as decoded, by which it is the shape it is drawn in
+ *   (pictureShapeOf) */
 export function offBoardIds(doc, { frames, layout, measure, blobs, pictureSize }) {
   const board = doc.artboards[0];
   const photo = board.children.find(({ id }) => id === board.driver);
@@ -107,13 +107,11 @@ export const quadOfBox = (box) => affine.quad(affine.identity(), box);
  *  is: the words as they are shown, in capitals where they are (the layout measures them as
  *  they are typed, 4.7), a sticker in the shape it is drawn in, and not what a background,
  *  an outline or a shadow draws past them. A sticker is drawn of its stickerPath, on the
- *  stage and in the save: that is its picture's shape where `pictureSize` has it (an old
- *  library entry's file, its outline baked around it), but a handwriting sticker's is the
- *  cropped ink, the size it was put there with, while its source is the file it was
- *  generated as (R5 has the layout read the ink). */
+ *  stage and in the save, which the layout has the shape of (pictureShapeOf): an old
+ *  library entry's file, its outline baked around it, and of handwriting the ink. */
 export function quadOfLayer(layer, { frames, layout, measure, pictureSize, blobs }) {
   const shown = layer.type === "text" ? { ...layer, text: applyTextCase(layer.text, layer.textCase) } : layer;
-  const size = sizeOf(shown, { frames, measure, pictureSize: layer.handwriting ? null : pictureSize, blobs });
+  const size = sizeOf(shown, { frames, measure, pictureSize, blobs });
   return boxAbout(centreOnBoard(layer, frames, boardBox(layout)), size, layer.rotation).quad;
 }
 
@@ -179,11 +177,14 @@ export function placedFields(node, was, now, ctx) {
     // colour, which may be the layout's.
     const isAnother = !!ctx.layout.logos[node.id]?.src && !valueEquals(ctx.layout.logos[node.id].natural, node.natural);
     const isRestored = isAnother && (isMoved || isResized || hasOther);
+    // Ink of another shape (a new colour of a page that is another by now) is as wide as
+    // the ink before it, about the same centre, as on the photo.
+    const isReshaped = !!now.handwriting && (changed.has("naturalWidth") || changed.has("naturalHeight"));
     const picture = (hasOther || isRestored) && pictureFieldsOf(now, ctx.blobs);
     if (hasOther) Object.assign(fields, picture);
     else if (isRestored) Object.assign(fields, { pixels: picture.pixels, natural: picture.natural });
-    if (changed.has("scale") || isRestored) Object.assign(fields, { height: sizeOf(now, ctx).h, width: undefined });
-    isResized ||= isRestored;
+    if (changed.has("scale") || isRestored || isReshaped) Object.assign(fields, { height: sizeOf(now, ctx).h, width: undefined });
+    isResized ||= isRestored || isReshaped;
   }
   const place = changedPlace(node.place, changed, now, { ...ctx, isResized });
   return place ? { ...fields, place: { ...node.place, ...place } } : fields;
@@ -231,12 +232,13 @@ function sizeOf(layer, { frames, measure, pictureSize, blobs }) {
 
 // A sticker's shape, as the layout has it (pictureShapeOf): its picture's, decoded, where
 // `pictureSize` is given and has it, else the size it was put there with. A logo's is
-// the logo's, which that is. Pixels of its own are known by the store they are in: without
-// it, the size it was put there with.
+// the logo's, which that is, and so is handwriting's the ink's. Pixels of its own are known
+// by the store they are in: without it, the size it was put there with.
 function stickerShape(layer, { pictureSize, blobs }) {
   const natural = { w: layer.naturalWidth, h: layer.naturalHeight };
   if (!pictureSize || layer.logoRef || (!blobs && String(layer.stickerPath).startsWith("data:"))) return natural;
-  return pictureShapeOf({ source: pictureFromLegacy(layer, blobs).source, natural }, { pictureSize });
+  const { source, generation } = pictureFromLegacy(layer, blobs);
+  return pictureShapeOf({ source, generation, natural }, { pictureSize });
 }
 
 // The pins that change. Along an axis it was moved along it is pinned to what it is

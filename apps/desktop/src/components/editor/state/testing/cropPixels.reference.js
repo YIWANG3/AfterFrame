@@ -7,10 +7,33 @@
 import {
   constrainCrop, d4Compose, d4Invert, d4MapNorm, d4SwapsAxes, d4Dims, d4FromLegacy,
   geometryFromLegacy, legacyFromGeometry, turnGeometry,
-} from "../../../../shared/editGeometry.mjs";
-import { clamp } from "../../../utils/math";
-import { createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../cropMath";
-import { cropExtentForAngle, getBasePlacement, getImageRect, MAX_IMAGE_ZOOM } from "../imageMath";
+} from "../../../../../shared/editGeometry.mjs";
+import { clamp } from "../../../../utils/math";
+import { createCenteredCrop, getAspectRatio, MIN_CROP_SIZE } from "../../cropMath";
+import { getBasePlacement, getImageRect, MAX_IMAGE_ZOOM } from "../../imageMath";
+
+// The photo turns under the axis-aligned crop box about the box's centre, so
+// the box, seen from the photo, is a rectangle rotated by -angle. Its bounding
+// box (same centre) is what must stay inside the photo — otherwise a corner of
+// the crop pokes past the photo's edge and exports transparent. Angle 0 → the
+// box itself.
+function cropExtentForAngle(cropRect, freeAngle = 0) {
+  if (!cropRect) return null;
+  if (!freeAngle) return cropRect;
+  const rad = (freeAngle * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad));
+  const s = Math.abs(Math.sin(rad));
+  // +2px: with the extent touching the photo edge exactly, the two touching
+  // corners sample half-outside and export a transparent pixel or two.
+  const width = cropRect.width * c + cropRect.height * s + 2;
+  const height = cropRect.width * s + cropRect.height * c + 2;
+  return {
+    x: cropRect.x + cropRect.width / 2 - width / 2,
+    y: cropRect.y + cropRect.height / 2 - height / 2,
+    width,
+    height,
+  };
+}
 
 export function getNormalizedCrop(state, imageRect) {
   const cropRect = state?.cropRect;

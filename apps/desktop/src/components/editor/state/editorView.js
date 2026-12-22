@@ -2,8 +2,8 @@
 // stage. The view is never part of the edit: nothing here is saved or undone.
 
 import {
-  canvasActive, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getNormalizedCrop,
-  getOutputView, getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, outputShapeEquals, transformOutputView,
+  canvasActive, CANVAS_SIDE_PADDING, fitViewTransformToStage, getImageRect, getOutputView,
+  getStageBounds, IDENTITY_VIEW_TRANSFORM, MAX_IMAGE_ZOOM, outputShapeEquals, transformOutputView,
 } from "../imageMath";
 import { clamp } from "../../../utils/math";
 import { screenCrop } from "./cropGestures";
@@ -79,11 +79,11 @@ export function zoomFor(kind, cropZoom) {
 
 // The edit on the stage at that zoom, before the view transform: the crop box, the
 // photo under it, and the two in their margins (imageMath.getOutputView). `pad`: the
-// margins as laid out, where they are known.
-export function placeEdit({ crop, freeAngle, canvas, pad = null }, zoom, preview, placement) {
+// margins the document is laid out with (doc/layout.js); without it there are none.
+export function placeEdit({ crop, freeAngle, pad = null }, zoom, preview, placement) {
   const px = screenCrop({ crop, zoom, angle: freeAngle }, preview, placement);
   const on = { cropRect: px.cropRect, imageRect: getImageRect(px, preview, placement) };
-  return { ...on, outputView: getOutputView(canvas, preview, getNormalizedCrop({ crop, freeAngle }), on, pad) };
+  return { ...on, outputView: getOutputView(pad, on) };
 }
 
 // The output view as the kind shows it, before the view transform; `rect` is what
@@ -98,19 +98,19 @@ export function screenViewFor(kind, baseView, transform) {
   return movesView(kind) ? transformOutputView(baseView, transform) : baseView;
 }
 
-// The view transform that fits what the kind shows of `state` to the stage.
-// `geometry`: { transformedPreview, viewportSize, placement }.
-export function fitTransformFor(kind, state, { transformedPreview, viewportSize, placement }) {
+// The view transform that fits what the kind shows of the edit (placeEdit's) to the
+// stage. `geometry`: { transformedPreview, viewportSize, placement }.
+export function fitTransformFor(kind, edit, { transformedPreview, viewportSize, placement }) {
   if (!isWindowView(kind) || !transformedPreview || !viewportSize || !placement) return IDENTITY_VIEW_TRANSFORM;
-  const { outputView } = placeEdit(state, zoomFor(kind), transformedPreview, placement);
+  const { outputView } = placeEdit(edit, zoomFor(kind), transformedPreview, placement);
   return fitViewTransformToStage(baseViewFor(kind, outputView).rect, viewportSize, placement);
 }
 
-// The view transform once an undo or redo has put `after` in place of `before`:
-// `fitFor(state)`, the one that fits the state, for an output of another shape.
-// Otherwise the view stays as it is.
-export function viewAfterStep(view, before, after, fitFor) {
-  return outputShapeEquals(before, after) ? view : fitFor(after);
+// The view transform once an undo or redo has put the state `after` in place of
+// `before`: `fitted`, the one that fits it, for an output of another shape. Otherwise
+// the view stays as it is.
+export function viewAfterStep(view, before, after, fitted) {
+  return outputShapeEquals(before, after) ? view : fitted;
 }
 
 // How much of the picture must remain in sight when the view is moved: keeps a

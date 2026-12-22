@@ -23,14 +23,17 @@ export function useEditorView() {
     setCropViewState(next);
   }
 
-  // `step`, an undo or redo of the state in `stateRef`, and the artboard's view after it.
+  // `step`, an undo or redo of the state in `stateRef`, and the artboard's view after it;
+  // `fit()` is the one that fits what there is then, laid out as the step has it.
   // A step of nothing does not set the view, to itself: React can keep such an update for
   // a later render, where a fit made while rendering (useArtboardFit) would be lost to it.
-  function stepWithView(step, stateRef, fitFor) {
+  function stepWithView(step, stateRef, fit) {
     const before = stateRef.current;
     step();
     const after = stateRef.current;
-    if (after !== before) setArtboardView((current) => viewAfterStep(current, before, after, fitFor));
+    if (after === before) return;
+    const fitted = fit();
+    setArtboardView((current) => viewAfterStep(current, before, after, fitted));
   }
 
   return { cropView, cropViewRef, setCropView, artboardView, setArtboardView, stepWithView };

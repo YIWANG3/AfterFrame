@@ -28,7 +28,7 @@ const KEPT_SAMPLES = 6;
  * @param {object} o
  *   open: whether the editor is
  *   pictures: pickPicture's input (EditorOverlay's); its preview tier is drawn
- *   edit: { quarterTurns, flipX, flipY, freeAngle, normalizedCrop }
+ *   edit: the state's { quarterTurns, flipX, flipY, freeAngle, crop, overflow }
  *   strength, gradedRevision, gradeCurrent: useLutTool's
  *   paletteWanted: whether the colours are asked for (the Frame tool, a palette background)
  * @returns {object}
@@ -45,7 +45,7 @@ export function usePlainLayer({
   const grade = picture?.turned.graded ? `${picture.lutId}:${gradedRevision}` : null;
   const lutOn = !!grade && strength > 0;
   const parts = picture && s1
-    ? plainPartsKey({ base: picture.turned.base, crop: edit.normalizedCrop, freeAngle: edit.freeAngle, grade })
+    ? plainPartsKey(edit, { s1, base: picture.turned.base, grade })
     : null;
   // A drawing of it: at a strength where the LUT is seen.
   const key = parts && (lutOn ? `${parts}|${strength}` : parts);
@@ -63,7 +63,7 @@ export function usePlainLayer({
   // sample or null where it could not be read.
   const graded = open && pictures.gradedTransformed ? pickPicture({ ...pictures, lutShown: true }, { tier: "preview" }) : null;
   const baseKey = picture && s1
-    ? plainPartsKey({ base: picture.turned.base, crop: edit.normalizedCrop, freeAngle: edit.freeAngle })
+    ? plainPartsKey(edit, { s1, base: picture.turned.base })
     : null;
   const gradedKey = baseKey && graded?.turned.graded ? `${baseKey}|${graded.lutId}:${gradedRevision}` : null;
   const [samples, setSamples] = useState(() => new Map());

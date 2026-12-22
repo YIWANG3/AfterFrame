@@ -48,11 +48,11 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
 
   // Of the crop's numbers, not of the state: what is cut and drawn goes by it, and is
   // not made anew for a margin or a LUT.
-  const { crop: { cx, cy, w, h }, freeAngle, canvas } = editorState;
+  const { crop: { cx, cy, w, h }, freeAngle, overflow } = editorState;
   const placed = !!placement;
   const normalizedCrop = useMemo(
-    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle }) : null),
-    [placed, cx, cy, w, h, freeAngle],
+    () => (placed ? getNormalizedCrop({ crop: { cx, cy, w, h }, freeAngle, overflow }) : null),
+    [placed, cx, cy, w, h, freeAngle, overflow],
   );
 
   // Where the crop box and the photo are on the stage, and the composed output view
@@ -60,8 +60,8 @@ export function useEditorViewport({ open, transformedPreview, editorState, kind,
   // and LUT show. The crop itself without margins.
   const zoom = zoomFor(kind, cropZoom);
   const { cropRect, imageRect, outputView } = useMemo(
-    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, canvas, pad }, zoom, transformedPreview, placement) : NOWHERE),
-    [placement, transformedPreview, cx, cy, w, h, freeAngle, canvas, pad, zoom],
+    () => (placement ? placeEdit({ crop: { cx, cy, w, h }, freeAngle, pad }, zoom, transformedPreview, placement) : NOWHERE),
+    [placement, transformedPreview, cx, cy, w, h, freeAngle, pad, zoom],
   );
 
   function pointFromClient(clientX, clientY) {

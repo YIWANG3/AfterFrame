@@ -417,11 +417,10 @@ describe("what is changed of what the user put there", () => {
       expect(changed(shown(), "cat", { scale: 0.08 }).height).toBeCloseTo((0.08 * WIDTH) / 3, 12);
     });
 
-    // Handwriting's picture is the file it was generated as (rawPath, 1024 × 1024 here),
-    // not the cropped ink it is drawn of (600 × 180): resized, it reads back the width it
-    // was given, as the layout lays it out in that file's shape (R4's C1; before it, it
-    // shrank to 180 / 600 of that).
-    it("handwriting resized reads back the width it was given, in the shape of the file it was generated as", () => {
+    // Handwriting's source is the file it was generated as (rawPath, 1024 × 1024 here), and
+    // it is drawn of the ink cut out of that (600 × 180), in whose shape it is laid out:
+    // resized to 0.08 of the photo's width, 0.12 R, it is 0.12 × 180 / 600 = 0.036 R high.
+    it("handwriting resized reads back the width it was given, in the shape of its ink", () => {
       const raw = { w: 1024, h: 1024 };
       const ink = createStickerLayer({ stickerPath: "data:ink", naturalWidth: 600, naturalHeight: 180 }, {
         id: "hw", x: 0.3, y: 1.06, scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } },
@@ -430,7 +429,23 @@ describe("what is changed of what the user put there", () => {
       expect(edit.layer("hw").scale).toBeCloseTo(0.05, 12);
       edit.change("hw", { scale: 0.08 });
       expect(edit.layer("hw").scale).toBeCloseTo(0.08, 12);
-      expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo(0.08 * WIDTH, 12);
+      expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo((0.08 * WIDTH * 180) / 600, 12);
+    });
+
+    // A new colour can come with another ink, where the page has been generated anew since.
+    it("ink of another shape is as wide as the ink before it, where that was", () => {
+      const inkOf = (w, h) => ({ stickerPath: `data:ink${w}`, naturalWidth: w, naturalHeight: h });
+      for (const at of [{ x: 0.3, y: 1.06 }, { x: 0.9, y: 1.08 }, { x: 0.12, y: 1.05, rotation: 30 }]) {
+        const ink = createStickerLayer(inkOf(600, 600), {
+          id: "hw", scale: 0.05, handwriting: { rawPath: "/gen/raw.png", text: "hi", fill: { mode: "solid", color: "#000000" } }, ...at,
+        });
+        const edit = framed("bar-full").add(ink);
+        const was = edit.layer("hw");
+        edit.change("hw", { ...inkOf(900, 300), handwriting: { ...was.handwriting, fill: { mode: "solid", color: "#ff0000" } } });
+        const now = edit.layer("hw");
+        for (const key of ["x", "y", "scale"]) expect(now[key], `${key} at ${at.x}, ${at.y}`).toBeCloseTo(was[key], 12);
+        expect(placedOf(edit.doc).find(({ id }) => id === "hw").height).toBeCloseTo((0.05 * WIDTH) / 3, 12);
+      }
     });
   });
 

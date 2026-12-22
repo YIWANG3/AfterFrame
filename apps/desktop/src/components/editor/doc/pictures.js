@@ -41,6 +41,9 @@ export function logoPicture({ color, ...ref }) {
   };
 }
 
+/** Is this picture handwriting: drawn of the ink cut out of its source, not of that? */
+export const isHandwriting = ({ generation }) => generation?.kind === "handwriting";
+
 /** And back: the logoRef of an image that is one, else null. */
 export function logoRefOfPicture({ source, tint }) {
   const color = tint?.color ?? null;

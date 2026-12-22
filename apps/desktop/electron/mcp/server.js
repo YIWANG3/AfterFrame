@@ -35,8 +35,8 @@ Domain model:
 
 Working style:
 - "These photos" / "this one" → call get_selection (the user's live selection in the app window).
-- Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline; check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
-- For a single text block, add_text uses the editor with an open window and system fonts without one. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
+- Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline, and so does add_text. All of them need the app's window open: without one they are refused before anything is read or written; ask the user to open it. Check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
+- For a single text block, use add_text. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
 - For visual subjects without captions, search_assets semantic takes a Chinese or English scene description and ranks up to 100 images using the optional local index. Results are approximate.
 - Locating photos by description → search_assets free-text matches filename, camera, AI caption, tags, OCR. If results are ambiguous, view_assets and look. Annotation coverage determines text-search quality — annotate_assets fills it.
 - A client's list of picks (file numbers) → find_by_list, which says per number what it found and which ones match nothing. Questions about the library as a whole (which lens, how many keepers, where, when) → get_library_stats, not paging through search_assets.
@@ -100,7 +100,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     getCurrentSelection: agentBridge.getCurrentSelection,
     broadcastCatalogChanged: agentBridge.broadcastCatalogChanged,
     askRenderer: agentBridge.askRenderer,
-    getMainWindow: host.getMainWindow,
+    requireWindow: agentBridge.requireWindow,
     // Background-task starters.
     startAiRepaintTask: tasks.startAiRepaintTask,
     activeRepaintProvider: tasks.activeRepaintProvider,
@@ -174,9 +174,8 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     return next;
   }
 
-  // Derived versions (crops, text, collages, frames) go where the sidecar's
-  // own derived outputs do — never next to the source, which would litter
-  // the user's folders.
+  // Derived versions (crops, text, collages, frames) go in the catalog's own
+  // folder — never next to the source, which would litter the user's folders.
   function derivedOutputDir() {
     const dir = path.join(requireCatalog(), "derived");
     fs.mkdirSync(dir, { recursive: true });

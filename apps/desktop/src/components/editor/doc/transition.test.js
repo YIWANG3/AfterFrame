@@ -1129,6 +1129,79 @@ describe("writing the state", () => {
   });
 });
 
+// An agent's crop may leave the photo (docFromAgentRecipe's `overflow`), and stays where it
+// is for as long as no tool has made another of it: validateDoc refuses one out there that
+// may not be.
+describe("a crop out past the photo", () => {
+  // The numbers of a run, the same in every run.
+  let seed;
+  const random = () => {
+    seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x297a2d39) | 0;
+    return ((seed ^ (seed >>> 13)) >>> 0) / 2 ** 32;
+  };
+  const between = (from, to) => from + random() * (to - from);
+  const outOf = (patch) => ({ ...geometryFromLegacy(patch), overflow: true });
+  const { T, doc: whole } = open({ state: { lut: LUT }, layers: [text("t")] });
+  const OUT = outOf({ normalizedCrop: { x: -0.1, y: 0.2, width: 0.7, height: 0.9 } });
+  const at = (geometry) => T.setGeometry(whole, geometry);
+
+  it("is read with that it may, and one inside the photo without", () => {
+    expect(T.state(at(OUT))).toEqual({ ...T.state(whole), crop: OUT.crop, overflow: true });
+    expect(Object.hasOwn(T.state(whole), "overflow")).toBe(false);
+  });
+
+  it("is the same crop of a sound document, whatever else is written, for any crop and angle", () => {
+    seed = 7;
+    const others = [
+      (s) => ({ ...s, canvas: { ...s.canvas, pad: { top: 0, right: 0, bottom: 0.2, left: 0 } } }),
+      (s) => ({ ...s, lut: null }),
+      (s) => ({ ...s, aspectKey: "1:1" }),
+    ];
+    let out = 0;
+    for (let i = 0; i < 300; i += 1) {
+      const [width, height] = [between(0.05, 1.3), between(0.05, 1.3)];
+      const given = geometryFromLegacy({
+        quarterTurns: Math.floor(between(0, 4)), flipX: random() < 0.5, freeAngle: random() < 0.4 ? 0 : between(-45, 45),
+        normalizedCrop: random() < 0.2 ? null : { x: between(-0.3, 0.8), y: between(-0.3, 0.8), width, height },
+      });
+      const doc = setGeometry(whole, { ...given, overflow: true });
+      const inside = !validateDoc(setGeometry(whole, given)).length;
+      out += inside ? 0 : 1;
+      const read = T.state(doc);
+      // As read, copied (a drag's), and with something else changed: with the document and
+      // its geometry the head's or not.
+      expect(T.writeState(doc, cloneState(read), doc)).toBe(doc);
+      const next = T.writeState(doc, others[i % 3](cloneState(read)));
+      expect(photoOf(next).geometry).toEqual({ ...photoOf(doc).geometry, aspect: i % 3 === 2 ? "1:1" : "free" });
+      expect(photoOf(next).geometry.crop).toBe(photoOf(doc).geometry.crop);
+    }
+    expect(out).toBeGreaterThan(200); // most are out past the photo
+  });
+
+  it("is inside, and may not leave, once a tool has made another of it", () => {
+    const doc = at(OUT);
+    const moved = T.writeState(doc, { ...T.state(doc), crop: { cx: 0.4, cy: 0.5, w: 0.7, h: 0.9 } }, doc);
+    expect(photoOf(moved).geometry.overflow).toBe(false);
+    // Straightened alone, it is as much another one.
+    const small = at(outOf({ freeAngle: 3, normalizedCrop: { x: 0.3, y: 0.3, width: 0.3, height: 0.3 } }));
+    expect(photoOf(T.writeState(small, { ...T.state(small), freeAngle: 4 }, small)).geometry.overflow).toBe(false);
+  });
+
+  it("may again where it is the head's, or the one a drag began on", () => {
+    const doc = at(OUT);
+    const began = T.state(doc);
+    const moved = T.writeState(doc, { ...began, crop: { cx: 0.4, cy: 0.5, w: 0.7, h: 0.9 } }, doc);
+    expect(photoOf(T.writeState(moved, cloneState(began), doc)).geometry).toBe(photoOf(doc).geometry);
+    expect(photoOf(T.writeState(moved, cloneState(began), whole, { from: doc })).geometry).toEqual(OUT);
+  });
+
+  it("carried over to another rendition is the one it was, of that rendition's fractions", () => {
+    const doc = at(OUT);
+    const crop = { ...OUT.crop, cy: 0.67, h: 0.95 };
+    expect(photoOf(T.writeState(doc, { ...T.state(doc), crop }, null, { carried: true })).geometry).toEqual({ ...OUT, crop });
+  });
+});
+
 describe("what stays the same object", () => {
   it("the state and its parts, whatever is written of the layers", () => {
     const { T, raw, doc } = open({ state: { canvas: CANVAS, lut: LUT, ...GEOMETRIES.straightened }, layers: [...ONE_OF_EACH, framed(text("f"))] });

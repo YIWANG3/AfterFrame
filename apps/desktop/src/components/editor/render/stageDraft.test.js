@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
-import { planRoi } from "./roiRaster";
+import { plainCutOf } from "./plainLayer";
+import { pictureCutOf } from "./renderPlan";
+import { planRoi, roiContentRect, roiPaint } from "./roiRaster";
 import { createDraftStore, planDraft } from "./stageDraft";
 import { recorder } from "./testing/recordingContext";
 import { todaysDraft, todaysPlan } from "./testing/todaysDraft";
@@ -103,13 +105,30 @@ const GEOMETRIES = {
   "turned twice, mirrored": { quarterTurns: 2, flipY: true, freeAngle: 2 },
 };
 
+// A straightened draft without where its picture is drawn on the cut, which is given apart:
+// [x, y] of each such draw.
+function apart(value, angle) {
+  const places = [];
+  const without = (v) => {
+    if (Array.isArray(v)) return v.map(without);
+    if (!v || typeof v !== "object") return v;
+    const turned = v.draws && v.state.some(([method]) => method === "rotate");
+    if (turned) places.push(v.args);
+    return Object.fromEntries(Object.entries(v).map(([key, of]) => [key, turned && key === "args" ? "…" : without(of)]));
+  };
+  return angle ? { value: without(value), places } : { value, places };
+}
+
 describe("the stage's draft in a frame", () => {
-  // R4's C6: today's plain.get() (frozen in testing/todaysDraft.js), the same pixels.
+  // R4's C6: today's plain.get() (frozen in testing/todaysDraft.js), the same pixels. But a
+  // straightened one is turned about the point the file is (RC1's P1-C2, pictureCutOf),
+  // where that draft was turned about the middle of the crop on whole pixels of its picture:
+  // as many pixels, of the same size, under one of them away, and just where that is.
   for (const [label, geometry] of Object.entries(GEOMETRIES)) {
     for (const raster of [false, true]) {
       for (const strength of [null, 0.4, 1]) {
         const at = `${label}, ${raster ? "the sharp raster" : "the preview"}, ${strength === null ? "no LUT" : `LUT at ${strength}`}`;
-        it(`is today's, pixel for pixel: ${at}`, () => {
+        it(`${geometry.freeAngle ? "is today's, turned about the file's own point" : "is today's, pixel for pixel"}: ${at}`, () => {
           const lut = strength !== null;
           const asked = { geometry, lut, raster };
           fresh();
@@ -130,7 +149,18 @@ describe("the stage's draft in a frame", () => {
           const store = createDraftStore();
           const drawn = store.content(plan);
           const after = pixels()(r.nameOf(drawn));
-          expect(after, at).toEqual(before);
+          const [is, was] = [apart(after, edit.freeAngle), apart(before, edit.freeAngle)];
+          expect(is.value, at).toEqual(was.value);
+          expect(is.places.length > 0, at).toBe(!!edit.freeAngle);
+          // Of the picture drawn: the preview, or the raster of a part of the photo.
+          const { roi, frames, transformedPreview: base } = again.pictures;
+          const cut = raster
+            ? pictureCutOf(geometryFromLegacy(again.edit), { s1: S1, size: roiPaint(frames, roi).size, whole: roiContentRect(frames, roi, null) })
+            : plainCutOf(again.edit, { s1: S1, base });
+          for (const [i, [x, y]] of is.places.entries()) {
+            expect(Math.hypot(x - was.places[i][0], y - was.places[i][1]), at).toBeLessThan(1);
+            expect(Math.hypot(x + cut.x + cut.width / 2, y + cut.y + cut.height / 2), at).toBeLessThan(0.002);
+          }
           expect(after.picture ?? after.ops?.length, at).toBeTruthy(); // something was drawn
         });
       }

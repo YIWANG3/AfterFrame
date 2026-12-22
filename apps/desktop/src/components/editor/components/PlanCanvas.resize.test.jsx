@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const composed = vi.hoisted(() => []);
 vi.mock("../render/composeArtboard", () => ({ composeArtboard: (ctx, options) => composed.push(options) }));
 
-import { getContentDims, transformOutputView } from "../imageMath";
+import { transformOutputView } from "../imageMath";
+import { plainCutOf } from "../render/plainLayer";
 import { recorder } from "../render/testing/recordingContext";
 import { BASE_STATE } from "../state/editorStateModel";
 import { fitTransformFor } from "../state/editorView";
@@ -56,21 +57,21 @@ function planOf({ rect, contentRect }) {
 let resized; // the stage's ResizeObserver
 function Editor({ size, base, state }) {
   const { viewportRef, viewportSize, placement, normalizedCrop: crop, outputView } = useEditorViewport({
-    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1,
+    open: true, transformedPreview: base, editorState: state, kind: "artboard", cropZoom: 1, pad: PAD,
   });
   useEffect(() => resized([{ contentRect: size }]), [size]);
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   useArtboardFit({
-    kind: "artboard", hasPicture: true, viewportSize, turned: false, editorState: state, editorStateRef: { current: state },
-    fit: (next) => setView(fitTransformFor("artboard", next, { transformedPreview: base, viewportSize, placement })),
+    kind: "artboard", hasPicture: true, viewportSize, turned: false,
+    fit: () => setView(fitTransformFor("artboard", { ...state, pad: PAD }, { transformedPreview: base, viewportSize, placement })),
   });
+  const s1 = { w: 6000, h: 4000 };
+  const edit = { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop };
   const plain = useStageDraft({
-    open: true, gradeCurrent: true,
-    pictures: { preview: base, transformedPreview: base, s1: { w: 6000, h: 4000 } },
-    edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle: 0, normalizedCrop: crop },
+    open: true, gradeCurrent: true, pictures: { preview: base, transformedPreview: base, s1 }, edit,
   });
   const shown = outputView && transformOutputView(outputView, view);
-  const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: getContentDims(base, crop) });
+  const planView = outputView && framedViewOf(planOf(outputView), { draft: plain, contentDims: plainCutOf(edit, { s1, base }) });
   return (
     <div ref={viewportRef}>
       {shown && (

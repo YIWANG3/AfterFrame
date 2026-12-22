@@ -41,6 +41,7 @@ import { FRAME_ID } from "./editor/doc/legacy";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
+import { plainCutOf } from "./editor/render/plainLayer";
 import { exportPixelsOf, imageOf, savedScaleOf } from "./editor/render/renderPlan";
 import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
 import { placeOnTarget } from "./editor/render/planOnTarget";
@@ -117,7 +118,6 @@ import {
   PANEL_WIDTH,
   canvasMockupAsset,
   canvasShapeEquals,
-  getContentDims,
   layersInsetFor,
   IDENTITY_VIEW_TRANSFORM,
   padEquals,
@@ -441,6 +441,8 @@ export default function EditorOverlay({
     quarterTurns,
     flipX,
     flipY,
+    crop,
+    overflow,
   } = editorState;
   const discreteRotationDeg = quarterTurns * 90;
   const showCropUi = tool === "crop";
@@ -458,12 +460,15 @@ export default function EditorOverlay({
     setSelectedIds(new Set());
   }
 
-  function getFitTransformForState(state) {
-    return fitTransformFor(view, state, { transformedPreview, viewportSize, placement });
+  // The view that fits the edit there is now, in the margins its document is laid out with,
+  // as the stage shows it: after a change, that is, not for one to come.
+  function fitTransform() {
+    const edited = { ...editorStateRef.current, pad: layoutRef.current.pad };
+    return fitTransformFor(view, edited, { transformedPreview, viewportSize, placement });
   }
 
-  function resetViewToFit(state = editorStateRef.current) {
-    setArtboardView(getFitTransformForState(state));
+  function resetViewToFit() {
+    setArtboardView(fitTransform());
   }
 
   function applyCanvasPad(nextPad, { record = false } = {}) {
@@ -472,10 +477,10 @@ export default function EditorOverlay({
     if (padEquals(oldPad, nextPad)) return;
     const nextState = { ...s, canvas: { ...s.canvas, pad: nextPad } };
     // Layers are stored in full-photo coords, so a margin change doesn't move
-    // them — the display derivation reflows automatically. Just fit + record.
-    resetViewToFit(nextState);
+    // them — the display derivation reflows automatically. Just record + fit.
     if (record) recordState(nextState);
     else applyState(nextState);
+    resetViewToFit();
   }
 
   // A canvas setting that isn't a margin (ratio, background, the photo's
@@ -483,8 +488,8 @@ export default function EditorOverlay({
   function recordCanvas(patch) {
     const s = editorStateRef.current;
     const nextState = { ...s, canvas: { ...s.canvas, ...patch } };
-    if (!canvasShapeEquals(s.canvas, nextState.canvas)) resetViewToFit(nextState);
     recordState(nextState);
+    if (!canvasShapeEquals(s.canvas, nextState.canvas)) resetViewToFit();
   }
 
   // A canvas setting (the background, the ratio) in turn with the frame's changes that
@@ -545,7 +550,7 @@ export default function EditorOverlay({
     flushWheelCommit?.(); // land a pending wheel pan as its own step first (F8)
     flushZoomSlider();
     const template = frameOf(editRef.current.doc)?.component;
-    stepWithView(step, editorStateRef, getFitTransformForState);
+    stepWithView(step, editorStateRef, fitTransform);
     if (frameOf(editRef.current.doc)?.component !== template) letGoOfFrameElements();
   }
   const handleUndo = () => stepHistory(rawHandleUndo);
@@ -588,7 +593,7 @@ export default function EditorOverlay({
     setArtboardView((current) => panViewBy(current, dx, dy, { rect: baseView?.rect, viewport: viewportSize }));
   }
   function zoomView(factor) {
-    const maxScale = maxScaleFor(view, getFitTransformForState(editorStateRef.current).scale, cropView.zoom);
+    const maxScale = maxScaleFor(view, fitTransform().scale, cropView.zoom);
     setArtboardView((current) => zoomViewBy(current, factor, { rect: baseView?.rect, placement, maxScale }));
   }
 
@@ -805,7 +810,7 @@ export default function EditorOverlay({
   const beginPan = view === "workspace" ? beginImagePan : movesView(view) ? beginOutputViewPan : undefined;
   const panning = viewPanning || activeInteraction === "image-pan";
   const photoCursor = !beginPan ? "default" : panning && !spacePressed ? "grabbing" : "grab";
-  const onPhotoDoubleClick = movesView(view) ? () => resetViewToFit() : undefined;
+  const onPhotoDoubleClick = movesView(view) ? resetViewToFit : undefined;
   // What the photo is taken hold of by where it is the stage itself (the crop, sticker and
   // AI tools, browsing): in the window views the window over it is.
   const photoHit = { onPointerDown: beginPan, onDoubleClick: onPhotoDoubleClick, cursor: photoCursor };
@@ -814,8 +819,7 @@ export default function EditorOverlay({
   const photoTurn = useMemo(() => ({ quarterTurns, flipX, flipY }), [quarterTurns, flipX, flipY]);
 
   useArtboardFit({
-    kind: view, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1,
-    editorState, editorStateRef, fit: resetViewToFit,
+    kind: view, hasPicture: !!transformedPreview, viewportSize, turned: quarterTurns % 2 === 1, fit: resetViewToFit,
   });
   const shownTransform = shownTransformFor(view, artboardView, baseView, viewportSize);
   const screenOutputView = screenViewFor(view, baseView, shownTransform);
@@ -857,7 +861,10 @@ export default function EditorOverlay({
     transformedPreview, gradedTransformed: lutTool.gradedTransformed,
     roi, gradedRoi: lutTool.gradedRoi, lutShown: lutTool.shown, frames, s1,
   };
-  const turns = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
+  const turns = useMemo(
+    () => ({ quarterTurns, flipX, flipY, freeAngle, crop, overflow }),
+    [quarterTurns, flipX, flipY, freeAngle, crop, overflow],
+  );
   const grading = {
     strength: lutTool.strength, gradedRevision: lutTool.gradedRevision, gradeCurrent: lutTool.gradeCurrent,
   };
@@ -881,10 +888,10 @@ export default function EditorOverlay({
     make: plain.draw,
     onDrawn: testHooks()?.layerThumbMade,
   };
-  // The size a template is laid out on.
+  // The size of the photo as it is seen, the plain layer's.
   const contentDims = useMemo(
-    () => (transformedPreview ? getContentDims(transformedPreview, normalizedCrop) : null),
-    [transformedPreview, normalizedCrop],
+    () => (transformedPreview ? plainCutOf(turns, { s1, base: transformedPreview }) : null),
+    [transformedPreview, turns, s1],
   );
 
   // The stage's plan is made once (usePlanView): in a frame it is drawn; without one the
@@ -1032,7 +1039,7 @@ export default function EditorOverlay({
         grade: lutTool.grader,
         measure: layoutMeasureRef.current,
         // A sticker's picture's shape, which the stage draws it in (handwriting by its ink,
-        // boardLayers.quadOfLayer): what is off the artboard by it.
+        // layout.pictureShapeOf): what is off the artboard by it.
         pictureSize: layoutEnvRef.current?.pictureSize,
       },
       photo: { sid, picture: sourceImage, pixelPath },
@@ -1165,7 +1172,7 @@ export default function EditorOverlay({
     const before = editorStateRef.current;
     command();
     const after = editorStateRef.current;
-    if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit(after);
+    if (put || !canvasShapeEquals(before.canvas, after.canvas)) resetViewToFit();
     if (!put) return;
     letGoOfFrameElements();
     toFrameTool();
