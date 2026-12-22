@@ -10,7 +10,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, dismissToasts } = require("./helpers/app");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-repaint-ref-"));
 const photoPath = path.join(tmp, "harbour.jpg");
@@ -26,6 +26,14 @@ const pickButton = () => ctx.window.getByTestId("repaint-pick-ref");
 const refThumbs = () => ctx.window.getByTestId("repaint-refs").locator("img");
 const repaintStatus = () => ctx.window.evaluate(() => window.mediaWorkspace.getAiRepaintStatus());
 const generate = () => ctx.window.getByRole("button", { name: "Generate", exact: true }).click();
+// The panel hears that the job is done up to 1.5 s after it is, and only then is the
+// "Saved" card up, over Generate: wait for the one naming this repaint, and dismiss it.
+async function dismissSaved() {
+  const name = path.basename((await repaintStatus()).result.output_path);
+  await expect(ctx.window.getByTestId("toast-card").filter({ hasText: /^Saved/ }).filter({ hasText: name }))
+    .toHaveCount(1, { timeout: 15_000 });
+  await dismissToasts(ctx.window);
+}
 
 async function solid(file, width, height, background) {
   await sharp({ create: { width, height, channels: 3, background } }).jpeg({ quality: 90 }).toFile(file);
@@ -83,6 +91,7 @@ test("a repaint with a reference and no prompt asks for the reference's look", a
   expect(fs.readdirSync(tmp).some((f) => f.startsWith("harbour_ai-repaint_"))).toBe(true);
   // The result and version lists show what each repaint looks like.
   await expect(ctx.window.getByTestId("repaint-version-thumb").first()).toBeVisible({ timeout: 10_000 });
+  await dismissSaved();
 });
 
 test("a prompt of the user's own goes first; the reference still rides along", async () => {
@@ -93,6 +102,7 @@ test("a prompt of the user's own goes first; the reference still rides along", a
     return status?.running ? "running" : status?.result?.prompt || "";
   }, { timeout: 30_000 }).toMatch(/^make it dusk/);
   expect((await repaintStatus()).result.prompt).toContain("The second image is a style reference");
+  await dismissSaved();
 
   // Without references the prompt is sent as typed.
   await ctx.window.getByTestId("repaint-ref-remove").click();
@@ -103,6 +113,7 @@ test("a prompt of the user's own goes first; the reference still rides along", a
     const status = await repaintStatus();
     return status?.running ? "running" : status?.result?.prompt || "";
   }, { timeout: 30_000 }).toBe("make it dawn");
+  await dismissSaved();
 });
 
 test("after a crop and Done the repaint is of the photo's own file, whole", async () => {
