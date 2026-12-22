@@ -7,8 +7,8 @@
 // Frozen on purpose: HOST_KEYS below is the whole surface a module can rely
 // on, and the public plugin API will be a subset of it. The one mutable part
 // is `services`, where the modules that return an api (watcher, annotation,
-// people, renditionInfo, saveFile, mcp) hang it for the modules registered
-// after them — see createServices. A module needing something not listed here
+// people, renditionInfo, saveFile, luts, editRecipes, mcp) hang it for the
+// others — see createServices. A module needing something not listed here
 // adds it to HOST_KEYS and to main.js, not to the object it was handed.
 
 // Grouped as main.js builds them. Primitives and functions are flat (the
@@ -38,7 +38,8 @@ const HOST_KEYS = [
 // The apis a register() returns that others consume, in registration order.
 // Each is null until its module registered; a consumer registered earlier
 // (createTaskStarters needing people) reads it lazily at call time.
-const SERVICE_NAMES = ["watcher", "annotation", "people", "pipeline", "renditionInfo", "saveFile", "mcp"];
+// `luts` stays null where the LUT tool is not (features/lut/manifest.mjs).
+const SERVICE_NAMES = ["watcher", "annotation", "people", "pipeline", "renditionInfo", "saveFile", "luts", "editRecipes", "mcp"];
 
 function createServices(names = SERVICE_NAMES) {
   const services = {
