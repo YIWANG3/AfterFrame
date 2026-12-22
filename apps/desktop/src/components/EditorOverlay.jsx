@@ -863,7 +863,7 @@ export default function EditorOverlay({
   };
   const turns = { quarterTurns, flipX, flipY, freeAngle, normalizedCrop };
   const grading = {
-    strength: lutTool.strength, gradedBytes: lutTool.gradedBytes, gradeCurrent: lutTool.gradeCurrent,
+    strength: lutTool.strength, gradedRevision: lutTool.gradedRevision, gradeCurrent: lutTool.gradeCurrent,
   };
   const stageDraft = useStageDraft({ open, pictures, edit: turns, ...grading });
   // The photo as it is seen, cropped, straightened and graded, of the preview (the photo's
@@ -1053,7 +1053,7 @@ export default function EditorOverlay({
   const savedEditNow = () => ({
     ...savedEdit({
       state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
-      exportScale: savedScaleNow(),
+      exportScale: savedScaleNow(), lutRevision: lutTool.versionOf(editorStateRef.current.lut?.id),
     }),
     depthField,
   });
@@ -1065,7 +1065,10 @@ export default function EditorOverlay({
     saveBasePath,
     sourceVersion,
     original,
-    shownEdit: { ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale }), depthField },
+    shownEdit: {
+      ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale, lutRevision: lutTool.versionOf(editorState.lut?.id) }),
+      depthField,
+    },
     exportNative: isNativeScale(savedScale),
     buildSave,
     savedEdit: savedEditNow,

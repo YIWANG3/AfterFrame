@@ -130,12 +130,12 @@ export function roiDense(roi, scale) {
   return roi.scale * MIN_GAIN >= Math.min(1, scale);
 }
 
-// The key of a raster's copy graded by a LUT, { id, bytes }. `bytes` is the LUT
-// file's size, as a file replaced in place keeps its id. Both are what the grade
+// The key of a raster's copy graded by a LUT, { id, revision }. `revision` is the version
+// of the LUT's file, as a file replaced in place keeps its id. Both are what the grade
 // the preview shows was made from, not what the library has now: the raster
 // stands in for the preview and must not be graded by another file.
 export function roiGradeKey(roiKey, lut) {
-  return `${roiKey}|${lut.id}:${lut.bytes}`;
+  return `${roiKey}|${lut.id}:${lut.revision}`;
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────

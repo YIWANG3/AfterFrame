@@ -97,9 +97,19 @@ describe("what a save puts in the file", () => {
     expect(same({ canvasPhoto: { radius: 0.02 } }, { canvasPhoto: { radius: 0.04 } })).toBe(true);
   });
 
-  it("counts the LUT's strength, and how the camera shows it", () => {
+  it("counts the LUT's strength", () => {
     expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 0.5 } })).toBe(false);
     expect(same({ lut: { id: "warm", strength: 1 } }, { lut: { id: "warm", strength: 1 } })).toBe(true);
+  });
+
+  it("counts which version of the LUT's file it is, while the LUT shows", () => {
+    const by = (lutRevision, strength = 1) => ({ lut: { id: "warm", strength }, lutRevision });
+    expect(same(by("1"), by("1"))).toBe(true);
+    expect(same(by("1"), by("2"))).toBe(false);
+    expect(same(by("1", 0), by("2", 0))).toBe(true);
+  });
+
+  it("counts how the camera shows it", () => {
     expect(same({ canvasMockup: CAMERA }, { canvasMockup: { ...CAMERA, layout: "stack" } })).toBe(false);
   });
 

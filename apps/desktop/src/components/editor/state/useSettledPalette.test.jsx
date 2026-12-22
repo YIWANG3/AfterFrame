@@ -43,7 +43,7 @@ let strict;
 function Host({ wanted, crop, freeAngle = 0, strength = 1, pictures }) {
   const plain = usePlainLayer({
     open: true, pictures, edit: { quarterTurns: 0, flipX: false, flipY: false, freeAngle, normalizedCrop: crop },
-    strength, gradedBytes: 1, gradeCurrent: true, paletteWanted: wanted,
+    strength, gradedRevision: "1", gradeCurrent: true, paletteWanted: wanted,
   });
   colors = useSettledPalette(wanted, plain.palette);
   return null;

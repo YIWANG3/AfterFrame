@@ -23,8 +23,9 @@ const offBoardOf = (layout, layers) => layers
  *  the ids of what is wholly off the artboard (transition.offBoardOf), what is attached to
  *  the photo with them; by the layout's boxes where it is not given, which have none of
  *  that. `exportScale`: the artboard's export scale as it is saved (renderPlan.savedScaleOf),
- *  not as it is stored: one asked past the photo's own size is that size, and no change. */
-export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null, exportScale = null }) {
+ *  not as it is stored: one asked past the photo's own size is that size, and no change.
+ *  `lutRevision`: which version of its LUT's file it is graded by (useLutTool.versionOf). */
+export function savedEdit({ state, layers, depthFeather, layout = null, offBoard = null, exportScale = null, lutRevision = null }) {
   const { quarterTurns, freeAngle, flipX, flipY, canvas, lut } = state;
   return {
     quarterTurns,
@@ -43,6 +44,7 @@ export function savedEdit({ state, layers, depthFeather, layout = null, offBoard
     offBoard: offBoard ?? (layout ? offBoardOf(layout, layers) : []),
     depthFeather,
     lut,
+    lutRevision,
     exportScale,
   };
 }

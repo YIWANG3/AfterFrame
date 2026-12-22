@@ -12,6 +12,9 @@
 // (by size + mtime) so a rescan reads only what changed — cheap enough to
 // rescan whenever the window comes back to the front, which is how files the
 // user drops into (or takes out of) these folders in Finder show up.
+//
+// A file replaced in place keeps its id; what tells the two apart is the LUT's
+// revision (revisionOf), which list() and read() both give.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -36,6 +39,15 @@ const isCube = (name) => /\.cube$/i.test(name) && !name.startsWith(".");
 const markKey = (name, size) => `${name.toLowerCase()}|${size}`;
 const lutId = (absPath) => crypto.createHash("sha1").update(path.resolve(absPath)).digest("hex").slice(0, 16);
 const sha1 = (buffer) => crypto.createHash("sha1").update(buffer).digest("hex");
+// Which version of its file a LUT is: another one whenever the file was written or another
+// put in its place, whatever its size and dates say. The size and the modification time
+// alone don't tell: a pack's files are often as long as each other, and a copy or an
+// unzipped file keeps the date it had. The change time does, as every write sets it and
+// nothing sets it back, and the inode is another file's. Not a hash of the content, which
+// every scan would have to read whole (a large library is a gigabyte). It may change with
+// the content the same (the file touched, or copied over itself): that costs one more grade.
+const revisionOf = (stat) => [stat.size, stat.mtimeMs, stat.ctimeMs, stat.ino].join("-");
+const READ_TRIES = 3; // a file being written as it is read
 const naturalCompare = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 async function mapLimit(items, limit, fn) {
@@ -187,6 +199,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
         path: file,
         group: groupTitle(source, label, dirs),
         bytes: stat.size,
+        revision: revisionOf(stat),
         lutSize: info.lutSize,
         title: info.title,
         error: info.error,
@@ -232,13 +245,25 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     return byId.get(id) || null;
   }
 
+  // A LUT's text and the revision it is of: one reading of the file, not a stat of one and
+  // the text of the next, nor half of each.
   async function read(id) {
     const where = await locate(id);
     if (!where) return { error: "missing" };
     try {
-      const stat = await fs.promises.stat(where.path);
-      if (stat.size > MAX_FILE_BYTES) return { error: "too_large" };
-      return { text: await fs.promises.readFile(where.path, "utf8") };
+      for (let tries = 0; tries < READ_TRIES; tries += 1) {
+        const handle = await fs.promises.open(where.path, "r");
+        try {
+          const stat = await handle.stat();
+          if (stat.size > MAX_FILE_BYTES) return { error: "too_large" };
+          const text = await handle.readFile("utf8");
+          const revision = revisionOf(stat);
+          if (revisionOf(await handle.stat()) === revision) return { text, revision };
+        } finally {
+          await handle.close();
+        }
+      }
+      return { error: "unreadable" };
     } catch {
       return { error: "missing" };
     }

@@ -39,13 +39,13 @@ function roiParts({ roi, gradedRoi, grade, frames, crop, freeAngle }) {
 
 /** What it was made of: { tier, lutId, key, strength, shown }. */
 export function todaysPlan({
-  base, graded = null, gradedId = null, gradedBytes = null, strength = 1, lutShown = false,
+  base, graded = null, gradedId = null, gradedRevision = null, strength = 1, lutShown = false,
   crop = null, freeAngle = 0, roi = null, gradedRoi = null, frames = null,
 }) {
   if (!base) return null;
   const lut = lutShown && strength > 0 && graded && graded.width === base.width && graded.height === base.height;
   const lutId = lut ? gradedId : null;
-  const grade = lut ? `${gradedId}:${gradedBytes}` : null;
+  const grade = lut ? `${gradedId}:${gradedRevision}` : null;
   const tier = pickTier({ roi: frames && roi, lutId, gradedRoi });
   const preview = previewParts({ base, graded, grade, crop, freeAngle });
   const shown = tier === "roi" ? roiParts({ roi, gradedRoi, grade, frames, crop, freeAngle }) : preview;
