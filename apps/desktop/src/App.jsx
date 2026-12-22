@@ -24,6 +24,7 @@ import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
+import useEditedFrom from "./hooks/useEditedFrom";
 import usePickList from "./hooks/usePickList";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
@@ -1889,6 +1890,7 @@ export default function App() {
     setLightboxOpen(false);
   };
   // The selected photo's details: the grid's right pane, and the lightbox's.
+  const editedFrom = useEditedFrom(workspace.detail);
   const inspectorProps = {
     detail: workspace.detail,
     // The gallery's row, not the detail: the player compares the two.
@@ -1927,6 +1929,8 @@ export default function App() {
       workspace.setFilters(filtersWith(workspace.filters, "color", hex));
       setShowFilters(true);
     },
+    editedFrom,
+    onEdit: openEditor,
   };
 
   return (
@@ -2443,6 +2447,7 @@ export default function App() {
         )}
         infoOpen={lightboxInfo}
         onToggleInfo={() => setLightboxInfo((current) => !current)}
+        editedFrom={editedFrom}
       />
       <SettingsOverlay
         tagShortcuts={tagShortcuts}

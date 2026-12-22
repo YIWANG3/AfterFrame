@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Contrast, Flag, FlagOff, ImageOff, Info, Loader2, Minus, Monitor, Pencil, Pin, Plus, Star, SwatchBook, X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clamp, displaySize, fileName, localFileUrl, httpMediaUrl } from "../utils/format";
@@ -6,6 +6,7 @@ import { buildLightboxSources, resolveLightboxLogicalSize } from "./lightboxView
 import { WHEEL_ZOOM_STEP, wheelZoomFactor } from "../utils/wheelZoom";
 import { needsOnDemandHd, useOnDemandHdPreview } from "../hooks/useOnDemandHdPreviews";
 import { usePref } from "../hooks/usePref";
+import useSlowPress from "../hooks/useSlowPress";
 import { bool } from "../utils/prefs";
 import VideoPlayer from "./VideoPlayer";
 import api from "../api";
@@ -45,15 +46,16 @@ function OverlayButton({ children, className = "", ...props }) {
   );
 }
 
-function HeaderAction({ icon: Icon, label, shortcut, ...props }) {
+function HeaderAction({ icon: Icon, label, shortcut, isBusy = false, ...props }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={shortcut ? [label, shortcut].join(" ") : label}
+      aria-busy={isBusy || undefined}
       {...props}
     >
-      <Icon className="h-4 w-4" />
+      {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
     </button>
   );
 }
@@ -223,8 +225,12 @@ export default function Lightbox({
   sheet = false,
   // Set where there is no editor (a phone): hands the page to a computer.
   onPassOn,
+  // What the photo opens as (hooks/useEditedFrom.js), of the one its details are read of.
+  editedFrom = null,
 }) {
   const { t } = useTranslation("nav");
+  const { t: tInspector } = useTranslation("inspector");
+  const [slow, press] = useSlowPress();
   // A surface layer (ui/layers.js) named for App's keys, which are the
   // lightbox's while it is the top layer. Escape typed in a field of the
   // details pane is the field's.
@@ -322,6 +328,9 @@ export default function Lightbox({
   const isVideo = currentItem?.asset_type === "video";
   const isAudio = currentItem?.asset_type === "audio";
   const isPicture = !isVideo && !isAudio;
+  // The details come after the photo: the word for the one before is not this one's.
+  const opensOriginal = !!editedFrom && editedFrom.assetId === currentItem?.asset_id
+    && editedFrom.primary === "original" && editedFrom.canEditOriginal;
   const videoSrc = isVideo && currentItem?.exists_on_disk !== false ? currentItem?.image_path : null;
   const title = fileName(currentItem?.image_path) || currentItem?.stem || "Selected asset";
 
@@ -959,9 +968,10 @@ export default function Lightbox({
             {onEdit && isPicture && !onPassOn && (
               <HeaderAction
                 icon={Pencil}
-                label={t("lightbox.edit")}
+                label={opensOriginal ? tInspector("editedFrom.original") : t("lightbox.edit")}
                 shortcut={touch ? null : shortcutLabel("photo.edit")}
-                onClick={() => onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem)}
+                isBusy={slow === "edit"}
+                onClick={() => void press("edit", () => onEdit(onDemandHd ? { ...currentItem, preview_hd_path: onDemandHd } : currentItem))}
               />
             )}
             {onToggleProof && isPicture && !touch && (
