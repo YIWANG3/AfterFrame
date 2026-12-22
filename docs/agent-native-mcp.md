@@ -26,6 +26,7 @@
 > - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
 > - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
 > - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
+> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成 12 位随机数字（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
 
 > 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
 >

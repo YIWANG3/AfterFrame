@@ -443,6 +443,18 @@ test("a ratio is cut as a rect is, the way up the photo shows, at quality 95", a
   assert.equal(calls.saves.at(-1).quality, undefined);
 });
 
+// By the clock two crops in one millisecond had one name, and the second wrote over the first.
+test("two crops of a photo in one millisecond are two files", async (t) => {
+  const photos = {};
+  const { dir, cropOne } = await library(t, photos);
+  photos.a = await writePhoto(path.join(dir, "IMG_1.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
+  t.mock.method(Date, "now", () => 1_766_361_600_000);
+  const [left, all] = await Promise.all([cropOne("a", { rect: { x: 0, y: 0, w: 0.5, h: 1 } }), cropOne("a", { quarter_turns: 1 })]);
+  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit_\d{12}\.jpg$/);
+  assert.notEqual(left.path, all.path);
+  assert.deepEqual([left.width, left.height, all.width, all.height], [30, 40, 40, 60]);
+});
+
 test("a ratio of a RAW is of the picture the editor edits it from", async (t) => {
   const photos = {};
   const { dir, calls, cropOne } = await library(t, photos);

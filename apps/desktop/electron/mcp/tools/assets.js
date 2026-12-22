@@ -3,7 +3,7 @@
 
 const os = require("node:os");
 const path = require("node:path");
-const { thumbnailUrl } = require("./shared");
+const { nameSuffix, thumbnailUrl } = require("./shared");
 const { removeFromLibrary } = require("../../derivedFiles");
 const { readSourceExif } = require("../../exif");
 const { GRAVITIES, cropRequest } = require("../cropGeometry");
@@ -226,7 +226,7 @@ module.exports = (ctx) => {
             // the source (that would litter the user's folders).
             const savePath = path.join(
               derivedOutputDir(),
-              `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${Date.now()}${ext}`,
+              `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${nameSuffix()}${ext}`,
             );
             // A HEIC or PSD is cut from the render the editor works on.
             const saved = await saveGeometry({

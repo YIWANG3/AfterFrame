@@ -156,6 +156,28 @@ test("edit_asset: a RAW's pixels from its HD, a version of the RAW, and the resu
   assert.deepEqual([asked[1].payload.pixelPath, asked[1].payload.originPath, asked[1].payload.quality], [assets.photo.image_path, assets.photo.image_path, 40]);
 });
 
+// By the clock two calls in one millisecond had one name, and the second wrote over the
+// first. Digits, as the clock's were: tests/test_metadata.py has why.
+test("what is made of one photo in one millisecond has names of its own", async (t) => {
+  const { call } = await server(t);
+  t.mock.method(Date, "now", () => 1_766_361_600_000);
+  const edit = () => call("edit_asset", { asset_id: "photo", geometry: CROP });
+  const collage = () => call("render_collage", { asset_ids: ["photo", "heic", "raw"], per_page: 2 });
+  const [a, b, framed, first, second] = await Promise.all([
+    edit(), edit(), call("apply_frame", { asset_ids: ["photo", "photo"], template: "bar-id" }), collage(), collage(),
+  ]);
+  const names = (rows) => rows.map((row) => path.basename(row.path));
+  const all = [names([a, b]), names(framed.results), names(first.results), names(second.results)];
+  for (const name of all[0]) assert.match(name, /^photo_edit_\d{12}\.jpg$/);
+  for (const name of all[1]) assert.match(name, /^photo_frame_\d{12}\.jpg$/);
+  // The pages of a call are one set: the same number, each its own page.
+  for (const [one, two] of [all[2], all[3]]) {
+    assert.match(one, /^collage_\d{12}_p1\.jpg$/);
+    assert.equal(two, one.replace("_p1", "_p2"));
+  }
+  assert.equal(new Set(all.flat()).size, 8);
+});
+
 test("edit_asset's quality: a whole number from 1 to 100, refused before the renderer is asked", async (t) => {
   const { asked, call } = await server(t);
   for (const quality of [0, 101, 92.5, "92", -1]) {

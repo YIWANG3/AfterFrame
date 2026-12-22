@@ -1,11 +1,20 @@
 // What several tool files share: the compact asset record search results
 // return, the facet-condition schema and parser search_assets and smart
-// collection rules have in common, and the thumbnail URL.
+// collection rules have in common, the thumbnail URL, and the end of an output's name.
 
+const { randomInt } = require("node:crypto");
 const { needsSearchMode } = require("../../../shared/searchTerms.mjs");
 
 function thumbnailUrl(port, assetId) {
   return `http://127.0.0.1:${port}/assets/${assetId}`;
+}
+
+// Ends the name of a file a tool makes (IMG_1_edit_<this>.jpg): random, as two calls in
+// one millisecond had the same name by the clock, and the second wrote over the first.
+// Digits, never letters: an edit is matched to a RAW by its name without the "edit" and
+// the number after it (the sidecar's metadata.py, stem_key), and letters would stay.
+function nameSuffix() {
+  return String(randomInt(1e12)).padStart(12, "0");
 }
 
 function compactAsset(row, port) {
@@ -176,4 +185,4 @@ const ANY_OF_ARG = {
     "E.g. (5 stars from Canon) or anything tagged 'night': any_of [{camera: 'Canon EOS R5', rating_min: 5}, {tag: 'night'}].",
 };
 
-module.exports = { thumbnailUrl, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };
+module.exports = { thumbnailUrl, nameSuffix, compactAsset, withLiveSources, asksForMissing, sweepIfAskingForMissing, nearToBounds, facetFiltersFrom, smartRulesFrom, ONE_OR_MANY, EXCLUDE_ARG, ANY_OF_ARG };

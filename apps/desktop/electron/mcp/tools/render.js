@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
-const { thumbnailUrl } = require("./shared");
+const { nameSuffix, thumbnailUrl } = require("./shared");
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
 // shape (saveDocument's `smaller`), and the result says so.
@@ -57,7 +57,7 @@ module.exports = (ctx) => {
     const stem = path.parse(detail.image_path).name;
     const name = recipe.textOverlay
       ? `${stem}_text_${randomUUID().slice(0, 8)}.${exportExtension(detail.image_path)}`
-      : `${stem}_edit_${Date.now()}.${format === "png" ? "png" : "jpg"}`;
+      : `${stem}_edit_${nameSuffix()}.${format === "png" ? "png" : "jpg"}`;
     const savePath = path.join(derivedOutputDir(), name);
     const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("edit", {
       pixelPath: edit.path,
@@ -149,14 +149,14 @@ module.exports = (ctx) => {
           previewPath: detail.image_preview_hd_path || detail.image_preview_path || null,
         }));
         const derivedDir = derivedOutputDir();
-        const stamp = Date.now();
+        const batch = nameSuffix();
         const pages = [];
         for (let i = 0; i < files.length; i += perPage) pages.push(files.slice(i, i + perPage));
         // A trailing 1-photo remainder still renders (template "1-full").
         const results = [];
         for (let p = 0; p < pages.length; p++) {
           const page = pages[p];
-          const savePath = path.join(derivedDir, `collage_${stamp}_p${p + 1}.jpg`);
+          const savePath = path.join(derivedDir, `collage_${batch}_p${p + 1}.jpg`);
           try {
             const out = await deps.askRenderer("collage", {
               files: page,
@@ -393,7 +393,7 @@ module.exports = (ctx) => {
             if (!detail?.image_path) throw new Error("no file path for asset");
             const edit = await pixelsOf(detail);
             const stem = path.basename(detail.image_path).replace(/\.[^.]+$/, "");
-            const savePath = path.join(derivedDir, `${stem}_frame_${Date.now()}.jpg`);
+            const savePath = path.join(derivedDir, `${stem}_frame_${nameSuffix()}.jpg`);
             const out = await inCatalogOrRemoved(savePath, () => deps.askRenderer("frame", {
               pixelPath: edit.path,
               originPath: detail.image_path,
