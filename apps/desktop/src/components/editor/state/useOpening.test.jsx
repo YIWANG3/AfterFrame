@@ -157,6 +157,17 @@ describe.each([["", false], [" in StrictMode", true]])("an opening%s", (_, stric
     expect([editor.begun, texts(), steps(), begins]).toEqual([true, [], [0, 1], 2]);
   });
 
+  // What was saved over the photo is in its file now: the edit is not to be laid on it again.
+  it("is another once the photo is shown again after one that never had a picture", () => {
+    shown({ ...HD, path: JPG.image_path }, { output: JPG });
+    cropAndText();
+    show({ output: RAW, sourcePath: null, picture: null });
+    show({ output: JPG, sourcePath: JPG.image_path });
+    show({ picture: { ...HD, path: JPG.image_path } });
+    expect([editor.begun, texts(), steps(), begins]).toEqual([true, [], [0, 1], 2]);
+    expect(editor.editorState).toMatchObject({ aspectKey: BASE_STATE.aspectKey, crop: BASE_STATE.crop });
+  });
+
   it("is another for each output of one original, whose picture is there already", () => {
     shown(HD, { output: JPG, source: RAW });
     cropAndText();

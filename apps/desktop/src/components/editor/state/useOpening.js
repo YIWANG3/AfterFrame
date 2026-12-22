@@ -45,10 +45,12 @@ export function filesOf({ output, source, sourcePath, copyPath }) {
 export function useOpening({ open, opening, sourcePath, begin }) {
   const [begun, setBegun] = useState();
   useEffect(() => {
-    if (!open) setBegun(undefined); // the same photo opened again begins anew
-    if (!open || !sourcePath || begun === opening) return;
-    setBegun(opening);
-    begin();
+    if (open && begun === opening) return;
+    const begins = open && !!sourcePath;
+    // Closed, or on another that has no picture yet, the last one is over all the same:
+    // shown again, it begins anew.
+    setBegun(begins ? opening : undefined);
+    if (begins) begin();
   }, [open, opening, sourcePath]); // eslint-disable-line react-hooks/exhaustive-deps
   return open && begun === opening;
 }
