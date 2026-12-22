@@ -2050,7 +2050,9 @@ export default function EditorOverlay({
                   resizing={resizedLayerId}
                   pictures={stickerImageCache}
                 />
+                {/* Of one opening: the same id is another text in the next one's document. */}
                 <TextCanvas
+                  key={openingKey}
                   layers={displayLayers}
                   selectedIds={selectedIds}
                   imageRect={stageRect || screenImageRect}

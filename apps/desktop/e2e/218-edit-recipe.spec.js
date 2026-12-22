@@ -675,6 +675,34 @@ test("a version of a photo opened over another of it is on the photo as its file
   await closeEditor(ctx.window);
 });
 
+test("what is typed in one version of a photo does not go on in another opened over it", async () => {
+  test.setTimeout(120_000);
+  const id = await assetOf(inDir("quay.jpg"));
+  const [first, second] = [(await agentVersion(id, "first")).path, (await agentVersion(id, "second")).path];
+  await show(first, ["first"]);
+  const { layers: [{ id: layer }] } = await rendered();
+  const typing = ctx.window.locator("[data-text-editor]");
+  await ctx.window.locator(`[data-editor-layer-wrapper="${layer}"] > div`).first().dblclick();
+  await expect(typing).toBeFocused();
+  await ctx.window.keyboard.type("typed");
+  await show(second, ["second"]);
+  expect((await rendered()).layers.map((shown) => shown.id)).toEqual([layer]); // of the same id
+  await expect(typing).toHaveCount(0);
+  await ctx.window.keyboard.type("12");
+  expect(textsOf(await rendered())).toEqual(["second"]);
+  await expect(overwriteButton()).toBeDisabled();
+
+  // Nor is its name, in the layers panel.
+  await ctx.window.getByTestId("layers-panel-open").click();
+  const panel = ctx.window.getByTestId("layers-panel");
+  await panel.locator(`[data-layer-row="${layer}"]`).dblclick();
+  await expect(panel.locator("input")).toBeFocused();
+  await show(first, ["first"]);
+  await expect(panel.locator("input")).toHaveCount(0);
+  await panel.getByTestId("layers-panel-collapse").click();
+  await closeEditor(ctx.window);
+});
+
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
 const depthButton = (name) => ctx.window.getByRole("button", { name });
