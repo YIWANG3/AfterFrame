@@ -168,6 +168,7 @@ function register({ ipcMain, catalog, commands, services, heldOriginals, media, 
 
   ipcMain.handle("workspace:prepare-edit-recipe", (_event, request) => prepareEditRecipe(request));
   ipcMain.handle("workspace:get-edit-recipe", (_event, assetId) => getEditRecipe(assetId));
+  ipcMain.handle("workspace:list-edit-outputs", withCatalog(catalog.state, [], (_event, assetIds) => commands.listEditOutputs(assetIds)));
 
   return { prepareEditRecipe, getEditRecipe };
 }

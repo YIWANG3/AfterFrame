@@ -128,9 +128,10 @@ test("a recipe, the files made of a photo and the cleaning up are asked for by t
   const asked = [];
   const commands = createSidecarCommands(async (argv) => { asked.push(argv); return null; });
   assert.equal(await commands.getEditRecipe("out1"), null);
-  assert.deepEqual(await commands.listEditOutputs("a1"), []);
+  assert.deepEqual(await commands.listEditOutputs(["a1", "a2"]), []);
+  assert.deepEqual(await commands.listEditOutputs([]), []);
   await commands.gcEditAssets();
-  assert.deepEqual(asked, [["get-edit-recipe", "--asset-id", "out1"], ["list-edit-outputs", "--asset-id", "a1"], ["gc-edit-assets"]]);
+  assert.deepEqual(asked, [["get-edit-recipe", "--asset-id", "out1"], ["list-edit-outputs", "--asset-id", "a1", "--asset-id", "a2"], ["gc-edit-assets"]]);
 });
 
 test("the files of a selection are asked for once per photo, and not at all for none", async () => {

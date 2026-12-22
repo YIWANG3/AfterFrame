@@ -18,6 +18,7 @@ import os
 import re
 import sqlite3
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -270,16 +271,17 @@ def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[s
     return {"asset_id": source_id, "name": name, "slice": _slice_of(recipe)}
 
 
-def list_edit_outputs(connection: sqlite3.Connection, asset_id: str) -> list[dict[str, Any]]:
-    """The files made from this original, in the order they were saved."""
+def list_edit_outputs(connection: sqlite3.Connection, asset_ids: Collection[str]) -> list[dict[str, Any]]:
+    """The files made from these originals, in the order they were saved."""
     rows = connection.execute(
         """
         SELECT a.asset_id, a.canonical_path, al.child_asset_id, al.recipe_json
         FROM asset_links al JOIN assets a ON a.asset_id = al.parent_asset_id
-        WHERE al.relation_type = ? AND al.child_asset_id IN (?, al.parent_asset_id)
+        WHERE al.relation_type = ?
+          AND (al.child_asset_id = al.parent_asset_id OR al.child_asset_id IN (SELECT value FROM json_each(?)))
         ORDER BY al.created_at, a.canonical_path
         """,
-        (RELATION, asset_id),
+        (RELATION, json.dumps(list(asset_ids))),
     ).fetchall()
     return [
         {
@@ -289,7 +291,7 @@ def list_edit_outputs(connection: sqlite3.Connection, asset_id: str) -> list[dic
             "slice": _slice_of(_parsed(row["recipe_json"])),
         }
         for row in rows
-        if original_of(connection, row["asset_id"], row["child_asset_id"], row["recipe_json"]) == asset_id
+        if original_of(connection, row["asset_id"], row["child_asset_id"], row["recipe_json"]) in asset_ids
     ]
 
 

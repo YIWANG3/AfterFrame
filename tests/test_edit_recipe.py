@@ -618,6 +618,23 @@ class CommandTest(EditRecipeCase):
         self.assertEqual(self.command("asset-detail", "--asset-id", expected[1]["asset_id"])["edit_source"]["slice"], {"index": 1, "count": 2})
         self.assertEqual(self.command("list-edit-outputs", "--asset-id", "image_gone"), [])
 
+    def test_the_outputs_of_several_originals_are_one_question(self) -> None:
+        # The second is a version of the first, and the third's original left the library and is back.
+        beach, first, _ = self.edited("beach_edited.jpg", "beach.jpg")
+        second = self.photo("poster.jpg", BLUE)
+        second_id = self.saved(second, self.root / "beach_edited.jpg", self.recipe(second, first))["asset_id"]
+        harbour, third, _ = self.edited("harbour_edited.jpg", "harbour.jpg")
+        delete_image_asset_from_catalog(self.connection, self.catalog.root, harbour)
+        resolve_image_batch(self.connection, [self.root / "harbour.jpg"])
+        self.edited("other_edited.jpg", "other.jpg")
+
+        def outputs(*originals: str) -> list[str]:
+            argv = [word for asset_id in originals for word in ("--asset-id", asset_id)]
+            return [row["asset_id"] for row in self.command("list-edit-outputs", *argv)]
+
+        self.assertCountEqual(outputs(beach, first, harbour, "image_gone"), [first, second_id, third])
+        self.assertEqual(outputs(first), [second_id])
+
     def test_what_a_recipe_says_is_taken_only_where_it_is_of_its_kind(self) -> None:
         source_id, output_id, _ = self.edited()
         delete_image_asset_from_catalog(self.connection, self.catalog.root, source_id)

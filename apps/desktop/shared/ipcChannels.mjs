@@ -110,6 +110,7 @@ export const CORE_IPC_METHODS = [
   ["quickRegister", "workspace:quick-register", 3],
   ["prepareEditRecipe", "workspace:prepare-edit-recipe", 1],
   ["getEditRecipe", "workspace:get-edit-recipe", 1],
+  ["listEditOutputs", "workspace:list-edit-outputs", 1],
   ["scanNewMedia", "workspace:scan-new-media", 1],
   ["getFrameLogos", "app:frame-logos", 0],
   ["getWatermarkProfile", "app:watermark-profile", 0],

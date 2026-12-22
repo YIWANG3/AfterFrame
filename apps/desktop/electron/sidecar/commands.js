@@ -728,9 +728,10 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(["get-edit-recipe", "--asset-id", String(assetId)]);
     },
 
-    // The files made from a photo: [{ asset_id, path, name, slice: { index, count } | null }].
-    listEditOutputs(assetId) {
-      return callJson(["list-edit-outputs", "--asset-id", String(assetId)]).then((rows) => rows || []);
+    // The files made from these photos: [{ asset_id, path, name, slice: { index, count } | null }].
+    listEditOutputs(assetIds) {
+      if (!assetIds?.length) return Promise.resolve([]);
+      return callJson(["list-edit-outputs", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]).then((rows) => rows || []);
     },
 
     // Deletes the pictures in edit-assets that no recipe has and no save used in the last days.
