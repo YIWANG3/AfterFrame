@@ -34,7 +34,8 @@ const unnamed = ({ sourceLabel: _name, ...layer }) => layer;
 export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
-  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, exportScale = null,
+  layers = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
+  exportScale = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
   // a margin, a ratio, a camera, or one of its elements.
@@ -48,7 +49,8 @@ export function outputOf({
     freeAngle,
     crop: normalizedCrop || FULL_CROP,
     frame: framed ? { pad: canvasPad, bg: canvasBg, aspect: canvasAspect, photo: canvasPhoto, mockup: canvasMockup } : null,
-    lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength } : null,
+    // A LUT's file replaced since is another grade.
+    lut: lut && lut.strength > 0 ? { id: lut.id, strength: lut.strength, revision: lutRevision } : null,
     layers: drawn,
     depth: behind ? { field: fieldId(depthField), feather: depthFeather } : null,
     // The size it is saved at, as it is saved (renderPlan.savedScaleOf): none at the photo's own.

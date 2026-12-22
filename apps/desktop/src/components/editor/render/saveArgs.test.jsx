@@ -35,7 +35,7 @@ function Host() {
   editor = {
     ...edits,
     layoutRef,
-    shown: savedEdit({ state: editorState, layers, depthFeather, layout, offBoard }),
+    shown: savedEdit({ state: editorState, layers, depthFeather, layout, offBoard, lutRevision: editorState.lut && "v2" }),
     buildSave: () => {
       const { doc } = edits.editRef.current;
       const { sid } = photoOf(doc).source;
@@ -48,6 +48,7 @@ function Host() {
     savedEditNow: () => ({
       ...savedEdit({
         state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
+        lutRevision: editorStateRef.current.lut && "v2",
       }),
       depthField: FIELD,
     }),
@@ -131,7 +132,7 @@ describe("a save asked for in the tick of an edit", () => {
     expect(save.env.layout).toBe(layout);
     expect(layout).toEqual(transition.layoutOf(doc));
     const { depthField, ...drawn } = edit;
-    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout })).toEqual(drawn);
+    expect(savedEdit({ state: transition.state(doc), layers: transition.layers(doc), depthFeather: featherOf(doc), layout, lutRevision: "v2" })).toEqual(drawn);
     expect(depthField).toBe(FIELD);
     expect(featherOf(doc)).toBe(0.2);
   });
@@ -144,7 +145,7 @@ describe("a save asked for in the tick of an edit", () => {
       quarterTurns: 1, flipX: true, flipY: false, freeAngle: 7,
       canvasPad: EDIT.canvas.pad, layoutPad: editor.layoutRef.current.pad, canvasBg: EDIT.canvas.bg,
       canvasAspect: "4:5", canvasPhoto: EDIT.canvas.photo, canvasMockup: frameOf(editor.edit.doc).params.mockup,
-      lut: LUT, offBoard: [], // nothing of the user's is wholly off the artboard
+      lut: LUT, lutRevision: "v2", offBoard: [], // nothing of the user's is wholly off the artboard
       exportScale: null, // the photo's own size
     });
     expect(rest.canvasMockup).toMatchObject(EDIT.canvas.mockup);

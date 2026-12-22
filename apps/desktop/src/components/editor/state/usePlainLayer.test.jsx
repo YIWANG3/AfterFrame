@@ -71,7 +71,7 @@ beforeEach(() => {
   copies.hold = null;
   copies.asked = 0;
   root = createRoot(stubDocument());
-  props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedBytes: 1000 };
+  props = { open: true, pictures: picturesOf(), edit: edit(), gradeCurrent: true, strength: 1, gradedRevision: "1" };
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -109,11 +109,11 @@ describe("the plain layer", () => {
     await show({ pictures, strength: 0.5 });
     const key = plain.key;
     const draw = plain.draw;
-    const changed = [{ strength: 0.6 }, { edit: edit({ freeAngle: 1 }) }, { edit: edit({ normalizedCrop: { ...CROP, x: 0.2 } }) }, { gradedBytes: 1001 }];
+    const changed = [{ strength: 0.6 }, { edit: edit({ freeAngle: 1 }) }, { edit: edit({ normalizedCrop: { ...CROP, x: 0.2 } }) }, { gradedRevision: "2" }];
     for (const patch of changed) {
       await show(patch);
       expect(plain.key).not.toBe(key);
-      await show({ strength: 0.5, edit: edit(), gradedBytes: 1000 });
+      await show({ strength: 0.5, edit: edit(), gradedRevision: "1" });
       expect(plain.key).toBe(key);
     }
     expect(plain.draw).toBe(draw); // the same function, of the latest render

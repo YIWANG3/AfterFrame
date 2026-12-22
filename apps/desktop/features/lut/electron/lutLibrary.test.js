@@ -257,3 +257,83 @@ test("headers are cached by size and mtime: a rescan reads only what changed", a
     cleanup();
   }
 });
+
+test("a LUT's revision is of its file as it is: another one however the file is replaced, the same one while it isn't", async () => {
+  const { library, write, cleanup } = setup();
+  try {
+    const colour = (...rgb) => cube(3, () => rgb);
+    const file = write("in/Look.cube", colour(0, 0, 1));
+    await library.importPaths([file]);
+    const listed = async () => {
+      const { luts } = await library.list();
+      assert.equal(luts.length, 1);
+      return luts[0];
+    };
+    const { id, path: own, revision: first } = await listed();
+    const seen = new Set([first]);
+    // The same: read again, listed again.
+    assert.deepEqual(await library.read(id), { text: colour(0, 0, 1), revision: first });
+    assert.equal((await listed()).revision, first);
+
+    const before = fs.statSync(own);
+    const isAnother = async (text, how) => {
+      const lut = await listed();
+      assert.equal(lut.id, id, how);
+      assert.ok(!seen.has(lut.revision), how);
+      seen.add(lut.revision);
+      assert.deepEqual(await library.read(id), { text, revision: lut.revision }, how);
+    };
+    // Written over, as long as it was. (Later than one tick of the coarsest clock.)
+    const tick = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+    await tick();
+    fs.writeFileSync(own, colour(0, 1, 0));
+    await isAnother(colour(0, 1, 0), "the same size");
+    // With its dates put back as well.
+    await tick();
+    fs.writeFileSync(own, colour(1, 0, 0));
+    fs.utimesSync(own, before.atime, before.mtime);
+    await isAnother(colour(1, 0, 0), "the same size and dates");
+    // Another file moved into its place, of the same size and dates (as an unzipped pack's are).
+    const next = write("in/next.cube", colour(1, 1, 0));
+    fs.utimesSync(next, before.atime, before.mtime);
+    fs.renameSync(next, own);
+    await isAnother(colour(1, 1, 0), "another file moved there");
+    // Of another size.
+    fs.writeFileSync(own, cube(2));
+    await isAnother(cube(2), "another size");
+  } finally {
+    cleanup();
+  }
+});
+
+test("a LUT read while its file is written comes whole, with the revision of what was read", async () => {
+  const { library, write, cleanup } = setup();
+  const { open } = fs.promises;
+  try {
+    const old = cube(3, () => [0, 0, 1]);
+    const fresh = cube(3, () => [0, 1, 0]);
+    await library.importPaths([write("in/Look.cube", old)]);
+    const { id, path: own } = (await library.list()).luts[0];
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    // Written over once it is read, and before it is seen whether it was.
+    let written = false;
+    fs.promises.open = async (...args) => {
+      const handle = await open(...args);
+      const { readFile } = handle;
+      handle.readFile = async (...how) => {
+        const text = await readFile.apply(handle, how);
+        if (!written) fs.writeFileSync(own, fresh);
+        written = true;
+        return text;
+      };
+      return handle;
+    };
+    const read = await library.read(id);
+    fs.promises.open = open;
+    assert.equal(read.text, fresh);
+    assert.equal(read.revision, (await library.list()).luts[0].revision);
+  } finally {
+    fs.promises.open = open;
+    cleanup();
+  }
+});
