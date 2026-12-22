@@ -1,9 +1,9 @@
 // crop_assets, from the agent's arguments to the file on disk: the real JSON-RPC
 // endpoint, tool and sharp pipeline (../ipc/saveFile.js), with a fake sidecar.
-// The box each argument comes to is cropGeometry.test.js's. What it must land on is the
-// shared geometry (../../shared/editGeometry.mjs), the one the editor previews
-// with — above all for what only an agent asks for: a free angle without a
-// crop box, whose corners no photo covers. e2e 108-mcp-crop-heic runs the same
+// What it must land on is the shared geometry (../../shared/editGeometry.mjs),
+// the one the editor previews with — above all for what only an agent asks for:
+// a free angle without a crop box, whose corners no photo covers. Which box the
+// arguments mean is cropGeometry.test.js's; e2e 108-mcp-crop-heic runs the same
 // tool in the app.
 const test = require("node:test");
 const assert = require("node:assert/strict");

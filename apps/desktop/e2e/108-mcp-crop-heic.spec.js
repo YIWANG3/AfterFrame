@@ -1,12 +1,12 @@
-// crop_assets on originals sharp cannot decode:
-// a HEIC (sharp's libvips has no HEVC decoder) and a PSD. Until the
-// fix every one came back as { error } with no file written. The editor never
-// reads those originals either: it works on the full-size JPEG that media://
-// renders in their place (electron/media/protocol.js), and its crop rect and
-// turns are expressed in that render. So the tool cuts from the render, and
-// what it writes must be what the editor shows: the same size, the same way
-// up, the same pixels. The checks against the editor load the media:// URL in
-// the window exactly as the editor does (useEditorImage.js).
+// crop_assets on originals sharp cannot decode: a HEIC (sharp's libvips has no
+// HEVC decoder) and a PSD. Until the fix every one came back as { error } with
+// no file written. The editor never reads those originals either: it works on
+// the full-size JPEG that media:// renders in their place
+// (electron/media/protocol.js), and its crop rect and turns are expressed in
+// that render. So the tool cuts from the render, and what it writes must be
+// what the editor shows: the same size, the same way up, the same pixels. The
+// checks against the editor load the media:// URL in the window exactly as the
+// editor does (useEditorImage.js).
 
 const fs = require("node:fs");
 const os = require("node:os");
