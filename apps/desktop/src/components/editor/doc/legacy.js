@@ -10,6 +10,7 @@
 
 import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { canvasActive, hasPad } from "../imageMath";
 import { isOverlayLayer } from "../layerStack";
 import { normalizeScrim } from "../render/canvasHelpers";
@@ -25,7 +26,7 @@ import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { isWholeCrop } from "./slices";
 
 /** A template's instance on the artboard. */
-export const FRAME_ID = "frame";
+export { FRAME_ID };
 const LUT_ID = "lut";
 const SCRIM_ID = "scrim";
 

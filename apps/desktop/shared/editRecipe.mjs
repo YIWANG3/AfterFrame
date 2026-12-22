@@ -11,7 +11,7 @@
 // Plain ESM with no Node and no DOM, like editDocument.mjs: the main process require()s
 // it and Vite bundles it. Files, their hashes and their dates are the main process's.
 
-import { USER_FRAME_FORMAT, migrateDoc, stableHash, validateDoc } from "./editDocument.mjs";
+import { USER_FRAME_FORMAT, migrateDoc, stableHash, validateDoc, walkNodes } from "./editDocument.mjs";
 import { EXPORT_FORMAT_NAMES, needsBrowserTranscode } from "./formats.mjs";
 
 export const RECIPE_KIND = "afterframe.edit-recipe";
@@ -30,10 +30,12 @@ export const NOT_STORED = /* @__PURE__ */ Object.freeze([
   "file_changed", // the file is not the one the recipe is of any more
 ]);
 
-// The names the one photo and its source have in every document the app makes
-// (src/components/editor/doc/photoDoc.js), which the editor finds them by.
+// The names of the one photo, its source and its frame (a template's instance) in every
+// document the app makes. The editor finds them by these, the frame's elements too
+// ("frame/model").
 export const PHOTO_ID = "photo";
 export const SOURCE_ID = "s1";
+export const FRAME_ID = "frame";
 
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isWithin = (value, least, most) => Number.isInteger(value) && value >= least && value <= most;
@@ -42,7 +44,10 @@ const isSha1 = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(val
 // ── Which picture of the photo ───────────────────────────────────────────────
 
 /** What a source's `rendition` may say. Of a RAW it is no hint: its pictures have other
- *  colours, so a recipe is opened on the one it was made on. "raw-render" and
+ *  colours, so a recipe is opened on the one it was made on. "raw-hd" is what the catalog
+ *  has of it: its HD preview or, where none could be made, the thumbnail the editor falls
+ *  back on. That is no word of its own: opened again the photo is asked for in the same
+ *  way, and its HD is the better one if there is one by then. "raw-render" and
  *  "raw-neutral" are one file, the RAW rendered at full size; the first is asked for where
  *  the camera's own JPEG is too small, the second (the LUT tool's) whatever that is. */
 export const RENDITIONS = /* @__PURE__ */ Object.freeze(["original", "raw-hd", "raw-render", "raw-neutral", "transcode"]);
@@ -52,15 +57,21 @@ export const RENDITIONS = /* @__PURE__ */ Object.freeze(["original", "raw-hd", "
 const RENDITION_OF = /* @__PURE__ */ Object.freeze({ original: "original", hd: "raw-hd", "full-render": "raw-render", transcode: "transcode" });
 
 /**
- * A source's `rendition`.
+ * A source's `rendition`. A word it does not know throws: the recipe would only be refused
+ * for it once the file is written.
  * @param {object} read
  *   source: which picture its pixels were read from, as editSourceFor says it
- *   neutral: whether that is the render of a RAW the LUT tool asks for
+ *   full: the same of a RAW in the editor, which has no word for it: the `full` of what
+ *     rawEditSource answered, false where it answered nothing
+ *   neutral: whether it is the render of a RAW the LUT tool asks for
  *   path: the photo's own file, where the page decoded it: a HEIC it was shown as a JPEG
  */
-export function renditionOf({ source = "original", neutral = false, path = null }) {
+export function renditionOf({ source = "original", full = null, neutral = false, path = null }) {
   if (neutral) return "raw-neutral";
-  return source === "original" && needsBrowserTranscode(path) ? "transcode" : RENDITION_OF[source];
+  if (full !== null) return full ? "raw-render" : "raw-hd";
+  if (source === "original" && needsBrowserTranscode(path)) return "transcode";
+  if (!Object.hasOwn(RENDITION_OF, source)) throw new RangeError(`No such picture of a photo: ${source}`);
+  return RENDITION_OF[source];
 }
 
 // ── Whether a file is still the one it was ───────────────────────────────────
@@ -111,9 +122,10 @@ export function assetPathOf(ref) {
 }
 
 /** The reference a string stands for where a document has no room for an object: an asset,
- *  by its path or as it is stored ("asset:<sha1>.<ext>"), else a file, a data: URL too. */
+ *  by its path or as it is stored ("asset:<sha1>.<ext>"), else a file, a data: URL too, and
+ *  what is no string at all: a file nobody finds. */
 export function refOfText(text) {
-  const [, sha1, ext] = ASSET_FILE.exec(text) ?? [];
+  const [, sha1, ext] = (typeof text === "string" && ASSET_FILE.exec(text)) || [];
   if (!sha1) return { kind: "file", path: text };
   return { kind: "asset", sha1, ext, ...(text.startsWith("asset:") ? null : { path: text }) };
 }
@@ -146,26 +158,30 @@ function mapped(holder, at, change) {
  * them, for finding them (a `change` that returns nothing) and for putting others in their
  * place. It never writes in the document, and what does not change is the same object.
  * @param {object} doc  a sound one (validateDoc)
- * @param {function} change  ({ ref, at, leftOut }) → the reference to have there, null for
- *   none, undefined to leave it
+ * @param {function} change  ({ ref, at, place, leftOut }) → the reference to have there,
+ *   null for none, undefined to leave it
  *   ref: a SourceRef (docs/edit-document.md 3.2). Where the document has a string, a user
  *     template's sticker or the file a handwriting was cut out of, it is refOfText's, and
- *     what is returned is made a string again. A logo of the user's has the picture kept
- *     of it, `asset`, which comes next, as a reference of its own
- *   at: where it is; leftOut: whether a recipe goes without it (the picture a handwriting
- *     was to look like, and a camera's logo on the artboard, which the layout finds again)
+ *     what is returned is made a string again
+ *   at: where it is; place: what it is there: "source", what a picture is made of,
+ *     "pixels", what is drawn of it, or "kept", the picture kept of a logo of the user's
+ *     (its `asset`), which comes after the logo as a reference of its own
+ *   leftOut: whether a recipe goes without it (the picture a handwriting was to look like,
+ *     and a camera's logo on the artboard, which the layout finds again)
  */
 export function mapPictures(doc, change) {
-  const swap = (ref, at, leftOut = false) => {
+  const swap = (ref, at, { place = "source", leftOut = false } = {}) => {
     if (ref === undefined || ref === null) return ref;
-    const answer = change({ ref, at, leftOut });
+    const answer = change({ ref, at, place, leftOut });
     const now = answer === undefined ? ref : answer;
-    return now?.asset ? patched(now, { asset: swap(now.asset, `${at}.asset`, leftOut) }) : now;
+    if (now?.kind !== "personal-logo" || !now.asset) return now;
+    const kept = change({ ref: now.asset, at: `${at}.asset`, place: "kept", leftOut });
+    return kept === undefined ? now : patched(now, { asset: kept });
   };
   const swapText = (text, at, leftOut) => {
-    if (typeof text !== "string" || !text) return text;
+    if (text === undefined || text === null || text === "") return text;
     const ref = refOfText(text);
-    const now = swap(ref, at, leftOut);
+    const now = swap(ref, at, { leftOut });
     return now === ref ? text : now && textOfRef(now);
   };
   const ofHandwriting = (made, at, reference) => (isPlain(made)
@@ -176,7 +192,7 @@ export function mapPictures(doc, change) {
   const ofPicture = (node, at) => patched(node, {
     source: swap(node.source, `${at}.source`),
     // On the photo a camera's logo is drawn of these, and of nothing else.
-    pixels: swap(node.pixels, `${at}.pixels`, node.source?.kind === "brand-logo" && !!node.place),
+    pixels: swap(node.pixels, `${at}.pixels`, { place: "pixels", leftOut: node.source?.kind === "brand-logo" && !!node.place }),
     sourceVersions: mapped(node.sourceVersions, `${at}.sourceVersions`, (version, where) => patched(version, { source: swap(version.source, `${where}.source`) })),
     generation: ofHandwriting(node.generation, `${at}.generation`, "refImage"),
   });
@@ -185,11 +201,12 @@ export function mapPictures(doc, change) {
     return patched(own, { overrides: mapped(own.overrides, `${at}.overrides`, ofPicture), children: mapped(own.children, `${at}.children`, ofNode) });
   };
 
-  // A layer of a template the user saved, which is a v1 one: a logo is its `logoRef`.
+  // A layer of a template the user saved, which is a v1 one: a logo is its `logoRef`. What
+  // else that has (its variant's `kind`) is not the reference's.
   const ofSavedLogo = (logoRef, at) => {
     if (logoRef?.source !== "personal") return logoRef;
-    const { source: _source, id, color: _color, ...kept } = logoRef;
-    const ref = { kind: "personal-logo", key: id, ...kept };
+    const { id, asset, tintable } = logoRef;
+    const ref = { kind: "personal-logo", key: id, ...(asset ? { asset } : null), ...(tintable === undefined ? null : { tintable }) };
     const now = swap(ref, at);
     if (now === ref) return logoRef;
     return now && patched(logoRef, { asset: now.asset ?? null, tintable: now.tintable ?? null });
@@ -210,7 +227,9 @@ export function mapPictures(doc, change) {
 }
 
 const KEPT_KINDS = ["blob", "library", "file", "personal-logo", "asset"]; // as a file in edit-assets
-const STORED_KINDS = ["source", "brand-logo", "mockup", "personal-logo"]; // as they are; an asset too
+
+// An asset as it is stored: what its session had of it, its path above all, is taken off.
+const bare = (ref) => (ref.kind === "asset" ? { kind: "asset", sha1: ref.sha1, ext: ref.ext } : ref);
 
 /**
  * The pictures a recipe of this document needs files of, each once: { ref, at }, `at` the
@@ -242,11 +261,7 @@ export function picturesToKeep(doc) {
  *     with an equal reference, not the same object: find it by stableHash
  */
 export function storedDoc(doc, { source = null, keep = () => undefined } = {}) {
-  const stored = mapPictures(doc, ({ ref, leftOut }) => {
-    if (leftOut) return null;
-    const kept = keep(ref) ?? ref;
-    return kept.kind === "asset" ? { kind: "asset", sha1: kept.sha1, ext: kept.ext } : kept;
-  });
+  const stored = mapPictures(doc, ({ ref, leftOut }) => (leftOut ? null : bare(keep(ref) ?? ref)));
   if (!source) return stored;
   return { ...stored, sources: { ...stored.sources, [SOURCE_ID]: { ...stored.sources[SOURCE_ID], ...source } } };
 }
@@ -276,8 +291,8 @@ export function createRecipe({ doc, file, render = {}, provenance = {} }) {
     kind: RECIPE_KIND,
     v: RECIPE_VERSION,
     doc,
-    file: { slice: null, ...file },
-    render: { route: null, app: null, maskKeys: null, ...render },
+    file: { ...file, slice: file.slice ?? null },
+    render: { route: null, app: null, ...render, maskKeys: render.maskKeys ?? null },
     provenance: { via: "editor", batchId: null, derivedFrom: null, at: new Date().toISOString(), ...provenance },
     assets: assetsIn(doc), // for the cleaning up, which reads no document
   };
@@ -295,15 +310,16 @@ export function checkStoredDoc(doc) {
 /** The same of a whole recipe, before it goes to the sidecar. One of another version is
  *  refused: this one would write it without what it does not know. */
 export function checkRecipe(recipe) {
-  const { kind, v, doc, file, assets } = isPlain(recipe) ? recipe : {};
+  const { kind, v, doc, assets } = isPlain(recipe) ? recipe : {};
   if (kind !== RECIPE_KIND) return invalid("kind");
   if (v !== RECIPE_VERSION) return invalid("v");
   const problem = docProblem(doc);
   if (problem) return { ...problem, at: inDoc(problem.at) };
-  const bad = badMember(file, FILE_MEMBERS);
-  if (bad) return invalid(bad === true ? "file" : `file.${bad}`);
+  const outside = envelopeProblem(recipe);
+  if (outside) return outside;
   // The cleaning up would take what is not in it for a picture nothing uses.
-  if (!Array.isArray(assets) || assets.join() !== assetsIn(doc).join()) return { reason: "assets", at: "assets", code: "assets" };
+  const names = assetsIn(doc);
+  if (!Array.isArray(assets) || assets.length !== names.length || names.some((name, i) => name !== assets[i])) return { reason: "assets", at: "assets", code: "assets" };
   return tooLarge(recipe);
 }
 
@@ -333,25 +349,63 @@ function badMember(value, rules) {
   return Object.keys(rules).find((key) => !rules[key](value[key])) ?? null;
 }
 
-// The first thing in a document no recipe has. In this order: what is sound can be walked.
-function docProblem(doc) {
+// The first of an envelope's own members, `assets` apart, that is not as whoever opens it
+// takes it to be: overwriting reads its file, and whether depth is worked out its maskKeys.
+function envelopeProblem({ file, render, provenance }) {
+  const bad = badMember(file, FILE_MEMBERS);
+  if (bad) return invalid(bad === true ? "file" : `file.${bad}`);
+  if (!isPlain(render)) return invalid("render");
+  if (render.maskKeys !== null && !isPlain(render.maskKeys)) return invalid("render.maskKeys");
+  return isPlain(provenance) ? null : invalid("provenance");
+}
+
+// The first thing in a document no recipe has, `given` as readRecipe's. In this order: what
+// is sound can be walked.
+function docProblem(doc, { given = false } = {}) {
   const [unsound] = validateDoc(doc, { forWrite: true });
   if (unsound) return invalid(unsound.path, unsound.code);
   // One photo, on an artboard that hugs it, is all the editor opens. A collage has more, and
   // none of its own (U5).
-  if (Object.keys(doc.sources).join() !== SOURCE_ID) return invalid("sources", "sources");
+  if (Object.keys(doc.sources ?? {}).join() !== SOURCE_ID) return invalid("sources", "sources");
   const [board] = doc.artboards;
   const photo = board.children.find(({ id }) => id === PHOTO_ID);
   if (board.size.mode !== "hug" || board.driver !== PHOTO_ID || photo.source?.kind !== "source") return invalid("artboards[0].driver", "photo");
+  // Over it pictures, texts and one frame, by its name and nothing else by that: the editor
+  // has no other layer. A group is sound, and nothing makes one yet (U3).
+  let other = null;
+  walkNodes(doc, ({ id, type }, { parent, path }) => {
+    if ((type === "instance") !== (id === FRAME_ID)) other ??= invalid(path, "frame");
+    else if (parent === board && !["image", "text", "instance"].includes(type)) other ??= invalid(path, "layer");
+  });
+  if (other) return other;
   const bad = badMember(doc.sources[SOURCE_ID], SOURCE_MEMBERS);
   if (bad) return invalid(`sources["${SOURCE_ID}"].${bad}`, bad);
-  let at = null;
-  mapPictures(doc, ({ ref, at: here, leftOut }) => {
-    const isStored = ref.kind === "asset" ? isAsset(ref) && ref.path === undefined : STORED_KINDS.includes(ref.kind);
-    if (leftOut || !isStored) at ??= here;
+  let found = null;
+  mapPictures(doc, (picture) => {
+    const code = picture.ref === photo.source ? null : pictureProblem(picture, given);
+    if (code) found ??= { reason: "assets", at: picture.at, code };
   });
-  return at && { reason: "assets", at, code: "picture" };
+  return found;
 }
+
+const LOGO_KINDS = ["brand-logo", "personal-logo"];
+const UNUSED_KINDS = ["source", "mockup"]; // nothing makes a picture of these but the photo, and the editor has no way to draw one
+
+// What is wrong with a reference where it is, or null. By its `path` as well as its kind:
+// a picture is drawn from its path, whatever it says it is.
+function pictureProblem({ ref, place, leftOut }, given) {
+  const { kind, path } = ref;
+  if (given && kind === "file" && place !== "kept") return isAbsolute(path) ? null : "path";
+  if (leftOut) return "picture";
+  if (kind === "asset") return !isAsset(ref) ? "asset" : path === undefined || given ? null : "path";
+  if (path !== undefined || place !== "source") return "picture";
+  if (UNUSED_KINDS.includes(kind)) return "unknown-source";
+  return LOGO_KINDS.includes(kind) ? null : "picture";
+}
+
+// On either system: whether there is such a file, and whether it may be read, is asked where
+// there are files.
+const isAbsolute = (path) => typeof path === "string" && /^(?:\/|\\\\|[a-z]:[\\/])/i.test(path);
 
 function tooLarge(value) {
   return utf8Length(JSON.stringify(value)) > MAX_RECIPE_BYTES ? { reason: "too_large", at: "", code: "too-large" } : null;
@@ -369,33 +423,52 @@ function utf8Length(text) {
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
-// What docProblem finds in the recipe of a later version of the app, and in no broken one.
-const NEWER = ["sources", "photo", "rendition"];
+// What docProblem finds in a document that is sound, and that no version of the app up to
+// this one makes.
+const NEWER = ["sources", "photo", "frame", "layer", "rendition", "unknown-source"];
 
 /**
- * A recipe as the catalog has it, its text or what that says.
- * @param {{ capabilities?: object }} [options]  this build's flags (capabilities.mjs)
- * @returns {{ recipe: object|null, doc: object|null, readOnly: null | { reason, at } }}
+ * A recipe as the catalog has it, its text or what that says; or one an agent gives.
+ * @param {object} [options]
+ *   capabilities: this build's flags (capabilities.mjs)
+ *   given: it is an agent's to draw, and in no catalog. It may be a document alone, and of
+ *     an envelope nothing else is read: what file it was of is no matter. Its pictures may
+ *     be files, by their absolute paths. The path of an asset is taken off: whoever opens
+ *     it puts the catalog's own there. What an agent may have otherwise, the names of the
+ *     photo, its source and its frame, and all that is known of the source, is put right
+ *     before it is read
+ * @returns {{ recipe: object|null, doc: object|null, readOnly: null | { reason, at, code } }}
  *   recipe: the envelope, null where it is none; doc: its document, sound and filled in
  *   (normalizeDoc), null where it is read-only; readOnly: why it is not to be opened or
- *   replayed: normalizeDoc's reasons, "newer-recipe", "sources", "photo" or "rendition"
- *   (made by a later version), or "unreadable"
+ *   replayed: "unreadable"; "newer-recipe", "sources", "photo", "frame", "layer" or
+ *   "rendition" (made by a later version); or one of normalizeDoc's. `code` is what is
+ *   wrong at `at`, as checkStoredDoc says it
  */
-export function readRecipe(raw, { capabilities = null } = {}) {
-  const recipe = parsed(raw);
-  const readOnly = (reason, at) => ({ recipe, doc: null, readOnly: { reason, at } });
-  if (recipe?.kind !== RECIPE_KIND) return readOnly("unreadable", "kind");
-  if (recipe.v !== RECIPE_VERSION) return readOnly(Number.isInteger(recipe.v) && recipe.v > RECIPE_VERSION ? "newer-recipe" : "unreadable", "v");
+export function readRecipe(raw, { capabilities = null, given = false } = {}) {
+  const value = parsed(raw);
+  const isAlone = given && value !== null && value.kind === undefined;
+  const recipe = isAlone ? null : value;
+  const within = isAlone ? (at) => at : inDoc;
+  const readOnly = (reason, at, code = reason) => ({ recipe, doc: null, readOnly: { reason, at, code } });
+  if (!isAlone) {
+    if (recipe?.kind !== RECIPE_KIND) return readOnly("unreadable", "kind", "bad-value");
+    if (Number.isInteger(recipe.v) && recipe.v > RECIPE_VERSION) return readOnly("newer-recipe", "v");
+    if (recipe.v !== RECIPE_VERSION) return readOnly("unreadable", "v", "bad-value");
+  }
+  const stored = isAlone ? value : recipe.doc;
   let read;
   try {
-    read = migrateDoc(recipe.doc, { capabilities });
+    read = migrateDoc(stored, { capabilities });
   } catch {
-    return readOnly("unreadable", "doc");
+    const [{ path, code }] = validateDoc(stored); // no document, or none of a version there is
+    return readOnly("unreadable", within(path), code);
   }
-  if (read.readOnly) return readOnly(read.readOnly.reason, inDoc(read.readOnly.at));
-  const problem = docProblem(read.doc);
-  if (problem) return readOnly(NEWER.includes(problem.code) ? problem.code : "unreadable", inDoc(problem.at));
-  return { recipe, doc: read.doc, readOnly: null };
+  if (read.readOnly) return readOnly(read.readOnly.reason, within(read.readOnly.at));
+  const problem = docProblem(read.doc, { given });
+  if (problem) return readOnly(NEWER.includes(problem.code) ? problem.code : "unreadable", within(problem.at), problem.code);
+  const outside = given ? null : envelopeProblem(recipe);
+  if (outside) return readOnly("unreadable", outside.at, outside.code);
+  return { recipe, doc: given ? mapPictures(read.doc, ({ ref }) => bare(ref)) : read.doc, readOnly: null };
 }
 
 function parsed(raw) {
@@ -412,12 +485,4 @@ function parsed(raw) {
 export function readOnlyKind({ reason }) {
   if (reason === "unreadable") return reason;
   return ["no-executor", "mask-unavailable"].includes(reason) ? "unsupported" : "newer";
-}
-
-/** What an asset's details say of its recipe (`edit_source`: the Inspector's line and
- *  get_asset's), of any envelope, one that cannot be opened too: the photo it was made of,
- *  that file's name, and which slice it is. */
-export function recipeSummary(recipe) {
-  const [source] = Object.values(recipe?.doc?.sources ?? {});
-  return { asset_id: source?.assetId ?? null, name: String(source?.path ?? "").split(/[\\/]/).pop() || null, slice: recipe?.file?.slice ?? null };
 }

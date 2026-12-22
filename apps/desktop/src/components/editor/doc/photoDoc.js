@@ -1,10 +1,10 @@
 import { createArtboard, createDoc, createImageLayer } from "../../../../shared/editDocument.mjs";
+import { PHOTO_ID, SOURCE_ID } from "../../../../shared/editRecipe.mjs";
 import { fileName } from "../../../utils/format";
 
 // Fixed, so the same edit always makes the same document.
 const ARTBOARD_ID = "artboard";
-export const PHOTO_ID = "photo";
-const SOURCE_ID = "s1";
+export { PHOTO_ID };
 
 /**
  * A document of one photo, on an artboard that hugs it.
