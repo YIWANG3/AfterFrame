@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -36,7 +37,8 @@ KIND_SIZES = {
     "preview-hd": 2000,
 }
 
-# Image I/O can hang on files it can't read (QuickLook on Phase One IIQ).
+# A backstop. Quick Look never returns on a file Image I/O can't open, so a
+# RAW is asked about first (_image_io_opens).
 _IMAGE_IO_TIMEOUT_SECONDS = 90
 # A RAW decoded for the HD tier: full size up to 8000 px long, half size
 # beyond (raw_decode), so the editor still works at the photo's resolution.
@@ -234,6 +236,28 @@ def _reject_black(path: Path) -> None:
         image.draft("L", (64, 64))
         if not any(image.convert("L").resize((32, 32)).histogram()[8:]):
             raise BlackRenderError(f"{path.name}: Image I/O rendered it black")
+
+
+def _image_io_opens(source: Path) -> bool:
+    """Whether Image I/O can open this RAW, by asking sips for its size: 0.1
+    to 0.2 s, no decode. For one it can't open, sips still exits 0 and prints
+    `<nil>`, and `qlmanage -t` hangs until it is killed. Which RAWs those are
+    depends on the macOS version: 12 can't open a DNG 1.7 with JPEG XL data
+    that 14 can (e2e/fixtures/raw), and 26 can't open a Sony A7 V's ARW."""
+    try:
+        result = subprocess.run(
+            ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(source)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",  # it prints the path too
+            timeout=_IMAGE_IO_TIMEOUT_SECONDS,
+            **no_window(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return all(re.search(rf"^\s+{side}: [1-9]", result.stdout, re.MULTILINE) for side in ("pixelWidth", "pixelHeight"))
 
 
 # JPEG's own limit: a "preview" this large is the image at full size.
@@ -724,7 +748,8 @@ class PreviewService:
 
     def _render_with_quicklook(self, source_path: Path, output_path: Path, size: int, validate=None) -> Path:
         with tempfile.TemporaryDirectory(prefix="media-workspace-ql-") as temp_dir:
-            # QuickLook can hang on files it can't read (Phase One IIQ).
+            # Hangs on a file it can't read: a RAW comes here only once Image
+            # I/O is known to open it (_render_raw).
             subprocess.run(
                 ["qlmanage", "-t", "-s", str(size), "-o", temp_dir, str(source_path)],
                 check=True,
@@ -753,7 +778,8 @@ class PreviewService:
            for the tier: most cameras embed it at full size, so the lightbox
            still zooms to real detail, at a few hundred ms and no demosaic;
         2. on macOS, Image I/O: Quick Look for the thumbnail, sips at full
-           size for HD (Quick Look when sips comes out black), with timeouts;
+           size for HD (Quick Look when sips comes out black), with timeouts.
+           Not for a RAW this macOS can't open: Quick Look would hang on it;
         3. a LibRaw decode in a child process (the only decoder on Windows,
            and the one for files Image I/O can't open, such as IIQ);
         4. whatever the camera embedded, whatever its size.
@@ -772,7 +798,9 @@ class PreviewService:
 
         if embedded and max(embedded.width, embedded.height) >= _RAW_EMBEDDED_MIN_EDGE[kind]:
             return self._atomic(output_path, from_embedded, validate=validate)
-        if has_image_io():
+        # For HD sips itself is the question: it fails at once on what Image I/O
+        # can't open.
+        if has_image_io() and (hd or _image_io_opens(source_path)):
             try:
                 if not hd:
                     return self._render_with_quicklook(source_path, output_path, KIND_SIZES[kind], validate=validate)
