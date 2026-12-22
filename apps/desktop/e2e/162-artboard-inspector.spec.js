@@ -740,8 +740,9 @@ test("the photo's row has a picture of it, made again once it is turned and not 
   const before = await settledAt();
   expect(before).toBeGreaterThan(0);
   // What a worker read is counted by the page: the pixel workers are kept and reused
-  // (inMemoryCopy), so the reads they answered are counted, not the workers made.
-  const readsBefore = await call("getWorkerReads");
+  // (inMemoryCopy), so the reads they answered are counted, not the workers made. The row's
+  // own only.
+  const readsBefore = await call("getWorkerReads", "layer-thumb");
 
   await window().evaluate(() => {
     const log = { reads: [], copies: [] };
@@ -782,7 +783,7 @@ test("the photo's row has a picture of it, made again once it is turned and not 
     const log = await window().evaluate(() => window.__rowThumbLog);
     expect(log.reads).toEqual([]);
     expect(log.copies).toEqual([]);
-    expect(await call("getWorkerReads"), "copies a worker read").toBeGreaterThan(readsBefore);
+    expect(await call("getWorkerReads", "layer-thumb"), "copies a worker read").toBeGreaterThan(readsBefore);
     await expect(thumb).toBeVisible();
 
     // A text typed into: the photo as it is seen is the same.
