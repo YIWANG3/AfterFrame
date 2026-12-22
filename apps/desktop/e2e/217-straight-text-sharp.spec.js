@@ -17,10 +17,10 @@ const { readRaw, bestOffset, difference } = require("./helpers/pixels");
 const W = 1600;
 const H = 1000;
 const LONG_EDGE = 800;
-// The box, of the photo; and the angles it is turned by. Which leave the digits goes by the
-// angle and the scale: with these, 3°, 7° and 10° did.
+// The box, of the photo; and the angles it is turned by. Which angles left the digits goes by
+// the size of the file: at this one 2°, 4° and 6° did (and 3°, 7° and 10° did not).
 const CROP = { cx: 0.5, cy: 0.5, w: 0.6, h: 0.6 };
-const ANGLES = [3, 7, 10];
+const ANGLES = [2, 4, 6];
 let ctx;
 let tmp;
 
