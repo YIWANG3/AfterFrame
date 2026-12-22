@@ -6,10 +6,14 @@
 // its numbers alone.
 
 import { describe, expect, it } from "vitest";
-import { makeFrames } from "../../../../shared/editGeometry.mjs";
-import { boardOf, featherOf, photoOf } from "../doc/commands";
+import { constrainCrop, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createBlobStore } from "../doc/blobStore";
+import { boardOf, featherOf, patchBoard, photoOf, setGeometry } from "../doc/commands";
+import { docFromLegacy } from "../doc/legacy";
 import { createTransition } from "../doc/transition";
 import { scaledSizes } from "../layerSizeFields";
+import { BASE_STATE } from "../state/editorStateModel";
+import { createDefaultLayer } from "../textState";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
 import { legacyLattice, legacySavedEdit } from "./testing/legacySave";
@@ -87,24 +91,53 @@ describe("what the plan draws over the photo", () => {
   }
 
   // The plan's photo is on whole pixels, cut where the main process cuts (renderPlan.js,
-  // latticeOf), and a layer goes with the photo's own pixels: within a pixel of where
-  // mapLayer puts it on the same file, which knows only the cut's corner and one scale.
+  // latticeOf), and a layer goes with the photo's own pixels. mapLayer knows only the cut's
+  // corner and one scale, so the two are apart by what the photo's box is rounded by, as many
+  // times that as the layer is photos away from the corner: that to the digit, and within a
+  // pixel of it where a straightened photo is turned about sharp's point.
   for (const [group, make] of Object.entries(GROUPS)) {
-    it(`is, by the plan's own whole pixels, within a pixel of where mapLayer puts it on that file: ${group}`, () => {
+    it(`goes, by the plan's own whole pixels, with the photo's box from where mapLayer puts it on that file: ${group}`, () => {
       const far = make().flatMap((entry) => {
         const { plan, planned, today } = drawnBoth(entry, { legacy: false });
         const { w, h } = plan.size;
+        const { place, k, geometry, source: { cut } } = imageOf(plan);
+        const withBox = (at, corner, side, of) => ((at - corner) / (k * of)) * (side - k * of);
         return planned.flatMap((layer, i) => {
           const was = today[i];
           const off = layer.type === "overlay"
             ? Math.max(...["x", "y", "width", "height"].map((key) => Math.abs(layer.overlayRect[key] - was.overlayRect[key]) * (key === "x" || key === "width" ? w : h)))
-            : Math.hypot((layer.x - was.x) * w, (layer.y - was.y) * h);
-          return off <= 1 ? [] : [`${entry.name} #${i}: ${off.toFixed(3)} px`];
+            : Math.hypot(
+              (layer.x - was.x) * w - withBox(was.x * w, place.x, place.w, cut.width),
+              (layer.y - was.y) * h - withBox(was.y * h, place.y, place.h, cut.height),
+            );
+          return off <= (geometry.angle ? 1 : 1e-6) ? [] : [`${entry.name} #${i}: ${off.toFixed(3)} px`];
         });
       });
       expect(far).toEqual([]);
     });
   }
+
+  // A straightened photo drawn at a scale (a camera's file, an export in px) is turned one way
+  // and back the other, but for the last digits: a text on it is not turned by those, which
+  // would keep it off the whole pixels (layerRaster.finishLayer), a little soft.
+  it("is not turned by the last digits of a straightened photo's own turn", () => {
+    const s1 = { w: 4000, h: 3000 };
+    const layers = [createDefaultLayer({ id: "t", text: "t", x: 0.45, y: 0.4, fontSize: 90 })];
+    const turned = [];
+    for (let tenth = -150; tenth <= 150; tenth += 7) {
+      const blobs = createBlobStore();
+      const geometry = constrainCrop(geometryFromLegacy({ freeAngle: tenth / 10, normalizedCrop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 } }), s1);
+      const doc = setGeometry(docFromLegacy({ editorState: BASE_STATE, layers }, { s1, blobs, env: corpusEnv() }), geometry);
+      const transition = createTransition({ s1, blobs, env: () => corpusEnv() });
+      const layout = transition.layoutOf(doc);
+      const board = boardOf(doc);
+      const small = patchBoard(doc, { export: { ...board.export, scale: { mode: "long-edge", px: 903 } } });
+      const plan = planDocument(small, transition.layoutOf(small), { kind: "export" }, { sources: { [photoOf(small).source.sid]: s1 } });
+      expect(Math.max(plan.size.w, plan.size.h)).toBe(903);
+      for (const { layer } of drawablesOf(plan, { layout, blobs })) if (layer.rotation !== 0) turned.push([tenth / 10, layer.rotation]);
+    }
+    expect(turned).toEqual([]);
+  });
 
   it("has every kind of layer in it", () => {
     const types = new Set(Object.values(GROUPS).flatMap((make) => make()).flatMap((entry) => drawnBoth(entry).planned.map(({ type }) => type)));

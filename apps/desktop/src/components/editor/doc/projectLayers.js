@@ -19,7 +19,7 @@ import { scaledNodeSizes } from "./nodeSizes";
 export function projectAttached(node, { frames, toTarget, target }) {
   const [a, , , b] = toTarget;
   const k = Math.hypot(a, b);
-  const rotation = node.rotation + (Math.atan2(b, a) * 180) / Math.PI;
+  const rotation = node.rotation + affine.turnOf(toTarget);
   if (node.type === "shape") {
     const { s3 } = frames;
     const [cx, cy] = affine.apply(toTarget, [s3.w / 2, s3.h / 2]);

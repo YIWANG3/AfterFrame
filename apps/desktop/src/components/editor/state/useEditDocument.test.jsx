@@ -339,6 +339,10 @@ function expectSameEntries(plain, at) {
 // Four runs of it, each short enough for a slow machine; EDIT_FUZZ_RUNS=24 makes more.
 const RUNS = Number(env.EDIT_FUZZ_RUNS) || 4;
 const STEPS = 500;
+// Each run is at the history's cap for ten steps at least: one that undid too much to come to
+// it by chance (run 7) goes on with edits until it has been.
+const AT_CAP = 10;
+const LONGEST = STEPS + 200;
 
 describe("the history, step by step as it is without React", () => {
   for (const strict of [false, true]) {
@@ -350,16 +354,16 @@ describe("the history, step by step as it is without React", () => {
         mount(strict);
         run.open();
         let atCap = 0;
-        for (let i = 0; i < STEPS; i += 1) {
+        for (let i = 0; i < STEPS || (atCap < AT_CAP && i < LONGEST); i += 1) {
           // Now and then something an edit is not.
-          const name = chance.random() < 0.04 ? chance.pick(["mapped", "photo"]) : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
+          const name = i >= STEPS ? "record" : chance.random() < 0.04 ? chance.pick(["mapped", "photo"]) : chance.random() < 0.002 ? "open" : chance.pick(USUAL);
           run[name]();
           expectSame(plain, `step ${i}, ${name}`);
           if (i % 25 === 0) expectSameEntries(plain, `step ${i}, ${name}`);
           if (plain.steps.length === 80) atCap += 1;
         }
         expectSameEntries(plain, "the end");
-        expect(atCap).toBeGreaterThan(0); // or the cap was not reached
+        expect(atCap).toBeGreaterThanOrEqual(AT_CAP);
       });
     }
   }

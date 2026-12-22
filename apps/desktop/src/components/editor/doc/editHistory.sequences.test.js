@@ -34,6 +34,25 @@ function walk({ history }, fail) {
   }
 }
 
+// The edits that failed when runs of 200,000 steps were (docs/edit-document.md, T2), by what
+// it was. Each cause has a test of its own too (artboardCommands.test.js, boardTransition.test.js):
+// another operation in editOperations makes others of the same seeds.
+const FAILED = {
+  "a ratio that is the photo's own turned on the way only (artboardCommands.followTurn)": [8692507, 69121140, 84516303, 151123947, 177410926, 203488447],
+  "the same layers after a layout that was kept for longer than its layers (boardTransition.read)": [10368171, 173431224, 300572230],
+};
+
+describe("the history over the edits that failed once", () => {
+  for (const [why, seeds] of Object.entries(FAILED)) {
+    it.each(seeds)(`${why}: seed %i`, (seed) => {
+      const report = newReport();
+      const edit = runEdit(seed, report);
+      walk(edit, edit.fail);
+      expect(report.steps).toBe(STEPS);
+    });
+  }
+});
+
 describe("the history over long edits", () => {
   const report = newReport();
   let ops = [];

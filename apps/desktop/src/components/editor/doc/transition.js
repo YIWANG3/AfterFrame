@@ -265,7 +265,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const cameraPadOf = (out, doc, head) => withCameraPad(out, doc, { head, exif: exifOf(doc) });
 
   // The photo's own ratio turned, of the photo as it is written (artboardCommands.followTurn).
-  const turned = (out, doc, head) => (out === doc ? out : followTurn(out, [doc, head], board.layoutOf));
+  const turned = (out, doc, head) => (out === doc ? out : followTurn(out, [head, doc], board.layoutOf));
 
   /** The photo on another geometry, as a command makes it (turnGeometry …). */
   const writeGeometry = (doc, geometry, head = null) => turned(cameraPadOf(setGeometry(doc, geometry), doc, head), doc, head);

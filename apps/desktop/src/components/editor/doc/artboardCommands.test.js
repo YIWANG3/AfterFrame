@@ -197,6 +197,20 @@ describe("the photo's own ratio turned, through what is written after", () => {
     expect(boardOf(back).size).toEqual(boardOf(doc).size);
   });
 
+  // The photo's own ratio in numbers, not turned (an agent's document can have it): the
+  // photo on its side has it as its own turned, but the step has not. It was the other way
+  // round after the photo was turned there and back in one step.
+  it.each(["1.5:1", { w: 3, h: 2 }])("is not what a ratio of the step's own becomes while the photo is on its side: %j", (aspect) => {
+    const { edit, transition } = opened();
+    const doc = deepFreeze(withSize(edit.doc, { aspect }));
+    expect(orientation(doc)).toEqual({ cell: "photo", inverted: false });
+    const state = transition.state(doc);
+    const turned = deepFreeze(transition.writeState(doc, { ...state, quarterTurns: (state.quarterTurns + 1) % 4 }, doc));
+    expect(orientation(turned)).toEqual({ cell: "photo", inverted: true });
+    const back = transition.writeState(turned, state, doc);
+    expect(docEquals(back, doc)).toBe(true);
+  });
+
   it("leaves a ratio of its own, and one picked, as it is", () => {
     const { edit, transition } = opened();
     for (const aspect of ["4:5", "7:3", { w: 7, h: 3 }]) {

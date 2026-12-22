@@ -102,6 +102,19 @@ describe("read", () => {
     expect(again).not.toBe(before);
   });
 
+  // The layout is kept for as long as its document is asked for: read again, its layers are
+  // those the next document's are held against, though eight others were read since.
+  it("has the same layers in the next document's, once its own is read again", () => {
+    const edit = framed("bar-full").add(ownText());
+    const { doc } = edit;
+    const before = edit.board.read(doc);
+    for (let i = 1; i <= 8; i += 1) void edit.margins({ bottom: 0.1 + 0.01 * i }).change("mine", { x: 0.4 + 0.01 * i }).layers;
+    expect(edit.board.read(doc)).toBe(before);
+    const next = edit.board.read(removeNode(doc, "mine"));
+    expect(next.onBoard.length).toBeGreaterThan(0);
+    for (const layer of next.onBoard) expect(before.onBoard, layer.id).toContain(layer);
+  });
+
   it("is the very same where the layout is another and says the same", () => {
     const edit = framed("bar-full").add(ownText());
     const { doc } = edit;
