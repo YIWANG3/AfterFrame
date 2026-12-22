@@ -18,6 +18,7 @@
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { textForFont } from "./render/frameGlyphs";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
+import { clonePhotoStyle } from "./photoStyle";
 import { fontWeightOf } from "./textState";
 
 export const USER_TEMPLATE_PREFIX = "user:";
@@ -201,7 +202,7 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
         pad: { top: 0, right: 0, bottom: 0, left: 0, ...(pad || {}) },
         bg: bg ? JSON.parse(JSON.stringify(bg)) : null,
         aspect: aspect ?? null,
-        photo: photo ? { ...photo } : null,
+        photo: clonePhotoStyle(photo),
         ...(mockup ? { mockup: { ...mockup } } : {}),
       },
       layers: saved,

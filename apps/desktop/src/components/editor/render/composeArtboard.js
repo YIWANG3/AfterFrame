@@ -1,5 +1,5 @@
 // A photo on its artboard: the background, the camera it plays back on, its
-// shadow, its rounded corners and the photo. One drawing for the editor's
+// shadow, its inner border, its rounded corners and the photo. One drawing for the editor's
 // preview (components/PlanCanvas.jsx), the saved file, the template
 // thumbnails and the agent's apply_frame, so they can't drift apart. It works
 // out no sizes and draws no layers; a scrim on the photo is the caller's, who
@@ -8,7 +8,7 @@
 // Three nodes' drawings (R4's 丙 11): the artboard's fill, the camera, the photo
 // with its style. composeArtboard draws the three in their order.
 
-import { clipToPhoto, drawCanvasBackground, drawPhotoShadow } from "./frameBackdrop";
+import { clipToPhoto, drawCanvasBackground, drawInnerBorder, drawPhotoShadow, innerBorderPx } from "./frameBackdrop";
 import { drawMockup, mockupHidesPhoto } from "./mockupRender";
 
 /**
@@ -30,9 +30,13 @@ export function drawCamera(ctx, { contentRect, photo, photoRect = null, mockup }
   return mockupHidesPhoto(mockup.spec);
 }
 
-/** The photo at `contentRect`: its shadow, its rounded corners, the photo. */
-export function drawImageNode(ctx, { contentRect, short, photo, photoRect = null, photoStyle }) {
-  drawPhotoShadow(ctx, contentRect, photoStyle, short);
+/** The photo at `contentRect` of the artboard's W × H: its shadow, its inner border (no wider
+ *  than the margin of its side), its rounded corners, the photo. */
+export function drawImageNode(ctx, { W, H, contentRect, short, photo, photoRect = null, photoStyle }) {
+  const { x, y, width, height } = contentRect;
+  const border = innerBorderPx(photoStyle, short, { top: y, right: W - x - width, bottom: H - y - height, left: x });
+  drawPhotoShadow(ctx, contentRect, photoStyle, short, border);
+  drawInnerBorder(ctx, contentRect, photoStyle, short, border);
   ctx.save();
   clipToPhoto(ctx, contentRect, photoStyle, short);
   const r = photoRect ?? { x: 0, y: 0, width: photo.naturalWidth || photo.width, height: photo.naturalHeight || photo.height };
@@ -50,8 +54,8 @@ export function drawImageNode(ctx, { contentRect, short, photo, photoRect = null
  * @param {number} o.W            the artboard, ctx px
  * @param {number} o.H
  * @param {object} o.contentRect  where the photo goes, ctx px: { x, y, width, height }
- * @param {number} o.short        the photo's short edge there: what the blur,
- *   the corners and the shadow are fractions of
+ * @param {number} o.short        the photo's short edge there: what the blur, the
+ *   corners, the shadow and the inner border are fractions of
  * @param {CanvasImageSource} o.photo  the content, already cut and graded
  * @param {object|null} [o.photoRect]  the part of `photo` that is the photo, its px
  *   ({ x, y, width, height }): all of it where not given. The split tool's under a LUT is
@@ -67,5 +71,5 @@ export function composeArtboard(ctx, { W, H, contentRect, short, photo, photoRec
   drawFill(ctx, { W, H, short, photo, photoRect, bg, palette, limit });
   // On a camera's "screen" the photo plays back on its display instead.
   if (mockup && drawCamera(ctx, { contentRect, photo, photoRect, mockup })) return;
-  drawImageNode(ctx, { contentRect, short, photo, photoRect, photoStyle });
+  drawImageNode(ctx, { W, H, contentRect, short, photo, photoRect, photoStyle });
 }

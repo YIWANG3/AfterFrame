@@ -14,7 +14,8 @@
 import { valueEquals } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry } from "../../../../shared/editGeometry.mjs";
 import { scaledSizes } from "../layerSizeFields";
-import { bgEquals, cloneState, cropEquals, lutEquals, padEquals, photoStyleEquals } from "../state/editorStateModel";
+import { photoStyleEquals } from "../photoStyle";
+import { bgEquals, cloneState, cropEquals, lutEquals, padEquals } from "../state/editorStateModel";
 import { followTurn } from "./artboardCommands";
 import { attachedWordsOf, createBoardLayers, near } from "./boardTransition";
 import {

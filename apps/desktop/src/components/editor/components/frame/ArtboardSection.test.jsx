@@ -4,10 +4,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../../testing/hookHost";
-import { Chip, NumberInput } from "../../../../ui";
+import { Chip, NumberInput, SliderRow } from "../../../../ui";
+import ColorPickerPopover from "../../../collage/ColorPickerPopover";
 import { SegGroup } from "../../text/controls";
 import ToolRow from "../../inspect/ToolRow";
 import ArtboardSection, { exportChoiceOf } from "./ArtboardSection";
+import InnerBorderRows from "./InnerBorderRows";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../../testing/hookHost")).hooks }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key, options) => (options?.px ? `${key} ${options.px}` : key) }) }));
@@ -73,6 +75,86 @@ describe("the artboard's ratio", () => {
     const { rotate } = section({ orientation: { cell: "photo", inverted: false }, rotateLocked: true });
     expect(rotate()).toMatchObject({ disabled: true, title: "artboard.rotateCamera", "aria-label": "artboard.rotate" });
     expect(rotate().className).not.toContain("pointer-events-none");
+  });
+});
+
+describe("the photo's inner border", () => {
+  // The rows of the panel, over a photo's style that changes as the editor's does.
+  function rows(photo = null) {
+    const steps = [];
+    const at = { photo };
+    const { type, props } = section({ photo, onPhoto: (next) => { at.photo = next; }, onPhotoCommit: () => steps.push(at.photo) })
+      .host.tree.props.children.flatMap(elementsOf).find((el) => el.type === InnerBorderRows);
+    const host = hookHost(type, props);
+    const render = () => host.render({ photo: at.photo });
+    const find = (kind) => elementsOf(render()).find((el) => el.type === kind)?.props ?? null;
+    return {
+      steps, at,
+      slider: () => find(SliderRow),
+      sides: () => find(SegGroup)?.options ?? null,
+      swatch: () => elementsOf(render()).find((el) => el.props?.title === "border.innerBorderColor")?.props ?? null,
+      picker: () => find(ColorPickerPopover),
+    };
+  }
+  const litSides = (panel) => litCells(panel.sides());
+
+  it("is a width, and once there is one the sides, in the margins' order, and a colour", () => {
+    const panel = rows();
+    expect(panel.slider()).toMatchObject({ value: 0, min: 0, max: 100, testId: "frame-photo-inner-border" });
+    expect([panel.sides(), panel.swatch()]).toEqual([null, null]);
+    panel.slider().onChange(20);
+    expect(panel.at.photo).toEqual({ innerBorderWidth: 20 });
+    expect(panel.sides().map(({ key, title }) => [key, title])).toEqual(
+      ["top", "bottom", "left", "right"].map((side) => [side, `border.innerBorderSide.${side}`]));
+    expect(litSides(panel)).toEqual(["top", "bottom", "left", "right"]);
+    expect(panel.swatch().style.background).toBe("#000000");
+  });
+
+  it("is one step for a drag of the width, and the style there was where it ends as it began", () => {
+    for (const before of [null, { radius: 15, shadow: 45 }]) {
+      const panel = rows(before);
+      for (const width of [5, 30, 12, 0]) panel.slider().onChange(width);
+      expect(panel.steps).toEqual([]);
+      panel.slider().onCommit(0);
+      expect(panel.steps).toEqual([before]);
+    }
+  });
+
+  it("turns a side off and on, each a step", () => {
+    const panel = rows({ innerBorderWidth: 20 });
+    const press = (side) => panel.sides().find(({ key }) => key === side).onClick();
+    for (const side of ["top", "left", "right"]) press(side);
+    expect(litSides(panel)).toEqual(["bottom"]);
+    press("top");
+    expect(panel.steps.map(({ innerBorderSides }) => innerBorderSides)).toEqual([["right", "bottom", "left"], ["right", "bottom"], ["bottom"], ["top", "bottom"]]);
+    press("bottom");
+    press("top");
+    expect(panel.at.photo).toEqual({ innerBorderWidth: 20, innerBorderSides: [] });
+    expect(litSides(panel)).toEqual([]);
+  });
+
+  it("is one step for a drag in the colour picker, or for closing it", () => {
+    const panel = rows({ innerBorderWidth: 20 });
+    expect(panel.picker()).toBeNull();
+    panel.swatch().onClick();
+    for (const colour of ["#100000", "#800000", "#ff0000"]) panel.picker().onChange(colour);
+    expect(panel.at.photo).toEqual({ innerBorderWidth: 20, innerBorderColor: "#ff0000" });
+    expect(panel.steps).toEqual([]);
+    panel.picker().onCommit();
+    expect(panel.steps).toEqual([{ innerBorderWidth: 20, innerBorderColor: "#ff0000" }]);
+    panel.picker().onClose();
+    expect(panel.picker()).toBeNull();
+    expect(panel.steps).toHaveLength(2); // the same again: no step in the history
+  });
+
+  it("stays under the corners and the shadow", () => {
+    const photos = [];
+    const line = { innerBorderWidth: 20, innerBorderSides: ["bottom"] };
+    const { host } = section({ photo: line, onPhoto: (next) => photos.push(next) });
+    const slider = (testId) => elementsOf(host.tree).find((el) => el.props?.testId === testId).props;
+    slider("frame-photo-radius").onChange(30);
+    slider("frame-photo-shadow").onChange(40);
+    expect(photos).toEqual([{ radius: 30, shadow: 0, ...line }, { radius: 0, shadow: 40, ...line }]);
   });
 });
 

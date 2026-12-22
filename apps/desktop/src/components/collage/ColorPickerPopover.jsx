@@ -69,7 +69,7 @@ function hsvToHex(h, s, v) {
 
 // ── SB Area ───────────────────────────────────────────────
 
-function SatBrightArea({ hue, sat, val, onChange }) {
+function SatBrightArea({ hue, sat, val, onChange, onEnd }) {
   const ref = useRef(null);
 
   const scrub = usePointerScrub(ref, (e) => {
@@ -77,7 +77,7 @@ function SatBrightArea({ hue, sat, val, onChange }) {
     const s = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const v = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / rect.height));
     onChange(s, v);
-  });
+  }, onEnd);
 
   return (
     <div
@@ -109,14 +109,14 @@ function SatBrightArea({ hue, sat, val, onChange }) {
 
 // ── Hue Slider ────────────────────────────────────────────
 
-function HueSlider({ hue, onChange }) {
+function HueSlider({ hue, onChange, onEnd }) {
   const ref = useRef(null);
 
   const scrub = usePointerScrub(ref, (e) => {
     const rect = ref.current.getBoundingClientRect();
     const h = Math.max(0, Math.min(360, ((e.clientX - rect.left) / rect.width) * 360));
     onChange(h);
-  });
+  }, onEnd);
 
   return (
     <div
@@ -181,6 +181,10 @@ function OpacitySlider({ hue, sat, val, opacity, onChange }) {
 
 export default function ColorPickerPopover({
   color, onChange, onClose, anchorEl,
+  // onChange comes with every move of a drag; onCommit once a colour is chosen: the pointer
+  // let go of, a hex typed in, a swatch pressed, one picked off the screen. For a colour
+  // that is shown as it changes and is one step to undo. Solid colours only.
+  onCommit,
   opacity: opacityProp, onOpacityChange, presets,
   // Gradient-paint extension. When availableModes includes "gradient",
   // the picker shows mode tabs at the top. When mode === "gradient",
@@ -203,6 +207,9 @@ export default function ColorPickerPopover({
   const hueRef = useRef(0);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+  const commit = () => onCommitRef.current?.();
 
   const [activeStopState, setActiveStop] = useState(0); // index into stops (2-stop: 0 = from, 1 = to)
   const isGradient = mode === "gradient";
@@ -414,6 +421,7 @@ export default function ColorPickerPopover({
       if (parsed.s > 0.01) hueRef.current = parsed.h;
       setHsv({ h: hueRef.current, s: parsed.s, v: parsed.v });
       emitColorChange(`#${cleaned.toLowerCase()}`);
+      commit();
     } else {
       // Revert to current
       setHexDraft(hsvToHex(hsv.h, hsv.s, hsv.v).replace("#", "").toUpperCase());
@@ -432,6 +440,7 @@ export default function ColorPickerPopover({
         if (parsed.s > 0.01 || parsed.v > 0.01) hueRef.current = parsed.h;
         setHsv({ h: hueRef.current, s: parsed.s, v: parsed.v });
         emitColorChange(result.sRGBHex);
+        commit();
       }
     } catch { /* user cancelled */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -522,8 +531,8 @@ export default function ColorPickerPopover({
           </>
         )}
 
-        <SatBrightArea hue={hsv.h} sat={hsv.s} val={hsv.v} onChange={onSBChange} />
-        <HueSlider hue={hsv.h} onChange={onHueChange} />
+        <SatBrightArea hue={hsv.h} sat={hsv.s} val={hsv.v} onChange={onSBChange} onEnd={commit} />
+        <HueSlider hue={hsv.h} onChange={onHueChange} onEnd={commit} />
         {showOpacity && (
           <OpacitySlider hue={hsv.h} sat={hsv.s} val={hsv.v} opacity={opacity} onChange={setOpacity} />
         )}
@@ -581,7 +590,7 @@ export default function ColorPickerPopover({
                 <button
                   key={p}
                   type="button"
-                  onClick={() => onChange(p)}
+                  onClick={() => { onChange(p); commit(); }}
                   className={[
                     "h-[20px] w-[20px] rounded-full border-2 transition-all hover:scale-110",
                     color?.toLowerCase() === p.toLowerCase()

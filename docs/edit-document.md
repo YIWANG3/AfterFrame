@@ -279,7 +279,10 @@ ImageLayer = LayerCommon & Rotatable & (Place | Anchor | {}) & {
   process: 1,                  // 渲染语义的版本（3.6）
   adjustments: Adjustment[],   // 只调这个图层的像素（3.6）
   masks: Mask[],               // 这个图层的蒙版（深度等），给它的调整和子节点引用
-  style: null | { radius: 0..100, shadow: 0..100 },   // 今天的 canvas.photo：照片圆角、阴影，单位相对这张图在画板上框的短边（frameBackdrop 单位）
+  style: null | {              // 今天的 canvas.photo：照片圆角、阴影、内边框，单位相对这张图在画板上框的短边（frameBackdrop 单位）；字段都可以不写，不写就是默认值（7.7）
+    radius?: 0..100, shadow?: 0..100,
+    innerBorderWidth?: 0..100, innerBorderColor?: "#rrggbb", innerBorderSides?: ("top" | "right" | "bottom" | "left")[],
+  },
   // 贴纸、logo、手写字的样式沿用今天贴纸图层的扁平字段（不改成效果列表，免得多一轮迁移和 e2e 改动）：
   //   shadow*, glow*, outlineWidth, outlineColor, outlineOpacity（outlineWidth 是贴纸自然像素，同今天）
   tint?: { color } | { fill } | { auto: true },    // logo 单色着色（今天的 logoRef.color）、手写字上色（fill，今天的 handwriting.fill）；auto = 按身后的明暗挑黑白
@@ -475,6 +478,7 @@ Component = {                  // 文档里的模板快照：重新打开、再�
 - `schema`、`version` 就是这两个值；`source.kind: "source"` 的 `sid` 在 `sources` 里，每个源的 `s1Aspect` 为正；图片的 `geometry` 要齐（`orient.q` 是 0 到 3，`flop` 是布尔，`angle` 和裁剪的四个数是数）。
 - 排版要算的数都在 ±1e9 以内；比例、裁剪、`{ w, h }` 一类的宽高、clip 组和导出的尺寸至少 1e-9。`export.scale` 的 `px`、`k` 为正；给了的 `rotation`、`tracking`、`lineHeight`、尺寸字段是数；图片的 `width`、`height`、`scale` ≥ 0（0 合法，窄于 1e-9 R 的画板图片当作一个点）。
 - 要变成字、或者拿去查表的值是字符串或不写：节点、覆盖、用户模板图层的 `text`、`fontFamily`、`fontWeight`（字重也可以是数），绑定的 `content`、`from`、`resolved`、`exif.sep`，内置元素的 `content`、`sep`、`color`、`style.font`、`style.weight`，logo 的 `source.bind`、`source.key`、`logoRef` 的 id 和颜色、`tint.color`，`stickerPath`。
+- 图片的 `style`（和模板 `def.canvas.photo`）是对象或 null；`radius`、`shadow` 是数，`innerBorderWidth` 是 ≥ 0 的数，`innerBorderColor` 是字符串，`innerBorderSides` 是列表、每项是四条边之一且不重复（代码 `side`）；都可以不写。
 - 节点的 `name` 是字符串或不写（`not-a-string`），`visible`、`locked` 是布尔或不写（`not-a-boolean`）；有 `driver` 时它是 `artboard.children` 的第一个（`driver-order`：旧保存路径先画照片，R2 随旧路径删掉这条）。这三条 U1 加。
 - 贴合画板：`driver` 存在，是 `artboard.children` 里的图片图层（可以同时被 `slots.photo` 引用，比如机模屏幕），`fit: "crop"`，`rotation` 为 0；`target` 是主图或一个插槽引用主图的实例；留白可以是负的，但上加下、左加右都要大于 -1，留下至少 1e-9 R 的照片。固定画板：`aspect` 为正。
 - 附着节点：有 Anchor（`shape: "wash"` 除外），锚点的两个数只要是数，可以落在 [0, 1] 之外（D4a：半压在照片边上的文字仍是照片的，13.3 第 8、26 项；原来的范围检查和这两项打架）；没有 children 字段，不能是组或实例；`occlusion` 指向父图片 `masks` 里存在的一项，指向深度蒙版时有 `z ∈ [0, 1]`。调整的 `mask` 同理，指向同一图层的蒙版。没有被引用的蒙版可以存在，不进缓存键。
@@ -1231,11 +1235,17 @@ Executor = {
 - 画板贴合实例（外框含机身），导出尺寸自动乘 `min(1, mockupOutputScale)`（3.3）。
 - 预览里的相机由 `composeArtboard`（R4 起是它的 `drawCamera`）画在舞台的画布上（R1 是 `ArtboardCanvas`，R4 起是 `PlanCanvas` 的 `artboard` 模式，6.6），与导出同一函数，显示屏里是调过色、拉直过的照片（R1；以前 `MockupCanvas.jsx` 另画一套，F12）。
 
-### 7.7 派生底色、照片圆角和阴影
+### 7.7 派生底色、照片圆角、阴影和内边框
 
 - 「虚化」「照片取色」是画板的 `fill: { kind: "derived", from: 主图 }`，从主图的 plain 取样（5.6）；「改成可编辑」把当时的取色冻成渐变。
 - 照片圆角、阴影是主图的 `style`。第一次选照片类底色时自动设留白 0.08、圆角 15、阴影 45（今天 `EditorOverlay.jsx` 的 `onCanvasBg`，读代码报告），照旧，是同一步撤销里的命令。
-- 预览的底色、阴影、圆角都在舞台的画布上画（R1 是 `ArtboardCanvas`，R4 起是 `PlanCanvas`），取样自调过色、拉直过的 plain（R1；以前 `FrameBackgroundCanvas.jsx` 和 CSS 画，既不调色也不拉直，F12）。边框面板的取色板跟着 plain，停下 150 ms 后更新（`state/useSettledPalette.js`，R4 起是 `(wanted, palette)`，两份取样没读回来时留着上一次的颜色；色板只读预览档，5.6）。
+- 内边框（2026-12-21，按 #548 重做）：从照片边缘往外、画在留白里的一条线，也是主图 `style` 的字段，不占地方、不改画板大小。`photoStyle.js` 管存法和比较，`frameBackdrop.js` 的 `innerBorderPx`、`grownPhoto`、`drawInnerBorder` 管尺寸和画法。
+  - 存法：`innerBorderWidth` 0 到 100，100 是照片短边的 5%；`innerBorderColor` 不写是黑色；`innerBorderSides` 按上、右、下、左的次序，不写是四边，`[]` 是一边都没有。只存和默认不一样的：拖出去再拖回 0 就是原来的 `style`（原来是 `null` 就还是 `null`），不留下一步撤销，也不亮「已编辑」。宽度回到 0 时颜色和边留着，再拖开还是那条线。
+  - 宽度：每条边不超过那条边的留白；开着但没有留白的边什么都不画。留白由 `composeArtboard` 从画板和照片框算，所以舞台、文件、缩略图、取样底图、Agent 一种算法，不另传参数。边是画板的边，和留白一样不跟着照片转。
+  - 角：方角照片外角也是方的；圆角照片外角半径是照片半径加线宽，两边宽度不同时按 CSS 的边框分别加（椭圆），所以只开一部分边时线沿着圆角收到没有，方角时线两头和照片边齐平。
+  - 次序：底色、相机、阴影、内边框、照片。有内边框时阴影是照片连同内边框的外形投的。线往照片底下多画 1 px，照片边缘落在半个像素上时不露底色；没开的边不多画。
+  - 机模「屏幕」上照片用显示屏的角，没有内边框，面板也不显示这几行；「上下」照画。
+- 预览的底色、阴影、内边框、圆角都在舞台的画布上画（R1 是 `ArtboardCanvas`，R4 起是 `PlanCanvas`），取样自调过色、拉直过的 plain（R1；以前 `FrameBackgroundCanvas.jsx` 和 CSS 画，既不调色也不拉直，F12）。边框面板的取色板跟着 plain，停下 150 ms 后更新（`state/useSettledPalette.js`，R4 起是 `(wanted, palette)`，两份取样没读回来时留着上一次的颜色；色板只读预览档，5.6）。
 
 ### 7.8 批量套用
 
@@ -1477,7 +1487,7 @@ viewMatrix(view, layout, stageSize) => Affine  // fit(stage, A 或 W) ∘ zoom/p
     | 情形 | 「已编辑」 | 「覆盖」 |
     |---|---|---|
     | 改了羽化，没有图层在主体后面（场景深度「清除」之后、滑杆不在了也一样） | 亮 | 灰 |
-    | 裁剪框没变、只换了比例名；强度为 0 的 LUT；没有留白、画布比例和机模时的底色、照片圆角和阴影；拆图的片数、比例、区域（切片不写进覆盖的文件，`savedOutput.outputOf` 不看它，只改切片不重编，R3 照旧）；裁剪挪动不到 1e-5 | 亮 | 灰 |
+    | 裁剪框没变、只换了比例名；强度为 0 的 LUT；没有留白、画布比例和机模时的底色、照片圆角、阴影和内边框；拆图的片数、比例、区域（切片不写进覆盖的文件，`savedOutput.outputOf` 不看它，只改切片不重编，R3 照旧）；裁剪挪动不到 1e-5 | 亮 | 灰 |
     | 导出尺寸不是原尺寸（U2） | 亮 | 灰：覆盖不把原片写小，`title` 说用另存为，⌘S 走另存为；渲染层也拒绝（`OverwriteRefused("size")`） |
     | 选的长边到了原尺寸上限或更大（封到原尺寸，3.3）、没有别的改动（U2） | 亮 | 灰：写进文件的和原图一样 |
     | 覆盖之后 | 亮（和打开时的照片比） | 灰 |
@@ -1692,7 +1702,7 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 
 2026-12-15 查了一遍重构里的权宜做法和重复实现（[review/2026-12-15-editor-hacks-and-duplicates.md](review/2026-12-15-editor-hacks-and-duplicates.md)），产品负责人当天定照推荐排进计划：T1、T2、R6 是为它新加的，RC1、U3 各多了几项（见这两步），U4、U6 也写了落在它们身上的几条，别的条目落在哪一步、随手还是不改，见那份记录的「去处」表。每一步动手前看一眼落在自己身上的几条。
 
-重构做完以后再做的：内衬边框（#548 的内衬，连同它带的两个预设和用户模板缩略图）在边框图层上重做，#548 搁置、不合并（产品负责人 2026-12-06 定）。
+内衬边框（#548）2026-12-06 搁置、2026-12-21 按 #548 在图层文档上重做（7.7）：带它的两个预设，每条边可以单独开关；#548 藏起用户模板名字的改动没有带。
 
 为什么是这个顺序：
 - PR1b 在 PR2、PR3 之前：「完成」先删掉整团烘焙代码，深度和贴纸永远不用处理烘焙过的源（F4、F23）。

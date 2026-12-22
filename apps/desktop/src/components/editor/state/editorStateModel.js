@@ -3,6 +3,8 @@
 // edit is looked at is useEditorView's. Kept as a plain, cloneable
 // object with value-equality helpers. Extracted from EditorOverlay (Phase 1b).
 
+import { clonePhotoStyle, photoStyleEquals } from "../photoStyle";
+
 export const BASE_STATE = {
   aspectKey: "free",
   // The ratio where `aspectKey` is "custom", { w, h }: one that is no preset, as 2.35:1
@@ -22,7 +24,7 @@ export const BASE_STATE = {
   // the unified canvas/layer model (docs/unified-canvas-plan.md).
   // `aspect` ("9:16"…, null = the photo's shape) widens the margins until the
   // output has that ratio; `photo` rounds the photo's corners and gives it a
-  // drop shadow ({ radius, shadow }, 0..100 each; null = neither).
+  // drop shadow and an inner border (photoStyle.js; null = none of them).
   // `mockup` plays the photo back on a camera's display ({ id, fit, rotation,
   // reflection }, see render/mockupLayout.js; null = no camera): the camera's
   // body is margin the pad goes around.
@@ -72,11 +74,6 @@ export function bgEquals(a, b) {
     gradientEquals(a.gradient ?? null, b.gradient ?? null);
 }
 
-export function photoStyleEquals(a, b) {
-  if (!a || !b) return (a ?? null) === (b ?? null);
-  return a.radius === b.radius && a.shadow === b.shadow;
-}
-
 // canvas.scrim is a LEGACY slot: since overlay layers landed, frame presets
 // emit their wash as an overlay layer and set scrim to null, so nothing in the
 // current app produces a non-null scrim. The plumbing (equals/clone/save) is
@@ -114,7 +111,7 @@ function cloneCanvas(canvas) {
     : null;
   return {
     pad: { ...canvas.pad }, bg, scrim, aspect: canvas.aspect ?? null,
-    photo: canvas.photo ? { ...canvas.photo } : null,
+    photo: clonePhotoStyle(canvas.photo),
     mockup: canvas.mockup ? { ...canvas.mockup } : null,
   };
 }

@@ -543,3 +543,63 @@ test("a template saved on a black ground gives light text where it is put on, in
   expect(difference(editor, agent).mean, "the mean difference, in levels").toBeLessThan(1);
   await closeEditor(window);
 });
+
+// The inner border is part of the look: in a user template, on another photo, and in a preset
+// under the corners and the shadow an agent asks for.
+test("a template saved with an inner border has it on another photo, in the editor and by apply_frame", async () => {
+  if (await window.evaluate(() => window.__afterframeTest.getEditorOpen())) await closeEditor(window);
+  await openFrameToolOn(LANDSCAPE);
+  await window.evaluate(() => window.__afterframeTest.applyFramePreset("bar-inner-gold"));
+  const width = window.getByTestId("frame-photo-inner-border");
+  await expect(width).toHaveValue("18");
+  await width.fill("60");
+  await width.dispatchEvent("pointerup");
+  const line = { innerBorderWidth: 60, innerBorderColor: "#f5d45b", innerBorderSides: ["bottom"] };
+  await expect.poll(async () => (await editorState()).canvasPhoto).toEqual({ radius: 0, shadow: 0, ...line });
+
+  await window.locator("[data-save-frame-template]").click();
+  const name = window.locator("[data-frame-template-name] input");
+  await name.fill("Gold line");
+  await name.press("Enter");
+  await expect.poll(async () => (await templates()).map((t) => t.name)).toContain("Gold line");
+  const tpl = (await templates()).find((t) => t.name === "Gold line");
+  expect(tpl.canvas.photo).toEqual({ radius: 0, shadow: 0, ...line });
+  // Its name is under its thumbnail, as every user template's is.
+  await expect(window.locator(`[data-frame-template="${tpl.id}"]`).first()).toContainText("Gold line");
+  await closeEditor(window);
+
+  // 3% of a short edge of 2064 px, under a photo 2400 px tall: 62 px of gold, down the middle.
+  const gold = async (file) => {
+    const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const at = (x, y) => [0, 1, 2].map((c) => data[(y * info.width + x) * info.channels + c]);
+    // Yellow, not the gold itself: the agent's file is a JPEG, whose colours run over an edge.
+    const isGold = (x, y) => { const [r, , b] = at(x, y); return r > 120 && r - b > 80; };
+    let rows = 0;
+    for (let y = 2400; y < info.height; y++) if (isGold(Math.floor(info.width / 2), y)) rows++;
+    return { rows, width: info.width, corner: isGold(1, 2402) };
+  };
+  await openFrameToolOn(PORTRAIT);
+  await window.evaluate((id) => window.__afterframeTest.applyFramePreset(id), tpl.id);
+  await expect.poll(async () => (await editorState()).canvasPhoto).toEqual({ radius: 0, shadow: 0, ...line });
+  const saved = path.join(tmp, "gold-line.png");
+  await window.evaluate((p) => window.__afterframeTest.saveAs(p), saved);
+  const inEditor = await gold(saved);
+  expect(inEditor).toMatchObject({ width: 2064, corner: true });
+  expect(Math.abs(inEditor.rows - 62)).toBeLessThanOrEqual(1);
+  await closeEditor(window);
+
+  const portrait = await rowFor(PORTRAIT);
+  const applied = async (args) => {
+    const { results: [result] } = JSON.parse((await mcpCall(mcpPort, "tools/call", { name: "apply_frame", arguments: { asset_ids: [portrait.asset_id], ...args } })).content[0].text);
+    expect(result.error).toBeUndefined();
+    return gold(result.path);
+  };
+  const byAgent = await applied({ template: tpl.id });
+  expect(byAgent.corner).toBe(true);
+  expect(Math.abs(byAgent.rows - 62)).toBeLessThanOrEqual(1);
+  // The preset's own is 0.9% of the short edge, and stays under round corners and a shadow:
+  // it then no longer reaches the corner. (One of the user's templates takes no options.)
+  const rounded = await applied({ template: "bar-inner-gold", photo_corner: 50, photo_shadow: 30 });
+  expect(rounded.corner).toBe(false);
+  expect(Math.abs(rounded.rows - 18.6)).toBeLessThanOrEqual(1);
+});

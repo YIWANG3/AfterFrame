@@ -31,10 +31,10 @@ const NIKON = { IFD0: { Make: "NIKON CORPORATION", Model: "NIKON Z 6_2" }, IFD2:
 
 // The built-in templates, as the Frame tool lists them (frameTemplates.js).
 const TEMPLATES = [
-  "bar-id", "bar-dark", "bar-exif", "bar-full",
+  "bar-id", "bar-dark", "bar-inner-gold", "bar-exif", "bar-full",
   "camera-screen", "camera-screen-plain", "camera-screen-stack", "camera-screen-stack-plain",
   "blur-card", "palette-card", "blur-story", "palette-45",
-  "margin-logo", "margin-gold", "border-stack", "gallery-split", "margin-tb", "text-margin", "mag-cover",
+  "margin-logo", "margin-gold", "border-stack", "gallery-split", "border-inner-white", "margin-tb", "text-margin", "mag-cover",
   "overlay-exif", "overlay-stack", "overlay-corners", "overlay-top", "overlay-min",
   "corner-logo", "dual-stack", "dual-bar", "vbar-right", "vbar-left", "corner-vert",
 ];
