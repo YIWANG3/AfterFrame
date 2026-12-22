@@ -123,7 +123,7 @@ const handwriting = (more) => createStickerLayer(
     x: 0.5, y: 0.35, scale: 0.35, rotation: -6,
     handwriting: {
       rawPath: HANDWRITING.page.path, text: "by hand", prompt: "", styleId: "brush", refImagePath: null, provider: "mock", model: null,
-      fill: { mode: "solid", color: "#ffffff" },
+      fill: { mode: "solid", color: "#203080" },
     },
     ...more,
   },
