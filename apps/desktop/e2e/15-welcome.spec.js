@@ -158,46 +158,70 @@ test.describe("First run (no catalog)", () => {
 // there was one, and the grid stayed as it was read: "All Assets 0" until a
 // refresh (0.5.31). Here the grid's answer, read while the import runs, is
 // kept back until the import has ended, whatever the machine's speed.
-test("sample library: the photos show when their import ends before the window has read the catalog", async () => {
+test("sample library: the photos show when their import ends before the window has read the catalog", async ({}, testInfo) => {
   test.setTimeout(180_000);
+  const hold = testInfo.outputPath("hold-import");
   const { app, window, userDataDir } = await launchApp({
     testName: "welcome-slow", noCatalog: true,
-    // So that the read held back is sure to come before the last photo.
-    env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: "150" },
+    env: { AFTERFRAME_E2E_IMPORT_HOLD_FILE: hold },
   });
   const heldReads = () => app.evaluate(() => globalThis.heldReads);
-  const expectEveryPhoto = async () => {
+  const expectEveryPhoto = async (index) => {
     // What the window was told first: a catalog without all of its photos.
-    await expect.poll(async () => (await heldReads()).length, { timeout: 60_000 }).toBeGreaterThan(0);
-    expect((await heldReads())[0]).toBeLessThan(sampleNames.length);
+    await expect.poll(async () => (await heldReads()).length, { timeout: 60_000 }).toBeGreaterThan(index);
+    expect((await heldReads())[index]).toBeLessThan(sampleNames.length);
     await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-count", String(sampleNames.length), { timeout: 30_000 });
     await expect(galleryCards(window).first()).toBeVisible();
   };
   try {
-    await app.evaluate(({ ipcMain }) => {
+    await app.evaluate(({ ipcMain }, holdFile) => {
+      const io = process.getBuiltinModule("node:fs");
       const channel = "workspace:browse";
       const browse = ipcMain._invokeHandlers.get(channel);
       const importStatus = ipcMain._invokeHandlers.get("workspace:import-status");
-      globalThis.heldReads = []; // how many photos each answer had, once let go
+      const untilImported = async (event) => {
+        while ((await importStatus(event)).status !== "succeeded") await new Promise((done) => setTimeout(done, 100));
+      };
+      globalThis.heldReads = []; // first answer for Open, then first answer for Reset
+      let current;
+      for (const action of ["workspace:open-sample-catalog", "workspace:reset-sample-catalog"]) {
+        const open = ipcMain._invokeHandlers.get(action);
+        ipcMain.removeHandler(action);
+        ipcMain.handle(action, async (...args) => {
+          io.writeFileSync(holdFile, "");
+          const result = await open(...args);
+          // A refresh of the old catalog can arrive during Reset. Only
+          // reads requested after the switch belong to the new import.
+          current = {};
+          return result;
+        });
+      }
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel, async (event, options) => {
+        const run = current;
         const rows = await browse(event, options);
-        while ((await importStatus(event)).status !== "succeeded") await new Promise((done) => setTimeout(done, 100));
-        globalThis.heldReads.push(rows.length);
+        if (!run) return rows;
+        // Release the import on the first snapshot. All replies wait on the
+        // same poll so a later refresh cannot overtake that first answer.
+        if (!run.imported) {
+          io.unlinkSync(holdFile);
+          run.imported = untilImported(event).then(() => globalThis.heldReads.push(rows.length));
+        }
+        await run.imported;
         return rows;
       });
-    });
+    }, hold);
     await window.getByRole("button", { name: "Browse Sample Library" }).click();
-    await expectEveryPhoto();
+    await expectEveryPhoto(0);
     await expectSampleOriginals(window, userDataDir);
 
     // Reset imports them again, into the same catalog.
-    await app.evaluate(() => { globalThis.heldReads = []; });
     await window.getByRole("button", { name: "Reset Sample Library" }).click();
     await window.getByRole("button", { name: "Reset", exact: true }).click();
-    await expectEveryPhoto();
+    await expectEveryPhoto(1);
     await expectSampleOriginals(window, userDataDir);
   } finally {
+    fs.rmSync(hold, { force: true });
     await closeApp(app, userDataDir);
   }
 });

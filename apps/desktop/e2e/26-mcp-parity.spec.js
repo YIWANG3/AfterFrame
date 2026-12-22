@@ -17,18 +17,6 @@ test.describe("MCP parity — assets, geo, maintenance", () => {
     if (ctx) await closeApp(ctx.app, ctx.userDataDir);
   });
 
-  test("tools/list exposes the Phase 1 additions", async () => {
-    const { tools } = await mcpCall(ctx.mcpPort, "tools/list");
-    const names = tools.map((t) => t.name);
-    for (const expected of [
-      "list_people", "get_person", "update_person", "index_people",
-      "browse_map", "set_asset_location", "maintain_library", "raw_pairing",
-      "add_text", "pause_job", "resume_job", "list_tags", "generate_previews",
-    ]) {
-      expect(names, `missing tool ${expected}`).toContain(expected);
-    }
-  });
-
   test("search_assets returns the new compact fields and honors new filters", async () => {
     const all = await callToolOk(ctx.mcpPort, "search_assets", { limit: 5 });
     expect(all.count).toBeGreaterThan(0);

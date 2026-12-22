@@ -543,17 +543,13 @@ async function barIdSaved() {
   const file = await save("bar-id");
   expect((await sharp(file).metadata()).width).toBe(area.width);
   const screen = await toRaw(sharp(await captureElement(ctx.app, ctx.window, view)).extract(area));
-  barId = { layout, shown, file, area, screen, k: kx };
+  barId = { layout, shown, file, area, screen };
   return barId;
 }
 
-// bar-id's words, as the two tests of them read them, made once: the margin below the photo
-// on screen and in the file, where either has ink, with the file moved to where the two lie
-// best on each other (123-layer-glow-parity), and how high the ink is on each.
-let barIdInk = null;
+// Compare the margin below the photo wherever either image has ink.
 async function barIdWords() {
-  if (barIdInk) return barIdInk;
-  const { layout, file, area, screen, k } = await barIdSaved();
+  const { layout, file, area, screen } = await barIdSaved();
   // The file at its own pixels, not resized to the screen's. It is saved at the artboard's
   // width on screen, and the stage draws that file's lattice (R5's C5b): the two as high.
   // Before C5b the stage put the artboard's corner and size each on whole screen px and the
@@ -573,8 +569,7 @@ async function barIdWords() {
     const part = cropOf(raw, band);
     pictures.push([name, await sharp(part.data, { raw: { width: band.w, height: band.h, channels: 4 } }).png().toBuffer()]);
   }
-  barIdInk = { best, at, heights, k, pictures };
-  return barIdInk;
+  return { best, at, heights, pictures };
 }
 
 async function noteWords({ best, at, heights, pictures }) {
@@ -598,47 +593,16 @@ test("bar-id: the stage's picture is the file's", async () => {
   expect(base).toBeLessThanOrEqual(2);
 });
 
-test("bar-id: its words on screen are where the file's are, as large", async () => {
-  // Measured before R5's C5b: the file moved by 0 to 2 css px (C0 and R4, macOS's default
-  // window, CI's window and the one with the layers panel; Windows CI 0,-1); the ink 40 px
-  // high against 41 at dpr 2, as high on both at dpr 1 (13 or 14, Windows CI 13); mean
-  // differences 37.7 to 53.2 on macOS and 44.8 on Windows CI, and 101 to 112 on the same
-  // bands with the screen's words gone (R4's fix review), so a limit of 70: what holds the
-  // words there at all. From C5b the stage is the file's lattice at its width, and every
-  // reading has the words unmoved and as high: [0, 0] and 41 and 41 (default), 42 and 42 (the
-  // Mac mini's 1440 × 920), 13 and 13 (CI's, 684's, a software canvas), 14 and 14 (layers
-  // panel), 31 and 31 (dpr 1.5), 41 and 41 and 37 and 37 (UI zoom 90 % and 125 %, a probe).
+test("bar-id: the words match the saved file in position, height and pixels", async () => {
   const words = await barIdWords();
   await noteWords(words);
   const { best, at, heights } = words;
   expect(at, "the file's words where the stage's are").toEqual([0, 0]);
   expect(Math.min(heights.screen, heights.file), "ink on both").toBeGreaterThan(0);
   expect(heights.screen, "the ink as high on the stage as in the file").toBe(heights.file);
-  expect(best, `file moved by ${at}`).toBeLessThan(70);
-});
-
-test("bar-id: its words on screen are the file's", async () => {
-  // The stage's words and the file's, drawn alike. Until R5's C4 the stage's were the
-  // page's text and the file's a canvas's, as large and where they are (the test above) but
-  // not drawn alike, and this was expected to fail on macOS and Windows: on macOS the
-  // file's strokes were heavier (C0: 37.7 to 45.9; C1, which draws the file's words as the
-  // page does, 9.23 to 25.3 in the default window and 32.45 in CI's), on Windows CI paler
-  // and wider (R4's PR #610: 44.8). From C4 the layer canvas draws the stage's words as the
-  // file's are drawn; until C5b the stage stretched the plan of the photo's own size onto
-  // the layout's box, a row off the file's lattice where their heights round apart, and the
-  // Mac mini's 1440 × 920 read 9.54 (limit 9; again with C5b's lattice turned off). From
-  // C5b the two are drawn on one lattice, and what is left is the compositing. Read: 0.06 to
-  // 0.09 (default, 0.08 most often), 0.06 (the Mac mini's), 0.16 (CI's and 684's), 0.15
-  // (layers panel), 0.19 (a software canvas), 0.09 (dpr 1.5), 0.06 and 0.1 (UI zoom 90 % and
-  // 125 %, a probe): below 0.5, the smallest round number above every reading (1, 184's
-  // PLAN_LIMIT, from C5b's build to its review). The layer canvas put on the layout's box
-  // reads 1.19 in the Mac mini's 1440 × 920, where bar-id is laid out a row off its lattice
-  // (1384 against 1383) and the words are resampled (1.24 in the default window 889 high, the
-  // review's run); where it is not a row off, the two boxes are one and nothing changes (#14
-  // makes it a row off).
-  const words = await barIdWords();
-  await noteWords(words);
-  expect(words.best, `file moved by ${words.at}`).toBeLessThan(0.5);
+  // R5 C5b draws both on the same lattice. The largest measured difference
+  // was 0.19 (software canvas). Stretching by one row on the mini gave 1.19.
+  expect(best, `file moved by ${at}`).toBeLessThan(0.5);
 });
 
 function cropOf(raw, { x, y, w, h }) {

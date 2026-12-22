@@ -3,8 +3,8 @@
 // production build (dist/index.html). Renderer must be built before running:
 //   npm run build && npm run e2e
 //
-// One worker and no retries by default, which is what CI runs (it splits the
-// suite across runners with --shard instead). Locally, --workers=3 runs all
+// One worker and no retries by default. Hosted CI splits whole files by
+// estimated runtime per platform. Locally, --workers=3 runs all
 // of it in about 9 minutes on an M-series Mac (2026-11-30; one CI runner took
 // 29 to 42): every launch has its own user-data directory, catalog and
 // MCP port (e2e/helpers/app.js), so specs don't share state, with one
@@ -13,7 +13,12 @@
 // test at a time while the rest go on beside it. A new spec that touches the
 // clipboard goes in that list.
 
+const path = require("node:path");
 const { defineConfig } = require("@playwright/test");
+const { otherShards } = require("./scripts/lib/e2e-shards.cjs");
+
+const testDir = path.join(__dirname, "e2e");
+const excluded = ["**/.artifacts/**", ...otherShards(testDir, process.env.AFTERFRAME_E2E_SHARD)];
 
 const CLIPBOARD_SPECS = [
   "05-catalog.spec.js",
@@ -25,7 +30,7 @@ const CLIPBOARD_SPECS = [
 ].map((file) => `**/${file}`);
 
 module.exports = defineConfig({
-  testDir: "./e2e",
+  testDir,
   timeout: 60_000,
   fullyParallel: false,
   workers: 1,
@@ -38,7 +43,7 @@ module.exports = defineConfig({
   },
   outputDir: "./e2e/.artifacts",
   projects: [
-    { name: "electron", testIgnore: CLIPBOARD_SPECS },
-    { name: "clipboard", testMatch: CLIPBOARD_SPECS, workers: 1 },
+    { name: "electron", testIgnore: [...CLIPBOARD_SPECS, ...excluded] },
+    { name: "clipboard", testMatch: CLIPBOARD_SPECS, testIgnore: excluded, workers: 1 },
   ],
 });

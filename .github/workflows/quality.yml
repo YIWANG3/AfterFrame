@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 
-# GitHub gives the account five Macs in all, and the rest wait (the Mac mini
-# takes the Mac E2E when they're taken: see `route` below). A push to a
+# GitHub gives the account five Macs in all. The Mac mini can take the
+# whole suite when idle (see `route` below). A push to a
 # pull request cancels the run of the commit before it, whose result nobody
 # needs. On main one run goes at a time and is never cancelled; of the runs
 # that wait for it, GitHub keeps the newest and cancels the others before they
@@ -92,15 +92,17 @@ jobs:
     # suite in one job on the Mac mini, a self-hosted runner labelled
     # `afterframe-mini` and nothing else (no `self-hosted`, `macOS`, `ARM64`,
     # so a workflow has to name it): an M1 with 8 GB on macOS 14 and a real
-    # GPU, so the specs that skip without WebGPU (127) run there. Its three
-    # workers take the suite in about 15 minutes; a shard here takes 13 to 17,
-    # once one of the account's five Macs is free (they waited 5 to 13 minutes
-    # when three were taken, 2026-12-14).
+    # GPU, so the specs that skip without WebGPU (127) run there.
     #
-    # The repository variable MAC_E2E_RUNNER decides: `auto`, GitHub's Macs
-    # while four are free and the mini when they aren't; `mini`, the mini
-    # always; unset, GitHub's always. A fork's run never goes to the mini.
+    # MAC_E2E_RUNNER=auto prefers the idle mini when it is online or recently
+    # ran a job. It also takes overflow when GitHub's Macs are busy.
+    # `mini` requests the mini explicitly. Unset and forks use GitHub's Macs.
     # .github/scripts/route-mac-e2e.mjs has the rules and what it reads.
+    # Only reserve a turn for runs that need a Mac. Other runs look for
+    # this job by name until the Mac job appears.
+    name: route
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.outside_app != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -129,19 +131,15 @@ jobs:
     # on the mini's macOS 14 as on any 14+). The Windows build has its own
     # job below.
     #
-    # On GitHub's Macs the suite runs in four shards side by side (playwright
-    # --shard): one runner took 29 to 42 minutes for it (2026-11-30), four
-    # take about a quarter of that plus each one's three minutes of setup.
-    # Every spec launches its own app with a throwaway user-data directory,
-    # so a shard depends on nothing another one ran. Playwright cuts the suite
-    # by test count, in file order, not by time. On the mini it is one shard
-    # of three workers (`route`). The check branch protection asks for is
-    # `electron-e2e` below, which reports the shards together.
+    # On GitHub's Macs four runners split the suite by estimated duration
+    # (scripts/lib/e2e-shards.cjs). Each spec has its own app and catalog.
+    # The mini runs all the files with three workers in one job.
+    # The required `electron-e2e` check below waits for every shard.
     name: electron-e2e (${{ matrix.shard }}/${{ needs.route.outputs.total }})
     needs: [changes, route]
     if: ${{ !cancelled() && needs.route.result == 'success' && needs.changes.outputs.outside_app != 'true' }}
     runs-on: ${{ needs.route.outputs.runner }}
-    timeout-minutes: 40   # the longest took 17 (2026-12-02)
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -259,7 +257,9 @@ jobs:
       - name: Park the cursor
         run: osascript -l JavaScript .github/scripts/park-cursor.js
       - name: Run Electron E2E
-        run: npm run e2e:only --prefix apps/desktop -- --shard=${{ matrix.shard }}/${{ needs.route.outputs.total }} ${{ needs.route.outputs.args }}
+        env:
+          AFTERFRAME_E2E_SHARD: mac:${{ matrix.shard }}/${{ needs.route.outputs.total }}
+        run: npm run e2e:only --prefix apps/desktop -- ${{ needs.route.outputs.args }}
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -460,7 +460,9 @@ jobs:
       # slower here than on the Mac runner, and a spec timed to the Mac can
       # miss by seconds. A spec that passes on its retry is listed as flaky.
       - name: Run Electron E2E
-        run: npm run e2e:only --prefix apps/desktop -- --retries=1 --shard=${{ matrix.shard }}/3
+        env:
+          AFTERFRAME_E2E_SHARD: win:${{ matrix.shard }}/3
+        run: npm run e2e:only --prefix apps/desktop -- --retries=1
       - name: Upload E2E failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

@@ -36,6 +36,10 @@ const button = (w, name) => panel(w).getByRole("button", { name, exact: true });
 async function start(w) {
   await w.locator("[data-toolbar-search]").fill("dim199");
   await expect(galleryCards(w)).toHaveCount(5);
+  // The grid narrows immediately. Once the debounced search takes effect,
+  // Save appears and the row containing Add filter changes width.
+  await expect(w.getByRole("button", { name: "Save as smart collection" })).toBeVisible();
+  await expect(w.locator("[data-filter-bar]")).toHaveAttribute("data-facets-ready", "true");
 }
 
 test("apply dimensions, ratio and size together, then reopen them as a smart collection", async () => {
