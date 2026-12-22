@@ -28,9 +28,12 @@ function cubeText(n, f) {
 let ctx;
 let work;
 
+// The first of the library's own photos: one saved here (in `work`) opens from the photo it
+// was made of, with its edit (218).
 async function openEditorOnFirstAsset(window) {
-  await galleryCards(window).first().waitFor({ timeout: 15_000 });
-  await galleryCards(window).first().click();
+  const photo = galleryCards(window).and(window.locator(":not([data-image-path*='afterframe-lut-'])")).first();
+  await photo.waitFor({ timeout: 15_000 });
+  await photo.click();
   await window.keyboard.press("e");
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
   await waitForEditor(window, { preview: true });
