@@ -11,13 +11,17 @@ import { installTestHooks } from "../testHooks";
 import { createTestHooks } from "./createTestHooks";
 
 // App opens and closes the editor, with an arbitrary file or a catalog's item.
-const appMethods = ({ editorItem, setEditorItem, setEditorSourceId, workspaceRef }, hooks) => ({
-  openEditor(pathOrItem) {
+const appMethods = ({ editorItem, setEditorItem, setEditorSourceId, workspaceRef, openEditor }, hooks) => ({
+  // With options as the app's own actions open it (App.jsx openEditor), { from: "original" }
+  // or { from: "file" } what the Inspector's two buttons do: resolves to what it did.
+  openEditor(pathOrItem, options) {
+    if (options) return openEditor(pathOrItem, options);
     const item = typeof pathOrItem === "string"
       ? { image_path: pathOrItem, stem: fileName(pathOrItem) }
       : pathOrItem;
     setEditorSourceId(workspaceRef.current.activeCollectionId || null);
     setEditorItem(item);
+    return undefined;
   },
   closeEditor() { setEditorItem(null); },
   getEditorOpen() { return !!editorItem; },

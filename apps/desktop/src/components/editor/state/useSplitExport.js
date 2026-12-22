@@ -70,9 +70,10 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
  *   ready(on, message), writeSlices(save, slices): useEditorSave's
  *   buildSave(): the document as it is and what it is drawn with (EditorOverlay's)
  *   getWindows(): the panels there are now
+ *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null,
+  originPath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -113,7 +114,7 @@ export function useSplitExport({
       }
       // Panels of these names there already: Replace, Keep Both or Cancel (a preset's
       // set takes a free name unasked).
-      const claimed = await claimExportSet({ ...set, preset, t });
+      const claimed = await claimExportSet({ ...set, preset, keepsBoth, t });
       if (!claimed) return null;
       const savePaths = claimed.paths;
       setProgress({ done: 0, total: count });

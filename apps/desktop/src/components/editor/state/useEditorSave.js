@@ -20,6 +20,11 @@
 // `exportNative`: the edit is saved at the photo's own size (renderPlan.savedScaleOf); one
 // saved smaller is not written over the photo, whose size it would take away, and the Save
 // key is Save As for it.
+// `again` is of an output that is edited again from its photo (openRecipe.js): Overwrite
+// then writes over a file that was saved what Save As would write in a new one, read from
+// the photo and with the recipe, so of any size and never put back as it was opened.
+// `keptBack()` says why nothing of the edit may be saved for now (a LUT that is gone, a depth
+// that can't be worked out), or null.
 // The split tool's export (useSplitExport) waits and writes through the same two:
 // `ready(on, message)` and `writeSlices(save, { savePaths, onProgress })`.
 
@@ -27,8 +32,8 @@ import api from "../../../api";
 import { exportOptions, saveTarget } from "../../../exports/presets";
 import { useRef, useState } from "react";
 import { confirm } from "../../confirm";
+import { copyPathOf } from "../copyName";
 import { saveDocument } from "../render/saveDocument";
-import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
@@ -57,16 +62,19 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
 
 /**
  * @param {object} options  as above, and of the two files (useOpening.js, filesOf):
- *   output, outputPath: the output's row and its file: what is overwritten, and what a copy
- *     is named by and put next to
+ *   output, outputPath: the output's row and its file: what is overwritten
+ *   copyOf: the file a copy is named by and put next to, by default the output's
  *   outputVersion: the version of it the editor was opened on, which is what is overwritten
  *   source, originPath: the source's row and its file
  *   sourceVersion: the version of the picture on screen (useEditorImage's)
+ *   again: null, or { version, quality, overwriteReason }: the version of the source's own file
+ *     (a RAW's: the RAW) it was opened on; the quality the output was saved at; a key of
+ *     overlay.overwriteRefused where the output can't be overwritten, or null
  *   onSaveComplete(path, notice): notice is saveNotice's, for whoever says that it is saved
  */
 export function useEditorSave({
-  output, outputPath, outputVersion, source, originPath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
-  onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null,
+  output, outputPath, outputVersion, copyOf = outputPath, source, originPath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
+  onSaveComplete, pushToast, t, joinFolder, settle = null, exportNative = true, preset = null, again = null, keptBack = () => null,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(null); // "saveAs" | "overwrite"
@@ -76,6 +84,7 @@ export function useEditorSave({
   const canSaveRef = useRef(canSave); canSaveRef.current = canSave;
   const joinFolderRef = useRef(joinFolder); joinFolderRef.current = joinFolder;
   const settleRef = useRef(settle); settleRef.current = settle;
+  const keptBackRef = useRef(keptBack); keptBackRef.current = keptBack;
   // From the press to the end of the save, its dialog included: Return on a
   // button left focused behind the confirmation presses it again.
   const busyRef = useRef(false);
@@ -83,13 +92,16 @@ export function useEditorSave({
 
   const offersOverwrite = api.has("overwriteOriginal");
   const ofItsFormat = offersOverwrite && overwriteTarget(output) !== null;
-  const canOverwrite = ofItsFormat && exportNative;
-  // Why a photo of a format that can be overwritten can't be now: "size", or null.
-  const overwriteReason = ofItsFormat && !exportNative ? "size" : null;
+  // Why a file of a format that can be overwritten can't be now, or null: a photo "size", one
+  // that was saved what its opening says.
+  const refusal = again ? again.overwriteReason : (exportNative ? null : "size");
+  const canOverwrite = ofItsFormat && !refusal;
+  const overwriteReason = ofItsFormat ? refusal : null;
   const whyNot = () => (overwriteReason ? t(`overlay.overwriteRefused.${overwriteReason}`) : t("overlay.overwriteUnsupported"));
   const { stay } = original;
-  // Does a save of this edit put anything in the file that it doesn't have?
-  const isNew = (edit, on = stay) => !sameOutput(outputOf(edit), on.written ?? UNEDITED);
+  // Does a save of this edit put anything in the file that it doesn't have? Not said until
+  // it is known what the file has.
+  const isNew = (edit, on = stay) => on.written === null || (on.written !== undefined && !sameOutput(outputOf(edit), on.written));
   const hasChanges = isNew(shownEdit);
 
   function say(title, message) {
@@ -117,7 +129,20 @@ export function useEditorSave({
     }
     if (!original.isOpen(on)) return false;
     if (!settled) say(message);
-    return settled;
+    return settled && !sayKeptBack();
+  }
+
+  // Whether the edit may not be saved for now, which is said.
+  function sayKeptBack() {
+    const why = keptBackRef.current();
+    if (why) say(t("overlay.saveFailed"), why);
+    return !!why;
+  }
+
+  // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
+  // picture the editor has of it is smaller (saveDocument).
+  function saySmaller(saved) {
+    if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
   }
 
   // The document of `save` (buildSave's) written to `savePath`, its photo's pixels read
@@ -127,14 +152,15 @@ export function useEditorSave({
   // the app's own (its HD preview, or a render an agent's batch may have pruned since),
   // and a save that read it lost the camera's make, date and place unsaid.
   // `slices` ({ savePaths, onProgress }): the artboard's slices, not one file.
-  // A new file's recipe is stored with it. Over the photo itself there is none: the pixels
-  // it would be edited from again are gone.
+  // A new file's recipe is stored with it, and one that is edited again has the new one. Over
+  // the photo itself there is none: the pixels it would be edited from again are gone.
   function writeDocument(save, savePath, { pixelPath, version, overwrite = null, slices = null, options }) {
     const { doc, env, photo } = save;
     const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
-    const ofTheRaw = !overwrite && source?.asset_type === "raw" && pixelPath !== originPath;
+    const overPhoto = !!overwrite && !again;
+    const ofTheRaw = !overPhoto && source?.asset_type === "raw" && pixelPath !== originPath;
     const { rendition, version: ofItsFile } = photo;
-    const recipe = overwrite ? null : {
+    const recipe = overPhoto ? null : {
       source: { assetId: source?.asset_id ?? null, path: originPath, rendition, version: ofItsFile }, provenance: { via: "editor" },
     };
     return saveDocument(doc, { ...env, sources }, {
@@ -165,7 +191,7 @@ export function useEditorSave({
   }
 
   async function oneAtATime(run) {
-    if (busyRef.current || !canSaveRef.current()) return;
+    if (busyRef.current || !canSaveRef.current() || sayKeptBack()) return;
     busyRef.current = true;
     try {
       await run();
@@ -180,9 +206,7 @@ export function useEditorSave({
     const edit = buildSaveRef.current();
     const saved = await original.using(writeDocument(edit, savePath, { ...readFrom(edit), options }));
     await joinFolderRef.current?.([saved?.assetId]);
-    // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
-    // picture the editor has of it is smaller (saveDocument).
-    if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
+    saySmaller(saved);
     onSaveComplete?.(saved?.path ?? savePath, saveNotice(saved, t));
   });
   executeSaveRef.current = executeSave;
@@ -200,10 +224,10 @@ export function useEditorSave({
       setSaving(null);
     }
     if (!worth) return;
-    if (!pressed.written) {
+    if (!pressed.replaced) {
       const agreed = await confirm({
         title: t("overlay.overwriteConfirmTitle", { name: fileName(outputPath) }),
-        message: t("overlay.overwriteConfirmMessage"),
+        message: t(again ? "overlay.reeditConfirmMessage" : "overlay.overwriteConfirmMessage"),
         confirmLabel: t("overlay.overwrite"),
         cancelLabel: t("actions.cancel", { ns: "common" }),
         danger: true,
@@ -216,7 +240,11 @@ export function useEditorSave({
       if (!(await ready(pressed))) return;
       const edit = buildSaveRef.current();
       const written = outputOf(savedEditRef.current());
-      const saved = await original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, {
+      const saved = await original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, again ? {
+        ...readFrom(edit),
+        overwrite: { id: held.id, from: { version: again.version } },
+        options: { quality: again.quality },
+      } : {
         pixelPath: held.path, // the output's pixels, which are the photo's while the two are one
         version: null,
         overwrite: {
@@ -227,6 +255,8 @@ export function useEditorSave({
         },
       }));
       pressed.written = written;
+      pressed.replaced = true;
+      saySmaller(saved);
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
       filesReplaced([outputPath, ...previewsOf(output), ...previewsOf(detail)]);
@@ -241,15 +271,15 @@ export function useEditorSave({
   }
 
   // Also by another name: a link, or another case where the disk doesn't tell.
-  async function isTheOutput(savePath) {
-    if (!offersOverwrite || !outputPath) return false;
-    return sameFile(savePath, outputPath) || await api.isSameFile(savePath, outputPath);
+  async function isFile(savePath, path) {
+    if (!offersOverwrite || !path) return false;
+    return sameFile(savePath, path) || await api.isSameFile(savePath, path);
   }
 
   const handleSaveAs = () => oneAtATime(async () => {
-    const defaultPath = replaceFileName(outputPath, deriveEditedFileName(outputPath));
     let savePath;
     try {
+      const defaultPath = await copyPathOf(copyOf, { free: !!again, preset });
       if (!preset || preset.destination === "ask") setChoosing(true);
       savePath = await saveTarget(preset, outputPath, { defaultPath, filters: SAVE_FILTERS }, t);
     } catch (error) {
@@ -261,11 +291,13 @@ export function useEditorSave({
     if (!savePath) return;
     const options = exportOptions(preset);
     if (options.unique) return executeSave(savePath, options);
+    // Edited again from its photo: that is what the other versions of it are made of too.
+    if (again && await isFile(savePath, originPath)) say(t("overlay.saveFailed"), t("overlay.pickedOriginal"));
     // The output itself was picked: an overwrite, and the system's question
     // about replacing a file does not say that the photo goes. One that can't
     // be overwritten would come out as a JPEG under a TIFF's name.
-    if (!(await isTheOutput(savePath))) await executeSave(savePath, options);
-    else if (!canOverwrite) say(t("overlay.saveFailed"), whyNot());
+    else if (!(await isFile(savePath, outputPath))) await executeSave(savePath, options);
+    else if (!canOverwrite) say(t("overlay.saveFailed"), again ? t("overlay.pickedOutput") : whyNot());
     else await overwrite();
   });
 

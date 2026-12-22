@@ -1,0 +1,132 @@
+// A saved file that is edited again from its original (openRecipe.js), from when its document
+// is put in the history (begins): what only the open editor finds out of it.
+//
+// The depth it was saved with is worked out by itself, as without it what is behind the
+// subject would be drawn in front of it, unsaid: no save until it is there, or cleared.
+// What the file holds (useHeldOriginal's stay) is the document as it was opened, drawn with
+// what it is drawn with now, so it is not said before that has come: the LUTs' list, the
+// logos, the EXIF, the depth. Where the edit is another by opening it (its crop was reset, its
+// LUT's file or the picture of its photo is another) the file holds nothing of it, and there
+// is something to overwrite it with at once.
+//
+// Of a photo that is opened as it is, nothing here does anything.
+
+import { useEffect, useRef, useState } from "react";
+import { loadSystemFontFamilies } from "../fontFamilies";
+import { isLacking } from "../openRecipe";
+import { missingFonts } from "../render/drawLayers";
+import { needsResources } from "../doc/layout";
+import { outputOf } from "./savedOutput";
+
+const POLL_MS = 50; // how soon a save that waits sees that what it waits for has come
+const AS_LONG_AS_IT_TAKES = { limit: 3_600_000 };
+
+const hasBehind = ({ layers, offBoard }) => layers.some(({ id, zPosition }) => zPosition != null && zPosition < 1 && !offBoard.includes(id));
+
+/**
+ * @param {object} options
+ *   recipe: api.getEditRecipe's answer, with the frame's camera among what is missing
+ *     (withCameraMissing); null for a photo that is opened as it is
+ *   opened: openRecipe's of it; original: useHeldOriginal's
+ *   doc: the document there is; partsNow: useEditDocument's
+ *   depth: useSceneDepth's; rendition: which picture it is of, null until that is known
+ *   luts: { library, refresh } of useLutTool; envRef: { current }, what the artboard is laid
+ *     out with; settle: useLayoutEnv's
+ *   savedOf(parts): what of an edit goes into the file (saveArgs.savedEdit's), of partsNow's
+ */
+export function useReopenedEdit({
+  recipe, opened, original, doc, partsNow, depth, rendition, luts, envRef, settle, savedOf, pushToast, t,
+}) {
+  const { stay } = original;
+  // Of this opening: { stay, isAsSaved, wantsDepth }, null until its document is there.
+  const [last, setLast] = useState(null);
+  const now = last?.stay === stay ? last : null;
+  const [lutsOf, setLutsOf] = useState(null); // the opening whose LUTs were listed
+  const [triedDepth, setTriedDepth] = useState(null); // { stay, picture }
+
+  const picture = rendition?.renditionKey ?? null;
+  const lacksDepth = !!now?.wantsDepth && !depth.field && !depth.cleared;
+  const isTried = triedDepth?.stay === stay && triedDepth.picture === picture;
+  const depthFailed = lacksDepth && isTried && !depth.generating;
+  const waitsForDepth = lacksDepth && !depthFailed;
+
+  // The latest render's, for what goes on after a wait.
+  const latest = useRef(null);
+  latest.current = { depth, luts, savedOf, settle, waits: !!now && (waitsForDepth || stay.written === undefined) };
+  const say = (text) => pushToast?.({ title: text, ttl: 20_000 });
+
+  /** Its document is in the history, as it was saved but for what `isAsSaved` denies. */
+  function begin({ isAsSaved }) {
+    const isBehind = hasBehind(partsNow({ asOpened: true }));
+    const wantsDepth = isBehind && recipe.recipe.render.maskKeys !== null;
+    // It was saved with its depth cleared: what is behind the subject was drawn in front.
+    if (isBehind && !wantsDepth) depth.clear();
+    setLast({ stay, isAsSaved, wantsDepth });
+  }
+
+  useEffect(() => {
+    if (!waitsForDepth || !picture || isTried) return undefined;
+    let isOpen = true;
+    void latest.current.depth.compute().then(() => { if (isOpen) setTriedDepth({ stay, picture }); });
+    return () => { isOpen = false; };
+  }, [waitsForDepth, picture, stay]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (depthFailed) say(t("overlay.reedit.depth"));
+  }, [depthFailed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!now) return undefined;
+    let isOpen = true;
+    const texts = needsResources(doc, envRef.current ?? {}).fonts;
+    void loadSystemFontFamilies().then(() => {
+      const names = isOpen ? missingFonts(texts) : [];
+      if (names.length) say(t("overlay.reedit.fonts", { names: names.join(", ") }));
+    });
+    // The versions of the LUTs' files, one of which is part of what the file holds.
+    void Promise.resolve(recipe.lut && latest.current.luts.refresh()).then(() => { if (isOpen) setLutsOf(stay); });
+    return () => { isOpen = false; };
+  }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isListed = lutsOf === stay;
+  useEffect(() => {
+    if (!now || !isListed || waitsForDepth || stay.written !== undefined) return undefined;
+    let isOpen = true;
+    void (async () => {
+      if (!(await latest.current.settle({ ...AS_LONG_AS_IT_TAKES, isWanted: () => isOpen })) || !isOpen) return;
+      original.holds(stay, now.isAsSaved && !(now.wantsDepth && !latest.current.depth.field)
+        ? outputOf(latest.current.savedOf(partsNow({ asOpened: true }))) : null);
+    })();
+    return () => { isOpen = false; };
+  }, [now, isListed, waitsForDepth]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const lut = recipe && partsNow().state.lut;
+  const lacksLut = recipe?.lut?.state === "missing" && lut?.id === recipe.lut.id && lut.strength > 0
+    && !luts.library?.luts.some(({ id }) => id === lut.id);
+
+  return {
+    begin,
+    /** Whether it was saved with a depth that is not there: worked out by now, or it can't be. */
+    lacksDepth,
+    /** The photo's depth for a save, which draws nothing without knowing (saveDocument):
+     *  undefined where it is not known. */
+    depthForSave: lacksDepth ? undefined : depth.field,
+    /** The words for why nothing of the edit is to be saved as it is, or null. */
+    keptBack: () => {
+      if (lacksLut) return t("overlay.reedit.lutMissing");
+      return depthFailed && hasBehind(partsNow()) ? t("overlay.reedit.depth") : null;
+    },
+    /** Why the file can't be written over, or null. */
+    overwriteReason: opened.overwriteReason === "missing" && !isLacking(doc, recipe.missing) ? null : opened.overwriteReason,
+    /** useLayoutEnv's settle, and until it is known what the file holds. */
+    async settle({ limit, isWanted }) {
+      const until = performance.now() + limit;
+      if (!(await latest.current.settle({ limit, isWanted }))) return false;
+      while (latest.current.waits) {
+        if (!isWanted() || performance.now() > until) return false;
+        await new Promise((resolve) => { setTimeout(resolve, POLL_MS); });
+      }
+      return true;
+    },
+  };
+}

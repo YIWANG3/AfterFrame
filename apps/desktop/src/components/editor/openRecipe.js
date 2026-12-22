@@ -7,12 +7,14 @@
 // What only the open editor finds out is EditorOverlay's, and is said after what is said
 // here:
 //   a camera of the frame this build has no picture of (mockups.js mockupById): counted with
-//     the pictures that are missing (overlay.reedit.pictures), and as they keep Overwrite back
+//     the pictures that are missing (overlay.reedit.pictures), and as they keep Overwrite back:
+//     withCameraMissing puts it among them before openRecipe is asked
 //   fonts that are not here (render/drawLayers.js missingFonts): overlay.reedit.fonts, no more
 //   a depth the file was drawn with (recipe.render.maskKeys) that can't be worked out:
 //     overlay.reedit.depth, and no save until it is cleared
 
-import { SOURCE_ID, readOnlyKind, readRecipe } from "../../../shared/editRecipe.mjs";
+import { SOURCE_ID, picturesToKeep, readOnlyKind, readRecipe } from "../../../shared/editRecipe.mjs";
+import { frameOf } from "./doc/frameCommands";
 import { sameShape } from "./state/sceneDepthModel";
 
 /** What stands for an answer that did not come: the library was busy, say. */
@@ -121,4 +123,31 @@ export function editedFromRow(answer, { capabilities = null } = {}) {
     primary: isAskedFor ? "file" : reason === "missing" ? "relink" : "original",
     canEditOriginal: !reason || isAskedFor,
   };
+}
+
+/** What is said of an opening as one toast, or null where it says nothing.
+ *  @param {function} say  (key, values) → the editor's string */
+export function toastOf(says, say) {
+  const [title, ...rest] = says.map(({ key, values }) => say(key, values));
+  return title ? { title, ...(rest.length > 0 && { message: rest.join(" ") }), ttl: 20_000 } : null;
+}
+
+const cameraIn = (doc) => frameOf(doc)?.params?.mockup?.id ?? null;
+
+/** The answer with the frame's camera among what is `missing`, where this build has none by
+ *  its name. Another is not put in its place. */
+export function withCameraMissing(answer, hasCamera) {
+  const camera = answer.doc && cameraIn(answer.doc);
+  return !camera || hasCamera(camera) ? answer : { ...answer, missing: [...answer.missing, { ref: { kind: "camera", key: camera }, at: null }] };
+}
+
+const keyOf = ({ kind, key, sha1 }) => `${kind}|${key ?? sha1}`;
+
+/** Whether any of what was missing (the answer's `missing`) is in the document by now: not
+ *  once the last layer drawn of it was deleted, or drawn of another picture. */
+export function isLacking(doc, missing) {
+  if (!missing.length) return false;
+  const camera = cameraIn(doc);
+  const there = new Set([...picturesToKeep(doc).map(({ ref }) => keyOf(ref)), ...(camera ? [keyOf({ kind: "camera", key: camera })] : [])]);
+  return missing.some(({ ref }) => there.has(keyOf(ref)));
 }

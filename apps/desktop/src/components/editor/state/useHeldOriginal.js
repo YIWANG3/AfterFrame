@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { overwriting } from "../../../utils/replacedFiles";
 import { OverwriteRefused } from "../overwriteRefused";
 import { exportFormatOf } from "../../../../shared/formats.mjs";
+import { UNEDITED } from "./savedOutput";
 
 /** The file Overwrite writes: the output, in a format an edit is saved in. Null
  *  for a RAW, a HEIC and the rest, and where the output has no file. */
@@ -21,10 +22,15 @@ export function overwriteTarget(output) {
 
 // One stay on a photo: `owner` is which opening, null with the editor closed.
 //   held      { id, path }, the copy, once there is one
-//   written   what the file holds of the edit (savedOutput.js), once overwritten
+//   written   what the file holds of the edit (savedOutput.js): nothing of it, until it is
+//             overwritten. Of a saved edit opened again it is undefined until that is told
+//             (holds), and null where it is not what the edit comes to by now
+//   replaced  whether the file was overwritten, for which the user is asked once
 //   writing   the overwrite going on
 //   readers   what else is reading the copy: a Save As, a split export
-const newStay = (owner) => ({ owner, held: null, written: null, writing: null, readers: new Set() });
+const newStay = (owner, reopens) => ({
+  owner, held: null, written: reopens ? undefined : UNEDITED, replaced: false, writing: null, readers: new Set(),
+});
 
 // The copy goes with the photo, but not from under what was asked for before
 // the editor closed.
@@ -34,12 +40,14 @@ async function letGo(stay) {
   if (stay.held) await api.releaseOriginal(stay.held.id);
 }
 
-export function useHeldOriginal(owner) {
-  const [stay, setStay] = useState(() => newStay(owner));
-  if (stay.owner !== owner) setStay(newStay(owner));
+/** `reopens`: the opening is of an edit that was saved, not of the photo itself. */
+export function useHeldOriginal(owner, { reopens = false } = {}) {
+  const [stay, setStay] = useState(() => newStay(owner, reopens));
+  if (stay.owner !== owner) setStay(newStay(owner, reopens));
   const latest = useRef(stay);
   latest.current = stay;
-  const [, setHolds] = useState(0);
+  const [, setTold] = useState(0);
+  const tell = () => setTold((n) => n + 1);
 
   useEffect(() => () => {
     letGo(stay).catch((err) => console.warn("[overwrite] the copy was not released:", err?.message || err));
@@ -50,6 +58,11 @@ export function useHeldOriginal(owner) {
     copyPath: stay.held?.path ?? null,
     /** Is this photo still the one open? */
     isOpen: (about) => latest.current === about,
+    /** What the file holds by now: `output`, savedOutput.js's, or null. */
+    holds(about, output) {
+      about.written = output;
+      tell();
+    },
     /** Keeps the copy while `work`, which reads it, is going on. */
     using(work) {
       const { readers } = latest.current;
@@ -67,7 +80,7 @@ export function useHeldOriginal(owner) {
           const held = await api.holdOriginal(file, version);
           if (held.refused) throw new OverwriteRefused(held.refused);
           about.held = held;
-          setHolds((n) => n + 1);
+          tell();
         }
         return await write(about.held);
       };

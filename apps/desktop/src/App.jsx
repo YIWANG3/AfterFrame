@@ -38,6 +38,8 @@ import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
+import { toastOf } from "./components/editor/openRecipe";
+import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
@@ -219,7 +221,9 @@ export default function App() {
   useLayer(drawerOpen, { kind: "popover", z: Z.drawer, onEscape: closeDrawer });
   useBackCloses(drawerOpen, closeDrawer);
   useBackCloses(touch && lightboxOpen, () => closeLightbox());
-  const [editorItem, setEditorItem] = useState(null);
+  const editorOpening = useEditorOpening();
+  const editorItem = editorOpening.editing?.item ?? null;
+  const setEditorItem = editorOpening.setItem;
   useBackCloses(touch && !!editorItem, () => setEditorItem(null));
   editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
@@ -477,8 +481,8 @@ export default function App() {
   // e2e launchers' flag only. They are merged into what EditorOverlay puts there: its effects
   // run before this one.
   useEffect(() => {
-    testHooks()?.installApp({ editorItem, setEditorItem, setEditorSourceId, workspaceRef });
-  }, [editorItem]);
+    testHooks()?.installApp({ editorItem, setEditorItem, setEditorSourceId, workspaceRef, openEditor: (...args) => openEditorRef.current(...args) });
+  }, [editorItem, setEditorItem]);
   // The feature modules' library views: App holds each one's state for as
   // long as it runs (its useView hook, called by name), and the active one,
   // if any, takes the centre pane, the inspector and the Lightbox's items.
@@ -993,8 +997,8 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        await openEditor(items[0]);
-        return { opened: "editor", asset_id: items[0].asset_id };
+        const { opened, editing, reason } = await openEditor(items[0]);
+        return { opened: opened ? "editor" : null, asset_id: items[0].asset_id, editing, reason };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");
@@ -1511,40 +1515,48 @@ export default function App() {
   }
 
 
-  async function openEditor(target) {
-    if (phoneLayout.phone) return;
-    let nextItem =
+  // The row of what the editor is asked to open.
+  function editorRow(target) {
+    const item =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
         // asset_id. itemById is keyed by asset_id, so fall back to a path match.
         ? itemById.get(target) || [...itemById.values()].find((it) => it.image_path === target)
         // Merged over the catalog's copy, not replaced by it: the lightbox
-        // passes the RAW HD preview it made on demand (preview_hd_path).
+        // passes the RAW HD preview it made on demand (preview_hd_path). The
+        // Inspector passes a detail, which may be of no photo of the grid.
         : target?.asset_id
           ? { ...itemById.get(target.asset_id), ...target }
           : itemById.get(workspace.selectedAssetId);
-    if (nextItem?.indexed) {
-      const [full] = await workspace.completeRows([nextItem]);
-      if (full && nextItem.preview_hd_path) full.preview_hd_path = nextItem.preview_hd_path;
-      nextItem = full;
-    }
-    if (!nextItem) return;
-    // The image editor (crop/text/stickers/repaint) doesn't apply to video.
-    if (nextItem.asset_type === "video" || nextItem.asset_type === "audio") return;
-    // Decision (a): no full-quality editing on a missing original — the editor
-    // would have only the downscaled preview to work from. Send them to relink.
-    if (nextItem.exists_on_disk === false) {
-      pushToast?.({
+    if (!item?.indexed) return item;
+    return workspace.completeRows([item]).then(([full]) => {
+      if (full && item.preview_hd_path) full.preview_hd_path = item.preview_hd_path;
+      return full;
+    });
+  }
+
+  /**
+   * Opens the editor on a photo (its path, its id or a row of it; the one selected by
+   * default), once it is known what of it: `from` "original", the photo it was saved from
+   * with that edit on it, or "file", itself; by default the first, where neither has
+   * changed since. Resolves to useEditorOpening's { opened, editing, reason }.
+   */
+  async function openEditor(target, { from } = {}) {
+    if (phoneLayout.phone) return { opened: false, editing: null, reason: "unavailable" };
+    return editorOpening.open({
+      find: () => editorRow(target), from, shownDetail: workspace.detail,
+      onOpen: () => setEditorSourceId(workspace.activeCollectionId || null),
+      onMissing: () => pushToast?.({
         title: t("missingTitle"),
         message: t("missingMsg"),
         ttl: 6000,
         tone: "error",
-      });
-      return;
-    }
-    setEditorSourceId(workspace.activeCollectionId || null);
-    setEditorItem(nextItem);
+      }),
+      onSay: (says) => pushToast?.(toastOf(says, (key, values) => t(key, { ns: "editor", ...values }))),
+    });
   }
+  const openEditorRef = useRef(null);
+  openEditorRef.current = openEditor;
 
   async function handleCompare(assetIds) {
     if (assetIds?.length !== 2) return;
@@ -1623,7 +1635,7 @@ export default function App() {
       setProofMode(false);
       setEditorItem(null);
     }
-  }, [workspace.selectedAssetId]);
+  }, [workspace.selectedAssetId, setEditorItem]);
 
   // An overwrite can take the photo being edited out of the view. The editor
   // keeps it; a lightbox behind the editor would show another photo than the
@@ -2529,6 +2541,8 @@ export default function App() {
       <EditorOverlay
         open={!!editorItem}
         item={editorItem}
+        source={editorOpening.editing?.source}
+        recipe={editorOpening.editing?.recipe}
         collections={workspace.collections}
         sourceCollectionId={editorSourceId}
         onAddToCollection={workspace.addToCollection}

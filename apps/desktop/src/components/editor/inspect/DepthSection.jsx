@@ -17,6 +17,8 @@ export const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
 /**
  * @param {object} props
  *   hasSceneDepth: whether the photo has its depth; depthGenerating, depthError: as it is made
+ *   depthDue: whether the edit was saved with one that is not there (yet), without which it is
+ *     not saved again: that can be cleared too
  *   onComputeDepth({ force }), or null where there is nothing to make it of; onClearDepth()
  *   depthFeather (0–0.3), onDepthFeatherChange(feather), onDepthFeatherCommit(): its softness,
  *     a drag of it one step its release ends
@@ -26,6 +28,7 @@ export const canMakeDepth = () => api.has("computeDepth") && api.can("depth");
  */
 export default function DepthSection({
   hasSceneDepth = false,
+  depthDue = false,
   depthGenerating = false,
   depthError = null,
   onComputeDepth,
@@ -52,7 +55,7 @@ export default function DepthSection({
   const custom = !!depthModel?.isCustom;
   return (
     <Section label={t("text.depth.title")} action={
-      hasSceneDepth ? (
+      hasSceneDepth || depthDue ? (
         <button
           type="button"
           onClick={onClearDepth}

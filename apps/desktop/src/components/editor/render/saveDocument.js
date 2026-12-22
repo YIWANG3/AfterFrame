@@ -108,14 +108,19 @@ function leftOut(pictures) {
  *     pixels' own; metadataPath: the file its EXIF is read from, likewise (its XMP is
  *     the pixels' file's: a RAW's holds another program's develop settings)
  *   register: "best-effort" (the editor's) or "required" (an agent's)
- *   recipe: null, or { source, provenance }: a recipe is stored with each new file, where the
+ *   recipe: null, or { source, provenance }: a recipe is stored with each new file, and with
+ *     one that was saved and is written over (overwrite's `from`), where the
  *     bridge has a library to store it in. source: prepareEditRecipe's, but for the
  *     pixelPath; provenance: createRecipe's
- *   overwrite: null, or { id, restore, tooLargeLabel }: write over the photo of the held
+ *   overwrite: null, or { id, restore, tooLargeLabel, from }: write over the photo of the held
  *     copy `id` (useHeldOriginal; the photo's pixelPath is the copy's), with the copy
  *     itself where `restore`; tooLargeLabel: why a smaller picture of it is not written.
  *     An export of another size than the photo's own (the artboard's export scale, as it
  *     is saved) is not written over it: OverwriteRefused("size")
+ *     from: { version }, where the file is one that was saved, edited again from its photo:
+ *     what a new file would have is written over it, of any size, and the recipe with it.
+ *     The pixelPath is the photo's, and `version` of it (a RAW's: the RAW) from before it
+ *     was loaded; tooLargeLabel is not read
  *   slices: null, or { savePaths, onProgress }: the artboard's slices instead of the one
  *     file (savePath is not read), one path a panel, left to right, the format the first
  *     one's; onProgress(n) after the nth is written and registered. Not with overwrite
@@ -171,8 +176,11 @@ export async function saveDocument(doc, env, target) {
     shrink, measure, blobs, pictureSize,
   });
   const plan = planOf(1);
-  // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2).
-  if (overwrite && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
+  // Overwrite is the photo again, at its own size: one made smaller is a Save As (U2). Not so
+  // over a file that was saved: that is no photo's only copy, and may be of any size.
+  const from = overwrite?.from ?? null;
+  const overPhoto = !!overwrite && !from;
+  if (overPhoto && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
   const image = imageOf(plan);
   const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
   const metadataPath = target.metadataPath ?? pixelPath;
@@ -192,6 +200,19 @@ export async function saveDocument(doc, env, target) {
   const record = (path, { route, ...made }) => (prepared
     ? registeredWithRecipe(bridge, path, originPath, register, prepared, { file: { ...encode, ...made }, route, maskKeys, provenance: recipe.provenance })
     : registered(bridge, path, originPath, register));
+  // Over a file that was saved, with its recipe: a file of the photo as `record`'s are, but
+  // that the main process brings its record up to date, and says so (`catalog`).
+  const overSaved = async (edit, made) => {
+    const { doc: stored = null, reason = null } = await prepared ?? {};
+    const saved = await overwritten({
+      ...edit,
+      from: { path: pixelPath, metadataPath: metadataPath === pixelPath ? null : metadataPath, version: from.version },
+      recipe: recipeOf(stored, { file: encode, route: made.route, maskKeys, provenance: recipe?.provenance }),
+    }, made);
+    if (!saved.catalog) return saved;
+    // Out of the library meanwhile, it has none, and the library no word of why.
+    return { ...saved, recipe: (stored && saved.catalog.edit_recipe) || { stored: false, reason } };
+  };
   if (slices) {
     return await saveSlices({
       doc, layout, slices, output, plan, planOf, picture, pixelPath, version, metadataPath, encode, grade, record, limit, trace,
@@ -202,24 +223,26 @@ export async function saveDocument(doc, env, target) {
   // The main process, where it can: the photo's own pixels, colours and metadata. Not where
   // another program wrote the file meanwhile: the edit is of the picture on screen. Nor for a
   // new file of a width or a long edge held to a smaller picture's size (heldToPicture): the
-  // main process cuts the whole file, larger than asked. Overwrite is the photo at its own
-  // size whatever was asked.
-  const sharp = !overwrite && heldToPicture(doc, plan) ? null : sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality });
+  // main process cuts the whole file, larger than asked. Over the photo it is the photo at
+  // its own size whatever was asked.
+  const sharp = !overPhoto && heldToPicture(doc, plan) ? null : sharpArgsOf(plan, { api: bridge, pixelPath, metadataPath, grade, quality: encode.quality });
   if (sharp && await isAsLoaded(bridge, pixelPath, version)) {
-    // No canvas where that fails: the canvas has less of the photo (its colours in sRGB,
-    // the metadata the catalog knows), and an overwrite has no other copy.
+    // Over the photo no canvas where that fails: the canvas has less of the photo (its colours
+    // in sRGB, the metadata the catalog knows), and an overwrite has no other copy.
     const made = { width: null, height: null, route: "sharp", encode, smaller: null };
-    if (overwrite) return await overwritten({ transform: sharp.transform, quality: sharp.quality }, made);
+    const over = { transform: sharp.transform, quality: sharp.quality };
+    if (overPhoto) return await overwritten(over, made);
     let written = false;
     let saved = null;
     try {
+      if (from) return await overSaved(over, made);
       saved = await bridge.processAndSave({
         sourcePath: pixelPath, savePath, ...output, ...sharp.transform, quality: sharp.quality,
         ...(sharp.metadataPath ? { metadataPath: sharp.metadataPath } : null),
       });
       written = true;
     } catch (nativeError) {
-      if (nativeError?.spaceError) throw nativeError;
+      if (nativeError?.spaceError || nativeError instanceof OverwriteRefused) throw nativeError;
       console.error("[saveImage] Native sharp save failed, falling back to canvas:", nativeError);
     }
     if (written) {
@@ -234,7 +257,7 @@ export async function saveDocument(doc, env, target) {
   // with less of it; a new file is, and says so.
   if (!picture) throw new Error("Image not loaded");
   const fits = !plan.size || fitsCanvas(plan.size, limit);
-  if (overwrite && (picture.downsampled || !fits)) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
+  if (overPhoto && (picture.downsampled || !fits)) throw new Error(overwrite.tooLargeLabel ?? TOO_LARGE);
   const drawn = fits ? plan : fitted(planOf, plan.size, limit);
   const { executor, reason } = selectExecutor(drawn.need, { capabilities });
   if (!executor) throw new Error(`This edit cannot be drawn by this app (${reason})`);
@@ -248,7 +271,7 @@ export async function saveDocument(doc, env, target) {
   const size = { width: drawn.size.w, height: drawn.size.h };
   const made = { ...size, route: "canvas", encode, smaller, ...leftOut(pictures) };
   if (overwrite) {
-    const saved = await overwritten({ bytes, quality: encode.quality }, made);
+    const saved = await (from ? overSaved : overwritten)({ bytes, quality: encode.quality }, made);
     trace("written");
     return saved;
   }

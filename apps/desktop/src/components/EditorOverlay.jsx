@@ -85,6 +85,10 @@ import { useExportPresets } from "../exports/presets";
 import { useEditorSave } from "./editor/state/useEditorSave";
 import { useHeldOriginal } from "./editor/state/useHeldOriginal";
 import { filesOf, openingOf, useOpening } from "./editor/state/useOpening";
+import { useReopenedEdit } from "./editor/state/useReopenedEdit";
+import { openRecipe, toastOf, withCameraMissing } from "./editor/openRecipe";
+import { mockupById } from "./editor/mockups";
+import { skipIdsOf } from "./editor/textState";
 import { useCropTool } from "./editor/state/useCropTool";
 import { rememberedSlices, useSplitTool } from "./editor/state/useSplitTool";
 import { useSplitPicture } from "./editor/state/useSplitPicture";
@@ -115,7 +119,7 @@ import { LayerScope, keyPressesControl, keyboardFocused, ownsKeys, useLayer } fr
 import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
-import { renditionOf } from "../../shared/editRecipe.mjs";
+import { PHOTO_ID, SOURCE_ID, renditionOf } from "../../shared/editRecipe.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -185,14 +189,17 @@ function sizeOfSource(source) {
 }
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
-// it is Edited, and the crop panel's Reset goes back to its geometry.
+// it is Edited. The crop panel's Reset goes back to its geometry, and so does that of an
+// edit opened again.
 const createInitialSnapshot = () => ({ ...BASE_STATE });
 
 // The item the editor is opened on is the output: the file that is named, overwritten and
 // shown until there is a picture. The source is the photo that is edited, whose pixels, EXIF,
 // asset and depth are read: the same file, unless an output is edited again from its original.
+// Then `recipe` is what api.getEditRecipe answered of the output, which openRecipe.js says to
+// open so, and source the row of the answer's source.
 export default function EditorOverlay({
-  open, item: output, source = output, catalogKey = null, collections, sourceCollectionId, onAddToCollection, onClose, onSaveComplete, pushToast,
+  open, item: output, source = output, recipe: stored = null, catalogKey = null, collections, sourceCollectionId, onAddToCollection, onClose, onSaveComplete, pushToast,
 }) {
   const { t } = useTranslation("editor");
   // Opened from a folder, what the editor makes (a saved copy, split panels,
@@ -232,10 +239,10 @@ export default function EditorOverlay({
     edit, editRef, geometryRef, edited: editIsEdited, onItsWay,
     editorState, editorStateRef,
     layers, layersRef,
-    layout: editLayout, layoutRef, offBoard, offBoardRef,
-    depthFeather, depthFeatherRef, setDepthFeather,
-    history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef,
-    end: endEdit, seed: seedEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
+    layout: editLayout, layoutRef, offBoard,
+    depthFeather, setDepthFeather,
+    history, historyIndex, historyRef, historyIndexRef, baseSnapshotRef, untouchedRef, partsNow,
+    end: endEdit, seed: seedEdit, reopen: reopenEdit, setPhoto: setEditedPhoto, getProblems: getDocumentProblems, blobs,
     copyNodes, canCopy, getCopiedLayers, getCopiedOnBoard,
     mapHistory, apply: applyState, applyDoc: applyDocEdit, applyLayers, record: recordState, recordGeometry, commitCurrent,
     commitLayers, commitLayersCoalesced, resetPhotoLayers, flushLayerCommit, nudgeLayers, endNudge,
@@ -244,6 +251,12 @@ export default function EditorOverlay({
   } = useEditDocument(editorView, { envRef: layoutEnvRef, measureRef: layoutMeasureRef, fontsRef: layoutFontsRef });
   const [spacePressed, setSpacePressed] = useState(false);
   const [viewPanning, setViewPanning] = useState(false); // for the cursor, and what waits for its end
+  // The edit that is opened again, and how: once for each opening. Its tool shows it as it
+  // was saved, with the photo selected; a photo is opened to be cropped.
+  const recipe = useMemo(() => stored && withCameraMissing(stored, (id) => mockupById(id) !== null), [stored]);
+  const opened = useMemo(() => openRecipe(recipe, { capabilities: api.capabilities, from: "original" }), [recipe]);
+  const firstTool = !recipe ? "crop" : opened.inSplit ? "split" : "inspect";
+  const firstSelected = () => new Set(firstTool === "inspect" ? [PHOTO_ID] : []);
   const [tool, setTool] = useState("crop");
   // The tools that edit layers on the composed canvas, and the one they are locked in
   // (editorTools.js): what is mounted on the stage, and what the keys, the layers panel and
@@ -303,7 +316,6 @@ export default function EditorOverlay({
     }),
   });
   const awaitingRawSource = open && isRaw && rawEditSource === undefined;
-  const awaitingSource = awaitingHd || awaitingRawSource;
   const lutAvailable = api.can("lut");
   // What belongs to the photo for as long as it is open goes by this, not by the picture
   // there is of it: a RAW can have another by and by.
@@ -313,7 +325,7 @@ export default function EditorOverlay({
   // until then the last tool would still be current: a RAW opened after a
   // session that ended in the LUT tool asked for Apple's render at once, and
   // opened on it when that came back before its HD. Reopened, or on the next
-  // photo, the editor is on Crop from the first render.
+  // photo, the editor is on Crop (or on an edit's first tool) from the first render.
   const toolOwner = open ? openingKey : null;
   const [toolFor, setToolFor] = useState(toolOwner);
   // Keep the prompt and job poller through tool switches, but never touch
@@ -322,7 +334,8 @@ export default function EditorOverlay({
   if (toolFor !== toolOwner) {
     setUsedRepaint(false);
     setToolFor(toolOwner);
-    setTool("crop");
+    setTool(firstTool);
+    setSelectedIds(firstSelected());
   } else if (tool === "ai" && !usedRepaint) {
     setUsedRepaint(true);
   }
@@ -352,15 +365,18 @@ export default function EditorOverlay({
   // another photo, or once the editor is closed.
   const frameTurns = useTurns(toolOwner);
   // The LUT tool grades a RAW on its own render of it (useLutSource): once
-  // the tool is opened on a RAW, that render stands in for the picture.
-  const lutSource = useLutSource({ open, active: tool === "lut", item: source, isRaw, available: lutAvailable });
+  // the tool is opened on a RAW, that render stands in for the picture. An edit
+  // saved on it is opened on it, and waits for it.
+  const neutral = recipe?.doc.sources[SOURCE_ID].rendition === "raw-neutral";
+  const lutSource = useLutSource({ open, opening: openingKey, active: tool === "lut", item: source, isRaw, available: lutAvailable, neutral });
+  const awaitingSource = awaitingHd || awaitingRawSource || (neutral && lutSource.rendering);
   const sourcePath = awaitingSource ? null : (isRaw
     ? (lutSource.sourceOverride || rawEditSource?.path || rawHdPath || source?.image_preview_path || source?.preview_path)
     : source?.image_path) || source?.image_preview_path || source?.raw_preview_path || null;
   // Once the photo is overwritten its pixels are read from the copy held of it
   // as it was (pixelPath). sourcePath goes on saying which picture is open: that
   // one is in memory, and changing it would load it again.
-  const original = useHeldOriginal(toolOwner);
+  const original = useHeldOriginal(toolOwner, { reopens: !!recipe });
   const { originPath, outputPath, pixelPath } = filesOf({ output, source, sourcePath, copyPath: original.copyPath });
   // Image load lives in its own hook.
   const { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion } = useEditorImage({
@@ -373,6 +389,7 @@ export default function EditorOverlay({
   // Scene depth: how near each part of the photo is, for layers that go behind
   // something. One field per picture, worked out by a model (Depth Anything V2).
   const rendition = useRendition({ open: open && depthAvailable(), sourcePath });
+  const depth = useSceneDepth({ open, itemKey: openingKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
   const {
     field: depthField,
     generating: depthGenerating,
@@ -383,7 +400,7 @@ export default function EditorOverlay({
     compute: handleComputeDepth,
     clear: handleClearDepth,
     adopting: depthAdopting,
-  } = useSceneDepth({ open, itemKey: openingKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
+  } = depth;
 
   // Decoded sticker images for the layer renderer — the editor core's: layers
   // carry stickers whether or not the sticker feature is present.
@@ -399,7 +416,8 @@ export default function EditorOverlay({
   // The pictures the stage's layers are drawn from (R5's plan 4.1, 4.2): the editor's,
   // kept from one tool to the next (G17) as LayerCanvas comes and goes, the stickers' from
   // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
-  // unmounted: in the next task, so that StrictMode's mounting it again keeps them.
+  // unmounted: in the next task, so that StrictMode's mounting it again keeps them. And
+  // before anything of another opening is drawn: two documents have layers of the same ids.
   // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
   // zoom.
   const layerCompositorRef = useRef(null);
@@ -409,6 +427,7 @@ export default function EditorOverlay({
     if (!open) layerCompositor.release();
   }, [open, layerCompositor]);
   useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
+  useLayoutEffect(() => () => layerCompositor.dispose(), [toolOwner, layerCompositor]);
   // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
   // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
   // it draws them; once the text is no longer typed in, from the document again.
@@ -609,14 +628,14 @@ export default function EditorOverlay({
   const editBegun = useOpening({
     open, opening: openingKey, sourcePath,
     begin() {
-      setTool("crop");
+      setTool(firstTool);
       setCompareState(null);
       zoomSliderFromRef.current = null; // a slider drag cut off by closing does not carry over
       bgLiveRef.current = false;
       carriedCrop.end();
       endEdit();
       setArtboardView(IDENTITY_VIEW_TRANSFORM); // review F7: don't carry a stale fit across photos
-      setSelectedIds(new Set());
+      setSelectedIds(firstSelected());
     },
   });
   // Whether the remembered split folder is there, asked once for each opening.
@@ -696,9 +715,23 @@ export default function EditorOverlay({
   useEffect(() => {
     if (!editBegun || !transformedPreview || !placement || baseSnapshotRef.current) return;
     // The slices it opens with: the panels' ratio last picked (useSplitTool).
-    seedEdit(createInitialSnapshot(), { ...editedPhoto(), slices: rememberedSlices() });
+    const photo = { ...editedPhoto(), slices: rememberedSlices() };
+    if (recipe) reopen(photo);
+    else seedEdit(createInitialSnapshot(), photo);
     carriedCrop.begin(previewSource);
   }, [editBegun, placement, transformedPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The edit that was saved, on the photo as it is by now.
+  function reopen(photo) {
+    const { says, resetsCrop } = openRecipe(recipe, { capabilities: api.capabilities, from: "original", size: photo.s1 });
+    skipIdsOf(recipe.doc);
+    reopenEdit(recipe.doc, photo, { resetsCrop });
+    resetViewToFit(); // the view was fitted to the photo with nothing done to it
+    const isOnItsPicture = recipe.doc.sources[SOURCE_ID].rendition === editedRendition().rendition;
+    reopened.begin({ isAsSaved: !resetsCrop && recipe.lut?.state !== "changed" && isOnItsPicture });
+    const toast = toastOf(says, t);
+    if (toast) pushToast?.(toast);
+  }
 
   // Another rendition of it (useOpening), in the commit that shows it, as useCarriedCrop does.
   useLayoutEffect(() => {
@@ -1020,13 +1053,13 @@ export default function EditorOverlay({
   // The crop panel's Reset, of what is set there. The margins, the split and the LUT are
   // other tools' to clear.
   function handleReset() {
-    if (!baseSnapshotRef.current) return;
+    if (!untouchedRef.current) return;
     // A wheel pan or the zoom slider still going is its own step first, or the undo of the
     // reset would not bring it back.
     flushWheelCommit?.();
     flushZoomSlider();
     const now = editorStateRef.current;
-    const next = withGeometryOf(now, baseSnapshotRef.current);
+    const next = withGeometryOf(now, untouchedRef.current);
     // With nothing to reset only the zoom goes back. recordState would compare with the
     // current step, which can differ in what Reset leaves alone.
     if (next === now) setCropView({ zoom: 1 });
@@ -1048,7 +1081,7 @@ export default function EditorOverlay({
       doc,
       env: {
         layout: layoutRef.current,
-        depth: { [sid]: depthField },
+        depth: { [sid]: reopened.depthForSave },
         blobs: holdBlobs(blobs, boardOf(doc).children),
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
@@ -1062,14 +1095,18 @@ export default function EditorOverlay({
   };
   // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the
   // photo the save draws: one asked as large as the photo's own size, or larger, is that size.
-  const savedScaleNow = () => savedScaleOf(editRef.current.doc, layoutRef.current, sizeOfSource(sourceImageRef.current));
   const savedScale = savedScaleOf(edit.doc, editLayout, sizeOfSource(sourceImage));
-  const savedEditNow = () => ({
+  // Of the parts of an edit (useEditDocument's partsNow), the one there is or as it was opened.
+  const savedOf = ({ doc, ...parts }) => ({
     ...savedEdit({
-      state: editorStateRef.current, layers: layersRef.current, depthFeather: depthFeatherRef.current, layout: layoutRef.current, offBoard: offBoardRef.current,
-      exportScale: savedScaleNow(), lutRevision: lutTool.versionOf(editorStateRef.current.lut?.id),
+      ...parts, exportScale: savedScaleOf(doc, parts.layout, sizeOfSource(sourceImageRef.current)), lutRevision: lutTool.versionOf(parts.state.lut?.id),
     }),
-    depthField,
+    depthField, rendition: recipe && editedRendition().rendition,
+  });
+  const reopened = useReopenedEdit({
+    recipe, opened, original, doc: edit.doc, partsNow, depth, rendition, luts: lutTool, envRef: layoutEnvRef,
+    settle: (options) => layoutSettleRef.current(options), // what the edit is drawn with (useLayoutEnv, below)
+    savedOf, pushToast, t,
   });
   const {
     saving, choosing, executeSaveRef, offersOverwrite, canOverwrite, overwriteReason, hasChanges, handleSaveAs, handleOverwrite, handleSave,
@@ -1077,27 +1114,30 @@ export default function EditorOverlay({
   } = useEditorSave({
     preset,
     output, outputPath,
-    outputVersion: sourceVersion, // the picture on screen is of that file
+    outputVersion: recipe ? recipe.output.version : sourceVersion, // the picture on screen is of that file
+    copyOf: opened.inSplit ? originPath : outputPath, // a panel's copy is one of the photo
+    again: recipe && { version: recipe.source.version, quality: recipe.recipe.file.quality, overwriteReason: reopened.overwriteReason },
+    keptBack: reopened.keptBack,
     source, originPath, sourceVersion,
     original,
     shownEdit: {
       ...savedEdit({ state: editorState, layers, depthFeather, layout: editLayout, offBoard, exportScale: savedScale, lutRevision: lutTool.versionOf(editorState.lut?.id) }),
-      depthField,
+      depthField, rendition: recipe && editedRendition().rendition,
     },
     exportNative: isNativeScale(savedScale),
     buildSave,
-    savedEdit: savedEditNow,
+    savedEdit: () => savedOf(partsNow()),
     canSave: () => loadState === "ready" && !!normalizedCrop,
     onSaveComplete,
     pushToast,
     t,
     joinFolder: folderJoin.joinFolder,
-    // What the edit is drawn with comes first (useLayoutEnv, below).
-    settle: (options) => layoutSettleRef.current(options),
+    // What the edit is drawn with comes first.
+    settle: reopened.settle,
   });
 
   const splitExport = useSplitExport({
-    preset, originPath, original, ready: saveReady, writeSlices, buildSave,
+    preset, keepsBoth: opened.inSplit, originPath, original, ready: saveReady, writeSlices, buildSave,
     getWindows: () => splitToolRef.current.windows,
     pushToast, t,
     // No path: App refreshes the gallery; the split hook raises its own toast.
@@ -2165,12 +2205,13 @@ export default function EditorOverlay({
                   panel={panel}
                   artboard={artboardProps}
                   image={{
-                    lut: editorState.lut,
+                    lut: editBegun ? editorState.lut : null,
                     hasLut: lutAvailable,
                     onCrop: (button) => openToolFrom("crop", button),
                     onLut: (button) => openToolFrom("lut", button),
                     depth: {
                       hasSceneDepth: !!depthField,
+                      depthDue: reopened.lacksDepth,
                       depthGenerating,
                       depthError,
                       onComputeDepth: rendition ? handleComputeDepth : null,

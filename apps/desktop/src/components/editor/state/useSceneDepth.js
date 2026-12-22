@@ -93,13 +93,14 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
 
   const renditionKey = rendition?.renditionKey ?? null;
   const keyNow = renditionKey && depthStoreKey({ renditionKey, modelKey: modelKey ?? UNNAMED_MODEL });
+  const cleared = !!dismissed && dismissed.itemKey === itemKey;
   const field = pickDepthField({
     get: store.get,
     visit,
     renditionKey,
     modelKey: modelKey ?? UNNAMED_MODEL,
     s1: rendition?.s1 ?? null,
-    dismissed: !!dismissed && dismissed.itemKey === itemKey,
+    dismissed: cleared,
   });
   const status = depthStatus(store.get(keyNow));
 
@@ -193,6 +194,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
 
   return {
     field,
+    cleared, // by the user, or for them (clear), and not made since
     generating: status.generating,
     error: (message?.itemKey === itemKey && message?.text) || status.error,
     modelKey,
