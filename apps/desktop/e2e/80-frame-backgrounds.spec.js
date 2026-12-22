@@ -11,7 +11,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor, openEditorOn, openTool } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, openTool, atCiWindow } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 
 const SRC_W = 1600, SRC_H = 1000;
@@ -486,11 +486,12 @@ test.describe("Frame backgrounds made from the photo", () => {
   // FIX in the frame tool, as it opens.
   async function openPlain() {
     await clearToasts();
-    await backdoor("closeEditor");
-    await backdoor("openEditor", FIX);
-    await waitForEditor(window, { preview: true });
-    await backdoor("setTool", "frame");
+    // Wait for unmount before opening the same file again. Otherwise React
+    // can batch the two updates and keep the previous test's border.
+    await closeEditor(window);
+    await openEditorOn(window, FIX, "frame");
     await expect(border()).toBeVisible();
+    await expect(border()).toHaveValue("0");
   }
   async function slide(slider, value) {
     await slider.fill(String(value));
@@ -616,15 +617,22 @@ test.describe("Frame backgrounds made from the photo", () => {
     await expect.poll(() => onStage(0.5, -0.02)).toEqual(WHITE);
   });
 
-  test("the inner border's colour: a drag in the picker is one step, and a swatch another", async () => {
+  test("the inner border's colour: a drag in the picker is one step, and a swatch another", () => atCiWindow({ app, window }, async () => {
     await openPlain();
     await setMargin("Top", 10);
     await slide(border(), 100);
     const swatch = window.getByTitle("Border color", { exact: true });
     const picker = window.getByTestId("color-picker-popover");
     const colour = async () => (await state()).canvasPhoto?.innerBorderColor ?? null;
+    // Reproduce a partly scrolled frame panel on a short screen. The colour
+    // square fit here on Windows, but the row of presets fell below the window.
+    await swatch.evaluate((button) => {
+      const panel = button.closest(".overflow-y-auto");
+      panel.scrollBy({ top: button.getBoundingClientRect().top - (innerHeight - 176), behavior: "instant" });
+    });
     await swatch.click();
     await expect(picker).toBeVisible();
+    await expect(picker).toBeInViewport({ ratio: 1 });
     await expect(window.getByTestId("color-picker-opacity-slider")).toHaveCount(0); // it is drawn opaque
     const before = await steps();
     // Over the square above the hue strip, to its bright saturated corner.
@@ -656,7 +664,7 @@ test.describe("Frame backgrounds made from the photo", () => {
     await backdoor("undo");
     await expect.poll(colour).toBeNull();
     await expect.poll(() => onStage(0.5, -0.025)).toEqual(BLACK);
-  });
+  }));
 
   test("the inner border presets: a black line around a white border's photo, a gold one over a black bar", async () => {
     await openPlain();

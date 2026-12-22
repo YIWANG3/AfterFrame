@@ -645,6 +645,9 @@ test("27: Escape while an IME composes over the line above an empty last one giv
   await withText("BASE");
   await startTyping();
   await ctx.window.keyboard.press("Enter");
+  // Let the draft with its new line finish rendering before changing the
+  // selection and starting the IME's own edit.
+  await settled();
   // The first line and its break, up to the caret on the empty one.
   await editBox().evaluate((el) => {
     const selection = getSelection();

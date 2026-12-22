@@ -284,7 +284,7 @@ export default function ColorPickerPopover({
   const [hsv, setHsv] = useState({ h: hueRef.current, s: initial.s, v: initial.v });
   const [hexDraft, setHexDraft] = useState(effectiveColor.replace("#", "").toUpperCase());
   const [localOpacity, setLocalOpacity] = useState(effectiveOpacity);
-  const [pos, setPos] = useState(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
 
   const opacity = !showOpacity ? 1 : effectiveOpacity != null ? effectiveOpacity : localOpacity;
 
@@ -319,14 +319,12 @@ export default function ColorPickerPopover({
     setHexDraft(effectiveColor.replace("#", "").toUpperCase());
   }, [effectiveColor]);
 
-  // Position near anchor — try left of, then right of, then above, then below.
-  // Pick the first candidate that fits entirely in the viewport. Fall back to
-  // clamping if none fit (very small viewport).
+  // Measure the mounted picker before paint. The preset rows, gradient
+  // controls and opacity slider all affect how much room it needs.
   useLayoutEffect(() => {
-    if (!anchorEl) return;
+    if (!anchorEl || !popoverRef.current) return;
     const rect = anchorEl.getBoundingClientRect();
-    const popW = 240;
-    const popH = (isGradient ? (multiStop ? 430 : 400) : 310) - (showOpacity ? 0 : 24);
+    const { width: popW, height: popH } = popoverRef.current.getBoundingClientRect();
     const m = 8; // viewport margin
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -345,7 +343,7 @@ export default function ColorPickerPopover({
       c.top >= m && c.top + popH <= vh - m;
     let chosen = candidates.find(fits);
     if (!chosen) {
-      // Clamp the "left of anchor" candidate as fallback
+      // Clamp the first candidate to the viewport.
       const c = candidates[0];
       chosen = {
         left: Math.max(m, Math.min(vw - popW - m, c.left)),
@@ -353,7 +351,7 @@ export default function ColorPickerPopover({
       };
     }
     setPos(chosen);
-  }, [anchorEl, isGradient, multiStop, showOpacity]);
+  }, [anchorEl, isGradient, multiStop, showOpacity, showTabs, presets?.length]);
 
   // A layer (ui/layers.js): Escape closes the picker and not the editor, the
   // collage or the dialog it opened from, and their keys (the editor's
@@ -446,7 +444,7 @@ export default function ColorPickerPopover({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isGradient, activeStop]);
 
-  if (!pos) return null;
+  if (!anchorEl) return null;
 
   return createPortal(
     <div
