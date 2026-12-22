@@ -240,13 +240,15 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
   const statesFor = memoizedBy();
 
   /** The v1 state. Its turns and mirrors are the orientation's: a mirror left to right,
-   *  then quarter turns. */
+   *  then quarter turns. `overflow` is there, and true, only where the crop may leave the
+   *  photo (an agent's): what is shown of it is cut where it is. It is read, never
+   *  written: geometryOf says of a state that is written whether its crop still may. */
   function state(doc) {
     const { geometry } = photoOf(doc);
     const { canvas, lut } = slotsOf(doc);
     return statesFor([geometry, canvas, lut], () => {
       const { normalizedCrop: _box, ...read } = legacyFromGeometry(geometry);
-      return { ...read, crop: geometry.crop, canvas, lut };
+      return { ...read, crop: geometry.crop, canvas, lut, ...(geometry.overflow ? { overflow: true } : null) };
     });
   }
 
@@ -254,10 +256,17 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
 
   // `head` below is the document of the history's current entry, if there is one yet.
 
-  function geometryOf(given, { geometry }, head) {
-    const read = geometryFromLegacy(given);
-    const made = cropEquals(read.crop, geometry.crop) ? { ...read, crop: geometry.crop } : read;
+  // A crop an agent has out past the photo (`overflow`) stays where it is, and may, for as
+  // long as it is that box at that angle: the document's, the head's, or that of the one a
+  // drag began on. Any other is a tool's, which are all inside the photo. Carried over to
+  // another rendition it is still the one it was.
+  function geometryOf(given, doc, head, { carried, from }) {
+    const { geometry } = photoOf(doc);
     const own = head && photoOf(head).geometry;
+    const read = geometryFromLegacy(given);
+    const mayLeave = (known) => !!known?.overflow && known.angle === read.angle && cropEquals(known.crop, read.crop);
+    const overflow = carried ? geometry.overflow : [geometry, own, from && photoOf(from).geometry].some(mayLeave);
+    const made = { ...read, overflow, ...(cropEquals(read.crop, geometry.crop) ? { crop: geometry.crop } : null) };
     return own && valueEquals(own, made) ? own : made;
   }
 
@@ -278,7 +287,7 @@ export function createTransition({ s1, blobs, env, layOut = layOutColoured, from
    *  the state it began with again and again (useCropTool). */
   function writeState(doc, given, head = null, { carried = false, from = null } = {}) {
     const cameraPad = carried ? (out) => turned(out, doc, head) : (out, at = doc) => turned(cameraPadOf(out, at, head), doc, head);
-    const out = setGeometry(doc, geometryOf(given, photoOf(doc), head));
+    const out = setGeometry(doc, geometryOf(given, doc, head, { carried, from }));
     const was = slotsOf(doc);
     if (given.canvas === was.canvas && given.lut === was.lut) return cameraPad(out, doc, head);
 

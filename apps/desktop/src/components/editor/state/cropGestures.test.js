@@ -607,6 +607,21 @@ describe("another rendition of the photo", () => {
     }
   });
 
+  // No one has touched it: over the same of the picture it is out as far as it was.
+  it("a crop that may leave the photo (an agent's) is not held inside it", () => {
+    for (const freeAngle of [0, 5]) {
+      const state = { ...BASE_STATE, freeAngle, crop: { cx: 0.25, cy: 0.65, w: 0.7, h: 0.9 }, overflow: true };
+      expect(carryCrop(state, JPEG, { width: 2200, height: 1460 }, true)).toBe(state);
+      const { crop, ...rest } = carryCrop(state, JPEG, RENDER, true);
+      const by = (RENDER.width / RENDER.height) / (JPEG.width / JPEG.height);
+      expect([crop.cx, crop.w]).toEqual([0.25, 0.7]);
+      expect(crop.cy).toBeCloseTo(0.5 + 0.15 * by, 12);
+      expect(crop.h).toBeCloseTo(0.9 * by, 12);
+      expect({ ...rest, crop: state.crop }).toEqual(state);
+      expect(carryCrop({ ...state, overflow: false }, JPEG, RENDER, true).crop).not.toEqual(crop);
+    }
+  });
+
   it("the photo turned is not another one", () => {
     const turned = { ...square, quarterTurns: 1 };
     expect(carryCrop(turned, JPEG, JPEG, true)).toBe(turned);

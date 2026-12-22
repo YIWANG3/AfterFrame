@@ -234,7 +234,8 @@ function shapeChange(from, to, first) {
 // The state with its crop over the same of the picture in another rendition of it,
 // whose preview is `to` and not `from` (neither turned): a RAW's own render can be of
 // another shape than the camera's JPEG, and fractions of the one are not those of the
-// other.
+// other. It is held inside the photo, but one that may leave it (`overflow`, an agent's),
+// which no one has touched.
 export function carryCrop(state, from, to, first) {
   const was = turnedSize(state, from);
   const preview = turnedSize(state, to);
@@ -246,7 +247,7 @@ export function carryCrop(state, from, to, first) {
     crop = { cx: 0.5 + (cx - 0.5) * x, cy: 0.5 + (cy - 0.5) * y, w: w * x, h: h * y };
   }
   // Of the same shape too: at an angle it can still reach past the edge.
-  crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
+  if (!state.overflow) crop = settle({ crop, zoom: 1, angle: state.freeAngle }, preview).crop;
   return crop === state.crop ? state : { ...state, crop };
 }
 

@@ -140,6 +140,59 @@ describe("the beginning", () => {
   });
 });
 
+// An agent's crop out past the photo: what the crop tool has not touched stays there, and
+// every step is a sound document (the plan of RC1, P1-C2).
+describe("a crop that may leave the photo", () => {
+  const OUT = { cx: 0.25, cy: 0.65, w: 0.7, h: 0.9 };
+  beforeEach(() => {
+    h.command((doc) => patchPhoto(doc, { geometry: { ...photoOf(doc).geometry, crop: OUT, overflow: true } }));
+    expect(h.problems).toEqual([]);
+  });
+
+  it("stays through what the other tools do, live and as steps, undone and done again", () => {
+    const pad = { top: 0, right: 0, bottom: 0.2, left: 0 };
+    h.apply({ ...h.state, lut: LUT });
+    h.commitCurrent();
+    h.record({ ...h.state, canvas: { ...h.state.canvas, pad } });
+    h.commitLayers([text("a")]);
+    h.command((doc) => setExportScale(doc, { mode: "long-edge", px: 800 }));
+    h.undo();
+    h.redo();
+    h.recordGeometry(turnGeometry(geometryOf(h.live), 1));
+    h.recordGeometry(mirrorGeometry(geometryOf(h.live), "h"));
+    expect(h.steps).toHaveLength(8);
+    for (const { doc } of h.steps.slice(1)) {
+      expect(photoOf(doc).geometry.overflow).toBe(true);
+      expect(validateDoc(doc)).toEqual([]);
+    }
+    expect(h.problems).toEqual([]);
+  });
+
+  it("is the user's once it is moved, and is what it was where the drag comes back", () => {
+    const [before, from] = [cloneState(h.state), h.live.doc];
+    h.apply({ ...before, crop: { cx: 0.4, cy: 0.55, w: 0.7, h: 0.9 } }, { from });
+    expect(geometryOf(h.live).overflow).toBe(false);
+    h.apply(before, { from, stash: false });
+    h.commitCurrent();
+    expect(docEquals(h.live.doc, from)).toBe(true);
+    expect(h.steps).toHaveLength(2); // no step of its own
+    h.record({ ...before, crop: { cx: 0.4, cy: 0.55, w: 0.7, h: 0.9 } });
+    expect(geometryOf(h.live).overflow).toBe(false);
+    h.undo();
+    expect(geometryOf(h.live)).toMatchObject({ crop: OUT, overflow: true });
+    expect(h.problems).toEqual([]);
+  });
+
+  it("is carried over to a rendition of another shape as it is", () => {
+    const sizes = [{ width: 1100, height: 732 }, { width: 1100, height: 825 }, true];
+    h.setPhoto({ s1: { w: 4400, h: 3300 }, source: { assetId: 1, path: "/b.jpg" } });
+    h.mapHistory((state) => carryCrop(state, ...sizes), carriedNodes(...sizes));
+    h.apply(carryCrop(h.state, ...sizes), { carried: true });
+    expect(geometryOf(h.live).overflow).toBe(true);
+    for (const doc of everyDoc()) expect(validateDoc(doc)).toEqual([]);
+  });
+});
+
 describe("another rendition of the photo", () => {
   it("of the same shape is only another source", () => {
     h.commitLayers([text("a")]);
