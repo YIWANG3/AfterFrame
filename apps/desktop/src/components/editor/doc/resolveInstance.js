@@ -24,7 +24,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer, withStoredF
 import { boundWords, exifFields, exifOf, inFont, logoImage, logoNeed, naturalSize, profileOf } from "./bindings";
 import { PX_PER_R, nodeSize, placedCentre } from "./boxes";
 import { scaledNodeSizes } from "./nodeSizes";
-import { logoPicture, logoRefOfPicture, pictureFromTemplate } from "./pictures";
+import { isHandwriting, logoPicture, logoRefOfPicture, pictureFromTemplate } from "./pictures";
 
 const RESOLVERS = new Map([[BUILTIN_FRAME_FORMAT, resolveBuiltin], [USER_FRAME_FORMAT, resolveUser]]);
 const BANDS = ["top", "right", "bottom", "left"];
@@ -99,7 +99,10 @@ export function instanceNeeds(node, component, { driver, sids }, env) {
       if (saved.type === "overlay") return;
       if (saved.type !== "sticker") text(saved, userWords(saved, override, ctx), override);
       else if (saved.logoRef) logo(logoPicture(saved.logoRef), override);
-      else needs.stickers.push(pictureFromTemplate(saved).source);
+      else {
+        const picture = pictureFromTemplate(saved);
+        if (!isHandwriting(picture)) needs.stickers.push(picture.source);
+      }
     });
   }
   return needs;

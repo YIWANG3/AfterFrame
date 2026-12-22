@@ -15,7 +15,7 @@ import { mockupBodyPad, mockupLayout, mockupOutputScale } from "../render/mockup
 import { isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
 import { boundWords, exifOf, inFont, logoImage, logoNeed, naturalSize } from "./bindings";
 import { boxAbout, boxOf, boxOfRect, nodeSize, placedCentre } from "./boxes";
-import { logoRefOfPicture } from "./pictures";
+import { isHandwriting, logoRefOfPicture } from "./pictures";
 import { projectAttached } from "./projectLayers";
 import { instanceNeeds, resolveInstance } from "./resolveInstance";
 
@@ -34,9 +34,11 @@ export const cameraOf = (layout) => layout.camera ?? null;
 
 /** The shape { w, h } of a picture that is neither a photo nor a logo (a sticker's): of
  *  the picture as decoded (env.pictureSize), and while there is none, the `natural` it
- *  was put there with, which is a hint (3.5). The layout's, the stage's and what is
- *  written back of a size go by it. */
-export const pictureShapeOf = (node, env) => env?.pictureSize?.(node.source) ?? node.natural;
+ *  was put there with, which is a hint (3.5). Handwriting's is its `natural` whatever is
+ *  decoded: that is the size of its ink, which is what is drawn, and its source is the
+ *  file the ink was cut out of. The layout's, the stage's and what is written back of a
+ *  size go by it. */
+export const pictureShapeOf = (node, env) => (isHandwriting(node) ? null : env?.pictureSize?.(node.source)) ?? node.natural;
 
 /**
  * @param {object} doc  as normalizeDoc gives it, and validateDoc has nothing against.
@@ -417,7 +419,7 @@ export function needsResources(doc, env) {
     } else if (node.type === "image") {
       const logoRef = logoRefOfPicture(node);
       if (logoRef) addLogo(logoNeed(logoRef, env, context.sidOf(node.source.bind)));
-      else if (["blob", "library", "file", "asset"].includes(node.source?.kind)) addSticker(node.source);
+      else if (["blob", "library", "file", "asset"].includes(node.source?.kind) && !isHandwriting(node)) addSticker(node.source); // for its shape
     } else if (node.type === "instance") {
       const needs = instanceNeeds(node, context.component(node), context.ids, env);
       needs.logos.forEach(addLogo);
@@ -434,7 +436,8 @@ export function needsResources(doc, env) {
 
 // ── Its key ──────────────────────────────────────────────────────────────────
 
-// What of a node has no say in where anything is.
+// What of a node has no say in where anything is. Of how a picture was generated, only
+// whether it is handwriting has one (pictureShapeOf): layoutKey says that.
 const NOT_LAID_OUT = new Set([
   "name", "locked", "opacity", "blend", "occlusion", "style", "process", "adjustments", "masks", "sourceVersions", "matte", "generation", "pixels",
 ]);
@@ -443,9 +446,11 @@ const NOT_LAID_OUT = new Set([
  *  same layout. With the ids: the boxes go by them. */
 export function layoutKey(doc, env) {
   const [board] = doc.artboards;
-  const laidOut = (node) => Object.fromEntries(Object.entries(node)
-    .filter(([field]) => !NOT_LAID_OUT.has(field))
-    .map(([field, value]) => [field, field === "children" ? value.map(laidOut) : value]));
+  const laidOut = (node) => Object.fromEntries([
+    ...Object.entries(node).filter(([field]) => !NOT_LAID_OUT.has(field))
+      .map(([field, value]) => [field, field === "children" ? value.map(laidOut) : value]),
+    ...(isHandwriting(node) ? [["handwriting", true]] : []),
+  ]);
   const shapes = Object.fromEntries(Object.entries(doc.sources).map(([sid, source]) => [sid, source.s1Aspect]));
   return stableHash({
     size: board.size, scale: board.export.scale, driver: board.driver, derivedFill: isSampledFill(board.fill),
