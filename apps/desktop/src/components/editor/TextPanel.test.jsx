@@ -151,8 +151,10 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
     const sticker = hookHost(StickerLayerInspector, { layer: shown, update, hasSceneDepth: false });
     elementsOf(sticker.tree).find((el) => el.type === PaintRow).props.onUpdate(patch);
   };
-  const read = async () => {
-    matte.waiting.splice(0).forEach((resolve) => resolve({}));
+  // The ink cut out of the generation, as large as the layer says it is.
+  const INK = { width: HANDWRITING.naturalWidth, height: HANDWRITING.naturalHeight };
+  const read = async (ink = INK) => {
+    matte.waiting.splice(0).forEach((resolve) => resolve(ink));
     await new Promise((resolve) => { setTimeout(resolve); });
     edits.flushLayerCommit();
   };
@@ -180,6 +182,14 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
     const { x, scale } = layer("h");
     await read();
     expect(layer("h")).toMatchObject({ x, scale, stickerPath: "data:solid,#ff0000,100" });
+  });
+
+  it("comes with the size of the ink it is of", async () => {
+    pick({ color: "#ff0000" });
+    await read({ width: 640, height: 480 });
+    expect(layer("h")).toMatchObject({ stickerPath: "data:solid,#ff0000,100", naturalWidth: 640, naturalHeight: 480 });
+    edits.undo();
+    expect(layer("h")).toEqual(HANDWRITING);
   });
 
   it("is nothing for a layer that is deleted by then", async () => {
