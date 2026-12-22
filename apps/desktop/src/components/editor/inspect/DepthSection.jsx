@@ -43,9 +43,18 @@ export default function DepthSection({
   onResetDepthModel,
 }) {
   const { t } = useTranslation("editor");
+  const clear = hasSceneDepth || depthDue ? (
+    <button
+      type="button"
+      onClick={onClearDepth}
+      className="text-[10px] text-muted2 hover:text-text"
+    >
+      {t("text.clear")}
+    </button>
+  ) : null;
   if (!canMakeDepth()) {
     return (
-      <Section label={t("text.depth.title")}>
+      <Section label={t("text.depth.title")} action={clear}>
         <div className="w-full rounded-md border border-border/40 bg-app px-3 py-2 text-left text-[11px] leading-snug text-muted2">
           {t(LOCKED_HINT_KEY, { ns: "common" })}
         </div>
@@ -54,17 +63,7 @@ export default function DepthSection({
   }
   const custom = !!depthModel?.isCustom;
   return (
-    <Section label={t("text.depth.title")} action={
-      hasSceneDepth || depthDue ? (
-        <button
-          type="button"
-          onClick={onClearDepth}
-          className="text-[10px] text-muted2 hover:text-text"
-        >
-          {t("text.clear")}
-        </button>
-      ) : null
-    }>
+    <Section label={t("text.depth.title")} action={clear}>
       {depthError && (
         <div className="mb-2 rounded-md bg-[rgb(var(--error-color)/0.08)] px-2 py-1 text-[10px] text-[rgb(var(--error-color))]">
           {depthError}

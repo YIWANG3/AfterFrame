@@ -1,14 +1,20 @@
 // A file the editor or an agent saves has its recipe in the library: the document it was
 // made of, for it to be edited again from its original. Here what the app leaves in the
 // catalog and in edit-assets by each way of saving, and what is said where it leaves none.
+// Then the way back: such a file is opened on its original with that edit on it, as E, the
+// lightbox's pencil and the menu do by themselves, and is written over or saved beside.
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait } = require("./helpers/app");
+const {
+  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, callToolOk, importAndWait, expectSoundDocument, lacks,
+} = require("./helpers/app");
+const { clickLightboxControl } = require("./helpers/lightbox");
 const { sqlite } = require("./helpers/sqlite");
+const { writeGradient } = require("./helpers/parity");
 const { fingerprintOf } = require("../electron/editRecipes");
 
 const [WIDTH, HEIGHT] = [1200, 800];
@@ -19,6 +25,12 @@ let dir;
 const call = (name, ...args) => ctx.window.evaluate(([n, a]) => window.__afterframeTest[n](...a), [name, args]);
 const assetOf = (file) => ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p).then((detail) => detail?.asset_id ?? null), file);
 const inDir = (name) => path.join(dir, name);
+
+// What the library lists of it.
+async function libraryRow(name) {
+  const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 100 }));
+  return rows.find(({ image_path: file }) => file === inDir(name));
+}
 
 // The photo and the recipe an output has in the catalog, null for one with none.
 async function rowOf(file) {
@@ -60,20 +72,135 @@ async function saveAs(name) {
   return toast;
 }
 
+const editorButton = (name) => ctx.window.locator("[data-layer='editor']").getByRole("button", { name, exact: true });
+const overwriteButton = () => editorButton("Overwrite");
+const question = () => ctx.window.locator("[data-layer='confirm']");
+const toastWith = (hasText) => ctx.window.getByTestId("toast-card").filter({ hasText });
+const cardOf = (name) => ctx.window.locator(`[data-gallery-item='true'][data-image-path$='${name}']`);
+const rendered = async () => {
+  await call("waitForRender");
+  return call("getState");
+};
+// The artboard without what another opening of it may have otherwise: which file a picture is
+// (its own on this computer, or the library's of it), and the panels' ratio, which is the last
+// one picked where it has none.
+const PICTURES = ["blob", "file", "library", "asset"];
+const contentsOf = ({ artboards: [board] }) => JSON.parse(JSON.stringify({ ...board, slices: null },
+  (key, value) => (PICTURES.includes(value?.kind) ? "a picture" : key === "rawPath" ? undefined : value)));
+
+// Until an edit that was opened is there, and it is known whether there is anything new in it.
+async function opened() {
+  await expect(ctx.window.getByRole("button", { name: /^Save As…$/ })).toBeVisible({ timeout: 15_000 });
+  await waitForEditor(ctx.window, { preview: true });
+  return rendered();
+}
+
+// The app's own ways in, of a photo in the grid: each opens what is the default for it.
+const PRESS = {
+  async E(name) {
+    await cardOf(name).click();
+    await ctx.window.keyboard.press("e");
+  },
+  async menu(name) {
+    await cardOf(name).click({ button: "right" });
+    await ctx.window.getByText("Edit…", { exact: true }).click();
+  },
+  async pencil(name) {
+    await cardOf(name).dblclick();
+    await clickLightboxControl(ctx.window, ctx.window.locator("[data-layer='lightbox']").getByRole("button", { name: /^Edit/, includeHidden: true }));
+  },
+};
+async function press(name, way = "E") {
+  await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [await assetOf(inDir(name))] });
+  await expect(cardOf(name)).toBeVisible({ timeout: 10_000 });
+  await dismissToasts(ctx.window); // the app says that an agent showed it
+  await PRESS[way](name);
+  return opened();
+}
+
+// The Inspector's two buttons, by what they call.
+async function openFrom(name, from) {
+  await dismissToasts(ctx.window);
+  const did = await call("openEditor", await libraryRow(name), { from });
+  await opened();
+  return did;
+}
+
+async function overwrite() {
+  await dismissToasts(ctx.window);
+  await overwriteButton().click();
+  // Asked once while the photo is open.
+  await expect.poll(async () => (await question().count()) || (await toastWith(/^Saved/).count())).toBeGreaterThan(0);
+  const asked = await question().count();
+  const words = asked ? await question().innerText() : null;
+  if (asked) await question().getByRole("button", { name: "Overwrite" }).click();
+  await expect(toastWith(/^Saved/)).toHaveCount(1, { timeout: 30_000 });
+  await expect(overwriteButton()).toBeDisabled();
+  return words;
+}
+
+// By the modal's own provider for tests, which writes the words on this computer.
+async function addHandwriting(words) {
+  const before = (await rendered()).layers.length;
+  await ctx.window.getByTitle("AI handwriting").click();
+  await ctx.window.getByTestId("handwriting-text-input").fill(words);
+  await ctx.window.getByTestId("handwriting-generate").click();
+  await expect(ctx.window.getByTestId("handwriting-candidate-0")).toBeVisible({ timeout: 30_000 });
+  await ctx.window.getByTestId("handwriting-add").click();
+  await expect.poll(async () => (await rendered()).layers.length).toBe(before + 1);
+}
+
+const bytesOf = (name) => fs.readFileSync(inDir(name));
+const textsOf = ({ layers }) => layers.map(({ text }) => text);
+const says = (words) => expect(toastWith(words)).toHaveCount(1);
+const saysNothing = () => expect(ctx.window.getByTestId("toast-card")).toHaveCount(0);
+// Greyed for good, whatever is edited, and why.
+async function expectNoOverwrite(why) {
+  await call("addTextLayer", "another");
+  expect(textsOf(await rendered())).toContain("another");
+  await expect(overwriteButton()).toBeDisabled();
+  await expect(overwriteButton()).toHaveAttribute("title", why);
+  await call("undo");
+}
+
+// `name` beside the photo it is made of, with `edit` on that (loadRecipe's), and closed.
+async function saveEditOf(photo, name, edit) {
+  await openPhoto(photo);
+  await waitForEditor(ctx.window, { preview: true });
+  await call("loadRecipe", edit);
+  await saveAs(name);
+  await closeEditor(ctx.window);
+  return rowOf(inDir(name));
+}
+async function turnRight() {
+  const { quarterTurns } = await rendered();
+  await openTool(ctx.window, "crop");
+  await ctx.window.getByRole("button", { name: "90° R" }).click();
+  await expect.poll(async () => (await rendered()).quarterTurns).toBe((quarterTurns + 1) % 4);
+}
+const TEXT = (text) => ({ geometry: CUT, layers: [{ type: "text", text, x: 0.5, y: 0.5 }] });
+
 async function openPhoto(name) {
-  const rows = await ctx.window.evaluate(() => window.mediaWorkspace.browseImages({ status: "all", limit: 50 }));
-  await openEditorOn(ctx.window, rows.find(({ image_path: file }) => path.basename(file) === name));
+  await dismissToasts(ctx.window);
+  await openEditorOn(ctx.window, await libraryRow(name));
   await waitForEditor(ctx.window);
 }
 
 test.beforeAll(async () => {
   ctx = await launchApp({ testName: "edit-recipe", catalogFixture: "empty" });
-  dir = path.join(ctx.userDataDir, "photos");
+  dir = path.join(fs.realpathSync.native(ctx.userDataDir), "photos");
   fs.mkdirSync(dir);
   for (const [name, background] of [["harbour.jpg", "#286eaa"], ["removed.jpg", "#aa6e28"]]) {
     await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background } }).jpeg().toFile(inDir(name));
   }
+  // No part of these is another part. One each, for what is done to a photo in a test.
+  await writeGradient(inDir("gradient.png"), { width: WIDTH, height: HEIGHT });
+  for (const name of ["pier", "quay", "cliff", "marsh", "dunes", "inlet", "cove", "bay", "reef"]) {
+    await sharp(inDir("gradient.png")).withMetadata().jpeg({ quality: 95 }).toFile(inDir(`${name}.jpg`));
+  }
+  fs.rmSync(inDir("gradient.png"));
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+  await ctx.window.evaluate(() => window.mediaWorkspace.updateAiPreferences({ kind: "add", provider: { id: "p_mock", type: "mock", name: "Mock (local)" } }));
   // Beside the photos, and no photo of the library.
   await sharp({ create: { width: 64, height: 48, channels: 4, background: "#ffcc00" } }).png().toFile(inDir("star.png"));
 });
@@ -140,4 +267,355 @@ test("a photo that has left the library is saved without one, and the app says s
   await call("loadRecipe", { geometry: { quarter_turns: 1 } });
   await expect(await saveAs("of-removed.jpg")).toContainText("it can’t be edited from the original later.");
   expect(await rowOf(inDir("of-removed.jpg"))).toBeNull();
+});
+
+// ── Opened again ─────────────────────────────────────────────────────────────
+
+test("a saved file is opened with its edit on its original, and written over as Save As writes it", async () => {
+  test.setTimeout(180_000);
+  await openPhoto("pier.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await call("loadRecipe", { geometry: CUT, layers: [{ type: "text", text: "first", x: 0.5, y: 0.5 }] });
+  await openTool(ctx.window, "text");
+  await addHandwriting("ink");
+  await openTool(ctx.window, "frame");
+  await call("applyFramePreset", "bar-id");
+  await expect.poll(async () => (await rendered()).canvasPad?.bottom ?? 0).toBeGreaterThan(0);
+  const was = await call("getDocument");
+  await saveAs("pier-post.jpg");
+  await closeEditor(ctx.window);
+  const saved = await rowOf(inDir("pier-post.jpg"));
+  const sourceBytes = bytesOf("pier.jpg");
+
+  // As it was saved: the finished picture, nothing edited and nothing to overwrite with.
+  const first = await press("pier-post.jpg");
+  expect(first).toMatchObject({ tool: "inspect", panel: "image" });
+  await expect(ctx.window.locator(".editor-header-title")).toContainText("pier-post.jpg");
+  await expect(ctx.window.locator(".editor-header-title")).not.toContainText("Edited");
+  const now = await call("getDocument");
+  expect(contentsOf(now)).toEqual(contentsOf(was));
+  expect(now.sources.s1).toMatchObject({ assetId: saved.source, path: inDir("pier.jpg") });
+  await call("saveAs", inDir("pier-again.jpg")); // waits until all it is drawn with has come
+  await expect(overwriteButton()).toBeDisabled();
+  await expect(ctx.window.getByTestId("toast-card").filter({ hasNotText: /^Saved/ })).toHaveCount(0);
+
+  // A text added is another than the one there.
+  await call("addTextLayer", "second");
+  expect((await rendered()).layers.map(({ text }) => text)).toEqual(expect.arrayContaining(["first", "second"]));
+  expect(new Set((await rendered()).layers.map(({ id }) => id)).size).toBe((await rendered()).layers.length);
+  await call("undo");
+  await expect(overwriteButton()).toBeDisabled();
+
+  // Another crop, over the file: what a new file has of it.
+  await call("setAspect", "1:1");
+  await expect(overwriteButton()).toBeEnabled();
+  await saveAs("pier-square.jpg");
+  expect(await overwrite()).toContain("This version is replaced. The original stays as it is.");
+  expect(bytesOf("pier-post.jpg").equals(bytesOf("pier-square.jpg"))).toBe(true);
+  expect(bytesOf("pier.jpg").equals(sourceBytes)).toBe(true);
+  const over = await rowOf(inDir("pier-post.jpg"));
+  expect(over.id).toBe(saved.id);
+  await expectSound(over, inDir("pier-post.jpg"), inDir("pier.jpg"));
+  expect(over.recipe.doc).not.toEqual(saved.recipe.doc);
+
+  // Asked once. Back to what it was saved with, it is an edit like another, never the file put back.
+  await call("undo");
+  expect(await overwrite()).toBeNull();
+  expect(contentsOf((await rowOf(inDir("pier-post.jpg"))).recipe.doc)).toEqual(contentsOf(saved.recipe.doc));
+  await expectSoundDocument(ctx.window);
+  await closeEditor(ctx.window);
+});
+
+test("E, the pencil and the menu open it on its original, and a file changed by itself as it is", async () => {
+  test.setTimeout(180_000);
+  const saved = await saveEditOf("quay.jpg", "quay-post.jpg", TEXT("again"));
+  for (const way of Object.keys(PRESS)) {
+    expect(textsOf(await press("quay-post.jpg", way)), way).toEqual(["again"]);
+    await expect(overwriteButton()).toBeDisabled();
+    await saysNothing();
+    await closeEditor(ctx.window);
+    if (way === "pencil") await ctx.window.keyboard.press("Escape");
+  }
+  // The original is a photo like any other, and so is the file where that is asked for.
+  expect(textsOf(await press("quay.jpg"))).toEqual([]);
+  await closeEditor(ctx.window);
+  expect(await openFrom("quay-post.jpg", "file")).toEqual({ opened: true, editing: "file", reason: null });
+  expect(textsOf(await rendered())).toEqual([]);
+
+  // Written over as it is, it keeps what it was made of and is that no more.
+  await turnRight();
+  expect(await overwrite()).not.toContain("The original stays as it is.");
+  await closeEditor(ctx.window);
+  expect(await rowOf(inDir("quay-post.jpg"))).toEqual(saved);
+  expect(textsOf(await press("quay-post.jpg"))).toEqual([]);
+  await saysNothing();
+  await closeEditor(ctx.window);
+
+  expect(await openFrom("quay-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null });
+  await says("Later changes to this file aren’t in this edit. You can only use Save As.");
+  expect(textsOf(await rendered())).toEqual(["again"]);
+  await expectNoOverwrite("This file was changed later. Use Save As.");
+  await saveAs("quay-other.jpg");
+  await expectSound(await rowOf(inDir("quay-other.jpg")), inDir("quay-other.jpg"), inDir("quay.jpg"));
+  await closeEditor(ctx.window);
+});
+
+test("the original written over since: the file opens as it is, and from it only a new file is saved", async () => {
+  test.setTimeout(120_000);
+  await saveEditOf("cliff.jpg", "cliff-post.jpg", TEXT("before"));
+  await press("cliff.jpg");
+  await turnRight();
+  await overwrite();
+  await closeEditor(ctx.window);
+
+  expect(textsOf(await press("cliff-post.jpg"))).toEqual([]);
+  await says("Opened this file: the original changed since.");
+  await closeEditor(ctx.window);
+
+  expect(await openFrom("cliff-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null });
+  const toast = toastWith("The original changed since. This edit is on the current one; you can only use Save As.");
+  await expect(toast).toHaveCount(1);
+  await expect(toast).toContainText("The original has another shape. The crop was reset.");
+  const now = await rendered();
+  expect(textsOf(now)).toEqual(["before"]);
+  expect(now.crop).toMatchObject({ w: 1, h: 1 });
+  await expectNoOverwrite("The original changed since. Use Save As.");
+  await saveAs("cliff-new.jpg");
+  expect(await sharp(inDir("cliff-new.jpg")).metadata()).toMatchObject({ width: HEIGHT, height: WIDTH });
+  await expectSound(await rowOf(inDir("cliff-new.jpg")), inDir("cliff-new.jpg"), inDir("cliff.jpg"));
+  await closeEditor(ctx.window);
+});
+
+test("a recipe of a newer version opens only the file, and stays when that is written over", async () => {
+  test.setTimeout(120_000);
+  const { id } = await saveEditOf("dunes.jpg", "dunes-post.jpg", TEXT("newer"));
+  const catalog = path.join(ctx.catalogDir, "catalog.sqlite3");
+  sqlite(catalog, `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.v', 99) WHERE parent_asset_id = '${id}';`);
+  const newer = await rowOf(inDir("dunes-post.jpg"));
+  expect(newer.recipe.v).toBe(99);
+
+  expect(textsOf(await press("dunes-post.jpg"))).toEqual([]);
+  await says("Opened this file: it was saved by a newer AfterFrame.");
+  await call("addTextLayer", "on the file");
+  await overwrite();
+  await closeEditor(ctx.window);
+  expect(await openFrom("dunes-post.jpg", "original")).toEqual({ opened: true, editing: "file", reason: "newer" });
+  await closeEditor(ctx.window);
+  expect(await rowOf(inDir("dunes-post.jpg"))).toEqual(newer);
+});
+
+test("a panel of a split opens in Split, and its set is exported beside the one there is", async () => {
+  test.setTimeout(120_000);
+  await openPhoto("marsh.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await call("addTextLayer", "across");
+  await rendered();
+  const panels = (await call("exportSplit", null, true)).map((panel) => panel.path);
+  await closeEditor(ctx.window);
+  const folder = path.join(dir, "marsh_split");
+  expect(panels.map((file) => path.dirname(file))).toEqual(panels.map(() => folder));
+  const before = panels.map((file) => fs.readFileSync(file));
+
+  const first = await press(path.join("marsh_split", path.basename(panels[0])));
+  expect(first.tool).toBe("split");
+  expect(textsOf(first)).toEqual(["across"]);
+  await expect.poll(async () => (await call("getSplitState")).windows?.length).toBe(panels.length);
+  await expectNoOverwrite("This is one panel of a split. Export the panels again, or use Save As.");
+  await call("addTextLayer", "and more");
+  await rendered();
+  await ctx.window.getByTestId("split-export").click();
+  await expect.poll(async () => (await call("lastSplitExport"))?.paths?.length ?? 0, { timeout: 30_000 }).toBe(panels.length);
+  await expect(question()).toHaveCount(0);
+  const { paths } = await call("lastSplitExport");
+  expect(paths).toEqual(panels.map((file) => path.join(dir, "marsh_split 2", path.basename(file))));
+  expect(panels.every((file, i) => fs.readFileSync(file).equals(before[i]))).toBe(true);
+  for (const [index, file] of paths.entries()) {
+    const row = await rowOf(file);
+    await expectSound(row, file, inDir("marsh.jpg"));
+    expect(row.recipe.file.slice).toEqual({ index, count: paths.length });
+  }
+  await closeEditor(ctx.window);
+});
+
+test("Save As offers a name of its own, and never writes over the original", async () => {
+  test.setTimeout(120_000);
+  await saveEditOf("inlet.jpg", "inlet_edited.jpg", TEXT("once"));
+  await press("inlet_edited.jpg");
+  const offered = async (filePath) => {
+    await dismissToasts(ctx.window);
+    await ctx.app.evaluate(({ dialog }, answer) => {
+      dialog.showSaveDialog = async (...args) => {
+        globalThis.offeredPath = args.at(-1).defaultPath;
+        return { canceled: !answer, filePath: answer ?? "" };
+      };
+    }, filePath);
+    await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
+    await expect.poll(() => ctx.app.evaluate(() => globalThis.offeredPath)).toBeTruthy();
+    return ctx.app.evaluate(() => {
+      const was = globalThis.offeredPath;
+      globalThis.offeredPath = null;
+      return was;
+    });
+  };
+  expect(await offered(null)).toBe(inDir("inlet_edited 2.jpg"));
+  const original = bytesOf("inlet.jpg");
+  await offered(inDir("inlet.jpg"));
+  await says("That’s the original. Choose another name.");
+  expect(bytesOf("inlet.jpg").equals(original)).toBe(true);
+  await saveAs("inlet_edited 2.jpg");
+  expect(await offered(null)).toBe(inDir("inlet_edited 3.jpg"));
+  await closeEditor(ctx.window);
+});
+
+test("the author's name in its frame, changed in the profile since, is something to write over it with", async () => {
+  test.setTimeout(120_000);
+  const setAuthor = (author) => ctx.window.evaluate((name) => window.mediaWorkspace.saveWatermarkProfile({ author: name }), author);
+  const nameIn = async () => {
+    const { artboardLayers, layers } = await rendered();
+    return layers.find(({ id }) => id === artboardLayers.find(({ kind }) => kind === "own")?.id)?.text;
+  };
+  await setAuthor("Ada Lovelace");
+  try {
+    await openPhoto("cove.jpg");
+    await waitForEditor(ctx.window, { preview: true });
+    await openTool(ctx.window, "frame");
+    await call("applyFramePreset", "bar-id");
+    await ctx.window.locator('[data-token="author"]').click();
+    await expect.poll(nameIn).toBe("Ada Lovelace");
+    await saveAs("cove-post.jpg");
+    await closeEditor(ctx.window);
+
+    await press("cove-post.jpg");
+    await openTool(ctx.window, "frame");
+    await expect.poll(nameIn).toBe("Ada Lovelace");
+    await expect(overwriteButton()).toBeDisabled();
+    // The profile is read again as the Frame tool is taken up again.
+    await setAuthor("Grace Hopper");
+    await openTool(ctx.window, "text");
+    await openTool(ctx.window, "frame");
+    await expect.poll(nameIn).toBe("Grace Hopper");
+    const before = bytesOf("cove-post.jpg");
+    await expect(overwriteButton()).toBeEnabled();
+    await overwrite();
+    expect(bytesOf("cove-post.jpg").equals(before)).toBe(false);
+    await closeEditor(ctx.window);
+
+    // Changed while it was closed: as soon as it is open.
+    await setAuthor("Ada Lovelace");
+    await press("cove-post.jpg");
+    await expect.poll(nameIn).toBe("Ada Lovelace");
+    await closeEditor(ctx.window);
+  } finally {
+    await setAuthor("");
+  }
+});
+
+// ── With a depth, and with a LUT ─────────────────────────────────────────────
+
+const depthButton = (name) => ctx.window.getByRole("button", { name });
+const sticker = async (color) => `data:image/png;base64,${(await sharp({ create: { width: 64, height: 64, channels: 4, background: color } }).png().toBuffer()).toString("base64")}`;
+// A sticker over most of the photo, half way into its depth.
+async function putHalfWay() {
+  await call("setTestLayers", [{
+    id: "behind", type: "sticker", stickerPath: await sticker("#ff0000"), naturalWidth: 64, naturalHeight: 64,
+    scale: 0.6, x: 0.5, y: 0.5, rotation: 0, opacity: 100, zPosition: 0.5,
+  }]);
+  expect((await rendered()).layers).toHaveLength(1);
+}
+
+test("what was saved with the depth cleared is in front of the photo when it is opened again", async () => {
+  test.setTimeout(120_000);
+  await openPhoto("bay.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await putHalfWay();
+  if (!lacks("depth")) {
+    // Near on the right: half of the sticker is behind it.
+    const ramp = Buffer.from(Array.from({ length: 64 * 64 }, (_, i) => (i % 64) * 4));
+    await call("loadTestDepth", `data:image/png;base64,${(await sharp(ramp, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer()).toString("base64")}`);
+    await openTool(ctx.window, "image");
+    await expect(depthButton(/Depth ready/)).toBeVisible();
+    await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
+    await expect(depthButton(/Generate scene depth/)).toBeVisible();
+  }
+  await saveAs("bay-post.jpg");
+  expect((await rowOf(inDir("bay-post.jpg"))).recipe.render.maskKeys).toBeNull();
+  await closeEditor(ctx.window);
+
+  await press("bay-post.jpg");
+  await expect(overwriteButton()).toBeDisabled();
+  await expect(depthButton(/Depth ready/)).toHaveCount(0);
+  await saveAs("bay-again.jpg");
+  expect(bytesOf("bay-again.jpg").equals(bytesOf("bay-post.jpg"))).toBe(true);
+  await closeEditor(ctx.window);
+});
+
+test("what was saved behind the subject has the depth made for it as it is opened again", async () => {
+  test.skip(process.platform !== "darwin" || lacks("depth"), "Depth inference needs macOS (Core ML) and a build with compute-depth");
+  test.setTimeout(240_000);
+  await openPhoto("reef.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await putHalfWay();
+  await openTool(ctx.window, "image");
+  await depthButton(/Generate scene depth/).click();
+  await expect(depthButton(/Depth ready/)).toBeVisible({ timeout: 90_000 });
+  await saveAs("reef-post.jpg");
+  expect((await rowOf(inDir("reef-post.jpg"))).recipe.render.maskKeys).not.toBeNull();
+  await closeEditor(ctx.window);
+  // Nothing of it is kept on this computer.
+  fs.rmSync(path.join(ctx.userDataDir, "depth-cache"), { recursive: true, force: true });
+
+  await press("reef-post.jpg");
+  await saveAs("reef-again.jpg"); // waits for it
+  await expect(depthButton(/Depth ready/)).toBeVisible();
+  expect(bytesOf("reef-again.jpg").equals(bytesOf("reef-post.jpg"))).toBe(true);
+  await expect(overwriteButton()).toBeDisabled();
+  // Another picture without it.
+  await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
+  await expect(overwriteButton()).toBeEnabled();
+  await overwrite();
+  expect(bytesOf("reef-post.jpg").equals(bytesOf("reef-again.jpg"))).toBe(false);
+  await closeEditor(ctx.window);
+});
+
+test("a LUT is on the photo again, and while it is missing nothing is saved with it", async () => {
+  test.skip(process.platform !== "darwin", "the LUT tool is macOS-only for now");
+  test.setTimeout(120_000);
+  const pack = path.join(ctx.userDataDir, "Recipe pack");
+  fs.mkdirSync(pack);
+  // Red and blue change places.
+  fs.writeFileSync(path.join(pack, "Swap.cube"), ["LUT_3D_SIZE 2", ...[0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((red) => `${b} ${g} ${red}`)))].join("\n"));
+  const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+  expect(imported).toHaveLength(1);
+  const graded = () => expect.poll(async () => (await call("getLutState")).gradedReady, { timeout: 15_000 }).toBe(true);
+
+  await openPhoto("harbour.jpg");
+  await waitForEditor(ctx.window, { preview: true });
+  await openTool(ctx.window, "lut");
+  await call("refreshLuts");
+  const cell = ctx.window.locator("[data-lut-cell][data-lut-group-key*='|'][data-lut-name='Swap']");
+  await cell.click();
+  await graded();
+  await saveAs("harbour-lut.jpg");
+  const { lut } = await call("getLutState");
+  await closeEditor(ctx.window);
+
+  await press("harbour-lut.jpg");
+  expect((await call("getLutState")).lut).toMatchObject({ id: lut.id, strength: lut.strength });
+  await graded();
+  await expect(overwriteButton()).toBeDisabled();
+  await saveAs("harbour-lut-again.jpg");
+  expect(bytesOf("harbour-lut-again.jpg").equals(bytesOf("harbour-lut.jpg"))).toBe(true);
+  await closeEditor(ctx.window);
+
+  fs.rmSync(path.join(ctx.userDataDir, "afterframe", "luts"), { recursive: true, force: true });
+  await press("harbour-lut.jpg");
+  await says("This LUT is missing.");
+  await dismissToasts(ctx.window);
+  await ctx.window.getByRole("button", { name: /^Save As…$/ }).click();
+  await says("This LUT is missing.");
+  await openTool(ctx.window, "lut");
+  await ctx.window.getByRole("button", { name: "Remove the LUT" }).click();
+  await saveAs("harbour-plain.jpg");
+  expect((await rowOf(inDir("harbour-plain.jpg"))).recipe.doc.artboards[0].children[0].adjustments).toEqual([]);
+  await closeEditor(ctx.window);
 });
