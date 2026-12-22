@@ -16,6 +16,7 @@
 // There is no deadline: a late copy is late, and drawing it here instead would
 // wait for the same thing.
 
+import { testHooks } from "../../../testHooks";
 import { IN_MEMORY } from "./canvasHelpers";
 import { workerPool } from "./workerPool";
 
@@ -28,13 +29,6 @@ const readers = workerPool(
   { cap: READERS },
 );
 
-// How many copies a worker read (the e2e: a read went to a worker).
-let workerReads = 0;
-
-export function readsInWorker() {
-  return workerReads;
-}
-
 function canUseWorker() {
   return readers.available()
     && typeof Worker !== "undefined"
@@ -43,13 +37,14 @@ function canUseWorker() {
 }
 
 // The snapshot's pixels (RGBA), as an ArrayBuffer.
-async function readInWorker(bitmap) {
+async function readInWorker(bitmap, by) {
   const { buffer } = await readers.run({ bitmap }, [bitmap]);
-  workerReads += 1;
+  testHooks()?.readInWorker(by);
   return buffer;
 }
 
-export async function inMemoryCopy(source) {
+/** `by`: what `source` is read for, as the tests count the reads. */
+export async function inMemoryCopy(source, by = "other") {
   const { width, height } = source;
   const copy = document.createElement("canvas");
   copy.width = width;
@@ -57,7 +52,7 @@ export async function inMemoryCopy(source) {
   const ctx = copy.getContext("2d", IN_MEMORY);
   if (canUseWorker()) {
     try {
-      const buffer = await readInWorker(await createImageBitmap(source));
+      const buffer = await readInWorker(await createImageBitmap(source), by);
       ctx.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
       return copy;
     } catch (error) {

@@ -84,9 +84,7 @@ import { invalidateAnnotations } from "./components/annotation/annotationStore";
 import { invalidateTags } from "./components/annotation/tagStore";
 import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
-import { setCanvasAreaLimit } from "./components/editor/render/canvasLimit";
-import { setLayerCanvasLimit } from "./components/editor/render/layerCut";
-import { failNextDecode } from "./components/editor/state/useEditorImage";
+import { testHooks } from "./testHooks";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
 import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
 import { Z } from "./ui";
@@ -179,9 +177,7 @@ export default function App() {
     }
   }
   const workspace = useWorkspace({ dense, pushToast, onShowMissing: () => showMissingRef.current?.(), editorOpenRef });
-  // Fresh-closure handle for the test backdoor, whose effect must NOT depend on
-  // `workspace` (a new object each render) — re-running would clobber the
-  // methods EditorOverlay merges into window.__afterframeTest.
+  // The latest workspace, for what must not run again with each render's new object.
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   // Folders on disk: the tree the sidebar mirrors, asked again whenever the
@@ -477,33 +473,11 @@ export default function App() {
     }
   }
 
-  // Test backdoor — exposed to Playwright via window.__afterframeTest.
-  // Lets E2E specs open the editor with an arbitrary file path without
-  // needing a catalog seeded. Namespaced so collision risk is zero, and
-  // there's no UI affordance in production to discover/trigger it.
-  // Merged, never replaced: EditorOverlay installs its own methods on the
-  // same object, and child effects run before this one — assigning a fresh
-  // object here on the editorItem change would wipe them.
+  // The test api's own methods (openEditor, closeEditor …, src/testing/testApi.js): with the
+  // e2e launchers' flag only. They are merged into what EditorOverlay puts there: its effects
+  // run before this one.
   useEffect(() => {
-    Object.assign((window.__afterframeTest ??= {}), {
-      openEditor(pathOrItem) {
-        const item = typeof pathOrItem === "string"
-          ? { image_path: pathOrItem, stem: fileName(pathOrItem) }
-          : pathOrItem;
-        setEditorSourceId(workspaceRef.current.activeCollectionId || null);
-        setEditorItem(item);
-      },
-      closeEditor() { setEditorItem(null); },
-      getEditorOpen() { return !!editorItem; },
-      refresh() { return workspaceRef.current.refreshAll(); },
-      async setLocale(lng) { await i18n.changeLanguage(lng); await api.setLocale(lng); },
-      // Set before the editor opens, for its next load or save: the photo taken for one
-      // the full decode fails on, and the canvas's limit lowered (R2's question 4).
-      failNextDecode,
-      setCanvasAreaLimit,
-      // The area a text's or a sticker's picture is held to, until set back with null.
-      setLayerCanvasLimit,
-    });
+    testHooks()?.installApp({ editorItem, setEditorItem, setEditorSourceId, workspaceRef });
   }, [editorItem]);
   // The feature modules' library views: App holds each one's state for as
   // long as it runs (its useView hook, called by name), and the active one,

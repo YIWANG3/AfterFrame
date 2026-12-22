@@ -48,7 +48,7 @@ export async function photoRegionPng(source, { geometry, region = null }) {
   if (typeof source.decode === "function") await decodeWithin(source, "sticker");
   const canvas = renderPhotoRegion(source, plan);
   try {
-    const pngBytes = await encodeCanvas(canvas, "image/png");
+    const pngBytes = await encodeCanvas(canvas, "image/png", undefined, null, { by: "sticker" });
     return { pngBytes, width: plan.size.w, height: plan.size.h };
   } finally {
     releaseCanvasImage(canvas);

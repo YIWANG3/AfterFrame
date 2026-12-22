@@ -12,6 +12,7 @@
 // `rect`). Where the main process cannot, the canvas does (D9).
 
 import api from "../../../api";
+import { testHooks } from "../../../testHooks";
 import { exportFormatForTarget } from "../../../../shared/formats.mjs";
 import { boardOf, photoOf } from "../doc/commands";
 import { isNativeScale } from "../doc/layout";
@@ -30,14 +31,6 @@ const TOO_LARGE = "The photo is too large to be drawn at its full size";
 // How many times a plan drawn smaller is made again, each a little smaller, where its whole
 // pixels still come to more than the canvas's limit.
 const FIT_TRIES = 3;
-
-// The e2e backdoor's saveAs (editorTestApi) asks for the steps of its next save to be
-// logged. Twice on CI a save hung with not one of its own timers firing (55-personal-logos,
-// 2026-12-01): the last step logged says where.
-let nextSaveTrace = null;
-export function traceNextSave(log) {
-  nextSaveTrace = log;
-}
 
 // Is the file still the one the editor loaded? `version` is of that one (useEditorImage),
 // null where it isn't known.
@@ -110,7 +103,7 @@ async function registered(bridge, savePath, originPath, register) {
 export async function saveDocument(doc, env, target) {
   const {
     layout, sources = {}, depth = {}, blobs = null, pictures, grade: grader = () => null,
-    mockupImage = loadMockupImage, api: bridge = api, capabilities = bridge.capabilities ?? null, measure = null,
+    mockupImage = loadMockupImage, api: bridge = api, capabilities: declared = bridge.capabilities ?? null, measure = null,
     pictureSize,
   } = env;
   const { savePath, overwrite = null, register = "best-effort", slices = null } = target;
@@ -123,8 +116,10 @@ export async function saveDocument(doc, env, target) {
   };
   if (slices && overwrite) throw new RangeError("saveDocument: the slices are new files, not an overwrite");
 
-  const log = nextSaveTrace;
-  nextSaveTrace = null;
+  const capabilities = testHooks()?.capabilitiesFor(declared) ?? declared;
+  // The test api's saveAs asks for the steps of its save. Twice on CI a save hung with not
+  // one of its own timers firing (55-personal-logos, 2026-12-01): the last one says where.
+  const log = testHooks()?.takeSaveLog();
   const limit = takeCanvasLimit();
   const started = performance.now();
   const trace = (step) => log?.(`${step} +${Math.round(performance.now() - started)}ms`);

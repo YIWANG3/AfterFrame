@@ -6,8 +6,11 @@ vi.mock("../../../api", () => ({ default: api }));
 vi.mock("../render/canvasHelpers", () => ({ buildPreviewSource: (image) => image, releaseCanvasImage: () => {} }));
 
 import { effectHost } from "../../../testing/effectHost";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { overwriting } from "../../../utils/replacedFiles";
-import { failNextDecode, useEditorImage } from "./useEditorImage";
+import { useEditorImage } from "./useEditorImage";
+
+const hooks = testHooksInPlace();
 
 const settled = () => new Promise((resolve) => { setTimeout(resolve); });
 
@@ -91,7 +94,7 @@ describe("failNextDecode", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => "blob" })));
     vi.stubGlobal("createImageBitmap", vi.fn(async (_blob, size) => ({ width: size?.resizeWidth ?? 3000, height: size?.resizeHeight ?? 2000, close() {} })));
     vi.stubGlobal("document", { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) });
-    failNextDecode();
+    hooks().failNextDecode();
     const failed = effectHost(useEditorImage, { open: true, sourcePath: "/photos/big.jpg" });
     await settled();
     expect(failed.result.loadState).toBe("ready");

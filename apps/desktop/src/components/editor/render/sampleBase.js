@@ -311,7 +311,7 @@ function drawnBoard(board, photo, palette) {
 async function copyOf(canvas) {
   if (!canvas?.width) return null;
   try {
-    return isInMemory(canvas) ? copiedInMemory(canvas) : await inMemoryCopy(canvas);
+    return isInMemory(canvas) ? copiedInMemory(canvas) : await inMemoryCopy(canvas, "layout-samples");
   } catch (error) {
     console.warn("[sampleBase] a canvas could not be read:", error?.message || error);
     return null;

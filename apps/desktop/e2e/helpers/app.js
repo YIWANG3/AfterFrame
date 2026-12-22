@@ -118,6 +118,9 @@ const SEEDED_PEOPLE_CATALOG = path.resolve(__dirname, "..", "fixtures", "people-
  *   has mounted. Collapsed, so a spec written before there was one has the stage it was
  *   written for; null writes nothing (a first run, or a relaunch that must see what was
  *   remembered). AFTERFRAME_E2E_LAYERS_PANEL=open makes "open" the default.
+ * @param {boolean} [opts.testApi=true] - start the app with the flag that loads the test
+ *   back door, window.__afterframeTest (src/testHooks.js). false: as the user starts it,
+ *   without one (e2e/216).
  * @returns {Promise<{ app: import('playwright').ElectronApplication, window: import('playwright').Page, userDataDir: string }>}
  */
 // Each launch gets its own MCP port: the dev app holds the default 41706, and
@@ -229,7 +232,7 @@ const E2E_GPU = (() => {
 const GPU_ARGS = E2E_GPU === "software" ? ["--disable-gpu", "--disable-gpu-compositing"] : [];
 const LAUNCH_ARGS = [...DENSITY_ARGS, ...COLOR_ARGS, ...GPU_ARGS];
 
-async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL } = {}) {
+async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = false, catalogFixture = "default", prepareCatalog, reuseUserDataDir, keepCatalog = false, peopleModel = "none", petModel = "none", lightboxGpu = true, env: extraEnv = {}, layersPanel = DEFAULT_LAYERS_PANEL, testApi = true } = {}) {
   checkRenderer(path.resolve(__dirname, "../.."), process.env.AFTERFRAME_E2E_EXECUTABLE);
   if (layersPanel !== null && !LAYERS_PANEL_STATES.includes(layersPanel)) {
     throw new Error(`launchApp: layersPanel is "open", "collapsed" or null, not ${JSON.stringify(layersPanel)}`);
@@ -258,6 +261,8 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   };
   // Production tests must not accidentally attach to an inherited Vite URL.
   delete env.VITE_DEV_SERVER_URL;
+  if (testApi) env.AFTERFRAME_TEST_API = "1";
+  else delete env.AFTERFRAME_TEST_API;
   if (reuseUserDataDir) {
     delete env.MEDIA_WORKSPACE_CATALOG;
     delete env.AFTERFRAME_NO_DEFAULT_CATALOG;
@@ -328,7 +333,7 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   });
   const window = await app.firstWindow();
   captureAppLogs(app, window, testName);
-  await waitForAppMounted(window);
+  await waitForAppMounted(window, { testApi });
   if (E2E_GPU === "software") {
     const { gpu_compositing: compositing } = await app.evaluate(({ app: electronApp }) => electronApp.getGPUFeatureStatus());
     if (compositing !== "disabled_software") throw new Error(`AFTERFRAME_E2E_GPU=software: the launch composites "${compositing}", not "disabled_software"`);
@@ -380,12 +385,14 @@ async function atWindowSize({ app, window }, size, check) {
 // main are long ready. A spec's first 5 s expect or 10 s wait then spent all
 // its time on the launch: e2e/20, 30 and 59 failed that way (2026-10-14). So a
 // launch returns only once App has mounted (its first effect installs the
-// test backdoor), with the time a slow start needs.
+// test backdoor; without one, the page has its content), with the time a slow
+// start needs.
 const APP_MOUNT_TIMEOUT = 45_000;
-async function waitForAppMounted(window) {
+async function waitForAppMounted(window, { testApi }) {
   try {
     await window.waitForFunction(
-      () => typeof window.__afterframeTest?.openEditor === "function", null, { timeout: APP_MOUNT_TIMEOUT },
+      (backdoor) => (backdoor ? typeof window.__afterframeTest?.openEditor === "function" : document.getElementById("root")?.childElementCount > 0),
+      testApi, { timeout: APP_MOUNT_TIMEOUT },
     );
   } catch (err) {
     throw new Error(`The app's window did not mount within ${APP_MOUNT_TIMEOUT / 1000} s (see e2e/.artifacts/app-logs): ${err.message}`);

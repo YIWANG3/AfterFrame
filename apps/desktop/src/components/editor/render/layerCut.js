@@ -18,6 +18,7 @@
 // the whole picture would be, (x, y) further on. Moved by whole px, what is on it is what
 // the whole picture had there.
 
+import { testHooks } from "../../../testHooks";
 import { CANVAS_LIMIT, fitsCanvas } from "./canvasLimit";
 
 /** A layer whose part on the target is itself past what a canvas draws: nothing is saved.
@@ -30,18 +31,11 @@ export class LayerTooLarge extends Error {
   }
 }
 
-// The e2e backdoor's (window.__afterframeTest.setLayerCanvasLimit): the area a layer's
-// picture is held to, until it is set back with null, so that a spec need not make a
-// target of 268 million pixels to see a cut that does not fit.
-let lowered = null;
-
-export function setLayerCanvasLimit(area) {
-  if (area !== null && !(Number.isInteger(area) && area > 0)) throw new RangeError(`setLayerCanvasLimit: ${area} is no number of pixels`);
-  lowered = area === null ? null : { area, edge: CANVAS_LIMIT.edge };
+/** The limit a layer's picture goes by, { area, edge }: Chromium's, or a test's area. */
+export function layerCanvasLimit() {
+  const area = testHooks()?.layerCanvasArea() ?? null;
+  return area === null ? CANVAS_LIMIT : { area, edge: CANVAS_LIMIT.edge };
 }
-
-/** The limit a layer's picture goes by, { area, edge }: Chromium's, or the backdoor's. */
-export const layerCanvasLimit = () => lowered ?? CANVAS_LIMIT;
 
 /**
  * The part of a layer's picture to draw, where the whole of it is past what a canvas draws.

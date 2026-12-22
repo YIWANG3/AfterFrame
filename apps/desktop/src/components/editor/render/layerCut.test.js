@@ -1,13 +1,14 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { CANVAS_LIMIT } from "./canvasLimit";
-import { LayerTooLarge, isEmptyCut, layerCanvasLimit, layerCut, setLayerCanvasLimit } from "./layerCut";
+import { LayerTooLarge, isEmptyCut, layerCanvasLimit, layerCut } from "./layerCut";
 
 // A picture as large as the target or larger, about a place in the middle of the target.
 const TARGET = { width: 8000, height: 1536 };
 const PLACE = { x: 4000, y: 768, rotation: 0 };
 
 describe("the part of a layer's picture that is drawn", () => {
-  afterEach(() => setLayerCanvasLimit(null));
+  const hooks = testHooksInPlace();
 
   it("is all of it, as ever, where all of it fits", () => {
     expect(layerCut({ x: -32000, y: -300, width: 64000, height: 600 }, PLACE, TARGET)).toBe(null);
@@ -68,15 +69,15 @@ describe("the part of a layer's picture that is drawn", () => {
     expect(layerCut(huge, { x: 8000, y: 8000, rotation: 0 }, { width: 16000, height: 16000 })).toEqual({ x: 8003, y: 8003, width: 16002, height: 16002 });
   });
 
-  it("goes by Chromium's limit, or the area the backdoor lowers it to until it is set back", () => {
+  it("goes by Chromium's limit, or the area a test lowers it to until it is set back", () => {
     expect(layerCanvasLimit()).toEqual(CANVAS_LIMIT);
-    setLayerCanvasLimit(1_000_000);
+    hooks().setLayerCanvasLimit(1_000_000);
     expect(layerCanvasLimit()).toEqual({ area: 1_000_000, edge: 65535 });
     expect(() => layerCut({ x: -1000, y: -300, width: 2000, height: 600 }, PLACE, TARGET)).toThrow(LayerTooLarge);
     expect(layerCanvasLimit()).toEqual({ area: 1_000_000, edge: 65535 });
-    setLayerCanvasLimit(null);
+    hooks().setLayerCanvasLimit(null);
     expect(layerCanvasLimit()).toEqual(CANVAS_LIMIT);
     expect(layerCut({ x: -1000, y: -300, width: 2000, height: 600 }, PLACE, TARGET)).toBe(null);
-    for (const wrong of [0, -1, 2.5, "1000", undefined]) expect(() => setLayerCanvasLimit(wrong)).toThrow(RangeError);
+    for (const wrong of [0, -1, 2.5, "1000", undefined]) expect(() => hooks().setLayerCanvasLimit(wrong)).toThrow(RangeError);
   });
 });

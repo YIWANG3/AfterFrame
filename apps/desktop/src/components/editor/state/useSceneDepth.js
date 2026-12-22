@@ -6,6 +6,7 @@
 
 import api from "../../../api";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
 import { createDerivedStore } from "../derived/derivedStore";
 import { IN_MEMORY } from "../render/canvasHelpers";
@@ -30,7 +31,8 @@ export function depthAvailable() {
   return api.has("computeDepth") && api.can("depth");
 }
 
-async function decodeField(fieldPath) {
+/** A field out of a file (a path or a URL), on a canvas in memory. */
+export async function decodeField(fieldPath) {
   const img = new Image();
   img.crossOrigin = "anonymous";
   await new Promise((resolve, reject) => {
@@ -174,16 +176,6 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     }
   }
 
-  // A field out of a file, as if it had been worked out (the test backdoor).
-  async function adoptField(fieldPath) {
-    const about = latest.current;
-    const since = store.generation;
-    const adopted = depthFieldOf(await decodeField(fieldPath));
-    if (about.keyNow) store.put(about.keyNow, adopted, since);
-    store.put(depthLastKey(about.visit), adopted, since);
-    setDismissed(null);
-  }
-
   function setError(text) {
     setMessage(text ? { itemKey: latest.current.itemKey, text } : null);
   }
@@ -207,7 +199,8 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     mapVisible, setMapVisible,
     compute,
     clear,
-    adoptField,
     setError,
+    // What a test's own field is put in (testing/adoptDepthField.js).
+    ...(testHooks() && { adopting: { store, latest, setDismissed } }),
   };
 }

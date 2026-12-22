@@ -2,21 +2,20 @@
 // (layerCut.js). The rest of drawLayers is in drawLayers.test.js.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { drawLayersOnCanvas } from "./drawLayers";
 import { createDefaultLayer, createStickerLayer } from "../textState";
 import { recorder } from "./testing/recordingContext";
 import { CANVAS_LIMIT, fitsCanvas } from "./canvasLimit";
-import { LayerTooLarge, setLayerCanvasLimit } from "./layerCut";
+import { LayerTooLarge } from "./layerCut";
 import { shadowReach, stickerShadows } from "./layerShadows";
 
 // Past 65535 px a side or 268,435,456 in all a canvas draws nothing, and drawing from it
 // does not throw: a text or a sticker whose own picture was that large was missing from
 // the file, which was saved all the same. The recorder measures a character 0.55 em wide.
 describe("a text or a sticker whose picture is past what a canvas draws", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    setLayerCanvasLimit(null);
-  });
+  const hooks = testHooksInPlace();
+  afterEach(() => vi.unstubAllGlobals());
 
   // The layer drawn on a target W × H: the log, each canvas made at the size it was made
   // (c0 the target), the target's draws, and what it threw.
@@ -231,8 +230,8 @@ describe("a text or a sticker whose picture is past what a canvas draws", () => 
     expect(turned.made.size).toBe(0);
     expect(turned.onTarget).toEqual([]);
 
-    // A text, past a limit lowered to a million px (the e2e's backdoor): its target put back.
-    setLayerCanvasLimit(1_000_000);
+    // A text, past a limit lowered to a million px (a test's, createTestHooks.js): its target put back.
+    hooks().setLayerCanvasLimit(1_000_000);
     const text = drawn(red(), 8000, 1536);
     expect(text.error).toBeInstanceOf(LayerTooLarge);
     expect(text.error.cut).toEqual({ x: 31753, y: 0, width: 8003, height: 608 });

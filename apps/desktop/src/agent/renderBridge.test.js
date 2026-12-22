@@ -8,9 +8,10 @@
 // and 159-save-document's.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setCanvasAreaLimit } from "../components/editor/render/canvasLimit";
+import { testHooksInPlace } from "../testing/testHooksInPlace";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 
+const hooks = testHooksInPlace();
 const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null }));
 vi.mock("../api", () => ({
   default: {
@@ -159,7 +160,7 @@ describe("edit_asset's handler", () => {
     const reply = await edit({ ...RAW, canvas: { pad: { left: 50, right: 50 }, bg: "#ffffff" }, layers: [CAPTION] });
     expect(reply).toMatchObject({ route: "canvas", width: 65535, smaller: { w: 65535, h: reply.height } });
     expect(Math.abs(reply.height - (65535 * 800) / 81200)).toBeLessThanOrEqual(1);
-    setCanvasAreaLimit(400_000);
+    hooks().setCanvasAreaLimit(400_000);
     const limited = await edit({ ...RAW, layers: [CAPTION] });
     expect(limited.width * limited.height).toBeLessThanOrEqual(400_000);
     expect(limited.smaller).toEqual({ w: limited.width, h: limited.height });
@@ -229,7 +230,7 @@ describe("apply_frame's handler", () => {
   });
 
   it("past what a canvas draws: as large as one draws, and says it saved smaller", async () => {
-    setCanvasAreaLimit(400_000);
+    hooks().setCanvasAreaLimit(400_000);
     const reply = await frame(RAW);
     expect(reply.width * reply.height).toBeLessThanOrEqual(400_000);
     expect(reply).toMatchObject({ route: "canvas", smaller: { w: reply.width, h: reply.height } });

@@ -5,6 +5,7 @@
 // useFrameResources.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { testHooks } from "../../../testHooks";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
 import { labelledExif, prepareLogoNeed, setBrandLogo } from "../render/brandLogos";
@@ -37,11 +38,10 @@ export function useFrameTool({
   const [cellAspect, setCellAspect] = useState(0.8); // uniform thumb cell w/h, adapts to the photo
   const logoCacheRef = useRef(new Map());
   const thumbsKeyRef = useRef(null);
-  // How many sets of thumbnails were made and are shown (the e2e backdoor's
-  // getFrameThumbsMade): counted once React has put them in the panel.
-  const thumbsMadeRef = useRef(0);
+  // A set of thumbnails made is counted once React has put it in the panel (a test's
+  // getFrameThumbsMade).
   useEffect(() => {
-    if (thumbs.size) thumbsMadeRef.current += 1;
+    if (thumbs.size) testHooks()?.frameThumbsMade();
   }, [thumbs]);
   // What the thumbnails are drawn with, kept from one set to the next: the pictures by
   // their src, and what is loaded for these logos (logos, fonts, cameras, stickers).
@@ -168,7 +168,7 @@ export function useFrameTool({
       // included. So they are drawn in memory, from a small photo that is
       // itself read from the GPU in a worker, and between two templates
       // whatever is waiting gets to run.
-      const small = await inMemoryCopy(scaled);
+      const small = await inMemoryCopy(scaled, "frame-thumbs");
       if (!alive) return;
       const pictures = picturesRef.current;
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
@@ -225,7 +225,6 @@ export function useFrameTool({
   return {
     templates,
     thumbs, cellAspect,
-    thumbsMade: () => thumbsMadeRef.current,
     saveTemplate, renameTemplate, duplicateTemplate, deleteTemplate,
     // A token source ({camera_model}, an EXIF row, {author}) for this photo.
     resolveSource: (source) => resolveSource(source, labelledExif(exif, logos), profile),

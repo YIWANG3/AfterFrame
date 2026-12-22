@@ -172,7 +172,6 @@ describe("making one", () => {
     await select(selectionFromDrag(tool.frames, DRAG));
     const [cx, cy] = affine.apply(tool.frames.M("W", "S2n"), [650, 500]);
     expect(tool.region).toEqual({ cx, cy, w: 500 / 2200, h: 400 / 1467 });
-    expect(tool.testApi.getStickerSelection()).toEqual(tool.region);
   });
 });
 

@@ -37,7 +37,10 @@ vi.mock("../render/drawLayers", () => ({
   },
 }));
 
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { useFrameResources } from "./useFrameResources";
+
+const hooks = testHooksInPlace();
 
 function stubDocument() {
   const on = { addEventListener: () => {}, removeEventListener: () => {} };
@@ -198,13 +201,13 @@ describe("the pictures of a document's frame", () => {
     await later();
     const told = vi.fn();
     resources.subscribe(told);
-    resources.hold("mockups", 1000);
+    hooks().hold("mockups", 1000);
     resources.frame.get("mockups", "x100");
     await show({ photoKey: "b" });
     await later(1000);
     for (let i = 0; i < 4; i++) await later(1);
     expect(told).not.toHaveBeenCalled();
-    resources.hold("mockups", null);
+    hooks().hold("mockups", null);
     resources.frame.get("mockups", "x100");
     for (let i = 0; i < 4; i++) await later(1);
     expect(told).toHaveBeenCalledTimes(1);
@@ -214,8 +217,8 @@ describe("the pictures of a document's frame", () => {
   it("come late, or fail, when a test holds them back", async () => {
     await show({ needed: true });
     await later();
-    resources.hold("mockups", 2000);
-    resources.hold("logos", "fail");
+    hooks().hold("mockups", 2000);
+    hooks().hold("logos", "fail");
     const { frame } = resources;
     frame.get("mockups", "x100");
     frame.get("logos", { key: "k" });
@@ -224,11 +227,11 @@ describe("the pictures of a document's frame", () => {
     await later(1);
     expect(frame.get("mockups", "x100")).toEqual({ src: "camera x100" });
     expect(frame.get("logos", { key: "k" })).toBe(null);
-    resources.hold("mockups", null);
+    hooks().hold("mockups", null);
     frame.get("mockups", "x200");
     await later();
     expect(frame.get("mockups", "x200")).toEqual({ src: "camera x200" });
-    expect(() => resources.hold("photos", 10)).toThrow(RangeError);
-    expect(() => resources.hold("logos", -1)).toThrow(RangeError);
+    expect(() => hooks().hold("photos", 10)).toThrow(RangeError);
+    expect(() => hooks().hold("logos", -1)).toThrow(RangeError);
   });
 });

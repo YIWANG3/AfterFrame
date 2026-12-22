@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { renderWithTestApi } from "./loadTestApi";
 import i18n from "./i18n";
 import "./index.css";
 import "./fonts";
@@ -42,8 +43,8 @@ if (import.meta.env.DEV && !document.getElementById("__vibepin_loader")) {
   document.head.appendChild(s);
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(
+renderWithTestApi(api.testApi, () => ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
-);
+));

@@ -32,8 +32,14 @@ import { editorMethods } from "./editor";
 import { aiMethods } from "./ai";
 import { annotationMethods, activeAnnotationJob } from "./annotation";
 
+// The flag the e2e-web specs start the page with (playwright.web.config.js).
+function testApiWanted() {
+  try { return localStorage.getItem("afterframe.testApi") === "1"; } catch { return false; }
+}
+
 export const browserBridge = {
   isPackaged: true,
+  testApi: testApiWanted(),
   // The features of shared/capabilities.mjs this build has (true, for the
   // record) and lacks (false: the UI hides it, or shows it locked with a
   // "Desktop app" badge whose click opens the download page, DesktopOnly.jsx).

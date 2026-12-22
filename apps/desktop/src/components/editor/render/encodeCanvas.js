@@ -32,18 +32,9 @@
 // as a file of its own: the snapshot is of that block alone, and the main thread's encode
 // copies it onto a canvas its size first.
 
+import { testHooks } from "../../../testHooks";
 import { canvasToBlob, encodeQuality, releaseCanvasImage, scratchCanvas } from "./canvasHelpers";
 import { workerPool } from "./workerPool";
-
-// How many canvases were encoded, and how the last one was: "worker" or
-// "main", and as what ("jpeg", "png", "webp"). The e2e reads it.
-let encodes = 0;
-let lastPath = null;
-let lastFormat = null;
-
-export function lastEncode() {
-  return { count: encodes, path: lastPath, format: lastFormat };
-}
 
 const formatOf = (mimeType) => mimeType.replace(/^image\//, "");
 
@@ -134,15 +125,9 @@ async function encodeOnMainThread(canvas, mimeType, quality, rect) {
 // the caller releases it. `quality`: 0..1, the editor's where it is not given
 // (encodeQuality), as toBlob takes it. `rect`: { left, top, width, height } in
 // whole pixels inside the canvas, the block of it the file is of; the whole
-// canvas where it is not given. `count`: false for an encode that is not a save (the
-// test api's renderPreviewAt), which lastEncode() then does not know of.
-export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null, { count = true } = {}) {
-  const counted = (path) => {
-    if (!count) return;
-    encodes += 1;
-    lastPath = path;
-    lastFormat = formatOf(mimeType);
-  };
+// canvas where it is not given. `by`: what it is encoded for, as the tests count them.
+export async function encodeCanvas(canvas, mimeType, quality = encodeQuality(mimeType), rect = null, { by = "save" } = {}) {
+  const counted = (path) => testHooks()?.encoded({ by, path, format: formatOf(mimeType) });
   for (let tries = 1; tries <= WORKER_TRIES && canUseWorker(); tries += 1) {
     try {
       const bitmap = await snapshotCanvas(canvas, rect);

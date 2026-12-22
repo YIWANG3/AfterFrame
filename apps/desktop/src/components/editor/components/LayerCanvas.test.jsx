@@ -13,7 +13,11 @@ vi.mock("../render/stickerPictures", () => ({
 
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { recorder } from "../render/testing/recordingContext";
-import { LAYER_CANVAS_FALLBACKS, LAYER_TRACE_MOST, LayerCanvas } from "./PlanCanvas";
+import { LAYER_TRACE_MOST } from "../../../testing/createTestHooks";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
+import { LAYER_CANVAS_FALLBACKS, LayerCanvas } from "./PlanCanvas";
+
+const hooks = testHooksInPlace();
 
 // Both fallbacks are on (R5's C4 bench); a case of what they replace gives the canvas others.
 const NO_ZOOM_TRANSFORM = { ...LAYER_CANVAS_FALLBACKS, zoomTransform: false };
@@ -175,25 +179,25 @@ describe("LayerCanvas", () => {
   it("writes down its own composes while traced, no more than it keeps, and says when there were more", async () => {
     const nodes = [{ id: "t", layer: text }];
     await show({ nodes });
-    expect(handle.trace(false)).toEqual({ composes: [], cut: false });
+    expect(hooks().layersTraced(handle.canvas)).toEqual({ composes: [], cut: false });
     // Panned: drawn again, at the same size.
     const at = (x) => ({ x, y: 50.2, width: 600.4, height: 400.3 });
-    handle.trace(true);
+    hooks().traceLayers(handle.canvas);
     const now = performance.now();
     await show({ nodes, rect: at(120) });
-    expect(handle.trace(false)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" }, time: now }], cut: false });
+    expect(hooks().layersTraced(handle.canvas)).toEqual({ composes: [{ rasters: 0, held: null, sizes: { t: 40 }, texts: { t: "Hi" }, time: now }], cut: false });
     // The words typed in a text (its draft), and another's own.
-    handle.trace(true);
+    hooks().traceLayers(handle.canvas);
     comp.answer({ drafts: { t: "Hi there" } });
     await show({ nodes: [...nodes, { id: "u", layer: { ...text, id: "u", text: "Other" } }, { id: "p", layer: plain(0.2) }], rect: at(125) });
-    expect(handle.trace(false).composes.map(({ texts }) => texts)).toEqual([{ t: "Hi there", u: "Other" }]);
+    expect(hooks().layersTraced(handle.canvas).composes.map(({ texts }) => texts)).toEqual([{ t: "Hi there", u: "Other" }]);
     comp.answer({ drafts: {} });
     // Not traced: nothing kept.
     await show({ nodes, rect: at(130) });
-    expect(handle.trace(false).composes).toEqual([]);
-    handle.trace(true);
+    expect(hooks().layersTraced(handle.canvas).composes).toEqual([]);
+    hooks().traceLayers(handle.canvas);
     for (let i = 0; i <= LAYER_TRACE_MOST; i += 1) await show({ nodes, rect: at(140 + i) });
-    const { composes, cut } = handle.trace(false);
+    const { composes, cut } = hooks().layersTraced(handle.canvas);
     expect([composes.length, cut]).toEqual([LAYER_TRACE_MOST, true]);
   });
 
@@ -397,14 +401,14 @@ describe("LayerCanvas", () => {
   it("makes a sticker with an outline still 150 ms in the middle of a resize at its size then, and holds it again resized on; each compose traced with its time", async () => {
     const at = (scale) => [{ id: "s", layer: outlined(scale) }];
     await show({ nodes: at(0.2) });
-    handle.trace(true);
+    hooks().traceLayers(handle.canvas);
     const from = performance.now();
     await show({ nodes: at(0.25), resizing: "s" });
     await wait(149);
     await show({ nodes: at(0.3), resizing: "s" });
     await wait(150);
     await show({ nodes: at(0.35), resizing: "s" });
-    expect(handle.trace(false).composes.map(({ held, sizes, time }) => [held, sizes.s, time - from])).toEqual([
+    expect(hooks().layersTraced(handle.canvas).composes.map(({ held, sizes, time }) => [held, sizes.s, time - from])).toEqual([
       [["s"], 0.25, 0], [["s"], 0.3, 149], [null, 0.3, 299], [["s"], 0.35, 299],
     ]);
   });

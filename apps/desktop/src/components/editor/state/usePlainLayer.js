@@ -112,7 +112,7 @@ export function usePlainLayer({
           return next;
         });
       };
-      Promise.all(drawn.map((canvas) => inMemoryCopy(canvas)))
+      Promise.all(drawn.map((canvas) => inMemoryCopy(canvas, "palette")))
         .then((copies) => {
           const read = copies.map((copy) => copy && paletteSampleOf(copy));
           copies.forEach((copy) => copy && releaseCanvasImage(copy));

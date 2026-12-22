@@ -11,6 +11,8 @@ import { IPC_METHOD_NAMES } from "../../shared/ipcChannels.mjs";
 
 const api = {
   get isPackaged() { return bridge().isPackaged; },
+  // Started with the e2e launchers' flag: the test api is loaded (src/testHooks.js).
+  get testApi() { return bridge().testApi === true; },
   // Desktop only ("darwin" | "win32" | "linux"); undefined in the web build.
   get platform() { return bridge().platform; },
   // Capability check — facade methods always exist, so guards that previously

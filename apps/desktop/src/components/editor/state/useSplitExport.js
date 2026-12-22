@@ -14,6 +14,7 @@
 
 import { useRef, useState } from "react";
 import api from "../../../api";
+import { testHooks } from "../../../testHooks";
 import { exportDirectory, exportName, exportOptions } from "../../../exports/presets";
 import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
@@ -78,9 +79,6 @@ export function useSplitExport({
   // (the full-size picture, a depth field), as in useEditorSave.
   const buildSaveRef = useRef(buildSave);
   buildSaveRef.current = buildSave;
-  // The last export, for the e2e backdoor (lastSplitExport): which way it went, its
-  // files, and where each panel is on the artboard it was cut from.
-  const lastExportRef = useRef(null);
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
   async function runExport({ outputDir, subfolder = true } = {}) {
@@ -89,7 +87,7 @@ export function useSplitExport({
     // Exporting first, so that a second press while this one waits is none; then the
     // edit as it was pressed on, for an editor closed meanwhile.
     exportingRef.current = true;
-    lastExportRef.current = null;
+    testHooks()?.splitExported(null);
     setExporting(true);
     try {
       const on = original.stay;
@@ -120,9 +118,10 @@ export function useSplitExport({
         ...exportOptions(preset, true), ...claimed.output,
       });
       const files = made.files.map(({ path, width, height, index }) => ({ path, width, height, index }));
-      lastExportRef.current = {
+      // Which way it went, its files, and where each panel is on the artboard it was cut from.
+      testHooks()?.splitExported({
         route: made.route, paths: files.map(({ path }) => path), windows: made.windows, board: made.board, smaller: made.smaller,
-      };
+      });
       await joinFolder?.(made.files.map(({ assetId }) => assetId));
       const reveal = api.has("revealPath") ? [{ label: t("split.reveal"), primary: true, onClick: () => api.revealPath(files[0].path) }] : [];
       pushToast?.({
@@ -153,5 +152,5 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, choosing, progress, lastExportRef, exportSplit: (options) => original.using(runExport(options)) };
+  return { exporting, choosing, progress, exportSplit: (options) => original.using(runExport(options)) };
 }

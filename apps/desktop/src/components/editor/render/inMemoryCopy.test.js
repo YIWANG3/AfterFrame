@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestHooks } from "../../../testing/createTestHooks";
 
 // inMemoryCopy keeps whether the worker can start in module state: a fresh
 // copy of the module for each test.
 async function load() {
   vi.resetModules();
-  return import("./inMemoryCopy");
+  const { installTestHooks } = await import("../../../testHooks");
+  const hooks = createTestHooks(); // what counts the reads
+  installTestHooks(hooks);
+  return { ...(await import("./inMemoryCopy")), readsInWorker: hooks.workerReads };
 }
 
 let copies;

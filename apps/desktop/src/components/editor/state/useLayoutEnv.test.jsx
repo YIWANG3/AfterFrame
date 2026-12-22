@@ -8,7 +8,9 @@ import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deepFreeze } from "../../../../shared/editDocument.mjs";
+import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 
+const hooks = testHooksInPlace();
 vi.mock("../../../api", () => ({ default: {
   getAssetDetailById: async () => ({ image_metadata: { camera_model: "Canon EOS R5", camera_make: "Canon" } }),
   getWatermarkProfile: async () => ({ author: "Y" }),
@@ -332,7 +334,7 @@ describe("the version", () => {
     page.says = "first";
     await show({ doc: docOf([TEXT]) });
     await later();
-    env.resources.hold("logos", 2);
+    hooks().hold("logos", 2);
     let picture;
     layouts.asks = (laidWith) => { picture = laidWith.logoImage({ key: "late" }); };
     faces.push({ status: "unloaded" });
@@ -345,7 +347,7 @@ describe("the version", () => {
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
     await show({ doc: docOf([TEXT]) });
     await later();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "late" });
     await show({ doc: docOf([TEXT], { name: "asks for a late one" }) });
     await later();
@@ -451,7 +453,7 @@ describe("the edit's layout, the history's", () => {
     layouts.asks = (laidWithEnv) => laidWithEnv.logoImage({ key: "canon" });
     await show({ doc: framed({ needs: { logos: [] } }), envRef, layoutOf });
     await later();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     let settled;
     env.settle().then((done) => { settled = done; });
     await later(10);
@@ -594,7 +596,7 @@ describe("settle", () => {
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
     await show({ doc: docOf([TEXT], { sampled: { reads: { picture: true } } }) });
     await later();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     await show({ doc: docOf([TEXT], { sampled: { reads: { picture: true } }, needs: { logos: [{ key: "late" }] } }) });
     sampling.behind = true;
     let settled;
@@ -611,7 +613,7 @@ describe("settle", () => {
   it("gives up after its limit, and when it wakes to find it is not wanted", async () => {
     await show({ doc: docOf([TEXT]) });
     await later();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     await show({ doc: docOf([TEXT], { needs: { logos: [{ key: "late" }] } }) });
     const ends = [];
     env.settle({ limit: 500 }).then((done) => ends.push(["limit", done]));
@@ -633,7 +635,7 @@ describe("prepare", () => {
   it("waits for the reads, rendered, and for what the document made of them needs, and gives its logos", async () => {
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
     await show();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     const made = vi.fn(() => FRAMED);
     let prepared;
     env.prepare(made).then((given) => { prepared = given; });
@@ -657,7 +659,7 @@ describe("prepare", () => {
   it("is had once it is late, without what has not come, and is nothing once it is not wanted", async () => {
     layouts.asks = (laidWith) => laidWith.logoImage({ key: "canon" });
     await show();
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     const ends = [];
     env.prepare(() => FRAMED, { limit: 500 }).then((given) => ends.push(["late", given && [...given.pictures.keys()]]));
     let wanted = true;
@@ -688,7 +690,7 @@ describe("logos read again", () => {
     await show({ doc: docOf([TEXT]) });
     await later();
     expect(env.env.registry).toBe(REGISTRY.registry);
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     await choose();
     await later();
     expect(env.resources.logos).toBe(CHOSEN);
@@ -710,7 +712,7 @@ describe("logos read again", () => {
     layouts.asks = asksForTheChoice;
     await show({ doc: docOf([TEXT]) });
     await later();
-    env.resources.hold("logos", 30_000);
+    hooks().hold("logos", 30_000);
     await choose();
     await later();
     for (let second = 1; second < 10; second++) {
@@ -728,7 +730,7 @@ describe("logos read again", () => {
     await show({ doc: docOf([TEXT]) });
     await later();
     await show({ doc: docOf() });
-    env.resources.hold("logos", 1000);
+    hooks().hold("logos", 1000);
     await choose();
     await later();
     expect([env.resources.logos, env.env]).toEqual([CHOSEN, null]);
@@ -737,7 +739,7 @@ describe("logos read again", () => {
     await later(1000);
 
     const BROKEN = { ...REGISTRY, registry: { byId: new Map(), chosen: "broken" } };
-    env.resources.hold("logos", "fail");
+    hooks().hold("logos", "fail");
     await choose(BROKEN);
     for (let i = 0; i < 4; i++) await later(1);
     expect(env.env.registry).toBe(BROKEN.registry);
