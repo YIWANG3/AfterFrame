@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const files = vi.hoisted(() => ({ saved: [] }));
+const files = vi.hoisted(() => ({ saved: [], stickers: [], asked: 0 }));
 const stored = vi.hoisted(() => ({ profile: {} }));
 vi.mock("../../../api", () => {
   const templates = [];
@@ -17,6 +17,11 @@ vi.mock("../../../api", () => {
     saveFrameTemplates: async (next) => {
       files.saved.push(next);
       return next;
+    },
+    has: (method) => method === "stickerList",
+    stickerList: async () => {
+      files.asked += 1;
+      return files.stickers;
     },
   } };
 });
@@ -41,12 +46,13 @@ vi.mock("./frameThumbnails", () => ({
   },
 }));
 
+import { createImageLayer } from "../../../../shared/editDocument.mjs";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { withColors } from "../doc/frameColors";
 import { resolveArtboard } from "../doc/layout";
 import { fillFromLegacy } from "../doc/legacy";
 import { mapAttached, patchFeather } from "../doc/commands";
-import { setMockup } from "../doc/frameCommands";
+import { addPlaced, setMockup } from "../doc/frameCommands";
 import { builtin, framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, measure } from "../doc/testing/todaysFrame";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
@@ -96,6 +102,7 @@ beforeEach(() => {
   drawn.sets.length = 0;
   stored.profile = {};
   files.saved.length = 0;
+  files.asked = 0;
   labels.camera = null;
   plains = [];
   root = createRoot(stubDocument());
@@ -249,6 +256,25 @@ describe("Save as template", () => {
     expect(template.layers.filter(({ type }) => type === "text").map(({ fillColor }) => fillColor)).toEqual(drawn);
     expect(files.saved).toEqual([[template]]);
     expect(tool.templates[0]).toEqual(template);
+  });
+
+  // An edit that was opened has its pictures in edit-assets.
+  it("has the library's stickers for those of an edit that was opened, and asks for them only then", async () => {
+    await show();
+    const sha1 = "ab".repeat(20);
+    const env = envOf(EXIF["Canon R5"]);
+    const place = { h: { edge: "right", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
+    const paths = async (source) => {
+      const doc = addPlaced(framed("bar-id").doc, createImageLayer({ id: "cat", source, natural: { w: 2, h: 1 }, height: 0.1, place }));
+      let made;
+      await act(async () => { made = await tool.saveTemplate("Mine", { doc, layout: resolveArtboard(doc, env), measure }); });
+      return [made.template.layers.map(({ stickerPath }) => stickerPath).filter(Boolean), made.skipped, files.asked];
+    };
+    files.stickers = [{ id: sha1, path: `/stickers/${sha1}.png` }];
+    expect(await paths({ kind: "file", path: "/cat.png" })).toEqual([["/cat.png"], 0, 0]);
+    expect(await paths({ kind: "asset", sha1, ext: "png", path: `/library/edit-assets/ab/${sha1}.png` })).toEqual([[`/stickers/${sha1}.png`], 0, 1]);
+    files.stickers = [];
+    expect(await paths({ kind: "asset", sha1, ext: "png", path: `/library/edit-assets/ab/${sha1}.png` })).toEqual([[], 1, 2]);
   });
 
   // The photo's EXIF names no camera there is a picture of; the name the logos give it does.

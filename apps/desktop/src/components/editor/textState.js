@@ -1,6 +1,19 @@
+import { walkNodes } from "../../../shared/editDocument.mjs";
 import { normalizeScrim } from "./render/canvasHelpers";
 
 let nextId = 1;
+
+// An id made here. One of more digits is no app's, and is never come to.
+const OWN_ID = /^(?:text|sticker|overlay)-(\d{1,9})$/;
+
+/** No layer made from now on has an id of this document's. For one that is opened, before it
+ *  is edited: it was made in another session, and the ids start again at 1 with the app. */
+export function skipIdsOf(doc) {
+  walkNodes(doc, ({ id }) => {
+    const [, n] = OWN_ID.exec(id) ?? [];
+    if (n) nextId = Math.max(nextId, Number(n) + 1);
+  });
+}
 
 // A text's gradient's angle (its fill's, stroke's and background's) where it says none, as
 // a new text has it (CSS's: 90deg, to the right): one name for the panel's, the stage's and
