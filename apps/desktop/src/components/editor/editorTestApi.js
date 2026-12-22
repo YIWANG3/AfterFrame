@@ -25,7 +25,6 @@ import { isUserTemplate } from "./frameUserTemplates";
 import { mockupImageIfLoaded } from "./mockups";
 import { getSourceDimensions, releaseCanvasImage } from "./render/canvasHelpers";
 import { drawFramed } from "./render/drawView";
-import { mockupRotation } from "./render/mockupLayout";
 import { pickPicture } from "./render/pickPicture";
 import { imageOf, planDocument, stageOwnWidthOf } from "./render/renderPlan";
 import { latticeWidthOf, stagePlanOf } from "./render/stageLattice";
@@ -33,6 +32,7 @@ import { mixInto, previewContentRect } from "./render/renderContent";
 import { getBasePlacement, getStageBounds } from "./imageMath";
 import { layerTreeOf } from "./layers/layerTree";
 import { editOf, screenCrop } from "./state/cropGestures";
+import { cameraOf } from "./state/usePlanView";
 import { resolveSplitOutputDir } from "./state/useSplitExport";
 import { adoptDepthField } from "./state/testing/adoptDepthField";
 import { TEST_ENCODE } from "../../testing/createTestHooks";
@@ -182,12 +182,11 @@ function drawFramedAt(h, plan, backing, tier) {
   }
   const palette = plan.fill.bg?.mode === "palette" ? h.palette?.get() : undefined;
   if (palette === null) throw new Error("renderPreviewAt: the photo's colours are not read yet");
-  const op = plan.ops.find(({ op: kind }) => kind === "camera");
-  let camera = null;
-  if (op) {
-    const image = mockupImageIfLoaded(op.asset.id);
+  let camera = cameraOf(plan, h.contentDims);
+  if (camera) {
+    const image = mockupImageIfLoaded(camera.asset.id);
     if (!image) throw new Error("renderPreviewAt: the camera's picture has not loaded");
-    camera = { asset: op.asset, spec: { ...op.spec, rotation: mockupRotation(op.asset, op.spec, h.contentDims.width, h.contentDims.height) }, image };
+    camera = { ...camera, image };
   }
   const { canvas, ctx } = targetOf(backing.W, backing.H);
   drawFramed(ctx, { plan, draft, camera, backing, palette });
