@@ -548,9 +548,14 @@ test("the catalog gets the recipe with what was written in it, each time it is a
 });
 
 test("a refresh that is still waiting gives way to a newer overwrite's, and never comes after it", async (t) => {
+  // The first one's pause is over when the test says so, however slow the machine is.
+  const PAUSE_MS = 30;
+  let endPause;
+  const { setTimeout: later } = globalThis;
+  t.mock.method(globalThis, "setTimeout", (run, ms, ...rest) => (ms === PAUSE_MS ? void (endPause = run) : later(run, ms, ...rest)));
   let turnAway;
   const { photos, refreshed, hold, release, overwrite } = setup(t, {
-    refreshPausesMs: [30, 30],
+    refreshPausesMs: [PAUSE_MS, PAUSE_MS],
     refresh: (call) => (call === 1 ? new Promise((_resolve, reject) => { turnAway = () => reject(new Error("database is locked")); })
       : Promise.resolve({ status: "refreshed", asset_id: "image_1", call })),
   });
@@ -562,9 +567,11 @@ test("a refresh that is still waiting gives way to a newer overwrite's, and neve
   while (!turnAway) await new Promise(setImmediate);
   // Another window's, which closes while the first one's is still to be asked again.
   turnAway();
+  while (!endPause) await new Promise(setImmediate);
   const released = release(first.id);
   const second = await hold(photo);
   const newer = await overwrite(second.id, { transform: { flipX: true }, recipe: recipe("newer") });
+  endPause();
   const older = await overwriting;
   await released;
   assert.deepEqual(refreshed.map(({ editRecipe }) => editRecipe.doc), ["older", "newer"]);
