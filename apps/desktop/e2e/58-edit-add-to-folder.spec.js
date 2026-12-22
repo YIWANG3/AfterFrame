@@ -12,7 +12,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, galleryCards } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, dismissToasts, galleryCards } = require("./helpers/app");
 
 const FOLDER = "Edits home";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "af-edit-folder-"));
@@ -133,6 +133,7 @@ test("an AI repaint joins the folder (the job puts it there)", async () => {
   const box = ctx.window.getByTestId("repaint-add-to-folder");
   await expect(box).toBeChecked();
   await ctx.window.getByPlaceholder("Enter a one-time prompt...").fill("make it dusk");
+  await dismissToasts(ctx.window); // the split's card, over Generate
   await ctx.window.getByRole("button", { name: "Generate", exact: true }).click();
   await expect.poll(async () => (await folderFiles()).some((f) => f.startsWith("harbour_ai-repaint_")), { timeout: 30_000 })
     .toBe(true);

@@ -638,6 +638,16 @@ async function closeEditor(window) {
   await expect(window.getByRole("button", { name: /^Save As…$/ })).toHaveCount(0);
 }
 
+// Save As, Split and AI Repaint say they are done in a card at the bottom right. It stays
+// 20 s over the lower controls of the editor's panel, and a click on one of those waits
+// until it is gone. A card may expire as it is clicked: the loop counts again.
+async function dismissToasts(window) {
+  const toasts = window.getByTestId("toast-card");
+  for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
+    await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
+  }
+}
+
 // Every step of the edit that is open is a sound document (validateDoc). What was
 // wrong with one is forgotten as the photo is closed, so a spec asks after each test,
 // and before it closes the editor in one. Nothing is asked of a closed editor.
@@ -672,6 +682,6 @@ async function showContactSheet(window, size = 64) {
 
 module.exports = {
   showFacet, showContactSheet, atWindowSize,
-  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
+  launchApp, atCiWindow, sizeWindow, closeApp, collectCoverage, waitForEditor, openEditorOn, openTool, panelOf, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callTool, callToolOk, importAndWait, waitForMcp, lacks, onMacOS14,
   byImagePath, galleryCards, importThroughToolbar, restoreSeededMtimes,
 };

@@ -10,7 +10,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const sharp = require("sharp");
-const { launchApp, closeApp, waitForEditor } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, dismissToasts } = require("./helpers/app");
 const { stitch, meanDiff, windowOf, spanOf, writeStriped, registerPhoto } = require("./helpers/slices");
 
 const W = 2400;
@@ -393,6 +393,7 @@ test.describe("Seamless split", () => {
     await expect.poll(() => window.evaluate(() => window.__afterframeTest.getEditorOpen()), { timeout: 10_000 }).toBe(false);
     await window.evaluate((p) => window.__afterframeTest.openEditor(p), turned);
     await waitForEditor(window, { preview: true });
+    await dismissToasts(window); // the exports' cards, over the crop panel's buttons
     const state = () => window.evaluate(() => window.__afterframeTest.getState());
     const drag = async (from, to) => {
       await window.mouse.move(from.x, from.y);
@@ -477,12 +478,8 @@ test.describe("Seamless split", () => {
     const heicOut = path.join(tmp, "IMG_4021_split");
     await expect(window.getByTestId("split-output-dir")).toHaveAttribute("data-path", heicOut);
 
-    // The earlier exports' toasts stay 20 s and cover the Export button. One
-    // may expire as it is clicked: the loop counts again.
+    await dismissToasts(window); // the cards of the split and the save, over the Export button
     const toasts = window.getByTestId("toast-card");
-    for (let n = await toasts.count(); n > 0; n = await toasts.count()) {
-      await toasts.first().getByRole("button", { name: "Dismiss" }).click({ timeout: 2_000 }).catch(() => {});
-    }
     await window.getByTestId("split-export").click();
     await expect(toasts).toHaveCount(1, { timeout: 30_000 });
     await expect(toasts).toContainText(`Exported ${s.count} panels`);
