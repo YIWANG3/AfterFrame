@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { SliderRow, Toggle } from "../../../ui";
 import { localFileUrl as mediaUrlFor } from "../../../utils/format";
 import { handwritingAlphaFromUrl, colorizeHandwriting } from "../render/handwritingMatte";
+import { layerKeyOf } from "../textState";
 import { Section } from "./controls";
 import DepthPositionSection from "./DepthPositionSection";
 import { PaintRow, StrokeFieldRow, ShadowFieldRow } from "./PaintRow";
@@ -19,22 +20,24 @@ import { mergeHandwritingPatch } from "./textPanelLogic";
 // drag fires per pointer event, and each run ends in a full-res PNG encode
 // (toDataURL). So there is one run per layer at a time, and what is picked
 // while it waits is merged into it.
-const pendingHandwritingFill = new Map(); // layerId → what is picked
+const pendingHandwritingFill = new Map(); // layerKeyOf → what is picked
 
 async function applyHandwritingFill({ id, handwriting: { rawPath } }, patch, update) {
-  const waiting = pendingHandwritingFill.get(id);
-  pendingHandwritingFill.set(id, mergeHandwritingPatch(waiting, patch));
+  const key = layerKeyOf(id);
+  const waiting = pendingHandwritingFill.get(key);
+  pendingHandwritingFill.set(key, mergeHandwritingPatch(waiting, patch));
   if (waiting) return;
   let alpha;
   let picked;
   try {
     alpha = await handwritingAlphaFromUrl(mediaUrlFor(rawPath));
   } finally {
-    picked = pendingHandwritingFill.get(id);
-    pendingHandwritingFill.delete(id);
+    picked = pendingHandwritingFill.get(key);
+    pendingHandwritingFill.delete(key);
   }
-  // On the layer as it is by now, if it is there: what else was done meanwhile stays.
-  if (alpha) update(id, ({ handwriting }) => filledHandwriting(handwriting, alpha, picked), ["handwriting", "stickerPath"]);
+  // On the layer as it is by now, if it is there: what else was done meanwhile stays. Not on
+  // one of another document's that has its id.
+  if (alpha && key === layerKeyOf(id)) update(id, ({ handwriting }) => filledHandwriting(handwriting, alpha, picked), ["handwriting", "stickerPath"]);
 }
 
 function filledHandwriting(handwriting, alpha, patch) {
