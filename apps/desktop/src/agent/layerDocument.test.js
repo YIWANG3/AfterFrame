@@ -182,6 +182,52 @@ describe("what a document is drawn with", () => {
     expect(io.calls).toEqual([]);
   });
 
+  it("each picture is read from its file, once, and drawn of what that held: on the photo and on the artboard", async () => {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    const source = { kind: "file", path: "/star.png" };
+    at(doc, "photo").children.push(createImageLayer({ id: "star", anchor: { u: 0.5, v: 0.5 }, scale: 0.2, source }));
+    doc.artboards[0].children.push(createImageLayer({ id: "beside", place: { h: { edge: "center", d: 0.5 }, v: { edge: "center", d: 0.5 }, of: "parent" }, width: 0.2, source }));
+    for (const _time of [1, 2]) {
+      io.loads = [];
+      expect((await ask("edit", { document: doc })).error).toBe(undefined);
+      // By its path alone it would be what Chromium has in memory of it (renderBridge loadImage).
+      const [url, ...more] = io.loads.filter((loaded) => loaded.includes("/star.png"));
+      expect([url, more]).toEqual([expect.stringMatching(/star\.png.*[?&]/), []]);
+    }
+  });
+
+  it("what is not to be seen on the file is told by its layer, in the answer to who gave the document", async () => {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    const beside = (id, more) => createTextLayer({ ...TEXT_DEFAULTS, id, text: "me", place: { h: { edge: "center", d: 0.5 }, v: { edge: "center", d: 0.5 }, of: "parent" }, ...more });
+    expect(await ask("edit", { document: doc })).not.toHaveProperty("unseen");
+    at(doc, "photo").children.push(
+      createTextLayer({ id: "far", text: "far", anchor: { u: 9, v: 9 } }), createTextLayer({ id: "blank", text: " ", anchor: { u: 0.5, v: 0.5 } }),
+      createTextLayer({ id: "hidden", text: "", anchor: { u: 0.5, v: 0.5 }, visible: false }),
+      createTextLayer({ id: "bound", text: "", anchor: { u: 0.5, v: 0.5 }, bind: { content: "{lens_model}", from: "driver" } }),
+    );
+    doc.artboards[0].children.push(beside("in"), beside("out", { place: { h: { edge: "left", d: -4 }, v: { edge: "top", d: 0 }, of: "parent" } }));
+    const reply = await ask("edit", { document: doc, exifItem: { image_metadata: { lens_model: "RF 50mm" } } });
+    expect(reply.unseen).toEqual([{ id: "far", why: "outside" }, { id: "blank", why: "empty" }, { id: "out", why: "outside" }]);
+    expect((await ask("edit", { document: doc, exifItem: {} })).unseen).toContainEqual({ id: "bound", why: "empty" });
+  });
+
+  it("a picture there is nothing of when it is drawn is counted in the answer", async () => {
+    const mark = { place: { h: { edge: "center", d: 0.5 }, v: { edge: "center", d: 0.5 }, of: "parent" }, height: 0.1, natural: { w: 2, h: 1 }, source: { kind: "personal-logo", key: "deleted" } };
+    const doc = await framed("bar-id");
+    expect(await ask("edit", { document: doc })).not.toHaveProperty("missing");
+    doc.artboards[0].children.push(createImageLayer({ id: "mark", ...mark }));
+    expect(await ask("edit", { document: doc })).toMatchObject({ missing: 1, recipe: { stored: true } });
+    expect(await ask("frame", { templateId: "border-stack", document: doc })).toMatchObject({ missing: 1, recipe: { stored: true } });
+  });
+
+  it("a colour that is none, and a camera there is no picture of, are errors before the photo is read", async () => {
+    const doc = await edited({ geometry: {}, layers: [CAPTION] });
+    at(doc, "photo").children[0].fillColor = "reddish";
+    io.loads = [];
+    expect((await ask("edit", { document: doc })).error).toBe('The recipe\'s artboards[0].children[0].children[0].fillColor is "reddish", and a colour is #rrggbb. Nothing was saved.');
+    expect([io.loads, io.calls]).toEqual([[], []]);
+  });
+
   it("a LUT grades the file at its strength, and one that fails is an error", async () => {
     const doc = await edited({ geometry: {}, layers: [CAPTION] });
     at(doc, "photo").adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k", name: "K", hash: null, input: "display" } }];

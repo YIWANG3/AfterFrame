@@ -18,9 +18,11 @@ import { previewContent } from "../components/editor/render/renderContent";
 import { pictureCutOf } from "../components/editor/render/renderPlan";
 import { saveDocument } from "../components/editor/render/saveDocument";
 import { envFor } from "../components/editor/state/frameEnv";
+import { frameLoaders } from "../components/editor/state/frameLoaders";
 import { depthFieldOf, sameShape } from "../components/editor/state/sceneDepthModel";
 import { exifFromItem } from "../components/editor/state/useFrameResources";
 import { decodeField, depthAvailable } from "../components/editor/state/useSceneDepth";
+import { unseenIn } from "./checkDocument";
 import { recipeOfAgent } from "./savedRecipe";
 
 /** What a text is drawn with where an agent's leaves it out: a new one's of the editor
@@ -71,6 +73,14 @@ async function depthFor(doc, { pixelPath, size, needsDepth }) {
   return { [sid]: depthFieldOf(await decodeField(answer.outputPath), answer) };
 }
 
+// The loaders of what the document is laid out with: its pictures are the ones already loaded
+// (path → picture). By its path alone one that was loaded before comes from Chromium's memory,
+// as its file was then (renderBridge.js loadImage).
+function loadersWith(pictures, { logos, blobs }) {
+  const loaders = frameLoaders({ logos: async () => logos, blobs: () => blobs });
+  return { ...loaders, stickers: async (source) => pictures.get(source.path) ?? loaders.stickers(source) };
+}
+
 // The LUT's file as it is now, as the editor's save grades with it (useLutTool's grader).
 const grader = ({ id, strength }) => (strength > 0
   ? (canvas) => gradeCanvas(canvas, id, strength, { parallel: fullSizeParallelism(), save: true })
@@ -109,7 +119,8 @@ async function previewOf(picture, photo, size) {
  * @param {object} context
  *   picture: pixelPath's picture, loaded; loadImage(path) → Promise of a picture, or throws
  *   profile, logos: the watermark profile and loadLogoRegistry()'s; limit: frameEnv.settle's
- * @returns {Promise<{ doc, save }>} doc: as it will be saved; save() → saveDocument's
+ * @returns {Promise<{ doc, unseen, save }>} doc: as it will be saved; unseen: unseenIn's;
+ *   save() → saveDocument's
  */
 export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
   const { pixelPath, originPath = pixelPath, assetId = null, exifItem, savePath, quality, needsDepth = true } = payload;
@@ -120,22 +131,26 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
   // Each picture once before it is laid out: there, one that fails counts as come.
   const files = new Set();
   mapPictures(own, ({ ref, place }) => { if (ref.path && place !== "kept") files.add(ref.path); });
-  await Promise.all([...files].map(loadImage));
+  const pictures = new Map(await Promise.all([...files].map(async (path) => [path, await loadImage(path)])));
   const depth = await depthFor(own, { pixelPath, size: { w, h }, needsDepth });
   const blobs = createBlobStore();
   const preview = await previewOf(picture, photo, { w, h });
   try {
-    const frame = envFor({ sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut });
+    const frame = envFor({
+      sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut,
+      load: loadersWith(pictures, { logos, blobs }),
+    });
     const layout = await frame.settle(own, limit ? { limit } : undefined);
     const { measure, pictureSize } = frame.env;
     return {
       doc: own,
+      unseen: unseenIn(own, layout),
       save: () => saveDocument(own, {
         layout,
         sources: { [sid]: { picture, pixelPath, version: null } },
         depth,
         blobs,
-        pictures: layerDrawer(frame.pictures),
+        pictures: layerDrawer(new Map([...pictures, ...frame.pictures])),
         grade: grader,
         measure,
         pictureSize,

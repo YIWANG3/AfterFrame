@@ -21,6 +21,7 @@ import { exifFromItem } from "../components/editor/state/useFrameResources";
 import { frameOf } from "../components/editor/doc/frameCommands";
 import { labelledExif, loadLogoRegistry } from "../components/editor/render/brandLogos";
 import { checkFrame, frameTemplateOf, saveFrame } from "./applyFrame";
+import { checkDocument } from "./checkDocument";
 import { FRAME_RATIOS, frameCameras } from "./frameOptions";
 import { saveRecipe } from "./editRecipe";
 import { readyToSave } from "./layerDocument";
@@ -110,10 +111,10 @@ async function frameContext() {
 // read from `pixelPath` (a RAW's rendition); the result is a version of
 // `originPath`, with its EXIF, and in the catalog, or the edit failed.
 async function handleEdit(payload) {
+  if (payload.document) checkDocument(payload.document);
   const picture = await loadImage(payload.pixelPath);
-  const saved = payload.document
-    ? await (await readyToSave(payload.document, payload, { picture, loadImage, ...await frameContext() })).save()
-    : await saveRecipe(payload, { picture, loadImage });
+  const ready = payload.document && await readyToSave(payload.document, payload, { picture, loadImage, ...await frameContext() });
+  const saved = await (ready ? ready.save() : saveRecipe(payload, { picture, loadImage }));
   return {
     saved_path: saved.path,
     layers: payload.textOverlay ? 1 : payload.layers?.length ?? 0,
@@ -124,8 +125,14 @@ async function handleEdit(payload) {
     // Drawn as large as a canvas draws, past its limit: the size the edit would have had.
     smaller: saved.smaller,
     recipe: saved.recipe,
+    // What of the document is not to be seen on the file (checkDocument.js unseenIn), and how
+    // many of its pictures there was nothing to draw of.
+    ...(ready?.unseen.length ? { unseen: ready.unseen } : null),
+    ...missingOf(saved),
   };
 }
+
+const missingOf = ({ missing }) => (missing ? { missing } : null);
 
 const userFrameTemplates = async () => (await api.listFrameTemplates?.().catch(() => null)) || [];
 
@@ -165,7 +172,7 @@ function frameAnswer(saved) {
   return {
     saved_path: saved.path, template_id: saved.template.id, camera: saved.camera,
     width: saved.width, height: saved.height, asset: saved.asset, route: saved.route, smaller: saved.smaller,
-    recipe: saved.recipe,
+    recipe: saved.recipe, ...missingOf(saved),
   };
 }
 
