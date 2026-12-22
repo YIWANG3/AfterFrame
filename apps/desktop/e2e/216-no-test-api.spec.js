@@ -18,12 +18,18 @@ async function openFirstPhoto(window) {
   return editor;
 }
 
-// The page's scripts asked for, and the back door as it is.
-const seen = (window) => window.evaluate(() => ({
-  scripts: performance.getEntriesByType("resource").map(({ name }) => name).filter((name) => /\.js(\?|$)/.test(name)),
-  links: [...document.querySelectorAll("link[href], script[src]")].map((el) => el.href || el.src),
-  backdoor: window.__afterframeTest ? Object.keys(window.__afterframeTest) : null,
-}));
+// The page's scripts and the back door's methods (null: no back door). The scripts are those
+// V8 has parsed, which the debugger names as it is turned on: the app's page is a file, and
+// the page's own list of what it loaded (performance) leaves files out.
+async function seen(window) {
+  const cdp = await window.context().newCDPSession(window);
+  const scripts = [];
+  cdp.on("Debugger.scriptParsed", ({ url }) => { if (/\.js$/.test(url)) scripts.push(url); });
+  await cdp.send("Debugger.enable");
+  await cdp.detach();
+  const backdoor = await window.evaluate(() => (window.__afterframeTest ? Object.keys(window.__afterframeTest) : null));
+  return { scripts, backdoor };
+}
 
 test("started without the flag, there is no back door, and its chunk is not asked for", async () => {
   const { app, window, userDataDir } = await launchApp({ testName: "no-test-api", testApi: false });
@@ -35,10 +41,11 @@ test("started without the flag, there is no back door, and its chunk is not aske
     await expect.poll(() => editor.locator("[data-editor-viewport] canvas").evaluateAll(
       (all) => all.some((canvas) => canvas.width > 300 && getComputedStyle(canvas).visibility === "visible"),
     ), { timeout: 20_000 }).toBe(true);
-    const { scripts, links, backdoor } = await seen(window);
+    const { scripts, backdoor } = await seen(window);
     expect(backdoor).toBe(null);
-    expect(scripts.length).toBeGreaterThan(0);
-    expect([...scripts, ...links].filter((name) => CHUNK.test(name))).toEqual([]);
+    // The app's own chunks are seen, the test api's is not among them.
+    expect(scripts.filter((name) => name.includes("/dist/assets/"))).not.toEqual([]);
+    expect(scripts.filter((name) => CHUNK.test(name))).toEqual([]);
   } finally {
     await closeApp(app, userDataDir);
   }
