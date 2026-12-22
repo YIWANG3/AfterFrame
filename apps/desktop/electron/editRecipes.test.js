@@ -50,6 +50,7 @@ test("a file with another date is the same by its content, and what cannot be re
   fs.utimesSync(file, 1, 1);
   assert.equal(await isUnchanged(was, file), true, "synced, or on another disk");
   fs.writeFileSync(file, "the pictura");
+  fs.utimesSync(file, 2, 2); // or both were written in one ms
   assert.equal(await isUnchanged(was, file), false);
   assert.equal(await isUnchanged(null, file), false);
   fs.rmSync(file);
