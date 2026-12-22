@@ -54,6 +54,7 @@ const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 const { createImageMetadataWriter } = require("./imageMetadata");
 const { createHeldOriginals } = require("./heldOriginals");
+const { createRecipeFiles } = require("./editRecipes");
 const { removeUnfinished } = require("./atomicReplace");
 const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
@@ -213,11 +214,14 @@ const sidecarTransport = createSidecarTransport({
 const launchSidecarJob = sidecarTransport.launchJob;
 const stopResidentSidecar = sidecarTransport.stopResident;
 
+// The recipes of saved edits the commands below hand over in files — see ./editRecipes.js.
+const recipeFiles = createRecipeFiles({ dir: path.join(app.getPath("userData"), "edit-recipes") });
+
 // Domain-verb command layer — the only place argv is assembled. IPC handlers
 // and MCP tools both receive this instead of building commands by hand.
 const sidecarCommands = createSidecarCommands(
   sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot, sidecarTransport.callAsync,
-  (run, thumbnails) => semantic.watchMedia(run, thumbnails),
+  (run, thumbnails) => semantic.watchMedia(run, thumbnails), recipeFiles,
 );
 
 // Image write-back with the original's EXIF/XMP, and the background-task
@@ -498,8 +502,9 @@ app.whenReady().then(async () => {
       .catch((err) => console.warn("[models] could not remove compiled models left in the temp folder:", err?.message || err));
   }
 
-  // Copies of overwritten originals that a crash left.
+  // Copies of overwritten originals that a crash left, and recipes on their way.
   void heldOriginals.removeLeftovers();
+  void recipeFiles.removeLeftovers();
 
   const catalogPreparation = sample.prepareCatalogPath().finally(() => {
     // A paused task remains paused; only queued durable people tasks are

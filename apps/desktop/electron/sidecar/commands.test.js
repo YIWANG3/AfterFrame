@@ -2,6 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const { createSidecarCommands } = require("./commands");
+const EXAMPLES = require("../../shared/fixtures/edit-document.json");
+const { findNode } = require("../../shared/editDocument.mjs");
+const { createRecipe } = require("../../shared/editRecipe.mjs");
 
 test("a filename fragment beginning with a dash stays a search value in every view", async () => {
   const asked = [];
@@ -53,6 +56,81 @@ test("an overwritten photo is taken in by the resident sidecar, and when that is
     ["resident", [...argv, "--as-was", "/copy/a.jpg"]],
     ["one-shot", [...argv, "--as-was", "/copy/a.jpg", "--patient"], true],
   ]);
+});
+
+// A recipe that may be stored, as createRecipe makes one of a saved file.
+function aRecipe() {
+  const doc = structuredClone(EXAMPLES.framed);
+  doc.sources.s1.fingerprint = null;
+  findNode(doc, "photo").node.children.splice(1);
+  return createRecipe({ doc, file: { format: "jpeg", quality: 92, width: 60, height: 40, fingerprint: { size: 3, mtimeMs: 1, quick: "0".repeat(40) } } });
+}
+
+// The commands, over a sidecar that says what it was asked and what was in the file then.
+function withRecipeFiles(files = {}) {
+  const there = new Map();
+  const recipeFiles = {
+    write: async (recipe) => { there.set("/recipes/1.json", JSON.stringify(recipe)); return "/recipes/1.json"; },
+    remove: async (file) => { there.delete(file); },
+    ...files,
+  };
+  const asked = [];
+  const answer = (how) => async (argv) => {
+    asked.push([how, argv, ...(argv.includes("--edit-recipe-file") ? [there.get(argv.at(argv.indexOf("--edit-recipe-file") + 1))] : [])]);
+    if (argv.includes("--fail")) throw new Error("database is locked");
+    return { asset_id: "a1", ...(argv.includes("--edit-recipe-file") ? { edit_recipe: { stored: true } } : null), ...(argv.includes("--drop-edit-recipe") ? { edit_recipe: { dropped: true } } : null) };
+  };
+  const commands = createSidecarCommands(answer("resident"), answer("one-shot"), undefined, undefined, recipeFiles);
+  return { commands, asked, there };
+}
+
+test("a saved file's recipe goes to the sidecar in a file, whose text is the recipe's and which is gone after", async () => {
+  const { commands, asked, there } = withRecipeFiles();
+  const recipe = aRecipe();
+  const text = JSON.stringify(recipe);
+  const taken = await commands.quickRegister({ imagePath: "/b.jpg", originPath: "/a.jpg", editRecipe: recipe });
+  assert.deepEqual(taken, { asset_id: "a1", edit_recipe: { stored: true } });
+  await commands.refreshOverwritten("/b.jpg", { asWas: "/copy/b.jpg", patient: true, editRecipe: recipe });
+  assert.deepEqual(asked, [
+    ["resident", ["quick-register", "--image-path", "/b.jpg", "--origin-path", "/a.jpg", "--edit-recipe-file", "/recipes/1.json"], text],
+    ["one-shot", ["refresh-overwritten", "--path", "/b.jpg", "--as-was", "/copy/b.jpg", "--patient", "--edit-recipe-file", "/recipes/1.json"], text],
+  ]);
+  assert.equal(there.size, 0);
+  await assert.rejects(commands.refreshOverwritten("/b.jpg", { asWas: "--fail", editRecipe: recipe }), /locked/);
+  assert.equal(there.size, 0, "after a failure too");
+});
+
+test("a new picture of no recipe takes the old one away, and one that says nothing leaves it", async () => {
+  const { commands, asked } = withRecipeFiles();
+  assert.deepEqual((await commands.quickRegister({ imagePath: "/b.jpg", collageSourceIds: ["x"], editRecipe: null })).edit_recipe, { dropped: true });
+  assert.equal((await commands.quickRegister({ imagePath: "/b.jpg" })).edit_recipe, undefined);
+  assert.equal((await commands.refreshOverwritten("/b.jpg", { editRecipe: null })).edit_recipe, undefined);
+  assert.deepEqual(asked.map(([, argv]) => argv), [
+    ["quick-register", "--image-path", "/b.jpg", "--collage-source-ids", "x", "--drop-edit-recipe"], ["quick-register", "--image-path", "/b.jpg"],
+    ["refresh-overwritten", "--path", "/b.jpg"],
+  ]);
+});
+
+test("a recipe that cannot be stored fails no save: a new file loses the old one, an overwritten one keeps it, and the answer says why", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const long = aRecipe();
+  findNode(long.doc, "t1").node.text = "字".repeat(100_000);
+  const full = { write: async () => { throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); } };
+  for (const [files, recipe, reason] of [[{}, long, "too_large"], [{}, { ...aRecipe(), v: 2 }, "invalid"], [full, aRecipe(), "assets"]]) {
+    const { commands, asked } = withRecipeFiles(files);
+    assert.deepEqual(await commands.quickRegister({ imagePath: "/b.jpg", editRecipe: recipe }), { asset_id: "a1", edit_recipe: { stored: false, reason } });
+    assert.deepEqual(await commands.refreshOverwritten("/b.jpg", { editRecipe: recipe }), { asset_id: "a1", edit_recipe: { stored: false, reason } });
+    assert.deepEqual(asked.map(([, argv]) => argv), [["quick-register", "--image-path", "/b.jpg", "--drop-edit-recipe"], ["refresh-overwritten", "--path", "/b.jpg"]]);
+  }
+});
+
+test("a recipe, the files made of a photo and the cleaning up are asked for by their commands", async () => {
+  const asked = [];
+  const commands = createSidecarCommands(async (argv) => { asked.push(argv); return null; });
+  assert.equal(await commands.getEditRecipe("out1"), null);
+  assert.deepEqual(await commands.listEditOutputs("a1"), []);
+  await commands.gcEditAssets();
+  assert.deepEqual(asked, [["get-edit-recipe", "--asset-id", "out1"], ["list-edit-outputs", "--asset-id", "a1"], ["gc-edit-assets"]]);
 });
 
 test("the files of a selection are asked for once per photo, and not at all for none", async () => {
