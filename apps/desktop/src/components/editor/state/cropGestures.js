@@ -11,7 +11,7 @@
 // to the bit, in every window. `preview` is the turned photo's { width, height }.
 
 import {
-  constrainCrop, d4Dims, d4FromLegacy, d4SwapsAxes,
+  constrainCrop, cropExtent, d4Dims, d4FromLegacy, d4SwapsAxes,
 } from "../../../../shared/editGeometry.mjs";
 import { clamp } from "../../../utils/math";
 import { createCenteredCrop, getAspectRatio, MAX_FREE_ANGLE, MIN_CROP_SIZE, MIN_FREE_ANGLE, symmetricResize } from "../cropMath";
@@ -61,28 +61,26 @@ export function cropFromScreen({ cropRect, imageZoom, imageOffsetX, imageOffsetY
 // on a tiny picture, which would be all edge.
 export const edgeOf = ({ width, height }) => Math.min(1.5, 0.01 * Math.min(width, height));
 
-// What has to be inside the photo: seen from it the box is turned by -angle, and this
-// is the box around that.
+// The edge of a gesture at this angle: none of an upright box, which is cut in whole pixels.
+const edgeAt = (angle, preview) => (angle ? edgeOf(preview) : 0);
+
+// What of the photo has to be inside it: the box around the box as the photo sees it.
 function extentOf({ width, height }, angle) {
-  if (!angle) return { width, height };
-  const rad = (angle * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(rad));
-  const sin = Math.abs(Math.sin(rad));
-  return { width: width * cos + height * sin, height: width * sin + height * cos };
+  const { w, h } = cropExtent({ cx: 0, cy: 0, w: width, h: height }, angle);
+  return { width: w, height: h };
 }
 
-// The zoom from which the photo holds a box of this size (at HOME).
-function minZoomFor(box, angle, preview) {
+// The zoom from which the photo holds a box of this size (at HOME), `edge` px clear of it.
+function minZoomFor(box, angle, preview, edge = edgeAt(angle, preview)) {
   const extent = extentOf(box, angle);
-  const edge = angle ? edgeOf(preview) : 0;
   return Math.max(extent.width / (preview.width - 2 * edge), extent.height / (preview.height - 2 * edge));
 }
 
-// The photo zoomed and pushed until the box is inside it (at HOME).
-function clampPx(px, preview) {
+// The photo zoomed and pushed until the box is inside it (at HOME), `edge` px clear of it.
+function clampPx(px, preview, edge = edgeAt(px.freeAngle, preview)) {
   const { freeAngle } = px;
   let box = px.cropRect;
-  let min = minZoomFor(box, freeAngle, preview);
+  let min = minZoomFor(box, freeAngle, preview, edge);
   // It zooms in no further: the box gives way.
   if (min > MAX_IMAGE_ZOOM) {
     box = boxAround(HOME, (box.width * MAX_IMAGE_ZOOM) / min, (box.height * MAX_IMAGE_ZOOM) / min);
@@ -90,7 +88,6 @@ function clampPx(px, preview) {
   }
   const imageZoom = clamp(px.imageZoom, min, MAX_IMAGE_ZOOM);
   const extent = extentOf(box, freeAngle);
-  const edge = freeAngle ? edgeOf(preview) : 0;
   const reach = (side) => Math.max(0, ((preview[side] - 2 * edge) * imageZoom - extent[side]) / 2);
   return {
     ...px,

@@ -370,11 +370,21 @@ function cropToPx({ cx, cy, w, h }, s2) {
   return { cx: cx * s2.w, cy: cy * s2.h, w: w * s2.w, h: h * s2.h };
 }
 
-// The photo turns under the box, so seen from the photo the box is turned by
-// -angle, and what must stay inside the photo is the box around that.
-function cropExtent({ cx, cy, w, h }, angle) {
+/**
+ * What of the photo a crop box takes up: the photo turns under the box, so seen from the
+ * photo the box is turned by -angle, and what must stay inside the photo is the box around
+ * that. The one place it is worked out; how far inside it has to be, or how far out it may
+ * go, is a parameter of each who asks: cropFits' and constrainCrop's `eps`, rasterize's
+ * slack, the gestures' `edge` (state/cropGestures.js).
+ * @param {{ cx, cy, w, h }} box  in px of any scale, the same across and down
+ * @param {number} angle  degrees
+ * @param {object} [o]  across: how much is counted of what each side adds across the other:
+ *   all of it, or 0 where the photo's shape is not known and nothing can be said of it
+ *   (editDocument.mjs, leastExtent)
+ */
+export function cropExtent({ cx, cy, w, h }, angle, { across = 1 } = {}) {
   const [cos, , , sin] = affine.rotateDeg(angle).map(Math.abs);
-  return { cx, cy, w: w * cos + h * sin, h: w * sin + h * cos };
+  return { cx, cy, w: w * cos + h * sin * across, h: w * sin * across + h * cos };
 }
 
 function defaultSlack(s2) {
@@ -393,9 +403,9 @@ export function cropFits(geometry, s2, eps = defaultSlack(s2)) {
 
 // The nearest box that fits: shrunk about its centre, keeping its shape, then
 // pushed back inside. Fits exactly, without cropFits' slack. A geometry that
-// already does, or that is allowed to overflow, comes back as it is.
-export function constrainCrop(geometry, s2) {
-  if (geometry.overflow || cropFits(geometry, s2, 1e-9 * Math.min(s2.w, s2.h))) return geometry;
+// already does, to `eps` px, or that is allowed to overflow, comes back as it is.
+export function constrainCrop(geometry, s2, eps = 1e-9 * Math.min(s2.w, s2.h)) {
+  if (geometry.overflow || cropFits(geometry, s2, eps)) return geometry;
   const box = cropExtent(cropToPx(geometry.crop, s2), geometry.angle);
   const factor = Math.min(1, s2.w / box.w, s2.h / box.h);
   const push = (centre, extent, size) => Math.min(Math.max(centre, extent / 2), size - extent / 2);

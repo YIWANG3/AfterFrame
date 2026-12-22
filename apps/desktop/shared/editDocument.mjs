@@ -14,7 +14,7 @@
 // the main process can require() it. Laying a document out
 // needs text measured and images loaded, so it is not here.
 
-import { cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
+import { cropExtent, cropFits, d4Dims, stableHash } from "./editGeometry.mjs";
 import { DEFAULT_QUALITY } from "./saveQuality.mjs";
 
 export { stableHash };
@@ -834,10 +834,7 @@ function checkImage(layer, path, { doc, add }) {
 // The least of the photo a crop takes up, whatever the photo's shape: turned, its
 // width still goes w·cos across it and its height h·cos down it. What each adds
 // to the other depends on the shape, and is left out.
-function leastExtent(geometry) {
-  const cos = Math.abs(Math.cos((geometry.angle * Math.PI) / 180));
-  return { ...geometry, angle: 0, crop: { ...geometry.crop, w: geometry.crop.w * cos, h: geometry.crop.h * cos } };
-}
+const leastExtent = (geometry) => ({ ...geometry, angle: 0, crop: cropExtent(geometry.crop, geometry.angle, { across: 0 }) });
 
 function isSoundGeometry(geometry) {
   const { orient, angle, crop, overflow } = isPlain(geometry) ? geometry : {};
