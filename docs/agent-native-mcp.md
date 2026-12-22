@@ -26,10 +26,11 @@
 > - `crop_assets` 的 `ratio` 模式改在主进程切，和 `rect`、转向一条路（`electron/mcp/cropGeometry.js`），sidecar 的 `create-derived` 命令删了。因此（【行为变】）：RAW、HEIC、PSD 也能按比例切，以前报错；TIFF、GIF、BMP 出 JPEG；带方向标签的 WebP 按编辑器看到的方向切；每行结果都带 `width`、`height`、`source`。
 > - `crop_assets` 的参数先查完再读照片，不对就整个调用报错：`quarter_turns` 不是整数、`rect` 缺 `w` 或 `h` 或不大于 0、`ratio` 或 `gravity` 不认识。整个在照片外面的 `rect` 那张报错，以前左边、上边的会切成别的地方（【行为变】）。
 > - 半个像素的取整和编辑器一样了：边正好落在半像素上的框可能比以前长 1 px。
+> - 拉直过（`free_angle`）、没裁剪、又带文字、LUT 或边距的 `edit_asset`，切的位置比以前挪了最多 1.4 px，和不带它们时切的是同一块（【输出变】）。
 > - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
 > - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
 > - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
-> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成 12 位随机数字（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
+> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成时间加 5 位随机数，三位一组，如 `IMG_1_edit_179_795_723_348_876_330.jpg`（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。时间在前，按名字排就是出图的先后；三位一组，`find_by_list` 找四位以上的文件编号时不会撞上；只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`crop_assets` 的 `ratio` 模式还是 `_crop_`（以前是 `_crop4x3_<8 位随机码>`）：原图移出图库再加回来时，sidecar 靠它把裁剪放回原图下面。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
 
 > 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
 >
@@ -200,7 +201,7 @@
 | `update_assets(ids, {tags, star, annotation})` | 元数据批量写；`add_tags` 的新标签按词表落组，`tag_group` 指定组 | 2 |
 | `list_tags(group?, query?, limit?)` / `manage_tags(action, …)` | 标签按组列出；组与标签的管理（移组 / 改名 / 合并 / 删除 / 置顶） | 2 |
 | `manage_collection(action, ...)` | collection CRUD + 增删条目 | 2 |
-| `crop_assets(ids, ratio, gravity)` | 新增 create-derived | 3 |
+| `crop_assets(ids, ratio, gravity)` | 新增 create-derived（RC1 起删了，改在主进程切） | 3 |
 | `export_assets(ids \| collection, dir, opts)` | 待定（可能新增） | 3 |
 | `list_jobs()` / `cancel_job(id)` | jobs 命令 | 4 |
 | `delete_assets(ids)`（进回收站） | assets delete | 4 |
@@ -209,7 +210,7 @@
 
 1. **MCP server v1**：主进程嵌 streamable-HTTP MCP + `/assets` 端点；tool：search / get_asset / view_assets / import_directory / jobs。验收："导入我桌面的 photos 目录"、"找 XX 并展示缩略图"。
 2. **整理能力**：get_selection、update_assets、manage_collection、annotate_assets。验收："把我选中的这几张打上 tag 并加进合集"。
-3. **编辑下沉**：sidecar 新增 `create-derived`（裁剪），接入 `crop_assets`；评估 `export_assets`。验收："把这几张裁成 4:3"。
+3. **编辑下沉**：sidecar 新增 `create-derived`（裁剪；RC1 起删了），接入 `crop_assets`；评估 `export_assets`。验收："把这几张裁成 4:3"。
 4. **打磨**：AGENTS.md、`.mcp.json`、设置页一键接入、（可选）escape-hatch 脚本 tool。
 
 ## 已定决策（2026-06-11）

@@ -176,8 +176,9 @@ module.exports = (ctx) => {
         "flip_x / flip_y — the same arbitrary geometry the app's editor offers, applied at full source " +
         "resolution. A PNG or WebP stays one, any other photo is written as a JPEG. A rect is of the photo: past the " +
         "right or bottom edge it is cut short, one that starts before the left or top edge is moved in to it, and one " +
-        "with nothing of the photo in it is an error; under a free_angle it keeps the size asked for, moved in where it " +
-        "would pass the rectangle around the turned photo, and what the photo does not cover is empty. Non-destructive: each result becomes a new derived version in the original's version " +
+        "with nothing of the photo in it is an error; under a free_angle it is held to the rectangle around the turned photo " +
+        "instead: moved in where it would pass it, cut down to it where it is larger, and what the photo does not cover is " +
+        "empty (edit_asset keeps the size asked for). Non-destructive: each result becomes a new derived version in the original's version " +
         "stack — the original is untouched. EXIF is preserved and the RAW pairing is inherited. A " +
         "RAW is cut from the picture the editor edits it from (the first time may take seconds while the RAW " +
         "is rendered), paired with the RAW and the first of a version stack of its own, as an edit the editor saves " +
@@ -223,10 +224,12 @@ module.exports = (ctx) => {
             // A PNG or WebP stays one; anything else (JPEG, HEIC, TIFF…) is written as JPEG.
             const ext = EXPORT_FORMATS[exportFormatForTarget(src)].extension;
             // The catalog's derived/, as every tool's results — never next to
-            // the source (that would litter the user's folders).
+            // the source (that would litter the user's folders). A ratio's says "crop": by
+            // that the sidecar puts it back under its photo where the photo was removed from
+            // the library and added again (resource_sets.py, _infer_origin_stem).
             const savePath = path.join(
               derivedOutputDir(),
-              `${path.basename(src).replace(/\.[^.]+$/, "")}_edit_${nameSuffix()}${ext}`,
+              `${path.basename(src).replace(/\.[^.]+$/, "")}_${request.ratio ? "crop" : "edit"}_${nameSuffix()}${ext}`,
             );
             // A HEIC or PSD is cut from the render the editor works on.
             const saved = await saveGeometry({

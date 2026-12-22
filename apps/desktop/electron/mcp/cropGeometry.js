@@ -97,7 +97,8 @@ function missesPhoto({ s2, s3, M }) {
  * @returns {object} { crop, overflow }: the box { x, y, width, height }, fractions of
  *   the turned photo, null for all of it; and whether it leaves the photo, which only
  *   one under an angle does (what no photo covers is empty). That one is the box asked
- *   for; sharpLattice then moves it in to the rectangle around the turned photo
+ *   for; sharpLattice then moves it in to the rectangle around the turned photo, and cuts
+ *   it down to that where it is larger
  * @throws {RangeError} for a rect with nothing of the photo in it
  */
 function cropBox({ quarterTurns, freeAngle, flipX, flipY, rect, ratio, gravity }, s1) {

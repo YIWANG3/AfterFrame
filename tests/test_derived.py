@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from media_workspace.catalog import ensure_catalog
-from media_workspace.db import connect, init_db, set_catalog_path
+from media_workspace.db import connect, delete_image_asset_from_catalog, init_db, repair_resource_sets, set_catalog_path
 from media_workspace.derived import export_assets_to_dir, register_image_file
 
 
@@ -64,6 +64,32 @@ class RegisterVersionTest(unittest.TestCase):
                     (derived["asset_id"],),
                 ).fetchone()
                 self.assertIsNotNone(preview)
+            connection.close()
+
+    def test_a_ratio_crop_goes_back_under_a_photo_added_again(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            catalog = ensure_catalog(root / "demo.afcatalog")
+            connection = connect(catalog.db_path)
+            init_db(connection)
+            set_catalog_path(connection, catalog.root)
+
+            source = root / "shot_1234.jpg"
+            _write_jpeg(source)
+            first = register_image_file(connection, catalog, source)
+            # The name crop_assets gives a ratio's (electron/mcp/tools/assets.js).
+            crop = catalog.derived_dir / "shot_1234_crop_179_795_723_348_870_345.jpg"
+            _write_jpeg(crop, 480, 480)
+            derived = register_image_file(connection, catalog, crop, origin_path=source)
+
+            delete_image_asset_from_catalog(connection, catalog.root, first["asset_id"])
+            again = register_image_file(connection, catalog, source)
+            repair_resource_sets(connection)
+            sets = {
+                row["asset_id"]: (row["set_id"], row["version_kind"])
+                for row in connection.execute("SELECT asset_id, set_id, version_kind FROM resource_set_items")
+            }
+            self.assertEqual(sets[derived["asset_id"]], (sets[again["asset_id"]][0], "crop"))
             connection.close()
 
     def test_register_with_version_kind_override(self) -> None:

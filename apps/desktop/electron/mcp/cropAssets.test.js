@@ -428,7 +428,8 @@ test("a ratio is cut as a rect is, the way up the photo shows, at quality 95", a
     const label = `${id} ${gravity}`;
     const result = await cropOne(id, { ratio: "1:1", gravity });
     assert.deepEqual([result.width, result.height, result.source], [399, 399, "original"], label);
-    assert.equal(path.extname(result.path), `.${id}`);
+    // "_crop" is what the sidecar knows a ratio's by (tests/test_resource_sets.py).
+    assert.match(path.basename(result.path), new RegExp(`_crop(_\\d{3}){6}\\.${id}$`), label);
     assert.equal(calls.saves.at(-1).quality, 95);
     assert.deepEqual(calls.registered.at(-1), { imagePath: result.path, originPath: photos[id] });
     const image = await readPixels(result.path);
@@ -450,7 +451,7 @@ test("two crops of a photo in one millisecond are two files", async (t) => {
   photos.a = await writePhoto(path.join(dir, "IMG_1.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
   t.mock.method(Date, "now", () => 1_766_361_600_000);
   const [left, all] = await Promise.all([cropOne("a", { rect: { x: 0, y: 0, w: 0.5, h: 1 } }), cropOne("a", { quarter_turns: 1 })]);
-  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit_\d{12}\.jpg$/);
+  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit(_\d{3}){6}\.jpg$/);
   assert.notEqual(left.path, all.path);
   assert.deepEqual([left.width, left.height, all.width, all.height], [30, 40, 40, 60]);
 });

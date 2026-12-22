@@ -161,10 +161,10 @@ class MetadataExtractionTest(unittest.TestCase):
         self.assertEqual(stem_key("B0023524-2"), "b0023524")
 
     def test_stem_key_of_an_agents_edit_is_the_photos(self) -> None:
-        # The MCP tools end an edit's name with a random number (electron/mcp/tools/
+        # The MCP tools end an edit's name with a number in threes (electron/mcp/tools/
         # shared.js, nameSuffix): with letters in it the edit would match no RAW by name.
         for stem in ("DSC_0001", "IMG_3746", "B0023524"):
-            self.assertEqual(stem_key(f"{stem}_edit_047188221234"), stem_key(stem))
+            self.assertEqual(stem_key(f"{stem}_edit_179_795_723_348_876_330"), stem_key(stem))
         self.assertNotEqual(stem_key("DSC_0001_edit_a1b2c3d4"), stem_key("DSC_0001"))
 
     def test_camera_stem_token_recognizes_camera_style_names(self) -> None:
