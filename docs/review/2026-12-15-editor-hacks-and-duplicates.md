@@ -61,13 +61,13 @@ R5 的计划已经把画布手势经 `doc/shownBasis.js`、`transition.writeLaye
 
 R5 之后紧跟的小步。`editorTestApi.js` 和 `src/App.jsx` 的后门只在 e2e 的启动器给了标志时装，用动态 `import()` 载入（代码仍在 `dist/` 和打包的 app 里，e2e 要跑它们，不带标志不载入、不装），方法表只建一次；产品模块里只有测试会开的开关收进一个注入的 test-hooks 对象，只在那个标志下存在；深度开关关编辑器时复位。
 
-- [ ] **MH-2 编辑器约 1000 行的 e2e 后门打进生产包，每次打开都装，每次渲染重建**（CONFIRMED，中）`editorTestApi.js` 的 `useEditorTestApi`（重构前 244 行，ef094383 989 行，7ab459a0 1113 行）；`src/App.jsx` 不分环境装 `openEditor`、`failNextDecode`、`setCanvasAreaLimit`；`EditorOverlay.jsx` 装后门的那一段。推翻的一半：重构前就这样装；渲染端本来就有同样的 IPC，后门不多给权限，所以是中不是高。去处：**T1**。
-- [ ] **MH-1 只给测试的开关住在产品模块里，开了会改产品行为**（CONFIRMED，中；复核从高降到中：没有用户的路会开它们）`render/executors/index.js` 的 `testDepthEngine`（关编辑器不复位）、`state/useEditorImage.js` 的 `failNextDecode`、`render/canvasLimit.js`、`state/useFrameResources.js` 的延迟、`render/saveDocument.js` 的保存跟踪、`state/useSceneDepth.js` 的 `adoptField`、`render/encodeCanvas.js`、`render/inMemoryCopy.js` 和 `state/useFrameTool.js` 的计数、`EditorOverlay.jsx` 强开拆图的块解码。设计稿 8.14 把后门当常设，R5 又加了一些。去处：**T1**。
-- [ ] **MD-26 后门的一个开关在产品代码里改执行器的能力选择**（CONFIRMED，低）`render/executors/index.js` 的 `selectExecutor` 在后门调过 `adoptTestDepthEngine` 后把 `capabilities.depth` 改成真；代码注释写了，设计稿没写。去处：**T1**（能力经 test-hooks 给，不用模块全局变量）。
-- [ ] **MH-11 拆图的后台块解码在哪个平台都不开，只有 spec 强开时才跑**（CONFIRMED，低）`EditorOverlay.jsx` 的 `BLOCK_DECODE_PLATFORMS` 是空集，`render/blockDecode.js`（290 行）和它的 worker 只有后门的 `setSplitBlockDecode` 打开，`164-split-artboard` 在强开下测它。R4 量过（Mac 上晚约 100 ms、峰值多约 100 MB），开不开由产品负责人定。去处：**T1**（强开挪进 test-hooks）；开还是删仍等产品负责人。
-- [ ] **MH-14 125、142、162 数 worker 读回时任何调用方都算**（CONFIRMED（部分），低）`render/inMemoryCopy.js` 的全局计数；`125-frame-thumbs-main-thread`、`162-artboard-inspector`。推翻的一半：#620 没有放宽，换掉的断言本来也这么宽，设计稿写了；125、162 主要靠测试里监视主线程的拷贝和读回。去处：**T1**（计数进 test-hooks，按调用方打标签）。
-- [ ] **MD-12 `layersFromTemplate` 是 `resolveUser` 的一份没人用的产品副本，没挪进 `testing/`**（CONFIRMED，低）`frameUserTemplates.js` 的 `layersFromTemplate` 只有 `doc/testing/todaysFrame.js` 和单测用，`doc/resolveInstance.js` 的 `resolveUser` 才是活的；它上面的注释还说 `apply_frame` 用它。去处：**T1**（连同 `sizesFromShorts` 挪到 `doc/testing/`，改注释）。
-- [ ] **MD-25 冻结的参照让本该删掉的产品导出活着**（CONFIRMED（部分），低）确认的四个：`render/depthProjection.js` 的 `depthMatrixForOutput`、`imageMath.js` 的 `cropExtentForAngle` 和 `getOutputDimensions`、`frameUserTemplates.js` 的 `layersFromTemplate`。推翻的两个：`effectiveCanvasPad` 产品里还在用（MD-13）；`fitSplitRect` 经 `moveSplitRect`、`resizeSplitRect` 在 `useSplitTool` 里用。去处：**T1**（`depthMatrixForOutput`、`layersFromTemplate`）；`cropExtentForAngle`、`getOutputDimensions` 随 **RC1**。
+- [x] **MH-2 编辑器约 1000 行的 e2e 后门打进生产包，每次打开都装，每次渲染重建**（CONFIRMED，中）`editorTestApi.js` 的 `useEditorTestApi`（重构前 244 行，ef094383 989 行，7ab459a0 1113 行）；`src/App.jsx` 不分环境装 `openEditor`、`failNextDecode`、`setCanvasAreaLimit`；`EditorOverlay.jsx` 装后门的那一段。推翻的一半：重构前就这样装；渲染端本来就有同样的 IPC，后门不多给权限，所以是中不是高。去处：**T1**。 已做：单独的一块，只在标志下载入；方法表只建一次。
+- [x] **MH-1 只给测试的开关住在产品模块里，开了会改产品行为**（CONFIRMED，中；复核从高降到中：没有用户的路会开它们）`render/executors/index.js` 的 `testDepthEngine`（关编辑器不复位）、`state/useEditorImage.js` 的 `failNextDecode`、`render/canvasLimit.js`、`state/useFrameResources.js` 的延迟、`render/saveDocument.js` 的保存跟踪、`state/useSceneDepth.js` 的 `adoptField`、`render/encodeCanvas.js`、`render/inMemoryCopy.js` 和 `state/useFrameTool.js` 的计数、`EditorOverlay.jsx` 强开拆图的块解码。设计稿 8.14 把后门当常设，R5 又加了一些。去处：**T1**。 已做：`src/testing/createTestHooks.js`，产品代码经 `src/testHooks.js` 问，没有标志时是 null。
+- [x] **MD-26 后门的一个开关在产品代码里改执行器的能力选择**（CONFIRMED，低）`render/executors/index.js` 的 `selectExecutor` 在后门调过 `adoptTestDepthEngine` 后把 `capabilities.depth` 改成真；代码注释写了，设计稿没写。去处：**T1**（能力经 test-hooks 给，不用模块全局变量）。 已做。
+- [x] **MH-11 拆图的后台块解码在哪个平台都不开，只有 spec 强开时才跑**（CONFIRMED，低）`EditorOverlay.jsx` 的 `BLOCK_DECODE_PLATFORMS` 是空集，`render/blockDecode.js`（290 行）和它的 worker 只有后门的 `setSplitBlockDecode` 打开，`164-split-artboard` 在强开下测它。R4 量过（Mac 上晚约 100 ms、峰值多约 100 MB），开不开由产品负责人定。去处：**T1**（强开挪进 test-hooks）；开还是删仍等产品负责人。 强开已挪；开还是删仍没定。
+- [x] **MH-14 125、142、162 数 worker 读回时任何调用方都算**（CONFIRMED（部分），低）`render/inMemoryCopy.js` 的全局计数；`125-frame-thumbs-main-thread`、`162-artboard-inspector`。推翻的一半：#620 没有放宽，换掉的断言本来也这么宽，设计稿写了；125、162 主要靠测试里监视主线程的拷贝和读回。去处：**T1**（计数进 test-hooks，按调用方打标签）。 已做：`getWorkerReads(by)`，125、142、162 各断言自己那一份。
+- [x] **MD-12 `layersFromTemplate` 是 `resolveUser` 的一份没人用的产品副本，没挪进 `testing/`**（CONFIRMED，低）`frameUserTemplates.js` 的 `layersFromTemplate` 只有 `doc/testing/todaysFrame.js` 和单测用，`doc/resolveInstance.js` 的 `resolveUser` 才是活的；它上面的注释还说 `apply_frame` 用它。去处：**T1**（连同 `sizesFromShorts` 挪到 `doc/testing/`，改注释）。 已做：`doc/testing/layersFromTemplate.js`。
+- [ ] **MD-25 冻结的参照让本该删掉的产品导出活着**（CONFIRMED（部分），低）确认的四个：`render/depthProjection.js` 的 `depthMatrixForOutput`、`imageMath.js` 的 `cropExtentForAngle` 和 `getOutputDimensions`、`frameUserTemplates.js` 的 `layersFromTemplate`。推翻的两个：`effectiveCanvasPad` 产品里还在用（MD-13）；`fitSplitRect` 经 `moveSplitRect`、`resizeSplitRect` 在 `useSplitTool` 里用。去处：**T1**（`depthMatrixForOutput`、`layersFromTemplate`）；`cropExtentForAngle`、`getOutputDimensions` 随 **RC1**。 T1 的两个做了（2026-12-21）；另外两个随 RC1，没打勾。
 
 ### 四、对照与模糊测试的失败种子：新的 T2
 
@@ -104,76 +104,76 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 
 #### 合成器与舞台
 
-- [ ] **R5H-3 `holdTextResize` 对每个文字、任何字号变化都开，没达到为它开的 G15，100% 那一行反而变差**（CONFIRMED，中）`components/PlanCanvas.jsx` 的 `heldNow`、`render/layerCompositor.js`。去处：R5，C4 的重修（b63abcfb）已改，C4b 核过：只在自己的手柄缩放、带效果时停住，合成器的 `held` 要同一个外观。
-- [ ] **R5H-4 产品的画法按测试 API 改的模块级可变对象分支（`layerCanvasFallbacks`、`layerCanvasTrace`）**（CONFIRMED（部分），低；CR-9 合成 CONFIRMED）推翻的一半：关掉的那几支不是死代码，是共用路径上的条件。去处：R5，C4b 已改（b4245f0a）：`setLayerCanvasFallbacks` 删，`LAYER_CANVAS_FALLBACKS` 冻结，只有单测经 prop 给；跟踪每个实例一份，512 次封顶。
-- [ ] **R5D-18 `layerCanvasFallbacks` 是测试 API 用 `Object.assign` 改的模块级对象，所有 `LayerCanvas` 共用**（CONFIRMED，低）同 R5H-4。去处：R5，C4b（b4245f0a）。
-- [ ] **CR-9 结论质疑：R5H-4 和 R5D-18 是同一段代码、结论不同；没有 spec 或 bench 关过这两个退路**（PLAUSIBLE，低）采纳：合成一个结论 CONFIRMED。去处：R5，C4b（b4245f0a）。
-- [ ] **R5H-10 `drawablesOf` 的错被吞掉，舞台悄悄退回排版的位置**（CONFIRMED，低）`EditorOverlay.jsx` 那段 `catch { return null; }`。去处：R5，C4b 已改（5a61185d）：`usePlacedLayers` 每张照片提示一次、带上错误，`getLayerCanvas` 给 `failed`。
-- [ ] **R5H-11 「留最后一份好的计划、提示一次」写了两份，没边框的文档每次编辑排两遍**（CONFIRMED（部分），低）`EditorOverlay.jsx` 的 `ownPlanRef`、`state/usePlanView.js` 的 `goodRef`。推翻的一半：两次排的不是同一件事（照片在预览比例、文档在 1 倍），R5 的计划这样定，G3 没超。去处：R5，C4b 已改（5a61185d）：文档的视图计划只排一次，最后一份好的只限同一张照片，每张照片提示一次。
-- [ ] **R5D-4 两份计划各有自己的「最后一份好的」，退路的键不同**（CONFIRMED（部分），低）同 R5H-11。去处：R5，C4b（5a61185d）。
-- [ ] **R5H-12 合成器上限从 128 MB 降到 96 MB，好让缓存加底图装进门槛**（CONFIRMED（部分），低）`render/layerCompositor.js`。推翻的一半：R5 的计划允许按 M2 调上限、PR 写明，门槛没放宽。去处：R5，C4b 已改（840f0970）：bench 报 `overBudget`、半密度的节点数和底图的字节，G13 改成 C0 加上限加底图。
-- [ ] **R5H-14 `layerNodes` 的 memo 按取整的字符串当键，关了 exhaustive-deps**（CONFIRMED，低）`EditorOverlay.jsx` 的 `washKey`。去处：R5，C4b 已改（0d613b5e）。
-- [ ] **R5H-17 主体后面的图层两条栅格路径：保存按目标大小画，舞台按节点框画、留着**（CONFIRMED（部分），低）`render/executors/canvas2d.js` 的 `paintLayers`、`render/layerCompositor.js` 的 `buildOccluded`。推翻的一半：分开是 R5 的计划定的（平移不重做），遮挡量本来共用。去处：R5，C4b 已改（e0419a99）：`depthProjection.occludeOn` 是两边共用的核心，存图语料比过不变。
-- [ ] **R5D-1 主体后面的遮挡实现了两份**（CONFIRMED（部分），低）同 R5H-17。去处：R5，C4b（e0419a99）。
-- [ ] **R5H-18 平移时被遮挡的图按整像素动，别的节点按小数动；测试只按整像素平移**（CONFIRMED，低）`render/layerCompositor.js` 的 `drawOccluded`、`state/useViewportWheel.js`。去处：R5，C4b 已改（1f37c0e0）：在别的小数位上做的遮挡图只在平移进行中留着，停了重做；184 第 12b 条。
+- [x] **R5H-3 `holdTextResize` 对每个文字、任何字号变化都开，没达到为它开的 G15，100% 那一行反而变差**（CONFIRMED，中）`components/PlanCanvas.jsx` 的 `heldNow`、`render/layerCompositor.js`。去处：R5，C4 的重修（b63abcfb）已改，C4b 核过：只在自己的手柄缩放、带效果时停住，合成器的 `held` 要同一个外观。
+- [x] **R5H-4 产品的画法按测试 API 改的模块级可变对象分支（`layerCanvasFallbacks`、`layerCanvasTrace`）**（CONFIRMED（部分），低；CR-9 合成 CONFIRMED）推翻的一半：关掉的那几支不是死代码，是共用路径上的条件。去处：R5，C4b 已改（b4245f0a）：`setLayerCanvasFallbacks` 删，`LAYER_CANVAS_FALLBACKS` 冻结，只有单测经 prop 给；跟踪每个实例一份，512 次封顶。
+- [x] **R5D-18 `layerCanvasFallbacks` 是测试 API 用 `Object.assign` 改的模块级对象，所有 `LayerCanvas` 共用**（CONFIRMED，低）同 R5H-4。去处：R5，C4b（b4245f0a）。
+- [x] **CR-9 结论质疑：R5H-4 和 R5D-18 是同一段代码、结论不同；没有 spec 或 bench 关过这两个退路**（PLAUSIBLE，低）采纳：合成一个结论 CONFIRMED。去处：R5，C4b（b4245f0a）。
+- [x] **R5H-10 `drawablesOf` 的错被吞掉，舞台悄悄退回排版的位置**（CONFIRMED，低）`EditorOverlay.jsx` 那段 `catch { return null; }`。去处：R5，C4b 已改（5a61185d）：`usePlacedLayers` 每张照片提示一次、带上错误，`getLayerCanvas` 给 `failed`。
+- [x] **R5H-11 「留最后一份好的计划、提示一次」写了两份，没边框的文档每次编辑排两遍**（CONFIRMED（部分），低）`EditorOverlay.jsx` 的 `ownPlanRef`、`state/usePlanView.js` 的 `goodRef`。推翻的一半：两次排的不是同一件事（照片在预览比例、文档在 1 倍），R5 的计划这样定，G3 没超。去处：R5，C4b 已改（5a61185d）：文档的视图计划只排一次，最后一份好的只限同一张照片，每张照片提示一次。
+- [x] **R5D-4 两份计划各有自己的「最后一份好的」，退路的键不同**（CONFIRMED（部分），低）同 R5H-11。去处：R5，C4b（5a61185d）。
+- [x] **R5H-12 合成器上限从 128 MB 降到 96 MB，好让缓存加底图装进门槛**（CONFIRMED（部分），低）`render/layerCompositor.js`。推翻的一半：R5 的计划允许按 M2 调上限、PR 写明，门槛没放宽。去处：R5，C4b 已改（840f0970）：bench 报 `overBudget`、半密度的节点数和底图的字节，G13 改成 C0 加上限加底图。
+- [x] **R5H-14 `layerNodes` 的 memo 按取整的字符串当键，关了 exhaustive-deps**（CONFIRMED，低）`EditorOverlay.jsx` 的 `washKey`。去处：R5，C4b 已改（0d613b5e）。
+- [x] **R5H-17 主体后面的图层两条栅格路径：保存按目标大小画，舞台按节点框画、留着**（CONFIRMED（部分），低）`render/executors/canvas2d.js` 的 `paintLayers`、`render/layerCompositor.js` 的 `buildOccluded`。推翻的一半：分开是 R5 的计划定的（平移不重做），遮挡量本来共用。去处：R5，C4b 已改（e0419a99）：`depthProjection.occludeOn` 是两边共用的核心，存图语料比过不变。
+- [x] **R5D-1 主体后面的遮挡实现了两份**（CONFIRMED（部分），低）同 R5H-17。去处：R5，C4b（e0419a99）。
+- [x] **R5H-18 平移时被遮挡的图按整像素动，别的节点按小数动；测试只按整像素平移**（CONFIRMED，低）`render/layerCompositor.js` 的 `drawOccluded`、`state/useViewportWheel.js`。去处：R5，C4b 已改（1f37c0e0）：在别的小数位上做的遮挡图只在平移进行中留着，停了重做；184 第 12b 条。
 - [ ] **R5D-3 合成器又加了一个手写的按字节 LRU（96 MB），旁边是 R4 的 `viewStore`、`roiStore` 和深度、派生仓库**（CONFIRMED（部分），低）`render/layerCompositor.js`、`render/viewStore.js`。去处：R5 记下不改：共用一个 LRU 核心会改 `viewStore`、`roiStore` 的淘汰次序和钉住，它们有自己的测试和门，不当重构做。
 - [ ] **R5D-6 输出框落在整像素上有两种实现：`FramedCanvas` 相对父元素，`LayerCanvas` 相对屏幕**（CONFIRMED（部分），低）`components/PlanCanvas.jsx` 的 `snap`、`placeOf`、`viewOf`。去处：R5 记下不改：改 `FramedCanvas` 就改了有边框时照片的落点，要在分数 DPR 的窗口（Windows，1.5、1.8）量过才动，还没人跑过。
 - [ ] **R5D-8 一次缩放或改大小有两个停稳的时钟**（CONFIRMED（部分），低）`FramedCanvas` 的尺寸键计时，`LayerCanvas` 的 `zoomUntil`、`heldNow`、`later`，都用 `RESIZE_SETTLE_MS`。去处：R5 记下不改：两个时钟停稳的是不同的东西，G5 的几行靠它们的时机，并起来是要量的行为变化。
-- [ ] **R5D-9 计划的放置换成矩形、计划的像素换成视图，在 `EditorOverlay`、`drawView`、测试 API、`LayerCanvas` 各写一遍**（CONFIRMED（部分），低）去处：R5，C4b 已改（46e273fe）：`render/planOnTarget.js` 的 `placeOnTarget`、`depthOnTarget`。
-- [ ] **R5D-10 「下一个任务再放掉底图」抄了三份**（CONFIRMED，低）`components/PlanCanvas.jsx` 两处、`render/layerCompositor.js` 的 `release`。去处：R5，C4b 已改（dbc70040）：`useBackingReleased` 给 `FramedCanvas`、`LayerCanvas` 用；合成器放的是图的池子，留它自己的。
-- [ ] **R5D-11 `artboardKeys` 成了只给测试的画板画布键模型，键还按排版的 `contentRect`，产品已按计划的放置**（CONFIRMED（部分），低）`render/artboardBacking.js`、`state/useViewportWheel.test.js`。去处：R5，C4b 已改（b9884743）：`artboardKeys` 删，单测按计划算键。
-- [ ] **R5D-13 `layerRaster.boxWith` 和合成器的 `washBox`、`occludedWash` 重算 `pressShadows`、`drawWash` 自己算的几何**（CONFIRMED（部分），低）去处：R5，C4b 已改（22772e7c）：`layerShadows.pressedBox` 一处算。
-- [ ] **R5D-16 底图的尺寸上限写成字面量好几处**（CONFIRMED（部分），低）`render/artboardBacking.js`、`render/layerCompositor.js`、`components/PlanCanvas.jsx` 的 `LAYER_CANVAS_PIXELS`。去处：R5，C4b 已改（22772e7c）：`canvasHelpers` 的 `MAX_CANVAS_EDGE`、`MAX_CANVAS_PIXELS`；`LAYER_CANVAS_PIXELS` 写明是另一份预算。
+- [x] **R5D-9 计划的放置换成矩形、计划的像素换成视图，在 `EditorOverlay`、`drawView`、测试 API、`LayerCanvas` 各写一遍**（CONFIRMED（部分），低）去处：R5，C4b 已改（46e273fe）：`render/planOnTarget.js` 的 `placeOnTarget`、`depthOnTarget`。
+- [x] **R5D-10 「下一个任务再放掉底图」抄了三份**（CONFIRMED，低）`components/PlanCanvas.jsx` 两处、`render/layerCompositor.js` 的 `release`。去处：R5，C4b 已改（dbc70040）：`useBackingReleased` 给 `FramedCanvas`、`LayerCanvas` 用；合成器放的是图的池子，留它自己的。
+- [x] **R5D-11 `artboardKeys` 成了只给测试的画板画布键模型，键还按排版的 `contentRect`，产品已按计划的放置**（CONFIRMED（部分），低）`render/artboardBacking.js`、`state/useViewportWheel.test.js`。去处：R5，C4b 已改（b9884743）：`artboardKeys` 删，单测按计划算键。
+- [ ] **R5D-13 `layerRaster.boxWith` 和合成器的 `washBox`、`occludedWash` 重算 `pressShadows`、`drawWash` 自己算的几何**（CONFIRMED（部分），低）去处：R5，C4b 已改（22772e7c）：`layerShadows.pressedBox` 一处算。 核对（2026-12-21）：按下的阴影一处算了；`washBox`、`occludedWash` 和 `drawWash` 仍各把 `overlayRect` 换成像素，没做。
+- [x] **R5D-16 底图的尺寸上限写成字面量好几处**（CONFIRMED（部分），低）`render/artboardBacking.js`、`render/layerCompositor.js`、`components/PlanCanvas.jsx` 的 `LAYER_CANVAS_PIXELS`。去处：R5，C4b 已改（22772e7c）：`canvasHelpers` 的 `MAX_CANVAS_EDGE`、`MAX_CANVAS_PIXELS`；`LAYER_CANVAS_PIXELS` 写明是另一份预算。
 
 #### 文字与贴纸
 
-- [ ] **R5H-9 正在打的字仍由 DOM 和 CSS 画（`typedLook`），别的文字都走 `layerRaster`**（CONFIRMED，已有计划，低）`TextCanvas.jsx` 的 `typedLook`。推翻的一半：渐变描边打字时消失在 R5 之前就这样。去处：R5 的 C5（编辑框透明，画布画正在打的字；C4 到 C5 之间不合并、不发版）。
-- [ ] **R5D-7 正在打的字仍由旧的 DOM、CSS 外观画**（CONFIRMED，已有计划，低）同 R5H-9。去处：R5 的 C5。
-- [ ] **R5H-16 文字排版在两个引擎里，要一致：DOM 定命中框，画布画**（CONFIRMED（部分），低）`TextCanvas.jsx`、`render/layerRaster.js`。推翻的一半：这是 R5 选的做法（R5 的计划选了 B：画布按页面的排法排），185 第 3 条、184 第 15 条守着；R5 没有多一个引擎，只是把「舞台对文件」换成「命中框对墨迹」。去处：R5 的 C5（可选：不编辑时命中框读合成器的节点框）。
-- [ ] **R5D-5 一段字在舞台上量三遍（DOM 排命中框、`measureTextWidthDOM` 给吸附、画布 `measureText` 画），合成器的 `headOf` 重做 `beginLayer` 的字体设置**（CONFIRMED（部分），低）推翻的一半：DOM 为光标和输入法留着是 R5 的计划定了的。去处：R5 的 C5。
+- [x] **R5H-9 正在打的字仍由 DOM 和 CSS 画（`typedLook`），别的文字都走 `layerRaster`**（CONFIRMED，已有计划，低）`TextCanvas.jsx` 的 `typedLook`。推翻的一半：渐变描边打字时消失在 R5 之前就这样。去处：R5 的 C5（编辑框透明，画布画正在打的字；C4 到 C5 之间不合并、不发版）。
+- [x] **R5D-7 正在打的字仍由旧的 DOM、CSS 外观画**（CONFIRMED，已有计划，低）同 R5H-9。去处：R5 的 C5。
+- [ ] **R5H-16 文字排版在两个引擎里，要一致：DOM 定命中框，画布画**（CONFIRMED（部分），低）`TextCanvas.jsx`、`render/layerRaster.js`。推翻的一半：这是 R5 选的做法（R5 的计划选了 B：画布按页面的排法排），185 第 3 条、184 第 15 条守着；R5 没有多一个引擎，只是把「舞台对文件」换成「命中框对墨迹」。去处：R5 的 C5（可选：不编辑时命中框读合成器的节点框）。 核对（2026-12-21）：可选的那一半没做，不编辑时命中框仍由 DOM 排。
+- [ ] **R5D-5 一段字在舞台上量三遍（DOM 排命中框、`measureTextWidthDOM` 给吸附、画布 `measureText` 画），合成器的 `headOf` 重做 `beginLayer` 的字体设置**（CONFIRMED（部分），低）推翻的一半：DOM 为光标和输入法留着是 R5 的计划定了的。去处：R5 的 C5。 核对（2026-12-21）：`headOf` 那一半做了（`layerRaster.setTextHead` 一处）；吸附仍用 `measureTextWidthDOM` 另量一遍，没做，也没记过不做。
 - [ ] **R5D-12 贴纸的尺寸和形状算三遍（命中框、`layerRaster`、合成器），默认值不同，两份等解码**（CONFIRMED（部分），低）`TextCanvas.jsx`、`render/layerRaster.js`、`render/layerCompositor.js`。去处：R5 记下不改：一个 `stickerWidthOf` 会改 `scale` 为 0 时的命中框或画出来的贴纸（`scale || 0.4` 对 `scale ?? 0.4`），是 R5 的计划没列的行为变化；两份解码是 R5 的计划有意留的，随 MD-21 到 U4。
-- [ ] **R5H-15 绑定字的词有两份缓存（N43），都在过渡模块里**（CONFIRMED（部分），低）`doc/boardTransition.js`、`doc/transition.js`。推翻的一半：两份缓存守的身份范围不同，直接共用会打破 `transition` 的 memo。去处：R5，C4b 已改（5dd2efc0）：一份缓存，`layout.boundSidOf` 一条规则；两个模块本身 R6 去掉。
-- [ ] **R5D-14 N43 绑定的词：两份 memo、两处找源 id**（CONFIRMED（部分），低）同 R5H-15。去处：R5，C4b（5dd2efc0）。
-- [ ] **R5D-15 取整和默认值又写了一遍：`wholePixel`、`near`、`washKey`、`fontWeight` 的默认**（CONFIRMED（部分），低）去处：R5，C4b 改了字重（7ee4d5e1，`textState.fontWeightOf`）；共用的取到百万分之一不做，几处取整为的是不同的事。
+- [x] **R5H-15 绑定字的词有两份缓存（N43），都在过渡模块里**（CONFIRMED（部分），低）`doc/boardTransition.js`、`doc/transition.js`。推翻的一半：两份缓存守的身份范围不同，直接共用会打破 `transition` 的 memo。去处：R5，C4b 已改（5dd2efc0）：一份缓存，`layout.boundSidOf` 一条规则；两个模块本身 R6 去掉。
+- [x] **R5D-14 N43 绑定的词：两份 memo、两处找源 id**（CONFIRMED（部分），低）同 R5H-15。去处：R5，C4b（5dd2efc0）。
+- [x] **R5D-15 取整和默认值又写了一遍：`wholePixel`、`near`、`washKey`、`fontWeight` 的默认**（CONFIRMED（部分），低）去处：R5，C4b 改了字重（7ee4d5e1，`textState.fontWeightOf`）；共用的取到百万分之一不做，几处取整为的是不同的事。
 - [ ] **CR-1 `rasterLayer` 的 `press` 和 `finishLayer` 的第三支只为让冻结的调用记录次序不变**（PLAUSIBLE，低）`render/layerRaster.js`、`render/drawLayers.js`、`render/layerCompositor.js`。舞台在 `rasterLayer` 里压阴影，文件在 `finishLayer` 里压；像素一样，分开只因为在 `rasterLayer` 里压会挪动记录里的一次 `globalAlpha`。去处：R5 不做（这一步不许重录冻结的调用记录，它们就是守门的），落在 **R6**：R6 改画法的输入、本来就要重录，同一个提交里比存图语料逐字节相同，然后只留一种次序。
-- [ ] **CR-2 CSS 角度的渐变在 `layerRaster` 里写了三遍，旁边 `canvasHelpers.angledLinearGradient` 说自己是文字填充的唯一出处**（PLAUSIBLE，低）去处：R5，C4b 已改（22772e7c）：`canvasHelpers.angledGradientAbout`，`GRADIENT_ANGLE` 一个默认 90；没给角度的填充原来是 NaN 抛错，现在按 90，PR 写明。
+- [x] **CR-2 CSS 角度的渐变在 `layerRaster` 里写了三遍，旁边 `canvasHelpers.angledLinearGradient` 说自己是文字填充的唯一出处**（PLAUSIBLE，低）去处：R5，C4b 已改（22772e7c）：`canvasHelpers.angledGradientAbout`，`GRADIENT_ANGLE` 一个默认 90；没给角度的填充原来是 NaN 抛错，现在按 90，PR 写明。
 
 #### 深度
 
-- [ ] **R5H-5 `getLayerMask` 用产品已经不用的代码重算遮罩，131、135、07、184 第 12 条查的是这份重算**（CONFIRMED（部分），低）`editorTestApi.js` 的 `getLayerMask`、`render/depthProjection.js` 的 `depthMaskForView`、`projectDepthMask`。推翻的一半：遮挡量本身和合成器共用同一份缓存，只是投影不同，R5 的计划这样定。去处：R5，C4b 已改（1f37c0e0、10b086f0）：`getLayerMask` 画合成器挡掉这个节点的那一份（`occlusionOf`），`depthMaskForView` 删。
-- [ ] **R5D-2 `getLayerMask` 自己投遮挡，不读舞台画的，19、141、131 的遮罩检查重跑产品逻辑**（CONFIRMED（部分），低）同 R5H-5。去处：R5，C4b（1f37c0e0）。
+- [x] **R5H-5 `getLayerMask` 用产品已经不用的代码重算遮罩，131、135、07、184 第 12 条查的是这份重算**（CONFIRMED（部分），低）`editorTestApi.js` 的 `getLayerMask`、`render/depthProjection.js` 的 `depthMaskForView`、`projectDepthMask`。推翻的一半：遮挡量本身和合成器共用同一份缓存，只是投影不同，R5 的计划这样定。去处：R5，C4b 已改（1f37c0e0、10b086f0）：`getLayerMask` 画合成器挡掉这个节点的那一份（`occlusionOf`），`depthMaskForView` 删。
+- [x] **R5D-2 `getLayerMask` 自己投遮挡，不读舞台画的，19、141、131 的遮罩检查重跑产品逻辑**（CONFIRMED（部分），低）同 R5H-5。去处：R5，C4b（1f37c0e0）。
 
 #### spec、单测与 bench
 
-- [ ] **R5H-1 184 第 3 条对计划的检查只在角落落在整像素时跑，量过的窗口里从没发生；第 11 条挪进了边框**（CONFIRMED，中）`e2e/184-layer-canvas.spec.js`、`components/PlanCanvas.jsx` 的 `viewOf`、`EditorOverlay.jsx` 的 `wholePx={framed}`。去处：R5，C4b 已改（46e273fe、12386dc6）：`renderPreviewAt` 收舞台的小数原点，第 3 条的计划检查每个窗口都跑，第 11 条有边框、没边框都跑。
-- [ ] **R5H-2 184 第 3 条对文件的门槛是 C4 自己的读数乘 1.5；贴纸的门槛在一次让它变差的产品改动里从 3 放到 7**（CONFIRMED（部分），低）推翻的一半：「C4 量到的数加余量」是 R5 的计划定的做法，比 C0 的门槛严。去处：R5，C4b 已改（12386dc6）：文件按输出宽度存、原样读，门槛和它们的原因写在 184 开头。
-- [ ] **R5H-6 184 的「计划画的」参照和舞台用同一套合成器代码，只是把上限都关了**（CONFIRMED（部分），低）`editorTestApi.js` 的 `renderPreviewAt`。推翻的一半：这是分层的参照，173 第 9、9b 条把它钉在文件上，184 再把舞台钉在参照上。去处：R5，C4b（12386dc6）在 184 开头写明哪些检查不靠合成器；舞台独有的路（预算、上限、停住和拉伸、小数原点）仍只有 184 第 3 条的宽门槛看着。
+- [x] **R5H-1 184 第 3 条对计划的检查只在角落落在整像素时跑，量过的窗口里从没发生；第 11 条挪进了边框**（CONFIRMED，中）`e2e/184-layer-canvas.spec.js`、`components/PlanCanvas.jsx` 的 `viewOf`、`EditorOverlay.jsx` 的 `wholePx={framed}`。去处：R5，C4b 已改（46e273fe、12386dc6）：`renderPreviewAt` 收舞台的小数原点，第 3 条的计划检查每个窗口都跑，第 11 条有边框、没边框都跑。
+- [x] **R5H-2 184 第 3 条对文件的门槛是 C4 自己的读数乘 1.5；贴纸的门槛在一次让它变差的产品改动里从 3 放到 7**（CONFIRMED（部分），低）推翻的一半：「C4 量到的数加余量」是 R5 的计划定的做法，比 C0 的门槛严。去处：R5，C4b 已改（12386dc6）：文件按输出宽度存、原样读，门槛和它们的原因写在 184 开头。
+- [x] **R5H-6 184 的「计划画的」参照和舞台用同一套合成器代码，只是把上限都关了**（CONFIRMED（部分），低）`editorTestApi.js` 的 `renderPreviewAt`。推翻的一半：这是分层的参照，173 第 9、9b 条把它钉在文件上，184 再把舞台钉在参照上。去处：R5，C4b（12386dc6）在 184 开头写明哪些检查不靠合成器；舞台独有的路（预算、上限、停住和拉伸、小数原点）仍只有 184 第 3 条的宽门槛看着。
 - [ ] **R5H-7 网页 e2e 12 先把演示标题拖到石头上再查，因为导览的「主体后面」在首页尺寸上什么都不挡**（CONFIRMED，低）`e2e-web/12-web-layer-canvas.spec.js`。去处：R5 记下不改（PR 说明写了）：是演示内容的事；导览要不要改交产品负责人。
-- [ ] **R5H-8 存图对照的 K3 为整像素的 `drawImage` 从 0.5 放到 1 px，新的一半没有见证**（CONFIRMED，低；CR-8 改判为部分成立）`render/saveDocument.parity.test.js`。去处：R5，C4b 已改（a0dfff6a、a72a3b6c）：K3 回到 0.5，新加一行 K3-text，见证是固定语料里的一份，只认只由字或字的画布画成的那张图；200 次随机编辑挂的仍是那 14 次（CR-4）。
-- [ ] **CR-8 结论质疑：R5H-8 漏了放宽是产品负责人选的，开着的只是没有见证**（PLAUSIBLE，低）采纳：R5H-8 改成 CONFIRMED（部分）。去处：R5，C4b 补了见证（同上）。
-- [ ] **R5H-13 80 的药丸角检查变弱了：从「半径等于高的一半」变成「往里 1 px 的角上是照片」**（CONFIRMED，低）`e2e/80-frame-backgrounds.spec.js`。去处：R5，C4b 已改（b41635c9）：在弧的 45° 处里外各取一点。
-- [ ] **R5D-17 e2e 的量法每个 spec 各写一遍（裁、墨迹框、截视口读像素、深度场的造法）**（CONFIRMED，低）`e2e/184-layer-canvas.spec.js`、`e2e/helpers/pixels.js`、`e2e-web/12-web-layer-canvas.spec.js`、`e2e/173-preview-export-parity.spec.js`、`scripts/bench-editor/layers.js`。去处：R5，C4b 已改（1d94fed7）：184、173 用 `helpers/pixels.js`。
+- [x] **R5H-8 存图对照的 K3 为整像素的 `drawImage` 从 0.5 放到 1 px，新的一半没有见证**（CONFIRMED，低；CR-8 改判为部分成立）`render/saveDocument.parity.test.js`。去处：R5，C4b 已改（a0dfff6a、a72a3b6c）：K3 回到 0.5，新加一行 K3-text，见证是固定语料里的一份，只认只由字或字的画布画成的那张图；200 次随机编辑挂的仍是那 14 次（CR-4）。
+- [x] **CR-8 结论质疑：R5H-8 漏了放宽是产品负责人选的，开着的只是没有见证**（PLAUSIBLE，低）采纳：R5H-8 改成 CONFIRMED（部分）。去处：R5，C4b 补了见证（同上）。
+- [x] **R5H-13 80 的药丸角检查变弱了：从「半径等于高的一半」变成「往里 1 px 的角上是照片」**（CONFIRMED，低）`e2e/80-frame-backgrounds.spec.js`。去处：R5，C4b 已改（b41635c9）：在弧的 45° 处里外各取一点。
+- [ ] **R5D-17 e2e 的量法每个 spec 各写一遍（裁、墨迹框、截视口读像素、深度场的造法）**（CONFIRMED，低）`e2e/184-layer-canvas.spec.js`、`e2e/helpers/pixels.js`、`e2e-web/12-web-layer-canvas.spec.js`、`e2e/173-preview-export-parity.spec.js`、`scripts/bench-editor/layers.js`。去处：R5，C4b 已改（1d94fed7）：184、173 用 `helpers/pixels.js`。 核对（2026-12-21）：共用的读数在 `helpers/pixels.js` 了；173 的 `cropOf`、184 和 173 各自的墨迹框、网页 12 的截视口、bench 的深度场还是各写各的（1d94fed7 的提交信息里说视口截图和读像素的有意留着）。
 - [x] **R5D-19 bench 的 layers-open 还带着 C4 之前的 DOM 就绪路径**（REFUTED）`scripts/bench-editor/layers.js`。驳回理由：那一支是给 C0 的基线构建走的（A B B A 两边比，C0 上 `getLayerCanvas` 是空的），不是死代码，只是注释没说。C4b（1d94fed7）补了一行注释。
-- [ ] **R5D-20 文档、注释和 PR 说明还在描述删掉的东西或旧的数**（CONFIRMED（部分），低）`docs/edit-document.md` 6.7、`textState.js` 的注释。推翻的一半：6.7 是 R5 的计划给 C7 点了名的；PR 说明里的 128 MB 是那个提交时的数。去处：R5，C4b 改了 `textState.js` 的注释（22772e7c）；设计稿 6.7 和 8.x 那几行在 C7。
+- [x] **R5D-20 文档、注释和 PR 说明还在描述删掉的东西或旧的数**（CONFIRMED（部分），低）`docs/edit-document.md` 6.7、`textState.js` 的注释。推翻的一半：6.7 是 R5 的计划给 C7 点了名的；PR 说明里的 128 MB 是那个提交时的数。去处：R5，C4b 改了 `textState.js` 的注释（22772e7c）；设计稿 6.7 和 8.x 那几行在 C7。 核对（2026-12-21）：点名的都改了；`canvasHelpers.js` 的 `scrimToCss`、`layerShadows.js` 开头、`layerRaster.js` 画下划线的一处注释还说舞台的字由 `TextCanvas` 的 CSS 画，下次改那几个文件时改。
 
 ### 测试与 spec（main，@ef094383）
 
 - [ ] **MH-4 e2e 默认把图层面板预置成收起，产品默认展开；在默认样子下会挂的 spec 不在 CI 上跑**（CONFIRMED（部分），低）`e2e/helpers/app.js` 的 `launchApp`。推翻的一半：N39 的几条挂在 spec 自己在 320 px 舞台上的几何，不在面板或产品；150、151、159、161、162 在 CI 上展开着跑。去处：**U6**（第 12 节已写 U6 再跑一次展开；先修 N39 里相对舞台的偏移，再让 CI 有一片展开着跑）。
 - [ ] **MH-5 173 第 11b 条的锐度门槛是读数减 0.1，「software」那一行按挂掉的 CI 拟的，「约 100%」那条挂不了**（CONFIRMED（部分），低）`e2e/173-preview-export-parity.spec.js` 的 `SHARPNESS`。推翻的一半：software 的读数在 Mac 上关掉 GPU 合成复现过，darwin 的门槛分得开 GPU 和软件；空白或画错的舞台仍会让比值掉下来挂掉。R5 不动 11b，另加 11d。去处：随手（11d 在 R5 里稳定以后，11b 的「约 100%」改成冒烟检查或删）。
-- [ ] **MH-6 173 bar-id 的字：严的那条在两个 CI 平台都 `test.fail`，加了一条松的，门槛放在读数和空白之间**（CONFIRMED，已有计划，低）推翻的一半：松的那条有反面对照（去掉屏幕上的字读 101 到 112，门槛 70），丢字、挪字照样挂。去处：R5（#625）的 C4 去掉了 darwin 的 `test.fail`；win32 还不同才加回，只记读数的范围。
-- [ ] **MH-7 123 的预期失败按两个 CI 不设的环境变量判**（CONFIRMED，已有计划，低）`e2e/123-layer-glow-parity.spec.js`。CI 跑的是完整的 `< 6`，不藏东西。去处：R5（#625）的 C4 去掉了。
-- [ ] **MH-8 预览和导出的一致性对着 `renderPreviewAt` 量，它在后门里另拼一遍舞台的画，照片没放在舞台放的地方**（CONFIRMED（部分），低）`editorTestApi.js` 的 `renderPreviewAt`、`render/drawView.js`、`components/PlanCanvas.jsx`。推翻的一半：它是 6.8 第 5 条定的参照，调同一份计划和画法，11a 到 11c 把它钉在真舞台上。成立的：小照片上差在 `drawFramed` 的 `content`；它内联算相机转角，没调 `cameraOf`。去处：R5（#625）的 C3 去掉了 `content`；`drawFramedAt` 调 `cameraOf` 随手（T1 动这个文件时）。
+- [x] **MH-6 173 bar-id 的字：严的那条在两个 CI 平台都 `test.fail`，加了一条松的，门槛放在读数和空白之间**（CONFIRMED，已有计划，低）推翻的一半：松的那条有反面对照（去掉屏幕上的字读 101 到 112，门槛 70），丢字、挪字照样挂。去处：R5（#625）的 C4 去掉了 darwin 的 `test.fail`；win32 还不同才加回，只记读数的范围。
+- [x] **MH-7 123 的预期失败按两个 CI 不设的环境变量判**（CONFIRMED，已有计划，低）`e2e/123-layer-glow-parity.spec.js`。CI 跑的是完整的 `< 6`，不藏东西。去处：R5（#625）的 C4 去掉了。
+- [x] **MH-8 预览和导出的一致性对着 `renderPreviewAt` 量，它在后门里另拼一遍舞台的画，照片没放在舞台放的地方**（CONFIRMED（部分），低）`editorTestApi.js` 的 `renderPreviewAt`、`render/drawView.js`、`components/PlanCanvas.jsx`。推翻的一半：它是 6.8 第 5 条定的参照，调同一份计划和画法，11a 到 11c 把它钉在真舞台上。成立的：小照片上差在 `drawFramed` 的 `content`；它内联算相机转角，没调 `cameraOf`。去处：R5（#625）的 C3 去掉了 `content`；`drawFramedAt` 调 `cameraOf` 随手（T1 动这个文件时）。 已做：T1 里 `drawFramedAt` 调 `cameraOf`。
 - [ ] **MD-24 测试 API 的 `renderPreviewAt` 画没边框的照片走的路舞台不走**（CONFIRMED（部分），低）推翻的一半：它没有另写，调的是产品的 `pickPicture` 和执行器；和舞台 1:1 加 CSS 的差别是 6.6 定的。去处：随手（T1 动这个文件时，在注释里写明没边框时画的是计划的图，不是舞台的 DOM 组合）。
 - [ ] **MH-24 编辑器 spec 靠睡来等安静（这段范围里加了 62 个 `waitForTimeout`，删了 2 个）**（CONFIRMED，低）`e2e/159-save-document.spec.js`、`e2e/162-artboard-inspector.spec.js` 把「计数 1.5 秒没变」当成停了，慢的机器上可能提前满足。去处：随手（下次改 159、162 时，后门给缩略图队列一个 idle，等它）。
 - [ ] **MH-26 编辑器的审查条目在代码里还开着，有一条修了没打勾**（CONFIRMED，低）[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)的 F19、N24、N26、N27、N28、N35、N39、N42、N43。N28（另存为拉直过的照片丢 EXIF、XMP）看起来已被 R2 的 66589397 修好，没打勾。去处：N28、N27 落 **RC1**（N28 加一条 e2e 再打勾）；N39 落 U6；N26 就是 D2g；F19、N43 是 R5 的；N24、N35、N42 照旧在那份记录里开着。
 
 ### 保存与渲染（main）
 
-- [ ] **MH-3 `add_text` 给 `drawTextLayer` 反号的 `alignOffsetX` 补偏移，不修画法；编辑器存左、右对齐的字偏一个块**（CONFIRMED，已有计划，中）`src/agent/editRecipe.js`、`render/drawLayers.js`。去处：R5（#625）的 C1（42ba4d4b）在同一个提交里修了正负号、去了补偿，184 第 7 条守着；R5 紧接着合并，不单独挑到 main。
-- [ ] **MD-1 文字由两个渲染器画（舞台 DOM、文件画布），对齐的字已经不一致，只有 `add_text` 补了**（CONFIRMED，已有计划，低）同 MH-3。去处：R5（#625）：C1 修了对齐，C4 起舞台由图层画布画，C5 删 `typedLook` 以后 DOM 不再画字。
-- [ ] **MH-16 main 上两个图层渲染引擎：DOM 和 CSS 遮罩的预览，画布 `drawLayers` 的文件，中间是显示单位的适配（`shownBasis`）**（CONFIRMED，已有计划，中）`doc/shownBasis.js`、`render/drawables.js`、`TextCanvas.jsx`、`render/drawLayers.js`。即 2026-12-01 的 F19。去处：R5（#625）去掉第二个引擎；`shownBasis.js` 的写回 U3，剩下的 R6（MD-2）。
-- [ ] **MD-14 贴纸描边由舞台的画布组件和 `drawLayers` 各画一份，底图上限也抄了**（CONFIRMED，已有计划，低）`render/drawLayers.js`、`render/artboardBacking.js`。R5 自己又把上限写成了字面量。去处：R5（#625）：`StickerOutlineCanvas` 删了，上限 C4b 共用（R5D-16）。
-- [ ] **MH-9 计划抛错时舞台悄悄留最后一份好的计划（或光照片），一次挂载只提示一次，只有后门看得到 `failed`**（CONFIRMED（部分），低）`state/usePlanView.js`。推翻的一半：舞台不空是 R4 定的（`usePlanView` 留上一份好的计划）；计划只在违反不变量时抛，保存会再排一次、错误到用户那里，不会悄悄存坏文件。去处：R5（#625）C4b 改成同一张照片才留、每张照片提示一次（R5H-11）；界面上不提示：不改（R4 定的）。
+- [x] **MH-3 `add_text` 给 `drawTextLayer` 反号的 `alignOffsetX` 补偏移，不修画法；编辑器存左、右对齐的字偏一个块**（CONFIRMED，已有计划，中）`src/agent/editRecipe.js`、`render/drawLayers.js`。去处：R5（#625）的 C1（42ba4d4b）在同一个提交里修了正负号、去了补偿，184 第 7 条守着；R5 紧接着合并，不单独挑到 main。
+- [x] **MD-1 文字由两个渲染器画（舞台 DOM、文件画布），对齐的字已经不一致，只有 `add_text` 补了**（CONFIRMED，已有计划，低）同 MH-3。去处：R5（#625）：C1 修了对齐，C4 起舞台由图层画布画，C5 删 `typedLook` 以后 DOM 不再画字。
+- [x] **MH-16 main 上两个图层渲染引擎：DOM 和 CSS 遮罩的预览，画布 `drawLayers` 的文件，中间是显示单位的适配（`shownBasis`）**（CONFIRMED，已有计划，中）`doc/shownBasis.js`、`render/drawables.js`、`TextCanvas.jsx`、`render/drawLayers.js`。即 2026-12-01 的 F19。去处：R5（#625）去掉第二个引擎；`shownBasis.js` 的写回 U3，剩下的 R6（MD-2）。
+- [x] **MD-14 贴纸描边由舞台的画布组件和 `drawLayers` 各画一份，底图上限也抄了**（CONFIRMED，已有计划，低）`render/drawLayers.js`、`render/artboardBacking.js`。R5 自己又把上限写成了字面量。去处：R5（#625）：`StickerOutlineCanvas` 删了，上限 C4b 共用（R5D-16）。
+- [x] **MH-9 计划抛错时舞台悄悄留最后一份好的计划（或光照片），一次挂载只提示一次，只有后门看得到 `failed`**（CONFIRMED（部分），低）`state/usePlanView.js`。推翻的一半：舞台不空是 R4 定的（`usePlanView` 留上一份好的计划）；计划只在违反不变量时抛，保存会再排一次、错误到用户那里，不会悄悄存坏文件。去处：R5（#625）C4b 改成同一张照片才留、每张照片提示一次（R5H-11）；界面上不提示：不改（R4 定的）。
 - [ ] **MH-10 保存时的期限会悄悄丢东西（解码 3 秒、贴纸 10 秒、字体 5 秒），编码却一直等；两个叫 `DECODE_DEADLINE_MS` 的常量意思不同**（CONFIRMED（部分），低）`render/stickerPictures.js`、`render/drawLayers.js`、`render/encodeCanvas.js` 等。推翻的一半：照片 3 秒的 `decodeWithin` 不丢东西，重构前就有；编码不设期限有理由。成立的：贴纸过期只留一句 `console.warn` 就不画，字体等 5 秒吞掉错误，存出的文件可能和舞台不同。去处：**RC1**（保存结果带上错过期限的贴纸、字体，界面给一句）；常量改名随手。
 - [ ] **MH-19 原生保存失败退回画布，只有 `console.error`（sRGB、目录元数据）；`saveSlices` 里有一处查旧主进程的**（CONFIRMED（部分），低）`render/saveDocument.js`。推翻的一半：退回画布重构前就有，D9 接受；结果已带 `route`；「旧主进程」那一支查的是回答的形状。去处：**RC1**（和 MH-10 一起：结果带上退回的原因，走了画布时给一句不挡路的提示）。
 - [ ] **MH-13 为了不让 CI 的软件 GPU 饿死保存，改了产品动画（模板的点不动、转圈改成跳格）；LUT 保存在主线程上的 GPU 读回还在**（CONFIRMED（部分），低）`components/EditorHeader.jsx`、`components/frame/TemplateSection.jsx`、`e2e/183-editor-steady-animations.spec.js`。推翻的一半：卡住的根因 #620 修了；动画是产品负责人 12-13 批的、有量过的依据，183 守的是产品规则。成立的：`gradeCanvas` 仍在主线程读回，设计稿写「后续在 main 上另开」，没有排。去处：随手，最晚 R6（R6 改调色器的输入）：保存的调色先经 `inMemoryCopy` 读，像 `gradingInMemory` 那样。
