@@ -197,10 +197,12 @@ with fails there too. `R2_PARITY_UPDATE=1` writes the hashes anew (only when
 the change was meant, and say so in the PR); `R2_PARITY_RUNS=n` adds n long
 random edits (one by default, as on CI), e.g. `R2_PARITY_RUNS=40 npx vitest
 run src/components/editor/render/saveDocument.parity.test.js` in
-`apps/desktop`. Above 518 it also runs seeds 519 and 548, which fail inside the
-random edits themselves (`runEdit` in `doc/testing/editOperations.js`, on main
-too), before any save is compared: an editor bug recorded in
-`docs/review/2026-12-01-编辑管线梳理.md` ("R2 的记录"), not a save's.
+`apps/desktop`; 1,000 pass, in about three minutes. An edit that fails gets an
+answer: the code fixed, or a row of `KNOWN` with a witness and the formula of
+what it allows (`R2_PARITY_READINGS=1` prints how near each row came to it),
+never a wider number; and its number goes into `FAILED`, whose edits always
+run. `doc/editHistory.sequences.test.js` has the same list for the history's
+(`EDIT_FUZZ_RUNS=50`, `EDIT_FUZZ_SEED=1`).
 
 To click through the editor by hand without the dev server (port 5173 is
 `strictPort`, and a dev app may already be on it), build and start Electron on

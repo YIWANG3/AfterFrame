@@ -13,8 +13,8 @@
 // The frozen side's calls over the fixed corpus are kept as hashes
 // (testing/saveCorpus.calls.json): what it draws with is the live code's, and a change
 // there that moves it fails here. R2_PARITY_UPDATE=1 writes them anew; R2_PARITY_RUNS=n
-// saves n long random edits more, and R2_PARITY_READINGS=1 says how near each row of KNOWN came
-// to the most it allows.
+// saves n long random edits more, and R2_PARITY_READINGS=1 says how near each row of KNOWN
+// came to the most it allows.
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -358,12 +358,12 @@ function coversCanvas(log, at) {
  * { kind, text, … }, for KNOWN's rows to explain one by one. Where both make the same calls
  * of the same canvases with the same words, a number of a call ("number") or a canvas's
  * size ("size") is a delta of its own, `d` the document's less the frozen one's, `was` the
- * frozen one's, `at` which of the call's arguments it is, `masking` whether the call draws the depth's mask (masking,
- * above), `covers` whether it is of a picture that covers its canvas in both, `drawn` the
- * longer side a picture is drawn at; the main process given the plan's whole pixels besides
- * ("lattice"), or the quality it is to encode at ("quality"); a WebP handed to it as a PNG
- * ("webp"); anything else ("other") no row explains. What the user moved off the artboard is
- * referenceOf's ("off-board").
+ * frozen one's, `at` which of the call's arguments it is, `masking` whether the call draws
+ * the depth's mask (masking, above), `covers` whether it is of a picture that covers its
+ * canvas in both, `drawn` the longer side a picture is drawn at; the main process given the
+ * plan's whole pixels besides ("lattice"), or the quality it is to encode at ("quality"); a
+ * WebP handed to it as a PNG ("webp"); anything else ("other") no row explains. What the user
+ * moved off the artboard is referenceOf's ("off-board").
  */
 function deltasOf(planned, frozen) {
   const deltas = [];
@@ -554,10 +554,10 @@ const exactRatio = ({ w, h }, { a, b }) => w === Math.round((h * a) / b) || h ==
 
 // What saveDocument is meant to do otherwise than the save before it, a row a commit adds
 // (R2's plan, 17.2): { id, commit, witness, applies(features), explains(delta, features),
-// shifts?(features, d), why }; a row of numbers has in place of `explains` the `most` they may be
-// off by (features, delta), and `of(delta)` where it is of some only. Each delta of an entry
-// has to be explained by a row that applies to it, or be one of a row's `shifts` (features, d)
-// to the digit, alone or with what another row explains of the rest.
+// shifts?(features, d), why }; a row of numbers has in place of `explains` the `most` they
+// may be off by (features, delta), and `of(delta)` where it is of some only. Each delta of an
+// entry has to be explained by a row that applies to it, or be one of a row's `shifts`
+// (features, d) to the digit, alone or with what another row explains of the rest.
 // `witness`: the name of a document of the fixed corpus it is seen on. A delta no row
 // explains fails, and so does a row that explains none on its witness.
 const KNOWN = [
@@ -592,7 +592,8 @@ const KNOWN = [
     // the photo by a part of a pixel (K3), the two saves may round it to pixels next to each
     // other. Its witness has a text whose place does: 0.78 px.
     // Most: half a pixel each save rounds the picture's corner by, which is about the place
-    // (`translate`): however far that moved. So of a straightened photo's texts too (K1). Seen: 0.999 of 1 px.
+    // (`translate`): however far that moved. So of a straightened photo's texts too (K1).
+    // Seen: 0.999 of 1 px.
     id: "K3-text", commit: "R5-C1", witness: "edge/4032x3024/pad-text",
     applies: ({ margins, angle, camera }) => (margins || angle) && !camera,
     of: ({ wholeText }) => wholeText,
@@ -601,8 +602,8 @@ const KNOWN = [
   },
   {
     // No threshold: how far the two points are apart is worked out of each document
-    // (turnedBy), up to 1.15 px in the corpus before T2 and 1.52 px over random edits. A
-    // number is off by just that, and by what another row has of its own on top of it.
+    // (turnedBy), up to 1.39 px over the corpus and 1.65 px over 1,000 random edits. A number
+    // is off by just that, and by what another row has of its own on top of it.
     id: "K1", commit: "C4", witness: "edge/5472x3648/straight-7-text",
     applies: ({ angle }) => angle,
     shifts: ({ turnedBy: by }) => by.flatMap((d) => [d, -d]),

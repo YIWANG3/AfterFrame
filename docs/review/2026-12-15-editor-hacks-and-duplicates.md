@@ -73,8 +73,12 @@ R5 之后紧跟的小步。`editorTestApi.js` 和 `src/App.jsx` 的后门只在 
 
 R5 之后的小步：查清 200 次随机保存对照里挂的 14 次和历史模糊测试挂的 3 次，每个种子一个去处（修、带见证的 KNOWN 行、或有名字的审查条目），挂过的种子变成默认跑的固定用例。
 
-- [ ] **CR-4 保存对照和历史模糊测试已知会挂的随机编辑没人查，默认跑的只有通过的种子**（PLAUSIBLE，中；对照那一半 R5 的 C4b 跑过 200 次，挂的是同一批）`render/saveDocument.parity.test.js`（`R2_PARITY_RUNS` 默认 1）跑 200 次挂 14 次：编辑 48、52、61、66、73、125、129、148、153、156、174、181、185、190，都是画布尺寸、调用次数、`roundRect`、`translate` 的差，main 和 R5 一样。`doc/editHistory.sequences.test.js`、`state/useEditDocument.test.jsx` 在 `EDIT_FUZZ_RUNS=10` 下挂 3 次：编辑 166、种子 17385014、第 119 步 `cropDrag` 的上留白；`useEditDocument` 第 7 次和它的 StrictMode 那次。[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)「随机编辑跑长了」记过，没人查。去处：**T2**。
-- [ ] **MH-21 对照测试的门槛是量到的最大值取整，约 1200 行冻结的旧代码钉着活的函数**（CONFIRMED（部分），低）`render/saveDocument.parity.test.js` 的 KNOWN 行；`render/testing/legacySave.js`、`doc/testing/todaysFrame.js`、`doc/testing/frozenFrameRender.js`。推翻的一半：每个 KNOWN 行写了机理，不是凭空凑的数；调用哈希在有意改行为时重写（`R2_PARITY_UPDATE=1`，R5 的 C1 这样做过），不会把函数永远钉在旧算法上。去处：**T2**（门槛旁写成模型公式加读数；定下冻结副本换不换成录下的当前代码的调用）。
+- [x] **CR-4 保存对照和历史模糊测试已知会挂的随机编辑没人查，默认跑的只有通过的种子**（PLAUSIBLE，中；对照那一半 R5 的 C4b 跑过 200 次，挂的是同一批）`render/saveDocument.parity.test.js`（`R2_PARITY_RUNS` 默认 1）跑 200 次挂 14 次：编辑 48、52、61、66、73、125、129、148、153、156、174、181、185、190，都是画布尺寸、调用次数、`roundRect`、`translate` 的差，main 和 R5 一样。`doc/editHistory.sequences.test.js`、`state/useEditDocument.test.jsx` 在 `EDIT_FUZZ_RUNS=10` 下挂 3 次：编辑 166、种子 17385014、第 119 步 `cropDrag` 的上留白；`useEditDocument` 第 7 次和它的 StrictMode 那次。[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)「随机编辑跑长了」记过，没人查。去处：**T2**。 已做：每个挂的种子都查清了，三处是产品的错（[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)的 N49、N50、N52），其余是有意的变化、KNOWN 没说全，补了带见证的行；挂过的 24 段是默认跑的固定用例；`useEditDocument` 第 7 次是测试自己的问题（那一段没走到 80 步的上限），现在每一段都走到。前后的读数在 PR 里，做法在设计稿第 11 节 T2。
+- [ ] **MH-21 对照测试的门槛是量到的最大值取整，约 1200 行冻结的旧代码钉着活的函数**（CONFIRMED（部分），低）`render/saveDocument.parity.test.js` 的 KNOWN 行；`render/testing/legacySave.js`、`doc/testing/todaysFrame.js`、`doc/testing/frozenFrameRender.js`。推翻的一半：每个 KNOWN 行写了机理，不是凭空凑的数；调用哈希在有意改行为时重写（`R2_PARITY_UPDATE=1`，R5 的 C1 这样做过），不会把函数永远钉在旧算法上。去处：**T2**（门槛旁写成模型公式加读数；定下冻结副本换不换成录下的当前代码的调用）。 T2 做了门槛那一半：每行写了公式和读数，五行没有门槛、按每份文档算到逐位相等，没有一个数是量出来取整的。冻结副本这个 PR 没动，要产品负责人定，T2 的推荐是在 **R6** 里换：
+  - `render/testing/legacySave.js`（463 行）换成录下的当前保存。它的任务是证明 R2 以后的保存和以前一样，T2 把差别全解释完，这件事就做完了。R6 要守的是「和 R6 之前一样」，录下 R6 起点的调用比它更直接，也不用再经一层 KNOWN。留着它，R6 还得再冻结一份 v1 到节点的适配，旧代码越冻越多。
+  - 不在 T2 换：RC1、U3、U4、U6 还要动裁剪取整和图层的写回，到那时它还能抓到错，今天就靠它抓到了 N49。
+  - 换的时候：固定语料录成调用的哈希（同 `saveCorpus.calls.json`，一份文档一行）；随机编辑录不下来，R6 的 PR 里拿起点的提交和分支各跑一遍 1,000 次，逐份比。
+  - `doc/testing/todaysFrame.js`（420 行）、`frozenFrameRender.js`（333 行）是另一回事：前者一半是四十来份单测在用的夹具（`EXIF`、`envOf`、`measure`、`stubbedDocument`），留着；冻结的只有内置模板和用户模板的旧排版（`todaysBuiltin`、`todaysUser`、`buildFrameLayers` 等），守的是 `doc/layout.js`，R6 不改排版就照旧，要去掉时换成录下的排版数字。
 
 ### 五、没有窗口时的 `add_text`：RC1 里拒绝
 
