@@ -126,6 +126,7 @@ test("a picture is stored once, and each save that uses it makes its date a new 
   assert.equal(keptFiles().length, 1);
   const file = fileOf(assetOf(bytes));
   const isNew = () => Date.now() - fs.statSync(file).mtimeMs < 60_000;
+  const { ino } = fs.statSync(file, { bigint: true });
   fs.utimesSync(file, 1, 1);
   await prepare();
   assert.ok(isNew(), "from its own file");
@@ -135,6 +136,7 @@ test("a picture is stored once, and each save that uses it makes its date a new 
   layer.source = { ...findNode(doc, "star").node.source, path: file };
   assert.equal((await prepare()).reason, null);
   assert.ok(isNew(), "from the library");
+  assert.equal(fs.statSync(file, { bigint: true }).ino, ino, "and is not written again");
 });
 
 test("two saves of one picture at a time are both stored", async (t) => {
@@ -149,6 +151,79 @@ test("a picture that is not in the library any more is not said to be", async (t
   const { add, prepare } = await setup(t);
   add("star", { source: assetOf(await picture("red")) });
   assert.deepEqual(await prepare(), { doc: null, reason: "assets", at: "artboards[0].children[0].children[1].source" });
+});
+
+// A kill on a disk without hard links, a power loss or a sync client leaves such a file, and
+// its name is all a later save sees of it.
+test("a file that has a picture's name and not its bytes is not taken for it, and is written over", async (t) => {
+  const { root, add, put, prepare, fileOf, keptFiles } = await setup(t);
+  const bytes = await picture("red", "png", 64);
+  const layer = add("star", { source: { kind: "file", path: put("star.png", bytes) } });
+  const file = fileOf(assetOf(bytes));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const [what, broken] of [["cut short", bytes.subarray(0, 40)], ["empty", Buffer.alloc(0)], ["never flushed", Buffer.alloc(bytes.length)]]) {
+    fs.writeFileSync(file, broken);
+    // Opened again there is nothing to write it from.
+    for (const source of [assetOf(bytes), { kind: "personal-logo", key: "deleted", asset: assetOf(bytes) }]) {
+      layer.source = source;
+      assert.equal((await prepare()).reason, "assets", `${what}, ${source.kind}`);
+    }
+    layer.source = { kind: "file", path: path.join(path.dirname(root), "star.png") };
+    assert.equal((await prepare()).reason, null, what);
+    assert.ok(fs.readFileSync(file).equals(bytes), what);
+    assert.deepEqual(keptFiles(), [path.basename(file)]);
+  }
+});
+
+// What is cut off in the middle can only leave a part under another name.
+test("a picture is not written at its name, on a disk without hard links either", async (t) => {
+  const { add, put, prepare, fileOf } = await setup(t);
+  const bytes = await picture("red");
+  add("star", { source: { kind: "file", path: put("star.png", bytes) } });
+  t.mock.method(fs.promises, "link", async () => { throw Object.assign(new Error("no links here"), { code: "ENOTSUP" }); });
+  const opened = [];
+  for (const how of ["open", "writeFile"]) {
+    const real = fs.promises[how];
+    t.mock.method(fs.promises, how, (file, ...rest) => { opened.push(file); return real(file, ...rest); });
+  }
+  assert.equal((await prepare()).reason, null);
+  assert.ok(opened.length > 0 && !opened.includes(fileOf(assetOf(bytes))));
+  assert.ok(fs.readFileSync(fileOf(assetOf(bytes))).equals(bytes));
+});
+
+test("a link at a picture's name is replaced, and what it leads to is left alone", async (t) => {
+  const { add, put, prepare, fileOf } = await setup(t);
+  const bytes = await picture("red");
+  add("star", { source: { kind: "file", path: put("star.png", bytes) } });
+  const outside = put("Documents/thesis.txt", "years of work");
+  const file = fileOf(assetOf(bytes));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    fs.symlinkSync(outside, file);
+  } catch (err) {
+    if (err.code === "EPERM") return t.skip("this account may not create links");
+    throw err;
+  }
+  assert.equal((await prepare()).reason, null);
+  assert.equal(fs.readFileSync(outside, "utf8"), "years of work");
+  assert.ok(fs.lstatSync(file).isFile() && fs.readFileSync(file).equals(bytes));
+});
+
+// Windows refuses to rename over a file that is being read.
+test("a picture another save has just stored is stored, whatever becomes of this one's own", async (t) => {
+  const { add, put, prepare, fileOf } = await setup(t);
+  const bytes = await picture("red");
+  add("star", { source: { kind: "file", path: put("star.png", bytes) } });
+  let theirs = bytes;
+  t.mock.method(fs.promises, "rename", async (_from, to) => {
+    fs.writeFileSync(to, theirs);
+    throw Object.assign(new Error("in use"), { code: "EEXIST" });
+  });
+  assert.equal((await prepare()).reason, null);
+  assert.ok(fs.readFileSync(fileOf(assetOf(bytes))).equals(bytes));
+  fs.rmSync(fileOf(assetOf(bytes)));
+  theirs = bytes.subarray(0, 10);
+  assert.equal((await prepare()).reason, "assets");
 });
 
 test("a write that fails leaves no part of a file", async (t) => {

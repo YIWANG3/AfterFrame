@@ -62,6 +62,15 @@ async function writtenAs(file, size = null) {
   return { fingerprint, width: w, height: h };
 }
 
+// ── The files in edit-assets ─────────────────────────────────────────────────
+
+/** Is a picture there, all of it? Its name is the hash of its bytes, and a part of it has
+ *  that name too: after a power loss, or while another computer's sync is bringing it. */
+async function isWhole(file, { sha1 }) {
+  const bytes = await fs.promises.readFile(file).catch(() => null);
+  return !!bytes && crypto.createHash("sha1").update(bytes).digest("hex") === sha1;
+}
+
 // ── On its way to the sidecar ────────────────────────────────────────────────
 
 /** A recipe in a file of its own, for as long as a command reads it: on a command line it
@@ -155,7 +164,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
     const found = await Promise.all(picturesToKeep(doc).map(async (picture) => {
       const { ref } = picture;
       const kept = ref.kind === "personal-logo" ? !logos.has(ref.key) && ref.asset : ref;
-      return kept && !(await originals.exists(kept.path)) ? picture : null;
+      return kept && !(await isWhole(kept.path, kept)) ? picture : null;
     }));
     return found.filter(Boolean);
   }
@@ -172,7 +181,7 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
    *   source: { assetId, assetType, path, state, version, changed }: the photo, null where it
    *     is not in the library; state "present", "missing", "offline" or "unknown", version
    *     and changed null in all but the first; version as the output's (overwrite's `from`)
-   *   missing: [{ ref, at }], the pictures that are not there; lut: null or { id, name, state },
+   *   missing: [{ ref, at }], the pictures that are not there whole; lut: null or { id, name, state },
    *     "same", "changed" (the id's file is another by now, and is what is used) or "missing"
    */
   return async function getEditRecipe(assetId) {
@@ -191,4 +200,4 @@ function createRecipeReader({ commands, catalogPath, versionOf, luts = () => nul
   };
 }
 
-module.exports = { fingerprintOf, isUnchanged, writtenAs, createRecipeFiles, createRecipeReader, lutOf, withLut };
+module.exports = { fingerprintOf, isUnchanged, writtenAs, isWhole, createRecipeFiles, createRecipeReader, lutOf, withLut };

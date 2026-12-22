@@ -7,8 +7,8 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("../sharp");
-const { writeNew } = require("../atomicReplace");
-const { createRecipeReader, fingerprintOf } = require("../editRecipes");
+const { throughTemp } = require("../atomicReplace");
+const { createRecipeReader, fingerprintOf, isWhole } = require("../editRecipes");
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
 const { stableHash, validateDoc } = require("../../shared/editDocument.mjs");
@@ -32,10 +32,10 @@ async function storable(bytes) {
 
 // Is it there? Its date says that it is in use: gc-edit-assets leaves what a save has used
 // in the last days, as its recipe is stored only once the file is written.
-async function confirm(file) {
+async function confirm(file, ref) {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => {}); // another user's, on a shared drive
-  return fs.promises.access(file).then(() => true, () => false);
+  return isWhole(file, ref);
 }
 
 // The version of a photo that is gone, as far as it is known (renditionInfo.js fileIdentity):
@@ -71,15 +71,17 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     const { bytes, ext } = await storable(picture);
     const ref = { kind: "asset", sha1: crypto.createHash("sha1").update(bytes).digest("hex"), ext };
     const file = path.join(root, ...assetPathOf(ref));
-    if (await confirm(file)) return ref;
+    if (await confirm(file, ref)) return ref;
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await writeNew(file, (temp) => fs.promises.writeFile(temp, bytes), { bytes: bytes.length, exactName: true })
-      .catch((err) => { if (err.code !== "EEXIST") throw err; }); // the same picture, by another save
+    // Over whatever has its name, as that is not it. By a rename, which any disk can: a copy to
+    // the name, where a disk has no links, would leave a part of it there if it were cut off.
+    await throughTemp(file, (temp) => fs.promises.writeFile(temp, bytes), { bytes: bytes.length })
+      .catch(async (err) => { if (!(await isWhole(file, ref))) throw err; }); // the same picture, by another save
     return ref;
   }
 
   async function confirmed(root, ref) {
-    if (!(await confirm(path.join(root, ...assetPathOf(ref))))) throw new Error(`Not in the library any more: ${ref.sha1}`);
+    if (!(await confirm(path.join(root, ...assetPathOf(ref)), ref))) throw new Error(`Not in the library any more: ${ref.sha1}`);
     return ref;
   }
 

@@ -82,11 +82,13 @@ async function setup(t, { change = () => {}, recipe: patch = {}, deps = {}, ...a
   const output = path.join(dir, "IMG_42 edited.jpg");
   fs.writeFileSync(photo, "the photo");
   fs.writeFileSync(output, "the saved file");
-  for (const asset of [INK, LOGO]) {
+  const keep = (asset, content) => {
     const file = path.join(root, ...assetPathOf(asset));
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "kept");
-  }
+    fs.writeFileSync(file, content);
+  };
+  keep(INK, "ink");
+  keep(LOGO, "logo");
   const doc = structuredClone(EXAMPLES.framed);
   doc.sources.s1 = { ...doc.sources.s1, path: photo, fingerprint: await fingerprintOf(photo) };
   findNode(doc, "k1").node.source = INK;
@@ -112,7 +114,7 @@ async function setup(t, { change = () => {}, recipe: patch = {}, deps = {}, ...a
     luts: () => ({ read: async () => ({ text: "", revision: "1", hash: LUT.hash }), idOfHash: async () => null }),
     ...deps,
   });
-  return { dir, root, photo, output, recipe, asked, read: () => read("out1") };
+  return { dir, root, photo, output, recipe, asked, keep, read: () => read("out1") };
 }
 
 test("a recipe comes with the paths of its pictures, its photo and what the file and the photo are by now", async (t) => {
@@ -220,6 +222,14 @@ test("pictures that are not there are named, a logo of the user's only where non
     ["artboards[0].children[0].children[2].source", "asset"], ["artboards[0].children[0].children[4].source", "personal-logo"],
   ]);
   assert.equal(findNode(doc, "deleted").node.source.asset.path, path.join(root, ...assetPathOf(LOGO)));
+});
+
+test("a picture that is there in part only is named as one that is not", async (t) => {
+  const { keep, read } = await setup(t);
+  for (const [content, count] of [["in", 1], ["", 1], ["nik", 1], ["ink", 0]]) {
+    keep(INK, content);
+    assert.deepEqual((await read()).missing.map(({ ref }) => ref.sha1), Array(count).fill(INK.sha1), JSON.stringify(content));
+  }
 });
 
 test("a LUT is found by its id, or by its content where it was moved, and says what became of it", async (t) => {
