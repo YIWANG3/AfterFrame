@@ -71,6 +71,7 @@ const { agentEntries, corpusEnv, corpusGroups, marginGroups } = await import("./
 const { createTransition } = await import("../doc/transition");
 const { validateDoc } = await import("../../../../shared/editDocument.mjs");
 const { canvasMockupAsset } = await import("../imageMath");
+const { mockupLayout } = await import("./mockupLayout");
 const { cameraOf } = await import("../doc/layout");
 const { FONT_OPTIONS, applyTextCase, isStickerLayer } = await import("../textState");
 const { fontHasGlyph } = await import("./frameGlyphs");
@@ -359,11 +360,12 @@ function coversCanvas(log, at) {
  * of the same canvases with the same words, a number of a call ("number") or a canvas's
  * size ("size") is a delta of its own, `d` the document's less the frozen one's, `was` the
  * frozen one's, `at` which of the call's arguments it is, `masking` whether the call draws
- * the depth's mask (masking, above), `covers` whether it is of a picture that covers its
- * canvas in both, `drawn` the longer side a picture is drawn at; the main process given the
- * plan's whole pixels besides ("lattice"), or the quality it is to encode at ("quality"); a
- * WebP handed to it as a PNG ("webp"); anything else ("other") no row explains. What the user
- * moved off the artboard is referenceOf's ("off-board").
+ * the depth's mask (masking, above), `to` which of the four numbers a part of a picture is
+ * drawn to it is (0 to 3, x, y, width and height; none of any other number, the part's own
+ * four among them), and of those `covers`, whether the picture covers its canvas in both; the
+ * main process given the plan's whole pixels besides ("lattice"), or the quality it is to
+ * encode at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no
+ * row explains. What the user moved off the artboard is referenceOf's ("off-board").
  */
 function deltasOf(planned, frozen) {
   const deltas = [];
@@ -411,10 +413,12 @@ function deltasOf(planned, frozen) {
         if (typeof call[k] === "number" && typeof was[k] === "number") {
           if (!differences(call[k], was[k], { eps: 1e-6 }).length) continue;
           const size = (call[1] === "width" || call[1] === "height") && k === 2;
+          // [on, "drawImage", picture, sx, sy, sw, sh, x, y, w, h]
+          const to = call[1] === "drawImage" && call.length === 11 && k >= 7 ? k - 7 : null;
           const wholeText = call[1] === "drawImage" && [planned.log, frozen.log].every((log) => textPicture(log, i) && onWholePixels(log, i));
           deltas.push({
             kind: size ? "size" : "number", call: call[1], at: k - 2, was: was[k], d: call[k] - was[k], masking: masking(planned.log, i), wholeText, text,
-            covers: [planned.log, frozen.log].every((log) => coversCanvas(log, i)), drawn: call[1] === "drawImage" && was.length === 11 ? Math.max(...was.slice(-2)) : 0,
+            to, covers: to !== null && [planned.log, frozen.log].every((log) => coversCanvas(log, i)),
           });
         } else if (differences(call[k], was[k], { eps: 1e-6 }).length) other(text);
       }
@@ -469,6 +473,13 @@ function maskedBy({ s1, masks }, frames, was) {
   return now.map((value, i) => value - then[i]);
 }
 
+// Where a camera above the photo shows it: the box it is drawn to on the display, of the
+// photo's own box on the output.
+function displayed(mockup, { x, y, w, h }) {
+  const { photo } = mockupLayout(canvasMockupAsset({ mockup }), mockup, { x, y, width: w, height: h });
+  return [photo.x, photo.y, photo.width, photo.height];
+}
+
 /** What the rows ask of an entry's edit: its plan's photo and output, and the save before
  *  it's cut of the photo and the size it encoded (`encoded`, encodedSize's; none where the
  *  main process saved it). */
@@ -487,7 +498,7 @@ function featuresOf(entry, transition, encoded) {
   const angle = frames.angle !== 0;
   const { pad, aspect } = boardOf(entry.doc).size;
   const canvas = { pad: { ...pad }, aspect: aspect && typeof aspect === "object" ? `${aspect.w}:${aspect.h}` : aspect, mockup: layout.camera ?? null };
-  const { photo, k, cut: before } = legacyLattice(frames, layout, { normalizedCrop, canvas });
+  const { photo, toTarget, cut: before } = legacyLattice(frames, layout, { normalizedCrop, canvas });
   return {
     s1: entry.s1,
     offBoard: offBoardOf(transition, entry.doc).length,
@@ -499,11 +510,14 @@ function featuresOf(entry, transition, encoded) {
     camera: plan.ops.some(({ op }) => op === "camera"),
     turnedBy: angle ? turnedBy(frames, before) : [],
     maskedBy: image.masks?.depth ? maskedBy(image, frames, photo) : [],
-    // Its display covered by the photo; the photo's box on the save before's output, and its
-    // scale there.
-    filled: layout.camera?.fit === "fill",
+    // Of a camera above the photo whose display the photo covers: the box it is drawn to there,
+    // now and by the save before.
+    display: layout.camera?.layout === "stack" && layout.camera.fit === "fill" && image.place
+      ? { is: displayed(layout.camera, image.place), was: displayed(layout.camera, photo) } : null,
+    // The photo's box on the save before's output, and what takes a point of that output to
+    // where it is now, going with the photo.
     photo,
-    k,
+    moved: image.toTarget ? affine.mul(image.toTarget, affine.invert(toTarget)) : null,
     blurred: boardOf(entry.doc).fill?.mode === "blur",
     margins: Object.values(layout.pad).some((side) => side > 0),
     // A depth field, with which what is behind the subject is masked.
@@ -619,29 +633,28 @@ const KNOWN = [
   },
   {
     // The photo's box is whole pixels, a part of a pixel off the crop's shape; drawn to cover
-    // the display it is as many times that off as it is larger there. A long thin photo is
-    // several times the display's length: 6.3 px of 3,867 for a crop of 2871 × 418.
-    // Most: K4's, and of the length drawn what each side of the box is rounded by: half a pixel
-    // of the output now, and half a pixel of the photo's before. Seen: 36.2 of 42.4 px, on its
-    // witness.
+    // the display of a camera above it, it is as many times that off as it is larger there. A
+    // long thin photo is several times the display's length: 6.3 px of 3,867 for a crop of
+    // 2871 × 418. On a camera's "screen" the photo is drawn at its own box, K4's.
+    // No threshold: both boxes are worked out of each document (displayed).
     id: "K4-fill", commit: "T2", witness: "edge/strip/camera-fill",
-    applies: ({ camera, filled }) => camera && filled,
-    of: ({ drawn }) => drawn > 0,
-    most: (features, { drawn }) => MOST.K4(features) + drawn * (HALF + HALF * features.k) * (1 / features.photo.w + 1 / features.photo.h),
-    why: "A photo that covers a camera's display is drawn past its edges, of the box in whole pixels: what that rounds is as much larger as the photo is than the display.",
+    applies: ({ camera, display }) => camera && !!display,
+    explains: ({ kind, to, was, d }, { display }) => kind === "number" && to !== null
+      && Math.abs(was - display.was[to]) < 1e-6 && Math.abs(d - (display.is[to] - display.was[to])) < 1e-6,
+    why: "A photo that covers the display of a camera above it is drawn past its edges, of the box in whole pixels: what that rounds is as much larger as the photo is than the display.",
   },
   {
     // What the user put on the artboard is where it is from the photo, in the photo's px
     // (drawables.projectPlaced): of a photo held small in a large file, what its box is rounded
-    // by is as many times that as it is photos away from the box's corner.
-    // Most: K4's, and what a side of the box is rounded by (K4-fill) that many times. Seen:
-    // 3.53 of 5.41 px; 2.82 on its witness.
+    // by is as many times that as it is photos away from the box's corner. On the photo it is
+    // no more than the box itself is off (K4), and the camera's own place is K4's too.
+    // No threshold: where the photo's own place now takes the point is worked out of each
+    // document (`moved`).
     id: "K4-placed", commit: "T2", witness: "edge/strip/camera-far-text",
-    applies: ({ camera }) => camera,
-    of: ({ call }) => call === "translate",
-    most: (features, { was, at }) => {
-      const { photo: { x, y, w, h }, k } = features;
-      return MOST.K4(features) + (HALF + HALF * k) * Math.abs(at ? (was - y) / h : (was - x) / w);
+    applies: ({ camera, moved }) => camera && !!moved,
+    explains: ({ kind, call, at, was, d }, { photo: { x, y, w, h }, moved }) => {
+      if (kind !== "number" || call !== "translate" || (at ? was >= y && was <= y + h : was >= x && was <= x + w)) return false;
+      return Math.abs(affine.apply(moved, at ? [0, was] : [was, 0])[at] - was - d) < 1e-6;
     },
     why: "A text or a sticker in a camera's margins goes with the photo's whole pixels: far from a small photo, a few pixels from where the save before had it.",
   },
@@ -649,7 +662,8 @@ const KNOWN = [
     // Seen once the saves with margins of composeArtboard.test.js were in the corpus (C10).
     // The canvas it is worked on is a blur's reach wider each way, and where that reach is a
     // whole number of pixels, the last bit of K4's short edge takes it a pixel further. No
-    // threshold: the picture covers that canvas in both saves, whose size is a delta of its own.
+    // threshold: the picture covers that canvas in both saves, whose size is a delta of its own,
+    // and which part of the photo it is of is K4's.
     id: "K4-blur", commit: "C4", witness: "margins/blur/plain/stack/big",
     applies: ({ camera, blurred }) => camera && blurred,
     explains: (delta) => delta.kind === "number" && delta.covers,
@@ -676,7 +690,8 @@ const KNOWN = [
     why: "A ratio around margins: the near margin is on whole pixels first, and half of what the ratio adds, in whole pixels, comes on top of it.",
   },
   {
-    // As K4-blur: no threshold, the canvas's size is a delta of K-ratio's.
+    // As K4-blur: no threshold, the canvas's size and the part of the photo are deltas of
+    // other rows (K-ratio's, K2's).
     id: "K-ratio-blur", commit: "T2", witness: "edge/strip/9x16-blur",
     applies: ({ ratio, blurred }) => !!ratio && blurred,
     explains: (delta) => delta.kind === "number" && delta.covers,

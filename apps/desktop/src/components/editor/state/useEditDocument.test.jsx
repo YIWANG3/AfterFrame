@@ -340,13 +340,16 @@ function expectSameEntries(plain, at) {
 const RUNS = Number(env.EDIT_FUZZ_RUNS) || 4;
 const STEPS = 500;
 // Each run is at the history's cap for ten steps at least: one that undid too much to come to
-// it by chance (run 7) goes on with edits until it has been.
+// it by chance goes on with edits until it has been. Run 7 is one, and is always made.
+const LATE_AT_CAP = 7;
 const AT_CAP = 10;
 const LONGEST = STEPS + 200;
 
 describe("the history, step by step as it is without React", () => {
+  const seeds = Array.from({ length: RUNS }, (_, i) => i + 1);
+  if (RUNS < LATE_AT_CAP) seeds.push(LATE_AT_CAP);
   for (const strict of [false, true]) {
-    for (let seed = 1; seed <= RUNS; seed += 1) {
+    for (const seed of seeds) {
       it(`run ${seed}${strict ? ", in StrictMode" : ""}`, () => {
         const chance = randomFrom(seed * 7919);
         const plain = plainHistory();
