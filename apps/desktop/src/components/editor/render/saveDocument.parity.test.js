@@ -366,10 +366,11 @@ function coversCanvas(log, at) {
  * the depth's mask (masking, above), `to` which of the four numbers a part of a picture is
  * drawn to it is (0 to 3, x, y, width and height; none of any other number, the part's own
  * four among them), and of those `covers`, whether the picture covers its canvas in both; the
- * main process given the plan's whole pixels besides ("lattice"), or the quality it is to
- * encode at ("quality"); a WebP handed to it as a PNG ("webp"); anything else ("other") no
- * row explains. What the user moved off the artboard is referenceOf's ("off-board").
+ * main process given the plan's whole pixels besides ("lattice"), the whole photo for no crop
+ * ("whole"), or the quality it is to encode at ("quality"); a WebP handed to it as a PNG
+ * ("webp"); anything else ("other") no row explains. What the user moved off the artboard is referenceOf's ("off-board").
  */
+const WHOLE_PHOTO = { x: 0, y: 0, width: 1, height: 1 };
 function deltasOf(planned, frozen) {
   const deltas = [];
   const other = (text) => deltas.push({ kind: "other", text });
@@ -406,10 +407,14 @@ function deltasOf(planned, frozen) {
       }
       const [args, given] = call[1] === "processAndSave" ? [call[2], was[2]] : [call[3]?.transform, was[3]?.transform];
       if (call[0] === "api" && (call[1] === "processAndSave" || call[1] === "overwriteOriginal") && args) {
-        const { lattice, ...rest } = args;
+        const { lattice, ...asked } = args;
+        // The whole photo as a box, where the save before gave none.
+        const isWhole = given?.crop === null && !!asked.crop && !differences(asked.crop, WHOLE_PHOTO).length;
+        const rest = isWhole ? { ...asked, crop: null } : asked;
         const restCall = call[1] === "processAndSave" ? [...call.slice(0, 2), rest] : [...call.slice(0, 3), { ...call[3], transform: rest }];
         if (differences(restCall, was, { eps: 1e-6 }).length) other(text);
         else if (lattice && !given?.lattice) deltas.push({ kind: "lattice", lattice, transform: rest, text });
+        if (isWhole) deltas.push({ kind: "whole", text });
         continue;
       }
       for (let k = 2; k < call.length; k += 1) {
@@ -583,6 +588,13 @@ const KNOWN = [
     applies: () => true,
     explains: (delta, features) => delta.kind === "lattice" && !differences(delta.lattice, { expected: fileLatticeOf(delta.transform, features) }).length,
     why: "The main process is given the plan's whole pixels to hold the file's to (lattice.expected): the file's own, or none for a smaller picture of it.",
+  },
+  {
+    // The editor's own has none only upright; straightened, its crop fits the photo.
+    id: "K-whole", commit: "RC1", witness: "agent/straight",
+    applies: ({ agent }) => agent,
+    explains: (delta) => delta.kind === "whole",
+    why: "A photo an agent straightens and does not crop is given to the main process with the whole photo as its crop, which is what that cuts where it is given none (saveFile.js, the free angle's box).",
   },
   {
     // A long random edit also makes a box further out than rounding does (the crop not

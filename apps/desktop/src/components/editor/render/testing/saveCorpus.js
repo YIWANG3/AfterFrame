@@ -32,6 +32,12 @@ export const STICKERS = {
   cat: { path: "/r2-corpus/stickers/cat.png", w: 900, h: 600 },
   dot: { path: "/r2-corpus/stickers/dot.png", w: 300, h: 300 },
 };
+// A handwriting's two pictures: the square page it was generated as, and the ink cut out
+// of it, a line of words, which is what is drawn. Of two shapes, as they always are.
+export const HANDWRITING = {
+  page: { path: "/r2-corpus/stickers/page.png", w: 1024, h: 1024 },
+  ink: { path: "/r2-corpus/stickers/ink.png", w: 760, h: 220 },
+};
 
 const PAD0 = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -108,6 +114,19 @@ const TEXTS = {
 const sticker = (which, more) => createStickerLayer(
   { stickerPath: STICKERS[which].path, naturalWidth: STICKERS[which].w, naturalHeight: STICKERS[which].h, sourceLabel: which },
   { x: 0.7, y: 0.3, scale: 0.2, rotation: 12, ...more },
+);
+// The modal's (HandwritingModal), its ink a file, where the modal's is pixels the session
+// keeps: the built app is then given it as it is.
+const handwriting = (more) => createStickerLayer(
+  { stickerPath: HANDWRITING.ink.path, naturalWidth: HANDWRITING.ink.w, naturalHeight: HANDWRITING.ink.h, sourceLabel: "by hand" },
+  {
+    x: 0.5, y: 0.35, scale: 0.35, rotation: -6,
+    handwriting: {
+      rawPath: HANDWRITING.page.path, text: "by hand", prompt: "", styleId: "brush", refImagePath: null, provider: "mock", model: null,
+      fill: { mode: "solid", color: "#ffffff" },
+    },
+    ...more,
+  },
 );
 const wash = (more) => createOverlayLayer({ mode: "gradient", edge: "bottom", coverage: 0.45, opacity: 70, ...more });
 
@@ -306,6 +325,7 @@ export function layerGroups() {
       on("text-gradient", [TEXTS.gradient()]),
       on("sticker", [sticker("cat")]),
       on("sticker-outline", [sticker("dot", { outlineWidth: 12, outlineColor: "#ff00ff", shadow: true, opacity: 80 })]),
+      on("handwriting", [handwriting()]),
       on("wash", [wash()]),
       on("wash-solid", [wash({ mode: "solid", color: "#003300", opacity: 40 })]),
       // Draws nothing, and sends the save to the canvas (e2e 107, 111).
@@ -319,6 +339,9 @@ export function layerGroups() {
       // In the margin below the photo: the user's own on the artboard.
       on("margin-text", [text({ y: 1.0, fillColor: "#222222" }), TEXTS.plain()], { canvas: margins }),
       on("margin-sticker", [sticker("dot", { y: 1.02, scale: 0.08 })], { canvas: margins }),
+      // Its height on the artboard is of its ink's shape, and the built app has the page
+      // decoded too, whose shape it must not be laid out in.
+      on("handwriting-margin", [handwriting({ y: 0.985, scale: 0.3, rotation: 0 })], { canvas: margins }),
       on("margin-gradient-bg", [text({ y: 1.0 })], { canvas: { ...margins, bg: { mode: "gradient", gradient: { angle: 37, stops: [{ pos: 0, color: "#112233", opacity: 1 }, { pos: 1, color: "#ffffff", opacity: 0.5 }] } } } }),
       on("margin-blur-bg", [text({ y: 1.0 })], { canvas: { ...margins, bg: { mode: "blur", blur: 40 } } }),
       on("margin-palette-bg", [text({ y: 1.0 })], { canvas: { ...margins, bg: { mode: "palette", angle: 120 } } }),
@@ -490,8 +513,7 @@ const UNDER = { type: "text", text: "UNDER", x: 0.35, y: 0.84, size: 0.15, color
 
 /** edit_asset's recipes as the bridge gets them: `payload` without its paths. */
 export function agentEntries() {
-  const s1 = { w: 1200, h: 800 };
-  const recipe = (name, payload, e2e = true) => ({ name: `agent/${name}`, s1, recipe: payload, e2e });
+  const recipe = (name, payload, { s1 = { w: 1200, h: 800 }, e2e = true } = {}) => ({ name: `agent/${name}`, s1, recipe: payload, e2e });
   return [
     recipe("geometry-only", { geometry: { quarter_turns: 1, crop: { x: 0.05, y: 0.2, w: 0.9, h: 0.5 } } }),
     recipe("layers", { layers: AGENT_LAYERS }),
@@ -506,7 +528,19 @@ export function agentEntries() {
     // out past the photo and nothing else (K6); half a quarter turn, refused (K7).
     recipe("overlap", { ...EDIT, layers: [CAPTION, UNDER] }),
     recipe("overflow-bare", { geometry: { crop: { x: -0.1, y: 0.2, w: 0.7, h: 0.9 } } }),
-    recipe("half-turn", { geometry: { quarter_turns: 1.5 } }, false),
+    // Straightened and not cropped, the photo's own size with its corners empty: by the main
+    // process, and with something over it on a canvas. The second photo is where the two put
+    // it furthest apart, by 1.27 px (RC1).
+    recipe("straight", { geometry: { free_angle: 6 } }),
+    recipe("straight-layers", { geometry: { free_angle: 6 }, layers: [AGENT_LAYERS[1]] }),
+    recipe("straight-margins", { geometry: { free_angle: 6 }, canvas: EDIT.canvas }),
+    recipe("straight-turned", { geometry: { quarter_turns: 1, flip_x: true, free_angle: -7.3 }, layers: [AGENT_LAYERS[1]] }),
+    recipe("straight-far", { geometry: { free_angle: 43.5 } }, { s1: { w: 4032, h: 3024 } }),
+    recipe("straight-far-layers", { geometry: { free_angle: 43.5 }, layers: [AGENT_LAYERS[1]] }, { s1: { w: 4032, h: 3024 } }),
+    // Out past the photo's right edge, upright and straightened.
+    recipe("overflow-right", { geometry: { crop: { x: 0.7, y: 0, w: 0.5, h: 1 } }, layers: [{ ...AGENT_LAYERS[1], x: 0.85 }] }),
+    recipe("overflow-straight", { geometry: { free_angle: 6, crop: { x: 0.7, y: 0.2, w: 0.5, h: 0.5 } }, layers: [{ ...AGENT_LAYERS[1], x: 0.85 }] }),
+    recipe("half-turn", { geometry: { quarter_turns: 1.5 } }, { e2e: false }),
   ];
 }
 
