@@ -1,0 +1,261 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const sharp = require("sharp");
+const { register } = require("./editAssets");
+const { fileIdentity, orientationOf } = require("./renditionInfo");
+const { fingerprintOf } = require("../editRecipes");
+const EXAMPLES = require("../../shared/fixtures/edit-document.json");
+const { USER_FRAME_FORMAT, createImageLayer, findNode } = require("../../shared/editDocument.mjs");
+const { assetPathOf, checkRecipe, createRecipe, mapPictures } = require("../../shared/editRecipe.mjs");
+
+const sha1 = (bytes) => crypto.createHash("sha1").update(bytes).digest("hex");
+const picture = (color, format = "png", size = 4) => sharp({ create: { width: size, height: size, channels: 4, background: color } }).toFormat(format).toBuffer();
+const dataUrl = (bytes) => `data:image/png;base64,${bytes.toString("base64")}`;
+const assetOf = (bytes, ext = "png") => ({ kind: "asset", sha1: sha1(bytes), ext });
+
+// A library, a folder of the user's, one that is nobody's business, and what the app has.
+async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {}) {
+  t.mock.method(console, "warn", () => {});
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-edit-assets-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const root = path.join(dir, "a.afcatalog");
+  const userData = path.join(dir, "userData");
+  const put = (name, bytes) => {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, bytes);
+    return file;
+  };
+  put("a.afcatalog/catalog.db", "");
+  const photo = put("photos/IMG_42.JPG", await sharp({ create: { width: 8, height: 6, channels: 3, background: "#404040" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer());
+  const handlers = new Map();
+  const isAllowed = async (file) => !file.startsWith(path.join(dir, "private"));
+  const stored = { text: null };
+  const api = register({
+    ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
+    catalog: { path: () => root, state: () => ({ currentCatalogPath: root, catalogHasDb: () => hasDb }) },
+    commands: {
+      getEditRecipe: async (assetId) => ({ asset_id: assetId, path: photo, recipe_text: stored.text, source: null }),
+      checkSources: async () => ({}),
+    },
+    services: {
+      luts: null,
+      renditionInfo: async ({ path: file }) => ({ orientation: orientationOf(await sharp(file).metadata()) }),
+    },
+    heldOriginals: { versionOf: async (file) => ((await isAllowed(file)) ? fileIdentity(file) : null) },
+    media: { isAllowedMediaPathLoaded: isAllowed },
+    transcodeToJpeg,
+    getUserDataPath: () => userData,
+  });
+  const doc = structuredClone(EXAMPLES.framed);
+  doc.sources.s1 = { ...doc.sources.s1, path: photo, fingerprint: null, orientation: 1 };
+  const layers = findNode(doc, "photo").node.children;
+  layers.splice(1); // its sticker is of a library that is not there
+  const add = (id, members) => {
+    const layer = createImageLayer({ id, anchor: { u: 0.5, v: 0.5 }, height: 0.1, ...members });
+    layers.push(layer);
+    return layer;
+  };
+  const call = (channel, ...args) => handlers.get(`workspace:${channel}`)({}, ...args);
+  const version = await fileIdentity(photo);
+  return {
+    dir, root, userData, put, photo, doc, add, version, api, call, stored,
+    prepare: (blobs, source = { version }) => call("prepare-edit-recipe", { doc, blobs, source }),
+    fileOf: (asset) => path.join(root, ...assetPathOf(asset)),
+    keptFiles: () => fs.readdirSync(path.join(root, "edit-assets"), { recursive: true }).filter((name) => /\.\w+$/.test(name)).map((name) => path.basename(name)).sort(),
+  };
+}
+
+test("every picture of an edit is copied into the library, under its content's hash, and the document says so", async (t) => {
+  const { put, doc, add, prepare, fileOf, keptFiles, userData } = await setup(t);
+  const [raw, ink, sticker, badge, logo, saved, other] = await Promise.all(["red", "lime", "blue", "gray", "white", "teal", "navy"].map((color, i) => picture(color, ["png", "png", "webp", "png", "png", "png", "jpeg"][i])));
+  add("ink", {
+    source: { kind: "file", path: put("stickers/raw.png", raw) }, pixels: { kind: "blob", sha1: "b1" },
+    generation: { kind: "handwriting", rawPath: path.join(userData, "../stickers/raw.png"), text: "夏天", prompt: "write 夏天", refImage: put("Desktop/look.jpg", other) },
+  });
+  add("cat", { source: { kind: "library", id: sha1(sticker), path: put("stickers/cat.webp", sticker) } });
+  add("badge", { source: { kind: "brand-logo", logoRef: { id: "leica" }, bind: "driver" }, pixels: { kind: "blob", sha1: "b2" } });
+  add("mine", { source: { kind: "personal-logo", key: "logo-1" } });
+  put("userData/afterframe/personal-logos/logo-1.png", logo);
+  put("userData/afterframe/personal-logos.json", JSON.stringify({ version: 1, logos: [{ id: "logo-1", file: "logo-1.png", tintable: true }] }));
+  doc.components["user:1@1"] = {
+    id: "user:1", version: 1, name: "我的", origin: "user", format: USER_FRAME_FORMAT,
+    def: { layers: [{ type: "sticker", stickerPath: put("stickers/no extension", other) }, { type: "sticker", stickerPath: dataUrl(saved) }] },
+  };
+
+  const answer = await prepare({ b1: dataUrl(ink), b2: dataUrl(badge) });
+  assert.deepEqual([answer.reason, answer.at], [null, null]);
+  const at = (id) => findNode(answer.doc, id).node;
+  assert.deepEqual([at("ink").source, at("ink").pixels, at("ink").generation.rawPath], [assetOf(raw), assetOf(ink), `asset:${sha1(raw)}.png`]);
+  assert.equal(at("ink").generation.refImage, undefined);
+  assert.equal(at("ink").generation.prompt, "write 夏天");
+  assert.deepEqual(at("cat").source, assetOf(sticker, "webp"));
+  assert.deepEqual(at("badge").pixels, assetOf(badge));
+  assert.deepEqual(at("mine").source, { kind: "personal-logo", key: "logo-1", asset: assetOf(logo), tintable: true });
+  assert.deepEqual(answer.doc.components["user:1@1"].def.layers.map(({ stickerPath }) => stickerPath), [`asset:${sha1(other)}.jpg`, `asset:${sha1(saved)}.png`]);
+  const kept = [[raw, "png"], [ink, "png"], [sticker, "webp"], [badge, "png"], [logo, "png"], [other, "jpg"], [saved, "png"]];
+  assert.deepEqual(keptFiles(), kept.map(([bytes, ext]) => `${sha1(bytes)}.${ext}`).sort());
+  for (const [bytes, ext] of kept) assert.ok(fs.readFileSync(fileOf(assetOf(bytes, ext))).equals(bytes), "its own bytes");
+});
+
+test("what is stored is read back with its pictures where they are, and is the same when it is stored again", async (t) => {
+  const { add, put, prepare, call, stored, fileOf, photo } = await setup(t);
+  const ink = await picture("lime");
+  add("ink", { source: { kind: "file", path: put("raw.png", await picture("red")) }, pixels: { kind: "blob", sha1: "b1" } });
+  const first = await prepare({ b1: dataUrl(ink) });
+  const recipe = createRecipe({ doc: first.doc, file: { format: "jpeg", quality: 92, width: 8, height: 6, fingerprint: await fingerprintOf(photo) } });
+  assert.equal(checkRecipe(recipe), null);
+  stored.text = JSON.stringify(recipe);
+  const { doc, missing, readOnly } = await call("get-edit-recipe", "out1");
+  assert.deepEqual([missing, readOnly], [[], null]);
+  assert.equal(findNode(doc, "ink").node.pixels.path, fileOf(assetOf(ink)));
+  const again = await call("prepare-edit-recipe", { doc, source: { version: await fileIdentity(photo) } });
+  assert.deepEqual(again.doc, JSON.parse(JSON.stringify(first.doc)));
+});
+
+test("a picture is stored once, and each save that uses it makes its date a new one", async (t) => {
+  const { add, put, prepare, fileOf, keptFiles } = await setup(t);
+  const bytes = await picture("red");
+  const layer = add("star", { source: { kind: "file", path: put("star.png", bytes) } });
+  add("same", { source: { kind: "file", path: put("the same star.png", bytes) } });
+  const { doc } = await prepare();
+  assert.equal(keptFiles().length, 1);
+  const file = fileOf(assetOf(bytes));
+  const isNew = () => Date.now() - fs.statSync(file).mtimeMs < 60_000;
+  fs.utimesSync(file, 1, 1);
+  await prepare();
+  assert.ok(isNew(), "from its own file");
+  assert.equal(keptFiles().length, 1);
+  // Opened again: it is in the library already.
+  fs.utimesSync(file, 1, 1);
+  layer.source = { ...findNode(doc, "star").node.source, path: file };
+  assert.equal((await prepare()).reason, null);
+  assert.ok(isNew(), "from the library");
+});
+
+test("two saves of one picture at a time are both stored", async (t) => {
+  const { add, put, prepare, keptFiles } = await setup(t);
+  add("star", { source: { kind: "file", path: put("star.png", await picture("red")) } });
+  const answers = await Promise.all([prepare(), prepare(), prepare()]);
+  assert.deepEqual(answers.map(({ reason }) => reason), [null, null, null]);
+  assert.equal(keptFiles().length, 1);
+});
+
+test("a picture that is not in the library any more is not said to be", async (t) => {
+  const { add, prepare } = await setup(t);
+  add("star", { source: assetOf(await picture("red")) });
+  assert.deepEqual(await prepare(), { doc: null, reason: "assets", at: "artboards[0].children[0].children[1].source" });
+});
+
+test("a write that fails leaves no part of a file", async (t) => {
+  const { root, add, put, prepare } = await setup(t);
+  add("star", { source: { kind: "file", path: put("star.png", await picture("red")) } });
+  const { writeFile } = fs.promises;
+  const failing = t.mock.method(fs.promises, "writeFile", async (file, bytes) => {
+    await writeFile(file, bytes.subarray(0, 10));
+    throw Object.assign(new Error("the drive is gone"), { code: "EIO" });
+  });
+  assert.equal((await prepare()).reason, "assets");
+  assert.equal(failing.mock.callCount(), 1);
+  assert.deepEqual(fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ name }) => name), ["catalog.db"]);
+  failing.mock.restore();
+  assert.equal((await prepare()).reason, null);
+});
+
+// Only the path rules decide: an agent's document may name any file.
+test("only a file the library may show is copied, and nothing outside its folder is written", async (t) => {
+  const { dir, add, put, prepare } = await setup(t);
+  const layer = add("star", { source: null });
+  const secret = put("private/id card.png", await picture("red"));
+  const before = fs.readdirSync(dir, { recursive: true }).sort();
+  const outside = { kind: "asset", sha1: "../../../../private/id card", ext: "png" };
+  for (const source of [
+    { kind: "file", path: secret }, { kind: "file", path: path.join(dir, "photos", "..", "private", "id card.png") }, { kind: "library", id: "x", path: secret },
+    { kind: "library", id: "x" }, outside, { ...outside, path: secret }, { kind: "blob", sha1: "b9" },
+  ]) {
+    layer.source = source;
+    const { doc, reason } = await prepare();
+    assert.deepEqual([doc, reason], [null, "assets"], JSON.stringify(source));
+  }
+  assert.deepEqual(fs.readdirSync(dir, { recursive: true }).sort(), before);
+});
+
+test("a HEIC is stored as what was drawn of it, any other format as a PNG", async (t) => {
+  const jpeg = await sharp({ create: { width: 6, height: 4, channels: 3, background: "red" } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const asked = [];
+  let shown;
+  const { add, put, prepare, fileOf } = await setup(t, { transcodeToJpeg: async (file) => { asked.push(path.basename(file)); return shown; } });
+  shown = put("transcode-cache/1.jpg", jpeg);
+  add("photo-of-a-star", { source: { kind: "file", path: put("star.HEIC", "a format sharp has no decoder for") } });
+  const gif = await picture("blue", "gif");
+  add("animated", { source: { kind: "file", path: put("star.gif", gif) } });
+  const { doc } = await prepare();
+  assert.deepEqual(asked, ["star.HEIC"]);
+  assert.deepEqual(findNode(doc, "photo-of-a-star").node.source, assetOf(jpeg, "jpg"));
+  const { source } = findNode(doc, "animated").node;
+  assert.deepEqual([source.ext, (await sharp(fileOf(source)).metadata()).format], ["png", "png"]);
+  const pixels = (input) => sharp(input).ensureAlpha().raw().toBuffer();
+  assert.ok((await pixels(fileOf(source))).equals(await pixels(gif)));
+  // One that could not be converted.
+  shown = null;
+  assert.equal((await prepare()).reason, "assets");
+});
+
+test("a logo of the user's is stored as it is today, as it was kept once it is deleted, and by its name alone where it never was", async (t) => {
+  const { add, put, prepare, fileOf } = await setup(t);
+  const [old, now] = await Promise.all(["red", "blue"].map((color) => picture(color)));
+  const kept = assetOf(old);
+  fs.mkdirSync(path.dirname(fileOf(kept)), { recursive: true });
+  fs.writeFileSync(fileOf(kept), old);
+  add("mine", { source: { kind: "personal-logo", key: "logo-1", asset: { ...kept, path: fileOf(kept) }, tintable: false } });
+  add("lost", { source: { kind: "personal-logo", key: "logo-2" } });
+  const stored = async () => { const { doc } = await prepare(); return ["mine", "lost"].map((id) => findNode(doc, id).node.source); };
+  const lost = { kind: "personal-logo", key: "logo-2" };
+  assert.deepEqual(await stored(), [{ kind: "personal-logo", key: "logo-1", asset: kept, tintable: false }, lost]);
+  put("userData/afterframe/personal-logos/logo-1.png", now);
+  put("userData/afterframe/personal-logos.json", JSON.stringify({ version: 1, logos: [{ id: "logo-1", file: "logo-1.png", tintable: true }] }));
+  assert.deepEqual(await stored(), [{ kind: "personal-logo", key: "logo-1", asset: assetOf(now), tintable: true }, lost]);
+});
+
+test("the photo has the fingerprint of the version the edit was made on, and the orientation it was turned by", async (t) => {
+  const { photo, put, version, prepare } = await setup(t);
+  const { doc } = await prepare(undefined, { version, assetId: "a2" });
+  assert.deepEqual(doc.sources.s1, { ...EXAMPLES.framed.sources.s1, assetId: "a2", path: photo, fingerprint: await fingerprintOf(photo), orientation: 6 });
+  // The pixels are of another file: a RAW's render, upright. The fingerprint is not.
+  const pixelPath = put("raw-edit-cache/1.jpg", await picture("red", "jpeg"));
+  const raw = (await prepare(undefined, { version, pixelPath, rendition: "raw-render" })).doc.sources.s1;
+  assert.deepEqual([raw.orientation, raw.rendition, raw.fingerprint], [1, "raw-render", await fingerprintOf(photo)]);
+  // Written over since: what it was is on no disk, and nothing is ever taken for it.
+  const { size, mtimeMs } = fs.statSync(photo);
+  fs.writeFileSync(photo, await sharp({ create: { width: 9, height: 9, channels: 3, background: "red" } }).jpeg().toBuffer());
+  assert.deepEqual((await prepare()).doc.sources.s1.fingerprint, { size, mtimeMs: Math.floor(mtimeMs), quick: null, gone: true });
+  // Not said which version it was: not known, and that is no reason to store nothing.
+  for (const source of [{}, null, { version: null }]) assert.equal((await prepare(undefined, source)).doc.sources.s1.fingerprint, null);
+});
+
+test("what cannot be stored is an answer, with why and where", async (t) => {
+  const { doc, call, prepare } = await setup(t);
+  assert.deepEqual(await call("prepare-edit-recipe", { doc: null }), { doc: null, reason: "invalid", at: "" });
+  findNode(doc, "t1").node.text = "字".repeat(100_000);
+  assert.equal((await prepare()).reason, "too_large");
+  const empty = await setup(t, { hasDb: false });
+  assert.deepEqual(await empty.prepare(), { doc: null, reason: "no_library", at: "" });
+  assert.equal(await empty.call("get-edit-recipe", "a1"), null);
+});
+
+test("the tools of an agent have the same two as the window", async (t) => {
+  const { api, doc, version, prepare } = await setup(t);
+  assert.deepEqual(await api.prepareEditRecipe({ doc, source: { version } }), await prepare());
+  assert.equal(await api.getEditRecipe("a1"), null);
+});
+
+test("no picture of the session is left in what is stored", async (t) => {
+  const { add, put, prepare } = await setup(t);
+  add("star", { source: { kind: "file", path: put("star.png", await picture("red")) } });
+  const { doc } = await prepare();
+  mapPictures(doc, ({ ref }) => { assert.equal(ref.path, undefined); });
+});

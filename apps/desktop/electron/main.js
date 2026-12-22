@@ -28,6 +28,7 @@ const assetsIpc = require("./ipc/assets");
 const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
 const overwriteIpc = require("./ipc/overwrite");
+const editAssetsIpc = require("./ipc/editAssets");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
 const frameLogosIpc = require("./ipc/frameLogos");
@@ -435,6 +436,8 @@ agentClientsIpc.register(host);
 
 services.set("saveFile", saveFileIpc.register(host));
 overwriteIpc.register(host);
+// What a saved edit is stored as, and read back — see ./ipc/editAssets.js.
+services.set("editRecipes", editAssetsIpc.register(host));
 frameLogosIpc.register(host);
 frameTemplatesIpc.register(host);
 // The feature modules (features/<id>/manifest.mjs `electron`): the LUT
