@@ -43,19 +43,22 @@ beforeEach(() => {
   confirm.mockReset().mockResolvedValue(true);
 });
 
+// The version of the photo's own file its picture is of.
+const OF_ITS_FILE = "of its file";
+
 // The editor around the hook: what is edited are its layers, `edit.layers` those
 // that nothing has rendered yet. The document a save is given stands for them, and so
 // does what goes into the file of it. `source`: the photo that is edited, where `item` is
 // an output made of it.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, source = item, layers, edit = { layers }, ready, sourcePath, settle, exportNative, preset, copyOf, again, keptBack }) => {
+  return effectHost(({ item, source = item, layers, edit = { layers }, ready, sourcePath, settle, exportNative, preset, copyOf, again, keptBack, version = OF_ITS_FILE }) => {
     const original = useHeldOriginal(item?.asset_id ?? null, { reopens: !!again });
     const { originPath, outputPath, pixelPath } = filesOf({
       output: item, source, sourcePath: sourcePath || source?.image_path || null, copyPath: original.copyPath,
     });
     const buildSave = () => ({
       doc: { layers: edit.layers }, env: { layout: "laid out" },
-      photo: { sid: SID, picture: "picture", pixelPath, rendition: "raw-hd", version: "of its file" },
+      photo: { sid: SID, picture: "picture", pixelPath, rendition: "raw-hd", version },
     });
     return {
       original,
@@ -743,7 +746,7 @@ describe("a save of an output that is edited from another file", () => {
 // A file that was saved, with the edit it was saved with on the photo it is of (RC1).
 describe("a save of an edit that is opened again", () => {
   const S = "/photos/s.jpg";
-  const AGAIN = { version: "of S's own file", quality: 0.9, overwriteReason: null };
+  const AGAIN = { version: OF_ITS_FILE, quality: 0.9, overwriteReason: null };
   // As it is open, once it is known that the file holds `layers`.
   function reopen({ holds = [layer("one")], ...patch } = {}, strict = false) {
     const host = mount({ source: { ...photo, asset_id: "s", image_path: S }, layers: [layer("one")], again: AGAIN, ...patch }, strict);
@@ -771,7 +774,7 @@ describe("a save of an edit that is opened again", () => {
     const [[doc, env, copy], [overDoc, overEnv, over]] = saveDocument.mock.calls;
     expect([overDoc, overEnv]).toEqual([doc, env]);
     expect(env.sources[SID]).toMatchObject({ pixelPath: S, version: "as loaded" });
-    expect(over).toEqual({ ...copy, savePath: photo.image_path, overwrite: { id: "1", from: { version: "of S's own file" } } });
+    expect(over).toEqual({ ...copy, savePath: photo.image_path, overwrite: { id: "1", from: { version: OF_ITS_FILE } } });
     expect(copy).toMatchObject({ originPath: S, quality: 0.9, recipe: { source: { assetId: "s", path: S } } });
     expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path, "as opened");
     expect(host.result.hasChanges).toBe(false);
@@ -786,7 +789,19 @@ describe("a save of an edit that is opened again", () => {
   it("with everything undone is an edit like another: the file is never put back", async () => {
     const host = reopen({ layers: [] });
     await host.result.handleOverwrite();
-    expect(saveOf(0).overwrite).toEqual({ id: "1", from: { version: "of S's own file" } });
+    expect(saveOf(0).overwrite).toEqual({ id: "1", from: { version: OF_ITS_FILE } });
+  });
+
+  // Its recipe was looked up by the photo as it is on the disk: a picture of another version of
+  // it is another photo, and the file would be written with that one.
+  it("does not go over the file with another picture of the photo than its recipe is held to", async () => {
+    for (const version of ["of the file before", null]) {
+      const host = reopen({ layers: [layer("two")], version });
+      await host.result.handleOverwrite();
+      expect(host.result.hasChanges).toBe(true);
+    }
+    expect(said()).toEqual([1, 2].map(() => ["overlay.saveFailed", "overlay.overwriteRefused.changed"]));
+    expect([saveDocument.mock.calls, api.holdOriginal.mock.calls]).toEqual([[], []]);
   });
 
   it("asks once, in its own words", async () => {

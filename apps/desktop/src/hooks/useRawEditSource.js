@@ -10,15 +10,18 @@ import api from "../api";
 // yet, a bridge without the call) or the request failed — the caller keeps
 // its HD then.
 //
+// opening: which opening of the editor it is for, if it is the editor's. Asked again for
+// each: the RAW, and with it the version, may be another by then.
+//
 // onPreviewOnly(notice): the RAW needed a full-size render and none could be
 // made, so the editor has its HD preview, smaller than the RAW (see
 // previewOnlyNotice). Called once a picture.
-export default function useRawEditSource({ item, hdPath, enabled, onPreviewOnly }) {
+export default function useRawEditSource({ item, hdPath, opening = "", enabled, onPreviewOnly }) {
   const rawPath = enabled && item?.asset_type === "raw" && item.exists_on_disk !== false ? item.image_path : null;
   const width = Number(item?.image_metadata?.width) || 0;
   const height = Number(item?.image_metadata?.height) || 0;
   const askable = Boolean(rawPath && hdPath && api.has?.("rawEditSource"));
-  const key = askable ? `${rawPath}|${hdPath}|${width}x${height}` : null;
+  const key = askable ? `${opening}|${rawPath}|${hdPath}|${width}x${height}` : null;
   const [answer, setAnswer] = useState({ key: null, value: undefined });
   const reportPreviewOnly = useEffectEvent((notice) => onPreviewOnly?.(notice));
 
@@ -67,10 +70,11 @@ export function previewOnlyNotice(result, rawSize) {
 // embedded JPEG: what the LUT tool grades (docs/lut-plan.md). { path, renderer, version }
 // once made ("image-io", or "libraw" where Image I/O failed; the version as above),
 // undefined while rendering, null when there is nothing to ask or the render failed.
-export function useNeutralRawRender({ item, enabled }) {
+// `opening` as above.
+export function useNeutralRawRender({ item, opening = "", enabled }) {
   const rawPath = enabled && item?.asset_type === "raw" && item.exists_on_disk !== false ? item.image_path : null;
   const askable = Boolean(rawPath && api.has?.("rawEditSource"));
-  const key = askable ? rawPath : null;
+  const key = askable ? `${opening}|${rawPath}` : null;
   const [answer, setAnswer] = useState({ key: null, value: undefined });
 
   useEffect(() => {

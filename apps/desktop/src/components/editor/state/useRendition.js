@@ -21,9 +21,9 @@ async function askRendition(sourcePath) {
 }
 
 /** { renditionKey, s1 } of `sourcePath`, null until it is known, or with the
- *  editor closed. Asked again each time the editor opens: the file may have
- *  changed since. */
-export function useRendition({ open, sourcePath }) {
+ *  editor closed. Asked again for each opening (`opening`: which one), one over
+ *  another of the same photo too: the file may have changed since. */
+export function useRendition({ open, opening, sourcePath }) {
   const [answer, setAnswer] = useState(null);
 
   useEffect(() => {
@@ -31,13 +31,13 @@ export function useRendition({ open, sourcePath }) {
     let active = true;
     askRendition(sourcePath)
       .catch(() => renditionOf(null, sourcePath))
-      .then((rendition) => { if (active) setAnswer({ sourcePath, rendition }); });
+      .then((rendition) => { if (active) setAnswer({ opening, sourcePath, rendition }); });
     return () => {
       active = false;
       setAnswer(null);
     };
-  }, [open, sourcePath]);
+  }, [open, opening, sourcePath]);
 
-  // The answer is dropped a render after the path changes.
-  return open && answer?.sourcePath === sourcePath ? answer.rendition : null;
+  // The answer is dropped a render after what it is of changes.
+  return open && answer?.sourcePath === sourcePath && answer.opening === opening ? answer.rendition : null;
 }

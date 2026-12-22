@@ -239,6 +239,9 @@ export function useEditorSave({
       // was edited meanwhile is waited for too.
       if (!(await ready(pressed))) return;
       const edit = buildSaveRef.current();
+      // The file is compared with the version its recipe was looked up by: the picture it is
+      // drawn from has to be of that one too.
+      if (again && edit.photo.version !== again.version) throw new OverwriteRefused("changed");
       const written = outputOf(savedEditRef.current());
       const saved = await original.overwrite(pressed, outputPath, outputVersion, (held) => writeDocument(edit, outputPath, again ? {
         ...readFrom(edit),

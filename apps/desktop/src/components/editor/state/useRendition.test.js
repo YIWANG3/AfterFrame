@@ -103,6 +103,19 @@ describe.each([["", false], [" in StrictMode", true]])("useRendition%s", (_, str
     expect(host.result.renditionKey).toBe("after");
   });
 
+  it("asks again for another opening of the same picture, and does not give it the answer there was", async () => {
+    const host = mount({ opening: "one|s" });
+    asked.forEach((q) => q.answer(info("before")));
+    await settled();
+    expect(host.result.renditionKey).toBe("before");
+    const count = asked.length;
+    expect(host.render({ opening: "two|s" })).toBe(null);
+    expect(asked.length).toBe(count + 1);
+    asked.at(-1).answer(info("after"));
+    await settled();
+    expect(host.result.renditionKey).toBe("after");
+  });
+
   it("does not answer an editor that closed meanwhile", async () => {
     const host = mount();
     host.render({ open: false });

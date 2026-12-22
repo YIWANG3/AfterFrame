@@ -24,7 +24,7 @@ export function useLutSource({ open, opening, active, item, isRaw, available, ne
   // Per opening (keyed, so the first render of the next one is already clean).
   const [neutralOf, setNeutralOf] = useState(null);
   const neutralWanted = open && (neutral || neutralOf === opening);
-  const neutralRaw = useNeutralRawRender({ item, enabled: open && isRaw && available && neutralWanted });
+  const neutralRaw = useNeutralRawRender({ item, opening, enabled: open && isRaw && available && neutralWanted });
   const sourceOverride = isRaw ? neutralRaw?.path || null : null;
   const rendering = isRaw && available && neutralWanted && neutralRaw === undefined;
   useEffect(() => {

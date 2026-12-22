@@ -66,6 +66,19 @@ describe("the picture a RAW is edited from", () => {
     }
   });
 
+  it("is asked for again in another opening of the same RAW, which may be another file by now", async () => {
+    for (const [hook, props] of [[useRawEditSource, { hdPath: "/previews-hd/a.jpg" }], [useNeutralRawRender, {}]]) {
+      api.fileVersion.mockResolvedValue("v1");
+      const host = effectHost(hook, { item: RAW, enabled: true, opening: "one|a", ...props });
+      await settled();
+      expect(host.result.version).toBe("v1");
+      api.fileVersion.mockResolvedValue("v2");
+      expect(host.render({ opening: "two|a" })).toBe(undefined);
+      await settled();
+      expect(host.result.version).toBe("v2");
+    }
+  });
+
   it("is there all the same where the version cannot be asked, and null where there is none", async () => {
     api.fileVersion.mockRejectedValueOnce(new Error("offline"));
     const host = mount();

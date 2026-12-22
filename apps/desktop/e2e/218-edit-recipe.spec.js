@@ -615,6 +615,66 @@ test("an edit opened after another, or over it, shows nothing of that one's", as
   await closeEditor(ctx.window);
 });
 
+// An agent's version of a photo with `text` on it, and a photo or a version shown in the
+// editor by its show_in_app, over whatever is open there.
+const agentVersion = (id, text) => callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, layers: [{ type: "text", text, x: 0.5, y: 0.5 }] });
+async function show(file, texts) {
+  expect(await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [await assetOf(file)], view: "editor" }))
+    .toMatchObject({ opened: "editor", editing: texts.length ? "original" : "file" });
+  await expect.poll(async () => textsOf(await rendered())).toEqual(texts);
+}
+
+test("a version of a photo opened over another of it is on the photo as its file is by now", async () => {
+  test.setTimeout(120_000);
+  const folder = path.join(ctx.userDataDir, "same-photo");
+  fs.mkdirSync(folder);
+  const [byAnother, inEditor] = ["another.jpg", "editor.jpg"].map((name) => path.join(folder, name));
+  const paint = (file, left, right = left) => sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background: left } })
+    .composite([{ input: { create: { width: WIDTH / 2, height: HEIGHT, channels: 3, background: right } }, left: WIDTH / 2, top: 0 }]).jpeg().toFile(file);
+  // What the texts, in the middle, leave of the photo.
+  const colourOf = async (file) => {
+    const pixel = [...await sharp(file).extract({ left: 8, top: 8, width: 1, height: 1 }).removeAlpha().raw().toBuffer()];
+    return ["red", "lime", "blue"][pixel.indexOf(Math.max(...pixel))];
+  };
+  const addAndOverwrite = async () => {
+    await call("addTextLayer", "more");
+    await overwrite();
+  };
+  await paint(byAnother, "red");
+  await paint(inEditor, "red", "blue");
+  await importAndWait(ctx.mcpPort, { image_dirs: [folder] });
+
+  // Written over by another program while a version of it is open.
+  const id = await assetOf(byAnother);
+  await show((await agentVersion(id, "first")).path, ["first"]);
+  await paint(byAnother, "lime");
+  const second = (await agentVersion(id, "second")).path;
+  await show(second, ["second"]);
+  await addAndOverwrite();
+  expect(await colourOf(second)).toBe("lime");
+  await expectSound(await rowOf(second), second, byAnother);
+  // The photo itself, over a version of it.
+  await paint(byAnother, "blue");
+  await show(byAnother, []);
+  await call("addTextLayer", "on the photo");
+  await saveAs("of-another.jpg");
+  expect(await colourOf(inDir("of-another.jpg"))).toBe("blue");
+
+  // Written over in the editor, which goes on with the picture it had: its right half.
+  await show(inEditor, []);
+  await call("loadRecipe", { geometry: { crop: { x: 0.5, y: 0, w: 0.5, h: 1 } } });
+  await overwrite();
+  const half = { width: WIDTH / 2, height: HEIGHT };
+  expect(await sharp(inEditor).metadata()).toMatchObject(half);
+  const third = (await agentVersion(await assetOf(inEditor), "third")).path;
+  await show(third, ["third"]);
+  await expect(ctx.window.locator(".editor-header-title")).toContainText(`${half.width} × ${half.height}`);
+  await addAndOverwrite();
+  expect(await sharp(third).metadata()).toMatchObject(half);
+  expect(await colourOf(third)).toBe("blue");
+  await closeEditor(ctx.window);
+});
+
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
 const depthButton = (name) => ctx.window.getByRole("button", { name });

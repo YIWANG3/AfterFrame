@@ -35,6 +35,12 @@ describe("the neutral render of a RAW", () => {
     expect(pathOf(host)).toBe(null);
   });
 
+  it("is asked for by the opening it is for", () => {
+    const host = mount({ neutral: true });
+    host.render({ opening: "two" });
+    expect(new Set(useNeutralRawRender.mock.calls.map(([{ opening }]) => opening))).toEqual(new Set(["one", "two"]));
+  });
+
   it("is there from the start for an edit that was saved on it", () => {
     const host = mount({ neutral: true });
     expect(pathOf(host)).toBe(NEUTRAL.path);

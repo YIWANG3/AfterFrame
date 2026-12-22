@@ -43,6 +43,33 @@ describe.each([["", false], [" in StrictMode", true]])("the picture the editor l
     expect(new Set(loaded).size).toBe(2);
   });
 
+  // Another version of the same photo, shown over the one that is open (an agent's
+  // show_in_app): the photo can have been written over since.
+  it("is loaded anew for another opening of the same file, and the one before is not given for it", async () => {
+    let seen = []; // the picture and the state of every render
+    const host = effectHost((props) => {
+      const picture = useEditorImage(props);
+      seen.push([picture.sourceImage, picture.loadState]);
+      return picture;
+    }, { open: true, opening: "one|s", sourcePath: "/photos/s.jpg" }, { strict });
+    await settled();
+    const { sourceImage: before } = host.result;
+    expect(before).toBeTruthy();
+    seen = [];
+    api.fileVersion.mockResolvedValue("/photos/s.jpg|2");
+    host.render({ opening: "two|s" });
+    expect(seen.filter(([picture, state]) => picture || state !== "loading")).toEqual([]);
+    await settled();
+    expect(host.result).toMatchObject({ loadState: "ready", sourceVersion: "/photos/s.jpg|2" });
+    expect(loaded.at(-1)).toBe(`media:///photos/s.jpg?r=${encodeURIComponent("/photos/s.jpg|2")}`);
+    expect(seen.map(([picture]) => picture)).not.toContain(before);
+    // Closed, and opened again on the same: nothing of the last time either.
+    host.render({ open: false });
+    seen = [];
+    host.render({ open: true });
+    expect(seen.filter(([picture, state]) => picture || state !== "loading")).toEqual([]);
+  });
+
   it("of a photo that is being overwritten is the one after that", async () => {
     let finish;
     overwriting("/photos/b.jpg", new Promise((resolve) => { finish = resolve; }));

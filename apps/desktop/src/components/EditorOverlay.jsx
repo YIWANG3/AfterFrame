@@ -304,11 +304,15 @@ export default function EditorOverlay({
   // a copy is offered next to that file as <stem>_edited.jpg, not in the
   // catalog previews dir.
   const isRaw = source?.asset_type === "raw";
+  // What belongs to the photo for as long as it is open goes by this, not by the picture
+  // there is of it: a RAW can have another by and by. The picture itself goes by it too: the
+  // file can be another by the time another version of the photo is opened over this one.
+  const openingKey = openingOf({ output, source });
   const onDemandHd = useOnDemandHdPreview({ current: source, enabled: open, catalogKey });
   const awaitingHd = open && needsOnDemandHd(source) && onDemandHd === undefined;
   const rawHdPath = isRaw ? (source?.preview_hd_path || source?.image_preview_hd_path || onDemandHd || null) : null;
   const rawEditSource = useRawEditSource({
-    item: source, hdPath: rawHdPath, enabled: open && !awaitingHd,
+    item: source, hdPath: rawHdPath, opening: openingKey, enabled: open && !awaitingHd,
     onPreviewOnly: (notice) => pushToast?.({
       title: t("overlay.rawPreviewOnlyTitle"),
       message: t(notice.key, notice.values),
@@ -317,9 +321,6 @@ export default function EditorOverlay({
   });
   const awaitingRawSource = open && isRaw && rawEditSource === undefined;
   const lutAvailable = api.can("lut");
-  // What belongs to the photo for as long as it is open goes by this, not by the picture
-  // there is of it: a RAW can have another by and by.
-  const openingKey = openingOf({ output, source });
   // A tool belongs to the photo it was picked on. The editor stays mounted
   // when closed, and the reset below waits for the next photo's picture, so
   // until then the last tool would still be current: a RAW opened after a
@@ -381,6 +382,7 @@ export default function EditorOverlay({
   // Image load lives in its own hook.
   const { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion } = useEditorImage({
     open,
+    opening: openingKey,
     sourcePath,
     waiting: awaitingSource,
     decodeErrorLabel: t("overlay.decodeError"),
@@ -388,7 +390,7 @@ export default function EditorOverlay({
   });
   // Scene depth: how near each part of the photo is, for layers that go behind
   // something. One field per picture, worked out by a model (Depth Anything V2).
-  const rendition = useRendition({ open: open && depthAvailable(), sourcePath });
+  const rendition = useRendition({ open: open && depthAvailable(), opening: openingKey, sourcePath });
   const depth = useSceneDepth({ open, itemKey: openingKey, sourcePath: pixelPath, rendition, photoChangedLabel: t("text.depth.photoChanged") });
   const {
     field: depthField,
