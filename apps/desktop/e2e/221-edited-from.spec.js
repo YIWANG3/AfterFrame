@@ -216,6 +216,27 @@ test("an original added again is the version's again", async () => {
   await expectRow(details(), "removed", STATES.kept);
 });
 
+// Its original is there again.
+test("written over from its original it is as before; as the file it is, it has changed since", async () => {
+  test.setTimeout(90_000);
+  const version = await assetOf(edited("moved"));
+  const isChanged = () => w().evaluate((id) => window.mediaWorkspace.getEditRecipe(id).then(({ output }) => output.changed), version);
+  for (const [from, state] of [[ORIGINAL, "kept"], [FILE, "changed"]]) {
+    await select(edited("moved"));
+    await button(details(), from).click();
+    await waitForEditor(w(), { preview: true });
+    await call("setAspect", from === ORIGINAL ? "1:1" : "4:3");
+    await dismissToasts(w());
+    await w().getByRole("button", { name: "Overwrite", exact: true }).click();
+    await w().locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite" }).click();
+    await expect(w().getByTestId("toast-card").filter({ hasText: /^Saved/ })).toHaveCount(1, { timeout: 30_000 });
+    await closeEditor(w());
+    await expect(titleIn(details())).toHaveText("moved_edited.jpg");
+    expect(await isChanged()).toBe(from === FILE);
+    await expectRow(details(), "moved", STATES[state]);
+  }
+});
+
 test("the lightbox says the same in its details, and its pencil is named for what it opens", async () => {
   const pencil = (name) => w().locator("[data-layer='lightbox'] .lightbox-tools").getByRole("button", { name, exact: true });
   await card(edited("kept")).dblclick();

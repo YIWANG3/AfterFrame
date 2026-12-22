@@ -7,7 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const {
+  launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, mcpCall, callToolOk, importAndWait,
+} = require("./helpers/app");
 
 // Windows can't write over a file libvips holds.
 sharp.cache(false);
@@ -250,10 +252,35 @@ test("what can't be drawn is refused with where in the recipe it is, and nothing
   expect(await tool("get_edit_recipe", { asset_id: photo })).toMatchObject({ recipe: null, note: expect.stringContaining("no edit stored") });
 });
 
-test("show_in_app opens the file in the editor, and says so", async () => {
-  test.setTimeout(60_000);
-  const framed = await frame(photo, "bar-id");
-  expect(await tool("show_in_app", { asset_ids: [framed.new_asset_id], view: "editor" })).toMatchObject({ opened: "editor", asset_id: framed.new_asset_id });
+test("show_in_app opens the original with the edit on it, for the user to write over the file, or says why not", async () => {
+  test.setTimeout(120_000);
+  const { new_asset_id: id, path: file } = await frame(photo, "bar-id");
+  const show = (shown) => tool("show_in_app", { asset_ids: [shown], view: "editor" });
+  const button = (name) => ctx.window.getByRole("button", { name, exact: true });
+  expect(await show(id)).toEqual({ opened: "editor", asset_id: id, editing: "original", reason: null });
+  await waitForEditor(ctx.window, { preview: true });
+  expect((await testApi("getDocument")).sources.s1.assetId).toBe(photo);
+
+  await testApi("addTextLayer", "ADDED");
+  await dismissToasts(ctx.window);
+  await button("Overwrite").click();
+  await ctx.window.locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite" }).click();
+  await expect(ctx.window.getByTestId("toast-card").filter({ hasText: /^Saved/ })).toHaveCount(1, { timeout: 30_000 });
+  await closeEditor(ctx.window);
+  expect(await assetOf(file)).toBe(id);
+  const { recipe, output_changed: isChanged } = await tool("get_edit_recipe", { asset_id: id });
+  expect(isChanged).toBe(false);
+  expect(textOf(recipe, "ADDED")).toBeTruthy();
+  expect(nodesOf(recipe).filter(({ type }) => type === "instance")).toHaveLength(1);
+
+  await sharp({ create: { width: 600, height: 400, channels: 3, background: "#333333" } }).jpeg().toFile(file);
+  expect(await show(id)).toEqual({
+    opened: "editor", asset_id: id, editing: "file",
+    reason: "The saved file is open, not its original with the edit on it: the file has changed since it was saved.",
+  });
+  await waitForEditor(ctx.window);
+  await closeEditor(ctx.window);
+  expect(await show(photo)).toEqual({ opened: "editor", asset_id: photo, editing: "file", reason: null });
   await waitForEditor(ctx.window);
   await closeEditor(ctx.window);
 });
