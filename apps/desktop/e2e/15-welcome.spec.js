@@ -73,6 +73,9 @@ test.describe("First run (no catalog)", () => {
   });
 
   test("sample library: one click creates it, opens it, and shows the banner", async () => {
+    // The waits below add up to three and a half minutes on a slow Mac, the
+    // launch not included; the first photo alone may take two.
+    test.setTimeout(270_000);
     await window.getByRole("button", { name: "Browse Sample Library" }).click();
     // Switching in shows the persistent sample banner with its two exits.
     await expect(window.getByText(/browsing the sample library/i)).toBeVisible({ timeout: 30_000 });
@@ -147,4 +150,54 @@ test.describe("First run (no catalog)", () => {
     await window.evaluate((dir) => window.mediaWorkspace.switchCatalog(dir), catalogPath);
     await expectSampleOriginals(window, userDataDir);
   });
+});
+
+// The sample's import takes a second or two, and the window reads the new
+// catalog for longer than that on a slow Mac (Intel under Rosetta: 4.4 s).
+// Its first job poll then found the import over, nobody had told it that
+// there was one, and the grid stayed as it was read: "All Assets 0" until a
+// refresh (0.5.31). Here the grid's answer, read while the import runs, is
+// kept back until the import has ended, whatever the machine's speed.
+test("sample library: the photos show when their import ends before the window has read the catalog", async () => {
+  test.setTimeout(180_000);
+  const { app, window, userDataDir } = await launchApp({
+    testName: "welcome-slow", noCatalog: true,
+    // So that the read held back is sure to come before the last photo.
+    env: { AFTERFRAME_E2E_IMPORT_FILE_DELAY_MS: "150" },
+  });
+  const heldReads = () => app.evaluate(() => globalThis.heldReads);
+  const expectEveryPhoto = async () => {
+    // What the window was told first: a catalog without all of its photos.
+    await expect.poll(async () => (await heldReads()).length, { timeout: 60_000 }).toBeGreaterThan(0);
+    expect((await heldReads())[0]).toBeLessThan(sampleNames.length);
+    await expect(window.getByTestId("gallery-scroll")).toHaveAttribute("data-count", String(sampleNames.length), { timeout: 30_000 });
+    await expect(galleryCards(window).first()).toBeVisible();
+  };
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      const channel = "workspace:browse";
+      const browse = ipcMain._invokeHandlers.get(channel);
+      const importStatus = ipcMain._invokeHandlers.get("workspace:import-status");
+      globalThis.heldReads = []; // how many photos each answer had, once let go
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, options) => {
+        const rows = await browse(event, options);
+        while ((await importStatus(event)).status !== "succeeded") await new Promise((done) => setTimeout(done, 100));
+        globalThis.heldReads.push(rows.length);
+        return rows;
+      });
+    });
+    await window.getByRole("button", { name: "Browse Sample Library" }).click();
+    await expectEveryPhoto();
+    await expectSampleOriginals(window, userDataDir);
+
+    // Reset imports them again, into the same catalog.
+    await app.evaluate(() => { globalThis.heldReads = []; });
+    await window.getByRole("button", { name: "Reset Sample Library" }).click();
+    await window.getByRole("button", { name: "Reset", exact: true }).click();
+    await expectEveryPhoto();
+    await expectSampleOriginals(window, userDataDir);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
 });

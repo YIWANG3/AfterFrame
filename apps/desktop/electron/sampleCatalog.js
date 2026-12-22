@@ -91,13 +91,14 @@ async function repairLegacySamplePreviews({ catalogPath, source, transport, comm
 //   switchCatalogTo  main.js — catalog switching stays there (see catalog.js)
 //   registerRoots    main.js — allowlist + sidecar register-roots
 function createSampleCatalog({ catalog, source, transport, commands, startImportTask, switchCatalogTo, registerRoots }) {
+  // The job id of the import it started, or null.
   async function prepareCatalogPath() {
     console.log("[prepareCatalogPath] catalog:", catalog.path());
-    if (!catalog.path()) return;
+    if (!catalog.path()) return null;
     fs.mkdirSync(catalog.path(), { recursive: true });
     if (!catalog.hasDb()) {
       console.log("[prepareCatalogPath] empty catalog, skipping sidecar migration");
-      return;
+      return null;
     }
     try { await commands.splitSharedAssets(); } catch (_) { /* best-effort */ }
     try { await commands.repairResourceSets(); } catch (_) { /* best-effort */ }
@@ -111,12 +112,17 @@ function createSampleCatalog({ catalog, source, transport, commands, startImport
         if (originals.length) {
           // Resume an interrupted sample import without resurrecting originals
           // the user deliberately removed from this catalog.
-          await startImportTask({ mode: "processed_only", imageDirs: originals, auto: true });
+          const { jobId } = await startImportTask({ mode: "processed_only", imageDirs: originals, auto: true });
+          return jobId;
         }
       }
     }
+    return null;
   }
 
+  // `importJobId`: the import this started, if any. The window must be told of
+  // it: it can be over before the window's first job poll, which then has no
+  // way to know that photos came in (useJobs.js, resetJobs).
   async function openSampleCatalog({ reset = false } = {}) {
     const samplePath = catalog.samplePath();
     if (reset && fs.existsSync(samplePath)) {
@@ -133,12 +139,14 @@ function createSampleCatalog({ catalog, source, transport, commands, startImport
       fs.mkdirSync(samplePath, { recursive: true });
       originals = copySampleOriginals(source, photosDir);
     }
-    await switchCatalogTo(samplePath);
+    let { importJobId } = await switchCatalogTo(samplePath);
     if (fresh && catalog.path() === samplePath) {
       await registerRoots("image", [photosDir]);
-      if (catalog.path() === samplePath) await startImportTask({ mode: "processed_only", imageDirs: originals });
+      if (catalog.path() === samplePath) {
+        ({ jobId: importJobId } = await startImportTask({ mode: "processed_only", imageDirs: originals }));
+      }
     }
-    return { path: samplePath, fresh };
+    return { path: samplePath, fresh, importJobId };
   }
 
   return { prepareCatalogPath, openSampleCatalog };

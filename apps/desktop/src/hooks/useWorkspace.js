@@ -1157,11 +1157,11 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     loadFacetValues();
   }
 
-  // `switched`: main already made it the current catalog (the sample library
-  // does, to import into it). Switching main again would restart the
-  // resident sidecar it has just started: seconds on a slow PC.
-  async function switchCatalog(nextCatalogPath, { switched = false } = {}) {
-    if (!switched) await api.switchCatalog(nextCatalogPath ?? null);
+  // `switched`: main's answer, when it already made it the current catalog
+  // (the sample library does, to import into it). Switching main again would
+  // restart the resident sidecar it has just started: seconds on a slow PC.
+  async function switchCatalog(nextCatalogPath, { switched = null } = {}) {
+    const importJobId = (switched || await api.switchCatalog(nextCatalogPath ?? null))?.importJobId;
     // Facet filters reference catalog-local entities (person groups, tags) —
     // carrying them across catalogs yields empty or nonsense views. The sort
     // goes back to the remembered one.
@@ -1175,7 +1175,10 @@ export default function useWorkspace({ dense = false, pushToast, onShowMissing, 
     setBrowserOffset(0);
     setBrowserHasMore(true);
     setCollections([]);
-    resetJobs();
+    // An import main started with the switch is known from here on, however
+    // soon it ends, and polled for once the rows below are in: the refresh its
+    // end brings then comes after this one, not beside it.
+    resetJobs(importJobId ? { jobId: importJobId, jobType: "import" } : undefined);
     await refreshAll({ scope: fresh });
     pokeJobs();
   }

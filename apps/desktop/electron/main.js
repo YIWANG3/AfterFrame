@@ -298,6 +298,7 @@ const sample = createSampleCatalog({
   switchCatalogTo, registerRoots,
 });
 
+// Answers with the import the switch itself started (`importJobId`, or null).
 async function switchCatalogTo(nextCatalogPath) {
   while (tasks.semanticLaunch()) await tasks.semanticLaunch().catch(() => {});
   sidecarCommands.cancelSemanticQueries();
@@ -309,7 +310,7 @@ async function switchCatalogTo(nextCatalogPath) {
     services.watcher?.rebuild?.();
     console.log("[ipc:switch-catalog] cleared catalog (packaged mode, no path)");
     stopResidentSidecar();
-    return true;
+    return { importJobId: null };
   }
   catalog.set(catalog.normalize(nextCatalogPath || scratchCatalogPath) || scratchCatalogPath);
   services.pipeline?.catalogChanged();
@@ -323,13 +324,13 @@ async function switchCatalogTo(nextCatalogPath) {
   // Not `?.clearPreviewCache?.()` — the second optional chain silently no-ops
   // when the method goes missing, which is exactly how this leak survived.
   services.mcp?.clearPreviewCache();
-  await sample.prepareCatalogPath();
+  const importJobId = await sample.prepareCatalogPath();
   void services.people?.recoverQueuedPeopleJobs?.();
   // Persist last catalog path for next launch
   if (catalog.path()) {
     await updateAppSettings((s) => ({ ...s, lastCatalogPath: catalog.path() }));
   }
-  return true;
+  return { importJobId };
 }
 
 ipcMain.handle("workspace:switch-catalog", (_event, nextCatalogPath) => switchCatalogTo(nextCatalogPath));
