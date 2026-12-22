@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download } from "lucide-react";
+import { DEFAULT_QUALITY } from "../../shared/saveQuality.mjs";
 import api from "../api";
 import { exportDirectory, exportName, exportOptions, inFolder, presetFolder, useExportPresets } from "../exports/presets";
 import { Button, Modal, Select } from "../ui";
@@ -16,7 +17,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const [format, setFormat] = useState("jpeg");
   const [progress, setProgress] = useState(null);
   const stop = useRef(false);
-  const options = preset ?? { destination: "ask", format, quality: 92 };
+  const options = preset ?? { destination: "ask", format, quality: DEFAULT_QUALITY };
   const ask = options.destination === "ask";
   const base = presetFolder(options, items[0].image_path);
   const folder = options.destination === "source" && options.subfolder ? inFolder(base, options.subfolder) : base;

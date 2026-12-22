@@ -8,6 +8,7 @@
 
 import { createShapeLayer } from "../../../../shared/editDocument.mjs";
 import { cropFits, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { layerError, turnsError } from "../../../../shared/saveQuality.mjs";
 import { hasPad } from "../imageMath";
 import { normalizeScrim, parseCssColor } from "../render/canvasHelpers";
 import { createDefaultLayer, createStickerLayer, FONT_OPTIONS } from "../textState";
@@ -25,7 +26,8 @@ import { photoDoc } from "./photoDoc";
  */
 export function docFromAgentRecipe({ geometry = {}, canvas = {}, layers = [] }, { s1, source = null, measure, stickerSize, blobs }) {
   const quarterTurns = Number(geometry.quarter_turns) || 0;
-  if (!Number.isInteger(quarterTurns)) throw new RangeError(`quarter_turns must be a whole number: ${quarterTurns}`);
+  const refused = turnsError(quarterTurns);
+  if (refused) throw new RangeError(refused);
   const rect = geometry.crop;
   const normalizedCrop = rect
     ? { x: Number(rect.x) || 0, y: Number(rect.y) || 0, width: Number(rect.w), height: Number(rect.h) }
@@ -91,6 +93,8 @@ function boardAround({ s3 }, pad) {
 
 // The v1 layer handleEdit builds, with an id of its own place in the list.
 function layerFromSpec(spec, id, stickerSize) {
+  const refused = layerError(spec);
+  if (refused) throw new Error(refused);
   const common = {
     id,
     x: Number(spec.x ?? 0.5),
@@ -99,7 +103,6 @@ function layerFromSpec(spec, id, stickerSize) {
     opacity: percent(spec.opacity, 100),
   };
   if (spec.type === "text") {
-    if (!spec.text) throw new Error("text layer requires text");
     const layer = { ...common, text: String(spec.text), fontSize: (spec.size ?? 0.06) * 1920, align: spec.align || "center" };
     if (spec.font) {
       const known = FONT_OPTIONS.find((font) => font.family === spec.font || font.label === spec.font);
@@ -130,15 +133,11 @@ function layerFromSpec(spec, id, stickerSize) {
     }
     return createDefaultLayer(layer);
   }
-  if (spec.type === "sticker") {
-    if (!spec.path) throw new Error("sticker layer requires path (absolute file path of a PNG)");
-    const size = stickerSize?.(spec.path);
-    return createStickerLayer(
-      { stickerPath: spec.path, naturalWidth: size?.width, naturalHeight: size?.height },
-      { ...common, scale: Number(spec.scale ?? 0.4) },
-    );
-  }
-  throw new Error(`unsupported layer type: ${spec.type} (supported: text, sticker)`);
+  const size = stickerSize?.(spec.path);
+  return createStickerLayer(
+    { stickerPath: spec.path, naturalWidth: size?.width, naturalHeight: size?.height },
+    { ...common, scale: Number(spec.scale ?? 0.4) },
+  );
 }
 
 const percent = (fraction, otherwise) => (fraction != null ? Math.round(fraction * 100) : otherwise);

@@ -35,12 +35,11 @@ function loadImage(filePath) {
   });
 }
 
-function canvasToBuffer(canvas, mime = "image/jpeg", quality = 0.92) {
+function canvasToPng(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? blob.arrayBuffer().then(resolve, reject) : reject(new Error("toBlob failed"))),
-      mime,
-      quality,
+      "image/png",
     );
   });
 }
@@ -82,7 +81,7 @@ async function handleCollage(payload) {
     width: width || 4096,
   });
   // Lossless, like CollageOverlay's export: saveImage encodes it once.
-  const buffer = await canvasToBuffer(canvas, "image/png");
+  const buffer = await canvasToPng(canvas);
   await api.saveImage(savePath, buffer, files[0].imagePath);
   const asset = await api.quickRegister(savePath, files[0].imagePath, sourceAssetIds);
   return { saved_path: savePath, template_id: template.id, width: canvas.width, height: canvas.height, asset };

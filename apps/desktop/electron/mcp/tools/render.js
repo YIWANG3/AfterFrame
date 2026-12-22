@@ -5,30 +5,8 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { TRANSCODE_RE, exportExtension } = require("../../../shared/formats.mjs");
+const { DEFAULT_QUALITY, qualityOf, recipeError } = require("../../../shared/saveQuality.mjs");
 const { thumbnailUrl } = require("./shared");
-
-// A JPEG's quality as an agent asks for it, 92 where it does not: checked before the
-// renderer is asked.
-function qualityOf(args) {
-  const quality = args.quality ?? 92;
-  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
-    throw new Error(`quality is a whole number from 1 to 100, not ${JSON.stringify(args.quality)}.`);
-  }
-  return quality;
-}
-
-// What the renderer refuses of an edit_asset recipe (src/components/editor/doc/agentRecipe.js,
-// in its words), refused before the pixels are read: a RAW's first render takes seconds.
-function recipeError({ geometry, layers }) {
-  const turns = Number(geometry?.quarter_turns) || 0;
-  if (!Number.isInteger(turns)) return `quarter_turns must be a whole number: ${turns}`;
-  for (const layer of layers || []) {
-    if (layer?.type !== "text" && layer?.type !== "sticker") return `unsupported layer type: ${layer?.type} (supported: text, sticker)`;
-    if (layer.type === "text" && !layer.text) return "text layer requires text";
-    if (layer.type === "sticker" && !layer.path) return "sticker layer requires path (absolute file path of a PNG)";
-  }
-  return null;
-}
 
 // Past what a canvas draws the renderer saves the result as large as one draws, the same
 // shape (saveDocument's `smaller`), and the result says so.
@@ -337,7 +315,7 @@ module.exports = (ctx) => {
             items: { type: "object" },
           },
           format: { type: "string", enum: ["jpeg", "png"], description: "Default jpeg" },
-          quality: { type: "number", description: "JPEG quality, a whole number 1-100, default 92; a PNG has none" },
+          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}; a PNG has none` },
         },
         required: ["asset_id"],
       },
@@ -345,7 +323,9 @@ module.exports = (ctx) => {
         requireCatalog();
         const { geometry, canvas, layers } = args;
         if (!geometry && !canvas && !layers?.length) throw new Error("Nothing to do — pass geometry, canvas and/or layers.");
-        const quality = qualityOf(args);
+        const quality = qualityOf(args.quality);
+        // What the renderer refuses, before the pixels are read: a RAW's first render
+        // takes seconds.
         const refused = recipeError(args);
         if (refused) throw new Error(refused);
         return renderEdit(String(args.asset_id), {
@@ -388,7 +368,7 @@ module.exports = (ctx) => {
           photo_corner: { type: "number", description: "The photo's corner rounding, 0-100 as on the editor's slider (0 square)" },
           photo_shadow: { type: "number", description: "The photo's drop shadow, 0-100 as on the editor's slider (0 none)" },
           camera: { type: "string", description: "Mockup templates only: the camera whose screen shows the photo, an id from get_editor_capabilities frame_cameras. Default 'auto': the photo's own camera, else its maker's" },
-          quality: { type: "number", description: "JPEG quality, a whole number 1-100, default 92" },
+          quality: { type: "number", description: `JPEG quality, a whole number 1-100, default ${DEFAULT_QUALITY}` },
         },
         required: ["asset_ids", "template"],
       },
@@ -397,7 +377,7 @@ module.exports = (ctx) => {
         if (!deps.askRenderer) throw new Error("Render bridge unavailable.");
         const ids = (args.asset_ids || []).map(String).filter(Boolean);
         if (!ids.length) throw new Error("asset_ids is empty.");
-        const quality = qualityOf(args);
+        const quality = qualityOf(args.quality);
         // The renderer checks them against the template (src/agent/frameOptions.js).
         const options = {
           background: args.background, backgroundBlur: args.background_blur, ratio: args.ratio,

@@ -14,6 +14,7 @@ const {
   makeFrames, rotatedBounds, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
 const { exportFormatForTarget } = require("../../shared/formats.mjs");
+const { DEFAULT_QUALITY, qualityOf } = require("../../shared/saveQuality.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
 const { savePickList } = require("../pickList");
@@ -76,16 +77,6 @@ async function madeHere(file) {
 async function removeIfMade({ file, dev, ino }) {
   const now = await fs.promises.lstat(file, { bigint: true }).catch(() => null);
   if (now?.isFile() && now.dev === dev && now.ino === ino) await fs.promises.rm(file, { force: true }).catch(() => {});
-}
-
-// The quality a save asks a lossy file to be encoded at: 1 to 100, 92 where it
-// asks for none, as every save has been.
-function qualityOf(options) {
-  const quality = options?.quality ?? 92;
-  if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
-    throw new Error(`quality must be a whole number from 1 to 100, not ${JSON.stringify(options?.quality)}`);
-  }
-  return quality;
 }
 
 // dialogs: ipc/dialogs.js createDialogs() — the open / save helpers that
@@ -162,12 +153,12 @@ function register({
 
   ipcMain.handle("workspace:save-image", async (_event, targetPath, arrayBuffer, sourceMetadataPath, options) => {
     if (!targetPath) throw new Error("Missing target path");
-    const quality = qualityOf(options);
+    const quality = qualityOf(options?.quality);
     addAllowedMediaDir?.(path.dirname(targetPath));
     const output = Buffer.from(arrayBuffer);
     // The editor's canvas save sends a JPEG for a JPEG target: that is written
     // as it is, the metadata spliced in. Anything else is encoded to the
-    // target's format at the quality asked for, 92 where none is (sharp's
+    // target's format at the quality asked for, ours where none is (sharp's
     // default would be 80). The editor sends a lossless PNG for a WebP, and
     // collages always do, so this is their only lossy pass; a .png target
     // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
@@ -304,7 +295,7 @@ function register({
   // `keepSource` (Overwrite): the source is about to go, so what a saved copy
   // does without is kept too: its own colour profile.
   async function encodeRegion(options, format) {
-    const { quality = 92, exif, keepSource = false } = options || {};
+    const { quality = DEFAULT_QUALITY, exif, keepSource = false } = options || {};
     const region = await buildRegionPipeline(options);
     // Keep EXIF and XMP, but the pixels are upright now: a surviving
     // orientation tag (6 on every portrait phone shot) makes each viewer turn
@@ -386,7 +377,7 @@ function register({
   // save-image's exifPath. Resolves to { size, panels }: the cut's { w, h }, and each
   // panel's { path, width, height, index, window }.
   async function cutSlices(options) {
-    const { sourcePath, savePaths, region, count, size = null, quality = 92, metadataPath = null } = options;
+    const { sourcePath, savePaths, region, count, size = null, quality = DEFAULT_QUALITY, metadataPath = null } = options;
     if (savePaths.length !== count) throw new Error(`${savePaths.length} save paths for ${count} panels`);
     const t0 = Date.now();
     const { pipeline } = await buildRegionPipeline(options, { strict: !!options.lattice?.expected });

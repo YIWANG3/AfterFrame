@@ -4,6 +4,7 @@
 // box; ../ipc/saveFile.js puts it on whole pixels, once, as it does an editor's.
 
 const { affine, cropFits, geometryFromLegacy, makeFrames } = require("../../shared/editGeometry.mjs");
+const { turnsError } = require("../../shared/saveQuality.mjs");
 
 const GRAVITIES = Object.freeze(["center", "top", "bottom", "left", "right"]);
 
@@ -35,9 +36,9 @@ function parseRect(rect) {
  *   rect { x, y, width, height } or null, ratio a number or null
  */
 function cropRequest(args) {
-  // As edit_asset refuses it (src/components/editor/doc/agentRecipe.js).
   const quarterTurns = Number(args.quarter_turns) || 0;
-  if (!Number.isInteger(quarterTurns)) throw new Error(`quarter_turns must be a whole number: ${quarterTurns}`);
+  const refused = turnsError(quarterTurns);
+  if (refused) throw new Error(refused);
   const gravity = String(args.gravity || "center");
   if (!GRAVITIES.includes(gravity)) throw new Error(`gravity must be one of ${GRAVITIES.join(", ")}, not ${JSON.stringify(gravity)}`);
   return {

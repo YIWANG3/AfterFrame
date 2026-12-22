@@ -393,7 +393,7 @@ test("save-image writes a WebP at the quality asked for, 92 where none is, and r
     assert.ok(!written.q40.equals(written.q92));
     assert.ok(written.none.equals(written.q92), "no quality is not 92");
     for (const quality of [0, 101, 92.5, "92"]) {
-      await assert.rejects(saveImage({}, path.join(dir, "bad.webp"), png, null, { quality }), /quality must be a whole number from 1 to 100/);
+      await assert.rejects(saveImage({}, path.join(dir, "bad.webp"), png, null, { quality }), /quality is a whole number from 1 to 100/);
     }
     assert.equal(fs.existsSync(path.join(dir, "bad.webp")), false);
   } finally {
