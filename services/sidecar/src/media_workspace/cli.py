@@ -468,11 +468,6 @@ def build_parser() -> argparse.ArgumentParser:
     quick_reg.add_argument("--origin-path", type=Path, default=None)
     quick_reg.add_argument("--collage-source-ids", nargs="*", default=None)
 
-    create_derived = subparsers.add_parser("create-derived", parents=[common])
-    create_derived.add_argument("--asset-id", required=True)
-    create_derived.add_argument("--crop-ratio", required=True, help="Target aspect ratio, e.g. '4:3', '1:1', '16:9'")
-    create_derived.add_argument("--gravity", choices=["center", "top", "bottom", "left", "right"], default="center")
-
     add_text_p = subparsers.add_parser("add-text", parents=[common])
     add_text_p.add_argument("--asset-id", required=True)
     add_text_p.add_argument("--text", required=True)
@@ -2298,19 +2293,6 @@ def _cmd_quick_register(args, connection, catalog, parser):
     return 0
 
 
-def _cmd_create_derived(args, connection, catalog, parser):
-    from .derived import create_derived_crop
-    payload = create_derived_crop(
-        connection,
-        catalog,
-        args.asset_id,
-        args.crop_ratio,
-        gravity=args.gravity,
-    )
-    print(json.dumps(payload))
-    return 0
-
-
 def _cmd_add_text(args, connection, catalog, parser):
     from .derived import create_derived_text
     payload = create_derived_text(
@@ -2724,7 +2706,6 @@ COMMAND_HANDLERS = {
     "reject-match": _cmd_reject_match,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
-    "create-derived": _cmd_create_derived,
     "add-text": _cmd_add_text,
     "export-assets": _cmd_export_assets,
     "verify-assets": _cmd_verify_assets,

@@ -765,16 +765,7 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv);
     },
 
-    // ── Derived / export ─────────────────────────────────────────────────
-    createDerived({ assetId, ratio, gravity = "center" } = {}) {
-      return callJson([
-        "create-derived",
-        "--asset-id", String(assetId),
-        "--crop-ratio", String(ratio),
-        "--gravity", String(gravity),
-      ]);
-    },
-
+    // ── Export ───────────────────────────────────────────────────────────
     exportAssets({ assetIds, dest, maxEdge, format, quality } = {}) {
       const argv = ["export-assets", "--dest", String(dest)];
       for (const id of assetIds) argv.push("--asset-id", String(id));

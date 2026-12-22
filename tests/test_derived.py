@@ -11,27 +11,11 @@ from PIL import Image
 from media_workspace.catalog import ensure_catalog
 from media_workspace.db import connect, init_db, set_catalog_path
 from media_workspace.derived import (
-    _crop_box,
-    create_derived_crop,
     default_fonts,
     export_assets_to_dir,
-    parse_ratio,
     register_image_file,
     render_text_overlay,
 )
-
-
-class ParseRatioTest(unittest.TestCase):
-    def test_common_ratios(self) -> None:
-        self.assertEqual(parse_ratio("4:3"), (4.0, 3.0))
-        self.assertEqual(parse_ratio("16:9"), (16.0, 9.0))
-        self.assertEqual(parse_ratio("1:1"), (1.0, 1.0))
-        self.assertEqual(parse_ratio("3x4"), (3.0, 4.0))  # 'x' separator tolerated
-
-    def test_rejects_junk(self) -> None:
-        for bad in ("", "4", "4:3:2", "0:3", "-1:1", "a:b"):
-            with self.assertRaises(ValueError):
-                parse_ratio(bad)
 
 
 class DefaultFontsTest(unittest.TestCase):
@@ -59,36 +43,12 @@ class DefaultFontsTest(unittest.TestCase):
             self.assertGreater(bottom - top, 0)
 
 
-class CropBoxTest(unittest.TestCase):
-    def test_landscape_to_16_9_center(self) -> None:
-        # 800x600 → 16:9 keeps full width, crops height to 450, centered
-        box = _crop_box(800, 600, 16, 9, "center")
-        self.assertEqual(box, (0, 75, 800, 525))
-
-    def test_landscape_to_16_9_top(self) -> None:
-        box = _crop_box(800, 600, 16, 9, "top")
-        self.assertEqual(box, (0, 0, 800, 450))
-
-    def test_portrait_to_square_gravity_left(self) -> None:
-        # 600x800 → 1:1 keeps width (narrower side), so left/right gravity
-        # is a no-op on x; box is full-width 600x600
-        box = _crop_box(600, 800, 1, 1, "left")
-        self.assertEqual(box, (0, 100, 600, 700))
-
-    def test_exact_ratio_is_noop(self) -> None:
-        self.assertEqual(_crop_box(1600, 900, 16, 9, "center"), (0, 0, 1600, 900))
-
-    def test_wide_to_square_right(self) -> None:
-        box = _crop_box(1000, 500, 1, 1, "right")
-        self.assertEqual(box, (500, 0, 1000, 500))
-
-
 def _write_jpeg(path: Path, width: int = 640, height: int = 480) -> None:
     Image.new("RGB", (width, height), (120, 90, 200)).save(path, quality=90)
 
 
-class RegisterAndCropTest(unittest.TestCase):
-    def test_register_then_derive_crop_joins_resource_set(self) -> None:
+class RegisterVersionTest(unittest.TestCase):
+    def test_a_registered_crop_joins_the_originals_resource_set(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             catalog = ensure_catalog(root / "demo.afcatalog")
@@ -103,10 +63,11 @@ class RegisterAndCropTest(unittest.TestCase):
             self.assertTrue(registered["asset_id"])
             self.assertEqual(registered["match_status"], "unmatched")
 
-            derived = create_derived_crop(connection, catalog, registered["asset_id"], "1:1")
-            self.assertEqual((derived["width"], derived["height"]), (600, 600))
-            self.assertTrue(Path(derived["image_path"]).exists())
-            self.assertEqual(derived["source_asset_id"], registered["asset_id"])
+            # As crop_assets writes one (the main process cuts it).
+            crop = catalog.derived_dir / "shot_edit_1.jpg"
+            _write_jpeg(crop, 600, 600)
+            derived = register_image_file(connection, catalog, crop, origin_path=source)
+            self.assertNotEqual(derived["asset_id"], registered["asset_id"])
 
             # Both assets share one resource set; the crop is a derived version
             rows = connection.execute(

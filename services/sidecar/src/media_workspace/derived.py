@@ -2,10 +2,8 @@
 
 - register_image_file: file on disk → catalog asset, RAW binding inherited
   from its origin, attached to the origin's resource set as a derived version,
-  previews generated. Shared by quick-register (editor exports) and
-  create-derived (agent/CLI crops).
-- create_derived_crop: crop an existing export to an aspect ratio, write the
-  result into the catalog's derived/ dir and register it.
+  previews generated. What quick-register runs for every file the app writes
+  (the editor's saves, collages, an agent's crops), and the AI repaint job.
 - export_assets_to_dir: copy/resize/transcode assets into a destination folder
   (no catalog writes).
 """
@@ -38,43 +36,10 @@ from .models import MatchDecision
 from .preview_service import PreviewService, preview_shape
 from .reverse_lookup import resolve_image
 
-# Formats Pillow reads well enough to be the source of a crop or an export
+# Formats Pillow reads well enough to be the source of a text overlay or an export
 # (the registry's export_source rows), and what they can be written as.
 SUPPORTED_IMAGE_EXTS = formats.EXPORT_SOURCE_EXTENSIONS
 EXT_BY_FORMAT = {name: spec.extension for name, spec in formats.EXPORT_FORMATS.items()}
-
-
-def parse_ratio(value: str) -> tuple[float, float]:
-    """'4:3' / '16:9' / '1:1' → (w, h). Raises ValueError on junk."""
-    parts = str(value).replace("x", ":").split(":")
-    if len(parts) != 2:
-        raise ValueError(f"invalid ratio {value!r}; expected like '4:3'")
-    w, h = float(parts[0]), float(parts[1])
-    if w <= 0 or h <= 0:
-        raise ValueError(f"invalid ratio {value!r}; sides must be positive")
-    return w, h
-
-
-def _crop_box(width: int, height: int, ratio_w: float, ratio_h: float, gravity: str) -> tuple[int, int, int, int]:
-    target = ratio_w / ratio_h
-    current = width / height
-    if abs(current - target) < 1e-6:
-        return (0, 0, width, height)
-    if current > target:
-        crop_w, crop_h = round(height * target), height
-    else:
-        crop_w, crop_h = width, round(width / target)
-    x0 = (width - crop_w) // 2
-    y0 = (height - crop_h) // 2
-    if gravity == "top":
-        y0 = 0
-    elif gravity == "bottom":
-        y0 = height - crop_h
-    elif gravity == "left":
-        x0 = 0
-    elif gravity == "right":
-        x0 = width - crop_w
-    return (x0, y0, x0 + crop_w, y0 + crop_h)
 
 
 def _save_image(image: Image.Image, dest: Path, *, exif_bytes: bytes | None, quality: int) -> None:
@@ -90,19 +55,6 @@ def _save_image(image: Image.Image, dest: Path, *, exif_bytes: bytes | None, qua
         kwargs.update(quality=quality)
     dest.parent.mkdir(parents=True, exist_ok=True)
     image.save(dest, **kwargs)
-
-
-def crop_image_to_ratio(src: Path, dest: Path, ratio: str, gravity: str = "center", quality: int = 95) -> dict:
-    ratio_w, ratio_h = parse_ratio(ratio)
-    with Image.open(src) as source:
-        # Normalize pixel orientation; exif_transpose strips the Orientation
-        # tag from the copy's EXIF so re-embedding it is safe.
-        im = ImageOps.exif_transpose(source)
-        exif_bytes = im.info.get("exif")
-        box = _crop_box(im.width, im.height, ratio_w, ratio_h, gravity)
-        cropped = im.crop(box)
-        _save_image(cropped, dest, exif_bytes=exif_bytes, quality=quality)
-        return {"width": cropped.width, "height": cropped.height, "box": list(box)}
 
 
 def register_image_file(
@@ -336,24 +288,6 @@ def _asset_canonical_path(connection, asset_id: str) -> tuple[str, Path]:
     if not path.exists():
         raise ValueError(f"source file missing on disk: {path}")
     return row["stem"], path
-
-
-def create_derived_crop(connection, catalog: CatalogPaths, asset_id: str, ratio: str, gravity: str = "center") -> dict:
-    stem, src = _asset_canonical_path(connection, asset_id)
-    if src.suffix.lower() not in SUPPORTED_IMAGE_EXTS:
-        raise ValueError(f"unsupported source format for crop: {src.suffix}")
-    ratio_label = ratio.replace(":", "x")
-    dest = catalog.derived_dir / f"{stem}_crop{ratio_label}_{uuid4().hex[:8]}{src.suffix.lower()}"
-    crop_info = crop_image_to_ratio(src, dest, ratio, gravity=gravity)
-    payload = register_image_file(connection, catalog, dest, origin_path=src)
-    payload.update(
-        source_asset_id=asset_id,
-        crop_ratio=ratio,
-        gravity=gravity,
-        width=crop_info["width"],
-        height=crop_info["height"],
-    )
-    return payload
 
 
 # Default font chain per platform: CJK-capable faces first so Chinese captions
