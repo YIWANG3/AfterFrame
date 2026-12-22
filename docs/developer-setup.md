@@ -128,7 +128,8 @@ The app's and the editor's test back door, `window.__afterframeTest`, is there
 only for the launchers of the tests. `launchApp` (`e2e/helpers/app.js`, which
 `scripts/bench-editor/` starts the app with too) sets `AFTERFRAME_TEST_API=1`;
 in the web build it is the localStorage key `afterframe.testApi` = `"1"`, which
-`playwright.web.config.js` gives the `dev` project's pages. With the flag the
+`playwright.web.config.js` gives the `dev` project's pages (the home page's demos,
+whose storage is in memory, take that key over: `src/demo/storage.js`). With the flag the
 page loads `src/testing/testApi.js`, a chunk of its own in `dist/assets/`
 (`testApi-*.js`), before it first renders. Without it that chunk is never asked
 for and there is no `window.__afterframeTest`: `launchApp({ testApi: false })`

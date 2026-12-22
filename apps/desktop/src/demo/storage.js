@@ -13,6 +13,13 @@ const PREFS = {
 };
 
 const memory = new Map(Object.entries(PREFS).map(([key, value]) => [`afterframe.pref.${key}`, JSON.stringify(value)]));
+// All it takes over is the web e2e's flag for the test back door (api/browser/bridge.js),
+// which no visitor has.
+const TEST_API = "afterframe.testApi";
+try {
+  const flag = localStorage.getItem(TEST_API);
+  if (flag !== null) memory.set(TEST_API, flag);
+} catch { /* the browser gives this page no storage */ }
 Object.assign(Storage.prototype, {
   getItem: (key) => memory.get(String(key)) ?? null,
   setItem: (key, value) => { memory.set(String(key), String(value)); },
