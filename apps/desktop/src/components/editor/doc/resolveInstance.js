@@ -312,8 +312,8 @@ function pinned({ node, centre, size: { w, h } }, align, size) {
 }
 
 // ── User templates ───────────────────────────────────────────────────────────
-// layersFromTemplate (frameUserTemplates.js). A saved layer has no key: it is
-// called by its place in the template.
+// Ported from layersFromTemplate (testing/layersFromTemplate.js), which the tests hold it to.
+// A saved layer has no key: it is called by its place in the template.
 
 function resolveUser(ctx) {
   return layersOf(ctx.template).flatMap((saved, i) => {

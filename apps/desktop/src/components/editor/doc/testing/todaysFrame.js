@@ -3,7 +3,7 @@
 
 import logos from "../../../../../frame-logos/logos.json";
 import {
-  layersFromTemplate, logoElementOf, logoRefOf, outputGeometry, templateFromLayers, tokenSourceOf,
+  logoElementOf, logoRefOf, outputGeometry, templateFromLayers, tokenSourceOf,
 } from "../../frameUserTemplates";
 import { effectiveCanvasPad, resolveCanvasPad } from "../../imageMath";
 import { layerSize, scaledSizes, sizeFieldsOf } from "../../layerSizeFields";
@@ -17,6 +17,7 @@ import { isPersonalLogoRef } from "../../render/personalLogos";
 import { marginLightness, photoLightness } from "../../render/sampleBase";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../../textState";
 import { buildFrameLayers, onPhotoPixels } from "./frozenFrameRender";
+import { layersFromTemplate } from "./layersFromTemplate";
 
 export const registry = buildLogoRegistry(logos);
 

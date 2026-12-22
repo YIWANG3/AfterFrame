@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  dropEditedSources, layersFromTemplate, outputGeometry, templateFromLayers, tokenSourceOf,
-} from "./frameUserTemplates";
+import { layersFromTemplate } from "./doc/testing/layersFromTemplate";
+import { dropEditedSources, outputGeometry, templateFromLayers, tokenSourceOf } from "./frameUserTemplates";
 
 // Monospace stand-in for the DOM measure: half an em per character.
 const measure = (text, { fontPx }) => String(text).length * fontPx * 0.5;

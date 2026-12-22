@@ -9,14 +9,15 @@
 // (gone since C10).
 //
 // The helpers it draws with (renderContent, composeArtboard, getOutputDimensions,
-// resolveCanvasPad, mockupOutputScale, depthMatrixForOutput …) are the live ones.
+// resolveCanvasPad, mockupOutputScale …) are the live ones, but depthMatrixForOutput.
 // What they do for these callers must not change; the parity test keeps a hash of
 // the calls this file makes over the whole corpus and fails when one drifts.
 
 import api from "../../../../api";
 import { drawScrim, inferMimeType, releaseCanvasImage, decodeWithin } from "../canvasHelpers";
-import { applyDepthOcclusion, buildDepthOcclusion, depthMatrixForOutput, depthPlacement } from "../depthProjection";
+import { applyDepthOcclusion, buildDepthOcclusion, depthPlacement } from "../depthProjection";
 import { encodeCanvas } from "../encodeCanvas";
+import { depthMatrixForOutput } from "./depthMatrixForOutput";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop, getOutputDimensions, resolveCanvasPad } from "../../imageMath";
 import { contentRect, renderContent } from "../renderContent";
 import { composeArtboard } from "../composeArtboard";
