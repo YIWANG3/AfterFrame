@@ -14,7 +14,7 @@ import { recorder } from "../components/editor/render/testing/recordingContext";
 
 const hooks = testHooksInPlace();
 const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
-const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null, prepare: null }));
+const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null, prepare: null, loaded: [] }));
 vi.mock("../api", () => ({
   default: {
     onAgentRender: (handler) => { io.handler = handler; return () => {}; },
@@ -60,7 +60,7 @@ class Picture {
   height = PICTURE.height;
   complete = true;
   decode = async () => {};
-  set src(value) { this.url = value; queueMicrotask(() => this.onload()); }
+  set src(value) { this.url = value; io.loaded.push(value); queueMicrotask(() => this.onload()); }
   get src() { return this.url; }
 }
 
@@ -72,6 +72,7 @@ beforeEach(() => {
   vi.stubGlobal("document", recorder().document);
   vi.spyOn(console, "error").mockImplementation(() => {});
   io.calls = [];
+  io.loaded = [];
   io.reply = null;
   io.fonts = null;
   io.prepare = null;
@@ -245,8 +246,6 @@ describe("apply_frame's handler", () => {
   });
 });
 
-// apply_frame's template and options, checked once by the main process before it reads
-// any photo (a RAW's first render takes seconds): refused as the frame itself refuses them.
 // The library as it is with its recipes: what is stored with an agent's edit.
 describe("an agent's edit", () => {
   const ASKED = { source: "full-render", version: "of the RAW" };
@@ -306,6 +305,32 @@ describe("an agent's edit", () => {
   });
 });
 
+// Chromium answers a URL it has shown from its memory, whatever is in the file by now.
+describe("a picture an agent's edit is drawn from", () => {
+  const PHOTO = "/photos/harbour bridge.jpg";
+  const STAR = { type: "sticker", path: "/photos/star.png", x: 0.2, y: 0.2, scale: 0.1 };
+
+  it("is read from its file each time, the photo and the stickers", async () => {
+    const photo = { pixelPath: PHOTO, originPath: PHOTO };
+    for (let i = 0; i < 2; i++) {
+      expect((await edit({ ...photo, layers: [STAR, STAR] })).error).toBeUndefined();
+      expect((await frame(photo)).error).toBeUndefined();
+    }
+    const files = io.loaded.map((url) => url.split("?")[0]);
+    expect(files.filter((file) => file === "media:///photos/harbour%20bridge.jpg")).toHaveLength(4);
+    expect(files.filter((file) => file === "media:///photos/star.png")).toHaveLength(2); // once an edit
+    expect(new Set(io.loaded).size).toBe(io.loaded.length);
+  });
+
+  it("is what a data: URL holds", async () => {
+    const url = "data:image/png;base64,iVBORw0KGgo=";
+    await edit({ ...RAW, layers: [{ ...STAR, path: url }] });
+    expect(io.loaded).toContain(url);
+  });
+});
+
+// apply_frame's template and options, checked once by the main process before it reads
+// any photo (a RAW's first render takes seconds): refused as the frame itself refuses them.
 describe("apply_frame's check", () => {
   const check = (payload) => io.handler({ requestId: 3, kind: "frameCheck", payload }).then(() => io.reply);
 

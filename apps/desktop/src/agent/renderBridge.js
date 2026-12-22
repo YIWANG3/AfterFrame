@@ -27,6 +27,12 @@ import { readyToSave } from "./layerDocument";
 import { reframeRefusal, reframed } from "./reframe";
 import api from "../api";
 
+// Each load by a URL of its own. A picture that was loaded before is answered from Chromium's
+// memory, as its file was then: of a photo written over since, the edit would be drawn of the
+// old one, and its recipe says that it is of the file as it is now.
+let loads = Date.now();
+const urlOf = (filePath) => localFileUrl(filePath, /^(data|blob):/.test(filePath) ? null : loads++);
+
 function loadImage(filePath) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -35,7 +41,7 @@ function loadImage(filePath) {
     img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(`could not load image: ${filePath}`));
-    img.src = localFileUrl(filePath);
+    img.src = urlOf(filePath);
   });
 }
 

@@ -256,6 +256,43 @@ test("what an agent saves has its recipe, from every tool that makes a version o
   }
 });
 
+// Chromium answers a picture it has shown from its memory, whatever is in the file by now.
+test("an agent's edit of a photo written over since, with a sticker that was too, is of the files as they are", async () => {
+  test.setTimeout(120_000);
+  const folder = path.join(ctx.userDataDir, "written-over");
+  fs.mkdirSync(folder);
+  const [photo, mark] = ["photo.jpg", "mark.png"].map((name) => path.join(folder, name));
+  const write = async (ground, sign) => {
+    await sharp({ create: { width: WIDTH, height: HEIGHT, channels: 3, background: ground } }).jpeg().toFile(photo);
+    await sharp({ create: { width: 60, height: 60, channels: 3, background: sign } }).png().toFile(mark);
+  };
+  const middle = async (file) => {
+    const { width, height } = await sharp(file).metadata();
+    const at = { left: Math.floor(width / 2), top: Math.floor(height / 2), width: 1, height: 1 };
+    return [...await sharp(file).extract(at).removeAlpha().raw().toBuffer()];
+  };
+  const isNear = (colour, wanted) => wanted.every((value, i) => Math.abs(value - colour[i]) < 12);
+
+  const [before, now] = [[{ r: 40, g: 110, b: 170 }, { r: 250, g: 200, b: 10 }], [{ r: 170, g: 40, b: 40 }, { r: 10, g: 200, b: 250 }]];
+  await write(...before);
+  await importAndWait(ctx.mcpPort, { image_dirs: [folder] });
+  const id = await assetOf(photo);
+  for (const [ground, sign] of [before, now]) {
+    await write(ground, sign);
+    const plain = await callToolOk(ctx.mcpPort, "add_text", { asset_id: id, text: "corner", x: 0.1, y: 0.05 });
+    const marked = await callToolOk(ctx.mcpPort, "edit_asset", { asset_id: id, layers: [{ type: "sticker", path: mark, x: 0.5, y: 0.5, scale: 0.2 }] });
+    const { results: [framed] } = await callToolOk(ctx.mcpPort, "apply_frame", { asset_ids: [id], template: "bar-id" });
+    for (const [made, wanted] of [[plain, ground], [marked, sign], [framed, ground]]) {
+      const colour = await middle(made.path);
+      expect(isNear(colour, Object.values(wanted)), `${path.basename(made.path)} is ${colour}`).toBe(true);
+      await expectSound(await rowOf(made.path), made.path, photo);
+    }
+    // The picture that was kept is the one that was drawn.
+    const { recipe: { assets: [kept] } } = await rowOf(marked.path);
+    expect(await middle(path.join(ctx.catalogDir, "edit-assets", kept.slice(0, 2), kept))).toEqual(Object.values(sign));
+  }
+});
+
 test("a photo that has left the library is saved without one, and the app says so", async () => {
   await openPhoto("removed.jpg");
   await call("loadRecipe", { geometry: CUT });
