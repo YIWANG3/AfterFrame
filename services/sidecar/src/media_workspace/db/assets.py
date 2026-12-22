@@ -767,6 +767,18 @@ def upsert_preview_entry(
         connection.commit()
 
 
+# A preview of the picture its file had before it was written anew.
+STALE_PREVIEW = "stale"
+
+
+def mark_previews_stale(connection: sqlite3.Connection, asset_id: str) -> None:
+    """In the transaction that takes in the new file's size and time (no
+    commit here): making the previews comes after it, and a process stopped in
+    between left the old picture's as if they were the file's, for good. The
+    next pass makes a stale one anew (PreviewService.generate_batch)."""
+    connection.execute("UPDATE preview_entries SET status = ? WHERE asset_id = ?", (STALE_PREVIEW, asset_id))
+
+
 def dedupe_preview_entries(connection: sqlite3.Connection, commit: bool = True) -> int:
     """One preview row per (asset, kind); returns how many rows it removed.
 

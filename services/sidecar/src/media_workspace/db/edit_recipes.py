@@ -1,0 +1,319 @@
+"""The recipe a saved edit is kept with: which original it was made from, and
+the document to edit it again from there. One asset_links row an output,
+relation_type 'edit_source', from the output (parent) to its original (child).
+
+shared/editRecipe.mjs is the one with the rules of what is in it: it makes,
+checks and reads it. Here it is text, stored as it came; what the catalog
+needs itself is read off it (`kind`, `v`, `assets`, `file.fingerprint`,
+`file.slice`, and the original's `assetId` and `path` in the document).
+
+An original taken out of the library leaves its outputs' recipes behind, each
+as a row from the output to itself (keep_recipes_of): the photo added again has
+the id it had, which the document names.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, TypeGuard
+
+RELATION = "edit_source"
+RECIPE_KIND = "afterframe.edit-recipe"
+RECIPE_VERSION = 1
+MAX_RECIPE_BYTES = 256 * 1024
+SOURCE_ID = "s1"  # the photo's name among a document's sources
+
+# A picture in edit-assets that no recipe names is left this long: a save
+# copies its pictures there before its recipe is stored.
+ASSET_KEEP_SECONDS = 7 * 24 * 3600
+_ASSET_NAME = re.compile(r"[0-9a-f]{40}\.(?:png|jpg|webp)")
+
+
+# ── What a recipe says ──
+
+def _parsed(text: str) -> dict[str, Any]:
+    """{} for what is no JSON object."""
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _within(value: Any, *keys: str) -> dict[str, Any]:
+    """The object at `keys`, {} where there is none."""
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _is_int(value: object) -> TypeGuard[int]:
+    return type(value) is int  # JSON's true is no number
+
+
+def _unread(recipe: dict[str, Any]) -> str | None:
+    """Why this version cannot tell what a recipe uses: "newer" or
+    "unreadable"; None where it can."""
+    version = recipe.get("v")
+    if recipe.get("kind") != RECIPE_KIND or not _is_int(version) or version < RECIPE_VERSION:
+        return "unreadable"
+    if version > RECIPE_VERSION:
+        return "newer"
+    assets = recipe.get("assets")
+    return None if isinstance(assets, list) and all(isinstance(name, str) for name in assets) else "unreadable"
+
+
+def _slice_of(recipe: dict[str, Any]) -> dict[str, int] | None:
+    piece = _within(recipe, "file", "slice")
+    index, count = piece.get("index"), piece.get("count")
+    return {"index": index, "count": count} if _is_int(index) and _is_int(count) else None
+
+
+def _is_of(recipe: dict[str, Any], file: Path) -> bool:
+    """Whether the file is the one the recipe was written with, by its size
+    and its date in whole ms, rounded down as the main process has it."""
+    try:
+        stat = file.stat()
+    except OSError:
+        return False
+    fingerprint = _within(recipe, "file", "fingerprint")
+    return (fingerprint["size"], fingerprint["mtimeMs"]) == (stat.st_size, stat.st_mtime_ns // 1_000_000)
+
+
+# ── Storing ──
+
+def _given(recipe_file: Path) -> tuple[str, dict[str, Any], str | None]:
+    """The recipe a save hands over: its text, what that says, and why it
+    cannot be stored, if it cannot."""
+    try:
+        raw = recipe_file.read_bytes()
+        if len(raw) > MAX_RECIPE_BYTES:
+            return "", {}, "too_large"
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "", {}, "invalid"
+    recipe = _parsed(text)
+    fingerprint = _within(recipe, "file", "fingerprint")
+    sound = (
+        _unread(recipe) is None
+        and _is_int(fingerprint.get("size")) and _is_int(fingerprint.get("mtimeMs"))
+        and bool(_within(recipe, "doc", "sources", SOURCE_ID))
+    )
+    return text, recipe, None if sound else "invalid"
+
+
+def _in_library(connection: sqlite3.Connection, asset_id: object) -> bool:
+    return isinstance(asset_id, str) and connection.execute(
+        "SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)
+    ).fetchone() is not None
+
+
+def store_edit_recipe(
+    connection: sqlite3.Connection,
+    asset_id: str,
+    file: Path,
+    recipe_file: Path,
+    *,
+    origin_asset_id: str | None = None,
+    keep_old: bool = False,
+) -> dict[str, Any]:
+    """Keep the recipe in `recipe_file` with the output `asset_id`, the file at
+    `file`, in place of the one it had: {"stored": true}, or {"stored": false,
+    "reason": one of editRecipe.mjs's NOT_STORED}. The original is the one the
+    document names, or where the library lacks it `origin_asset_id`.
+
+    One that cannot be stored takes the old one away, which is of another
+    picture, unless `keep_old`. But where the file is not the recipe's any
+    more, this is a save that comes late, and what is there may be of a later
+    one: it stays.
+
+    In a transaction of its own. The file is looked at once the catalog is
+    locked, so that of two saves of one file the later has the last word."""
+    text, recipe, reason = _given(recipe_file)
+    source = None
+    connection.execute("BEGIN IMMEDIATE")
+    with connection:
+        if reason is None and not _is_of(recipe, file):
+            reason = "file_changed"
+        if reason is None:
+            named = _within(recipe, "doc", "sources", SOURCE_ID).get("assetId")
+            source = next((known for known in (named, origin_asset_id) if _in_library(connection, known)), None)
+            if source is None:
+                reason = "source_not_in_library"
+            elif source == asset_id:
+                reason = "invalid"  # written over its original: there is none to edit it from
+        if reason is None or not (keep_old or reason == "file_changed"):
+            _delete(connection, asset_id)
+        if reason is None:
+            connection.execute(
+                "INSERT INTO asset_links (link_id, parent_asset_id, child_asset_id, relation_type, recipe_json)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (f"link_{RELATION}_{asset_id}", asset_id, source, RELATION, text),
+            )
+    return {"stored": True} if reason is None else {"stored": False, "reason": reason}
+
+
+def drop_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, bool]:
+    """The file is another picture now, without a recipe."""
+    with connection:
+        return {"dropped": _delete(connection, asset_id)}
+
+
+def _delete(connection: sqlite3.Connection, asset_id: str) -> bool:
+    return connection.execute(
+        "DELETE FROM asset_links WHERE parent_asset_id = ? AND relation_type = ?", (asset_id, RELATION)
+    ).rowcount > 0
+
+
+def keep_recipes_of(connection: sqlite3.Connection, original_id: str) -> None:
+    """Before an original's record goes: the recipes of what was made from it
+    stay, each on a row from the output to itself. Doesn't commit."""
+    connection.execute(
+        "UPDATE asset_links SET child_asset_id = parent_asset_id WHERE child_asset_id = ? AND relation_type = ?",
+        (original_id, RELATION),
+    )
+
+
+# ── Reading ──
+
+def original_of(connection: sqlite3.Connection, asset_id: str, child_id: str, text: str) -> str | None:
+    """The original of the output `asset_id`, whose row has `child_id` and
+    `text`: the child or, for a row to itself, the photo its document names
+    where the library has that again."""
+    if child_id != asset_id:
+        return child_id
+    named = _within(_parsed(text), "doc", "sources", SOURCE_ID).get("assetId")
+    return named if named != asset_id and _in_library(connection, named) else None
+
+
+def known_originals(connection: sqlite3.Connection) -> dict[str, str | None]:
+    """Every output with a recipe, and its original where the library has it."""
+    rows = connection.execute(
+        """
+        SELECT parent_asset_id, child_asset_id, CASE WHEN parent_asset_id = child_asset_id THEN recipe_json END AS own
+        FROM asset_links WHERE relation_type = ?
+        """,
+        (RELATION,),
+    ).fetchall()
+    return {row[0]: original_of(connection, row[0], row[1], row["own"]) for row in rows}
+
+
+def get_edit_recipe(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
+    """An output's recipe, as it was stored, and its original as the library
+    has it now, both null where there is none. None: no such photo."""
+    row = connection.execute(
+        """
+        SELECT a.canonical_path, al.child_asset_id, al.recipe_json
+        FROM assets a LEFT JOIN asset_links al ON al.parent_asset_id = a.asset_id AND al.relation_type = ?
+        WHERE a.asset_id = ?
+        """,
+        (RELATION, asset_id),
+    ).fetchone()
+    if row is None:
+        return None
+    text = row["recipe_json"]
+    original = None if text is None else original_of(connection, asset_id, row["child_asset_id"], text)
+    source = connection.execute(
+        "SELECT asset_id, asset_type, canonical_path AS path FROM assets WHERE asset_id = ?", (original,)
+    ).fetchone()
+    return {
+        "asset_id": asset_id,
+        "path": row["canonical_path"],
+        "recipe_text": text,
+        "source": dict(source) if source else None,
+    }
+
+
+def edit_source_summary(connection: sqlite3.Connection, asset_id: str) -> dict[str, Any] | None:
+    """What the details say of an output: which photo it was made from (`name`,
+    its file's; `asset_id`, null once that was taken out of the library), and
+    which piece of a set it is. None: it has no recipe."""
+    row = connection.execute(
+        """
+        SELECT al.child_asset_id, al.recipe_json, a.canonical_path
+        FROM asset_links al JOIN assets a ON a.asset_id = al.child_asset_id
+        WHERE al.parent_asset_id = ? AND al.relation_type = ?
+        """,
+        (asset_id, RELATION),
+    ).fetchone()
+    if row is None:
+        return None
+    recipe = _parsed(row["recipe_json"])
+    if row["child_asset_id"] != asset_id:
+        source_id, name = row["child_asset_id"], os.path.basename(row["canonical_path"])
+    else:
+        path = _within(recipe, "doc", "sources", SOURCE_ID).get("path")
+        # It may have been saved on another system.
+        source_id, name = None, re.split(r"[\\/]", path)[-1] if isinstance(path, str) else None
+    return {"asset_id": source_id, "name": name, "slice": _slice_of(recipe)}
+
+
+def list_edit_outputs(connection: sqlite3.Connection, asset_id: str) -> list[dict[str, Any]]:
+    """The files made from this original, in the order they were saved."""
+    rows = connection.execute(
+        """
+        SELECT a.asset_id, a.canonical_path, al.recipe_json
+        FROM asset_links al JOIN assets a ON a.asset_id = al.parent_asset_id
+        WHERE al.child_asset_id = ? AND al.relation_type = ? AND al.parent_asset_id != al.child_asset_id
+        ORDER BY al.created_at, a.canonical_path
+        """,
+        (asset_id, RELATION),
+    ).fetchall()
+    return [
+        {
+            "asset_id": row["asset_id"],
+            "path": row["canonical_path"],
+            "name": os.path.basename(row["canonical_path"]),
+            "slice": _slice_of(_parsed(row["recipe_json"])),
+        }
+        for row in rows
+    ]
+
+
+# ── Cleaning up ──
+
+def _assets_in_use(connection: sqlite3.Connection) -> tuple[set[str], str | None]:
+    """The files in edit-assets the recipes name, and why that is not all of
+    them, where a recipe cannot be read."""
+    names: set[str] = set()
+    for row in connection.execute("SELECT recipe_json FROM asset_links WHERE relation_type = ?", (RELATION,)):
+        recipe = _parsed(row["recipe_json"])
+        unread = _unread(recipe)
+        if unread:
+            return names, unread
+        names.update(recipe["assets"])
+    return names, None
+
+
+def gc_edit_assets(connection: sqlite3.Connection, folder: Path) -> dict[str, Any]:
+    """Delete the pictures in `folder` (the catalog's edit-assets) that no
+    recipe names and no save has touched for a week. None at all while one
+    recipe cannot be read, "unreadable" or of a "newer" version of the app
+    (`skipped`): what it uses is not known. `kept` counts what is left."""
+    files = [path for path in folder.glob("[0-9a-f][0-9a-f]/*") if _ASSET_NAME.fullmatch(path.name)]
+    removed = 0
+    skipped: str | None = None
+    names: set[str] = set()
+    read_at = None
+    for path in files:
+        # A save meanwhile names more: this changes with every commit another
+        # connection makes.
+        version = connection.execute("PRAGMA data_version").fetchone()[0]
+        if version != read_at:
+            read_at = version
+            names, skipped = _assets_in_use(connection)
+        if skipped:
+            break
+        if path.name in names:
+            continue
+        try:
+            if time.time() - path.stat().st_mtime > ASSET_KEEP_SECONDS:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue  # open, on Windows: the next round's
+    return {"removed": removed, "kept": len(files) - removed, "skipped": skipped}

@@ -4,6 +4,7 @@ through their own submodule (db.colors, db.core, …) are not re-exported."""
 
 from ..schema import SCHEMA_VERSION
 from .assets import (
+    STALE_PREVIEW,
     confirm_match,
     count_assets_for_annotation,
     count_assets_missing_display_shape,
@@ -27,6 +28,7 @@ from .assets import (
     load_raw_candidates_by_capture_window,
     load_raw_candidates_taken_between,
     load_raw_enrichment_candidates,
+    mark_previews_stale,
     reject_match,
     rejected_raw_sources,
     set_asset_description,
@@ -71,6 +73,7 @@ from .collections import (
 from .colors import get_asset_colors
 from .core import connect, init_db, set_catalog_path
 from .detail import asset_detail
+from .edit_recipes import drop_edit_recipe, gc_edit_assets, get_edit_recipe, list_edit_outputs, store_edit_recipe
 from .jobs import (
     create_job,
     get_job,

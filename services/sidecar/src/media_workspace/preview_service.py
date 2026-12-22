@@ -19,7 +19,7 @@ from . import audio, formats, image_io_previews, raw_decode, video
 from .catalog import CatalogPaths
 from .color_profiles import adobe_rgb_icc
 from .colors import extract_palette
-from .db import list_assets_for_preview, set_display_shape, upsert_preview_entry
+from .db import STALE_PREVIEW, list_assets_for_preview, set_display_shape, upsert_preview_entry
 from .db.colors import analyze_asset_colors, replace_asset_colors
 from .db.visual import VISUAL_ASSET_TYPES, VisualAnalyzer
 from .disk_space import JobSpace, space_issue
@@ -531,7 +531,10 @@ class PreviewService:
         for row in rows:
             # Skip Path.resolve() when nothing is forced: on a network share
             # resolving every unchanged photo's path costs a round trip each.
-            row_force = force or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
+            row_force = (
+                force or row["existing_status"] == STALE_PREVIEW
+                or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
+            )
             no_cover = row["asset_type"] == "audio" and row["existing_status"] == "no-cover"
             if not row_force and (no_cover or (
                 row["existing_relative_path"] and row["existing_status"] == "ready" and self._preview_on_disk(row["asset_id"], kind)

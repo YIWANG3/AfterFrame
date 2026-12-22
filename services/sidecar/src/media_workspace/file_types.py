@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 from . import formats
@@ -23,10 +24,22 @@ def in_system_folder(path: Path) -> bool:
     return any(part.lower() in _SYSTEM_FOLDERS or part.startswith(".Trash-") for part in path.parts)
 
 
+# What a catalog's folder has for itself, any catalog's: another's edit-assets
+# taken for photos could be deleted from here, and its recipes with them. Its
+# `photos` (the sample catalog's) and `derived` are the user's.
+_CATALOG_PICTURES = {"previews", "previews-hd", "edit-assets"}
+
+
+def in_catalog_pictures(path: Path) -> bool:
+    return any(
+        inside in _CATALOG_PICTURES and folder.lower().endswith(".afcatalog") for folder, inside in pairwise(path.parts)
+    )
+
+
 def is_ignored_path(path: Path) -> bool:
     """Not one of the user's files: an AppleDouble companion, or anything in
-    a volume's system folders."""
-    return is_macos_metadata(path) or in_system_folder(path)
+    a volume's system folders or among a catalog's own pictures."""
+    return is_macos_metadata(path) or in_system_folder(path) or in_catalog_pictures(path)
 
 
 def detect_raw_format(path: Path) -> str | None:

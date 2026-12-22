@@ -28,13 +28,16 @@ from .db import (
     delete_image_asset_from_catalog,
     description_fields,
     find_by_keywords,
+    gc_edit_assets,
     get_asset_location,
+    get_edit_recipe,
     get_job,
     get_latest_job,
     get_person_group_detail,
     init_db,
     list_catalog_roots,
     list_collections,
+    list_edit_outputs,
     list_image_assets,
     list_map_points,
     list_pending,
@@ -258,6 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     refresh_overwritten_parser.add_argument("--path", type=Path, required=True)
     refresh_overwritten_parser.add_argument("--as-was", type=Path)
     refresh_overwritten_parser.add_argument("--patient", action="store_true")
+    refresh_overwritten_parser.add_argument("--edit-recipe-file", type=Path)
 
     browse = subparsers.add_parser("browse-images", parents=[common])
     browse.add_argument("--status", choices=["all", "matched", "unmatched", "rated", "recent", "lookalikes", "missing"], required=True)
@@ -467,6 +471,16 @@ def build_parser() -> argparse.ArgumentParser:
     quick_reg.add_argument("--image-path", type=Path, required=True)
     quick_reg.add_argument("--origin-path", type=Path, default=None)
     quick_reg.add_argument("--collage-source-ids", nargs="*", default=None)
+    quick_reg_recipe = quick_reg.add_mutually_exclusive_group()
+    quick_reg_recipe.add_argument("--edit-recipe-file", type=Path, help="The recipe the file was saved from, as JSON in UTF-8 (shared/editRecipe.mjs)")
+    quick_reg_recipe.add_argument("--drop-edit-recipe", action="store_true", help="It is another picture now, without a recipe")
+
+    # What a saved edit was made from (db/edit_recipes.py).
+    get_recipe = subparsers.add_parser("get-edit-recipe", parents=[common])
+    get_recipe.add_argument("--asset-id", required=True)
+    edit_outputs = subparsers.add_parser("list-edit-outputs", parents=[common])
+    edit_outputs.add_argument("--asset-id", required=True, help="The original")
+    subparsers.add_parser("gc-edit-assets", parents=[common])
 
     subparsers.add_parser("serve", parents=[common], help="Resident mode: line-delimited JSON requests on stdin")
 
@@ -1844,7 +1858,9 @@ def _cmd_refresh_assets(args, connection, catalog, parser):
 
 
 def _cmd_refresh_overwritten(args, connection, catalog, parser):
-    print(json.dumps(refresh_overwritten(connection, catalog, args.path, as_was=args.as_was), indent=2))
+    print(json.dumps(
+        refresh_overwritten(connection, catalog, args.path, as_was=args.as_was, edit_recipe_file=args.edit_recipe_file), indent=2,
+    ))
     return 0
 
 
@@ -2274,8 +2290,25 @@ def _cmd_quick_register(args, connection, catalog, parser):
         args.image_path.resolve(),
         origin_path=args.origin_path.resolve() if args.origin_path else None,
         collage_source_ids=getattr(args, "collage_source_ids", None) or [],
+        edit_recipe_file=args.edit_recipe_file,
+        drop_recipe=args.drop_edit_recipe,
     )
     print(json.dumps(payload))
+    return 0
+
+
+def _cmd_get_edit_recipe(args, connection, catalog, parser):
+    print(json.dumps(get_edit_recipe(connection, args.asset_id)))
+    return 0
+
+
+def _cmd_list_edit_outputs(args, connection, catalog, parser):
+    print(json.dumps(list_edit_outputs(connection, args.asset_id)))
+    return 0
+
+
+def _cmd_gc_edit_assets(args, connection, catalog, parser):
+    print(json.dumps(gc_edit_assets(connection, catalog.edit_assets_dir)))
     return 0
 
 
@@ -2670,6 +2703,9 @@ COMMAND_HANDLERS = {
     "reject-match": _cmd_reject_match,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
+    "get-edit-recipe": _cmd_get_edit_recipe,
+    "list-edit-outputs": _cmd_list_edit_outputs,
+    "gc-edit-assets": _cmd_gc_edit_assets,
     "export-assets": _cmd_export_assets,
     "verify-assets": _cmd_verify_assets,
     "relink-asset": _cmd_relink_asset,

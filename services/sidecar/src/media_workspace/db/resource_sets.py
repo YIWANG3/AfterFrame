@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .core import _file_id, _json, _preview_cache_key
+from .edit_recipes import known_originals
 
 
 def _link_id(parent_asset_id: str, child_asset_id: str, relation_type: str) -> str:
@@ -538,30 +539,58 @@ def _infer_origin_stem(stem: str) -> tuple[str | None, str]:
     return (current if changed and current else None, inferred_kind)
 
 
-def _origin_for(connection: sqlite3.Connection, stem: str, exclude_asset_id: str) -> tuple[str | None, str]:
-    """(origin asset, version kind) the file's name points at, when that
-    origin is in the catalog."""
+def _origin_for(
+    connection: sqlite3.Connection, stem: str, asset_id: str, originals: dict[str, str | None]
+) -> tuple[str | None, str]:
+    """(origin asset, version kind) of a file, when that origin is in the
+    catalog: what its recipe says it was made from (`originals`,
+    known_originals), else what its name points at. A name is no guide where
+    the original is known: IMG_1_edited.jpg made of IMG_1.CR3 is no version of
+    another IMG_1.jpg. A RAW's output heads a stack of its own (register_image_file)."""
+    if asset_id in originals:
+        photo = connection.execute(
+            "SELECT asset_id FROM assets WHERE asset_id = ? AND asset_type = 'image'", (originals[asset_id],)
+        ).fetchone()
+        return (str(photo["asset_id"]) if photo else None), "derived"
     origin_stem, version_kind = _infer_origin_stem(stem)
     if not origin_stem:
         return None, version_kind
-    candidate_ids = [candidate for candidate in find_image_asset_ids_by_stem(connection, origin_stem) if candidate != exclude_asset_id]
+    candidate_ids = [candidate for candidate in find_image_asset_ids_by_stem(connection, origin_stem) if candidate != asset_id]
     return (candidate_ids[0] if candidate_ids else None), version_kind
+
+
+def _origins_first(origins: dict[str, str]) -> list[str]:
+    """The photos to move, each after its origin where that is to move too: a
+    photo that left its stack after a version had joined it there would leave
+    that one without a main photo. Of photos made from each other in a ring
+    (an edit of an edit, saved over the first) one stays, to head the others."""
+    moves: dict[str, bool] = {}
+    for asset_id in origins:
+        chain: list[str] = []
+        while asset_id in origins and asset_id not in moves and asset_id not in chain:
+            chain.append(asset_id)
+            asset_id = origins[asset_id]
+        moves.update(dict.fromkeys(reversed(chain), True))
+        if asset_id in chain:
+            moves[chain[-1]] = False
+    return [asset_id for asset_id, move in moves.items() if move]
 
 
 def repair_resource_sets(connection: sqlite3.Connection) -> dict[str, int]:
     """Put every photo in a version stack, in one commit: split assets that
     share an id (the format before paths), take RAWs out of the stacks,
     split stacks merged across folders, attach the photos that have none
-    (under the origin their name points at, else as their own primary), and
-    move singleton primaries whose name points at an origin under it."""
+    (under their origin, see _origin_for, else as their own primary), and
+    move singleton primaries that have an origin under it."""
     shared_split_count = split_shared_asset_ids(connection)
     raw_removed = remove_raw_from_resource_sets(connection)
     split_count = split_incorrectly_merged_sets(connection)
 
+    originals = known_originals(connection)
     repaired = primaries_created = versions_attached = 0
     for row in list_image_assets_missing_resource_set(connection):
         asset_id = str(row["asset_id"])
-        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), asset_id)
+        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), asset_id, originals)
         if origin_asset_id:
             attach_asset_to_resource_set(connection, asset_id, origin_asset_id=origin_asset_id, version_kind=version_kind, commit=False)
             versions_attached += 1
@@ -571,11 +600,14 @@ def repair_resource_sets(connection: sqlite3.Connection) -> dict[str, int]:
         repaired += 1
 
     repaired_singletons = 0
+    origins: dict[str, tuple[str, str]] = {}
     for row in list_singleton_primary_resource_sets(connection):
         primary_asset_id = str(row["primary_asset_id"])
-        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), primary_asset_id)
-        if not origin_asset_id:
-            continue
+        origin_asset_id, version_kind = _origin_for(connection, str(row["stem"]), primary_asset_id, originals)
+        if origin_asset_id:
+            origins[primary_asset_id] = (origin_asset_id, version_kind)
+    for primary_asset_id in _origins_first({asset_id: origin for asset_id, (origin, _) in origins.items()}):
+        origin_asset_id, version_kind = origins[primary_asset_id]
         reassign_asset_to_resource_set(connection, primary_asset_id, origin_asset_id=origin_asset_id, version_kind=version_kind, commit=False)
         repaired_singletons += 1
         versions_attached += 1
