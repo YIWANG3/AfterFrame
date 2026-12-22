@@ -83,7 +83,8 @@ async function handleCollage(payload) {
   // Lossless, like CollageOverlay's export: saveImage encodes it once.
   const buffer = await canvasToPng(canvas);
   await api.saveImage(savePath, buffer, files[0].imagePath);
-  const asset = await api.quickRegister(savePath, files[0].imagePath, sourceAssetIds);
+  // A collage has no recipe: that of a file it is written over goes.
+  const asset = await api.quickRegister(savePath, files[0].imagePath, { collageSourceIds: sourceAssetIds, editRecipe: null });
   return { saved_path: savePath, template_id: template.id, width: canvas.width, height: canvas.height, asset };
 }
 
@@ -103,6 +104,7 @@ async function handleEdit(payload) {
     route: saved.route,
     // Drawn as large as a canvas draws, past its limit: the size the edit would have had.
     smaller: saved.smaller,
+    recipe: saved.recipe,
   };
 }
 
@@ -125,6 +127,7 @@ async function handleFrame(payload) {
   return {
     saved_path: saved.path, template_id: saved.template.id, camera: saved.camera,
     width: saved.width, height: saved.height, asset: saved.asset, route: saved.route, smaller: saved.smaller,
+    recipe: saved.recipe,
   };
 }
 

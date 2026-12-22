@@ -51,17 +51,19 @@ function mount(patch = {}, strict = false) {
     const { originPath, outputPath, pixelPath } = filesOf({
       output: item, source, sourcePath: sourcePath || source?.image_path || null, copyPath: original.copyPath,
     });
+    const buildSave = () => ({
+      doc: { layers: edit.layers }, env: { layout: "laid out" },
+      photo: { sid: SID, picture: "picture", pixelPath, rendition: "raw-hd", version: "of its file" },
+    });
     return {
       original,
+      buildSave,
       ...useEditorSave({
         output: item, outputPath, outputVersion: source === item ? "as loaded" : "as opened",
         source, originPath, sourceVersion: "as loaded",
         original, onSaveComplete, pushToast, joinFolder,
         shownEdit: { layers },
-        buildSave: () => ({
-          doc: { layers: edit.layers }, env: { layout: "laid out" },
-          photo: { sid: SID, picture: "picture", pixelPath },
-        }),
+        buildSave,
         savedEdit: () => ({ layers: edit.layers }),
         canSave: () => ready,
         t: (key, values) => (values?.name ? `${key} ${values.name}` : values?.w ? `${key} ${values.w} × ${values.h}` : key),
@@ -123,7 +125,7 @@ describe.each([["", false], [" in StrictMode", true]])("Overwrite%s", (_, strict
       overwrite: { id: "1", restore: false, tooLargeLabel: "overlay.overwriteTooLarge" },
       picture: "picture", layout: "laid out", originPath: photo.image_path, register: "best-effort",
     });
-    expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path);
+    expect(onSaveComplete).toHaveBeenCalledWith(photo.image_path, null);
     expect(joinFolder).not.toHaveBeenCalled(); // the photo is in its folders already
     expect(pushToast).not.toHaveBeenCalled();
   });
@@ -272,6 +274,7 @@ describe("Overwrite", () => {
       title: "overlay.overwriteNotInLibrary", message: "overlay.overwriteNotInLibraryMsg",
     }));
     expect(onSaveComplete.mock.calls).toEqual([[]]); // the library is refreshed, and not told of a save
+    expect(pushToast).toHaveBeenCalledTimes(1);
     expect(timesReplaced(photo.image_path)).toBe(1);
     expect(host.result.hasChanges).toBe(false);
     // A photo the library doesn't have has nothing to show: just saved.
@@ -279,7 +282,19 @@ describe("Overwrite", () => {
     host.render({ layers: [layer("two")] });
     await host.result.handleOverwrite();
     expect(pushToast).toHaveBeenCalledTimes(1);
-    expect(onSaveComplete).toHaveBeenLastCalledWith(photo.image_path);
+    expect(onSaveComplete).toHaveBeenLastCalledWith(photo.image_path, null);
+  });
+
+  it("without a sticker that could not be drawn says so, in one message with the library's", async () => {
+    const host = mount({ layers: [layer("one")] });
+    saveDocument.mockResolvedValueOnce({ assetId: "a", catalog: {}, missing: 1 });
+    await host.result.handleOverwrite();
+    expect(onSaveComplete.mock.calls).toEqual([[photo.image_path, { title: "overlay.savedMissing" }]]);
+    expect(pushToast).not.toHaveBeenCalled();
+    saveDocument.mockResolvedValueOnce({ assetId: null, catalog: null, missing: 1 });
+    host.render({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(pushToast.mock.calls.map(([{ title, message }]) => [title, message])).toEqual([["overlay.savedMissing", "overlay.overwriteNotInLibraryMsg"]]);
   });
 
   it("is one at a time, the question included", async () => {
@@ -354,7 +369,7 @@ describe("Save As", () => {
     expect(saveOf(1)).toMatchObject({ savePath: "/out/copy.jpg", pixelPath: "/held/1/a.jpg", originPath: photo.image_path });
     expect(saveOf(1).overwrite).toBeNull();
     expect(joinFolder).toHaveBeenCalledWith(["a"]);
-    expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg");
+    expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg", null);
   });
 
   it("drawn smaller than the photo says how large it is", async () => {
@@ -363,12 +378,42 @@ describe("Save As", () => {
     await host.result.handleSaveAs();
     expect(pushToast.mock.calls.map(([toast]) => [toast.title, toast.message, toast.ttl]))
       .toEqual([["overlay.savedSmaller 1224 × 816", "overlay.savedSmallerMsg", 20_000]]);
-    expect(onSaveComplete).toHaveBeenCalledWith("/out/copy.jpg");
+    expect(onSaveComplete).toHaveBeenCalledWith("/out/copy.jpg", null);
     // At the photo's size: no word of it but the caller's.
     pushToast.mockClear();
     await host.result.handleSaveAs();
     expect(pushToast).not.toHaveBeenCalled();
     expect(onSaveComplete).toHaveBeenCalledTimes(2);
+  });
+
+  // The file it was named after is not the photo it is an edit of.
+  it("has a recipe of the photo that is edited, and over a photo there is none", async () => {
+    const source = { ...photo, asset_id: "raw", asset_type: "raw", image_path: "/photos/a.cr3" };
+    const host = mount({ source, layers: [layer("one")], sourcePath: "/renders/a.jpg" });
+    await host.result.handleSaveAs();
+    await host.result.writeSlices(host.result.buildSave(), { savePaths: ["/out/1.jpg"] });
+    const recipe = {
+      source: { assetId: "raw", path: "/photos/a.cr3", rendition: "raw-hd", version: "of its file" }, provenance: { via: "editor" },
+    };
+    expect(saveDocument.mock.calls.map(([, , target]) => target.recipe)).toEqual([recipe, recipe]);
+    await mount({ layers: [layer("one")] }).result.handleOverwrite();
+    expect(saveDocument.mock.calls[2][2].recipe).toBe(null);
+  });
+
+  it("says the one thing there is to say of it, the picture before the library before the recipe", async () => {
+    const host = mount({ layers: [layer("one")] });
+    const recipe = { stored: false, reason: "too_large" };
+    for (const [saved, notice] of [
+      [{ missing: 2, unregistered: true, recipe }, { title: "overlay.savedMissing" }],
+      [{ unregistered: true, recipe }, { title: "overlay.savedNotInLibrary" }],
+      [{ recipe }, { title: "overlay.savedWithoutRecipe", message: "overlay.notStored.too_large" }],
+      [{ recipe: { stored: true } }, null],
+    ]) {
+      saveDocument.mockResolvedValueOnce({ assetId: null, ...saved });
+      await host.result.handleSaveAs();
+      expect(onSaveComplete).toHaveBeenLastCalledWith("/out/copy.jpg", notice);
+    }
+    expect(pushToast).not.toHaveBeenCalled(); // the caller says it, with where the file is
   });
 
   // So that a file another program wrote meanwhile isn't taken for it.
@@ -676,7 +721,7 @@ describe("a save of an output that is edited from another file", () => {
     expect(api.holdOriginal.mock.calls).toEqual([[photo.image_path, "as opened"]]);
     expect(saveOf(0)).toMatchObject({ savePath: photo.image_path, originPath: "/raws/s.cr3" });
     expect([photo.image_path, photo.preview_path, RAW.image_path, RAW.preview_path].map(timesReplaced)).toEqual([1, 1, 0, 0]);
-    expect(onSaveComplete.mock.calls).toEqual([[photo.image_path]]);
+    expect(onSaveComplete.mock.calls).toEqual([[photo.image_path, null]]);
   });
 
   it("is an overwrite where the output is picked, under any name of it", async () => {

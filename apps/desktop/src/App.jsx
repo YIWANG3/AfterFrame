@@ -2535,7 +2535,7 @@ export default function App() {
         catalogKey={activeCatalogPath}
         onClose={() => setEditorItem(null)}
         pushToast={pushToast}
-        onSaveComplete={async (savePath) => {
+        onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it
           // the refresh only refetches page 1 and selection jumps to the first asset.
           await workspace.refreshAll?.({ preserveView: true });
@@ -2545,8 +2545,8 @@ export default function App() {
           if (savePath) {
             pushToast({
               key: "saved",
-              title: t("saved"),
-              message: toastPathLabel(savePath),
+              title: notice?.title ?? t("saved"),
+              message: notice?.message ?? toastPathLabel(savePath),
               ttl: 20_000,
               actions: api.has("revealPath") ? [{
                 label: t("showInFinder"),

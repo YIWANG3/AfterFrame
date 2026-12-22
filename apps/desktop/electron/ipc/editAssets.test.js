@@ -35,6 +35,10 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
   const handlers = new Map();
   const isAllowed = async (file) => !file.startsWith(path.join(dir, "private"));
   const stored = { text: null };
+  const services = {
+    luts: null,
+    renditionInfo: async ({ path: file }) => ({ orientation: orientationOf(await sharp(file).metadata()) }),
+  };
   const api = register({
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     catalog: { path: () => root, state: () => ({ currentCatalogPath: root, catalogHasDb: () => hasDb }) },
@@ -42,10 +46,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
       getEditRecipe: async (assetId) => ({ asset_id: assetId, path: photo, recipe_text: stored.text, source: null }),
       checkSources: async () => ({}),
     },
-    services: {
-      luts: null,
-      renditionInfo: async ({ path: file }) => ({ orientation: orientationOf(await sharp(file).metadata()) }),
-    },
+    services,
     heldOriginals: { versionOf: async (file) => ((await isAllowed(file)) ? fileIdentity(file) : null) },
     media: { isAllowedMediaPathLoaded: isAllowed },
     transcodeToJpeg,
@@ -63,7 +64,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
   const call = (channel, ...args) => handlers.get(`workspace:${channel}`)({}, ...args);
   const version = await fileIdentity(photo);
   return {
-    dir, root, userData, put, photo, doc, add, version, api, call, stored,
+    dir, root, userData, put, photo, doc, add, version, api, call, stored, services,
     prepare: (blobs, source = { version }) => call("prepare-edit-recipe", { doc, blobs, source }),
     fileOf: (asset) => path.join(root, ...assetPathOf(asset)),
     keptFiles: () => fs.readdirSync(path.join(root, "edit-assets"), { recursive: true }).filter((name) => /\.\w+$/.test(name)).map((name) => path.basename(name)).sort(),
@@ -310,6 +311,20 @@ test("the photo has the fingerprint of the version the edit was made on, and the
   assert.deepEqual((await prepare()).doc.sources.s1.fingerprint, { size, mtimeMs: Math.floor(mtimeMs), quick: null, gone: true });
   // Not said which version it was: not known, and that is no reason to store nothing.
   for (const source of [{}, null, { version: null }]) assert.equal((await prepare(undefined, source)).doc.sources.s1.fingerprint, null);
+});
+
+test("a LUT is stored with the hash it has in the library today, and as it is where it is not there", async (t) => {
+  const { services, prepare } = await setup(t);
+  const lut = async () => (await prepare()).doc.artboards[0].children[0].adjustments[0].lut;
+  const known = await lut(); // no library of LUTs
+  const asked = [];
+  services.luts = { read: async (id) => { asked.push(id); return { text: "", revision: "1", hash: "f".repeat(64) }; } };
+  assert.deepEqual(await lut(), { ...known, hash: "f".repeat(64) });
+  assert.deepEqual(asked, [known.id]);
+  services.luts = { read: async () => ({ text: null, revision: null, hash: null }) };
+  assert.deepEqual(await lut(), known);
+  services.luts = { read: async () => { throw new Error("offline"); } };
+  assert.deepEqual(await lut(), known);
 });
 
 test("what cannot be stored is an answer, with why and where", async (t) => {

@@ -5,8 +5,9 @@
 // its original.
 //
 // The caller passes `buildSave()`, which gives the document as it is at that moment and
-// what it is drawn with ({ doc, env, photo }: photo { sid, picture, pixelPath }, the
-// picture of the photo and the file it is the pixels of), and `savedEdit()`, what of
+// what it is drawn with ({ doc, env, photo }: photo { sid, picture, pixelPath, rendition,
+// version }, the picture of the photo, the file it is the pixels of, which picture of the
+// photo that is and of which version of the photo's own file), and `savedEdit()`, what of
 // the same edit goes into the file (render/saveArgs.js savedEdit, with the depth field),
 // which Overwrite tells a change by (savedOutput.js). Both are read through refs, so
 // `executeSave`/`executeSaveRef` always run against the latest render (the E2E backdoor
@@ -31,6 +32,7 @@ import { deriveEditedFileName, replaceFileName } from "../render/canvasHelpers";
 import { overwriteTarget } from "./useHeldOriginal";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
+import { saveNotice } from "./saveNotice";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 import { fileName } from "../../../utils/format";
 import { filesReplaced } from "../../../utils/replacedFiles";
@@ -60,6 +62,7 @@ const sameFile = (a, b) => a === b || (api.platform === "darwin" && a.normalize(
  *   outputVersion: the version of it the editor was opened on, which is what is overwritten
  *   source, originPath: the source's row and its file
  *   sourceVersion: the version of the picture on screen (useEditorImage's)
+ *   onSaveComplete(path, notice): notice is saveNotice's, for whoever says that it is saved
  */
 export function useEditorSave({
   output, outputPath, outputVersion, source, originPath, sourceVersion, original, shownEdit, buildSave, savedEdit, canSave,
@@ -124,12 +127,18 @@ export function useEditorSave({
   // the app's own (its HD preview, or a render an agent's batch may have pruned since),
   // and a save that read it lost the camera's make, date and place unsaid.
   // `slices` ({ savePaths, onProgress }): the artboard's slices, not one file.
+  // A new file's recipe is stored with it. Over the photo itself there is none: the pixels
+  // it would be edited from again are gone.
   function writeDocument(save, savePath, { pixelPath, version, overwrite = null, slices = null, options }) {
     const { doc, env, photo } = save;
     const sources = { [photo.sid]: { picture: photo.picture, pixelPath, version } };
     const ofTheRaw = !overwrite && source?.asset_type === "raw" && pixelPath !== originPath;
+    const { rendition, version: ofItsFile } = photo;
+    const recipe = overwrite ? null : {
+      source: { assetId: source?.asset_id ?? null, path: originPath, rendition, version: ofItsFile }, provenance: { via: "editor" },
+    };
     return saveDocument(doc, { ...env, sources }, {
-      savePath, originPath, register: "best-effort", overwrite, ...(ofTheRaw ? { metadataPath: originPath } : null),
+      savePath, originPath, register: "best-effort", recipe, overwrite, ...(ofTheRaw ? { metadataPath: originPath } : null),
       ...options, ...(slices ? { slices } : null),
     });
   }
@@ -174,7 +183,7 @@ export function useEditorSave({
     // Drawn smaller than the photo's own pixels: a canvas is not that large, or the
     // picture the editor has of it is smaller (saveDocument).
     if (saved?.smaller) say(t("overlay.savedSmaller", saved.smaller), t("overlay.savedSmallerMsg"));
-    onSaveComplete?.(saved?.path ?? savePath);
+    onSaveComplete?.(saved?.path ?? savePath, saveNotice(saved, t));
   });
   executeSaveRef.current = executeSave;
 
@@ -221,11 +230,12 @@ export function useEditorSave({
       // Before anything loads the photo again.
       const detail = saved.assetId ? await api.getAssetDetailById(saved.assetId).catch(() => null) : null;
       filesReplaced([outputPath, ...previewsOf(output), ...previewsOf(detail)]);
+      const notice = saveNotice(saved, t);
       if (saved.catalog === null) {
-        say(t("overlay.overwriteNotInLibrary"), t("overlay.overwriteNotInLibraryMsg"));
+        say(notice?.title ?? t("overlay.overwriteNotInLibrary"), t("overlay.overwriteNotInLibraryMsg"));
         onSaveComplete?.(); // no path: no word of it being saved, that is said
       } else {
-        onSaveComplete?.(outputPath);
+        onSaveComplete?.(outputPath, notice);
       }
     });
   }

@@ -25,7 +25,8 @@ import { recorder } from "./testing/recordingContext";
 const io = vi.hoisted(() => ({ log: null, entry: null, camera: null, nameOf: null, qualities: null }));
 vi.mock("../../../api", () => ({
   default: {
-    has: (name) => !(io.entry.source === "web" && name === "processAndSave"),
+    // No recipe was stored before (saveRecipe.test.js has those).
+    has: (name) => name !== "prepareEditRecipe" && !(io.entry.source === "web" && name === "processAndSave"),
     fileVersion: async () => (io.entry.source === "changed" ? "written since" : "as loaded"),
     processAndSave: async (args) => {
       io.log.push(["api", "processAndSave", args]);

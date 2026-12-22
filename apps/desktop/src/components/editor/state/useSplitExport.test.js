@@ -168,6 +168,17 @@ describe("a split export", () => {
     expect(ready).not.toHaveBeenCalled();
   });
 
+  it("says in its one message what there is to say of the panels, where they can be found", async () => {
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: false, reason: "too_large" } }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: true } }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(toasts.map(({ title, message }) => [title, message])).toEqual([
+      ['split.done {"count":2}', "overlay.savedWithoutRecipe"], ['split.done {"count":2}', "/out"],
+    ]);
+    expect(toasts[0].actions).toHaveLength(1);
+  });
+
   it("drawn smaller says each panel's size, and why", async () => {
     writeSlices = vi.fn(async (save, slices) => madeOf(slices, {
       route: "canvas", windows: [{ left: 0, top: 0, width: 1080, height: 1440 }, { left: 1080, top: 0, width: 1081, height: 1440 }], smaller: { w: 2161, h: 1440 },

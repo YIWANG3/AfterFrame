@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { previewOnlyNotice } from "./useRawEditSource";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ has: vi.fn(), fileVersion: vi.fn(), rawEditSource: vi.fn() }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/effectHost")).hooks, useEffectEvent: (run) => run }));
+vi.mock("../api", () => ({ default: api }));
+
+import { effectHost } from "../testing/effectHost";
+import useRawEditSource, { previewOnlyNotice, useNeutralRawRender } from "./useRawEditSource";
 
 describe("editing a RAW from its preview", () => {
   const raw = { width: 1024, height: 576 };
@@ -25,5 +31,49 @@ describe("editing a RAW from its preview", () => {
     // Nothing to edit, or no answer.
     expect(previewOnlyNotice({ ...failed, path: null }, raw)).toBeNull();
     expect(previewOnlyNotice(null, raw)).toBeNull();
+  });
+});
+
+describe("the picture a RAW is edited from", () => {
+  const RAW = { asset_type: "raw", image_path: "/photos/a.dng", image_metadata: { width: 6000, height: 4000 } };
+  const settled = () => new Promise((resolve) => { setTimeout(resolve); });
+  let asked;
+  beforeEach(() => {
+    asked = [];
+    api.has.mockReset().mockReturnValue(true);
+    api.fileVersion.mockReset().mockImplementation(async (file) => {
+      asked.push(["version", file]);
+      return "v1";
+    });
+    api.rawEditSource.mockReset().mockImplementation(async ({ path, neutral }) => {
+      asked.push(["picture", path]);
+      return { path: neutral ? "/renders/a.jpg" : "/previews-hd/a.jpg", full: !!neutral, renderer: neutral ? "libraw" : null };
+    });
+  });
+  const mount = () => effectHost(() => useRawEditSource({ item: RAW, hdPath: "/previews-hd/a.jpg", enabled: true }), {});
+  const mountNeutral = () => effectHost(() => useNeutralRawRender({ item: RAW, enabled: true }), {});
+
+  it("says which picture it is, and which version of the RAW it was asked of", async () => {
+    for (const [open, picture] of [
+      [mount, { path: "/previews-hd/a.jpg", full: false, version: "v1" }],
+      [mountNeutral, { path: "/renders/a.jpg", renderer: "libraw", version: "v1" }],
+    ]) {
+      const host = open();
+      expect(host.result).toBe(undefined);
+      await settled();
+      expect(host.render()).toEqual(picture);
+      expect(asked.splice(0)).toEqual([["version", "/photos/a.dng"], ["picture", "/photos/a.dng"]]);
+    }
+  });
+
+  it("is there all the same where the version cannot be asked, and null where there is none", async () => {
+    api.fileVersion.mockRejectedValueOnce(new Error("offline"));
+    const host = mount();
+    await settled();
+    expect(host.render()).toEqual({ path: "/previews-hd/a.jpg", full: false, version: null });
+    api.rawEditSource.mockResolvedValueOnce(null);
+    const none = mount();
+    await settled();
+    expect(none.render()).toBe(null);
   });
 });

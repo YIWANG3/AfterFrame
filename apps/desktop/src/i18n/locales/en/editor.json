@@ -26,6 +26,17 @@
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",
     "savedSmaller": "Saved at {{w}} × {{h}}",
     "savedSmallerMsg": "The photo is too large to draw at full size with these edits.",
+    "savedWithoutRecipe": "Saved, but it can’t be edited from the original later.",
+    "notStored": {
+      "too_large": "The edit is too large to keep.",
+      "assets": "A picture in the edit couldn’t be kept.",
+      "invalid": "The edit couldn’t be kept.",
+      "source_not_in_library": "The original isn’t in the library.",
+      "file_changed": "The file was changed just after it was saved."
+    },
+    "savedNotInLibrary": "Saved, but it couldn’t be added to the library.",
+    "savedMissing_one": "Saved. {{count}} sticker couldn’t be drawn.",
+    "savedMissing_other": "Saved. {{count}} stickers couldn’t be drawn.",
     "saving": "Saving…",
     "addToFolder": "Add to “{{name}}”",
     "saveFailed": "Save failed",

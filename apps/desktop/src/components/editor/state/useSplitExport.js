@@ -21,6 +21,7 @@ import { exportDirectory, exportName, exportOptions } from "../../../exports/pre
 import { claimExportSet } from "../../../exports/exportSet";
 import { resolveSlices } from "../doc/slices";
 import { LayerTooLarge } from "../render/layerCut";
+import { saveNotice } from "./saveNotice";
 import { MIN_SPLIT_COUNT, panelSizeLabel } from "../splitMath";
 import { pathSeparator } from "../../../utils/format";
 import { parentDir, pathParts } from "../pathParts";
@@ -130,7 +131,7 @@ export function useSplitExport({
         title: made.smaller
           ? t("split.doneSmaller", { count: files.length, size: panelSizeLabel(made.windows) })
           : t("split.done", { count: files.length }),
-        message: made.smaller ? t("overlay.savedSmallerMsg") : parentDir(savePaths[0]),
+        message: saveNotice(made, t)?.title ?? (made.smaller ? t("overlay.savedSmallerMsg") : parentDir(savePaths[0])),
         ttl: 20_000,
         actions: reveal,
       });

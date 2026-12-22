@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("../sharp");
 const { throughTemp } = require("../atomicReplace");
-const { createRecipeReader, fingerprintOf, isWhole } = require("../editRecipes");
+const { createRecipeReader, fingerprintOf, isWhole, lutOf, withLut } = require("../editRecipes");
 const { withCatalog } = require("./guard");
 const { personalLogosIn } = require("./frameTemplates");
 const { stableHash, validateDoc } = require("../../shared/editDocument.mjs");
@@ -52,8 +52,9 @@ function fingerprintOfGone(version) {
  *   catalogPath() → the open library; isAllowed(path) → media://'s check; transcodeToJpeg(path)
  *   → what media:// shows of a HEIC and the like; versionOf(path) (heldOriginals.js);
  *   renditionInfo({ path }) (renditionInfo.js); personalLogos() → [{ id, path, tintable }]
+ *   luts() → the LUT library (features/lut/electron/lutLibrary.js), null where there is none
  */
-function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, versionOf, renditionInfo, personalLogos }) {
+function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, versionOf, renditionInfo, personalLogos, luts = () => null }) {
   // The files the user may be shown and no others: a document an agent wrote can name any.
   async function read(file) {
     if (typeof file !== "string") throw new Error("A picture without a file");
@@ -96,6 +97,14 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
     return ref.asset ? { ...ref, asset: await confirmed(root, ref.asset) } : undefined;
   }
 
+  // Its LUT's hash, of the LUT as it is drawn with today, which finds it on another computer
+  // or once it was moved. The session knows a LUT by its id.
+  async function withLutHash(doc) {
+    const lut = lutOf(doc);
+    const read = lut && (await luts()?.read(lut.id).catch(() => null));
+    return read?.hash ? withLut(doc, { hash: read.hash }) : doc;
+  }
+
   // What is known of the photo, over what the session has of it: the fingerprint of the
   // version the edit was made on, while that is still on the disk.
   async function sourceOf(session, { version = null, pixelPath = null, ...known }) {
@@ -134,10 +143,10 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
         return none("assets", at);
       }
     }
-    const ready = storedDoc(doc, {
+    const ready = await withLutHash(storedDoc(doc, {
       source: await sourceOf(doc.sources?.[SOURCE_ID] ?? {}, source ?? {}),
       keep: (ref) => stored.get(stableHash(ref)),
-    });
+    }));
     const problem = checkStoredDoc(ready);
     return problem ? none(problem.reason, problem.at) : { doc: ready, reason: null, at: null };
   };
@@ -148,12 +157,13 @@ function createRecipePreparer({ catalogPath, isAllowed, transcodeToJpeg, version
 function register({ ipcMain, catalog, commands, services, heldOriginals, media, transcodeToJpeg, getUserDataPath }) {
   const { versionOf } = heldOriginals;
   const personalLogos = () => personalLogosIn(getUserDataPath());
+  const luts = () => services.luts;
   const prepareEditRecipe = withCatalog(catalog.state, () => ({ doc: null, reason: "no_library", at: "" }), createRecipePreparer({
     catalogPath: catalog.path, isAllowed: media.isAllowedMediaPathLoaded, transcodeToJpeg, versionOf,
-    renditionInfo: services.renditionInfo, personalLogos,
+    renditionInfo: services.renditionInfo, personalLogos, luts,
   }));
   const getEditRecipe = withCatalog(catalog.state, null, createRecipeReader({
-    commands, catalogPath: catalog.path, versionOf, luts: () => services.luts, personalLogos,
+    commands, catalogPath: catalog.path, versionOf, luts, personalLogos,
   }));
 
   ipcMain.handle("workspace:prepare-edit-recipe", (_event, request) => prepareEditRecipe(request));

@@ -30,6 +30,7 @@ import { isUserTemplate } from "./editor/frameUserTemplates";
 import { templateName } from "./editor/layers/layerLabels";
 import { orientationOf, rotateArtboard, setExportScale } from "./editor/doc/artboardCommands";
 import { pinnedShift } from "./editor/doc/boxes";
+import { holdBlobs } from "./editor/doc/blobStore";
 import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, placedOf, setMockup as withMockup } from "./editor/doc/frameCommands";
@@ -114,6 +115,7 @@ import { LayerScope, keyPressesControl, keyboardFocused, ownsKeys, useLayer } fr
 import { bool, oneOf, readPref, text, writePref } from "../utils/prefs";
 import { matchShortcut } from "../shortcuts/store";
 import { geometryFromLegacy, mirrorGeometry, turnGeometry } from "../../shared/editGeometry.mjs";
+import { renditionOf } from "../../shared/editRecipe.mjs";
 import { enterAction, shouldIgnoreKey } from "./editor/keys";
 import {
   PANEL_WIDTH,
@@ -353,7 +355,7 @@ export default function EditorOverlay({
   // the tool is opened on a RAW, that render stands in for the picture.
   const lutSource = useLutSource({ open, active: tool === "lut", item: source, isRaw, available: lutAvailable });
   const sourcePath = awaitingSource ? null : (isRaw
-    ? (lutSource.sourceOverride || rawEditSource || rawHdPath || source?.image_preview_path || source?.preview_path)
+    ? (lutSource.sourceOverride || rawEditSource?.path || rawHdPath || source?.image_preview_path || source?.preview_path)
     : source?.image_path) || source?.image_preview_path || source?.raw_preview_path || null;
   // Once the photo is overwritten its pixels are read from the copy held of it
   // as it was (pixelPath). sourcePath goes on saying which picture is open: that
@@ -678,6 +680,14 @@ export default function EditorOverlay({
   function editedPhoto() {
     const { width, height } = getSourceDimensions(sourceImage);
     return { s1: { w: width, h: height }, source: { assetId: source?.asset_id ?? null, path: originPath } };
+  }
+
+  // Which picture of it that is, and which version of its own file (a RAW's: the RAW) the
+  // picture is of: what a saved edit knows its photo by (the recipe's source).
+  function editedRendition() {
+    if (!isRaw) return { rendition: renditionOf({ path: originPath }), version: sourceVersion };
+    const neutral = !!lutSource.sourceOverride;
+    return { rendition: renditionOf({ neutral, full: !!rawEditSource?.full }), version: (neutral ? lutSource.version : rawEditSource?.version) ?? null };
   }
 
   // Once there is a photo and a stage to put it on, what it opens with is recorded,
@@ -1025,7 +1035,8 @@ export default function EditorOverlay({
 
   // Save / export pipeline (render/saveDocument.js). buildSave gives the document as it
   // is when a save asks for it, of the refs, laid out as the preview has it, and the
-  // photo, its depth and the pictures it is drawn with as they are rendered; savedEdit
+  // photo, its depth and the pictures it is drawn with as they are rendered, its pixels
+  // held for as long as the save has them; savedEdit
   // what of the same edit goes into the file, which Overwrite tells a change by. The
   // hook reads both through refs, for the latter of the latest render. What the result
   // is a version of is originPath: for a RAW that is the RAW, not the preview the
@@ -1038,7 +1049,7 @@ export default function EditorOverlay({
       env: {
         layout: layoutRef.current,
         depth: { [sid]: depthField },
-        blobs,
+        blobs: holdBlobs(blobs, boardOf(doc).children),
         pictures: layerDrawer(stickerImageCache),
         grade: lutTool.grader,
         measure: layoutMeasureRef.current,
@@ -1046,7 +1057,7 @@ export default function EditorOverlay({
         // layout.pictureShapeOf): what is off the artboard by it.
         pictureSize: layoutEnvRef.current?.pictureSize,
       },
-      photo: { sid, picture: sourceImage, pixelPath },
+      photo: { sid, picture: sourceImage, pixelPath, ...editedRendition() },
     };
   };
   // The size it is saved at as it is saved (renderPlan.savedScaleOf), of the picture of the

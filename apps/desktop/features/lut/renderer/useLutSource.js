@@ -7,6 +7,7 @@
 //   sourceOverride  the render's path once made, for the editor to show in
 //                   place of the RAW's preview; null until then and for
 //                   anything that is not a RAW
+//   version         which version of the RAW that render is of
 //   rendering       the render asked for and not back yet (a couple of
 //                   seconds): the picture on screen is still the camera's
 //                   JPEG, about to be replaced
@@ -36,5 +37,5 @@ export function useLutSource({ open, active, item, isRaw, available }) {
     : neutralRaw?.path ? (neutralRaw.renderer === "libraw" ? "libraw" : "apple")
     : rendering ? "rendering"
     : "embedded";
-  return { sourceOverride, rendering, base };
+  return { sourceOverride, version: neutralRaw?.version ?? null, rendering, base };
 }

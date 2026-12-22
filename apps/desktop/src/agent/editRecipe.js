@@ -12,6 +12,7 @@ import { getSourceDimensions } from "../components/editor/render/canvasHelpers";
 import { layerDrawer, loadLayerFonts } from "../components/editor/render/drawLayers";
 import { saveDocument } from "../components/editor/render/saveDocument";
 import { measureTextWidthDOM } from "../components/editor/textState";
+import { recipeOfAgent } from "./savedRecipe";
 
 // add_text uses the upright photo's height for its font, and whole pixels
 // for the stroke. Convert once, after decoding (EXIF can swap the axes).
@@ -64,7 +65,8 @@ export function recipeDocument(recipe, { s1, source = null, measure, stickers = 
  * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, savePath,
  *   geometry, canvas, layers (or add_text's textOverlay), quality }. pixelPath: the file the photo's pixels are read
  *   from (a RAW's rendition, electron/rawEditSource.js editSourceFor); originPath: the
- *   asset's own file, the one the result is a version of and whose EXIF it has
+ *   asset's own file, the one the result is a version of and whose EXIF it has;
+ *   source, version: what pixelPath is of it, for the recipe (savedRecipe.js)
  * @param {object} options
  *   picture: pixelPath's picture, loaded; loadImage(path) → a sticker's picture, loaded
  *   measure: a text's width (a new createMeasure of the DOM's by default: one save's
@@ -96,5 +98,5 @@ export async function saveRecipe(payload, { picture, loadImage, measure = create
     pictures: layerDrawer(stickers),
     measure,
     ...(api ? { api } : null),
-  }, { savePath, originPath, metadataPath: originPath, register: "required", quality });
+  }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), quality });
 }
