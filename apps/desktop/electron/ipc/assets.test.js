@@ -19,13 +19,11 @@ test("a saved file is registered with what it is made of, and with its recipe, n
   await call(file, null, { collageSourceIds: ["x"], editRecipe: null });
   await call(file, "/photos/a.jpg");
   await call(file, null, null);
-  await call(file, null, ["x", "y"]); // how the collage gives them
   assert.deepEqual(told, [
     { imagePath: file, originPath: "/photos/a.jpg", collageSourceIds: undefined, editRecipe: recipe },
     { imagePath: file, originPath: null, collageSourceIds: ["x"], editRecipe: null },
     { imagePath: file, originPath: "/photos/a.jpg", collageSourceIds: undefined, editRecipe: undefined },
     { imagePath: file, originPath: null, collageSourceIds: undefined, editRecipe: undefined },
-    { imagePath: file, originPath: null, collageSourceIds: ["x", "y"], editRecipe: undefined },
   ]);
   assert.deepEqual(new Set(allowed), new Set([path.dirname(file)]));
   assert.equal(await call(null), null);

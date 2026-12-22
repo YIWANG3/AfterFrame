@@ -202,12 +202,12 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     return true;
   });
 
-  // options: { collageSourceIds, editRecipe } (commands.quickRegister); a list is the first.
+  // options: { collageSourceIds, editRecipe } (commands.quickRegister).
   ipcMain.handle("workspace:quick-register", async (_event, imagePath, originPath, options) => {
     if (!imagePath) return null;
     // The renderer will media:// this file right after registering it.
     addAllowedMediaDir(path.dirname(imagePath));
-    const { collageSourceIds, editRecipe } = Array.isArray(options) ? { collageSourceIds: options } : options ?? {};
+    const { collageSourceIds, editRecipe } = options ?? {};
     return await commands.quickRegister({ imagePath, originPath, collageSourceIds, editRecipe });
   });
 
