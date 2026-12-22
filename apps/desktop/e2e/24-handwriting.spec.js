@@ -2,7 +2,7 @@
 // modal → run-text-image-job (sidecar renders text locally) → luminance matte
 // → colorize → sticker layer on the canvas. No network, no API keys. Then its colour
 // picked again, which waits for the generation to be read: what is done to the layers
-// meanwhile stays. And where it lands, with margins.
+// meanwhile stays. And where it lands, with margins, and how large it is in one.
 
 const path = require("node:path");
 const fs = require("node:fs");
@@ -99,6 +99,8 @@ const inkOf = (window, id) => window.evaluate(async (given) => {
   return `#${hex(data[at])}${hex(data[at + 1])}${hex(data[at + 2])}`;
 }, id);
 
+const hitBoxOf = (window, id) => window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+
 // How many of the stage's pixels in a layer's hit box are of a colour ("#rrggbb", within 40
 // on each channel): the ink the layer canvas drew there.
 async function inkOnStage(app, window, id, color) {
@@ -106,7 +108,7 @@ async function inkOnStage(app, window, id, color) {
   await expect.poll(async () => (await window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.settled)) ?? true).toBe(true);
   const view = window.locator("[data-editor-viewport='true']");
   const at = await view.boundingBox();
-  const hit = await window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+  const hit = await hitBoxOf(window, id);
   const { data, info } = await sharp(await captureElement(app, window, view)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const k = info.width / at.width;
   const want = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -124,6 +126,26 @@ const placeOf = async (window, id) => {
   const { x, y } = (await state(window)).layers.find((l) => l.id === id);
   return { x, y };
 };
+
+// How large a selected sticker is, wherever that is said: the size field (%), its hit box
+// and where the stage draws its picture (css px).
+async function sizesOf(window, id) {
+  await rendered(window);
+  await expect.poll(() => window.evaluate(() => window.__afterframeTest.getLayerCanvas()?.settled)).toBe(true);
+  const { width: w, height: h } = await hitBoxOf(window, id);
+  const drawn = await window.evaluate((given) => window.__afterframeTest.getLayerCanvas().nodes.find((node) => node.id === given).box, id);
+  return { field: Number(await sizeField(window).inputValue()), hit: [w, h], drawn: [drawn.width, drawn.height] };
+}
+const sizeField = (window) => window.locator('[data-editor-section="Transform"] input[type="range"]').first();
+
+// Within a css px, which is what a box's edges on whole px of the screen can leave.
+function expectSizes(now, then, what, k = 1) {
+  for (const key of ["hit", "drawn"]) {
+    for (const [i, side] of ["width", "height"].entries()) {
+      expect(Math.abs(now[key][i] - then[key][i] * k), `${what}: the ${key} box's ${side}, ${now[key][i]} for ${then[key][i] * k}`).toBeLessThan(1);
+    }
+  }
+}
 
 // Drags a layer by the middle of it, by a part of the output.
 async function dragLayer(window, id, dx, dy) {
@@ -268,6 +290,59 @@ test.describe("AI handwriting sticker (mock provider)", () => {
     expect(shown(sticker).y).toBeCloseTo(0.5, 9);
     expect(shown(text).x).toBeCloseTo(0.5, 9);
     expect(shown(text).y).toBeCloseTo(0.5 / 1.3, 9);
+    await expectSoundDocument(window);
+  });
+
+  // Issue 615's M3. One character's ink is about as wide as high, the picture it was
+  // generated as three times as wide: laid out by its ink until that was read, and by that
+  // from then on, it grew as it was dropped here, from 8 % to 68 %.
+  test("dropped into the margin it stays as large as it was, there and back", async () => {
+    const id = await addHandwriting(window, "永");
+    await sizeField(window).fill("8");
+    await expect.poll(async () => (await state(window)).layers.find((l) => l.id === id).scale).toBeCloseTo(0.08, 9);
+    const { naturalWidth, naturalHeight } = (await state(window)).layers.find((l) => l.id === id);
+    expect(naturalWidth / naturalHeight, "one character's ink").toBeLessThan(1.5);
+    const onPhoto = await sizesOf(window, id);
+    expect(onPhoto.field).toBe(8);
+    expect(onPhoto.hit[0] / onPhoto.hit[1], "the hit box is the ink's shape").toBeCloseTo(naturalWidth / naturalHeight, 1);
+
+    // The first thing in a margin: until now nothing was laid out that has a picture. What
+    // the layout reads is waited for (waitForRender), and what the stage draws meanwhile
+    // is traced: each compose's size of it.
+    expect((await state(window)).artboardLayers).toEqual([]);
+    const { sizes } = await window.evaluate(() => window.__afterframeTest.traceLayerCanvas(true));
+    await dragLayer(window, id, 0, 0.385); // to the middle of the margin
+    expect((await state(window)).artboardLayers).toMatchObject([{ id, kind: "own" }]);
+    const dropped = await sizesOf(window, id);
+    const composes = await window.evaluate(() => window.__afterframeTest.traceLayerCanvas(false));
+    expect(dropped.field, "the size field once it is dropped").toBe(8);
+    expectSizes(dropped, onPhoto, "once it is dropped");
+    expect(composes.length).toBeGreaterThan(0);
+    for (const compose of composes) expect(compose.sizes[id], "its size in every picture the stage drew").toBeCloseTo(sizes[id], 6);
+
+    // Resized by its corner it is larger by as much everywhere, and as before undone.
+    const step = (await state(window)).historyIndex;
+    const corner = await window.locator(`[data-editor-layer-wrapper="${id}"] [data-selection-handle="resize"]`).last().boundingBox();
+    const [x, y] = [corner.x + corner.width / 2, corner.y + corner.height / 2];
+    await window.mouse.move(x, y);
+    await window.mouse.down();
+    await window.mouse.move(x + 12, y + 12, { steps: 6 });
+    await window.mouse.up();
+    await expect.poll(async () => (await state(window)).historyIndex).toBe(step + 1);
+    const { scale } = (await state(window)).layers.find((l) => l.id === id);
+    expect(scale).toBeGreaterThan(0.09);
+    const resized = await sizesOf(window, id);
+    expect(resized.field).toBe(Math.round(scale * 100));
+    expectSizes(resized, onPhoto, "resized", scale / 0.08);
+    await undo(window);
+    await expect.poll(async () => (await state(window)).layers.find((l) => l.id === id).scale).toBeCloseTo(0.08, 9);
+    expectSizes(await sizesOf(window, id), onPhoto, "the resize undone");
+
+    await dragLayer(window, id, 0, -0.6);
+    expect((await state(window)).artboardLayers, "back on the photo").toEqual([]);
+    const back = await sizesOf(window, id);
+    expect(back.field).toBe(8);
+    expectSizes(back, onPhoto, "back on the photo");
     await expectSoundDocument(window);
   });
 });
