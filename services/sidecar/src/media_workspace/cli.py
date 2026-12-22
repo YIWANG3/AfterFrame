@@ -468,20 +468,6 @@ def build_parser() -> argparse.ArgumentParser:
     quick_reg.add_argument("--origin-path", type=Path, default=None)
     quick_reg.add_argument("--collage-source-ids", nargs="*", default=None)
 
-    add_text_p = subparsers.add_parser("add-text", parents=[common])
-    add_text_p.add_argument("--asset-id", required=True)
-    add_text_p.add_argument("--text", required=True)
-    add_text_p.add_argument("--x", type=float, default=0.5, help="Normalized center x of the text block (0-1)")
-    add_text_p.add_argument("--y", type=float, default=0.9, help="Normalized center y of the text block (0-1)")
-    add_text_p.add_argument("--size", type=float, default=0.05, help="Font height as a fraction of image height")
-    add_text_p.add_argument("--color", default="#FFFFFF")
-    add_text_p.add_argument("--stroke-color", default="#000000")
-    add_text_p.add_argument("--stroke-width", type=int, default=None)
-    add_text_p.add_argument("--opacity", type=float, default=1.0)
-    add_text_p.add_argument("--align", choices=["left", "center", "right"], default="center")
-    add_text_p.add_argument("--font-path", default=None)
-    add_text_p.add_argument("--output", type=Path, default=None, help="Render to this path only — no catalog registration (preview mode)")
-
     subparsers.add_parser("serve", parents=[common], help="Resident mode: line-delimited JSON requests on stdin")
 
     export_assets_p = subparsers.add_parser("export-assets", parents=[common])
@@ -2293,28 +2279,6 @@ def _cmd_quick_register(args, connection, catalog, parser):
     return 0
 
 
-def _cmd_add_text(args, connection, catalog, parser):
-    from .derived import create_derived_text
-    payload = create_derived_text(
-        connection,
-        catalog,
-        args.asset_id,
-        output=args.output,
-        text=args.text,
-        x=args.x,
-        y=args.y,
-        size=args.size,
-        color=args.color,
-        stroke_color=args.stroke_color,
-        stroke_width=args.stroke_width,
-        opacity=args.opacity,
-        align=args.align,
-        font_path=args.font_path,
-    )
-    print(json.dumps(payload))
-    return 0
-
-
 def _cmd_export_assets(args, connection, catalog, parser):
     from .derived import export_assets_to_dir
     payload = export_assets_to_dir(
@@ -2706,7 +2670,6 @@ COMMAND_HANDLERS = {
     "reject-match": _cmd_reject_match,
     "list-repaint-history": _cmd_list_repaint_history,
     "quick-register": _cmd_quick_register,
-    "add-text": _cmd_add_text,
     "export-assets": _cmd_export_assets,
     "verify-assets": _cmd_verify_assets,
     "relink-asset": _cmd_relink_asset,

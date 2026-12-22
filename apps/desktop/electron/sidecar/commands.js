@@ -687,22 +687,6 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv);
     },
 
-    // Pillow-rendered text overlay → derived version (the one renderer-
-    // independent compositor in the sidecar). Coordinates are normalized 0-1.
-    addText({ assetId, text, x, y, size, color, strokeColor, strokeWidth, opacity, align, fontPath } = {}) {
-      const argv = ["add-text", "--asset-id", String(assetId), "--text", String(text)];
-      if (x != null) argv.push("--x", String(x));
-      if (y != null) argv.push("--y", String(y));
-      if (size != null) argv.push("--size", String(size));
-      if (color) argv.push("--color", String(color));
-      if (strokeColor) argv.push("--stroke-color", String(strokeColor));
-      if (strokeWidth != null) argv.push("--stroke-width", String(strokeWidth));
-      if (opacity != null) argv.push("--opacity", String(opacity));
-      if (align) argv.push("--align", String(align));
-      if (fontPath) argv.push("--font-path", String(fontPath));
-      return callJson(argv);
-    },
-
     listRepaintHistory(assetPath) {
       return callJson(["list-repaint-history", "--asset-path", String(assetPath)]).then((rows) => rows || []);
     },

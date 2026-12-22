@@ -10,14 +10,12 @@
 from __future__ import annotations
 
 import json
-import ntpath
-import os
 import shutil
 import sys
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageOps
 
 from . import formats
 from .catalog import CatalogPaths
@@ -36,8 +34,8 @@ from .models import MatchDecision
 from .preview_service import PreviewService, preview_shape
 from .reverse_lookup import resolve_image
 
-# Formats Pillow reads well enough to be the source of a text overlay or an export
-# (the registry's export_source rows), and what they can be written as.
+# Formats Pillow reads well enough to be the source of an export (the registry's
+# export_source rows), and what they can be written as.
 SUPPORTED_IMAGE_EXTS = formats.EXPORT_SOURCE_EXTENSIONS
 EXT_BY_FORMAT = {name: spec.extension for name, spec in formats.EXPORT_FORMATS.items()}
 
@@ -288,130 +286,6 @@ def _asset_canonical_path(connection, asset_id: str) -> tuple[str, Path]:
     if not path.exists():
         raise ValueError(f"source file missing on disk: {path}")
     return row["stem"], path
-
-
-# Default font chain per platform: CJK-capable faces first so Chinese captions
-# just work, then a Latin face every install of that system has.
-FONT_CANDIDATES = {
-    "darwin": [
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ],
-    # Microsoft YaHei, SimHei, SimSun; under %WINDIR%\Fonts (default_fonts).
-    "win32": ["msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc", "segoeui.ttf", "arial.ttf"],
-    "linux": [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ],
-}
-
-
-def default_fonts(platform: str = sys.platform, environ: dict[str, str] | None = None) -> list[str]:
-    """The fonts text overlays try, in order, when the caller names none."""
-    if platform == "win32":
-        fonts_dir = ntpath.join((environ if environ is not None else os.environ).get("WINDIR", "C:\\Windows"), "Fonts")
-        return [ntpath.join(fonts_dir, name) for name in FONT_CANDIDATES["win32"]]
-    return FONT_CANDIDATES.get(platform, FONT_CANDIDATES["linux"])
-
-
-def _resolve_font(font_path: str | None, size: int) -> ImageFont.FreeTypeFont:
-    candidates = [font_path] if font_path else default_fonts()
-    for candidate in candidates:
-        if candidate and Path(candidate).exists():
-            try:
-                return ImageFont.truetype(candidate, size)
-            except OSError:
-                continue
-    raise ValueError("no usable font found; pass --font-path")
-
-
-def _rgba(color: str, opacity: float) -> tuple[int, int, int, int]:
-    rgb = ImageColor.getrgb(color)
-    alpha = round(255 * max(0.0, min(1.0, opacity)))
-    if len(rgb) == 4:
-        alpha = round(rgb[3] * max(0.0, min(1.0, opacity)))
-        rgb = rgb[:3]
-    return (*rgb, alpha)
-
-
-def render_text_overlay(
-    src: Path,
-    dest: Path,
-    *,
-    text: str,
-    x: float = 0.5,
-    y: float = 0.9,
-    size: float = 0.05,
-    color: str = "#FFFFFF",
-    stroke_color: str | None = "#000000",
-    stroke_width: int | None = None,
-    opacity: float = 1.0,
-    align: str = "center",
-    font_path: str | None = None,
-    quality: int = 95,
-) -> dict:
-    """Draw text onto a copy of the image. (x, y) are normalized 0-1 coords of
-    the text block CENTER; size is the font height as a fraction of image
-    height. Returns the drawn geometry so callers can reason about placement.
-    """
-    if not text or not text.strip():
-        raise ValueError("text is empty")
-    with Image.open(src) as source:
-        im = ImageOps.exif_transpose(source)
-        exif_bytes = im.info.get("exif")
-        base = im.convert("RGBA")
-        overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
-        font_size = max(8, round(size * base.height))
-        font = _resolve_font(font_path, font_size)
-        stroke = stroke_width if stroke_width is not None else max(1, round(font_size * 0.05))
-        if not stroke_color:
-            stroke = 0
-        # Anchor manually via bbox — multiline anchor support varies by Pillow.
-        bbox = draw.multiline_textbbox((0, 0), text, font=font, stroke_width=stroke, align=align)
-        text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        px = round(x * base.width - text_w / 2 - bbox[0])
-        py = round(y * base.height - text_h / 2 - bbox[1])
-        draw.multiline_text(
-            (px, py),
-            text,
-            font=font,
-            fill=_rgba(color, opacity),
-            align=align,
-            stroke_width=stroke,
-            stroke_fill=_rgba(stroke_color, opacity) if stroke and stroke_color else None,
-        )
-        out = Image.alpha_composite(base, overlay)
-        if dest.suffix.lower() in (".jpg", ".jpeg"):
-            out = out.convert("RGB")
-        _save_image(out, dest, exif_bytes=exif_bytes, quality=quality)
-        return {
-            "width": out.width,
-            "height": out.height,
-            "font_size": font_size,
-            "text_box": [px + bbox[0], py + bbox[1], px + bbox[0] + text_w, py + bbox[1] + text_h],
-        }
-
-
-def create_derived_text(connection, catalog: CatalogPaths, asset_id: str, output: Path | None = None, **opts) -> dict:
-    """Render text onto an asset. With output: render only (preview, no catalog
-    writes). Without: write into derived/ and register as a derived version.
-    """
-    stem, src = _asset_canonical_path(connection, asset_id)
-    if src.suffix.lower() not in SUPPORTED_IMAGE_EXTS:
-        raise ValueError(f"unsupported source format for text overlay: {src.suffix}")
-    if output is not None:
-        info = render_text_overlay(src, output, **opts)
-        return {"path": str(output), "registered": False, **info}
-    dest = catalog.derived_dir / f"{stem}_text_{uuid4().hex[:8]}{src.suffix.lower()}"
-    info = render_text_overlay(src, dest, **opts)
-    payload = register_image_file(connection, catalog, dest, origin_path=src)
-    payload.update(source_asset_id=asset_id, registered=True, **info)
-    return payload
 
 
 def _unique_dest(dest_dir: Path, stem: str, suffix: str) -> Path:
