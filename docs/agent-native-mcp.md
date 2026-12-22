@@ -30,7 +30,7 @@
 > - 没有应用窗口时 `add_text` 报错，不再用 sidecar 的 Pillow 和系统字体画一张（【行为变】）。那套画法连同 Python CLI 的 `add-text` 一起删了，文字只剩编辑器一种画法。
 > - `edit_asset`、`apply_frame`、`render_collage` 没有窗口时本来就报错，现在一上来就报：以前 `edit_asset` 先把 RAW 渲染完（几秒）、`render_collage` 先生成 RAW 的 HD 预览才说。`apply_frame` 和 `render_collage` 以前给每张照片、每一页各一条同样的错误，现在整个调用是一条错误（`isError`）。
 > - 默认质量 92、质量的检查和配方的拒绝理由在 `shared/saveQuality.mjs` 一处，主进程、MCP 和渲染端共用，`electron/mcp/tools/render.js` 里不再有自己的一份。
-> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成时间加 5 位随机数，三位一组，如 `IMG_1_edit_179_795_723_348_876_330.jpg`（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。时间在前，按名字排就是出图的先后；三位一组，`find_by_list` 找四位以上的文件编号时不会撞上；只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`crop_assets` 的 `ratio` 模式还是 `_crop_`（以前是 `_crop4x3_<8 位随机码>`）：原图移出图库再加回来时，sidecar 靠它把裁剪放回原图下面。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
+> - `edit_asset`、`crop_assets`、`apply_frame`、`render_collage` 的文件名结尾从毫秒时间换成时间加 5 位随机数，两位一组，如 `IMG_1_edit_17_97_95_72_33_48_87_63_30.jpg`（`electron/mcp/tools/shared.js` 的 `nameSuffix`）：同一毫秒里的两个调用以前同名，后一个盖掉前一个。时间在前，同一种工具出的按名字排就是先后顺序；两位一组，按清单找图（三位起）不会撞上；只用数字，因为 sidecar 按文件名找 RAW 时会去掉 `_edit_` 后面的数字（`metadata.py` 的 `stem_key`），带字母就找不到了。`crop_assets` 的 `ratio` 模式还是 `_crop_`（以前是 `_crop4x3_<8 位随机码>`）：原图移出图库再加回来时，sidecar 靠它把裁剪放回原图下面。RAW 的除外，是 `_edit_`：它自己是一组的第一张，叫 `_crop_` 会被放到别处同名的 JPG 下面。`add_text` 和 `repaint_asset` 本来就是随机码，没变。
 
 > 状态：2026-12-18 R5（`feat/r5-layer-canvas`，#625，docs/edit-document.md 第 11 节 R5）改了编辑器画字的方法，编辑器画出来的字都跟着变（【输出变】，同一份参数再出一次和上次不一样，已经存下的文件不变）：
 >

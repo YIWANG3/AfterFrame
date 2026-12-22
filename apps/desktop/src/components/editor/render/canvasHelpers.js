@@ -350,11 +350,11 @@ export function buildTransformedCanvas(source, width, height, rotationDeg, flipX
 // is passed is the render plan's cut (renderPlan.js: cutOf, or pictureCutOf for a
 // preview or a sharp raster), a whole number of pixels wide and high. Without an
 // angle it starts on whole pixels; with one its centre is the point the main
-// process turns the photo about, up to about 2 px off the crop box's. It is
-// issued as calls, not as that matrix: ctx.rotate works in float32, so
-// setTransform with Math.cos / Math.sin, or with the box's origin folded into the
-// translation, resamples a straightened photo to slightly different pixels.
-// `attrs`: the canvas's context options (IN_MEMORY).
+// process turns the photo about, up to about 2 px off the crop box's, or the crop
+// box's own where that goes out past the photo. It is issued as calls, not as that
+// matrix: ctx.rotate works in float32, so setTransform with Math.cos / Math.sin, or
+// with the box's origin folded into the translation, resamples a straightened
+// photo to slightly different pixels. `attrs`: the canvas's context options (IN_MEMORY).
 export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   const w = Math.max(1, Math.round(rect.width));
   const h = Math.max(1, Math.round(rect.height));

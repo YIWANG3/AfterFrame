@@ -15,6 +15,6 @@ test("names sort in the order they were made, never the same one, whatever the c
   assert.equal(new Set(names).size, names.length);
 });
 
-test("digits in threes: a RAW is found by the name before them, and a client's number is not in them", () => {
-  for (let i = 0; i < 200; i += 1) assert.match(nameSuffix(), /^\d{3}(_\d{3}){5}$/);
+test("digits in twos: a RAW is found by the name before them, and a client's number is not in them", () => {
+  for (let i = 0; i < 200; i += 1) assert.match(nameSuffix(), /^\d{2}(_\d{2}){8}$/);
 });

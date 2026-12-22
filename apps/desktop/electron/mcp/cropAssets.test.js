@@ -429,7 +429,7 @@ test("a ratio is cut as a rect is, the way up the photo shows, at quality 95", a
     const result = await cropOne(id, { ratio: "1:1", gravity });
     assert.deepEqual([result.width, result.height, result.source], [399, 399, "original"], label);
     // "_crop" is what the sidecar knows a ratio's by (tests/test_derived.py).
-    assert.match(path.basename(result.path), new RegExp(`_crop(_\\d{3}){6}\\.${id}$`), label);
+    assert.match(path.basename(result.path), new RegExp(`_crop(_\\d{2}){9}\\.${id}$`), label);
     assert.equal(calls.saves.at(-1).quality, 95);
     assert.deepEqual(calls.registered.at(-1), { imagePath: result.path, originPath: photos[id] });
     const image = await readPixels(result.path);
@@ -451,7 +451,7 @@ test("two crops of a photo in one millisecond are two files", async (t) => {
   photos.a = await writePhoto(path.join(dir, "IMG_1.jpg"), { width: 60, height: 40, pixel: quarters(60, 40) });
   t.mock.method(Date, "now", () => 1_766_361_600_000);
   const [left, all] = await Promise.all([cropOne("a", { rect: { x: 0, y: 0, w: 0.5, h: 1 } }), cropOne("a", { quarter_turns: 1 })]);
-  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit(_\d{3}){6}\.jpg$/);
+  for (const { path: file } of [left, all]) assert.match(path.basename(file), /^IMG_1_edit(_\d{2}){9}\.jpg$/);
   assert.notEqual(left.path, all.path);
   assert.deepEqual([left.width, left.height, all.width, all.height], [30, 40, 40, 60]);
 });
@@ -466,6 +466,8 @@ test("a ratio of a RAW is of the picture the editor edits it from", async (t) =>
   const result = await cropOne("raw", { ratio: "2:1", gravity: "bottom" });
   assert.deepEqual([result.width, result.height, result.source], [400, 200, "hd"]);
   assert.equal(calls.registered[0].originPath, file);
+  // Not "_crop": the sidecar would put it under any JPEG of the RAW's name (repair_resource_sets).
+  assert.match(path.basename(result.path), /^a_edit(_\d{2}){9}\.jpg$/);
 });
 
 test("arguments that are wrong for every photo are refused before one is read; a rect may miss one photo", async (t) => {

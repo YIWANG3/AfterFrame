@@ -78,7 +78,7 @@ class RegisterVersionTest(unittest.TestCase):
             _write_jpeg(source)
             first = register_image_file(connection, catalog, source)
             # The name crop_assets gives a ratio's (electron/mcp/tools/assets.js).
-            crop = catalog.derived_dir / "shot_1234_crop_179_795_723_348_870_345.jpg"
+            crop = catalog.derived_dir / "shot_1234_crop_17_97_95_72_33_48_87_03_45.jpg"
             _write_jpeg(crop, 480, 480)
             derived = register_image_file(connection, catalog, crop, origin_path=source)
 

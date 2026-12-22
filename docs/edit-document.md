@@ -975,7 +975,7 @@ createDerivedStore({ maxEntries, maxBytes, bytesOf }) => {
 | 图内叠加模板和派生底色上的模板文字的黑白（`frameRender` 的 `sampleLuminance`） | 画板合成的底：底色、插槽图片的 plain、模板 scrim，不含文字（`doc/sampledBoard.js` 说画什么，`render/sampleBase.js` 在 worker 里读；排版里由 `env.sampleBase` 给，没有时当白字）。取样位置用模板给的位置，拖过也不变（7.3） |
 | 机模「叠放」布局的显示屏（Ref）、模板缩略图、切片缩略图 | 图片组的渲染（R4 时叠放的显示屏仍是 plain，6.3；模板缩略图从小尺寸的 plain 画、照片上的节点和深度另加，5.7；切片缩略图从拆图的舞台图切，8.9） |
 
-R4 起（C6）plain 就是计划的 `{ kind: "layer", stage: "plain", tier }` 目标（`render/plainLayer.js` 的 `plainLayerPlan`、`drawPlainLayer`，`state/usePlainLayer.js` 给 `{ key, ready, draw, palette }`，取代 R4 之前的 `usePlainPreview`、`render/plainPreview.js`）：只有预览档，从转过的整张预览按裁剪和角度切，不经矩阵重采样。切哪一块 RC1 起是文件的那一块换算到预览上（`renderPlan.pictureCutOf`）：R4 钉在 `previewContentRect` 上，拉直时和文件差 ≤ 1.449 个预览像素，不拉直的也会差 1 个（【预览变】：拉直时一般挪不到 1 个预览像素，照片不比预览大时最多量到 2.3；不拉直的大图约三成起或止差 1 个，个别差 2 个）。谁读它：
+R4 起（C6）plain 就是计划的 `{ kind: "layer", stage: "plain", tier }` 目标（`render/plainLayer.js` 的 `plainLayerPlan`、`drawPlainLayer`，`state/usePlainLayer.js` 给 `{ key, ready, draw, palette }`，取代 R4 之前的 `usePlainPreview`、`render/plainPreview.js`）：只有预览档，从转过的整张预览按裁剪和角度切，不经矩阵重采样。切哪一块 RC1 起是文件的那一块换算到预览上（`renderPlan.pictureCutOf`）：R4 钉在 `previewContentRect` 上，和文件差一点（【预览变】：拉直时一般挪不到 1 个预览像素，照片不比预览大时最多量到 2.3；不拉直的大图约三成起或止差 1 个，个别差 2 个）。谁读它：
 - 排版取样（`useLayoutEnv` 的 `sampleBase`）、照片行小图（`layers/PhotoThumb.jsx`）、模板缩略图的底图（`useFrameTool`）：`plain.draw()`，键是 `plain.key`。
 - 照片上放的 logo、文字的黑白（`useLayoutEnv` 的 `photoLight(geom, { limit, isWanted })` → `render/sampleBase.js` 的 `photoLight`）：在取样的 worker 里读，等这张图按当前的 LUT 调好色再读，从来不用上一次编辑的值；没有东西排版时也读（编辑器开着就行）；限期内读不到当成浅色（同 R4 之前）。
 - 色板（取色底色）：两份取样，强度 0 和 1（有 LUT 时），各画成一张 plain、在 worker 里读回（`inMemoryCopy`）、`frameBackdrop.paletteSampleOf` 归成颜色，`paletteOfSamples(base, graded, strength)` 按强度混：拖 LUT 强度一次也不读回。只读预览档，清晰档到了也不换颜色（乙 1）。`PlanCanvas` 在取样读回来之前不画取色底色（留着上一帧，`data-frame-background` 那时不写），拆图的舞台图也等它。两份取样各按它是什么记（照片和裁切；调过的那份另带 LUT 的 id 和修订号），留最近六份：按住对比、强度拉过 0 再回来都不重读。裁切一直在变（拖裁剪框、拉直，底色是照片取色时）停下 150 ms 才读，不是每一步都读；单独的一步（撤销）、换图、换 LUT 立刻读。只等最近 150 ms 里变过的裁切：拖完放着、过一会儿才要颜色（先裁剪，再开边框工具或属性、选照片取色）立刻读（3a643cac；之前拖过一次以后，那个裁切再要颜色总晚 150 ms）。裁剪工具里舞台没有边框，所以拖的时候没有谁在等它（R4 第二轮审阅后）。
@@ -2261,11 +2261,11 @@ recipe 只存在目录里（13.3 第 19 项）：不写进导出的图片（不�
 - 第一个 PR（几何收口，`fix/rc1-geometry`），做完的：
   - 裁剪取整一处（MD-5、MD-11、MD-13、CR-3）：主进程切的每个文件都是 `sharpLattice`；渲染端预览、画布、文件切同一块（4.8、5.6、6.5）；裁剪占照片多大只有 `shared/editGeometry.mjs` 的 `cropExtent` 一个函数，手势、`cropFits`、`leastExtent` 各带自己的余量；适配视图用的留白是排版的（`layout`），不再自己按预览像素算。
   - `crop_assets` 三种模式一条路，在主进程（9.5）；sidecar 的 `create-derived` 删了。
-  - Agent 裁到照片外面的框（`overflow`）在编辑器里改别的东西时留得住，以前一改就丢，画也被挪回照片里。转向、镜像也留着，转回来还是原来那一块。拖裁剪框、换比例、拉直、缩放滑杆才收回来。
+  - Agent 裁到照片外面的框（`overflow`）在编辑器里改别的东西时留得住，以前一改就丢，画也被挪回照片里。转向、镜像也留着，转回来还是原来那一块。拖裁剪框、换比例、拉直、缩放滑杆、触控板平移才收回来。
   - 手写字按墨迹的形状排版（3.7，MD-22、N45，#615 里手写字的那一半）。
   - 没有窗口时 `add_text` 报错，sidecar 的 Pillow 画法和 `add-text` 删了（MH-23、MD-8）。
   - 默认质量、质量的检查、配方的拒绝理由在 `shared/saveQuality.mjs`（MD-15、MD-18）。
-  - Agent 出的文件名结尾是时间加 5 位随机数，三位一组（`_edit_179_795_723_348_876_330`），不再只是毫秒时间：同一毫秒的两个调用以前互相覆盖。按名字排还是出图的先后；没有四位连着的数字，按客户的文件编号找图不会撞上。
+  - Agent 出的文件名结尾是时间加 5 位随机数，两位一组（`_edit_17_97_95_72_33_48_87_63_30`），不再只是毫秒时间：同一毫秒的两个调用以前互相覆盖。同一种工具出的按名字排还是先后顺序；没有三位连着的数字，按客户的文件编号找图不会撞上。
   - 保存对照（`saveDocument.parity.test.js`）多两行：`K-whole`（Agent 只拉直不裁时，给主进程的裁剪写成整张，切的一样）、`K1-whole`（同样的照片上有文字或留白时，画布绕主进程的那个点转，最多挪 1.4 px）。
 - 第二个 PR（recipe）：下面「文件」「测试」里的其余。
 - 依赖：R2；2026-12-15 审查留下的几项在 R5、T1 之后（手写字的形状 R5 起命中框也读，`cropExtentForAngle`、`getOutputDimensions` 照 T1 挪进 `testing/`，后门的 `loadRecipe` T1 重排过）。

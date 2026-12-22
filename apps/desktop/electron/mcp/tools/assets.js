@@ -226,10 +226,12 @@ module.exports = (ctx) => {
             // The catalog's derived/, as every tool's results — never next to
             // the source (that would litter the user's folders). A ratio's says "crop": by
             // that the sidecar puts it back under its photo where the photo was removed from
-            // the library and added again (resource_sets.py, _infer_origin_stem).
+            // the library and added again (resource_sets.py, _infer_origin_stem). Not a RAW's:
+            // that is never under the RAW, and would go under another photo of its name.
+            const kind = request.ratio && detail.asset_type !== "raw" ? "crop" : "edit";
             const savePath = path.join(
               derivedOutputDir(),
-              `${path.basename(src).replace(/\.[^.]+$/, "")}_${request.ratio ? "crop" : "edit"}_${nameSuffix()}${ext}`,
+              `${path.basename(src).replace(/\.[^.]+$/, "")}_${kind}_${nameSuffix()}${ext}`,
             );
             // A HEIC or PSD is cut from the render the editor works on.
             const saved = await saveGeometry({

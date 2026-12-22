@@ -168,11 +168,11 @@ test("what is made of one photo in one millisecond has names of its own", async 
   ]);
   const names = (rows) => rows.map((row) => path.basename(row.path));
   const all = [names([a, b]), names(framed.results), names(first.results), names(second.results)];
-  for (const name of all[0]) assert.match(name, /^photo_edit(_\d{3}){6}\.jpg$/);
-  for (const name of all[1]) assert.match(name, /^photo_frame(_\d{3}){6}\.jpg$/);
+  for (const name of all[0]) assert.match(name, /^photo_edit(_\d{2}){9}\.jpg$/);
+  for (const name of all[1]) assert.match(name, /^photo_frame(_\d{2}){9}\.jpg$/);
   // The pages of a call are one set: the same number, each its own page.
   for (const [one, two] of [all[2], all[3]]) {
-    assert.match(one, /^collage(_\d{3}){6}_p1\.jpg$/);
+    assert.match(one, /^collage(_\d{2}){9}_p1\.jpg$/);
     assert.equal(two, one.replace("_p1", "_p2"));
   }
   assert.equal(new Set(all.flat()).size, 8);
