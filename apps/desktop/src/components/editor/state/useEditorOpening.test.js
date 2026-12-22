@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ capabilities: null, has: vi.fn(), getEditRecipe: vi.fn(), getAssetDetailById: vi.fn() }));
+vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
+vi.mock("../../../api", () => ({ default: api }));
+
+import fixture from "../../../../shared/fixtures/edit-document.json";
+import { findNode } from "../../../../shared/editDocument.mjs";
+import { createRecipe } from "../../../../shared/editRecipe.mjs";
+import { effectHost } from "../../../testing/effectHost";
+import { useEditorOpening } from "./useEditorOpening";
+
+const FINGERPRINT = { size: 8123456, mtimeMs: 1766361600000, quick: "b".repeat(40) };
+const doc = structuredClone(fixture.framed);
+doc.sources.s1.fingerprint = FINGERPRINT;
+findNode(doc, "k1").node.source = { kind: "asset", sha1: "a".repeat(40), ext: "png" };
+const RECIPE = createRecipe({
+  doc, file: { format: "jpeg", quality: 95, width: 3000, height: 4500, fingerprint: FINGERPRINT, slice: null }, render: { route: "canvas", app: "0.5.32" },
+});
+const SOURCE = { assetId: "s", assetType: "image", path: "/photos/s.jpg", state: "present", version: "v", changed: false };
+const OUTPUT = { path: "/photos/post.jpg", version: "v", changed: false };
+const ANSWER = { assetId: "post", recipe: RECIPE, doc: RECIPE.doc, readOnly: null, output: OUTPUT, source: SOURCE, missing: [], lut: null };
+
+const POST = { asset_id: "post", asset_type: "image", image_path: "/photos/post.jpg" };
+const S = { asset_id: "s", asset_type: "image", image_path: "/photos/s.jpg" };
+const PLAIN = { asset_id: "plain", asset_type: "image", image_path: "/photos/plain.jpg" };
+
+let host;
+let told;
+const open = (item, more = {}) => host.result.open({
+  find: () => item, onOpen: () => told.push("open"), onMissing: () => told.push("missing"), onSay: (says) => told.push(...says.map(({ key }) => key)), ...more,
+});
+const asked = () => [api.getEditRecipe.mock.calls.length, api.getAssetDetailById.mock.calls.length];
+beforeEach(() => {
+  api.has.mockReset().mockReturnValue(true);
+  api.getEditRecipe.mockReset().mockResolvedValue(ANSWER);
+  api.getAssetDetailById.mockReset().mockResolvedValue(S);
+  told = [];
+  host = effectHost(useEditorOpening);
+});
+
+describe("a photo with no recipe", () => {
+  const AS_FILE = { opened: true, editing: "file", reason: null };
+
+  // In the click's own turn, and without a command of the sidecar's.
+  it.each([
+    ["the Inspector shows the detail of", PLAIN, { shownDetail: { ...PLAIN, edit_source: null } }],
+    ["is a detail itself", { ...PLAIN, edit_source: null }, {}],
+    ["is no photo of the library", { image_path: "/photos/plain.jpg" }, {}],
+  ])("that %s opens at once, with nothing asked", async (_, item, more) => {
+    const opening = open(item, more);
+    expect(host.result.editing).toEqual({ item, source: undefined, recipe: undefined });
+    expect(await opening).toEqual(AS_FILE);
+    expect([asked(), told]).toEqual([[0, 0], ["open"]]);
+  });
+
+  it("is asked about where nothing says so: the detail there is may be another's", async () => {
+    api.getEditRecipe.mockResolvedValue(null);
+    expect(await open(PLAIN, { shownDetail: { ...POST, edit_source: null } })).toEqual(AS_FILE);
+    expect(host.result.editing).toMatchObject({ item: PLAIN, source: undefined, recipe: undefined });
+    expect([asked(), told]).toEqual([[1, 0], ["open"]]);
+  });
+
+  it("is what every photo is where the library has no recipes: the web", async () => {
+    api.has.mockImplementation((name) => name !== "getEditRecipe");
+    expect(await open(POST)).toEqual(AS_FILE);
+    expect(asked()).toEqual([0, 0]);
+  });
+});
+
+describe("a file with a recipe", () => {
+  it("opens as its original with what it was saved with, known before it opens", async () => {
+    const opening = open(POST, { shownDetail: { ...POST, edit_source: { recipe: true } } });
+    expect(host.result.editing).toBe(null);
+    expect(await opening).toEqual({ opened: true, editing: "original", reason: null });
+    expect(host.result.editing).toEqual({ item: POST, source: S, recipe: ANSWER });
+    expect([api.getEditRecipe.mock.calls, api.getAssetDetailById.mock.calls, told]).toEqual([[["post"]], [["s"]], ["open"]]);
+  });
+
+  it("opens as the file it is where that is asked for, with nothing asked", async () => {
+    expect(await open(POST, { from: "file" })).toEqual({ opened: true, editing: "file", reason: null });
+    expect([asked(), told]).toEqual([[0, 0], ["open"]]);
+  });
+
+  it("says why it opens as the file, to its caller and to the user", async () => {
+    const as = (reason) => ({ opened: true, editing: "file", reason });
+    api.getEditRecipe.mockResolvedValueOnce({ ...ANSWER, source: { ...SOURCE, state: "missing", version: null, changed: null } });
+    expect(await open(POST, { from: "original" })).toEqual(as("missing"));
+    api.getEditRecipe.mockRejectedValueOnce(new Error("busy"));
+    expect(await open(POST)).toEqual(as("unreadable"));
+    api.getAssetDetailById.mockRejectedValueOnce(new Error("busy"));
+    expect(await open(POST)).toEqual(as("unreadable"));
+    api.getAssetDetailById.mockResolvedValueOnce(null); // taken out of the library since
+    expect(await open(POST)).toEqual(as("notInLibrary"));
+    expect(host.result.editing).toEqual({ item: POST, source: undefined, recipe: undefined });
+    expect(told.filter((word) => word !== "open")).toEqual(["missing", "unreadable", "unreadable", "notInLibrary"].map((word) => `overlay.openedFile.${word}`));
+  });
+
+  it("changed by itself since opens as the file, which only its caller is told, or as its original where that is asked for", async () => {
+    api.getEditRecipe.mockResolvedValue({ ...ANSWER, output: { ...OUTPUT, changed: true } });
+    expect(await open(POST)).toEqual({ opened: true, editing: "file", reason: "outputChanged" });
+    expect(told).toEqual(["open"]);
+    expect(await open(POST, { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+    expect(told).toEqual(["open", "open"]); // what there is to say then is the editor's
+  });
+});
+
+describe("what does not open", () => {
+  const not = (reason) => ({ opened: false, editing: null, reason });
+
+  it("is no photo, or one whose file is gone", async () => {
+    expect(await open(undefined)).toEqual(not("notFound"));
+    expect(await open(Promise.resolve(null))).toEqual(not("notFound"));
+    for (const asset_type of ["video", "audio"]) expect(await open({ ...POST, asset_type })).toEqual(not("notAPhoto"));
+    expect(told).toEqual([]);
+    expect(await open({ ...POST, exists_on_disk: false })).toEqual(not("fileMissing"));
+    expect(asked()).toEqual([0, 0]);
+    api.getEditRecipe.mockResolvedValueOnce({ ...ANSWER, output: { ...OUTPUT, version: null, changed: null } });
+    expect(await open(POST)).toEqual(not("fileMissing"));
+    expect([host.result.editing, told]).toEqual([null, ["missing", "missing"]]);
+  });
+
+  it("is one that was still being looked up when another was opened, or the editor closed", async () => {
+    let answer;
+    const slowly = () => api.getEditRecipe.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    slowly();
+    const first = open(POST);
+    await open(PLAIN, { shownDetail: { ...PLAIN, edit_source: null } });
+    answer(ANSWER);
+    expect(await first).toEqual(not("superseded"));
+    expect(host.result.editing.item).toBe(PLAIN);
+    slowly();
+    const second = open(POST);
+    host.result.setItem(null);
+    answer(ANSWER);
+    expect(await second).toEqual(not("superseded"));
+    expect(host.result.editing).toBe(null);
+    let row;
+    const third = open(new Promise((resolve) => { row = resolve; }));
+    host.result.setItem(PLAIN);
+    row(POST);
+    expect(await third).toEqual(not("superseded"));
+    expect([host.result.editing, asked()[0]]).toEqual([{ item: PLAIN }, 2]);
+  });
+});

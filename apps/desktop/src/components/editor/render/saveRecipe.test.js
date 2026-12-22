@@ -18,6 +18,8 @@ const { addAttached, photoOf, setNodeFields } = await import("../doc/commands");
 const { attachedFromLegacy } = await import("../doc/legacyLayers");
 const { createTransition } = await import("../doc/transition");
 const { setSliceCount } = await import("../doc/slices");
+const { setExportScale } = await import("../doc/artboardCommands");
+const { OverwriteRefused } = await import("../overwriteRefused");
 const { saveDocument } = await import("./saveDocument");
 const { layerDrawer } = await import("./drawLayers");
 const { createStickerLayer } = await import("../textState");
@@ -231,6 +233,80 @@ describe("a save without a recipe", () => {
     await save(bare, { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "" } });
     expect(registered()).toHaveLength(2);
     expect(bridge.prepareEditRecipe).not.toHaveBeenCalled();
+  });
+});
+
+describe("a file that was saved, written over from its photo", () => {
+  const FROM = { version: "of its own file" };
+  const over = (entry, target = {}, env = {}) => save(entry, { savePath: "/out/post.jpg", overwrite: { id: "1", from: FROM }, ...target }, env);
+  const written = () => bridge.overwriteOriginal.mock.calls;
+  beforeEach(() => {
+    bridge.overwriteOriginal.mockResolvedValue({ catalog: { asset_id: "post", edit_recipe: { stored: true } } });
+  });
+
+  it("is cut by the main process as a new file is, with the photo it is read from and its recipe", async () => {
+    await save(bare, { quality: 70 });
+    const { sourcePath, savePath, quality, ...transform } = bridge.processAndSave.mock.calls[0][0];
+    const saved = await over(bare, { quality: 70 });
+    const [[id, { recipe, ...edit }]] = written();
+    expect([id, edit]).toEqual(["1", { transform, quality, from: { path: sourcePath, metadataPath: null, version: "of its own file" } }]);
+    expect(saved).toMatchObject({ assetId: "post", path: "/out/post.jpg", route: "sharp", recipe: { stored: true } });
+    // But for what only the file says, which the main process puts in it.
+    const [{ file, provenance, ...copys }] = recipes();
+    expect(recipe).toMatchObject({ ...copys, provenance: { ...provenance, at: expect.any(String) } });
+    expect(recipe.file).toMatchObject({ format: file.format, quality: 70 });
+    expect(bridge.quickRegister).toHaveBeenCalledTimes(1); // the copy's: the main process takes it in itself
+  });
+
+  it("is drawn as a new file is, the same bytes", async () => {
+    await save(text, { quality: 70 });
+    const [[, bytes]] = bridge.saveImage.mock.calls;
+    expect(await over(text, { quality: 70 })).toMatchObject({ route: "canvas", assetId: "post", recipe: { stored: true } });
+    const [[id, { recipe, ...edit }]] = written();
+    expect([id, edit]).toEqual(["1", { bytes, quality: 70, from: { path: ORIGIN, metadataPath: null, version: "of its own file" } }]);
+    expect(recipe).toMatchObject({ render: { route: "canvas" }, doc: recipes()[0].doc });
+    expect(encodeCanvas.mock.calls[1].slice(1)).toEqual(encodeCanvas.mock.calls[0].slice(1));
+  });
+
+  it("has a RAW's EXIF from the RAW, not the picture it is cut of", async () => {
+    await over(bare, { metadataPath: "/raws/photo.cr3" });
+    expect(written()[0][1].from).toEqual({ path: ORIGIN, metadataPath: "/raws/photo.cr3", version: "of its own file" });
+  });
+
+  it("is of any size, as a new file is: the photo itself is not there to be made smaller", async () => {
+    const half = setExportScale(bare.doc, { mode: "long-edge", px: 420 });
+    const photo = { savePath: ORIGIN, recipe: null, overwrite: { id: "1", restore: false, tooLargeLabel: "too large" } };
+    await expect(save({ ...bare, doc: half }, photo)).rejects.toThrow(OverwriteRefused);
+    expect(await over({ ...bare, doc: half })).toMatchObject({ width: 420, height: 320 });
+    const { picture, ...source } = envOf(text).sources.s1;
+    const sources = { s1: { ...source, picture: Object.assign(picture, { downsampled: true }) } };
+    await expect(save(text, photo, { sources })).rejects.toThrow("too large");
+    expect(await over(text, {}, { sources })).toMatchObject({ route: "canvas" });
+  });
+
+  it("is drawn on a canvas where the main process can't cut the photo, but not where it is refused or there is no room", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    bridge.overwriteOriginal.mockRejectedValueOnce(new Error("unsupported image format"));
+    expect(await over(bare)).toMatchObject({ route: "canvas", recipe: { stored: true } });
+    expect(written().map(([, edit]) => Object.keys(edit)[0])).toEqual(["transform", "bytes"]);
+    bridge.overwriteOriginal.mockResolvedValueOnce({ refused: "changed" });
+    await expect(over(bare)).rejects.toThrow(OverwriteRefused);
+    bridge.overwriteOriginal.mockRejectedValueOnce(Object.assign(new Error("no room"), { spaceError: true }));
+    await expect(over(bare)).rejects.toThrow("no room");
+    expect(written()).toHaveLength(4);
+  });
+
+  it("without one says why, once it is in the library", async () => {
+    bridge.prepareEditRecipe.mockResolvedValueOnce({ doc: null, reason: "too_large" });
+    bridge.overwriteOriginal.mockResolvedValueOnce({ catalog: { asset_id: "post" } });
+    expect(await over(bare)).toMatchObject({ recipe: { stored: false, reason: "too_large" } });
+    expect(written()[0][1].recipe).toBe(null);
+    bridge.overwriteOriginal.mockResolvedValueOnce({ catalog: { asset_id: "post", edit_recipe: { stored: false, reason: "file_changed" } } });
+    expect(await over(bare)).toMatchObject({ recipe: { stored: false, reason: "file_changed" } });
+    bridge.overwriteOriginal.mockResolvedValueOnce({ catalog: { asset_id: null } });
+    expect(await over(bare)).toMatchObject({ recipe: { stored: false, reason: null } });
+    bridge.overwriteOriginal.mockResolvedValueOnce({ catalog: null });
+    expect(await over(bare)).not.toHaveProperty("recipe"); // the library was busy: said by itself
   });
 });
 

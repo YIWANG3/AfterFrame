@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   platform: "darwin", has: vi.fn(), pickSavePath: vi.fn(), getAssetDetailById: vi.fn(),
-  holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(), prepareExportDirectory: vi.fn(),
+  holdOriginal: vi.fn(), releaseOriginal: vi.fn(), isSameFile: vi.fn(), prepareExportDirectory: vi.fn(), exportSetTargets: vi.fn(),
 }));
 const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -15,6 +15,7 @@ import { effectHost } from "../../../testing/effectHost";
 import { timesReplaced } from "../../../utils/replacedFiles";
 import { OverwriteRefused } from "../overwriteRefused";
 import { LayerTooLarge } from "../render/layerCut";
+import { outputOf } from "./savedOutput";
 import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { filesOf } from "./useOpening";
@@ -37,6 +38,7 @@ beforeEach(() => {
   api.releaseOriginal.mockReset().mockResolvedValue(undefined);
   api.isSameFile.mockReset().mockResolvedValue(false);
   api.prepareExportDirectory.mockReset().mockImplementation(async (dir) => dir);
+  api.exportSetTargets.mockReset().mockResolvedValue({ existing: [] });
   saveDocument.mockReset().mockResolvedValue({ assetId: "a" });
   confirm.mockReset().mockResolvedValue(true);
 });
@@ -46,8 +48,8 @@ beforeEach(() => {
 // does what goes into the file of it. `source`: the photo that is edited, where `item` is
 // an output made of it.
 function mount(patch = {}, strict = false) {
-  return effectHost(({ item, source = item, layers, edit = { layers }, ready, sourcePath, settle, exportNative, preset }) => {
-    const original = useHeldOriginal(item?.asset_id ?? null);
+  return effectHost(({ item, source = item, layers, edit = { layers }, ready, sourcePath, settle, exportNative, preset, copyOf, again, keptBack }) => {
+    const original = useHeldOriginal(item?.asset_id ?? null, { reopens: !!again });
     const { originPath, outputPath, pixelPath } = filesOf({
       output: item, source, sourcePath: sourcePath || source?.image_path || null, copyPath: original.copyPath,
     });
@@ -70,6 +72,9 @@ function mount(patch = {}, strict = false) {
         settle,
         exportNative,
         preset,
+        copyOf,
+        again,
+        keptBack,
       }),
     };
   }, { item: photo, layers: [], ready: true, ...patch }, { strict });
@@ -407,6 +412,7 @@ describe("Save As", () => {
       [{ missing: 2, unregistered: true, recipe }, { title: "overlay.savedMissing" }],
       [{ unregistered: true, recipe }, { title: "overlay.savedNotInLibrary" }],
       [{ recipe }, { title: "overlay.savedWithoutRecipe", message: "overlay.notStored.too_large" }],
+      [{ recipe: { stored: false, reason: null } }, { title: "overlay.savedWithoutRecipe" }],
       [{ recipe: { stored: true } }, null],
     ]) {
       saveDocument.mockResolvedValueOnce({ assetId: null, ...saved });
@@ -731,6 +737,121 @@ describe("a save of an output that is edited from another file", () => {
     await host.result.handleSaveAs();
     expect(api.isSameFile).toHaveBeenCalledWith("/PHOTOS/A.JPG", photo.image_path);
     expect(saveOf(0)).toMatchObject({ savePath: photo.image_path, overwrite: { id: "1" } });
+  });
+});
+
+// A file that was saved, with the edit it was saved with on the photo it is of (RC1).
+describe("a save of an edit that is opened again", () => {
+  const S = "/photos/s.jpg";
+  const AGAIN = { version: "of S's own file", quality: 0.9, overwriteReason: null };
+  // As it is open, once it is known that the file holds `layers`.
+  function reopen({ holds = [layer("one")], ...patch } = {}, strict = false) {
+    const host = mount({ source: { ...photo, asset_id: "s", image_path: S }, layers: [layer("one")], again: AGAIN, ...patch }, strict);
+    host.result.original.holds(host.result.original.stay, holds && outputOf({ layers: holds }));
+    return host;
+  }
+  const said = () => pushToast.mock.calls.map(([toast]) => [toast.title, toast.message]);
+
+  it("has something to overwrite with once the picture is another, and not before it is known", async () => {
+    const host = mount({ source: { ...photo, image_path: S }, layers: [layer("two")], again: AGAIN });
+    expect(host.result.hasChanges).toBe(false);
+    await host.result.handleOverwrite();
+    expect(confirm).not.toHaveBeenCalled();
+    host.result.original.holds(host.result.original.stay, outputOf({ layers: [layer("one")] }));
+    expect(host.render({}).hasChanges).toBe(true);
+    expect(host.render({ layers: [layer("one")] }).hasChanges).toBe(false);
+    // What the file has is another picture than the edit makes by now: a LUT's file replaced.
+    expect(reopen({ holds: null }).result.hasChanges).toBe(true);
+  });
+
+  it.each([["", false], [" in StrictMode", true]])("writes over the file what Save As writes in a new one%s", async (_, strict) => {
+    const host = reopen({ layers: [layer("two")] }, strict);
+    await host.result.executeSaveRef.current("/out/copy.jpg", { quality: 0.9 });
+    await host.result.handleOverwrite();
+    const [[doc, env, copy], [overDoc, overEnv, over]] = saveDocument.mock.calls;
+    expect([overDoc, overEnv]).toEqual([doc, env]);
+    expect(env.sources[SID]).toMatchObject({ pixelPath: S, version: "as loaded" });
+    expect(over).toEqual({ ...copy, savePath: photo.image_path, overwrite: { id: "1", from: { version: "of S's own file" } } });
+    expect(copy).toMatchObject({ originPath: S, quality: 0.9, recipe: { source: { assetId: "s", path: S } } });
+    expect(api.holdOriginal).toHaveBeenCalledWith(photo.image_path, "as opened");
+    expect(host.result.hasChanges).toBe(false);
+  });
+
+  it("of a RAW has its EXIF, over the file too", async () => {
+    const host = reopen({ source: { asset_id: "s", asset_type: "raw", image_path: "/raws/s.cr3" }, sourcePath: "/renders/s.jpg", layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(saveOf(0)).toMatchObject({ savePath: photo.image_path, pixelPath: "/renders/s.jpg", version: null, metadataPath: "/raws/s.cr3" });
+  });
+
+  it("with everything undone is an edit like another: the file is never put back", async () => {
+    const host = reopen({ layers: [] });
+    await host.result.handleOverwrite();
+    expect(saveOf(0).overwrite).toEqual({ id: "1", from: { version: "of S's own file" } });
+  });
+
+  it("asks once, in its own words", async () => {
+    const host = reopen({ layers: [layer("two")] });
+    await host.result.handleOverwrite();
+    expect(confirm.mock.calls.map(([asked]) => asked.message)).toEqual(["overlay.reeditConfirmMessage"]);
+    host.render({ layers: [layer("three")] });
+    await host.result.handleOverwrite();
+    expect([saveDocument.mock.calls.length, confirm.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("goes over a file saved smaller than its photo, and says when it is drawn smaller yet", async () => {
+    saveDocument.mockResolvedValueOnce({ assetId: "a", smaller: { w: 1224, h: 816 } });
+    const host = reopen({ layers: [layer("two")], exportNative: false });
+    expect(host.result).toMatchObject({ canOverwrite: true, overwriteReason: null });
+    await host.result.handleOverwrite();
+    expect(said()).toEqual([["overlay.savedSmaller 1224 × 816", "overlay.savedSmallerMsg"]]);
+  });
+
+  it("does not go over it for the reason its opening gives, and picked, it says to take another name", async () => {
+    const host = reopen({ layers: [layer("two")], again: { ...AGAIN, overwriteReason: "sourceChanged" } });
+    expect(host.result).toMatchObject({ canOverwrite: false, overwriteReason: "sourceChanged" });
+    api.pickSavePath.mockResolvedValueOnce(photo.image_path);
+    await host.result.handleSave(); // the Save key is Save As
+    expect(said()).toEqual([["overlay.saveFailed", "overlay.pickedOutput"]]);
+    expect(saveDocument).not.toHaveBeenCalled();
+  });
+
+  it("never goes over the photo it is made of, under any name of it", async () => {
+    const host = reopen();
+    api.pickSavePath.mockResolvedValueOnce(S);
+    await host.result.handleSaveAs();
+    api.pickSavePath.mockResolvedValueOnce("/PHOTOS/S.JPG");
+    api.isSameFile.mockImplementation(async (picked, file) => picked === "/PHOTOS/S.JPG" && file === S);
+    await host.result.handleSaveAs();
+    expect(said()).toEqual([["overlay.saveFailed", "overlay.pickedOriginal"], ["overlay.saveFailed", "overlay.pickedOriginal"]]);
+    expect([saveDocument.mock.calls, confirm.mock.calls]).toEqual([[], []]);
+  });
+
+  it("offers a name no file has, by what it is told a copy is named after", async () => {
+    api.exportSetTargets.mockImplementation(async ({ dir, names, keepBoth }) => (
+      { existing: names, paths: names.map((name) => `${dir}${keepBoth ? name.replace(".", " 2.") : name}`) }
+    ));
+    await reopen().result.handleSaveAs();
+    await reopen({ copyOf: "/photos/s.png" }).result.handleSaveAs(); // a panel's: by the photo
+    expect(api.pickSavePath.mock.calls.map(([asked]) => asked.defaultPath)).toEqual([`/photos/a${files}_edited 2.jpg`, "/photos/s_edited 2.png"]);
+  });
+
+  it("is kept back for as long as something of it is missing, which is said and saves nothing", async () => {
+    let why = "the LUT is missing";
+    const host = reopen({ layers: [layer("two")], keptBack: () => why });
+    for (const press of ["handleSaveAs", "handleOverwrite"]) await host.result[press]();
+    expect(await host.result.ready()).toBe(false); // the split tool's
+    expect(said()).toEqual([1, 2, 3].map(() => ["overlay.saveFailed", "the LUT is missing"]));
+    expect([saveDocument.mock.calls, confirm.mock.calls, api.pickSavePath.mock.calls]).toEqual([[], [], []]);
+    why = null;
+    await host.result.handleOverwrite();
+    expect(saveDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("is kept back too by what turns out as it waits", async () => {
+    let why = null;
+    const host = reopen({ keptBack: () => why, settle: async () => { why = "no depth"; return true; } });
+    await host.result.executeSaveRef.current("/out/copy.jpg");
+    expect([said(), saveDocument.mock.calls]).toEqual([[["overlay.saveFailed", "no depth"]], []]);
   });
 });
 

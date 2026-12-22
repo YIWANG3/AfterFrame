@@ -417,7 +417,7 @@ export default function EditorOverlay({
   // kept from one tool to the next (G17) as LayerCanvas comes and goes, the stickers' from
   // the same cache as the hit boxes' (丙16). Let go of once the editor is closed, or
   // unmounted: in the next task, so that StrictMode's mounting it again keeps them. And
-  // before anything of another opening is drawn: two documents have layers of the same ids.
+  // once another opening has begun (below).
   // A node past its cap is a piece of the view over its stand-in (R5's C6): sharp at any
   // zoom.
   const layerCompositorRef = useRef(null);
@@ -427,7 +427,6 @@ export default function EditorOverlay({
     if (!open) layerCompositor.release();
   }, [open, layerCompositor]);
   useLayoutEffect(() => () => layerCompositor.release(), [layerCompositor]);
-  useLayoutEffect(() => () => layerCompositor.dispose(), [toolOwner, layerCompositor]);
   // The text typed in on the stage (TextCanvas's editor): the layer canvas draws its words as
   // they are typed (its draft, R5's C5) and moves the editor (typedBoxRef's element) to where
   // it draws them; once the text is no longer typed in, from the document again.
@@ -638,6 +637,12 @@ export default function EditorOverlay({
       setSelectedIds(firstSelected());
     },
   });
+  // Two documents can have layers of the same ids, and until its own picture is made a layer
+  // is drawn from the one its id had. Not as the opening changes: the stage still draws the
+  // last document then.
+  useLayoutEffect(() => {
+    if (editBegun) layerCompositor.dispose();
+  }, [editBegun, toolOwner, layerCompositor]);
   // Whether the remembered split folder is there, asked once for each opening.
   useEffect(() => {
     setSplitDirSeen(null);

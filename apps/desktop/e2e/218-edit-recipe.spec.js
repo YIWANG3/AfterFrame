@@ -510,6 +510,74 @@ test("the author's name in its frame, changed in the profile since, is something
   }
 });
 
+// A frame makes the pictures it has the time for: until its own is made, a layer is drawn from
+// the one its id had, which two documents can share.
+test("an edit opened after another, or over it, shows nothing of that one's", async () => {
+  test.setTimeout(120_000);
+  // `turn`: each id at another place than in the other's, so that its picture is made at
+  // another time (those nearest the middle first).
+  const put = async (name, word, fillColor, turn) => {
+    await openPhoto("quay.jpg");
+    await call("setTestLayers", Array.from({ length: 12 }, (_, i) => {
+      const at = (i + turn) % 12;
+      return {
+        id: `same-${i}`, type: "text", text: `${word} ${i}`, fontFamily: "Inter", fontWeight: 800, fontSize: 150, fillColor,
+        x: 0.2 + 0.3 * (at % 3), y: 0.15 + 0.23 * Math.floor(at / 3), rotation: 0, opacity: 100, zPosition: 1,
+      };
+    }));
+    await expect(await saveAs(name)).toContainText(name);
+    await closeEditor(ctx.window);
+  };
+  await put("same-red.jpg", "red", "#ff0000", 0);
+  await put("same-blue.jpg", "blue", "#0000ff", 1);
+
+  // The colours on the layer canvas and the layers drawn, each time they are looked at, from
+  // the document of `word` being there until all of it is drawn.
+  const looksOf = async (name, word) => ctx.window.evaluate(async ({ row, first }) => {
+    const t = window.__afterframeTest;
+    const small = Object.assign(document.createElement("canvas"), { width: 96, height: 64 }).getContext("2d", { willReadFrequently: true });
+    const look = () => {
+      const now = { red: false, blue: false, drawn: t.getLayerCanvas()?.nodes.filter((node) => node.drawn).length ?? 0 };
+      const canvas = document.querySelector("canvas[data-layer-canvas]");
+      if (!canvas?.width) return now;
+      small.clearRect(0, 0, 96, 64);
+      small.drawImage(canvas, 0, 0, 96, 64);
+      const { data } = small.getImageData(0, 0, 96, 64);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] < 100) continue;
+        now.red ||= data[i] > 200;
+        now.blue ||= data[i + 2] > 200;
+      }
+      return now;
+    };
+    // No time: a frame makes one, on any machine.
+    const clock = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => clock() + (ahead += 10);
+    const looks = [];
+    try {
+      void t.openEditor(row, { from: "original" });
+      for (const start = Date.now(); Date.now() - start < 15_000;) {
+        await new Promise((resolve) => { setTimeout(resolve); });
+        if (!t.getState?.()?.layers.some((layer) => layer.text === first)) continue;
+        looks.push(look());
+        if (t.getLayerCanvas()?.settled) break;
+      }
+    } finally {
+      delete performance.now;
+    }
+    return looks;
+  }, { row: await libraryRow(name), first: `${word} 0` });
+
+  const afterClosing = await looksOf("same-red.jpg", "red");
+  const overIt = await looksOf("same-blue.jpg", "blue");
+  for (const [looks, own, other] of [[afterClosing, "red", "blue"], [overIt, "blue", "red"]]) {
+    expect(looks.at(-1)).toEqual({ [own]: true, [other]: false, drawn: 12 });
+    expect(looks.filter((look) => look[other]), JSON.stringify(looks)).toEqual([]);
+  }
+  await closeEditor(ctx.window);
+});
+
 // ── With a depth, and with a LUT ─────────────────────────────────────────────
 
 const depthButton = (name) => ctx.window.getByRole("button", { name });

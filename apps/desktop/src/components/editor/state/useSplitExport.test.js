@@ -74,6 +74,15 @@ function mount(patch = {}) {
 }
 
 describe("a split export", () => {
+  it("of a panel that was saved goes beside its set, and asks nothing", async () => {
+    api.exportSetTargets.mockImplementation(async ({ dir, folder, names, keepBoth }) => ({
+      paths: names.map((name) => `${dir}/${folder}${keepBoth ? " 2" : ""}/${name}`), existing: keepBoth ? [] : ["one"], unreplaceable: [],
+    }));
+    const files = await mount({ keepsBoth: true }).result.exportSplit({ outputDir: "/out", subfolder: true });
+    expect(files.map(({ path }) => path)).toEqual(["/out/a_split 2/a_split_01.jpg", "/out/a_split 2/a_split_02.jpg"]);
+    expect(dialog.choose).not.toHaveBeenCalled();
+  });
+
   it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
     const host = mount();
     const pressed = edit;

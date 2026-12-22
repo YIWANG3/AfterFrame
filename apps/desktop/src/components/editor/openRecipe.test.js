@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../shared/fixtures/edit-document.json";
 import { findNode } from "../../../shared/editDocument.mjs";
+import { frameOf } from "./doc/frameCommands";
 import { createRecipe, readRecipe } from "../../../shared/editRecipe.mjs";
 import enEditor from "../../i18n/locales/en/editor.json";
 import enInspector from "../../i18n/locales/en/inspector.json";
 import zhEditor from "../../i18n/locales/zh-CN/editor.json";
 import zhInspector from "../../i18n/locales/zh-CN/inspector.json";
-import { UNREAD, editedFromRow, openRecipe } from "./openRecipe";
+import { UNREAD, editedFromRow, isLacking, openRecipe, toastOf, withCameraMissing } from "./openRecipe";
 
 // ── An answer of api.getEditRecipe's ─────────────────────────────────────────
 
@@ -199,6 +200,49 @@ describe("where more than one thing is so", () => {
     for (const [h, resets] of [[6029, false], [6032, true]]) {
       expect(openRecipe(changed, { from: "original", size: { w: 4000, h } }).resetsCrop, String(h)).toBe(resets);
     }
+  });
+});
+
+describe("what is said of an opening", () => {
+  const say = (key, values) => (values ? `${key} ${values.count}` : key);
+
+  it("is one toast, the first of it its title, and none where nothing is", () => {
+    expect(toastOf([], say)).toBe(null);
+    expect(toastOf([editor("reedit.lutMissing")], say)).toEqual({ title: "overlay.reedit.lutMissing", ttl: 20_000 });
+    expect(toastOf([editor("reedit.sourceChanged"), editor("reedit.cropReset"), editor("reedit.pictures", { count: 2 })], say))
+      .toEqual({ title: "overlay.reedit.sourceChanged", message: "overlay.reedit.cropReset overlay.reedit.pictures 2", ttl: 20_000 });
+  });
+});
+
+describe("what is missing of an edit", () => {
+  const INK_GONE = { ref: INK, at: "ink.png" };
+  const withCamera = (id) => ({ recipe: recipeOf({ change: (doc) => { frameOf(doc).params = { ...frameOf(doc).params, mockup: { id } }; } }) });
+
+  it("is the frame's camera too, where this build has none by its name", () => {
+    const answer = answerOf(withCamera("another-camera"));
+    const missing = withCameraMissing(answer, () => false);
+    expect(missing).toEqual({ ...answer, missing: [{ ref: { kind: "camera", key: "another-camera" }, at: null }] });
+    expect(openRecipe(missing)).toMatchObject({ overwriteReason: "missing", says: [editor("reedit.pictures", { count: 1 })] });
+    expect(withCameraMissing(answer, (id) => id === "another-camera")).toBe(answer);
+    const without = answerOf();
+    expect(withCameraMissing(without, () => false)).toBe(without);
+    // Nothing can be read of a recipe of a newer version, nor is it asked.
+    const newer = { ...answer, doc: null, readOnly: { reason: "newer-recipe" } };
+    expect(withCameraMissing(newer, () => false)).toBe(newer);
+  });
+
+  it("is so for as long as it is in the document", () => {
+    const { doc } = answerOf();
+    expect(isLacking(doc, [])).toBe(false);
+    expect(isLacking(doc, [INK_GONE])).toBe(true);
+    const deleted = structuredClone(doc);
+    const { parent, node } = findNode(deleted, "k1");
+    parent.children = parent.children.filter((child) => child !== node);
+    expect(isLacking(deleted, [INK_GONE])).toBe(false);
+    const camera = answerOf(withCamera("another-camera"));
+    const [gone] = withCameraMissing(camera, () => false).missing;
+    expect(isLacking(camera.doc, [gone])).toBe(true);
+    expect(isLacking(doc, [gone])).toBe(false);
   });
 });
 
