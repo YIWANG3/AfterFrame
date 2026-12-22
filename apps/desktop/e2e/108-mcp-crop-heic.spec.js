@@ -1,5 +1,5 @@
-// crop_assets' rect / turn / free-angle mode on originals sharp cannot
-// decode: a HEIC (sharp's libvips has no HEVC decoder) and a PSD. Until the
+// crop_assets on originals sharp cannot decode:
+// a HEIC (sharp's libvips has no HEVC decoder) and a PSD. Until the
 // fix every one came back as { error } with no file written. The editor never
 // reads those originals either: it works on the full-size JPEG that media://
 // renders in their place (electron/media/protocol.js), and its crop rect and
@@ -72,6 +72,7 @@ async function expectDerived(source, result, { width, height }, { ownStack = fal
   expect(fs.existsSync(result.path)).toBe(true);
   const meta = await sharp(result.path).metadata();
   expect({ width: meta.width, height: meta.height }).toEqual({ width, height });
+  expect({ width: result.width, height: result.height }).toEqual({ width, height });
   expect(meta.orientation ?? 1).toBe(1);
   const detail = await callToolOk(ctx.mcpPort, "get_asset", { asset_id: result.new_asset_id });
   const stack = detail.resource_set?.set_id || detail.resource_set_id;
@@ -150,6 +151,27 @@ test("a PSD is cut from its render too", async () => {
   const cut = (await crop(source.asset_id, { rect: { x: 0, y: 0, w: 0.5, h: 1 } })).results[0];
   const detail = await expectDerived(source, cut, { width: PSD_SIZE.width / 2, height: PSD_SIZE.height });
   expect(detail.image_metadata).toMatchObject({ camera_make: "Canon" });
+});
+
+// The ratio mode was Pillow's, in the photo's own format, and could do none of the three.
+test("a ratio cuts a HEIC, a PSD and a RAW as well, the way up the editor shows them", async () => {
+  test.setTimeout(120_000);
+  // The portrait's middle: 267 rows to spare, 133 of them above.
+  const heic = ids.IMG_5102;
+  const cut = (await crop(heic.asset_id, { ratio: "1:1" })).results[0];
+  await expectDerived(heic, cut, { width: HEIC_SIZE.height, height: HEIC_SIZE.height });
+  expect(cut.source).toBe("transcode");
+  const original = (await callToolOk(ctx.mcpPort, "get_asset", { asset_id: heic.asset_id })).image_path;
+  const size = { width: 16, height: 16 };
+  const editor = await editorView(original, { x: 0, y: 133 / HEIC_SIZE.width, w: 1, h: HEIC_SIZE.height / HEIC_SIZE.width }, size);
+  expect(meanDifference(await fileView(cut.path, size), editor.rgb)).toBeLessThan(8);
+
+  const psd = (await crop(ids.LAYOUT_5103.asset_id, { ratio: "1:1", gravity: "left" })).results[0];
+  await expectDerived(ids.LAYOUT_5103, psd, { width: PSD_SIZE.height, height: PSD_SIZE.height });
+
+  const raw = (await crop(ids.RAW_5104.asset_id, { ratio: "4:3" })).results[0];
+  await expectDerived(ids.RAW_5104, raw, { width: 1536, height: RAW_SIZE.height }, { ownStack: true });
+  expect(raw.source).toBe("full-render");
 });
 
 // A RAW is cut from the picture the editor edits it from: rendered at its full size, as

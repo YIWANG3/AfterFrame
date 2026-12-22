@@ -18,7 +18,7 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 const sharp = require("sharp");
 
-const { register, rotatedBounds } = require("./saveFile");
+const { register, rotatedBounds, uprightSize } = require("./saveFile");
 const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = require("../../shared/editGeometry.mjs");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
@@ -32,6 +32,7 @@ const { processAndSave, encodeRegion } = register({
   rootDir: os.tmpdir(),
   writeImageWithSourceMetadata: async (target, buffer) => { writtenPanels.set(target, buffer); },
   media: { addAllowedMediaDir: () => {} },
+  strictRounding: true,
 });
 const processAndSavePanels = (options) => handlers.get("workspace:process-and-save-panels")({}, options);
 
@@ -152,12 +153,14 @@ const OFF_CENTRE_CROPS = [
   { x: 0.15, y: 0, width: 0.2, height: 0.3 },
 ];
 
-// The crop rect is stated in the picture the preview shows.
+// The crop rect is stated in the picture the preview shows, and cut on whole pixels as
+// its plan is (sharpLattice): the size and the corner each rounded, and a box that then
+// passes the edge moved back, not cut short.
 function cropGrid({ width, height, rows }, crop) {
-  const left = Math.round(crop.x * width);
-  const top = Math.round(crop.y * height);
-  const w = Math.min(width - left, Math.max(1, Math.round(crop.width * width)));
-  const h = Math.min(height - top, Math.max(1, Math.round(crop.height * height)));
+  const w = Math.max(1, Math.round(crop.width * width));
+  const h = Math.max(1, Math.round(crop.height * height));
+  const left = Math.min(Math.round(crop.x * width), width - w);
+  const top = Math.min(Math.round(crop.y * height), height - h);
   return { width: w, height: h, rows: rows.slice(top, top + h).map((row) => row.slice(left, left + w)) };
 }
 
@@ -520,10 +523,10 @@ test("a straightened save cuts the whole of a box longer than the photo", async 
 
 // The editor's save gives `lattice: { expected }`, the whole pixels its plan
 // cuts (render/renderPlan.js): the main process works them out of the file
-// (sharpLattice) and only checks the plan's against them. A box on an exact
-// half pixel against the right edge is cut whole (one column more than without
-// it); a save without `lattice` (crop_assets, the split) cuts as before.
-test("with lattice, the right half of an odd-width photo is cut whole; without, as before", async (t) => {
+// (sharpLattice) and only checks the plan's against them. A save that has no
+// plan (crop_assets) is cut on the same ones: a box on an exact half pixel
+// against the right edge is cut whole, not a column short.
+test("the right half of an odd-width photo is cut whole, with a plan's pixels or without", async (t) => {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-lattice-half-"));
   t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
   const warn = t.mock.method(console, "warn", () => {});
@@ -534,12 +537,12 @@ test("with lattice, the right half of an odd-width photo is cut whole; without, 
   assert.deepEqual(plan.extract, { left: 3, top: 0, width: 4, height: 5 });
 
   const whole = await processAndSave({ sourcePath, savePath: path.join(dir, "whole.png"), crop, lattice: { expected: plan } });
-  const before = await processAndSave({ sourcePath, savePath: path.join(dir, "before.png"), crop });
+  const unplanned = await processAndSave({ sourcePath, savePath: path.join(dir, "unplanned.png"), crop });
   const source = await grayGrid(sourcePath);
   assert.deepEqual([whole.width, whole.height], [4, 5]);
   assert.deepEqual((await grayGrid(path.join(dir, "whole.png"))).rows, source.rows.map((row) => row.slice(3)));
-  assert.deepEqual([before.width, before.height], [3, 5]);
-  assert.deepEqual(await grayGrid(path.join(dir, "before.png")), cropGrid(source, crop));
+  assert.deepEqual([unplanned.width, unplanned.height], [4, 5]);
+  assert.deepEqual(await grayGrid(path.join(dir, "unplanned.png")), cropGrid(source, crop));
   assert.equal(warn.mock.callCount(), 0);
 });
 
@@ -670,6 +673,40 @@ test("a plan's integers that are not the file's are said, and the file's are cut
   }
 });
 
+// The rounding from before the lattice is left for one thing: a straightened photo that
+// is not the size its header said. Nothing is known to come to it, so it is counted, and
+// is an error wherever tests run (strictRounding).
+test("a straightened photo of another size than its header's is rounded as before, and counted; a test fails on it", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-old-rounding-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const sourcePath = path.join(dir, "marks.png");
+  await sharp(markedPixels(), { raw: { width: GRID_W, height: GRID_H, channels: 1 } }).png().toFile(sourcePath);
+  const saves = (strictRounding) => register({
+    ipcMain: { handle: () => {} }, dialogs: {}, rootDir: dir, writeImageWithSourceMetadata: async () => {},
+    media: { addAllowedMediaDir: () => {} }, strictRounding,
+  });
+  const [lenient, strict] = [saves(false), saves(true)];
+  const edit = { sourcePath, freeAngle: 7, crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } };
+  const usual = await lenient.processAndSave({ ...edit, savePath: path.join(dir, "usual.png") });
+  assert.equal(lenient.oldRoundings(), 0);
+
+  // The header read, then the file written anew a column narrower.
+  const metadata = sharp.prototype.metadata;
+  t.mock.method(sharp.prototype, "metadata", async function header(...args) {
+    const meta = await metadata.apply(this, args);
+    return { ...meta, width: meta.width + 1 };
+  });
+  const rounded = await lenient.processAndSave({ ...edit, savePath: path.join(dir, "rounded.png") });
+  assert.deepEqual([rounded.width, rounded.height], [usual.width, usual.height]);
+  assert.deepEqual(await grayGrid(path.join(dir, "rounded.png")), await grayGrid(path.join(dir, "usual.png")));
+  assert.equal(lenient.oldRoundings(), 1);
+  assert.match(warn.mock.calls.at(-1).arguments[0], /lattice mismatch: the file turns to .* → rounding as before/);
+  await assert.rejects(strict.processAndSave({ ...edit, savePath: path.join(dir, "strict.png") }), /^Error: lattice-mismatch: the file turns to/);
+  assert.equal(strict.oldRoundings(), 1);
+  assert.equal(fs.existsSync(path.join(dir, "strict.png")), false);
+});
+
 // Chromium ignores a WebP's orientation tag (./renditionInfo.js orientationOf),
 // so the editor shows its stored raster as it is: every save cuts that, and
 // Overwrite (keepSource) as well, though sharp's autoOrient turns it by the tag.
@@ -694,9 +731,11 @@ test("a WebP's orientation tag is not turned by: a save and Overwrite cut the pi
     assert.deepEqual(await grayGrid(kept), await grayGrid(shown), `${label}: Overwrite`);
     assert.equal((await sharp(kept).metadata()).orientation ?? 1, 1, label);
   }
-  // Without lattice too (crop_assets).
+  // Without a plan too, and crop_assets has the size it works its box out of from here.
   const cut = await processAndSave({ sourcePath: webp, savePath: path.join(dir, "cut.png"), quarterTurns: 1 });
   assert.deepEqual([cut.width, cut.height], [5, 7]);
+  assert.deepEqual(await uprightSize(webp), { w: 7, h: 5 });
+  assert.deepEqual(await uprightSize(await writeOriented(dir, 6, CROP_PIXELS)), { w: 5, h: 7 });
 });
 
 // The save and folder dialogs speak the app's language: a caller may name its
