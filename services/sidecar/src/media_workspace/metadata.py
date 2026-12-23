@@ -569,13 +569,13 @@ def extract_raw_metadata(
     )
 
 
-def extract_image_candidate(path: Path, fingerprint_mode: str = "head-tail") -> ImageCandidate:
+def extract_image_candidate(path: Path) -> ImageCandidate:
     stat = path.stat()
     resolved_path = path.resolve()
     metadata = read_metadata(path)
     if metadata["width"] is None or metadata["height"] is None:
         metadata["width"], metadata["height"] = _pillow_size(path)
-    fingerprint = quick_fingerprint(path, stat_result=stat, mode=fingerprint_mode)
+    fingerprint = quick_fingerprint(path, stat_result=stat)
     return ImageCandidate(
         asset_id=stable_asset_id("image", fingerprint, str(resolved_path)),
         path=resolved_path,
