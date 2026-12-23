@@ -3,11 +3,9 @@
 // it, and all of a template as layers of the user's own. Each is one step, says what it took
 // from one side to the other (doc/crossings.js), and selects what it made.
 
-import { boardOf } from "../doc/commands";
 import { freed, groupNodes, ungroupNodes } from "../doc/groupCommands";
 import { layerActionsOf } from "../doc/layerActions";
-import { placeIn } from "../doc/nodeTree";
-import { attachToImage, detachFromImage, reparent } from "../doc/reparent";
+import { attachToImage, detachFromImage, reparent, sideIn } from "../doc/reparent";
 import { waitsForEnv } from "../doc/sides";
 import { newGroupId } from "../textState";
 
@@ -69,8 +67,7 @@ export function useTreeEdits({ editRef, contextOf, crossings, layersCommand, fra
     detach: (ids) => toBoard(ids, (doc, ctx) => detachFromImage(doc, ids, ctx)),
     move(ids, to) {
       const make = (doc, ctx) => reparent(doc, ids, to, ctx);
-      const onBoard = to.parentId !== boardOf(live()).driver && placeIn(live(), to.parentId)?.side === "board";
-      return onBoard ? toBoard(ids, make) : step(make);
+      return sideIn(live(), to.parentId) === "board" ? toBoard(ids, make) : step(make);
     },
     detachFrame() {
       const all = detachAll();
