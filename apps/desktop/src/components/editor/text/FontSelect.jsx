@@ -7,6 +7,7 @@ import { ChevronDown } from "lucide-react";
 import { FONT_OPTIONS } from "../textState";
 import { loadSystemFontFamilies } from "../fontFamilies";
 import { FIELD_CHROME, FIELD_SIZE, Select, cx } from "../../../ui";
+import useDismiss from "../../../ui/useDismiss";
 
 const WEIGHT_OPTIONS = [
   { value: 100, label: "Thin" },
@@ -32,6 +33,7 @@ export default function FontSelect({ value, onChange }) {
   const [systemFonts, setSystemFonts] = useState([]);
   const [filter, setFilter] = useState("");
   const [highlightIdx, setHighlightIdx] = useState(-1);
+  const rootRef = useRef(null);
   const listRef = useRef(null);
   const selectedRef = useRef(null);
   const inputRef = useRef(null);
@@ -74,6 +76,17 @@ export default function FontSelect({ value, onChange }) {
   // Reset highlight when filter changes
   useEffect(() => { setHighlightIdx(-1); }, [filter]);
 
+  const close = () => {
+    setOpen(false);
+    setFilter("");
+    setHighlightIdx(-1);
+  };
+  // A press outside keeps the font previewed by then; Escape goes back to the one there was.
+  useDismiss(rootRef, (e) => {
+    if (e.key === "Escape" && openValueRef.current && openValueRef.current !== value) onChange(openValueRef.current);
+    close();
+  }, { enabled: open });
+
   const handleKeyDown = (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       // Arrow keys apply the highlighted font immediately so the canvas
@@ -89,16 +102,7 @@ export default function FontSelect({ value, onChange }) {
     } else if (e.key === "Enter" && highlightIdx >= 0 && highlightIdx < filtered.length) {
       e.preventDefault();
       onChange(filtered[highlightIdx]);
-      setOpen(false);
-      setFilter("");
-      setHighlightIdx(-1);
-    } else if (e.key === "Escape") {
-      // Revert any live-previewed font back to what was set when the
-      // dropdown opened.
-      if (openValueRef.current && openValueRef.current !== value) onChange(openValueRef.current);
-      setOpen(false);
-      setFilter("");
-      setHighlightIdx(-1);
+      close();
     }
   };
 
@@ -129,7 +133,7 @@ export default function FontSelect({ value, onChange }) {
   }, [highlightIdx]);
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
       <button
         type="button"
         data-testid="font-select"
@@ -171,7 +175,7 @@ export default function FontSelect({ value, onChange }) {
                   value === family ? "text-[rgb(var(--accent-color))]" : "text-text",
                 ].join(" ")}
                 style={{ fontFamily: `"${family}", sans-serif` }}
-                onClick={() => { onChange(family); setOpen(false); setFilter(""); setHighlightIdx(-1); }}
+                onClick={() => { onChange(family); close(); }}
               >
                 <span className="flex-1">{family}</span>
                 <span className="text-muted">Aa</span>

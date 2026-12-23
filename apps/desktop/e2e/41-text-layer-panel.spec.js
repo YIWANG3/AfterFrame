@@ -309,6 +309,42 @@ test("the font dropdown filters and applies with Enter", async () => {
   await expect(search).toHaveCount(0);
 });
 
+test("a press on another text closes the font dropdown: the font looked at stays with the first, Escape is the canvas's", async () => {
+  const first = await ensureLayer();
+  const other = await addLayer("Other");
+  await ctx.window.evaluate(() => window.__afterframeTest.waitForRender());
+  const at = await pageCentre(other);
+  await drag(at, { x: at.x + 90, y: at.y + 120 });
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), first);
+  const { fontFamily } = await layerById(other);
+  const search = ctx.window.getByPlaceholder("Search fonts…");
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(first)).fontFamily).toContain("Playfair");
+  const looked = (await layerById(first)).fontFamily;
+  await wrapper(other).locator("div").first().click();
+  await expect(search).toHaveCount(0);
+  await expect.poll(async () => (await state()).selectedIds).toEqual([other]);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+  expect(await Promise.all([first, other].map(async (id) => (await layerById(id)).fontFamily))).toEqual([looked, fontFamily]);
+  expect(await ctx.window.evaluate(() => window.__afterframeTest.getEditorOpen())).toBe(true);
+
+  // Escape in the list goes back to the font there was.
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), other);
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(other)).fontFamily).toContain("Playfair");
+  await search.press("Escape");
+  await expect(search).toHaveCount(0);
+  await expect.poll(async () => (await layerById(other)).fontFamily).toBe(fontFamily);
+  expect((await state()).selectedIds).toEqual([other]);
+  await ctx.window.evaluate((x) => window.__afterframeTest.deleteLayer(x), other);
+  await expect.poll(() => layerById(other)).toBeUndefined();
+});
+
 test("stroke and shadow switches enable their fields; typed values apply", async () => {
   const layer = { id: await ensureLayer() };
   const stroke = ctx.window.locator('[data-editor-section="Stroke"]');
