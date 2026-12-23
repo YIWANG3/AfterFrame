@@ -75,7 +75,7 @@ module.exports = { WHY, whyOf, encodeOf, createEditAgain };
  *   which getEditRecipe and askRenderer
  */
 function createEditAgain({ commands, deps }) {
-  async function originalOf({ assetId }) {
+  async function detailOf({ assetId }) {
     const detail = await commands.assetDetail({ assetId });
     if (!detail?.image_path) throw new Error(`No file path for asset ${assetId}.`);
     return detail;
@@ -90,7 +90,7 @@ function createEditAgain({ commands, deps }) {
    */
   async function photoOfRecipe(assetId, given) {
     const { photoId } = given;
-    const detail = await originalOf({ assetId });
+    const detail = await detailOf({ assetId });
     if (photoId === assetId) {
       return { detail, isRebased: false, isNeutral: needsNeutral(given, true), note: await hasChanged(given.photo.fingerprint, detail.image_path) ? CHANGED : null };
     }
@@ -106,7 +106,7 @@ function createEditAgain({ commands, deps }) {
       throw new Error(`The recipe is of the original of asset ${assetId}, and can't be drawn: ${whyOf(word)}. On the file itself the edit would be there twice.`);
     }
     return {
-      detail: await originalOf(source),
+      detail: await detailOf(source),
       isRebased: true,
       isNeutral: needsNeutral(given, true, answer.recipe.doc),
       note: source.changed ? CHANGED : null,
@@ -146,7 +146,7 @@ function createEditAgain({ commands, deps }) {
     if (refusal) return { reason: whyOf(refusal) };
     if (await isFramedUnder(answer.source.assetId)) return { reason: whyOf("framedOriginal") };
     return {
-      original: await originalOf(answer.source),
+      original: await detailOf(answer.source),
       edit: {
         document: answer.doc,
         neutral: answer.doc.sources.s1.rendition === "raw-neutral",
