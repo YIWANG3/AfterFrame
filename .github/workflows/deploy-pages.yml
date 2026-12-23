@@ -46,6 +46,10 @@ jobs:
           cp site/*.html site/*.css site/*.js _site/
           cp -R docs/assets _site/assets
           cp -R apps/desktop/dist-web _site/try
+      - name: Link the newest installers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node site/scripts/release-links.mjs _site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
