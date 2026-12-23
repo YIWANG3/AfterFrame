@@ -1,0 +1,357 @@
+// The panel's repaint, from the press to its end, and its list of versions: the
+// real panel on react-dom, the main process and the editor played by the test.
+
+import { act, createRef, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import AiRepaintPanel from "./AiRepaintPanel";
+
+const api = vi.hoisted(() => ({
+  getAiStyles: async () => [{ id: "oil", name: "Oil", prompt: "as an oil painting" }],
+  startAiRepaint: null,
+  getAiRepaintStatus: null,
+  listRepaintHistory: null,
+}));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../../../src/api", () => ({ default: api }));
+vi.mock("../../../src/ui", () => ({
+  Button: () => null, Checkbox: () => null, Modal: () => null, Select: () => null, SliderRow: () => null, TextArea: () => null, TextInput: () => null,
+}));
+vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [key === "repaint.style" ? "oil" : fallback, () => {}] }));
+vi.mock("./providers", () => ({ ProviderModal: () => null }));
+vi.mock("./preferences", () => {
+  const providers = { prefs: { providers: [{ id: "p1", type: "openai", name: "Mine" }], activeProvider: "p1", selectedModels: { p1: "m1" } }, configured: { p1: true } };
+  return {
+    useRepaintPanelProviders: () => providers, modelsFor: () => [{ id: "m1", name: "M1" }],
+    activateProvider: () => {}, selectModel: () => {}, saveProvider: () => {}, removeProvider: () => {},
+  };
+});
+
+// Just enough of a document for react-dom to build the panel in, and to read it
+// back from.
+class FakeNode {
+  constructor(tag, document) {
+    Object.assign(this, { nodeType: 1, nodeName: tag, tagName: tag, ownerDocument: document, style: {}, attributes: {}, childNodes: [], data: "" });
+    this.namespaceURI = "http://www.w3.org/1999/xhtml";
+  }
+
+  addEventListener() {}
+  removeEventListener() {}
+  appendChild(child) { this.insertBefore(child, null); }
+  insertBefore(child, before) {
+    this.removeChild(child);
+    const at = before ? this.childNodes.indexOf(before) : this.childNodes.length;
+    this.childNodes.splice(at, 0, child);
+  }
+
+  removeChild(child) { this.childNodes = this.childNodes.filter((node) => node !== child); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  set textContent(text) { this.childNodes = text ? [{ nodeType: 3, data: text }] : []; }
+}
+function stubDocument() {
+  const document = { nodeType: 9, addEventListener: () => {}, removeEventListener: () => {} };
+  Object.assign(document, {
+    createElement: (tag) => new FakeNode(tag.toUpperCase(), document),
+    createElementNS: (ns, tag) => new FakeNode(tag, document),
+    createTextNode: (data) => ({ nodeType: 3, data, set nodeValue(text) { this.data = text; } }),
+  });
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", { document, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {}, setTimeout, clearTimeout });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return document;
+}
+
+const textOf = (node) => (node.nodeType === 3 ? node.data : node.childNodes.map(textOf).join(""));
+const all = (node) => (node.nodeType === 3 ? [] : [node, ...node.childNodes.flatMap(all)]);
+const propsOf = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
+
+let container;
+let root;
+let editor; // what the panel is given, and what it says back
+const panel = (props) => (
+  <AiRepaintPanel inputPath="/photos/v2.png" outputBasePath="/photos/shot.jpg" originAssetId="shot" versions={[]} onCompareChange={() => {}} {...editor} {...props} />
+);
+const show = (props) => act(async () => root.render(panel(props)));
+const hide = () => act(async () => root.render(null));
+const shown = () => textOf(container);
+const buttons = () => all(container).filter((node) => node.nodeName === "BUTTON");
+const generateButton = () => buttons().find((node) => /^generat(e|ing)$/.test(textOf(node)));
+const versionButtons = () => buttons().filter((node) => node.attributes["data-testid"] === "repaint-version");
+const press = (button) => act(async () => { propsOf(button).onClick(); });
+const generate = () => press(generateButton());
+// Until the panel has asked for the job's status once more.
+const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+
+const of = (assetId) => ({ assetId, path: `/photos/${assetId}.jpg` });
+const running = (jobId, origin = of("shot"), over) => ({ jobId, running: true, status: "running", origin, result: null, error: null, ...over });
+const done = (jobId) => ({ jobId, running: false, status: "succeeded", origin: of("shot"), result: { asset_id: `asset ${jobId}`, output_path: `/photos/${jobId}.png` } });
+const failed = (jobId, error) => ({ jobId, running: false, status: "failed", origin: of("shot"), result: {}, error });
+const none = { jobId: null, running: false, status: null, origin: null };
+
+let jobs; // what the main process says of each job, and of the latest
+beforeEach(() => {
+  vi.useFakeTimers();
+  container = new FakeNode("DIV", stubDocument());
+  root = createRoot(container);
+  editor = { onStarted: vi.fn(), onResult: vi.fn(), onUse: vi.fn(), followed: createRef() };
+  jobs = { latest: none, r1: running("r1") };
+  api.startAiRepaint = vi.fn(async () => running("r1"));
+  api.getAiRepaintStatus = vi.fn(async ({ jobId = "latest" } = {}) => {
+    if (jobs[jobId] instanceof Error) throw jobs[jobId];
+    return jobs[jobId] ?? none;
+  });
+  api.listRepaintHistory = vi.fn(async () => []);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("a repaint started here", () => {
+  it("is made of the version in use, of the photo, and handed on once when it is done", async () => {
+    await show();
+    await generate();
+    expect(api.startAiRepaint).toHaveBeenCalledTimes(1);
+    expect(api.startAiRepaint.mock.calls[0][0]).toMatchObject({
+      sourcePath: "/photos/v2.png", outputBasePath: "/photos/shot.jpg", originAssetId: "shot", prompt: "as an oil painting", provider: "p1", providerType: "openai", model: "m1",
+    });
+    expect(editor.onStarted.mock.calls).toEqual([[{ jobId: "r1" }]]);
+    expect(textOf(generateButton())).toBe("generating");
+    expect(shown()).not.toContain("photoRepainting");
+
+    await poll();
+    expect(editor.onResult).not.toHaveBeenCalled();
+    jobs.r1 = done("r1");
+    api.listRepaintHistory.mockClear();
+    await poll();
+    expect(editor.onResult.mock.calls).toEqual([[{ jobId: "r1", assetId: "asset r1", path: "/photos/r1.png" }]]);
+    expect(api.listRepaintHistory.mock.calls).toEqual([["/photos/shot.jpg"]]);
+    expect(textOf(generateButton())).toBe("generate");
+    await poll();
+    expect(editor.onResult).toHaveBeenCalledTimes(1);
+  });
+
+  // In dev each effect is run, undone and run again.
+  it("goes through in StrictMode", async () => {
+    await act(async () => root.render(<StrictMode>{panel()}</StrictMode>));
+    await generate();
+    expect(editor.followed.current).toBe("r1");
+    jobs.r1 = done("r1");
+    await poll();
+    expect(editor.onResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("can't be started twice, and the button keeps the keys' focus", async () => {
+    await show();
+    await generate();
+    await generate();
+    expect(api.startAiRepaint).toHaveBeenCalledTimes(1);
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+    expect(generateButton().attributes).not.toHaveProperty("disabled");
+  });
+
+  it("is asked about again when its status is not known", async () => {
+    await show();
+    await generate();
+    jobs.r1 = new Error("sidecar restarted");
+    await poll();
+    expect(textOf(generateButton())).toBe("generating");
+    jobs.r1 = done("r1");
+    await poll();
+    expect(editor.onResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("says what went wrong, and that the app needn't: until the panel is closed", async () => {
+    await show();
+    await generate();
+    expect(editor.followed.current).toBe("r1");
+    jobs.r1 = failed("r1", "HTTP 503: overloaded");
+    await poll();
+    expect(shown()).toContain("HTTP 503: overloaded");
+    expect(editor.onResult).not.toHaveBeenCalled();
+    // The app may hear of it only now.
+    expect(editor.followed.current).toBe("r1");
+    await hide();
+    expect(editor.followed.current).toBeNull();
+  });
+
+  it("says a failure without words of its own too", async () => {
+    await show();
+    await generate();
+    jobs.r1 = failed("r1", null);
+    await poll();
+    expect(shown()).toContain("failed");
+  });
+
+  it("says why it did not start, in the main process's words, and can be tried again", async () => {
+    api.startAiRepaint.mockRejectedValueOnce(new Error("Error invoking remote method 'workspace:ai-repaint-start': Error: No API token configured for provider."));
+    await show();
+    await generate();
+    const alert = all(container).find((node) => node.attributes.role === "alert");
+    expect(textOf(alert)).toBe("No API token configured for provider.");
+    expect(editor.onStarted).not.toHaveBeenCalled();
+    await generate();
+    expect(shown()).not.toContain("No API token");
+    expect(textOf(generateButton())).toBe("generating");
+  });
+
+  it("is only a version of its photo when the editor was closed before it was done", async () => {
+    let answer;
+    api.startAiRepaint.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await show();
+    await generate();
+    await hide();
+    // The app is told all the same: it follows the job, and tells a failure.
+    await act(async () => answer(running("r1")));
+    expect(editor.onStarted).toHaveBeenCalledTimes(1);
+    expect(editor.followed.current).toBeNull();
+    jobs.r1 = done("r1");
+    await poll();
+    expect(editor.onResult).not.toHaveBeenCalled();
+  });
+});
+
+describe("a repaint started elsewhere", () => {
+  it("is shown when it is this photo's, as it was running before the photo was opened, and its result only listed", async () => {
+    jobs.latest = jobs.r1;
+    await show();
+    expect(shown()).toContain("photoRepainting");
+    expect(textOf(generateButton())).toBe("generating");
+    expect(editor.followed.current).toBe("r1");
+    jobs.r1 = done("r1");
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "asset r1", output_path: "/photos/r1.png" }]);
+    await poll();
+    expect(shown()).not.toContain("photoRepainting");
+    expect(shown()).toContain("r1.png");
+    expect(editor.onResult).not.toHaveBeenCalled();
+  });
+
+  it("is passed over when it is another photo's, and said when it is in the way", async () => {
+    jobs.latest = running("r9", of("other"));
+    jobs.r9 = jobs.latest;
+    await show();
+    expect(shown()).not.toContain("epainting");
+    api.startAiRepaint.mockResolvedValueOnce({ ...jobs.r9, alreadyRunning: true });
+    await generate();
+    expect(shown()).toContain("otherRepainting");
+    expect(textOf(generateButton())).toBe("generate");
+    expect(editor.onStarted).not.toHaveBeenCalled();
+    expect(editor.followed.current).toBeNull();
+
+    // Not this panel's to tell the end of; only that it is no longer in the way.
+    jobs.r9 = failed("r9", "HTTP 503: overloaded");
+    await poll();
+    expect(shown()).not.toContain("otherRepainting");
+    expect(shown()).not.toContain("HTTP 503");
+    await generate();
+    expect(editor.followed.current).toBe("r1");
+  });
+
+  it("does not take a start with it when it ends in the moment that is answered", async () => {
+    api.startAiRepaint.mockResolvedValueOnce({ ...running("r9", of("other")), alreadyRunning: true });
+    await show();
+    await generate();
+    let [answer, over] = [null, null];
+    api.startAiRepaint.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    api.getAiRepaintStatus.mockReturnValueOnce(new Promise((resolve) => { over = resolve; }));
+    await poll();
+    await generate();
+    await act(async () => {
+      answer(running("r1"));
+      over(done("r9"));
+    });
+    expect(textOf(generateButton())).toBe("generating");
+    expect(editor.followed.current).toBe("r1");
+  });
+
+  it("is told from one's own by the job: a start answered with this panel's own still hands it on", async () => {
+    let latest;
+    api.getAiRepaintStatus.mockReturnValueOnce(new Promise((resolve) => { latest = resolve; }));
+    await show();
+    await generate();
+    // Asked for when the panel opened, answered after the start.
+    await act(async () => latest(running("r1")));
+    expect(shown()).not.toContain("photoRepainting");
+    jobs.r1 = done("r1");
+    await poll();
+    expect(editor.onResult).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the versions", () => {
+  const original = { sid: "s1", name: "Original", via: null, inUse: false, path: "/photos/shot.arw", assetId: "shot", state: "ready", canUse: true };
+  const repainted = { sid: "s2", name: "Repaint 1", via: "repaint", inUse: true, path: "/photos/r1.png", assetId: "r1", state: "ready", canUse: true };
+  const row = (name) => versionButtons().find((node) => textOf(node).startsWith(name));
+
+  it("are not listed while there is only the original", async () => {
+    await show({ versions: [original] });
+    expect(versionButtons()).toHaveLength(0);
+  });
+
+  it("puts the original, one of the edit or one only the library has in use by a press, but not the one that is", async () => {
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", job_id: "j0", output_path: "/photos/older.png" }]);
+    await show({ versions: [original, repainted] });
+    expect(versionButtons().map((node) => [textOf(node), propsOf(node)["aria-pressed"]])).toEqual([
+      ["Original", false], ["Repaint 1versionState.inUse", true], ["older.png", false],
+    ]);
+    await press(row("Repaint 1"));
+    expect(editor.onUse).not.toHaveBeenCalled();
+    await press(row("Original"));
+    await press(row("older.png"));
+    expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png" }]]);
+  });
+
+  it("says what one was made with", async () => {
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", output_path: "/photos/older.png", prompt: "make it dusk", provider: "openai", model: "m1", temperature: 0 }]);
+    await show({ versions: [original] });
+    const details = buttons().filter((node) => node.attributes.title === "versionDetails");
+    expect(details).toHaveLength(1);
+    expect(shown()).not.toContain("make it dusk");
+    await press(details[0]);
+    for (const said of ["promptColon make it dusk", "fileColon older.png", "providerColon openai / m1", "temperatureColon 0"]) expect(shown()).toContain(said);
+    expect(shown()).not.toContain("resolutionColon");
+  });
+
+  it("says one is on its way until it is in use", async () => {
+    let settle;
+    editor.onUse.mockReturnValueOnce(new Promise((resolve) => { settle = resolve; }));
+    await show({ versions: [original, repainted] });
+    await press(row("Original"));
+    expect(textOf(row("Original"))).toBe("OriginalversionState.preparing");
+    await act(async () => settle(true));
+    expect(textOf(row("Original"))).toBe("Original");
+  });
+
+  it("says why one can't be used, and lets a changed one be", async () => {
+    const [gone, changed] = [{ ...repainted, inUse: false, state: "missing", canUse: false }, { ...repainted, sid: "s3", name: "Repaint 2", assetId: "r2", inUse: false, state: "changed" }];
+    await show({ versions: [{ ...original, inUse: true }, gone, changed] });
+    expect(textOf(row("Repaint 1"))).toBe("Repaint 1versionState.missing");
+    expect(row("Repaint 1").attributes).toHaveProperty("aria-disabled");
+    await press(row("Repaint 1"));
+    expect(editor.onUse).not.toHaveBeenCalled();
+    await press(row("Repaint 2"));
+    expect(editor.onUse.mock.calls).toEqual([[{ sid: "s3" }]]);
+  });
+
+  it("compares each but the original with it, by buttons that are always there", async () => {
+    const onCompareChange = vi.fn();
+    const gone = { ...repainted, sid: "s3", name: "Repaint 2", assetId: "r2", path: "/photos/r2.png", inUse: false, state: "missing", canUse: false };
+    await show({ versions: [original, repainted, gone], onCompareChange });
+    const compares = () => buttons().filter((node) => ["compareSide", "compareTopBottom", "exitCompare"].includes(node.attributes.title));
+    expect(compares()).toHaveLength(4);
+    for (const button of compares()) expect(propsOf(button).className).not.toContain("opacity-0");
+    // Newest first: the missing one's, whose file can't be shown, then the other's.
+    const [missingSide, , side, stack] = compares();
+    await press(missingSide);
+    expect(onCompareChange).not.toHaveBeenCalled();
+    await press(side);
+    await press(stack);
+    expect(onCompareChange.mock.calls).toEqual([[{ afterPath: "/photos/r1.png", layout: "side" }], [{ afterPath: "/photos/r1.png", layout: "stack" }]]);
+
+    await show({ versions: [original, repainted, gone], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
+    await press(compares().find((node) => node.attributes.title === "exitCompare"));
+    expect(onCompareChange).toHaveBeenLastCalledWith(null);
+  });
+});
