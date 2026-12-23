@@ -46,6 +46,10 @@ class _FileMetadata:
     # Which camera body took it and which shot it was (metadata.capture_ids):
     # how Add RAW Sources finds a RAW renamed and kept somewhere else.
     capture_ids: dict[str, Any] | None = field(default=None, kw_only=True)
+    # EXIF's author and copyright, for the files a save writes (read-image-metadata).
+    # The catalog doesn't store them (db/assets.py).
+    artist: str | None = field(default=None, kw_only=True)
+    copyright: str | None = field(default=None, kw_only=True)
 
     @property
     def aspect_ratio(self) -> float | None:

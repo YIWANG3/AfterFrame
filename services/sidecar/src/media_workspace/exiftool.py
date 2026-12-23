@@ -43,6 +43,7 @@ TAGS = [
     "Duration#",
     "Title",
     "Artist",
+    "Copyright",
     "DateTimeOriginal",
     "CreateDate",
     "ModifyDate",

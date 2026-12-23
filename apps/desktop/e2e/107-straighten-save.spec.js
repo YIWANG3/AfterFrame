@@ -17,6 +17,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
 const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
+const { writeExif, readExif } = require("./helpers/images");
 const { readRaw, difference, markCentroid } = require("./helpers/pixels");
 
 const W = 1200;
@@ -198,12 +199,22 @@ test("a straightened box whose corner is on a half pixel saves the same pixels o
   await bothPaths("half-pixel");
 });
 
+// Both paths carry the photo's own EXIF over. The canvas path used to write anew only the
+// fields the library reads, so a text or a frame cost the photo its author and copyright.
 test("a straightened photo keeps its EXIF and its XMP on both paths", async () => {
   const shot = path.join(tmp, "shot.jpg");
   const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Keeper" /></rdf:RDF></x:xmpmeta>';
-  await sharp(fixturePath)
-    .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2", Artist: "Kept Author" }, IFD2: { LensModel: "RF 35mm" } })
-    .withXmp(xmp).jpeg({ quality: 95 }).toFile(shot);
+  await sharp(fixturePath).withXmp(xmp).jpeg({ quality: 95 }).toFile(shot);
+  const exif = {
+    "IFD0:Make": "Canon", "IFD0:Model": "Canon EOS R6m2", "IFD0:Artist": "林晓", "IFD0:Copyright": "© 2026 林晓", "IFD0:ImageDescription": "街头",
+    "ExifIFD:LensModel": "RF 35mm", "ExifIFD:SerialNumber": "SN0123", "ExifIFD:DateTimeOriginal": "2026:03:04 05:06:07",
+    "ExifIFD:OffsetTimeOriginal": "-05:00", "ExifIFD:ExposureTime": 1 / 6400, "ExifIFD:ExposureCompensation": -1, "ExifIFD:MeteringMode": 5,
+    "ExifIFD:FocalLengthIn35mmFormat": 35,
+  };
+  const thumbnail = path.join(tmp, "thumbnail.jpg");
+  await sharp(fixturePath).resize(160).jpeg().toFile(thumbnail);
+  writeExif(shot, { ...exif, "IFD0:ImageWidth": W, "IFD0:ImageHeight": H, "IFD1:ThumbnailImage<": thumbnail });
+  expect(readExif(shot)).toMatchObject({ ...exif, "IFD0:ImageWidth": W, "IFD1:Compression": 6 });
   await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), shot);
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, shot, "crop");
@@ -214,18 +225,23 @@ test("a straightened photo keeps its EXIF and its XMP on both paths", async () =
   await expect.poll(() => mainLog.includes(`→ ${native}`), { timeout: 5_000 }).toBe(true);
   await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
   await expect.poll(async () => (await state()).layers.length).toBe(1);
-  const canvas = path.join(tmp, "shot-canvas.jpg");
-  await saveTo(canvas);
-  expect(mainLog.includes(`→ ${canvas}`)).toBe(false);
+  const canvas = ["jpg", "png", "webp"].map((format) => path.join(tmp, `shot-canvas.${format}`));
+  for (const file of canvas) {
+    await saveTo(file);
+    expect(mainLog.includes(`→ ${file}`)).toBe(false);
+  }
 
-  // The native path copies the EXIF whole. The canvas path writes the fields the sidecar
-  // reads (electron/exif.js), which the author is not among.
-  const camera = ["Canon EOS R6m2", "RF 35mm"];
-  for (const [file, fields] of [[native, [...camera, "Kept Author"]], [canvas, camera]]) {
-    const { width, exif, xmp: packet, orientation } = await sharp(file).metadata();
-    expect(width, file).toBe(Math.round(W * 0.7));
-    for (const words of fields) expect(exif?.toString("latin1") ?? "", file).toContain(words);
+  for (const file of [native, ...canvas]) {
+    // Read from memory: on Windows, libvips holding a WebP open keeps the folder.
+    const { width, height, xmp: packet } = await sharp(fs.readFileSync(file)).metadata();
+    expect([width, height], file).toEqual([Math.round(W * 0.7), Math.round(H * 0.7)]);
     expect(packet?.toString() ?? "", file).toContain("Keeper");
-    expect(orientation ?? 1, file).toBe(1);
+    const read = readExif(file);
+    expect(read, file).toMatchObject(exif);
+    expect([read["IFD0:Orientation"], read["ExifIFD:ExifImageWidth"], read["ExifIFD:ExifImageHeight"]], file).toEqual([1, width, height]);
+  }
+  // What was true of the photo's file alone: its size, and a thumbnail of it uncropped.
+  for (const file of canvas) {
+    expect(Object.keys(readExif(file)).filter((tag) => /^IFD1:|^IFD0:Image(Width|Height)$/.test(tag)), file).toEqual([]);
   }
 });

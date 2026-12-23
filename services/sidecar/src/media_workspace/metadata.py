@@ -170,6 +170,8 @@ FIELDS = (
     "height",
     "sidecar_modified_time",
     "capture_ids",
+    "artist",
+    "copyright",
 )
 # What the RAW matcher needs; the rest waits for enrichment.
 MATCHER_FIELDS = ("capture_time", "camera_make", "camera_model", "capture_ids")
@@ -403,6 +405,8 @@ def _from_exiftool(tags: dict[str, Any]) -> dict[str, Any]:
         ),
         "lens_make": _first(tags, ("ExifIFD:LensMake", "XMP-exifEX:LensMake")),
         "software": _first(tags, ("IFD0:Software",)),
+        "artist": _first(tags, ("IFD0:Artist",)),
+        "copyright": _first(tags, ("IFD0:Copyright",)),
         "iso": _first(tags, ("ExifIFD:ISO", "Composite:ISO", "*:ISO"), lambda value: _integer(value) or None),
         "aperture": _first(tags, ("ExifIFD:FNumber", "*:FNumber", "ExifIFD:ApertureValue"), _positive),
         "shutter_speed": _first(tags, ("ExifIFD:ExposureTime", "*:ExposureTime"), _positive),

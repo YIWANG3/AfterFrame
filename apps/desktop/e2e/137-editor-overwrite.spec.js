@@ -12,6 +12,7 @@ const { test, expect } = require("@playwright/test");
 const {
   launchApp, closeApp, waitForMcp, callToolOk, importAndWait, waitForEditor, openEditorOn, closeEditor, showFacet,
 } = require("./helpers/app");
+const { writeExif, readExif } = require("./helpers/images");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -628,4 +629,28 @@ test("a frame with the author's name, the name changed in the profile, is someth
   } finally {
     await setAuthor("");
   }
+});
+
+// Nothing else has what is overwritten: a text on the photo must not cost it who took it.
+test("overwritten with a text on it, the photo keeps its author, copyright and the rest of its EXIF", async () => {
+  const file = path.join(dir, "authored.jpg");
+  await sharp({ create: { width: W, height: H, channels: 3, background: { r: 120, g: 120, b: 120 } } }).jpeg({ quality: 95 }).toFile(file);
+  const exif = {
+    "IFD0:Make": "Canon", "IFD0:Model": "Canon EOS R6m2", "IFD0:Artist": "林晓", "IFD0:Copyright": "© 2026 林晓",
+    "ExifIFD:SerialNumber": "SN0123", "ExifIFD:SubSecTimeOriginal": 45, "ExifIFD:OffsetTimeOriginal": "-05:00",
+  };
+  writeExif(file, exif);
+  expect(readExif(file)).toMatchObject(exif);
+  const before = fs.readFileSync(file);
+  await window().evaluate((p) => window.mediaWorkspace.quickRegister(p, null), file);
+  await openEditorOn(window(), file, "text");
+  await window().evaluate(() => window.__afterframeTest.addTextLayer("AB"));
+  await window().evaluate(() => window.__afterframeTest.waitForRender());
+  await overwriteButton().click();
+  await question().getByRole("button", { name: "Overwrite" }).click();
+  await expectSaved();
+  expect(fs.readFileSync(file).equals(before)).toBe(false);
+  expect(readExif(file)).toMatchObject({ ...exif, "IFD0:Orientation": 1, "ExifIFD:ExifImageWidth": W, "ExifIFD:ExifImageHeight": H });
+  await dismissToasts();
+  await closeEditor(window());
 });

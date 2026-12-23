@@ -1,8 +1,24 @@
-// EXIF payload construction for exports — pure functions, no Electron, no I/O.
-// Turns the sidecar's structured metadata (ImageCandidate fields) into the
+// The EXIF a save writes. It is the source's own block where the file has one sharp
+// reads (a JPEG, PNG, WebP or HEIC): carried over whole, but for what is only true of
+// that file (exifBlock.js). What the block lacks, and all of it for a RAW or a TIFF, comes
+// from the sidecar's structured metadata (ImageCandidate fields), turned into the
 // {IFD0, IFD2, IFD3} shape sharp's withExif() expects: rationals as "n/d"
 // strings, GPS as degrees/minutes/seconds triples with N/S/E/W refs.
 // Extracted from main.js (review 2026-09-16 §2) so it can be unit-tested.
+
+const sharp = require("./sharp");
+const { describingExif, exifTags, withExifText, withPngExif } = require("./exifBlock");
+const { withJpegExif } = require("./jpegSegments");
+
+// The tag of each field buildExifPayload writes, by sharp's names for the directories.
+const TAGS = {
+  IFD0: { Orientation: 0x0112, Make: 0x010f, Model: 0x0110, Software: 0x0131, DateTime: 0x0132 },
+  IFD2: {
+    DateTimeOriginal: 0x9003, LensMake: 0xa433, LensModel: 0xa434, ISOSpeedRatings: 0x8827, FNumber: 0x829d,
+    ExposureTime: 0x829a, FocalLength: 0x920a, Flash: 0x9209, WhiteBalance: 0xa403, ColorSpace: 0xa001,
+  },
+  IFD3: { GPSLatitudeRef: 1, GPSLatitude: 2, GPSLongitudeRef: 3, GPSLongitude: 4 },
+};
 
 function gcd(a, b) {
   let x = Math.abs(Math.round(a));
@@ -106,17 +122,72 @@ function buildExifPayload(metadata) {
   return Object.keys(exif).length ? exif : null;
 }
 
-// A file's EXIF as sharp's withExif / withExifMerge take it, null for none: read by the
-// sidecar, which reads what sharp cannot (a RAW, a HEIC). A save cut from a picture of
-// another file (a RAW's rendition, a HEIC's render) keeps that file's.
+// The source's block as a save can carry it, and the fields it lacks. It goes through
+// libexif once, on a pixel of its own: that leaves out the bytes nothing points to any
+// more, and what comes back is what libexif could read. A block it can't is none.
+async function carriedBlock(own) {
+  const described = describingExif(own);
+  if (!described) return null;
+  const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } }).png().toBuffer();
+  const written = await sharp(withPngExif(pixel, described)).withMetadata({ orientation: 1 }).jpeg().toBuffer();
+  const block = (await sharp(written).metadata()).exif;
+  if (!block) return null;
+  // libvips writes a few tags of its own (a ColorSpace, for one): not the source's.
+  const [before, after] = [exifTags(described), exifTags(block)];
+  const lacks = (directory, name) => !before[directory].has(TAGS[directory][name]) || !after[directory].has(TAGS[directory][name]);
+  return { block, lacks };
+}
+
+// A file's EXIF as a save writes it, of the sidecar's `metadata` and the file's `own`
+// block (sharp's metadata().exif), either of them null:
+//   block   the file's own, carried over; null without one
+//   fields  { IFD0, IFD2, IFD3 } for withExifMerge: what the block lacks (a lens named
+//           only in the maker note), everything where there is no block
+//   text    { artist, copyright } for a file without a block (withExifText): they can't
+//           be fields, sharp writes them in ASCII
+// Null where there is nothing.
+async function composeExif(metadata, own) {
+  const fields = buildExifPayload(metadata);
+  const carried = own ? await carriedBlock(own).catch((error) => {
+    console.warn("[exif] the source's EXIF block can't be carried over:", error?.message || error);
+    return null;
+  }) : null;
+  if (!carried) {
+    const text = metadata?.artist || metadata?.copyright ? { artist: metadata.artist, copyright: metadata.copyright } : null;
+    return fields ? { block: null, fields, text } : null;
+  }
+  const missing = pruneEmptyExifDirectories(Object.fromEntries(Object.entries(fields ?? {}).map(([directory, entries]) =>
+    [directory, Object.fromEntries(Object.entries(entries).filter(([name]) => carried.lacks(directory, name)))])));
+  return { block: carried.block, fields: missing, text: null };
+}
+
+// `image` (a picture's bytes) with `block` for its EXIF: what sharp then copies to the
+// file it writes, as it copies a source's. Neither a JPEG nor a PNG: as a PNG.
+async function withExifBlock(image, block) {
+  return withJpegExif(image, block) ?? withPngExif(image, block)
+    ?? withPngExif(await sharp(image, { limitInputPixels: false }).keepMetadata().png({ compressionLevel: 0 }).toBuffer(), block);
+}
+
+// A file's EXIF (composeExif), null for none: a save cut from a picture of another file
+// (a RAW's rendition, a HEIC's render) keeps that file's. The sidecar reads what sharp
+// cannot (a RAW). Where it can't be asked, the block alone will do.
 // readImageMetadata(path) → the sidecar's structured metadata (commands.readImageMetadata).
 async function readSourceExif(readImageMetadata, file) {
-  return buildExifPayload(await readImageMetadata(file));
+  const [structured, picture] = await Promise.allSettled([
+    Promise.resolve().then(() => readImageMetadata(file)),
+    sharp(file, { limitInputPixels: false }).metadata(),
+  ]);
+  const own = picture.value?.exif ?? null;
+  if (structured.status === "rejected" && !own) throw structured.reason;
+  return await composeExif(structured.value ?? null, own);
 }
 
 module.exports = {
   buildExifPayload,
+  composeExif,
   readSourceExif,
+  withExifBlock,
+  withExifText,
   formatExifDateTime,
   toExifRational,
   toExifGpsCoordinate,

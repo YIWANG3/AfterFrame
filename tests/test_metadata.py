@@ -15,6 +15,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from media_workspace import exiftool
+from media_workspace.db.assets import _file_metadata_fields
 from media_workspace.metadata import (
     _from_exiftool,
     camera_stem_token,
@@ -455,6 +456,19 @@ class ExifToolTest(unittest.TestCase):
         path = self.root / "飞飞花鸟岛 沙滩 #2.heic"
         shutil.copyfile(FIXTURES / "heic" / "iphone-style.heic", path)
         self.assertEqual(extract_image_candidate(path).camera_model, "Canon EOS R6m2")
+
+    def test_the_author_and_the_copyright_for_a_saved_edit(self) -> None:
+        # What a save writes of a file whose EXIF block only ExifTool reads: a
+        # RAW, a TIFF. In UTF-8, as every program writes a name in Chinese.
+        tiff = _build_tiff(ifd0=[(0x010F, 2, "Canon"), (0x0110, 2, "Canon EOS R6m2"), (0x013B, 2, "林晓"), (0x8298, 2, "© 2026 林晓")])
+        raw = self.root / "0Y1A6380.CR2"
+        raw.write_bytes(tiff)
+        metadata = extract_raw_metadata(raw)
+        self.assertEqual((metadata.artist, metadata.copyright), ("林晓", "© 2026 林晓"))
+        # For the save alone: the catalog keeps what it kept.
+        self.assertFalse({"artist", "copyright"} & _file_metadata_fields(metadata).keys())
+        unsigned = extract_image_candidate(FIXTURES / "heic" / "iphone-style.heic")
+        self.assertEqual((unsigned.artist, unsigned.copyright), (None, None))
 
     def test_a_file_it_cant_read_has_no_metadata(self) -> None:
         path = self.root / "IMG_0001.CR3"
