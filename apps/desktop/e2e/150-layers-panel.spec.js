@@ -73,12 +73,13 @@ function nodeIn(doc, id) {
 const nodeNow = async (id) => nodeIn(await call("getDocument"), id);
 const instanceNow = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance") ?? null;
 
-// A row dragged onto the upper or the lower half of another, as the panel's drags go: the
-// HTML5 drag events, sent by hand as 41 and 54 do, the dragover twice a frame apart.
+// A row dragged onto the upper or the lower half of another, or its middle, as the panel's
+// drags go: the HTML5 drag events, sent by hand as 41 and 54 do, the dragover twice a frame
+// apart.
 // → the line the panel drew where it would go, null for none.
 async function dragRow(from, to, half = "above") {
   const box = await rowOf(to).boundingBox();
-  const at = { x: box.x + box.width / 2, y: box.y + box.height * (half === "above" ? 0.25 : 0.75) };
+  const at = { x: box.x + box.width / 2, y: box.y + box.height * { above: 0.25, middle: 0.5, below: 0.75 }[half] };
   return window().evaluate(async ({ from, to, x, y }) => {
     const rowIn = (id) => document.querySelector(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
     const [source, target] = [rowIn(from), rowIn(to)];
@@ -414,16 +415,18 @@ test("a group is a row, closed; open, what is in it, a level in; its keys open a
   await expect.poll(expanded).toBe("true");
   await expect(rowOf("a")).toHaveAttribute("aria-selected", "true");
 
-  // Dragged, a row changes places in it, and neither leaves it nor comes into it.
+  // Dragged, a row changes places in it, comes into it and leaves it (222); it is not dropped
+  // into itself.
   const childIds = async () => (await nodeNow("g")).children.map(({ id }) => id);
   let line;
   await step(async () => { line = await dragRow("a", "b", "above"); });
   expect([line, await childIds()]).toEqual(["above", ["b", "a"]]);
-  await noStep(async () => {
-    for (const [from, to, half] of [["a", "c", "above"], ["c", "b", "above"], ["c", "g", "below"], ["g", "a", "above"]]) {
-      expect(await dragRow(from, to, half), `${from} onto the ${half} half of ${to}`).toBeNull();
-    }
-  });
+  await noStep(async () => expect(await dragRow("g", "a", "above"), "g onto what is in it").toBeNull());
+  await step(async () => { line = await dragRow("c", "a", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a", "c"]]);
+  await step(async () => { line = await dragRow("c", "g", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a"]]);
+  expect(await rowIds()).toEqual(["artboard", "c", "g", "a", "b", "photo"]);
 
   // Locked, it locks what is in it: that has no lock of its own to press.
   const lock = (id) => rowOf(id).getByTestId("layer-lock");
@@ -952,14 +955,24 @@ test("dragged among its siblings a row is drawn there; ⌘] and ⌘[ step it; th
   expect(colourOf((await save()).at(0.5, 0.5))).toBe("red");
 });
 
-test("a row is not dropped among another parent's, under the photo, or into the template", async () => {
+test("a row is dropped among the photo's and among the artboard's, whichever it was of", async () => {
   await open();
-  // With nothing attached to it, the photo's row has nothing under it either.
-  await step(() => call("setTestLayers", [square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  // With nothing attached to it, the photo's row has nothing under it, and takes what is dropped there.
+  await step(() => call("setTestLayers", [square("first", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
   await expect(rowOf("photo")).not.toHaveAttribute("aria-expanded", "true");
-  const bare = await call("getDocument");
-  await noStep(async () => expect(await dragRow("mine", "photo", "below"), "mine under a photo with nothing on it").toBeNull());
-  expect(await call("getDocument")).toEqual(bare);
+  expect((await step(async () => expect(await dragRow("first", "photo", "below")).toBe("into"))).attachedLayers).toEqual(["first"]);
+  await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  let line;
+  let s = await step(async () => { line = await dragRow("on-photo", "mine", "above"); });
+  expect([line, s.attachedLayers, s.artboardLayers.map(({ id }) => id)]).toEqual(["above", [], ["mine", "on-photo"]]);
+  s = await step(async () => { line = await dragRow("on-photo", "photo", "middle"); });
+  expect([line, s.attachedLayers, s.artboardLayers.map(({ id }) => id)]).toEqual(["into", ["on-photo"], ["mine"]]);
+  s = await step(async () => { line = await dragRow("mine", "on-photo", "below"); });
+  expect([line, s.attachedLayers, s.artboardLayers]).toEqual(["below", ["mine", "on-photo"], []]);
+});
+
+test("a row is not dropped into the template, and an element of that nowhere", async () => {
+  await open();
   await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
@@ -969,7 +982,7 @@ test("a row is not dropped among another parent's, under the photo, or into the 
   const doc = await call("getDocument");
   await noStep(async () => {
     for (const [from, to, half] of [
-      ["on-photo", "mine", "above"], ["on-photo", instanceId, "below"], ["mine", "photo", "below"], ["mine", modelId, "above"], [modelId, "mine", "above"],
+      ["on-photo", instanceId, "below"], ["mine", modelId, "above"], ["on-photo", modelId, "below"], [modelId, "mine", "above"], [modelId, "on-photo", "above"], [modelId, "photo", "middle"],
     ]) expect(await dragRow(from, to, half), `${from} onto the ${half} half of ${to}`).toBeNull();
   });
   expect(await call("getDocument")).toEqual(doc);
