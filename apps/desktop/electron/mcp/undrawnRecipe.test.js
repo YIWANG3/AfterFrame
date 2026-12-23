@@ -3,7 +3,7 @@
 // itself is refused for, givenRecipe.test.js has, by the whole way a recipe comes in.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createGroup, findNode, validateDoc } = require("../../shared/editDocument.mjs");
+const { createGroup, createShapeLayer, findNode, validateDoc } = require("../../shared/editDocument.mjs");
 const { groups } = require("../../shared/fixtures/edit-document.json");
 const { undrawnIn } = require("./undrawnRecipe");
 
@@ -58,6 +58,20 @@ test("a picture in a group is sized, and a logo drawn, by the side the group is 
   assert.deepEqual(saidOf("k2", { scale: undefined, width: undefined, height: undefined }), { at: pathOf("k2"), why: sizes });
   assert.deepEqual(saidOf("k1", { source: LOGO }), { at: `${pathOf("k1")}.pixels`, why: "a logo on the photo is drawn of its pixels" });
   assert.equal(saidOf("k2", { source: LOGO }), null);
+});
+
+test("a layer has where it is on its own side, and not on the one it was taken from", () => {
+  const why = "a layer is put there by its anchor on the photo, by its place on the artboard, and by no other";
+  const ANCHOR = { u: 0.5, v: 0.5 };
+  for (const id of ["k1", "t1"]) assert.deepEqual(saidOf(id, { place: PLACE }), { at: `${pathOf(id)}.place`, why });
+  for (const id of ["k2", "sig"]) assert.deepEqual(saidOf(id, { anchor: ANCHOR }), { at: `${pathOf(id)}.anchor`, why });
+  // In no group too, a wash with them.
+  const loose = (parent, id, patch) => said((doc) => { const { children } = parent(doc); children.push({ ...node(doc, id), id: "loose", ...patch }); });
+  const photo = (doc) => node(doc, "photo");
+  assert.deepEqual(loose(photo, "t1", { place: PLACE }), { at: "artboards[0].children[0].children[1].place", why });
+  assert.deepEqual(loose((doc) => doc.artboards[0], "sig", { anchor: ANCHOR }), { at: "artboards[0].children[2].anchor", why });
+  assert.deepEqual(said((doc) => { photo(doc).children.push({ ...createShapeLayer({ id: "wash" }), place: PLACE }); }), { at: "artboards[0].children[0].children[1].place", why });
+  assert.equal(saidOf("k1", { place: null }), null);
 });
 
 test("what is in a group is looked at as what is in none", () => {

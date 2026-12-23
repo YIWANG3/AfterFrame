@@ -115,6 +115,19 @@ export function groupsAround(doc, id) {
   return around.length ? around.map((group) => ({ id: group.id, opacity: group.opacity })) : NONE;
 }
 
+const HAS_BACKGROUND = ["solid", "gradient"];
+
+/** A leaf or a group, or a layer of v1, seen through as much as it is in a group this opaque;
+ *  a text's background with it, which is drawn by an opacity of its own
+ *  (layerRaster.drawTextBackground). Between nothing and 1 % it is 1, as setOpacity has it. */
+export function fadedBy(node, percent) {
+  const faded = (own) => {
+    const opacity = ((own ?? 100) * percent) / 100;
+    return opacity > 0 ? Math.max(1, opacity) : 0;
+  };
+  return { ...node, opacity: faded(node.opacity), ...(HAS_BACKGROUND.includes(node.bgMode) ? { bgOpacity: faded(node.bgOpacity) } : null) };
+}
+
 /** Whether a node is shown, and every group it is in; an element, and its instance. */
 export function isShownIn(doc, id) {
   const place = placeIn(doc, id);

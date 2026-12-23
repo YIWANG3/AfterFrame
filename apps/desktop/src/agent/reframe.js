@@ -5,7 +5,8 @@
 import { openRecipe } from "../components/editor/openRecipe";
 import { boardOf, setNodeFields } from "../components/editor/doc/commands";
 import { framedDocument } from "../components/editor/doc/frameDocument";
-import { frameOf, placedOf, removeFrame } from "../components/editor/doc/frameCommands";
+import { frameOf, removeFrame } from "../components/editor/doc/frameCommands";
+import { leavesOn } from "../components/editor/doc/nodeTree";
 import { hasPad } from "../components/editor/imageMath";
 
 // The margins of a template are taken away with it. Those an agent or the user made
@@ -13,7 +14,7 @@ import { hasPad } from "../components/editor/imageMath";
 // frame is to go in place of.
 function hasOwnMargins(doc) {
   const { size } = boardOf(doc);
-  return !frameOf(doc) && (hasPad(size.pad) || size.aspect !== null || placedOf(doc).length > 0);
+  return !frameOf(doc) && (hasPad(size.pad) || size.aspect !== null || leavesOn(doc, "board").length > 0);
 }
 
 /**

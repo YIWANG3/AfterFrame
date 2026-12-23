@@ -235,15 +235,39 @@ test("what this version, or this computer, does not draw is refused, with where 
   assert.equal(await why(computer(t, { capabilities: { depth: false } }).read(envelope(noLut))), `recipe.${at}.children[0].occlusion: this computer can't work out how deep the photo is (mask-unavailable)`);
 });
 
-test("a group, on the photo or on the artboard, is no layer this version has", async (t) => {
-  const { read } = computer(t);
-  const onPhoto = example();
-  photoIn(onPhoto).children = [createGroup({ id: "g", children: photoIn(onPhoto).children })];
-  const onTheBoard = example();
-  onTheBoard.artboards[0].children[2] = createGroup({ id: "g", children: [onTheBoard.artboards[0].children[2]] });
-  for (const [doc, at] of [[onPhoto, "children[0].children[0]"], [onTheBoard, "children[2]"]]) {
-    assert.equal(await why(read(doc)), `recipe.artboards[0].${at}: a layer over the photo is a text, an image or the frame (layer)`);
+test("a group is taken on the photo and beside it, with what the editor puts in one and nothing else", async (t) => {
+  const { read, star } = computer(t);
+  const wash = { id: "wash", type: "shape", shape: "wash", mode: "solid", color: "#000000" };
+  const picture = { id: "p", type: "image", source: { kind: "file", path: star } };
+  // On the photo, on the artboard: what the group there has in it, and is.
+  const grouped = (side, children, patch) => {
+    const doc = example();
+    (side === "photo" ? photoIn(doc) : doc.artboards[0]).children.push({ ...createGroup({ id: "g", children }), ...patch });
+    return doc;
+  };
+  const onIt = [words(), { ...picture, scale: 0.2, anchor: ANCHOR }];
+  const beside = [words({ anchor: undefined, place: PLACE }), { ...picture, height: 0.1, place: PLACE }];
+  const nested = (children, depth) => Array.from({ length: depth }).reduce((inner, _, i) => [createGroup({ id: `g${i}`, children: inner })], children);
+  for (const [side, children] of [["photo", onIt], ["board", beside]]) {
+    // As faint and as deep as the editor saves one: 1 of 100, and 16 in each other.
+    for (const doc of [grouped(side, children), grouped(side, nested(children, 15), { opacity: 1 })]) {
+      const { doc: taken } = await read(doc);
+      assert.equal(node(taken, "g").children.length, node(doc, "g").children.length);
+      assert.deepEqual(node(taken, "p").children, side === "photo" ? undefined : []);
+      assert.equal(node(taken, "p").source.path, star);
+    }
   }
+  const layer = "over the photo are texts, images, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group (layer)";
+  const frame = { ...example().artboards[0].children.find(({ type }) => type === "instance"), slots: {} };
+  const clip = { kind: "clip", width: 0.2, height: 0.2 };
+  for (const [doc, at] of [
+    [grouped("photo", [wash]), "children[0].children[1].children[0]"],
+    [grouped("photo", [createGroup({ id: "in", children: [wash] })]), "children[0].children[1].children[0].children[0]"],
+    [grouped("board", [wash]), "children[3].children[0]"],
+    [grouped("board", [{ ...frame, id: "mine" }]), "children[3].children[0]"],
+    [grouped("board", beside, { ...clip, place: PLACE }), "children[3]"],
+    [grouped("board", [{ ...createGroup({ id: "in", children: beside }), ...clip, place: PLACE }]), "children[3].children[0]"],
+  ]) assert.equal(await why(read(doc)), `recipe.artboards[0].${at}: ${layer}`);
 });
 
 test("a picture beside the photo with a layer in it is refused: that would be left out", async (t) => {
@@ -471,6 +495,6 @@ test("no refusal is a bare word of the code's", async (t) => {
   for (const [refusal, code] of [[stack, "unknown-group"], [clip, "clip-size"]]) assert.equal(refusal, `${at}[3]: a group's kind is "group": it is as large as what is in it, and cuts nothing off (${code})`);
   assert.match(behind, /children\[1\]\.occlusion: only a layer on the photo can be behind its subject; of a group each layer in it can, not the group: .*\(occlusion\)$/);
   assert.equal(opaque, `${at}[3].opacity: an opacity is a number from 0 to 100 (bad-number)`);
-  assert.equal(nested, `${at}[0].children[1].children: only the photo and a group have layers in them (attached-children)`);
+  assert.equal(nested, `${at}[0].children[1].children: only the photo and a group have layers in them: leave children out, an empty list too (attached-children)`);
   assert.equal(said("a-code-of-tomorrow"), "it is not as get_edit_recipe gives it (a-code-of-tomorrow)");
 });

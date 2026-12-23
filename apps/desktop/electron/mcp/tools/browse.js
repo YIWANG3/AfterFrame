@@ -230,7 +230,7 @@ module.exports = (ctx) => {
         "draw: don't hand that back), output_changed (another program has changed the file since, so the recipe is not " +
         "all that is in it) and slice (which panel of a split photo it is, or null; the recipe is of the whole " +
         "picture). A text with bind says what the photo's data does (its camera, lens, date); bind.resolved is what that " +
-        "was. With no recipe, recipe is null and note says why.",
+        "was. A layer may be in a group's children, on the photo or beside it. With no recipe, recipe is null and note says why.",
       inputSchema: {
         type: "object",
         properties: { asset_id: { type: "string", description: "The saved file's" } },

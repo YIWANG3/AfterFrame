@@ -402,7 +402,10 @@ module.exports = (ctx) => {
               "layers need an id of their own. A picture is { kind: 'file', path } with an absolute path in the library's " +
               "folders, or the { kind: 'asset', sha1, ext } it has. The only adjustment is a LUT the user has. Its names are not " +
               "those of layers: a text has text, fontSize, fontFamily and fillColor; on the photo a layer is at anchor and a " +
-              "picture's scale is of the photo's width, beside it a layer is at place. Opacities are 0-100; fontSize, outlines, glows " +
+              "picture's scale is of the photo's width, beside it a layer is at place, and none is at both. Texts and pictures " +
+              "may be in a group, { id, type: 'group', kind: 'group', name, opacity, children }, on the photo, beside it or in " +
+              "another: each stays at its own anchor or place, the group's opacity is that of all of it at once, and it has no " +
+              "place, size or rotation of its own. A frame and a wash are in none. Opacities are 0-100; fontSize, outlines, glows " +
               "and shadows are in 1/1920 of the photo's width, beside the photo of the cropped photo's short edge; colors are " +
               "#rrggbb. A text with bind says what the photo's data does until its text is changed. A frame's words are changed " +
               "in the frame's overrides, { [key of the element in components]: { text } }, not in its template. A brand-logo is " +
