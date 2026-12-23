@@ -360,6 +360,15 @@ function envelopeProblem({ file, render, provenance }) {
   return isPlain(provenance) ? null : invalid("provenance");
 }
 
+// Whether the editor has such a layer there. A text, a picture and a group of them are on the
+// photo, on the artboard or in a group on either; a frame is on the artboard itself, and a
+// wash on the photo itself. A group that cuts off what is in it nothing makes (3.8).
+function isLayerIn(parent, { type, kind }, board) {
+  if (type === "instance") return parent === board;
+  if (type === "shape") return parent.type === "image";
+  return type === "group" ? kind === "group" : type === "text" || type === "image";
+}
+
 // The first thing in a document no recipe has, `given` as readRecipe's. In this order: what
 // is sound can be walked.
 function docProblem(doc, { given = false } = {}) {
@@ -371,13 +380,11 @@ function docProblem(doc, { given = false } = {}) {
   const [board] = doc.artboards;
   const photo = board.children.find(({ id }) => id === PHOTO_ID);
   if (board.size.mode !== "hug" || board.driver !== PHOTO_ID || photo.source?.kind !== "source") return invalid("artboards[0].driver", "photo");
-  // Over it pictures, texts and one frame, by its name and nothing else by that: the editor
-  // has no other layer. A group is sound, on the photo as well as on the artboard, and
-  // nothing draws one yet (U3).
+  // Over it what the editor has, and one frame, by its name and nothing else by that.
   let other = null;
-  walkNodes(doc, ({ id, type }, { parent, path }) => {
-    if ((type === "instance") !== (id === FRAME_ID)) other ??= invalid(path, "frame");
-    else if (type === "group" || (parent === board && !["image", "text", "instance"].includes(type))) other ??= invalid(path, "layer");
+  walkNodes(doc, (node, { parent, path }) => {
+    if (!isLayerIn(parent, node, board)) other ??= invalid(path, "layer");
+    else if ((node.type === "instance") !== (node.id === FRAME_ID)) other ??= invalid(path, "frame");
   });
   if (other) return other;
   const bad = badMember(doc.sources[SOURCE_ID], SOURCE_MEMBERS);

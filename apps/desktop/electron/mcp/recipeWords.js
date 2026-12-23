@@ -73,7 +73,7 @@ const WORDS = {
   "attached-type": LAYER,
   "unknown-group": GROUP,
   "clip-size": GROUP,
-  layer: "a layer over the photo is a text, an image or the frame",
+  layer: "over the photo are texts, images, groups of them (kind \"group\") and one frame; a frame is on the artboard itself and a wash on the photo itself, never in a group",
   "attached-children": NESTED,
   children: NESTED,
   anchor: "a layer on the photo is at anchor: { u, v }, its middle, 0 to 1 across the photo and down it",

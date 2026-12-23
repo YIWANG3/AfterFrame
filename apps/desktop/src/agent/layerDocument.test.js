@@ -400,6 +400,9 @@ describe("whether a file's frame can be replaced", () => {
     placed.artboards[0].size.aspect = null;
     placed.artboards[0].children.push(createTextLayer({ ...TEXT_DEFAULTS, id: "sign", text: "me", place: { h: { edge: "left", d: 0 }, v: { edge: "bottom", d: 0 }, of: "parent" } }));
     expect(await refusal(placed)).toBe("ownMargins");
+    // Nor where all of that is in a group.
+    placed.artboards[0].children.push(createGroup({ id: "g", children: placed.artboards[0].children.splice(1) }));
+    expect(await refusal(placed)).toBe("ownMargins");
   });
 
   it("is not where the editor wouldn't open the original, or not draw all of it", async () => {
