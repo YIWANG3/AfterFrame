@@ -12,7 +12,8 @@
 // same conditions. `original` is useHeldOriginal's: after an overwrite the photo's
 // pixels are the copy, which has to outlive the export. Panels of the same names
 // there already (an earlier export, or any file): the user chooses Replace, Keep Both
-// or Cancel first, once for the set (exports/exportSet.js).
+// or Cancel first, once for the set (exports/exportSet.js); not to replace one that the
+// photo is drawn from.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -67,13 +68,13 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), writeSlices(save, slices): useEditorSave's
+ *   ready(on, message), whyNotTo(path), writeSlices(save, slices): useEditorSave's
  *   buildSave(): the document as it is and what it is drawn with (EditorOverlay's)
  *   getWindows(): the panels there are now
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
+  originPath, original, ready, whyNotTo = async () => null, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -117,6 +118,10 @@ export function useSplitExport({
       const claimed = await claimExportSet({ ...set, preset, keepsBoth, t });
       if (!claimed) return null;
       const savePaths = claimed.paths;
+      for (const path of claimed.output.replace ?? []) {
+        const why = await whyNotTo(path);
+        if (why) throw new Error(why);
+      }
       setProgress({ done: 0, total: count });
       const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
         ...exportOptions(preset, true), ...claimed.output,

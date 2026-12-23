@@ -83,6 +83,21 @@ describe("a split export", () => {
     expect(dialog.choose).not.toHaveBeenCalled();
   });
 
+  // A photo is drawn from its panels where one was opened, or made a version of it.
+  it("does not replace a file that the photo is drawn from, and writes none of the set", async () => {
+    const used = "/out/a_split_02.jpg";
+    api.exportSetTargets.mockImplementation(async ({ dir, names }) => {
+      const paths = names.map((name) => `${dir}/${name}`);
+      return { paths, existing: paths, unreplaceable: [], home: dir };
+    });
+    dialog.choose.mockResolvedValue("replace");
+    const whyNotTo = vi.fn(async (path) => (path === used ? "in use" : null));
+    expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toBe(null);
+    expect([toasts, writeSlices.mock.calls]).toEqual([[expect.objectContaining({ title: "split.failed", message: "in use" })], []]);
+    whyNotTo.mockResolvedValue(null);
+    expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+  });
+
   it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
     const host = mount();
     const pressed = edit;
