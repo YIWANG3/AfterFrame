@@ -409,8 +409,9 @@ export default function TextCanvas({
   // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
-  // The box about several, while a handle of it is held: { box, turn }, as large as it was then
-  // but for what has been done to it; null: about what they are.
+  // The box about several, while they are dragged or a handle of it is held: { box, turn }, as
+  // it was when they were pressed but for what has been done to it. (To work it out measures
+  // each of them, which every move of the pointer would.) Null: about what they are.
   const [heldBox, setHeldBox] = useState(null);
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
@@ -489,8 +490,9 @@ export default function TextCanvas({
     // computed once at drag start (they don't move during the drag). Where they are drawn,
     // as what goes is (`placed`): the line is where the boxes meet on screen. Several, and a
     // group, meet them by the box about them all, not each by its own.
-    const shown = moved.isOne ? shownOf(layer) : middleOf(boxOf(going), imageRect);
-    const half = moved.isOne ? layerHalfFrac(shown, imageRect, stickerPicture) : shown;
+    const box = moved.isOne ? null : boxOf(going);
+    const shown = box ? middleOf(box, imageRect) : shownOf(layer);
+    const half = box ? shown : layerHalfFrac(shown, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
@@ -518,7 +520,9 @@ export default function TextCanvas({
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onGesture?.({ dx: nx - shown.x, dy: ny - shown.y }, { moving: true });
+        const [dx, dy] = [nx - shown.x, ny - shown.y];
+        if (box) setHeldBox({ box: { ...box, x: box.x + dx * imageRect.width, y: box.y + dy * imageRect.height } });
+        onGesture?.({ dx, dy }, { moving: true });
       } else if (type === "rotate") {
         const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
@@ -539,6 +543,7 @@ export default function TextCanvas({
     follow(e, moved.ids, go, (isClick) => {
       if (type === "resize") onResizingChange?.(null);
       setGuides({ x: null, y: null });
+      setHeldBox(null);
       if (released && isClick) onSelect(released);
     });
   }, [layers, shownOf, boxOf, imageRect, follow, onSelect, onGesture, onResizingChange, stickerPicture]);
