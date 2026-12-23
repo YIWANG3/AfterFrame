@@ -636,6 +636,20 @@ describe("a node's box", () => {
     expect(needsResources(plain({ artboardChildren: [{ ...logo, source }] }), env).logos).toEqual([expect.objectContaining({ key: "canon:wordmark:#cc0011" })]);
   });
 
+  // It is drawn of its own pixels there, of another camera's too (pasted from its photo).
+  it("is a logo's on the photo by what it is drawn of, whichever this camera has", () => {
+    const source = { kind: "brand-logo", logoRef: { variant: "wordmark", kind: null, strict: false }, bind: "driver" };
+    const logo = (natural, patch) => createImageLayer({ id: "k", source, pixels: { kind: "blob", sha1: "b1" }, anchor: { u: 0.5, v: 0.5 }, scale: 0.2, natural, ...patch });
+    const sizeIn = (children, id = "k") => sizeOfBox(resolveArtboard(plain({ pad: PAD, children }), env).boxes[id]);
+    for (const patch of [{}, { source: { kind: "personal-logo", key: "me" } }]) {
+      expect(sizeIn([logo({ w: 400, h: 400 }, patch)])).toEqual([near(0.3), near(0.3)]);
+      expect(sizeIn([createGroup({ id: "g", children: [logo({ w: 400, h: 400 }, patch)] })], "g")).toEqual([near(0.3), near(0.3)]);
+    }
+    // One that does not say is as large as the one there is.
+    const { aspect } = registry.byId.get("canon").variants[0];
+    for (const natural of [null, { w: 0, h: 0 }]) expect(sizeIn([logo(natural)])).toEqual([near(0.3), near(0.3 / (Math.round(aspect * 400) / 400))]);
+  });
+
   it("is on its photo for one attached to it, whichever way the photo is turned", () => {
     const children = [
       text({ anchor: { u: 0.25, v: 0.5 } }),

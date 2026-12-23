@@ -501,7 +501,13 @@ function contextOf(doc, env) {
   function shapeOf(node) {
     if (node.source?.kind === "source") return { w: doc.sources[node.source.sid].s1Aspect, h: 1 };
     const logoRef = logoRefOfPicture(node);
-    return soundSize(logoRef ? naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) ?? node.natural : pictureShapeOf(node, env));
+    return soundSize(logoRef ? logoShapeOf(node, logoRef) : pictureShapeOf(node, env));
+  }
+  // On the artboard a logo is the one there is for it now. On the photo it is drawn of its own
+  // pixels, which `natural` is the size of: another camera's stays that one.
+  function logoShapeOf(node, logoRef) {
+    if (!node.place && node.natural?.w >= LEAST && node.natural.h >= LEAST) return node.natural;
+    return naturalSize(logoImage(logoNeed(logoRef, env, sidOf(node.source.bind)), env)) ?? node.natural;
   }
   const framesOf = (node, place = null) => makeFrames(node.geometry, { s1: shapeOf(node), place });
   return {
