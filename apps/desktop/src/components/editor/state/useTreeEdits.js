@@ -75,9 +75,9 @@ export function useTreeEdits({ editRef, contextOf, crossings, layersCommand, fra
     detachFrame() {
       const all = detachAll();
       if (!all) return false;
-      void frameCommand(all.made, (exif, env) => {
+      void frameCommand(all.made, (_exif, env) => {
         const before = live();
-        all.command(exif, env); // which selects what it made
+        all.command(env); // which selects what it made
         crossings.note(before, live(), { dragged: false });
       });
       return true;

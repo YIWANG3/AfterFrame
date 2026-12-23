@@ -205,7 +205,7 @@ describe("all of a template as layers", () => {
     expect([edit.asked.waiting[0].made, all.command.mock.calls.length]).toEqual([all.made, 0]);
     const before = edit.doc();
     edit.arrive();
-    expect(all.command).toHaveBeenCalledWith(EXIF["Canon R5"], FULL);
+    expect(all.command).toHaveBeenCalledWith(FULL);
     expect(edit.asked.noted).toEqual([[before, edit.doc(), COMMAND]]);
   });
 
