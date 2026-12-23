@@ -452,9 +452,23 @@
       "unlock": "解锁",
       "bringForward": "上移一层",
       "sendBackward": "下移一层",
+      "group": "编组",
+      "ungroup": "取消编组",
+      "attach": "附着到照片",
+      "detach": "从照片分离",
+      "detachFrame": "分离边框",
       "copy": "拷贝",
       "paste": "粘贴",
-      "delete": "删除"
+      "delete": "删除",
+      "reason": {
+        "main": "照片和画板不能编组",
+        "instance": "先分离边框",
+        "element": "先从边框分离",
+        "wash": "蒙层只能留在照片上",
+        "noPicture": "这个 logo 还没有图",
+        "camera": "相机边框不能编组，也不能分离",
+        "deep": "组不能再套了"
+      }
     }
   }
 }

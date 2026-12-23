@@ -557,6 +557,31 @@ describe("the menu on a row", () => {
     expect(menuStateOf(doc, ["frame"], "frame").can).toMatchObject({ rename: true, delete: true });
   });
 
+  // Attach and Detach have one place: Detach where all of them are on the photo.
+  it("has what its caller says of grouping, and of going over to the photo or off it; Detach Frame on the template's row", () => {
+    const { doc } = edited((now) => gathered(now, ["s"], createGroup({ id: "g" })));
+    const actionsOf = vi.fn(() => ({ group: null, ungroup: "noGroup", attach: "wash", detach: "none", detachFrame: "camera" }));
+    const actions = (ids, id = ids[0]) => menuStateOf(doc, ids, id, false, null, actionsOf).actions;
+    const both = { group: null, ungroup: "noGroup" };
+    expect(actions(["g", "a"])).toEqual({ ...both, detach: "none" });
+    expect(actionsOf.mock.lastCall).toEqual([["g", "a"]]);
+    expect(actions(["s"])).toEqual({ ...both, detach: "none" });
+    for (const id of ["photo", "artboard", "frame/model"]) expect(actions([id]), id).toEqual({ ...both, attach: "wash" });
+    expect(actions(["frame"])).toEqual({ ...both, attach: "wash", detachFrame: "camera" });
+    // On both sides: those on the artboard can go over.
+    expect(actions(["frame", "a"], "a")).toEqual({ ...both, attach: "wash" });
+    expect(menuStateOf(doc, ["a"], "a")).not.toHaveProperty("actions");
+  });
+
+  it("passes them on to the menu, for all that is selected", () => {
+    const actionsOf = vi.fn(() => ({ group: null, ungroup: null, attach: null, detach: "deep", detachFrame: null }));
+    const host = panel({ onAction: vi.fn(), actionsOf, selectedIds: new Set(["a", "s"]) });
+    rowProps(host, "s").onMenu(rightClick());
+    host.render();
+    expect(menuOf(host).props.state.actions).toEqual({ group: null, ungroup: null, detach: "deep" });
+    expect(actionsOf.mock.lastCall).toEqual([["s", "a"]]);
+  });
+
   // One rule, the history's (editHistory.copiesOf): what a Copy would copy nothing of is
   // not offered.
   it("offers Copy where the edit's history copies something: not of an element hidden, nor of the template", () => {

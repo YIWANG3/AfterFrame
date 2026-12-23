@@ -40,6 +40,14 @@ export function nodeLabel(node, t = englishLabels, text = node.text) {
   return t("layers.names.layer");
 }
 
+// What a group, or a layer going over to the photo or off it, can't be made of that has words
+// of its own. The others (nothing for it to do, a frame not laid out yet) are only greyed.
+const REASONS = ["main", "instance", "element", "wash", "noPicture", "camera", "deep"];
+
+/** Why something can't be done to layers, as the title of what is greyed says it; undefined
+ *  where there is nothing to say. */
+export const reasonLabel = (reason, t = englishLabels) => (REASONS.includes(reason) ? t(`layers.menu.reason.${reason}`) : undefined);
+
 /** The photo's. */
 export const photoLabel = (photo, t = englishLabels) => nameOf(photo) ?? t("layers.photo");
 

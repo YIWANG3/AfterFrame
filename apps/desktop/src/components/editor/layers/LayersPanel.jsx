@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { keyboardFocused, useOwnsKeys } from "../../../ui/layers";
-import { canRename, deletesOf, hidesOf, locksOf, moveSiblings, stepSiblings } from "../doc/layerCommands";
+import { canRename, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, stepSiblings } from "../doc/layerCommands";
 import { placeIn, toggled, topmost } from "../doc/nodeTree";
 import { LAYERS_PANEL_EDGE, LAYERS_PANEL_WIDTH } from "../imageMath";
 import { togglesSelection } from "../state/useLayerSelection";
@@ -67,11 +67,21 @@ export function refocusOf(rows, keys, lost, selectedIds = NONE) {
   return next ? { id: next, select: true } : null;
 }
 
+// Which of `actions` (LayersPanel's actionsOf) the menu has: to group and ungroup; to go over
+// to the other side, off the photo where all of these are on it, onto it else; and on the row
+// of a template's instance, to detach all of it.
+function actionsIn(doc, ids, id, { group, ungroup, attach, detach, detachFrame }) {
+  const onPhoto = ids.every((each) => placeIn(doc, each)?.side === "photo");
+  return { group, ungroup, ...(onPhoto ? { detach } : { attach }), ...(kindOf(doc, id) === "instance" ? { detachFrame } : null) };
+}
+
 /** What the menu on these rows can do (LayerMenu.menuItems' state). `id`: the row it is on,
- *  the one named; `canPaste()`: whether there is something copied; `canCopy(ids)`: whether
- *  Copy copies something of these (the edit's history says: editHistory.copiesOf). */
-export function menuStateOf(doc, ids, id, canPaste = false, canCopy = null) {
+ *  the one named; `canPaste`: whether there is something copied; `canCopy(ids)`: whether
+ *  Copy copies something of these (the edit's history says: editHistory.copiesOf);
+ *  `actionsOf(ids)`: LayersPanel's. */
+export function menuStateOf(doc, ids, id, canPaste = false, canCopy = null, actionsOf = null) {
   return {
+    ...(actionsOf ? { actions: actionsIn(doc, ids, id, actionsOf(ids)) } : null),
     hides: hidesOf(doc, ids),
     locks: locksOf(doc, ids),
     can: {
@@ -117,10 +127,14 @@ const amongSiblings = (doc) => (ids, to) => (
  *   onAction(key, ids): an item of the menu but Rename, on these rows (LayerMenu's keys);
  *   canPaste(): whether there is something copied; canCopy(ids): whether Copy copies
  *     something of these
+ *   actionsOf(ids): of these, what can be grouped, ungrouped, attached to the photo and
+ *     detached from it, and the template detached: { group, ungroup, attach, detach,
+ *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel). Without
+ *     it the menu has none of them
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
-  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows = amongSiblings(doc), onAction, canPaste, canCopy,
+  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows = amongSiblings(doc), onAction, canPaste, canCopy, actionsOf,
 }) {
   const listRef = useRef(null);
   const tree = useLayerTree({ doc, layout, selectedIds, t, depth });
@@ -419,7 +433,7 @@ export default function LayersPanel({
         <LayerMenu
           x={menu.x}
           y={menu.y}
-          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.(), canCopy)}
+          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.(), canCopy, actionsOf)}
           t={t}
           onAction={chooseMenu}
           onClose={() => setMenu(null)}
