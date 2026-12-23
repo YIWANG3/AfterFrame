@@ -690,6 +690,21 @@ test("a version of a photo opened over another of it is on the photo as its file
   await closeEditor(ctx.window);
 });
 
+test("a version that is open as the file goes on as that, unsaved, when an agent shows it", async () => {
+  test.setTimeout(120_000);
+  const { path: file } = await agentVersion(await assetOf(inDir("quay.jpg")), "kept");
+  expect(await call("openEditor", await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file), { from: "file" }))
+    .toEqual({ opened: true, editing: "file", reason: null });
+  await opened();
+  await call("addTextLayer", "not saved");
+  expect(textsOf(await rendered())).toEqual(["not saved"]);
+  expect(await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [await assetOf(file)], view: "editor" }))
+    .toMatchObject({ opened: "editor", editing: "file", reason: null });
+  expect(textsOf(await rendered())).toEqual(["not saved"]);
+  await expect(overwriteButton()).toBeEnabled();
+  await closeEditor(ctx.window);
+});
+
 test("what is typed in one version of a photo does not go on in another opened over it", async () => {
   test.setTimeout(120_000);
   const id = await assetOf(inDir("quay.jpg"));

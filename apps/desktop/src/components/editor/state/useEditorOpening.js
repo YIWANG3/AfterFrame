@@ -64,7 +64,8 @@ export function useEditorOpening() {
     /**
      * @param {object} photo
      *   find(): the row of the photo, or a promise of it where that is to be read
-     *   from: "original", "file", or undefined for what openRecipe takes by default
+     *   from: "original", "file", or undefined for what is open of it already, else for what
+     *     openRecipe takes by default
      *   shownDetail: the detail the Inspector shows
      *   isWanted(): false once the user has gone elsewhere: what is still being looked up then
      *     opens no more
@@ -97,7 +98,15 @@ export function useEditorOpening() {
         return NOT_OPENED("fileMissing");
       }
       const next = { item, source: how?.source, recipe: how?.recipe };
-      onOpen?.(!latest.current || nameOf(latest.current) !== nameOf(next));
+      const now = latest.current;
+      const isAnother = !now || nameOf(now) !== nameOf(next);
+      // Open already, the other way, and nothing says which it is to be (show_in_app): that
+      // edit goes on, with what is not saved of it.
+      if (isAnother && from === undefined && item.asset_id && now?.item.asset_id === item.asset_id) {
+        onOpen?.(false);
+        return { opened: true, editing: now.recipe ? "original" : "file", reason: null };
+      }
+      onOpen?.(isAnother);
       setEditing(next);
       const { opens: editing = "file", reason = null, says = [] } = how ?? {};
       if (editing === "file" && says.length) onSay?.(says);

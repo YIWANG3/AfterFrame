@@ -54,6 +54,21 @@ it("tells whether it opens another edit than the one that is open, which goes on
   expect(await isAnother(PLAIN, "file")).toBe(true);
 });
 
+it("goes on with the edit there is of a file, where nothing says how it is to be opened", async () => {
+  const again = async () => {
+    let told;
+    return [await open({ ...POST }, { onOpen: (is) => { told = is; } }), told];
+  };
+  await open(POST, { from: "file" });
+  expect(await again()).toEqual([{ opened: true, editing: "file", reason: null }, false]);
+  expect(host.result.editing).toMatchObject({ source: undefined, recipe: undefined });
+  // Nor is it given up for the file where its original was written over meanwhile.
+  await open(POST, { from: "original" });
+  api.getEditRecipe.mockResolvedValue({ ...ANSWER, source: { ...SOURCE, changed: true } });
+  expect(await again()).toEqual([{ opened: true, editing: "original", reason: null }, false]);
+  expect(host.result.editing).toMatchObject({ source: S, recipe: ANSWER });
+});
+
 describe("a photo with no recipe", () => {
   const AS_FILE = { opened: true, editing: "file", reason: null };
 
