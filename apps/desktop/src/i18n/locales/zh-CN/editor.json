@@ -416,7 +416,25 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "无"
+    "lutNone": "无",
+    "cutOut": "抠出主体",
+    "unavailable": "不可用",
+    "repainting": "重绘中…",
+    "newVersion": "存为新版本",
+    "versions": {
+      "title": "版本",
+      "original": "原图",
+      "repaint": "重绘 {{number}}",
+      "saved": "新版本 {{number}}",
+      "compare": "和原图对比：{{name}}",
+      "state": {
+        "preparing": "加载中…",
+        "missing": "缺失",
+        "offline": "未连接",
+        "notInLibrary": "不在图库",
+        "changed": "换过"
+      }
+    }
   },
   "instance": {
     "changed": "改过 {{count}} 项",
@@ -471,6 +489,7 @@
       "attach": "附着到照片",
       "detach": "从照片分离",
       "detachFrame": "分离边框",
+      "newVersion": "存为新版本",
       "copy": "拷贝",
       "paste": "粘贴",
       "delete": "删除",

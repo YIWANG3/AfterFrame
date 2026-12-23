@@ -76,10 +76,11 @@ function actionsIn(doc, ids, id, { group, ungroup, attach, detach, detachFrame }
 /** What the menu on these rows can do (LayerMenu.menuItems' state). `id`: the row it is on,
  *  the one named; `canPaste`: whether there is something copied; `canCopy(ids)`: whether
  *  Copy copies something of these (the edit's history says: editHistory.copiesOf);
- *  `actionsOf(ids)`: LayersPanel's. */
-export function menuStateOf(doc, ids, id, canPaste, canCopy, actionsOf) {
+ *  `actionsOf(ids)`, `newVersion`: LayersPanel's. */
+export function menuStateOf(doc, ids, id, canPaste, canCopy, actionsOf, newVersion = null) {
   return {
     actions: actionsIn(doc, ids, id, actionsOf(ids)),
+    ...(newVersion && kindOf(doc, id) === "photo" ? { newVersion } : null),
     hides: hidesOf(doc, ids),
     locks: locksOf(doc, ids),
     can: {
@@ -123,10 +124,13 @@ function zoneUnder(row, event) {
  *   actionsOf(ids): of these, what can be grouped, ungrouped, attached to the photo and
  *     detached from it, and the template detached: { group, ungroup, attach, detach,
  *     detachFrame }, each null where it can be, else why not (layerLabels.reasonLabel)
+ *   newVersion: { disabled, reason, busy } of the photo saved as a new version, as
+ *     Properties' panel of it has it (inspect/VersionsSection.jsx): the menu on the photo's
+ *     row has an item for that too. Null: it has none
  */
 export default function LayersPanel({
   shown, doc, layout, selectedIds, onSelectionChange, onPick = onSelectionChange, t, depth = false, size = null, photoThumb = null, frozen = false,
-  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf,
+  onHover, onShow, onLock, onOpen, onCollapse, onRename, onMove, allows, onAction, canPaste, canCopy, actionsOf, newVersion = null,
 }) {
   const listRef = useRef(null);
   const tree = useLayerTree({ doc, layout, selectedIds, t, depth });
@@ -425,7 +429,7 @@ export default function LayersPanel({
         <LayerMenu
           x={menu.x}
           y={menu.y}
-          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.(), canCopy, actionsOf)}
+          state={menuStateOf(doc, menu.ids, menu.id, !!canPaste?.(), canCopy, actionsOf, newVersion)}
           t={t}
           onAction={chooseMenu}
           onClose={() => setMenu(null)}

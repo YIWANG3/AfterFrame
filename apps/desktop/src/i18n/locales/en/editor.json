@@ -418,7 +418,25 @@
   },
   "image": {
     "lut": "LUT",
-    "lutNone": "None"
+    "lutNone": "None",
+    "cutOut": "Cut Out Subject",
+    "unavailable": "Unavailable",
+    "repainting": "Repainting…",
+    "newVersion": "Save as New Version",
+    "versions": {
+      "title": "Versions",
+      "original": "Original",
+      "repaint": "Repaint {{number}}",
+      "saved": "New version {{number}}",
+      "compare": "Compare {{name}} with the original",
+      "state": {
+        "preparing": "Loading…",
+        "missing": "Missing",
+        "offline": "Not connected",
+        "notInLibrary": "Not in library",
+        "changed": "Changed"
+      }
+    }
   },
   "instance": {
     "changed": "Changed {{count}}",
@@ -473,6 +491,7 @@
       "attach": "Attach to Photo",
       "detach": "Detach from Photo",
       "detachFrame": "Detach Frame",
+      "newVersion": "Save as New Version",
       "copy": "Copy",
       "paste": "Paste",
       "delete": "Delete",
