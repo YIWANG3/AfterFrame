@@ -696,6 +696,36 @@ describe("a node's box", () => {
     expect(clipped.boxes.b.quad[2]).toEqual([near(clipped.size.w - 0.1), near(0.6)]);
   });
 
+  it("is around what is in a group on the photo; what is in it is where it would be without", () => {
+    const children = [
+      text({ anchor: { u: 0.25, v: 0.5 }, bind: { content: "{camera_model}", from: "driver", resolved: "" } }),
+      createImageLayer({ id: "k", source: { kind: "library", id: "ab" }, anchor: { u: 0.6, v: 0.2 }, scale: 0.2, rotation: 30, natural: { w: 300, h: 200 } }),
+    ];
+    const upright = { pad: PAD };
+    const turned = { pad: PAD, geometry: { quarterTurns: 1, freeAngle: 4, normalizedCrop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } } };
+    for (const more of [upright, turned]) {
+      const { boxes: flat, texts } = resolveArtboard(plain({ ...more, children }), env);
+      const grouped = plain({ ...more, children: [createGroup({ id: "g", children: [children[0], createGroup({ id: "h", children: [children[1]] })] }), createGroup({ id: "none" })] });
+      expect(validateDoc(grouped, { forWrite: true })).toEqual([]);
+      const { boxes: { g, h, ...boxes }, ...layout } = resolveArtboard(grouped, env);
+      expect(boxes).toEqual(flat);
+      expect(layout.texts).toEqual(texts);
+      const around = (...ids) => affine.bbox(ids.flatMap((id) => flat[id].quad));
+      expect(affine.bbox(h.quad)).toEqual(nearRect(around("k")));
+      expect(affine.bbox(g.quad)).toEqual(nearRect(around("t", "k")));
+    }
+  });
+
+  it("is a point for a group on a picture of no size", () => {
+    const place = pin({ edge: "left", d: 0.3 }, { edge: "top", d: 0.2 });
+    const sized = (width) => resolveArtboard(plain({ pad: PAD, artboardChildren: [createImageLayer({
+      id: "k", source: { kind: "source", sid: "s1" }, place, width, children: [createGroup({ id: "g", children: [text({ anchor: { u: 0.1, v: 0.9 } })] })],
+    })] }), env).boxes;
+    const { t, g } = sized(0);
+    expect(g.quad.map((point) => point.map(near))).toEqual(t.quad.map((point) => point.map(near)));
+    expect(affine.bbox(sized(0.5).g.quad).w).toBeGreaterThan(0);
+  });
+
   it("needs nothing but the text measured", () => {
     const { doc } = normalizeDoc(fixture.framed);
     expect(Object.keys(resolveArtboard(doc, { measure }).boxes).sort()).toEqual(["frame", "frame/model", "k1", "photo", "sig", "t1"]);
@@ -707,6 +737,8 @@ describe("a node's box", () => {
     const layout = resolveArtboard(doc, env);
     expect(Object.keys(layout.boxes).sort()).toEqual(["frame", "frame/logo", "frame/model", "k1", "photo", "sig", "t1"]);
     for (const { quad, matrix } of Object.values(layout.boxes)) expect([...quad.flat(), ...matrix].every(Number.isFinite)).toBe(true);
+    const { boxes } = resolveArtboard(normalizeDoc(fixture.groups).doc, env);
+    expect(Object.keys(boxes).sort()).toEqual(["group-1", "group-2", "group-3", "k1", "k2", "photo", "sig", "t1", "t2"]);
   });
 });
 

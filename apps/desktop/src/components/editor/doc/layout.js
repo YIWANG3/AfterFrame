@@ -325,16 +325,31 @@ function layOut(board, layout, context) {
       if (!(size.w >= LEAST)) return boxOfNothing(node, boxAbout(center, size, node.rotation));
       frames = context.framesOf(node, placeBox({ s3, center, width: size.w, rotation: node.rotation }));
     }
-    for (const child of node.children) boxes[child.id] = attachedBox(withWords(child), frames);
+    layOutAttached(node.children, (child) => attachedBox(withWords(child), frames));
     return boxOf(affine.mul(frames.M("S3", "A"), affine.scale(s3.w, s3.h)));
+  }
+
+  // What is attached to a photo, each thing at its own points of it, in a group too.
+  function layOutAttached(nodes, boxOfLeaf) {
+    for (const node of nodes) {
+      if (node.type === "group") layOutAttached(node.children, boxOfLeaf);
+      const box = node.type === "group" ? boxAround(node.children) : boxOfLeaf(node);
+      if (box) boxes[node.id] = box;
+    }
+  }
+
+  // A group is as large as what is in it; with nothing in it, it is nowhere.
+  function boxAround(nodes) {
+    const corners = nodes.flatMap(({ id }) => boxes[id]?.quad ?? []);
+    return corners.length ? boxOfRect(affine.bbox(corners)) : null;
   }
 
   // A picture of no size is a point, and so is what is on it.
   function boxOfNothing(node, point) {
-    for (const child of node.children) {
+    layOutAttached(node.children, (child) => {
       withWords(child);
-      boxes[child.id] = point;
-    }
+      return point;
+    });
     return point;
   }
 
@@ -347,8 +362,7 @@ function layOut(board, layout, context) {
       return boxOfRect(rect);
     }
     layOutAll(node.children, parent);
-    const corners = node.children.flatMap((child) => boxes[child.id]?.quad ?? []);
-    return corners.length ? boxOfRect(affine.bbox(corners)) : null;
+    return boxAround(node.children);
   }
 
   function instanceBox(node) {

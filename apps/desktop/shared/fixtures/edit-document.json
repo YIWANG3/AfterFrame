@@ -625,5 +625,335 @@
       "format": null,
       "quality": 92
     }
+  },
+  "groups": {
+    "schema": "afterframe.edit",
+    "version": 2,
+    "sources": {
+      "s1": {
+        "assetId": "a1",
+        "path": "/Photos/IMG_42.JPG",
+        "rendition": "original",
+        "fingerprint": {
+          "size": 8123456,
+          "mtimeMs": 1764547200000
+        },
+        "s1Aspect": 0.6667,
+        "orientation": 6
+      }
+    },
+    "components": {},
+    "artboards": [
+      {
+        "id": "ab1",
+        "name": "IMG_42",
+        "driver": "photo",
+        "size": {
+          "mode": "hug",
+          "target": "photo",
+          "pad": {
+            "top": 0.1,
+            "right": 0.1,
+            "bottom": 0.3,
+            "left": 0.1
+          },
+          "aspect": null
+        },
+        "fill": {
+          "kind": "solid",
+          "color": "#ffffff"
+        },
+        "export": {
+          "scale": {
+            "mode": "native"
+          }
+        },
+        "slices": null,
+        "children": [
+          {
+            "id": "photo",
+            "type": "image",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 100,
+            "blend": "normal",
+            "rotation": 0,
+            "source": {
+              "kind": "source",
+              "sid": "s1"
+            },
+            "sourceVersions": [],
+            "fit": "crop",
+            "geometry": {
+              "orient": {
+                "q": 1,
+                "flop": false
+              },
+              "angle": -2.5,
+              "crop": {
+                "cx": 0.52,
+                "cy": 0.48,
+                "w": 0.8,
+                "h": 0.6
+              },
+              "aspect": "free",
+              "customAspect": null,
+              "overflow": false,
+              "warp": null
+            },
+            "process": 1,
+            "adjustments": [],
+            "masks": [
+              {
+                "id": "depth",
+                "kind": "depth",
+                "v": 1,
+                "feather": 0.08,
+                "model": {
+                  "key": "bundled:DepthAnythingV2SmallF16:1",
+                  "name": "DepthAnythingV2SmallF16"
+                }
+              }
+            ],
+            "style": null,
+            "children": [
+              {
+                "id": "group-1",
+                "type": "group",
+                "kind": "group",
+                "name": "标题",
+                "visible": true,
+                "locked": false,
+                "opacity": 80,
+                "blend": "normal",
+                "children": [
+                  {
+                    "id": "t1",
+                    "type": "text",
+                    "name": null,
+                    "visible": true,
+                    "locked": false,
+                    "opacity": 100,
+                    "blend": "normal",
+                    "rotation": 0,
+                    "anchor": {
+                      "u": 0.31,
+                      "v": 0.62
+                    },
+                    "occlusion": {
+                      "mask": "depth",
+                      "invert": false,
+                      "z": 0.4
+                    },
+                    "text": "TOKYO",
+                    "bind": null,
+                    "autoColor": false,
+                    "fontFamily": "Inter",
+                    "fontWeight": 800,
+                    "fillColor": "#ffffff",
+                    "fontSize": 220,
+                    "strokeWidth": 0,
+                    "shadowX": 0,
+                    "shadowY": 0,
+                    "shadowBlur": 0,
+                    "glowBlur": 0
+                  },
+                  {
+                    "id": "group-2",
+                    "type": "group",
+                    "kind": "group",
+                    "name": null,
+                    "visible": true,
+                    "locked": false,
+                    "opacity": 100,
+                    "blend": "normal",
+                    "children": [
+                      {
+                        "id": "k1",
+                        "type": "image",
+                        "name": "猫",
+                        "visible": true,
+                        "locked": false,
+                        "opacity": 100,
+                        "blend": "normal",
+                        "rotation": -8,
+                        "anchor": {
+                          "u": 0.72,
+                          "v": 0.81
+                        },
+                        "occlusion": null,
+                        "source": {
+                          "kind": "library",
+                          "id": "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1"
+                        },
+                        "sourceVersions": [],
+                        "fit": "crop",
+                        "geometry": {
+                          "orient": {
+                            "q": 0,
+                            "flop": false
+                          },
+                          "angle": 0,
+                          "crop": {
+                            "cx": 0.5,
+                            "cy": 0.5,
+                            "w": 1,
+                            "h": 1
+                          },
+                          "aspect": "free",
+                          "customAspect": null,
+                          "overflow": false,
+                          "warp": null
+                        },
+                        "process": 1,
+                        "adjustments": [],
+                        "masks": [],
+                        "style": null,
+                        "scale": 0.18,
+                        "shadowX": 0,
+                        "shadowY": 6,
+                        "shadowBlur": 18,
+                        "glowBlur": 0
+                      },
+                      {
+                        "id": "t2",
+                        "type": "text",
+                        "name": null,
+                        "visible": true,
+                        "locked": false,
+                        "opacity": 100,
+                        "blend": "normal",
+                        "rotation": 0,
+                        "anchor": {
+                          "u": 0.31,
+                          "v": 0.74
+                        },
+                        "occlusion": null,
+                        "text": "2026",
+                        "bind": null,
+                        "autoColor": false,
+                        "fontFamily": "Inter",
+                        "fontWeight": 800,
+                        "fillColor": "#ffffff",
+                        "fontSize": 90,
+                        "strokeWidth": 0,
+                        "shadowX": 0,
+                        "shadowY": 0,
+                        "shadowBlur": 0,
+                        "glowBlur": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "group-3",
+            "type": "group",
+            "kind": "group",
+            "name": null,
+            "visible": true,
+            "locked": false,
+            "opacity": 60,
+            "blend": "normal",
+            "children": [
+              {
+                "id": "sig",
+                "type": "text",
+                "name": null,
+                "visible": true,
+                "locked": false,
+                "opacity": 100,
+                "blend": "normal",
+                "rotation": 0,
+                "place": {
+                  "h": {
+                    "edge": "center",
+                    "d": 0
+                  },
+                  "v": {
+                    "edge": "bottom",
+                    "d": 0.035
+                  },
+                  "of": "parent"
+                },
+                "text": "© 作者",
+                "bind": null,
+                "autoColor": false,
+                "fontFamily": "Plus Jakarta Sans",
+                "fontWeight": 400,
+                "fillColor": "#1a1a1a",
+                "fontSize": 40,
+                "strokeWidth": 0,
+                "shadowX": 0,
+                "shadowY": 0,
+                "shadowBlur": 0,
+                "glowBlur": 0
+              },
+              {
+                "id": "k2",
+                "type": "image",
+                "name": null,
+                "visible": true,
+                "locked": false,
+                "opacity": 100,
+                "blend": "normal",
+                "rotation": 0,
+                "source": {
+                  "kind": "library",
+                  "id": "3f9c0e6a51d27b8894c3fe20ad517c96b0e4d2f1"
+                },
+                "sourceVersions": [],
+                "fit": "crop",
+                "geometry": {
+                  "orient": {
+                    "q": 0,
+                    "flop": false
+                  },
+                  "angle": 0,
+                  "crop": {
+                    "cx": 0.5,
+                    "cy": 0.5,
+                    "w": 1,
+                    "h": 1
+                  },
+                  "aspect": "free",
+                  "customAspect": null,
+                  "overflow": false,
+                  "warp": null
+                },
+                "process": 1,
+                "adjustments": [],
+                "masks": [],
+                "style": null,
+                "shadowX": 0,
+                "shadowY": 6,
+                "shadowBlur": 18,
+                "glowBlur": 0,
+                "place": {
+                  "h": {
+                    "edge": "left",
+                    "d": 0.1
+                  },
+                  "v": {
+                    "edge": "bottom",
+                    "d": 0.05
+                  },
+                  "of": "parent"
+                },
+                "height": 0.12,
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "encode": {
+      "format": null,
+      "quality": 92
+    }
   }
 }
