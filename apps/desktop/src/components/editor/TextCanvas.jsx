@@ -306,14 +306,23 @@ export function editBoxPlace({ px, rotation = 0, pinned = null, edgePx = null })
   return { left: px, transform: `translate(-50%, -50%) rotate(${rotation}deg)`, transformOrigin: undefined };
 }
 
+// How many times its own size that is. An agent's may have none, and no other to grow to.
+const timesOf = (size, own) => (own > 0 ? size / own : 1);
+
 export default function TextCanvas({
   layers,
   selectedIds,
   imageRect,
   onSelectionChange,
-  // What a gesture changes of the layers, by id; onLayersCommit makes a step of it.
+  // The words typed in a text, { [id]: { text } }; onLayersCommit makes a step of them.
   onPatch,
   onLayersCommit = null,
+  // What is dragged, scaled or turned (state/useLayerGestures.js): its ids, once it moves; how
+  // far by now since then, { [id]: { dx, dy } | { k } | { turn } }, dx and dy fractions of
+  // `imageRect`, with `moving` where it is dragged; and let go of, moved or not.
+  onGestureStart = null,
+  onGesture = null,
+  onGestureEnd = null,
   tool,
   // Told the id of the text typed in, null once none is: the one whose editor is up (none
   // while that text is not among `layers`, taken out or hidden while it is typed in; its
@@ -435,12 +444,10 @@ export default function TextCanvas({
       layerType: layer.type || "text",
       startX,
       startY,
-      origX: layer.x,
-      origY: layer.y,
       // Where it is drawn as the drag begins, and about what it turns and grows.
       shownX: shown.x,
       shownY: shown.y,
-      origRotation: layer.rotation,
+      origRotation: layer.rotation ?? 0,
       origFontSize: layer.fontSize,
       origScale: layer.scale,
       half, targetsX, targetsY,
@@ -454,12 +461,13 @@ export default function TextCanvas({
       // A press may come with a pointermove that goes nowhere: not a drag, so
       // it must not snap the layer or round its size.
       if (!drag.moved && !dx && !dy) return;
+      if (!drag.moved) onGestureStart?.([drag.layerId]);
       drag.moved = true;
 
       if (drag.type === "move") {
         // Where it is drawn, moved with the pointer, then snapped there: the dragged layer's
         // left/center/right edges snap to other layers' edges/centers (and the canvas's).
-        // What is written is the layer's own place moved as far (丙5).
+        // What is given is how far that is: the layer's own place is moved as far (丙5).
         let nx = drag.shownX + dx / imageRect.width;
         let ny = drag.shownY + dy / imageRect.height;
         const sx = snapAxis(nx, drag.half.hw, drag.targetsX, 6 / imageRect.width);
@@ -467,14 +475,14 @@ export default function TextCanvas({
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onPatch({ [drag.layerId]: { x: drag.origX + (nx - drag.shownX), y: drag.origY + (ny - drag.shownY) } });
+        onGesture?.({ [drag.layerId]: { dx: nx - drag.shownX, dy: ny - drag.shownY } }, { moving: true });
       } else if (drag.type === "rotate") {
         const cx = imageRect.x + drag.shownX * imageRect.width;
         const cy = imageRect.y + drag.shownY * imageRect.height;
         const startAngle = Math.atan2(drag.startY - cy, drag.startX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
         const deg = snapAngle(drag.origRotation + ((curAngle - startAngle) * 180) / Math.PI);
-        onPatch({ [drag.layerId]: { rotation: deg } });
+        onGesture?.({ [drag.layerId]: { turn: deg - drag.origRotation } });
       } else if (drag.type === "resize") {
         // Use distance from layer center: pulling pointer AWAY from center
         // grows the layer (regardless of which handle was grabbed); pushing
@@ -488,10 +496,10 @@ export default function TextCanvas({
         // pull it in.
         if (drag.layerType === "sticker") {
           const newScale = clamp(drag.origScale * ratio, Math.min(0.02, drag.origScale), Math.max(2.0, drag.origScale));
-          onPatch({ [drag.layerId]: { scale: newScale } });
+          onGesture?.({ [drag.layerId]: { k: timesOf(newScale, drag.origScale) } });
         } else {
           const newSize = clamp(Math.round(drag.origFontSize * ratio), Math.min(8, drag.origFontSize), Math.max(2000, drag.origFontSize));
-          onPatch({ [drag.layerId]: { fontSize: newSize } });
+          onGesture?.({ [drag.layerId]: { k: timesOf(newSize, drag.origFontSize) } });
         }
       }
     };
@@ -505,12 +513,12 @@ export default function TextCanvas({
       window.removeEventListener("pointerup", onUp);
       // Land the whole drag as a SINGLE history entry (onMove only applied live).
       // A no-op click dedups away in the history layer.
-      onLayersCommit?.();
+      onGestureEnd?.();
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onPatch, onLayersCommit, onResizingChange, editingId, lockedIds, stickerPicture]);
+  }, [layers, shownOf, selectedIds, imageRect, onSelectionChange, onGestureStart, onGesture, onGestureEnd, onResizingChange, editingId, lockedIds, stickerPicture]);
 
   // `width`: the box's, measured as it is double-clicked, before the words are in an
   // editor of their own: where its edge is, against where it is drawn (`placed`).

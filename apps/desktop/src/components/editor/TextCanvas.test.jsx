@@ -20,42 +20,61 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function host(layers, onPatch) {
+function host(layers, more) {
   const canvas = hookHost(TextCanvas, {
     tool: "text", layers, selectedIds: new Set([layers[0].id]), imageRect,
-    onSelectionChange() {}, onPatch, onLayersCommit: vi.fn(),
+    onSelectionChange() {}, onPatch: vi.fn(), onLayersCommit: vi.fn(),
+    onGestureStart: vi.fn(), onGesture: vi.fn(), onGestureEnd: vi.fn(), ...more,
   });
   const { props } = elementsOf(canvas.tree).find((e) => e.props.layer?.id === layers[0].id);
   return { canvas, props };
 }
 
 // Drags the layer's `type` handle ("move", "resize", "rotate") from `at`
-// through each point, and returns what it changed on the way: id → fields.
-function dragPatches(layer, type, at, ...points) {
-  const patches = [];
-  const { canvas, props } = host([layer, { ...text, id: "other", x: 0.8 }], (patch) => patches.push(patch));
+// through each point, and returns how far it was by each: id → its move.
+function dragMoves(layer, type, at, ...points) {
+  const { canvas, props } = host([layer, { ...text, id: "other", x: 0.8 }]);
   const pointer = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
   props.onDragStart(pointer(at), type);
   for (const point of points) listeners.pointermove(pointer(point));
   listeners.pointerup(pointer(points.at(-1) ?? at));
-  expect(canvas.props.onLayersCommit).toHaveBeenCalledTimes(1);
-  return patches;
+  const { onGestureStart, onGesture, onGestureEnd, onPatch } = canvas.props;
+  // It begins once it goes anywhere, and ends whether it did or not.
+  expect(onGestureStart.mock.calls).toEqual(onGesture.mock.calls.length ? [[[layer.id]]] : []);
+  expect(onGestureEnd).toHaveBeenCalledTimes(1);
+  expect(onPatch).not.toHaveBeenCalled();
+  // Only what is dragged can go to the other side.
+  for (const [, options] of onGesture.mock.calls) expect(!!options?.moving).toBe(type === "move");
+  return onGesture.mock.calls.map(([moves]) => moves);
 }
-const dragLayer = (layer, ...drag) => dragPatches(layer, ...drag).map((patches) => ({ ...layer, ...patches[layer.id] }));
+// And the layer after each.
+const movedBy = (layer, { dx = 0, dy = 0, k = 1, turn = 0 }) => ({
+  ...layer, x: layer.x + dx, y: layer.y + dy, rotation: layer.rotation + turn,
+  ...(layer.type === "sticker" ? { scale: layer.scale * k } : { fontSize: layer.fontSize * k }),
+});
+const dragLayer = (layer, ...drag) => dragMoves(layer, ...drag).map((moves) => movedBy(layer, moves[layer.id]));
 
 describe("what a gesture changes", () => {
   const [from, to] = [[700, 400], [900, 500]];
 
   it("is where the dragged layer is, its angle or its size, and nothing else", () => {
-    expect(dragPatches(text, "move", from, to)).toEqual([{ t: { x: expect.closeTo(0.3 + 200 / 1920, 9), y: expect.closeTo(0.3 + 100 / 1080, 9) } }]);
-    expect(dragPatches(text, "rotate", from, to)).toEqual([{ t: { rotation: expect.any(Number) } }]);
-    expect(dragPatches(text, "resize", from, to)).toEqual([{ t: { fontSize: expect.any(Number) } }]);
-    expect(dragPatches(sticker, "resize", from, to)).toEqual([{ s: { scale: expect.any(Number) } }]);
+    expect(dragMoves(text, "move", from, to)).toEqual([{ t: { dx: expect.closeTo(200 / 1920, 9), dy: expect.closeTo(100 / 1080, 9) } }]);
+    expect(dragMoves(text, "rotate", from, to)).toEqual([{ t: { turn: expect.any(Number) } }]);
+    expect(dragMoves(text, "resize", from, to)).toEqual([{ t: { k: expect.any(Number) } }]);
+    expect(dragMoves(sticker, "resize", from, to)).toEqual([{ s: { k: expect.any(Number) } }]);
+  });
+
+  it("is all of the way from where it was pressed, each time", () => {
+    const moves = dragMoves(text, "move", from, [750, 440], [800, 480]);
+    expect(moves.map(({ t }) => t.dx)).toEqual([expect.closeTo(50 / 1920, 9), expect.closeTo(100 / 1920, 9)]);
+    // A text is a whole size.
+    const [grown] = dragLayer(text, "resize", [676, 324], [741, 324]);
+    expect(grown.fontSize).toBe(119);
   });
 
   it("is the text that was typed, as one step, and nothing where none was", () => {
     const onPatch = vi.fn();
-    const { canvas, props } = host([text], onPatch);
+    const { canvas, props } = host([text], { onPatch });
     props.onEditBlur(undefined);
     expect([onPatch, canvas.props.onLayersCommit].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
     props.onEditBlur("Kyoto");
@@ -66,7 +85,7 @@ describe("what a gesture changes", () => {
   // What the inline editor's losing the focus writes is its words, whatever else changed.
   it("is the text alone, though the layer was changed while it was typed", () => {
     const onPatch = vi.fn();
-    const { canvas, props } = host([text], onPatch);
+    const { canvas, props } = host([text], { onPatch });
     props.onDoubleClick();
     canvas.render({ layers: [{ ...text, fontSize: 123 }] });
     props.onEditBlur("Kyoto");
@@ -150,6 +169,12 @@ describe("resizing a layer shown past the usual limits", () => {
   it("a small one does not grow when it is made smaller", () => {
     expect(inward({ ...text, fontSize: 6.5 }).fontSize).toBe(6.5);
     expect(inward({ ...sticker, scale: 0.01 }).scale).toBe(0.01);
+  });
+
+  it("one an agent gave no size stays without", () => {
+    for (const none of [{ ...text, fontSize: 0 }, { ...sticker, scale: 0 }]) {
+      expect(dragMoves(none, "resize", [676, 324], [776, 324])).toEqual([{ [none.id]: { k: 1 } }]);
+    }
   });
 
   it("the usual limits hold for every other layer", () => {
@@ -304,22 +329,22 @@ describe("a layer's hit box and a sticker's shape", () => {
     const below = { ...outlined, y: 0.3, scale: 0.2 };
     const half = (h) => (0.2 * 1920 * h) / 2 / 1080;
     const moving = { ...text, id: "t", y: 0.6 };
-    const patches = [];
+    const moves = [];
     const canvas = canvasOf([moving, below], decoded);
-    canvas.render({ onPatch: (patch) => patches.push(patch), selectedIds: new Set(["t"]) });
+    canvas.render({ onGesture: (move) => moves.push(move), selectedIds: new Set(["t"]) });
     const { props } = elementsOf(canvas.tree).find((e) => e.props.layer?.id === "t");
     const to = 0.3 + half(324 / 924) + 0.001;
     props.onDragStart({ clientX: 500, clientY: 0.6 * 1080, stopPropagation() {}, preventDefault() {} }, "move");
     listeners.pointermove({ clientX: 500, clientY: to * 1080, stopPropagation() {}, preventDefault() {} });
     listeners.pointerup({ clientX: 500, clientY: to * 1080 });
-    expect(patches.at(-1).t.y).toBeCloseTo(0.3 + half(324 / 924), 9);
+    expect(0.6 + moves.at(-1).t.dy).toBeCloseTo(0.3 + half(324 / 924), 9);
     expect(half(1 / 3)).not.toBeCloseTo(half(324 / 924), 3);
   });
 });
 
 // Where a layer is drawn is the plan's (R5 plan 丙4): its box is there, at the plan's angle
-// and size; what a drag writes is the layer's own place moved as far as the pointer went
-// (丙5), and it snaps by where the boxes are drawn.
+// and size; what a drag gives is how far the pointer went (丙5), for the layer's own place to
+// go as far, and it snaps by where the boxes are drawn.
 describe("a layer placed by the plan", () => {
   const other = { ...text, id: "other", x: 0.8, y: 0.3 };
   // Drawn elsewhere than the layers say: a text 2/1920 of the output to the right and
@@ -344,18 +369,18 @@ describe("a layer placed by the plan", () => {
     expect(layerEl(canvas, "t").layer).toMatchObject({ x: 0.5, y: 0.45, fontSize: 80, text: "Tokyo" });
   });
 
-  it("writes back the layer's own place moved as far as the pointer went", () => {
-    const patches = [];
-    const canvas = canvasOf([text, other], { onPatch: (patch) => patches.push(patch) });
+  it("goes as far as the pointer went", () => {
+    const moves = [];
+    const canvas = canvasOf([text, other], { onGesture: (move) => moves.push(move) });
     layerEl(canvas, "t").onDragStart(pointer([960, 486]), "move");
     listeners.pointermove(pointer([960 + 37, 486 + 21]));
     listeners.pointerup(pointer([997, 507]));
-    expect(patches).toEqual([{ t: { x: expect.closeTo(0.3 + 37 / 1920, 12), y: expect.closeTo(0.3 + 21 / 1080, 12) } }]);
+    expect(moves).toEqual([{ t: { dx: expect.closeTo(37 / 1920, 12), dy: expect.closeTo(21 / 1080, 12) } }]);
   });
 
   it("snaps by where the boxes are drawn, and the line is there", () => {
-    const patches = [];
-    const canvas = canvasOf([text, other], { onPatch: (patch) => patches.push(patch) });
+    const moves = [];
+    const canvas = canvasOf([text, other], { onGesture: (move) => moves.push(move) });
     const otherAt = placed.get("other").x;
     // Dragged until its middle, as drawn, is 3 px left of the other's, as drawn.
     const dx = (otherAt - 0.5) * 1920 - 3;
@@ -366,20 +391,20 @@ describe("a layer placed by the plan", () => {
     expect(line.props.style.left).toBeCloseTo(otherAt * 1920, 9);
     listeners.pointerup(pointer([960 + dx, 486]));
     // Moved as far as its drawn middle went to the other's drawn middle.
-    expect(patches.at(-1).t.x).toBeCloseTo(0.3 + (otherAt - 0.5), 12);
+    expect(moves.at(-1).t.dx).toBeCloseTo(otherAt - 0.5, 12);
   });
 
   // Its edges are those of the box drawn, at the plan's size: drawn twice as large as its
   // own, its top snaps to the other's bottom as drawn, where its own size would be 24 px
   // from any line.
   it("snaps by its edges where it is drawn, at the size it is drawn", () => {
-    const patches = [];
+    const moves = [];
     const half = (fontSize) => (1.2 * fontSize) / 2; // a line's half height, in px
     const twice = new Map([
       ["t", { ...text, x: 0.5, y: 0.45, fontSize: 80 }],
       ["other", { ...other, y: 0.3 + 4 / 1080 }],
     ]);
-    const canvas = canvasOf([{ ...text, fontSize: 40 }, other], { placed: twice, onPatch: (patch) => patches.push(patch) });
+    const canvas = canvasOf([{ ...text, fontSize: 40 }, other], { placed: twice, onGesture: (move) => moves.push(move) });
     const bottom = (0.3 * 1080 + 4) + half(72);
     // Dragged until its top, as drawn, is 3 px under the other's bottom, as drawn; 100 px
     // across, clear of every line that way.
@@ -391,23 +416,24 @@ describe("a layer placed by the plan", () => {
     expect(line?.props.style.top).toBeCloseTo(bottom, 9);
     listeners.pointerup(pointer([1060, 486 + dy]));
     // Moved as far as its top, as drawn, went to the other's bottom.
-    expect(patches.at(-1).t.y).toBeCloseTo(0.3 + (bottom + half(80) - 0.45 * 1080) / 1080, 12);
+    expect(moves.at(-1).t.dy).toBeCloseTo((bottom + half(80) - 0.45 * 1080) / 1080, 12);
   });
 
   it("turns and grows about where it is drawn", () => {
-    const patches = [];
-    const canvas = canvasOf([text], { onPatch: (patch) => patches.push(patch) });
+    const moves = [];
+    const canvas = canvasOf([text], { onGesture: (move) => moves.push(move) });
     // 100 px right of where it is drawn, out to 200: twice as large, from its own size.
     layerEl(canvas, "t").onDragStart(pointer([960 + 100, 486]), "resize");
     listeners.pointermove(pointer([960 + 200, 486]));
     listeners.pointerup(pointer([1160, 486]));
-    expect(patches).toEqual([{ t: { fontSize: 144 } }]);
-    patches.length = 0;
+    expect(moves).toEqual([{ t: { k: 2 } }]);
+    moves.length = 0;
     // A quarter turn about it, from its own angle.
+    canvas.render({ layers: [{ ...text, rotation: 20 }] });
     layerEl(canvas, "t").onDragStart(pointer([960 + 100, 486]), "rotate");
     listeners.pointermove(pointer([960, 486 + 100]));
     listeners.pointerup(pointer([960, 586]));
-    expect(patches).toEqual([{ t: { rotation: 90 } }]);
+    expect(moves).toEqual([{ t: { turn: 90 } }]);
   });
 });
 

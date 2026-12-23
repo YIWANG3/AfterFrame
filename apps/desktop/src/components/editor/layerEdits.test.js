@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { shownView } from "./doc/testing/shownView";
-import { addLayers, moveLayers, patchLayers, removeLayers } from "./layerEdits";
+import { addLayers, patchLayers, removeLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
@@ -125,29 +125,6 @@ describe("new layers", () => {
     expect(layer).toEqual({ ...stored([added])[0], ...at });
     expect(addLayers(STORED, [added], viewOf(null, null), at)[3]).toEqual({ ...added, ...at });
     expect(added).toEqual({ ...shownText, id: "n" });
-  });
-});
-
-// The arrow keys' (EditorOverlay's nudge): by so much of what the layers are displayed in.
-describe("a move", () => {
-  it("is of the layers named, from where each is, as displayed; nothing else of them changes", () => {
-    const next = moveLayers(STORED, ["t", "s", "gone"], { dx: 0.01, dy: -0.02 }, view);
-    const [movedText, movedSticker] = view.toDisplay(next);
-    expect(movedText.x).toBeCloseTo(shownText.x + 0.01, 12);
-    expect(movedText.y).toBeCloseTo(shownText.y - 0.02, 12);
-    expect(movedSticker.x).toBeCloseTo(shownSticker.x + 0.01, 12);
-    expect({ ...next[0], x: TEXT.x, y: TEXT.y }).toEqual(TEXT);
-    expect({ ...next[1], x: STICKER.x, y: STICKER.y }).toEqual(STICKER);
-  });
-
-  it("goes on from the last, written before a render or not", () => {
-    const once = moveLayers(STORED, ["t"], { dx: 0.01, dy: 0 }, view);
-    const twice = moveLayers(once, ["t"], { dx: 0.01, dy: 0 }, view);
-    expect(view.toDisplay(twice)[0].x).toBeCloseTo(shownText.x + 0.02, 12);
-  });
-
-  it("of a wash, which has no place, or of none there is: the same array", () => {
-    expect(moveLayers(STORED, ["o", "gone"], { dx: 0.01, dy: 0.01 }, view)).toBe(STORED);
   });
 });
 

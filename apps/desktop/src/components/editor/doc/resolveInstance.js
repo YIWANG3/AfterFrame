@@ -44,9 +44,12 @@ const overrideOf = ({ overrides }, key) => (Object.hasOwn(overrides, key) ? over
  * @param {object} layout     resolveArtboard's, as far as the instances: without
  *   boxes, texts, logos and resolved
  * @param {object} env        resolveArtboard's
+ * @param {object} options
+ *   onBoard: those on the photo as they are placed on the artboard, before they are attached to
+ *     the photo: with their `place` and their sizes in R, which is what an override says of them
  * @returns {object[]} in drawing order; `element` is the key, the id the instance's and the key
  */
-export function resolveInstance(node, component, layout, env) {
+export function resolveInstance(node, component, layout, env, { onBoard = false } = {}) {
   const { photo } = layout;
   const resolve = RESOLVERS.get(component?.format);
   // A frame is the driver's. A collage's cells are not laid out yet (U5).
@@ -66,7 +69,7 @@ export function resolveInstance(node, component, layout, env) {
     .filter(({ element }) => !gone.has(element))
     .map(({ element, onPhoto, ...resolved }) => {
       const changed = withOverride(resolved.node, ctx.overrideOf(element));
-      return { ...(onPhoto ? onThePhoto(changed, ctx) : changed), id: `${node.id}/${element}`, element };
+      return { ...(onPhoto && !onBoard ? onThePhoto(changed, ctx) : changed), id: `${node.id}/${element}`, element };
     });
 }
 

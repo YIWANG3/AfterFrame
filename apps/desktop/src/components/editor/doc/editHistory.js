@@ -23,7 +23,7 @@ import { createTransition } from "./transition";
 const MAX_STEPS = 80;
 const MAX_PROBLEMS = 20;
 
-// What a run of the arrow keys' moves is called (nudgeLayers): no panel's field is.
+// What a run of the arrow keys' moves is called (nudge): no panel's field is.
 const NUDGE = "nudge:";
 
 // As long as nothing is turned or straightened, nothing depends on the photo's size.
@@ -433,9 +433,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** `signature`: the layer, and what of it. */
     commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
-    /** These moved by the arrow keys: all a key held down does to them is one step. No
-     *  time ends it, its release does (endNudge), or whatever is done next. */
-    nudgeLayers: (layers, ids) => coalesce(`${NUDGE}${[...ids].join(",")}`, () => applyLayers(layers)),
+    /** These moved by the arrow keys, which is what `make` makes of the document that is live
+     *  by then: all a key held down does to them is one step. No time ends it, its release
+     *  does (endNudge), or whatever is done next. */
+    nudge: (ids, make) => coalesce(`${NUDGE}${[...ids].join(",")}`, () => {
+      stashView();
+      setLive(make(live.doc));
+    }),
     /** An arrow key let go of: the nudge it did is a step, and the next press another. */
     endNudge() {
       if (pending?.startsWith(NUDGE)) flushLayerCommit();

@@ -595,7 +595,10 @@ describe("a run of layer edits that is waiting", () => {
 
 // The arrow keys (EditorOverlay's nudge): a key held down repeats, and is one step.
 describe("what the arrow keys move", () => {
-  const nudge = (ids, by) => h.nudgeLayers(h.layers.map((layer) => (ids.includes(layer.id) ? { ...layer, x: layer.x + by } : layer)), ids);
+  const nudge = (ids, by) => h.nudge(ids, (doc) => ids.reduce((out, id) => {
+    const { u, v } = nodeOf(out, id).anchor;
+    return setNodeFields(out, id, { anchor: { u: u + by, v } });
+  }, doc));
   beforeEach(() => h.commitLayers([text("a"), text("b")]));
 
   it("held down, is one step however many times it repeats; one undo takes it all back", () => {
