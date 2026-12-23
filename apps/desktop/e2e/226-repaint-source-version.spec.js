@@ -1,15 +1,21 @@
 // What becomes of AI Repaint's answer, from a provider this spec serves (helpers/repaint.js):
 // a picture of another shape than the photo's, an error, what is no picture, and an answer
-// that comes when another photo is open.
+// that comes when another photo is open. Then the photo drawn from it, with the edit it has,
+// as one step, and the ways between the pictures a photo has by then: undo and redo, the two
+// lists of its versions, and an edit that is opened again on one.
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, closeEditor, expectSoundDocument } = require("./helpers/app");
+const {
+  launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, lacks,
+} = require("./helpers/app");
+const { fingerprintOf } = require("../electron/editRecipes");
 const { writeBlocks, discShift } = require("./helpers/parity");
 const { readRaw } = require("./helpers/pixels");
 const { repaintPicture, fakeRepaintProvider, addRepaintProvider, startRepaint, repaintEnd, repaint } = require("./helpers/repaint");
 const { registerPhoto } = require("./helpers/slices");
+const { sqlite } = require("./helpers/sqlite");
 
 let ctx;
 let provider;
@@ -120,12 +126,15 @@ test("an answer that is no picture leaves the edit as it was", async () => {
   await expect(aiPanel().getByText(/OpenAI response missing/)).toBeVisible();
   expect(await editNow()).toEqual(before);
   expect(await repaintsOf(photo)).toEqual([]);
-  // Bytes nobody can read as one. Only the edit is asked about: the job looks at no answer,
-  // so it says these are a repaint and the library takes them for a version.
+  // Bytes nobody can read as one are no version of the photo either, and no file.
+  const files = fs.readdirSync(dir);
   provider.answer(Buffer.from("this is no picture"));
-  await repaint(ctx.window, "make it noon");
+  expect((await repaint(ctx.window, "make it noon")).status).toBe("failed");
+  await expect(aiPanel().getByText(/not a picture that can be read/)).toBeVisible();
   expect(provider.requests).toHaveLength(2);
   expect(await editNow()).toEqual(before);
+  expect(await repaintsOf(photo)).toEqual([]);
+  expect(fs.readdirSync(dir)).toEqual(files);
 });
 
 test("an answer that comes after another photo was opened leaves that photo as it was", async () => {
@@ -151,4 +160,519 @@ test("an answer that comes after another photo was opened leaves that photo as i
   const versions = await repaintsOf(photo);
   expect(versions).toMatchObject([{ asset_id: result.asset_id }]);
   expect(fs.readFileSync(versions[0].output_path).equals(picture)).toBe(true);
+});
+
+// ── The photo drawn from its repaint ─────────────────────────────────────────
+
+const PHOTO = { width: 1200, height: 900 }; // photoFor's
+const BLUE = [20, 40, 120];
+const RED = [110, 20, 30];
+const GREEN = [20, 90, 40];
+const near = (a, b, tolerance = 3) => !!a && a.slice(0, 3).every((value, i) => Math.abs(value - b[i]) <= tolerance);
+// Of a photo of writeBlocks, whose fields are 68 at the least, or of a repaint, which has a
+// ground darker than that.
+const isPhoto = (rgb) => !!rgb && Math.min(...rgb.slice(0, 3)) >= 60;
+
+const photoNode = (doc) => doc.artboards[0].children.find(({ id }) => id === "photo");
+// Which picture the photo is drawn from, by its name in the document, and all there are.
+const sidNow = async () => photoNode(await call("getDocument")).source.sid;
+const sidsNow = async () => Object.keys((await call("getDocument")).sources);
+const stepsNow = async () => {
+  const { historyIndex, historyLength } = await call("getState");
+  return [historyIndex, historyLength];
+};
+const sizeOf = async (file) => {
+  const { width, height } = await readRaw(file);
+  return { width, height };
+};
+let saves = 0;
+async function saved() {
+  saves += 1;
+  const file = path.join(ctx.userDataDir, `saved-${saves}.png`);
+  await call("saveAs", file);
+  return file;
+}
+// A repaint asked for in the AI panel, on the photo: back once it is what the photo is drawn
+// from. → its name in the document
+async function repainted(picture, prompt = "make it dusk") {
+  const before = await sidNow();
+  provider.answer(picture);
+  await openTool(ctx.window, "ai");
+  expect((await repaint(ctx.window, prompt)).status).toBe("succeeded");
+  await expect.poll(sidNow).not.toBe(before);
+  await call("waitForRender");
+  return sidNow();
+}
+
+// The photo's panel in Properties, and one of the versions there.
+async function openVersions() {
+  await call("selectLayers", ["photo"]);
+  await openTool(ctx.window, "inspect");
+  await expect(ctx.window.locator("[data-editor-panel='image'] [data-version]").first()).toBeVisible();
+}
+const versionRow = (sid) => ctx.window.locator(`[data-editor-panel='image'] [data-version='${sid}']`);
+const useVersion = (sid) => versionRow(sid).getByTestId("version-use").click();
+
+// What is seen of an edit in a frame, read in the page once `readyToLook` was there: the middle
+// of the photo, the artboard's ground over it, and whether it is the loading look.
+const readyToLook = () => ctx.window.evaluate(() => {
+  const dot = document.createElement("canvas");
+  dot.width = 1;
+  dot.height = 1;
+  const g = dot.getContext("2d", { willReadFrequently: true });
+  window.__look = () => {
+    const stage = document.querySelector("canvas[data-plan-canvas]");
+    let ground = null;
+    if (stage && window.__afterframeTest.getArtboard()) {
+      g.clearRect(0, 0, 1, 1);
+      g.drawImage(stage, stage.width >> 1, Math.round(stage.height * 0.02), 1, 1, 0, 0, 1, 1);
+      ground = [...g.getImageData(0, 0, 1, 1).data];
+    }
+    return { photo: window.__afterframeTest.sampleVisiblePixel(0.5, 0.5), ground, isLoading: !!document.querySelector("[data-testid='editor-loading-label']") };
+  };
+});
+// At rest: once the sharp raster is there too.
+const restNow = () => ctx.window.evaluate(() => new Promise((resolve) => { setTimeout(() => resolve(window.__look()), 400); }));
+
+// Undo or redo by its keys between two frames, and what is seen in each of the next 24.
+const framesOf = (redo = false) => ctx.window.evaluate(async ([shiftKey, isMac]) => {
+  const frame = () => new Promise((resolve) => { requestAnimationFrame(resolve); });
+  await frame();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: isMac, ctrlKey: !isMac, shiftKey, bubbles: true, cancelable: true }));
+  const seen = [];
+  for (let i = 0; i < 24; i += 1) {
+    await frame();
+    seen.push(window.__look());
+  }
+  return seen;
+}, [redo, process.platform === "darwin"]);
+
+// The same of every frame until `stopWatching()`.
+const watch = () => ctx.window.evaluate(() => {
+  const seen = [];
+  let isOn = true;
+  const tick = () => {
+    if (!isOn) return;
+    seen.push(window.__look());
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  window.__stopWatching = () => {
+    isOn = false;
+    return seen;
+  };
+});
+const stopWatching = () => ctx.window.evaluate(() => window.__stopWatching());
+
+// Which of `looks` ({ name: { photo, ground } }) the frames were, in the order they were seen,
+// one for as long as it stayed. A frame that is none of them whole (a photo without its LUT, on
+// the other picture's ground, the loading look) is told as what it was.
+const looksIn = (seen, looks) => seen
+  .map((one) => Object.keys(looks).find((name) => !one.isLoading && near(one.photo, looks[name].photo, 6) && near(one.ground, looks[name].ground, 6))
+    ?? `none of them: ${JSON.stringify(one)}`)
+  .filter((name, i, all) => name !== all[i - 1]);
+
+test("a repaint is what the photo is drawn from, in one step, with the edit as it was", async () => {
+  const photo = await photoFor("gulls");
+  const bytes = fs.readFileSync(photo);
+  await openEdited(photo);
+  await call("selectLayers", (await call("getState")).layers.map(({ id }) => id));
+  const { layers: [text], selectedIds } = await call("getState");
+  const picture = await repaintPicture({ width: 1536, height: 1024, ground: BLUE });
+  await repainted(picture);
+
+  // Its pixels, its size in the header and in a save, and the text on it where it was.
+  expect(await stepsNow()).toEqual([2, 3]);
+  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  const { title } = await editNow();
+  expect(title).toMatch(/^gulls\.jpg.*Edited.*1536 × 1024/s);
+  const state = await call("getState");
+  expect(state).toMatchObject({ tool: "ai", selectedIds });
+  expect(state.layers).toMatchObject([{ id: text.id, text: "kept", x: text.x, y: text.y }]);
+  const file = await saved();
+  expect(await sizeOf(file)).toEqual({ width: 1536, height: 1024 });
+  // Over the text, which is in the middle, every pixel is the repaint's own.
+  const over = async (of) => (await readRaw(of)).data.subarray(0, 1536 * 4 * 380);
+  const [{ output_path: made }] = await repaintsOf(photo);
+  expect((await over(file)).equals(await over(made))).toBe(true);
+  expect(fs.readFileSync(photo).equals(bytes)).toBe(true);
+
+  // One undo is the photo as it was, and a save of that is of the photo.
+  await call("undo");
+  await call("waitForRender");
+  expect([await sidNow(), await stepsNow()]).toEqual(["s1", [1, 3]]);
+  expect(isPhoto(await call("sampleSourcePixel"))).toBe(true);
+  expect((await editNow()).title).toContain("1200 × 900");
+  const undone = await saved();
+  expect(await sizeOf(undone)).toEqual(PHOTO);
+  await call("redo");
+  await call("waitForRender");
+  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+});
+
+test("undo and redo show the other picture in the very next frame, under its LUT and on its colours", async () => {
+  const photo = await photoFor("lamps");
+  await openEdited(photo);
+  // A LUT that swaps red and blue, so that a picture without it is told from one with it.
+  let lut = null;
+  if (!lacks("lut")) {
+    const pack = path.join(ctx.userDataDir, "Swap pack");
+    fs.mkdirSync(pack);
+    const at = [0, 0.25, 0.5, 0.75, 1];
+    const rows = at.flatMap((b) => at.flatMap((g) => at.map((r) => `${b} ${g} ${r}`)));
+    fs.writeFileSync(path.join(pack, "Swap.cube"), `LUT_3D_SIZE ${at.length}\n${rows.join("\n")}\n`);
+    const { imported } = await ctx.window.evaluate((folder) => window.mediaWorkspace.importLuts([folder]), pack);
+    expect(imported).toHaveLength(1);
+    lut = (await ctx.window.evaluate(() => window.mediaWorkspace.listLuts())).luts.find(({ name }) => name === "Swap");
+  }
+  const graded = ([r, g, b]) => (lut ? [b, g, r] : [r, g, b]);
+  await openTool(ctx.window, "frame");
+  await call("setPad", { top: 0.15, right: 0.15, bottom: 0.15, left: 0.15 });
+  const doc = await call("getDocument");
+  doc.artboards[0].fill = { kind: "derived", from: "photo", mode: "palette" };
+  if (lut) photoNode(doc).adjustments = [{ id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 1, lut: { id: lut.id, name: lut.name, hash: null, input: "display" } }];
+  await call("loadDocument", doc);
+  await readyToLook();
+  const isSeen = (colour) => expect.poll(async () => near((await restNow()).photo, colour, 6), { timeout: 15_000 }).toBe(true);
+  const raw = [...(await call("sampleSourcePixel"))].slice(0, 3);
+  await isSeen(graded(raw));
+  const looks = { photo: await restNow() };
+
+  // As it comes by itself, with the artboard on the stage: the one, then the other.
+  provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  provider.hold();
+  await openTool(ctx.window, "ai");
+  await startRepaint(ctx.window, "make it dusk");
+  await openTool(ctx.window, "frame");
+  await isSeen(graded(raw));
+  await watch();
+  provider.release();
+  await expect.poll(sidNow, { timeout: 15_000 }).toBe("s2");
+  await isSeen(graded(BLUE));
+  looks.repaint = await restNow();
+  expect(near(looks.repaint.ground, looks.photo.ground, 12), "each picture has a ground of its own colours").toBe(false);
+  expect(looksIn(await stopWatching(), looks)).toEqual(["photo", "repaint"]);
+
+  // Undone and redone: the first frame after the keys and every one from then on.
+  for (const [redo, name] of [[false, "photo"], [true, "repaint"], [false, "photo"], [true, "repaint"]]) {
+    expect(looksIn(await framesOf(redo), looks)).toEqual([name]);
+    await call("waitForRender");
+  }
+
+  // From the photo's panel, where it is pressed.
+  await openVersions();
+  await watch();
+  await useVersion("s1");
+  await expect.poll(sidNow).toBe("s1");
+  await isSeen(graded(raw));
+  await useVersion("s2");
+  await expect.poll(sidNow).toBe("s2");
+  await isSeen(graded(BLUE));
+  expect(looksIn(await stopWatching(), looks)).toEqual(["repaint", "photo", "repaint"]);
+
+  // A LUT taken off on the repaint is a step of its own: back over it, and over the picture.
+  if (!lut) return;
+  const without = await call("getDocument");
+  photoNode(without).adjustments = [];
+  await call("loadDocument", without);
+  await isSeen(BLUE);
+  looks.ungraded = await restNow();
+  for (const [redo, name] of [[false, "repaint"], [false, "photo"], [true, "repaint"], [true, "ungraded"]]) {
+    expect(looksIn(await framesOf(redo), looks)).toEqual([name]);
+    await call("waitForRender");
+  }
+});
+
+test("a repaint that is done while Overwrite asks waits: the photo is written over with the edit that was asked about", async () => {
+  const photo = await photoFor("dune");
+  await openEdited(photo);
+  provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  provider.hold();
+  await startRepaint(ctx.window, "make it dusk");
+  await ctx.window.locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true }).click();
+  const question = ctx.window.locator("[data-layer='confirm']");
+  await expect(question).toBeVisible();
+  provider.release();
+  expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
+  await ctx.window.waitForTimeout(2500);
+  expect([await sidNow(), await stepsNow()]).toEqual(["s1", [1, 2]]);
+  await question.getByRole("button", { name: "Overwrite" }).click();
+  await expect.poll(sidNow, { timeout: 30_000 }).toBe("s2");
+  expect(await stepsNow()).toEqual([2, 3]);
+  // The file is the photo with the text on it: of its size, and with its own colours.
+  const over = await readRaw(photo);
+  expect({ width: over.width, height: over.height }).toEqual(PHOTO);
+  expect(isPhoto([...over.data.subarray(0, 3)])).toBe(true);
+});
+
+test("the photo goes back to its original and on to its repaint again from both lists of its versions", async () => {
+  const photo = await photoFor("ferry");
+  await openEdited(photo);
+  expect(await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }))).toBe("s2");
+  // The AI panel's: the original, then its repaint, which is in use.
+  const rows = aiPanel().getByTestId("repaint-version");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Original");
+  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await rows.nth(0).click();
+  await expect.poll(sidNow).toBe("s1");
+  await expect(rows.nth(0)).toHaveAttribute("aria-pressed", "true");
+  expect(await stepsNow()).toEqual([3, 4]);
+  // What is sent next is what is in use.
+  provider.answer({ status: 503, message: "not now" });
+  await repaint(ctx.window, "make it noon");
+  expect(provider.requests.at(-1).picture.equals(fs.readFileSync(photo))).toBe(true);
+
+  // Properties'.
+  await openVersions();
+  await expect(versionRow("s1").getByTestId("version-use")).toHaveAttribute("aria-pressed", "true");
+  await expect(versionRow("s1")).toContainText("1200 × 900");
+  await expect(versionRow("s2")).toContainText("1536 × 1024");
+  await useVersion("s2");
+  await expect.poll(sidNow).toBe("s2");
+  expect(await stepsNow()).toEqual([4, 5]);
+  await useVersion("s2"); // the one in use: no step
+  await call("waitForRender");
+  expect(await stepsNow()).toEqual([4, 5]);
+
+  // Compared with the photo itself, whichever is in use.
+  await versionRow("s2").getByTestId("version-compare").click();
+  const [before, after] = [0, 1].map((i) => ctx.window.getByTestId("compare-image").nth(i));
+  const [{ output_path: made }] = await repaintsOf(photo);
+  const named = async (img) => path.basename(decodeURIComponent(await img.getAttribute("src")));
+  expect([await named(before), await named(after)].map((name) => name.replace(/\?.*$/, ""))).toEqual(["ferry.jpg", path.basename(made)]);
+  await expect(ctx.window.getByText("Repaint 1", { exact: true }).last()).toBeVisible();
+  await ctx.window.getByTestId("compare-close").click();
+});
+
+test("a repaint of the photo that only the library has is put in use from its list", async () => {
+  const photo = await photoFor("wharf");
+  await openEdited(photo);
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  await closeEditor(ctx.window);
+  await openEditorOn(ctx.window, photo, "ai");
+  expect(await sidsNow()).toEqual(["s1"]);
+  const row = aiPanel().getByTestId("repaint-version").nth(1);
+  await row.click();
+  await expect.poll(sidNow).toBe("s2");
+  await expect(row).toHaveAttribute("aria-pressed", "true");
+  await expect(aiPanel().getByTestId("repaint-version")).toHaveCount(2);
+  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  expect(await stepsNow()).toEqual([1, 2]);
+});
+
+test("a crop of a ratio keeps it on a picture of another shape, and is the one it was on the way back", async () => {
+  const photo = await photoFor("stairs");
+  await openEditorOn(ctx.window, photo, "crop");
+  await call("setAspect", "3:2");
+  await call("waitForRender");
+  const { crop } = await call("getState");
+  expect((crop.w * 1200) / (crop.h * 900)).toBeCloseTo(1.5, 3);
+  await call("addTextLayer", "kept");
+  const before = await call("getState");
+  await repainted(await repaintPicture({ width: 1024, height: 1024, ground: RED }));
+
+  const { crop: carried, layers: [text] } = await call("getState");
+  expect(carried.w / carried.h).toBeCloseTo(1.5, 3);
+  // Of the square one, which has more over and under the scene, a smaller part of its height.
+  expect(carried.h).toBeLessThan(crop.h - 0.1);
+  expect(text.text).toBe("kept");
+  const { width, height } = await sizeOf(await saved());
+  expect(width / height).toBeCloseTo(1.5, 2);
+  // Fitted to the stage as it was, the same place on it.
+  await openTool(ctx.window, "text");
+  await call("waitForRender");
+  const { outputRect } = await call("getState");
+  expect(outputRect.width / outputRect.height).toBeCloseTo(1.5, 2);
+
+  await call("undo");
+  await call("waitForRender");
+  const after = await call("getState");
+  expect(after.crop).toEqual(before.crop);
+  expect(after.layers).toEqual(before.layers);
+});
+
+test("a repaint that is done while a text is dragged waits for it to be let go of, and is a step after it", async () => {
+  const photo = await photoFor("kites");
+  await openEdited(photo);
+  provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  provider.hold();
+  await startRepaint(ctx.window, "make it dusk");
+  await openTool(ctx.window, "text");
+  const [{ id, x }] = (await call("getState")).layers;
+  const box = await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().boundingBox();
+  const { mouse } = ctx.window;
+  await mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await mouse.down();
+  await mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 4 });
+  provider.release();
+  expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
+  await ctx.window.waitForTimeout(2500); // the panel has heard of it, and its picture is read
+  expect([await sidNow(), (await stepsNow())[0]]).toEqual(["s1", 1]);
+  await mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 4 });
+  await mouse.up();
+  await expect.poll(sidNow).toBe("s2");
+  expect(await stepsNow()).toEqual([3, 4]);
+  const moved = (await call("getState")).layers[0].x;
+  expect(moved).toBeGreaterThan(x + 0.03);
+  await call("undo");
+  await call("waitForRender");
+  expect([await sidNow(), (await call("getState")).layers[0].x]).toEqual(["s1", moved]);
+  await call("undo");
+  await call("waitForRender");
+  expect((await call("getState")).layers[0].x).toBeCloseTo(x, 9);
+});
+
+test("a repaint that is done while a text is typed waits until it is left", async () => {
+  const photo = await photoFor("moths");
+  await openEdited(photo);
+  provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  provider.hold();
+  await startRepaint(ctx.window, "make it dusk");
+  await openTool(ctx.window, "text");
+  const [{ id }] = (await call("getState")).layers;
+  await ctx.window.locator(`[data-editor-layer-wrapper="${id}"] > div`).first().dblclick();
+  const words = ctx.window.locator(`[data-editor-layer-wrapper="${id}"] [contenteditable]`);
+  await expect(words).toBeFocused();
+  await ctx.window.keyboard.type("typed");
+  provider.release();
+  expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
+  await ctx.window.waitForTimeout(2500);
+  await expect(words).toBeFocused();
+  await ctx.window.keyboard.type(" on");
+  expect(await sidNow()).toBe("s1");
+  await ctx.window.keyboard.press("ControlOrMeta+Enter"); // done; Escape would take it back
+  await expect.poll(sidNow).toBe("s2");
+  expect((await call("getState")).layers[0].text).toContain("typed on");
+  await call("undo");
+  await call("waitForRender");
+  expect([await sidNow(), (await call("getState")).layers[0].text.includes("typed on")]).toEqual(["s1", true]);
+});
+
+test("of five repaints the first is let go of, and is there again for an undo", async () => {
+  test.setTimeout(120_000);
+  const photo = await photoFor("tower");
+  await openEditorOn(ctx.window, photo, "ai");
+  const grounds = [BLUE, RED, GREEN, [100, 20, 110], [20, 100, 110]];
+  for (const [i, ground] of grounds.entries()) {
+    expect(await repainted(await repaintPicture({ width: 1024 + i * 64, height: 1024, ground }), `take ${i + 1}`)).toBe(`s${i + 2}`);
+    expect(near(await call("sampleSourcePixel"), ground)).toBe(true);
+  }
+  await openVersions();
+  await expect(ctx.window.locator("[data-version]")).toHaveCount(6);
+  expect(await ctx.window.locator("[data-version]").evaluateAll((rows) => rows.map((row) => row.dataset.versionState))).toEqual(Array(6).fill("ready"));
+  for (const ground of [...grounds.slice(0, -1)].reverse()) {
+    await call("undo");
+    await expect.poll(async () => near(await call("sampleSourcePixel"), ground)).toBe(true);
+  }
+  expect([await sidNow(), await stepsNow()]).toEqual(["s2", [1, 6]]);
+  for (const ground of grounds.slice(1)) {
+    await call("redo");
+    await expect.poll(async () => near(await call("sampleSourcePixel"), ground)).toBe(true);
+  }
+
+  // Pressed one right after the other, the last one is what stays, in one step.
+  await ctx.window.evaluate(() => {
+    for (const sid of ["s5", "s3"]) document.querySelector(`[data-editor-panel='image'] [data-version='${sid}'] [data-testid='version-use']`).click();
+  });
+  await expect.poll(sidNow).toBe("s3");
+  await ctx.window.waitForTimeout(500);
+  expect([await sidNow(), await stepsNow()]).toEqual(["s3", [6, 7]]);
+  await expect.poll(async () => near(await call("sampleSourcePixel"), RED)).toBe(true);
+
+  // One that was let go of and whose file is gone since: said, and the photo stays.
+  fs.rmSync((await call("getDocument")).sources.s2.path);
+  await useVersion("s2");
+  await expect(ctx.window.getByTestId("toast-card").filter({ hasText: "That picture can’t be read. The photo stays as it is." })).toHaveCount(1);
+  await expect(versionRow("s2")).toHaveAttribute("data-version-state", "missing");
+  await expect(versionRow("s2").getByTestId("version-use")).toHaveAttribute("aria-disabled", "true");
+  expect([await sidNow(), await stepsNow()]).toEqual(["s3", [6, 7]]);
+  expect(near(await call("sampleSourcePixel"), RED)).toBe(true);
+  await dismissToasts(ctx.window);
+});
+
+for (const [how, closes] of [["over one on its repaint", false], ["after one on its repaint was closed", true]]) {
+  test(`a photo opened ${how} begins with its own picture`, async () => {
+    const [photo, other] = [await photoFor(closes ? "heron" : "stork"), await photoFor(closes ? "crane" : "ibis")];
+    await openEditorOn(ctx.window, photo, "ai");
+    await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+    if (closes) await closeEditor(ctx.window);
+    // Every picture the editor has of it from the first frame on, not only the one it settles on.
+    await ctx.window.evaluate(([file, isOpen]) => {
+      const t = window.__afterframeTest;
+      window.__opening = [];
+      // Over an open one the last photo is there until this one's name is in the header.
+      const isThis = () => !isOpen || document.querySelector(".editor-header-title")?.innerText.startsWith(file.split(/[\\/]/).at(-1));
+      const tick = () => {
+        if (!window.__opening) return;
+        if (isThis() && t.getPreviewReady?.()) window.__opening.push(t.sampleSourcePixel());
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      t.openEditor(file);
+    }, [other, !closes]);
+    await expect(ctx.window.locator(".editor-header-title")).toContainText(path.basename(other));
+    await waitForEditor(ctx.window, { preview: true });
+    const seen = await ctx.window.evaluate(() => {
+      const all = window.__opening;
+      window.__opening = null;
+      return all;
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const rgb of seen) expect(isPhoto(rgb), `${rgb}`).toBe(true);
+    expect([await sidsNow(), await stepsNow()]).toEqual([["s1"], [0, 1]]);
+    await openTool(ctx.window, "ai");
+    await expect(aiPanel().getByPlaceholder("Enter a one-time prompt...")).toBeVisible();
+    await expect(aiPanel().getByTestId("repaint-version")).toHaveCount(0); // none of it, and none of the last one's
+  });
+}
+
+test("an edit on a repaint is opened again on it, also where its original is gone", async () => {
+  const photo = await photoFor("abbey");
+  await openEdited(photo);
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  const [{ asset_id: assetId, output_path: made }] = await repaintsOf(photo);
+  const file = path.join(dir, "abbey-post.jpg");
+  await call("saveAs", file);
+  await expect.poll(async () => (await detailOf(file))?.asset_id ?? null).toBeTruthy();
+  await closeEditor(ctx.window);
+  const { asset_id: id } = await detailOf(file);
+  const catalog = path.join(ctx.catalogDir, "catalog.sqlite3");
+  const ofFile = `relation_type = 'edit_source' AND parent_asset_id = '${id}'`;
+  const recipe = JSON.parse(sqlite(catalog, `SELECT recipe_json FROM asset_links WHERE ${ofFile};`));
+  expect(photoNode(recipe.doc).source).toEqual({ kind: "source", sid: "s2" });
+  // Which photo of the library the repaint is, as this test knows it: it is about the opening.
+  const repaintIs = { ...recipe.doc.sources.s2, assetId, path: made, fingerprint: await fingerprintOf(made) };
+  sqlite(catalog, `UPDATE asset_links SET recipe_json = json_set(recipe_json, '$.doc.sources.s2', json('${JSON.stringify(repaintIs)}')) WHERE ${ofFile};`);
+
+  const openAgain = async () => {
+    await dismissToasts(ctx.window);
+    expect(await call("openEditor", await detailOf(file), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null, via: null });
+    await waitForEditor(ctx.window, { preview: true });
+    await call("waitForRender");
+    expect(await sidNow()).toBe("s2");
+    expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+    expect((await call("getState")).layers).toMatchObject([{ text: "kept" }]);
+    expect(await stepsNow()).toEqual([0, 1]);
+  };
+  await openAgain();
+  await openVersions();
+  await useVersion("s1");
+  await expect.poll(sidNow).toBe("s1");
+  await expect.poll(async () => isPhoto(await call("sampleSourcePixel"))).toBe(true);
+  await call("undo");
+  await expect.poll(async () => near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  await closeEditor(ctx.window);
+
+  const away = `${photo}.away`;
+  fs.renameSync(photo, away);
+  try {
+    await openAgain();
+    await openVersions();
+    await expect(versionRow("s1")).toHaveAttribute("data-version-state", "missing");
+    await expect(versionRow("s1").getByTestId("version-use")).toHaveAttribute("aria-disabled", "true");
+    await expect(versionRow("s2").getByTestId("version-compare")).toHaveAttribute("aria-disabled", "true");
+  } finally {
+    fs.renameSync(away, photo);
+  }
 });
