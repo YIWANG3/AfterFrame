@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STICKER_DEADLINE_MS, loadStickers } from "./stickerPictures";
+import { STICKER_DEADLINE_MS, createStickerPictures, loadStickers } from "./stickerPictures";
 
 // An image that has loaded, or that decode() waits for.
 class Picture {
@@ -86,5 +86,71 @@ describe("the pictures of the stickers that are drawn", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(wait.over).toBe(true);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[sticker\] the picture had not decoded/));
+  });
+});
+
+describe("the pictures of an edit", () => {
+  // What `ready` gives of a path, once it does.
+  function asked(pictures, path) {
+    const answer = {};
+    pictures.ready(path).then((picture) => { answer.picture = picture; });
+    return answer;
+  }
+
+  it("are one for what is drawn and what is laid out, and one wait for all who wait", async () => {
+    const pictures = createStickerPictures();
+    const first = asked(pictures, "data:a");
+    const picture = pictures.get("data:a");
+    expect(picture.src).toBe("data:a");
+    // The stage, a save with a copy of its own (layerDrawer), and the layout again.
+    const waits = [waiting([sticker("data:a")], pictures), waiting([sticker("data:a")], new Map(pictures))];
+    const second = asked(pictures, "data:a");
+    await settled();
+    expect([first, second, ...waits]).toEqual([{}, {}, { over: false }, { over: false }]);
+    expect(picture.decode).toHaveBeenCalledTimes(1);
+    picture.arrive();
+    await settled();
+    expect(first.picture).toBe(picture);
+    expect(second.picture).toBe(picture);
+    expect(waits).toEqual([{ over: true }, { over: true }]);
+    expect([...pictures]).toEqual([["data:a", picture]]);
+  });
+
+  it("are had at once where they are there, whoever put them there", async () => {
+    const pictures = createStickerPictures();
+    const logo = loaded();
+    pictures.set("data:logo", logo);
+    expect(await pictures.ready("data:logo")).toBe(logo);
+    expect(logo.decode).not.toHaveBeenCalled();
+  });
+
+  it("are none where they can't be read, and are loaded again the next time they are asked for", async () => {
+    const pictures = createStickerPictures();
+    const first = asked(pictures, "/stickers/gone.png");
+    const broken = pictures.get("/stickers/gone.png");
+    broken.fail();
+    await settled();
+    expect(first.picture).toBeNull();
+    const second = asked(pictures, "/stickers/gone.png");
+    const again = pictures.get("/stickers/gone.png");
+    expect(again).not.toBe(broken);
+    again.arrive();
+    await settled();
+    expect(second.picture).toBe(again);
+  });
+
+  it("are none where they do not come in time, and are waited for anew by who asks after that", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const pictures = createStickerPictures();
+    const first = asked(pictures, "data:a");
+    await vi.advanceTimersByTimeAsync(STICKER_DEADLINE_MS);
+    expect(first.picture).toBeNull();
+    const second = asked(pictures, "data:a");
+    const picture = pictures.get("data:a");
+    expect(picture.decode).toHaveBeenCalledTimes(2);
+    picture.arrive();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.picture).toBe(picture);
   });
 });

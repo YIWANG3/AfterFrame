@@ -185,6 +185,18 @@ describe("the pictures of a document's frame", () => {
     expect(frame.pending({ fonts: [{ type: "text", text: "Canon", fontFamily: "Outfit" }, { type: "text", text: "Canon", fontFamily: "Fraunces" }] })).toEqual([]);
   });
 
+  it("are, for a sticker, those its layer is drawn from", async () => {
+    const cat = { src: "media:///stickers/cat.png" };
+    const pictures = { ready: vi.fn(async () => cat) };
+    await show({ needed: true, pictures });
+    await later();
+    const source = { kind: "file", path: "/stickers/cat.png" };
+    expect(resources.frame.get("stickers", source)).toBe(null);
+    await later();
+    expect(resources.frame.get("stickers", source)).toBe(cat);
+    expect(pictures.ready.mock.calls).toEqual([["/stickers/cat.png"]]);
+  });
+
   it("are had again for another photo", async () => {
     await show({ needed: true, photoKey: "a" });
     await later();

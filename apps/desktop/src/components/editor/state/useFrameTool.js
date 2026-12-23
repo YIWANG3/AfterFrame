@@ -14,6 +14,7 @@ import { collectLogoNeeds } from "../render/frameRender";
 import { USER_TEMPLATE_PREFIX, logoElementOf, resolveSource } from "../frameUserTemplates";
 import { inMemoryCopy } from "../render/inMemoryCopy";
 import { releaseCanvasImage } from "../render/canvasHelpers";
+import { createStickerPictures } from "../render/stickerPictures";
 import { thumbPhoto } from "../render/thumbPhoto";
 import { mockupMatchFor } from "../mockups";
 import { createFrameResources } from "../doc/frameResources";
@@ -53,14 +54,15 @@ export function useFrameTool({
     if (thumbs.size) testHooks()?.frameThumbsMade();
   }, [thumbs]);
   // What the thumbnails are drawn with, kept from one set to the next: the pictures by
-  // their src, and what is loaded for these logos (logos, fonts, cameras, stickers).
-  const picturesRef = useRef(new Map());
+  // their src (a user template's stickers are laid out with those they are drawn from), and
+  // what is loaded for these logos (logos, fonts, cameras, stickers).
+  const [pictures] = useState(createStickerPictures);
   const thumbResourcesRef = useRef(null);
   const blobsRef = useRef(blobs);
   blobsRef.current = blobs;
   function thumbResources() {
     if (thumbResourcesRef.current?.logos !== logos) {
-      const load = frameLoaders({ logos: async () => logos, blobs: () => blobsRef.current });
+      const load = frameLoaders({ logos: async () => logos, blobs: () => blobsRef.current, pictures });
       thumbResourcesRef.current = { logos, resources: createFrameResources({ load }) };
     }
     return thumbResourcesRef.current.resources;
@@ -179,7 +181,6 @@ export function useFrameTool({
       // whatever is waiting gets to run.
       const small = await inMemoryCopy(scaled, "frame-thumbs");
       if (!alive) return;
-      const pictures = picturesRef.current;
       for (const [src, image] of stickerImageCache ?? []) pictures.set(src, image);
       const made = await drawThumbnails({
         doc, small, photoKey: plainKey, templates: [...FRAME_TEMPLATES, ...userTemplates],

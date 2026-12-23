@@ -1,5 +1,8 @@
 // The pictures of sticker layers, as an HTMLImageElement each: what
-// drawLayersOnCanvas draws a sticker with, by the layer's stickerPath.
+// drawLayersOnCanvas draws a sticker with, by the layer's stickerPath, and what a
+// document is laid out with, for its shape (state/frameLoaders.js). A picture can be
+// tens of megapixels (a subject cut out of the photo): it is loaded once for both, and
+// whoever waits for it while it loads waits for the same decode.
 
 import { stickerSrc } from "../../../utils/format";
 import { isStickerLayer } from "../layerStack";
@@ -17,16 +20,46 @@ export function loadSticker(path) {
   return img;
 }
 
+// The wait for each picture that is loading, while there is one.
+const waits = new WeakMap();
+
+// Whether a picture can be drawn: once it has loaded, could not be read, or has not come
+// in time.
+async function drawable(picture) {
+  if (picture.complete) return picture.naturalWidth > 0;
+  if (!waits.has(picture)) {
+    waits.set(picture, decodeWithin(picture, "sticker", STICKER_DEADLINE_MS).finally(() => waits.delete(picture)));
+  }
+  return waits.get(picture);
+}
+
+/**
+ * The pictures of an edit's stickers, loading or loaded: a Map, path → image, that has
+ *   ready(path) → Promise of the image once it can be drawn, loaded where it was not; null
+ *     where it can't be read, or does not come in time. One that could not be read before
+ *     is loaded anew: its file may be there by now
+ */
+export function createStickerPictures() {
+  const pictures = new Map();
+  return Object.assign(pictures, {
+    async ready(path) {
+      const held = pictures.get(path);
+      if (!held || (held.complete && !held.naturalWidth)) pictures.set(path, loadSticker(path));
+      const picture = pictures.get(path);
+      return (await drawable(picture)) ? picture : null;
+    },
+  });
+}
+
 /** Waits until the stickers among `layers` can be drawn from `pictures` (path →
  *  image), where those that are missing are added. One that can't be read is
  *  left out of what is drawn, as it is on screen. */
 export async function loadStickers(layers, pictures) {
-  const loading = new Set();
+  const loading = [];
   for (const layer of layers) {
     if (!isStickerLayer(layer) || !layer.stickerPath) continue;
     if (!pictures.has(layer.stickerPath)) pictures.set(layer.stickerPath, loadSticker(layer.stickerPath));
-    const picture = pictures.get(layer.stickerPath);
-    if (!picture.complete) loading.add(picture);
+    loading.push(drawable(pictures.get(layer.stickerPath)));
   }
-  await Promise.all([...loading].map((picture) => decodeWithin(picture, "sticker", STICKER_DEADLINE_MS)));
+  await Promise.all(loading);
 }

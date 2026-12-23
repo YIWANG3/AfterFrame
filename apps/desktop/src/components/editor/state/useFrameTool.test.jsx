@@ -142,6 +142,22 @@ describe("the thumbnails", () => {
     expect(plains[0].canvas.width).toBe(0); // let go of
   });
 
+  it("are laid out with the stickers they are drawn from: the edit's, and a user template's, loaded once", async () => {
+    vi.stubGlobal("Image", class { complete = true; naturalWidth = 8; });
+    const cat = { complete: true, naturalWidth: 300 };
+    await show({ stickerImageCache: new Map([["/stickers/cat.png", cat]]) });
+    await later(300);
+    const [{ resources, pictures }] = drawn.sets;
+    const [ofEdit, ofTemplate] = ["cat", "dog"].map((name) => ({ kind: "file", path: `/stickers/${name}.png` }));
+    for (const source of [ofEdit, ofTemplate]) resources.get("stickers", source);
+    await later(0);
+    expect(resources.get("stickers", ofEdit)).toBe(cat);
+    expect(pictures.get("/stickers/cat.png")).toBe(cat);
+    expect(resources.get("stickers", ofTemplate).src).toBe("media:///stickers/dog.png");
+    expect(resources.get("stickers", ofTemplate)).toBe(pictures.get("/stickers/dog.png"));
+    expect(props.stickerImageCache.size).toBe(1); // the edit's has no more for it
+  });
+
   it("are not made before the photo is under the LUT chosen", async () => {
     await show({ plain: { ready: false } });
     await later(1000);

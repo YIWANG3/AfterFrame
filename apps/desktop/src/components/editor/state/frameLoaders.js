@@ -3,10 +3,9 @@
 
 import { loadMockupImage } from "../mockups";
 import { prepareLogoNeed } from "../render/brandLogos";
-import { decodeWithin } from "../render/canvasHelpers";
 import { loadLayerFonts } from "../render/drawLayers";
 import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey, preparePersonalLogo } from "../render/personalLogos";
-import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
+import { createStickerPictures } from "../render/stickerPictures";
 
 /** How many of the page's fonts are loaded. */
 export function loadedFonts() {
@@ -25,11 +24,9 @@ async function fontsOf(layer) {
   return loadedFonts() > before || null;
 }
 
-async function stickerPicture(source, blobs) {
+async function stickerPicture(source, blobs, pictures) {
   const path = source.kind === "blob" ? blobs?.get(source.sha1) : source.path;
-  if (!path) return null;
-  const image = loadSticker(path);
-  return (await decodeWithin(image, "sticker", STICKER_DEADLINE_MS)) ? image : null;
+  return path ? pictures.ready(path) : null;
 }
 
 // One of the user's logos; where they have it no more (deleted, or another computer), the
@@ -45,14 +42,15 @@ async function personalLogo(need) {
  * @param {object} options
  *   logos() → Promise of loadLogoRegistry()'s: the registry a camera's logo is drawn of
  *   blobs() → the document's blob store, for a picture that is in it
+ *   pictures: the edit's stickers' (createStickerPictures), by default some of their own
  */
-export function frameLoaders({ logos, blobs = () => null }) {
+export function frameLoaders({ logos, blobs = () => null, pictures = createStickerPictures() }) {
   return {
     logos: (need) => (isPersonalLogoRef(need)
       ? personalLogo(need)
       : logos().then((lg) => prepareLogoNeed(need, lg.svgs))),
     fonts: fontsOf,
-    stickers: (source) => stickerPicture(source, blobs()),
+    stickers: (source) => stickerPicture(source, blobs(), pictures),
     mockups: (id) => loadMockupImage(id),
   };
 }
