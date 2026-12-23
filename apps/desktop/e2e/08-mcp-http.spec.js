@@ -29,7 +29,7 @@ test("initialize negotiates protocol and ships instructions", async () => {
 test("tools/list exposes the full tool surface", async () => {
   const { tools } = await mcpCall(ctx.mcpPort, "tools/list");
   const readOnly = [
-    "get_catalog_info", "get_asset", "view_assets", "list_tags",
+    "get_catalog_info", "get_asset", "get_edit_recipe", "view_assets", "list_tags",
     "browse_map", "get_library_stats", "find_by_list", "get_selection", "list_people",
     "get_person", "find_similar", "list_lookalikes", "get_editor_capabilities",
     "get_job_status", "list_active_jobs",
@@ -47,7 +47,7 @@ test("tools/list exposes the full tool surface", async () => {
     "raw_pairing", "annotate_assets", "cancel_job", "pause_job", "resume_job",
     "update_person", "index_people", "index_lookalikes",
   ];
-  expect(tools).toHaveLength(40);
+  expect(tools).toHaveLength(41);
   expect(tools.map((t) => t.name).sort()).toEqual([...readOnly, ...additive, ...modifying].sort());
   for (const { name, title, annotations } of tools) {
     expect(title, name).toMatch(/[A-Za-z]/);

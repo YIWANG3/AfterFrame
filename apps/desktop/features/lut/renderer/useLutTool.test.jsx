@@ -27,6 +27,7 @@ vi.mock("./lut/lutPool", () => ({
     return () => pool.replaced.delete(listener);
   },
   gradeCanvas: (...args) => pool.gradeCanvas(...args),
+  hashOfGrade: (id, revision) => `the hash of ${id}@${revision}`,
   thumbnailConcurrency: () => 2,
   fullSizeParallelism: () => 3,
   releaseLutWorkers: () => {},
@@ -582,6 +583,7 @@ describe("the save's grade", () => {
     await listed(["y", "v2"]);
     grade(photo(1));
     expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v1" });
+    expect(grade.hash()).toBe("the hash of y@v1");
     tool.grader({ id: "y", name: "Y", strength: 1 })(photo(1));
     expect(pool.gradeCanvas.mock.lastCall[3]).toMatchObject({ revision: "v2" });
   });

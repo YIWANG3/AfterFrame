@@ -849,7 +849,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
       const buffer = await blob.arrayBuffer();
       const saved = await api.saveImage(savePath, buffer, firstSrc, exportOptions(preset));
       const actual = saved?.path ?? savePath;
-      const registered = await api.quickRegister(actual, firstSrc, sourceAssetIds);
+      const registered = await api.quickRegister(actual, firstSrc, { collageSourceIds: sourceAssetIds, editRecipe: null });
       await joinSourceFolder([registered?.asset_id]);
       onExportComplete?.(actual);
     } catch (err) {
@@ -1007,7 +1007,7 @@ export default function CollageOverlay({ open, items, catalogKey = null, collect
           const firstSrc = group[0]?.image_path || null;
           const sourceAssetIds = group.map((g) => g.asset_id).filter(Boolean);
           const saved = await api.saveImage(savePath, buffer, firstSrc, options);
-          const registered = await api.quickRegister(saved?.path ?? savePath, firstSrc, sourceAssetIds);
+          const registered = await api.quickRegister(saved?.path ?? savePath, firstSrc, { collageSourceIds: sourceAssetIds, editRecipe: null });
           exportedIds.push(registered?.asset_id);
           exportedAny = true;
         } catch (err) {

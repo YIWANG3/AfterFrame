@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ from . import audio, formats, image_io_previews, raw_decode, video
 from .catalog import CatalogPaths
 from .color_profiles import adobe_rgb_icc
 from .colors import extract_palette
-from .db import list_assets_for_preview, set_display_shape, upsert_preview_entry
+from .db import STALE_PREVIEW, list_assets_for_preview, set_display_shape, upsert_preview_entry
 from .db.colors import analyze_asset_colors, replace_asset_colors
 from .db.visual import VISUAL_ASSET_TYPES, VisualAnalyzer
 from .disk_space import JobSpace, space_issue
@@ -36,7 +37,8 @@ KIND_SIZES = {
     "preview-hd": 2000,
 }
 
-# Image I/O can hang on files it can't read (QuickLook on Phase One IIQ).
+# A backstop. Quick Look never returns on a file Image I/O can't open, so a
+# RAW is asked about first (_image_io_opens).
 _IMAGE_IO_TIMEOUT_SECONDS = 90
 # A RAW decoded for the HD tier: full size up to 8000 px long, half size
 # beyond (raw_decode), so the editor still works at the photo's resolution.
@@ -236,6 +238,28 @@ def _reject_black(path: Path) -> None:
             raise BlackRenderError(f"{path.name}: Image I/O rendered it black")
 
 
+def _image_io_opens(source: Path) -> bool:
+    """Whether Image I/O can open this RAW, by asking sips for its size: 0.1
+    to 0.2 s, no decode. For one it can't open, sips still exits 0 and prints
+    `<nil>`, and `qlmanage -t` hangs until it is killed. Which RAWs those are
+    depends on the macOS version: 12 can't open a DNG 1.7 with JPEG XL data
+    that 14 can (e2e/fixtures/raw), and 26 can't open a Sony A7 V's ARW."""
+    try:
+        result = subprocess.run(
+            ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(source)],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",  # it prints the path too
+            timeout=_IMAGE_IO_TIMEOUT_SECONDS,
+            **no_window(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return all(re.search(rf"^\s+{side}: [1-9]", result.stdout, re.MULTILINE) for side in ("pixelWidth", "pixelHeight"))
+
+
 # JPEG's own limit: a "preview" this large is the image at full size.
 _JPEG_MAX_EDGE = 65535
 
@@ -423,13 +447,15 @@ class PreviewService:
             # Videos: a poster frame via the video tool (AVFoundation on the
             # Mac, FFmpeg on Windows). Where there is Quick Look it is the
             # fallback; elsewhere the tool's own error is the one to report,
-            # not "qlmanage not found".
+            # not "qlmanage not found". Not for a video macOS can't read:
+            # `qlmanage -t` never returns on it, and each one (every MKV and
+            # WebM) held a render thread for the whole timeout.
             def _poster(tmp: Path) -> None:
                 if not video.poster(source_path, tmp, max_edge=KIND_SIZES[kind]):
                     raise RuntimeError("video poster unavailable")
             try:
                 rendered = self._atomic(output_path, _poster, validate=validate)
-            except SourceNotReadyError:
+            except (SourceNotReadyError, video.UnreadableVideoError):
                 raise
             except Exception as error:
                 if _full(error) or not has_image_io():
@@ -531,7 +557,10 @@ class PreviewService:
         for row in rows:
             # Skip Path.resolve() when nothing is forced: on a network share
             # resolving every unchanged photo's path costs a round trip each.
-            row_force = force or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
+            row_force = (
+                force or row["existing_status"] == STALE_PREVIEW
+                or (bool(forced) and str(Path(row["canonical_path"]).resolve()) in forced)
+            )
             no_cover = row["asset_type"] == "audio" and row["existing_status"] == "no-cover"
             if not row_force and (no_cover or (
                 row["existing_relative_path"] and row["existing_status"] == "ready" and self._preview_on_disk(row["asset_id"], kind)
@@ -722,7 +751,8 @@ class PreviewService:
 
     def _render_with_quicklook(self, source_path: Path, output_path: Path, size: int, validate=None) -> Path:
         with tempfile.TemporaryDirectory(prefix="media-workspace-ql-") as temp_dir:
-            # QuickLook can hang on files it can't read (Phase One IIQ).
+            # Hangs on a file it can't read: a RAW comes here only once Image
+            # I/O is known to open it (_render_raw).
             subprocess.run(
                 ["qlmanage", "-t", "-s", str(size), "-o", temp_dir, str(source_path)],
                 check=True,
@@ -751,7 +781,8 @@ class PreviewService:
            for the tier: most cameras embed it at full size, so the lightbox
            still zooms to real detail, at a few hundred ms and no demosaic;
         2. on macOS, Image I/O: Quick Look for the thumbnail, sips at full
-           size for HD (Quick Look when sips comes out black), with timeouts;
+           size for HD (Quick Look when sips comes out black), with timeouts.
+           Not for a RAW this macOS can't open: Quick Look would hang on it;
         3. a LibRaw decode in a child process (the only decoder on Windows,
            and the one for files Image I/O can't open, such as IIQ);
         4. whatever the camera embedded, whatever its size.
@@ -770,7 +801,9 @@ class PreviewService:
 
         if embedded and max(embedded.width, embedded.height) >= _RAW_EMBEDDED_MIN_EDGE[kind]:
             return self._atomic(output_path, from_embedded, validate=validate)
-        if has_image_io():
+        # For HD sips itself is the question: it fails at once on what Image I/O
+        # can't open.
+        if has_image_io() and (hd or _image_io_opens(source_path)):
             try:
                 if not hd:
                     return self._render_with_quicklook(source_path, output_path, KIND_SIZES[kind], validate=validate)

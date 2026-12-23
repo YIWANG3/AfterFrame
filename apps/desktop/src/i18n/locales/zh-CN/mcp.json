@@ -37,6 +37,7 @@
   "render_collage": "制作拼图",
   "add_text": "给照片添加文字",
   "edit_asset": "创建编辑版本",
+  "get_edit_recipe": "查看已保存的编辑",
   "apply_frame": "给照片添加边框",
   "repaint_asset": "用 AI 重绘照片"
 }

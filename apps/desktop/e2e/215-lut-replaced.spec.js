@@ -7,6 +7,7 @@
 // A photo of one red, and tables that make a plain colour of it each, so a row tells which
 // one it was graded by. macOS only, as the LUT tool is.
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -108,6 +109,13 @@ async function fileRows(file) {
   const raw = await readRaw(file);
   return runsOf(Array.from({ length: raw.height }, (_, y) => nameOf(pixelAt(raw, raw.width >> 1, y))));
 }
+// The hash the last file saved has in its recipe, of the LUT it was graded by.
+const savedHash = () => ctx.window.evaluate(async (file) => {
+  const { asset_id: id } = await window.mediaWorkspace.getAssetDetail(file);
+  const { recipe } = await window.mediaWorkspace.getEditRecipe(id);
+  return recipe.doc.artboards[0].children.find((node) => node.id === "photo").adjustments[0].lut.hash;
+}, path.join(tmp, `saved-${written}.png`));
+const hashOf = (text) => crypto.createHash("sha1").update(text).digest("hex");
 let written = 0;
 async function savedRows() {
   const file = path.join(tmp, `saved-${++written}.png`);
@@ -214,7 +222,16 @@ test.describe("a LUT's file replaced in place (macOS)", () => {
     }
     fs.writeFileSync(file, cubeText(6, GREEN));
     expect(await savedRows()).toBe("green×500");
+    expect(await savedHash()).toBe(hashOf(cubeText(6, GREEN)));
     await expect.poll(stageRows, { timeout: 15_000 }).toBe("green×6");
+  });
+
+  test("a save by the one before, whose text is still here, has that one's hash in its recipe", async () => {
+    const { path: file } = await importLut("Kept", cubeText(4, BLUE));
+    await chooseLut("Kept");
+    fs.writeFileSync(file, cubeText(4, GREEN));
+    expect(await savedRows()).toBe("blue×500");
+    expect(await savedHash()).toBe(hashOf(cubeText(4, BLUE)));
   });
 
   test("Overwrite has something to write again once the file is replaced, and writes the photo by the new one", async () => {

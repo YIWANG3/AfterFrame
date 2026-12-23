@@ -28,7 +28,7 @@ test("a source sharp reads is cut from itself, the transcoder never asked", asyn
     { sourcePath: "/photos/a.tif", savePath: "/derived/a.jpg" },
     cropRequest({ quarter_turns: 1 }),
   );
-  assert.deepEqual(result, { path: "/derived/a.jpg", width: 4, height: 3 });
+  assert.deepEqual(result, { path: "/derived/a.jpg", width: 4, height: 3, cut: { options: calls[0], s1: { w: 400, h: 300 } } });
   assert.equal(transcoded, 0);
   assert.deepEqual(calls, [{ sourcePath: "/photos/a.tif", savePath: "/derived/a.jpg", ...UNTURNED, quarterTurns: 1, crop: null }]);
 });
@@ -47,8 +47,10 @@ test("a HEIC sharp cannot decode is cut from its render, with the original's EXI
   );
   assert.deepEqual(asked, [["render", "/photos/IMG_1.HEIC"], ["exif", "/photos/IMG_1.HEIC"]]);
   // crop_assets says what the result was cut from.
-  assert.deepEqual(result, { path: "/derived/IMG_1_edit.jpg", width: 4, height: 3, source: "transcode" });
   assert.equal(calls.length, 2);
+  assert.deepEqual(result, {
+    path: "/derived/IMG_1_edit.jpg", width: 4, height: 3, source: "transcode", cut: { options: calls[1], s1: { w: 400, h: 300 } },
+  });
   assert.deepEqual(calls[1], {
     sourcePath: "/cache/abc.jpg",
     savePath: "/derived/IMG_1_edit.jpg",

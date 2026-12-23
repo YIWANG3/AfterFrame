@@ -21,10 +21,14 @@ from . import formats
 from .catalog import CatalogPaths
 from .config import Thresholds
 from .db import (
+    STALE_PREVIEW,
     attach_asset_to_resource_set,
+    drop_edit_recipe,
     get_resource_set_for_asset,
+    mark_previews_stale,
     reassign_asset_to_resource_set,
     set_display_shape,
+    store_edit_recipe,
     upsert_image_asset,
     upsert_preview_entry,
     upsert_registry,
@@ -62,6 +66,9 @@ def register_image_file(
     origin_path: Path | None = None,
     collage_source_ids: list[str] | None = None,
     version_kind: str = "derived",
+    *,
+    edit_recipe_file: Path | None = None,
+    drop_recipe: bool = False,
 ) -> dict:
     """Register a finished file as an export asset (ported from quick-register).
 
@@ -79,15 +86,25 @@ def register_image_file(
     _remake_previews); where it has the new ones, an auto-sync folder's
     watcher got there first: its auto import re-read the file and forced its
     previews (job_runner's force_paths), and measured it.
+
+    `edit_recipe_file`: what the file was saved from, to edit it again from
+    its original; `drop_recipe`: it is another picture now, without one. The
+    answer's `edit_recipe` then says what came of it (db/edit_recipes.py).
+    With neither, the recipe it has is left alone and nothing is said.
     """
     image_path = image_path.resolve()
     before = _file_stats(connection, image_path)
-    candidate = extract_image_candidate(image_path, fingerprint_mode="head-only")
-    asset_id = upsert_image_asset(connection, candidate, commit=True)
+    candidate = extract_image_candidate(image_path)
+    asset_id = upsert_image_asset(connection, candidate, commit=False)
     known = before is not None
-    # Size and time: the fingerprint is of another kind (head-only) than an
-    # import's, so it differs for a file that did not change.
+    # Size and time: an older version stored another kind of fingerprint for a
+    # RAW's output (head-only), which differs for a file that did not change.
     rewritten = known and before != (int(candidate.file_size), str(candidate.modified_time))
+    if rewritten:
+        mark_previews_stale(connection, asset_id)
+    connection.commit()
+    # Or it was, and the process taking it in was stopped before its previews.
+    rewritten = rewritten or _has_stale_previews(connection, asset_id)
     origin_asset_id = None
 
     match_status = "unmatched"
@@ -171,6 +188,14 @@ def register_image_file(
             commit=True,
         )
 
+    # Before the previews, which take longest: a process stopped in them
+    # leaves the recipe stored.
+    edit_recipe: dict | None = None
+    if edit_recipe_file:
+        edit_recipe = store_edit_recipe(connection, asset_id, image_path, edit_recipe_file, origin_asset_id=origin_asset_id)
+    elif drop_recipe:
+        edit_recipe = drop_edit_recipe(connection, asset_id, image_path)
+
     preview_service = PreviewService(catalog)
     if rewritten:
         _remake_previews(connection, preview_service, asset_id, image_path)
@@ -219,7 +244,14 @@ def register_image_file(
         "match_status": match_status,
         "score": match_score,
         "raw_asset_id": raw_asset_id,
+        **({"edit_recipe": edit_recipe} if edit_recipe else {}),
     }
+
+
+def _has_stale_previews(connection, asset_id: str) -> bool:
+    return connection.execute(
+        "SELECT 1 FROM preview_entries WHERE asset_id = ? AND status = ?", (asset_id, STALE_PREVIEW)
+    ).fetchone() is not None
 
 
 def _file_stats(connection, image_path: Path) -> tuple[int, str] | None:

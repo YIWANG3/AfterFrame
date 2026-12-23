@@ -107,6 +107,10 @@ export const PHOTO_SIDES = /* @__PURE__ */ Object.freeze(["top", "right", "botto
 // document not made here could take more stack than there is.
 const MAX_DEPTH = 100;
 
+/** How often a layer's glow is drawn over itself, at most: each is a blur of all of the
+ *  layer (render/layerShadows.js). The slider goes as far. */
+export const MAX_GLOWS = 4;
+
 // The sizes in a layer's style, all in one unit: 1/1920 of the width of what the
 // layer is laid out on (a photo it is attached to), or of R on the artboard. An
 // image's own size is `scale`, `width` or `height`, and its outline is in pixels
@@ -596,10 +600,10 @@ function checkStops(wash, path, add) {
 }
 
 // A number, where there is one.
-function checkNumbers(holder, fields, path, add, { least } = {}) {
+function checkNumbers(holder, fields, path, add, { least, most = Infinity } = {}) {
   for (const field of fields) {
     const value = own(holder, field);
-    if (value != null && !inRange(value, least)) add(`${path}.${field}`, "bad-number");
+    if (value != null && (!inRange(value, least) || value > most)) add(`${path}.${field}`, "bad-number");
   }
 }
 
@@ -630,6 +634,7 @@ function checkWeight(holder, field, path, add) {
 function checkMeasures(layer, path, add, { turned = true } = {}) {
   checkNumbers(layer, [...(turned ? ["rotation"] : []), "tracking", "lineHeight", ...LAYER_SIZE_FIELDS.text], path, add);
   checkNumbers(layer, ["width", "height", "scale"], path, add, { least: 0 });
+  checkNumbers(layer, ["glowIntensity"], path, add, { least: 0, most: MAX_GLOWS });
   checkStrings(layer, ["text", "fontFamily"], path, add);
   checkWeight(layer, "fontWeight", path, add);
 }

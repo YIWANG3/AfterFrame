@@ -17,6 +17,7 @@ const { exportFormatForTarget } = require("../../shared/formats.mjs");
 const { DEFAULT_QUALITY, qualityOf } = require("../../shared/saveQuality.mjs");
 const { writeWhole, writeNew } = require("../atomicReplace");
 const { exportSetTargets } = require("../exportSet");
+const { writtenAs } = require("../editRecipes");
 const { savePickList } = require("../pickList");
 const { readSourceExif } = require("../exif");
 // The orientation the editor sees a photo in (none for a WebP's tag).
@@ -164,7 +165,8 @@ function register({
     // stays lossless. `exifPath`: whose EXIF it is where that is not the pixels'
     // file's (a RAW's edit), the XMP the pixels' file's all the same.
     const exifPath = options?.exifPath ? String(options.exifPath) : null;
-    return await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath, ...writeMode(options) });
+    const saved = await writeImageWithSourceMetadata(targetPath, output, sourceMetadataPath, { quality, exifPath, ...writeMode(options) });
+    return { ...saved, ...(await writtenAs(saved?.path ?? targetPath)) };
   });
 
   // Orientation + user transforms + crop, as one sharp pipeline positioned at
@@ -322,6 +324,12 @@ function register({
     }) || undefined;
   }
 
+  // A Save As's encode, whose metadata may be another file's (exifOf): the fast path's,
+  // and Overwrite's of a saved file that is edited again (./overwrite.js).
+  async function encodeCopy(options, format) {
+    return await encodeRegion({ ...options, exif: await exifOf(options), keepSource: false }, format);
+  }
+
   // Sharp-based "fast path" — bypasses canvas entirely and works at the
   // source's native resolution. Used by the editor when there are no overlay
   // layers (just rotate/flip/crop on the original image), and by the MCP
@@ -330,6 +338,7 @@ function register({
   // the source's own: crop_assets passes the original's when `sourcePath` is
   // a render of it (../mcp/saveGeometry.js). `metadataPath`: the file whose
   // EXIF that is, read here (exifOf), where no `exif` is given.
+  // Resolves to { path, width, height, fingerprint } (../editRecipes.js writtenAs).
   async function processAndSave(options) {
     const { sourcePath, savePath } = options || {};
     if (!sourcePath || !savePath) throw new Error("Missing source or save path");
@@ -337,13 +346,12 @@ function register({
     const t0 = Date.now();
     console.log("[process-and-save] source:", sourcePath);
 
-    const exif = await exifOf(options);
-    const pipeline = await encodeRegion({ ...options, exif }, exportFormatForTarget(savePath));
+    const pipeline = await encodeCopy(options, exportFormatForTarget(savePath));
     if (options.unique) {
       const { path: actual, result } = await writeNew(savePath, (temp) => pipeline.toFile(temp), {
         exactName: options.exactName === true,
       });
-      return { path: actual, width: result.width, height: result.height };
+      return { path: actual, ...(await writtenAs(actual, result)) };
     }
     await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
     // Beside the target first: it may be the very file the pixels are read
@@ -351,7 +359,7 @@ function register({
     const result = await writeWhole(savePath, (temp) => pipeline.toFile(temp));
 
     console.log(`[process-and-save] ${result.width}×${result.height} in ${Date.now() - t0}ms → ${savePath}`);
-    return { path: savePath, width: result.width, height: result.height };
+    return { path: savePath, ...(await writtenAs(savePath, result)) };
   }
 
   // Split export: the slices of the editor's artboard (cutSlices). One without a `count`
@@ -375,7 +383,7 @@ function register({
   // than the file, the file's own are cut. The source's metadata is read once for all the
   // panels (review 2026-11-28, B6); `metadataPath` is whose EXIF it is (a RAW's), as
   // save-image's exifPath. Resolves to { size, panels }: the cut's { w, h }, and each
-  // panel's { path, width, height, index, window }.
+  // panel's { path, width, height, fingerprint, index, window }.
   async function cutSlices(options) {
     const { sourcePath, savePaths, region, count, size = null, quality = DEFAULT_QUALITY, metadataPath = null } = options;
     if (savePaths.length !== count) throw new Error(`${savePaths.length} save paths for ${count} panels`);
@@ -413,7 +421,8 @@ function register({
         });
         const own = saved?.created ? await madeHere(saved.path) : null;
         if (own) made.push(own);
-        panels.push({ path: saved?.path ?? savePath, width: window.width, height: window.height, index, window });
+        const file = saved?.path ?? savePath;
+        panels.push({ path: file, ...(await writtenAs(file, window)), index, window });
       }
     } catch (error) {
       await Promise.all(made.map(removeIfMade));
@@ -427,7 +436,7 @@ function register({
   ipcMain.handle("workspace:process-and-save", (_event, options) => processAndSave(options));
   ipcMain.handle("workspace:process-and-save-panels", (_event, options) => processAndSavePanels(options));
 
-  return { processAndSave, encodeRegion, oldRoundings: () => oldRoundings };
+  return { processAndSave, encodeRegion, encodeCopy, oldRoundings: () => oldRoundings };
 }
 
 // uprightSize: crop_assets' box is worked out of it (../mcp/saveGeometry.js).

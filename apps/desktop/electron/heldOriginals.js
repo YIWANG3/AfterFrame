@@ -15,6 +15,7 @@ const path = require("node:path");
 const sharp = require("./sharp");
 const { requireSpace } = require("./diskSpace");
 const { assertReplaceable } = require("./atomicReplace");
+const { removeLeftovers, removal } = require("./leftovers");
 const { fileIdentity } = require("./ipc/renditionInfo");
 const { isAnimatedPng } = require("./ipc/pngText");
 const { exportFormatOf } = require("../shared/formats.mjs");
@@ -27,17 +28,6 @@ function copyName(file) {
   const { name, ext } = path.parse(file);
   return [...name].slice(0, NAME_LIMIT).join("") + ext;
 }
-
-function isRunning(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM"; // running, and not ours to signal
-  }
-}
-
-const removal = { recursive: true, force: true, maxRetries: 3 };
 
 // A photo that is not overwritten, and why: the window has the words for
 // `refused` (overlay.overwriteRefused).
@@ -156,6 +146,8 @@ function createHeldOriginals({ dir, isAllowed, pid = process.pid }) {
     release,
     /** Throws when the file is no longer as this hold last knew it. */
     assertAsLeft: async (held) => assertVersion(await fileIdentity(held.target), held.version),
+    /** Throws when a file is not that version (versionOf) any more, or not to be read. */
+    assertIs: async (file, version) => assertVersion(await versionOf(file), version),
     /** This hold wrote the file. */
     async noteWritten(held) {
       held.version = await fileIdentity(held.target);
@@ -202,15 +194,7 @@ function createHeldOriginals({ dir, isAllowed, pid = process.pid }) {
       holds.clear();
       try { fs.rmdirSync(sessionDir); } catch { /* not there, or a pinned copy is */ }
     },
-    // The folders of apps that are gone. Another instance's (dev beside the
-    // release) are its own.
-    async removeLeftovers() {
-      const names = await fs.promises.readdir(dir).catch(() => []);
-      for (const name of names) {
-        if (!/^\d+$/.test(name) || (Number(name) !== pid && isRunning(Number(name)))) continue;
-        await fs.promises.rm(path.join(dir, name), removal).catch(() => {});
-      }
-    },
+    removeLeftovers: () => removeLeftovers(dir, pid),
   };
 }
 

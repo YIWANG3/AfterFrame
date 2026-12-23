@@ -13,6 +13,7 @@
     "overwriteUnsupported": "Only JPEG, PNG and WebP files can be overwritten",
     "overwriteConfirmTitle": "Overwrite {{name}}?",
     "overwriteConfirmMessage": "The original photo will be replaced. This can’t be undone.",
+    "reeditConfirmMessage": "This version is replaced. The original stays as it is.",
     "overwriteTooLarge": "This photo is too large to edit at full size here, and overwriting it would make it smaller. Use Save As instead.",
     "overwriteRefused": {
       "changed": "The photo has changed since it was opened here. Close the editor and open it again to overwrite it, or use Save As.",
@@ -20,12 +21,49 @@
       "animated": "This is an animated picture, and overwriting it would leave only one frame. Use Save As instead.",
       "depth": "This is a 16-bit picture, and overwriting it would make it 8-bit. Use Save As instead.",
       "cmyk": "This is a CMYK picture, and overwriting it would turn its colors into RGB. Use Save As instead.",
-      "size": "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead."
+      "size": "This edit is saved smaller than the photo, and overwriting it would make the photo smaller. Use Save As instead.",
+      "outputChanged": "This file was changed later. Use Save As.",
+      "sourceChanged": "The original changed since. Use Save As.",
+      "missing": "Some pictures are missing. Use Save As.",
+      "slice": "This is one panel of a split. Export the panels again, or use Save As."
     },
     "overwriteNotInLibrary": "The photo was overwritten",
     "overwriteNotInLibraryMsg": "The library couldn’t be updated yet and may still show the photo as it was.",
+    "pickedOriginal": "That’s the original. Choose another name.",
+    "pickedOutput": "This file can’t be overwritten. Choose another name.",
+    "reedit": {
+      "outputChanged": "Later changes to this file aren’t in this edit. You can only use Save As.",
+      "sourceChanged": "The original changed since. This edit is on the current one; you can only use Save As.",
+      "cropReset": "The original has another shape. The crop was reset.",
+      "pictures_one": "{{count}} picture is missing.",
+      "pictures_other": "{{count}} pictures are missing.",
+      "lutMissing": "This LUT is missing.",
+      "lutChanged": "This LUT’s file was replaced.",
+      "depth": "This edit’s depth can’t be computed. Clear it to save.",
+      "fonts": "Missing fonts: {{names}}."
+    },
+    "openedFile": {
+      "missing": "Opened this file: the original is missing.",
+      "sourceChanged": "Opened this file: the original changed since.",
+      "notInLibrary": "Opened this file: the original isn’t in the library.",
+      "offline": "Opened this file: the original is offline.",
+      "newer": "Opened this file: it was saved by a newer AfterFrame.",
+      "unsupported": "Opened this file: this computer can’t show its effects.",
+      "unreadable": "Opened this file: its edit can’t be read."
+    },
     "savedSmaller": "Saved at {{w}} × {{h}}",
     "savedSmallerMsg": "The photo is too large to draw at full size with these edits.",
+    "savedWithoutRecipe": "Saved, but it can’t be edited from the original later.",
+    "notStored": {
+      "too_large": "The edit is too large to keep.",
+      "assets": "A picture in the edit couldn’t be kept.",
+      "invalid": "The edit couldn’t be kept.",
+      "source_not_in_library": "The original isn’t in the library.",
+      "file_changed": "The file was changed just after it was saved."
+    },
+    "savedNotInLibrary": "Saved, but it couldn’t be added to the library.",
+    "savedMissing_one": "Saved. {{count}} sticker couldn’t be drawn.",
+    "savedMissing_other": "Saved. {{count}} stickers couldn’t be drawn.",
     "saving": "Saving…",
     "addToFolder": "Add to “{{name}}”",
     "saveFailed": "Save failed",

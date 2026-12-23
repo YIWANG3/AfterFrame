@@ -51,6 +51,19 @@ describe("the photo's scene depth", () => {
   const texts = (elements) => elements.filter((el) => typeof el.props?.children === "string").map((el) => el.props.children);
   const chips = (props) => section(props).filter((el) => el.type === Chip).map((el) => el.props);
 
+  // An edit saved with a depth is not saved again without one, but for this.
+  it("can be cleared where there is one, or one is due, whether or not it can be made here", () => {
+    const onClearDepth = () => {};
+    const clearIn = (props) => section({ ...props, onClearDepth })[0].props.action?.props.onClick;
+    for (const engine of [true, false]) {
+      can(engine);
+      expect(clearIn({ depthDue: true })).toBe(onClearDepth);
+      expect(clearIn({})).toBe(undefined);
+    }
+    can(true);
+    expect(clearIn({ hasSceneDepth: true })).toBe(onClearDepth);
+  });
+
   it("without a depth engine says where it is to be had, and has nothing to make it", () => {
     const elements = section({ hasSceneDepth: true });
     expect(elements[0]).toMatchObject({ type: Section, props: { label: "text.depth.title" } });

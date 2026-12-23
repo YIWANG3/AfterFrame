@@ -453,6 +453,9 @@ describe("a document saved at a size in px", () => {
     expect(api.processAndSave).toHaveBeenCalledTimes(1);
     expect(await at({ mode: "long-edge", px: 2200 }, OVER)).toMatchObject({ route: "sharp" });
     expect(api.overwriteOriginal).toHaveBeenCalledTimes(1);
+    // A file that was saved, written over from its photo, is of the size asked for.
+    const post = { savePath: "/out/post.jpg", overwrite: { id: "1", from: { version: "of its own" } } };
+    expect(await at({ mode: "long-edge", px: 2200 }, post)).toMatchObject({ route: "canvas", width: 2200, height: 1467 });
   });
 });
 

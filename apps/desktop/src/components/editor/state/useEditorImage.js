@@ -22,8 +22,11 @@ export const PREVIEW_MAX_EDGE = 2200;
 // rather than whatever was open before. No source and nothing being made (a
 // RAW whose HD failed and that has no thumbnail either) is an error, not a
 // load that never ends.
+// `opening`: which opening of the editor it is for. Each loads the picture anew, also one of
+// the photo that was open just before: its file may have been written over since.
 export function useEditorImage({
   open,
+  opening,
   sourcePath,
   waiting = false,
   decodeErrorLabel = "Failed to load image",
@@ -35,8 +38,12 @@ export function useEditorImage({
   const [previewSource, setPreviewSource] = useState(null);
   const [loadState, setLoadState] = useState("idle");
   const [loadError, setLoadError] = useState(null);
+  // What the picture there is was loaded for: of another opening, or of one that is over, it
+  // is not given for this one, in the render that opens it either.
+  const [loadedFor, setLoadedFor] = useState(null);
 
   useEffect(() => {
+    setLoadedFor(open ? { opening, sourcePath } : null);
     if (!open) return undefined;
     if (!sourcePath) {
       setLoadState(waiting ? "loading" : "error");
@@ -149,7 +156,7 @@ export function useEditorImage({
     return () => {
       active = false;
     };
-  }, [open, sourcePath, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, opening, sourcePath, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Release canvas memory when the editor unmounts.
   useEffect(() => () => {
@@ -157,5 +164,8 @@ export function useEditorImage({
     sourceImageRef.current = null;
   }, []);
 
-  return { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion };
+  const isForThis = loadedFor !== null && loadedFor.opening === opening && loadedFor.sourcePath === sourcePath;
+  return isForThis
+    ? { sourceImage, previewSource, loadState, loadError, sourceImageRef, sourceVersion }
+    : { sourceImage: null, previewSource: null, loadState: "loading", loadError: null, sourceImageRef, sourceVersion: null };
 }

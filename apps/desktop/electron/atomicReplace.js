@@ -166,4 +166,4 @@ function removeUnfinished() {
   }
 }
 
-module.exports = { renameWithRetry, assertReplaceable, replaceFile, writeWhole, writeNew, writeOver, removeUnfinished };
+module.exports = { renameWithRetry, assertReplaceable, throughTemp, replaceFile, writeWhole, writeNew, writeOver, removeUnfinished };

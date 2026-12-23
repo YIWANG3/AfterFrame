@@ -23,6 +23,7 @@ from .browse import (
     row_tags,
 )
 from .colors import get_asset_colors
+from .edit_recipes import edit_source_summary
 from .people import get_asset_people
 
 
@@ -141,6 +142,7 @@ def asset_detail(
             }
             for s in (list_version_siblings(connection, set_id, asset_id) if set_id else [])
         ],
+        "edit_source": edit_source_summary(connection, asset_id),
         "collage_sources": [_related(catalog_root, s, "source_asset_id") for s in list_collage_sources(connection, asset_id)],
         "used_in_collages": [_related(catalog_root, s, "collage_asset_id") for s in list_collages_using_asset(connection, asset_id)],
     }

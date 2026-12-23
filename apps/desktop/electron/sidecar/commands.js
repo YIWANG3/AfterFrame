@@ -6,6 +6,8 @@
 // Functions are thin: argv assembly + result normalization only. Transport,
 // catalog binding and secrets handling stay in main.js's call layer.
 
+const { checkRecipe } = require("../../shared/editRecipe.mjs");
+
 // Also enforced by _cmd_check_sources in the sidecar.
 const CHECK_SOURCES_MAX = 500;
 
@@ -45,7 +47,31 @@ function liveRefreshArgv({ fullWindow, ids, galleryIndex } = {}) {
 
 // callJsonOneShot: a separate process per call, for slow work that must not
 // hold up the serial resident sidecar (defaults to callJson where unwired).
-function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, watchMedia = (run) => run()) {
+// recipeFiles: { write, remove } (../editRecipes.js), for the commands that take a recipe.
+function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, watchMedia = (run) => run(), recipeFiles = null) {
+  // Runs a command that takes the recipe of a saved file. Its file is there until the command
+  // is over: where the resident process dies, one of its own reads it again (./transport.js).
+  // A recipe that is not to be stored fails no save: the command runs with `without`
+  // instead, and its answer says why, in the words the sidecar has for it (NOT_STORED).
+  async function withRecipe(argv, recipe, without, run) {
+    let file = null;
+    let reason = checkRecipe(recipe)?.reason ?? null;
+    if (!reason) {
+      try {
+        file = await recipeFiles.write(recipe);
+      } catch (err) {
+        console.warn("[edit-recipe] not written for the sidecar:", err?.message || err);
+        reason = "invalid";
+      }
+    }
+    try {
+      const answer = await run([...argv, ...(file ? ["--edit-recipe-file", file] : without)]);
+      return reason ? { ...answer, edit_recipe: { stored: false, reason } } : answer;
+    } finally {
+      if (file) await recipeFiles.remove(file);
+    }
+  }
+
   // Avoid cloning and freezing tens of thousands of nested objects through
   // Electron's context bridge. Windowed reads can mix complete and compact rows.
   function gallery(argv, { fullWindow, ids, galleryIndex, packedIndex }) {
@@ -441,10 +467,14 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
     // A photo the editor wrote over its own file. `asWas`: a copy of the file
     // before that. `patient`: a process of its own that waits for a busy
     // catalog, where the resident sidecar would keep everyone else waiting.
-    refreshOverwritten(imagePath, { asWas = null, patient = false } = {}) {
+    // `editRecipe`: the recipe the file is of now. One that can't be stored leaves the old
+    // one, which no longer fits the file and says so by its fingerprint.
+    refreshOverwritten(imagePath, { asWas = null, patient = false, editRecipe = null } = {}) {
       const argv = ["refresh-overwritten", "--path", String(imagePath)];
       if (asWas) argv.push("--as-was", String(asWas));
-      return patient ? callJsonOneShot([...argv, "--patient"], 120_000) : callJson(argv);
+      if (patient) argv.push("--patient");
+      const run = (command) => (patient ? callJsonOneShot(command, 120_000) : callJson(command));
+      return editRecipe ? withRecipe(argv, editRecipe, [], run) : run(argv);
     },
 
     registerRoots(rootType, paths) {
@@ -678,13 +708,35 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(argv).then((rows) => rows || []);
     },
 
-    quickRegister({ imagePath, originPath, collageSourceIds } = {}) {
+    // `editRecipe`: the recipe the file was made of (shared/editRecipe.mjs createRecipe), in
+    // the place of one it had; null: another picture now, of no recipe; left out: as it is.
+    // The answer has `edit_recipe` for the first two: { stored, reason } or { dropped }.
+    quickRegister({ imagePath, originPath, collageSourceIds, editRecipe } = {}) {
       const argv = ["quick-register", "--image-path", String(imagePath)];
       if (originPath) argv.push("--origin-path", String(originPath));
       if (Array.isArray(collageSourceIds) && collageSourceIds.length) {
         argv.push("--collage-source-ids", ...collageSourceIds.map(String));
       }
-      return callJson(argv);
+      const drop = ["--drop-edit-recipe"];
+      if (editRecipe) return withRecipe(argv, editRecipe, drop, callJson);
+      return callJson(editRecipe === null ? [...argv, ...drop] : argv);
+    },
+
+    // The recipe a saved file is of, as text, and the photo it was made from:
+    // { asset_id, path, recipe_text, source: { asset_id, asset_type, path } }.
+    getEditRecipe(assetId) {
+      return callJson(["get-edit-recipe", "--asset-id", String(assetId)]);
+    },
+
+    // The files made from these photos: [{ asset_id, path, name, slice: { index, count } | null }].
+    listEditOutputs(assetIds) {
+      if (!assetIds?.length) return Promise.resolve([]);
+      return callJson(["list-edit-outputs", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]).then((rows) => rows || []);
+    },
+
+    // Deletes the pictures in edit-assets that no recipe has and no save used in the last days.
+    gcEditAssets() {
+      return callJson(["gc-edit-assets"]);
     },
 
     listRepaintHistory(assetPath) {

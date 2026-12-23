@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { URL } from "node:url";
 import {
   ADJUSTMENT_KINDS, BIND_EXIF_FIELDS, BIND_TOKENS, COMPONENT_FORMATS, DEFAULT_FEATHER, DEFAULT_GEOMETRY, DOC_SCHEMA, DOC_VERSION,
-  LAYER_SIZE_FIELDS, MASK_KINDS, SOURCE_KINDS,
+  LAYER_SIZE_FIELDS, MASK_KINDS, MAX_GLOWS, SOURCE_KINDS,
   adjustmentProblem, createArtboard, createDoc, createGroup, createImageLayer, createInstance, createShapeLayer, createTextLayer,
   docEquals, findNode, migrateDoc, normalizeDoc, stableHash, validateDoc, valueEquals, walkNodes, withoutIds,
 } from "./editDocument.mjs";
@@ -214,6 +214,9 @@ const BROKEN = [
   ["a photo of next to no shape", (d) => { d.sources.s1.s1Aspect = 1e-300; }, 'sources["s1"].s1Aspect', "s1-aspect"],
   ["a place further from its edge than anything is", (d) => { node(d, "sig").place.h.d = -1e300; }, "artboards[0].children[2].place", "place"],
   ["a text of a size there is none of", (d) => { node(d, "sig").fontSize = 1e300; }, "artboards[0].children[2].fontSize", "bad-number"],
+  ["a glow over itself more often than there is time for", (d) => { node(d, "t1").glowIntensity = MAX_GLOWS + 1; }, "artboards[0].children[0].children[0].glowIntensity", "bad-number"],
+  ["a glow drawn less than never", (d) => { node(d, "k1").glowIntensity = -1; }, "artboards[0].children[0].children[1].glowIntensity", "bad-number"],
+  ["a template's text the user had glow without end", (d) => { node(d, "frame").overrides.model.glowIntensity = 2e6; }, 'artboards[0].children[1].overrides["model"].glowIntensity', "bad-number"],
   ["a text turned further than a turn can be told from", (d) => { node(d, "sig").rotation = -1e300; }, "artboards[0].children[2].rotation", "bad-number"],
   ["an export of next to nothing", (d) => { board(d).export.scale = { mode: "factor", k: 1e-300 }; }, "artboards[0].export.scale.k", "export-scale"],
   ["an export wider than anything is", (d) => { board(d).export.scale = { mode: "width", px: 1e300 }; }, "artboards[0].export.scale.px", "export-scale"],
@@ -221,6 +224,7 @@ const BROKEN = [
     ["a size that is a word", { type: "text", sizeS: { fontSize: "x" } }, ".sizeS.fontSize", "bad-number"],
     ["a size of its style that is a word", { type: "text", shadowBlur: "x" }, ".shadowBlur", "bad-number"],
     ["a height that is a word", { type: "sticker", heightS: "x" }, ".heightS", "bad-number"],
+    ["a glow without end", { type: "sticker", glowIntensity: 50 }, ".glowIntensity", "bad-number"],
     ["a turn that is a table", { type: "sticker", rotation: {} }, ".rotation", "bad-number"],
     ["a pin that is none", { type: "text", pin: { h: { edge: "left", d: 0 }, v: { edge: "bottom" } } }, ".pin.v", "place"],
     ["nothing for a colour of its wash", { type: "overlay", gradient: { stops: [{ pos: 0 }, null] } }, ".gradient.stops[1]", "not-an-object"],

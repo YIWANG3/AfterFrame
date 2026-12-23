@@ -202,11 +202,13 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     return true;
   });
 
-  ipcMain.handle("workspace:quick-register", async (_event, imagePath, originPath, collageSourceIds) => {
+  // options: { collageSourceIds, editRecipe } (commands.quickRegister).
+  ipcMain.handle("workspace:quick-register", async (_event, imagePath, originPath, options) => {
     if (!imagePath) return null;
     // The renderer will media:// this file right after registering it.
     addAllowedMediaDir(path.dirname(imagePath));
-    return await commands.quickRegister({ imagePath, originPath, collageSourceIds });
+    const { collageSourceIds, editRecipe } = options ?? {};
+    return await commands.quickRegister({ imagePath, originPath, collageSourceIds, editRecipe });
   });
 
   // Cheap watched-dir catch-up check (startup): returns only media files not yet

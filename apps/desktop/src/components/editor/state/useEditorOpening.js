@@ -1,0 +1,116 @@
+// What the editor is open on, and how a photo comes to be: with the edit it was saved with,
+// on its original, or as the file it is (openRecipe.js). That is known before the editor
+// opens, so it never opens on the one and goes over to the other. A photo that is known to
+// have no recipe is opened at once, with nothing asked of the library.
+
+import { useCallback, useRef, useState } from "react";
+import api from "../../../api";
+import { whenOverwritten } from "../../../utils/replacedFiles";
+import { UNREAD, openRecipe } from "../openRecipe";
+import { openingOf } from "./useOpening";
+
+const NOT_OPENED = (reason) => ({ opened: false, editing: null, reason });
+const nameOf = ({ item, source = item }) => openingOf({ output: item, source });
+
+// Whether a photo was saved with a recipe, undefined where only the library can tell. Its
+// detail says it: its own row, where that is one (the Inspector's), or the one the Inspector
+// shows.
+function hasRecipe(item, shownDetail) {
+  if (!item.asset_id || !api.has("getEditRecipe")) return false;
+  const detail = Object.hasOwn(item, "edit_source") ? item : shownDetail?.asset_id === item.asset_id ? shownDetail : null;
+  return detail ? !!detail.edit_source : undefined;
+}
+
+// How a file that has a recipe, or may have one (`isKnown`), opens: openRecipe's answer, with
+// the `recipe` and the `source` the editor is given where it is the original that opens. With
+// no answer, nothing is said of an edit the photo is not known to have.
+async function lookUp(item, { from, isKnown }) {
+  const options = { capabilities: api.capabilities, from };
+  // The editor can be closed while it still writes over the file, and until that is done the
+  // library has the edit before.
+  await whenOverwritten(item.image_path);
+  const recipe = await api.getEditRecipe(item.asset_id).catch(() => (isKnown ? UNREAD : null));
+  const how = openRecipe(recipe, options);
+  if (how.opens !== "original") return how;
+  try {
+    const source = await api.getAssetDetailById(recipe.source.assetId);
+    // Taken out of the library since it was looked for.
+    return source ? { ...how, recipe, source } : openRecipe({ ...recipe, source: null }, options);
+  } catch {
+    return openRecipe(UNREAD, options);
+  }
+}
+
+export function useEditorOpening() {
+  const [editing, setEditing] = useState(null); // { item, source, recipe }
+  const latest = useRef(null);
+  latest.current = editing;
+  const asked = useRef(0);
+  const drop = useCallback(() => { asked.current += 1; }, []);
+  const setItem = useCallback((item) => {
+    drop();
+    setEditing(item && { item });
+  }, [drop]);
+
+  return {
+    /** What the editor is given: item, the row of the file; source and recipe, of its
+     *  original where that is what is edited, else undefined. Null while it is closed. */
+    editing,
+    /** Opened on a row as it is, or closed with null. What is still being looked up opens no
+     *  more: the photo it is of may be of another library by then. */
+    setItem,
+    /** What is still being looked up opens no more, and what is open stays. */
+    drop,
+    /**
+     * @param {object} photo
+     *   find(): the row of the photo, or a promise of it where that is to be read
+     *   from: "original", "file", or undefined for what is open of it already, else for what
+     *     openRecipe takes by default
+     *   shownDetail: the detail the Inspector shows
+     *   isWanted(): false once the user has gone elsewhere: what is still being looked up then
+     *     opens no more
+     *   onOpen(isAnother): as it opens, in the same render, false where the same edit is open
+     *     by then, which goes on; onMissing(): its file is not there;
+     *   onSay(says): what openRecipe has to say of a file that opens as it is
+     * @returns {Promise<{ opened: boolean, editing: "original"|"file"|null, reason: string|null }>}
+     *   once the editor is asked to open. Not opened: reason "notFound", "notAPhoto",
+     *   "fileMissing", or "superseded" where another was asked for meanwhile, or this one is
+     *   not wanted any more. Opened: why it is not the original, by openRecipe, or null
+     */
+    async open({ find, from, shownDetail = null, isWanted = () => true, onOpen, onMissing, onSay }) {
+      asked.current += 1;
+      const nth = asked.current;
+      const isStill = () => asked.current === nth && isWanted();
+      const found = find();
+      const item = found instanceof Promise ? await found : found;
+      if (!isStill()) return NOT_OPENED("superseded");
+      if (!item) return NOT_OPENED("notFound");
+      // The image editor (crop/text/stickers/repaint) doesn't apply to video.
+      if (item.asset_type === "video" || item.asset_type === "audio") return NOT_OPENED("notAPhoto");
+      // Decision (a): no full-quality editing on a missing original — the editor
+      // would have only the downscaled preview to work from. Send them to relink.
+      const isMissing = item.exists_on_disk === false;
+      const recipe = isMissing || from === "file" ? false : hasRecipe(item, shownDetail);
+      const how = recipe === false ? null : await lookUp(item, { from, isKnown: recipe === true });
+      if (!isStill()) return NOT_OPENED("superseded");
+      if (isMissing || how?.opens === null) {
+        onMissing?.();
+        return NOT_OPENED("fileMissing");
+      }
+      const next = { item, source: how?.source, recipe: how?.recipe };
+      const now = latest.current;
+      const isAnother = !now || nameOf(now) !== nameOf(next);
+      // Open already, the other way, and nothing says which it is to be (show_in_app): that
+      // edit goes on, with what is not saved of it.
+      if (isAnother && from === undefined && item.asset_id && now?.item.asset_id === item.asset_id) {
+        onOpen?.(false);
+        return { opened: true, editing: now.recipe ? "original" : "file", reason: null };
+      }
+      onOpen?.(isAnother);
+      setEditing(next);
+      const { opens: editing = "file", reason = null, says = [] } = how ?? {};
+      if (editing === "file" && says.length) onSay?.(says);
+      return { opened: true, editing, reason };
+    },
+  };
+}

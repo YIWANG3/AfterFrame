@@ -1,8 +1,9 @@
-// What a frame is made with besides the photo and the edit: the photo's EXIF, the
-// watermark profile, the user's own templates, the camera logos (with the user's choice
-// of logo for each), and the pictures and fonts it is drawn with. Read while the Frame
-// tool is open, as they always were, and while there is anything on the artboard but the
-// photo (`needed`): a document's frame is laid out with them (useLayoutEnv).
+// What a frame is made with besides the photo and the edit: the photo's EXIF (the source's,
+// as a copy can have lost some of it), the watermark profile, the user's own templates, the
+// camera logos (with the user's choice of logo for each), and the pictures and fonts it is
+// drawn with. Read while the Frame tool is open, as they always were, and while there is
+// anything on the artboard but the photo (`needed`): a document's frame is laid out with
+// them (useLayoutEnv).
 
 import api from "../../../api";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -101,7 +102,7 @@ const AS_DATA = { same: valueEquals };
  * @param {object} options
  *   active: the Frame tool is open
  *   needed: there is a frame to lay out without it
- *   item: the photo's browse row
+ *   item: the source's browse row
  *   photoKey: what tells this photo from the next (and this time it is open from the
  *     last); the pictures are had again for another
  *   blobs: the edit's blob store, for a picture that is in it

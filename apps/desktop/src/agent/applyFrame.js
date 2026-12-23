@@ -18,6 +18,7 @@ import { saveDocument } from "../components/editor/render/saveDocument";
 import { envFor } from "../components/editor/state/frameEnv";
 import { exifFromItem } from "../components/editor/state/useFrameResources";
 import { hasFrameOptions } from "./frameOptions";
+import { recipeOfAgent } from "./savedRecipe";
 
 /** The template a payload names: a built-in, or one the user saved (`mine`). Throws on
  *  none, and on options for one of the user's. */
@@ -49,9 +50,10 @@ export function checkFrame(payload, mine = []) {
  * Saves a photo in a frame template: a new file, a version of `originPath`'s with its EXIF,
  * registered in the catalog or an error. Nothing is written where what the frame is drawn
  * with has not come within `limit`.
- * @param {object} payload  the bridge's: { pixelPath, originPath, templateId, exifItem,
- *   savePath, options, quality }. pixelPath: the file the photo's pixels are read from (a
- *   RAW's rendition); originPath: the asset's own file
+ * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, templateId,
+ *   exifItem, savePath, options, quality }. pixelPath: the file the photo's pixels are read
+ *   from (a RAW's rendition); originPath: the asset's own file; source, version: what
+ *   pixelPath is of it, for the recipe (savedRecipe.js)
  * @param {object} context
  *   picture: pixelPath's picture, loaded
  *   mine: the user's saved templates; profile: the watermark profile; logos:
@@ -60,11 +62,11 @@ export function checkFrame(payload, mine = []) {
  * @returns {Promise<object>} saveDocument's, with the template and the camera it settled on
  */
 export async function saveFrame(payload, { picture, mine = [], profile = {}, logos = null, limit, api }) {
-  const { pixelPath, originPath = pixelPath, exifItem, savePath, options, quality } = payload;
+  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, savePath, options, quality } = payload;
   const template = frameTemplateOf(payload, mine);
   const { width, height } = getSourceDimensions(picture);
   const blobs = createBlobStore();
-  const base = docFromAgentRecipe({}, { s1: { w: width, h: height }, source: { assetId: exifItem?.asset_id ?? null, path: originPath }, blobs });
+  const base = docFromAgentRecipe({}, { s1: { w: width, h: height }, source: { assetId, path: originPath }, blobs });
   const { sid } = photoOf(base).source;
   // The photo as the editor sees it while nothing of it is edited: its preview, uncut.
   const preview = buildPreviewSource(picture);
@@ -81,7 +83,7 @@ export async function saveFrame(payload, { picture, mine = [], profile = {}, log
       blobs,
       pictures: layerDrawer(frame.pictures),
       ...(api ? { api } : null),
-    }, { savePath, originPath, metadataPath: originPath, register: "required", format: "jpeg", quality });
+    }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), format: "jpeg", quality });
     // The camera a mockup settled on ("auto" became the photo's own).
     return { ...saved, template, camera: frameOf(doc)?.params.mockup?.id };
   } finally {

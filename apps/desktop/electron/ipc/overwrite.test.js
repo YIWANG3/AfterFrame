@@ -11,6 +11,7 @@ const { register } = require("./overwrite");
 const saveFile = require("./saveFile");
 const { createHeldOriginals } = require("../heldOriginals");
 const { createImageMetadataWriter } = require("../imageMetadata");
+const { fingerprintOf, writtenAs } = require("../editRecipes");
 
 const SOURCE_FIELDS = { camera_make: "TestMake", camera_model: "TestCam X1", iso: 200 };
 const XMP = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
@@ -22,19 +23,22 @@ const XMP = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
 // with the file as it was at that moment. `refresh` gets the number of the call.
 function setup(t, {
   readSourceMetadata = async () => SOURCE_FIELDS, refresh = async () => ({ status: "refreshed" }),
-  refreshPausesMs = [], answerAfterMs = 5_000, openCatalog = () => "library",
+  refreshPausesMs = [], answerAfterMs = 5_000, openCatalog = () => "library", isAllowed = async () => true,
 } = {}) {
   t.mock.method(console, "warn", () => {});
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "af-overwrite-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const photos = path.join(root, "photos");
   fs.mkdirSync(photos);
-  const held = createHeldOriginals({ dir: path.join(root, "edit-originals"), isAllowed: async () => true });
-  const { encodeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata });
+  const held = createHeldOriginals({ dir: path.join(root, "edit-originals"), isAllowed });
+  const { encodeImageWithSourceMetadata, writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata });
   const handlers = new Map();
   const ipcMain = { handle: (channel, fn) => handlers.set(channel, fn) };
   const refreshed = [];
   const broadcasts = [];
+  const saves = saveFile.register({
+    ipcMain, dialogs: {}, rootDir: root, media: {}, writeImageWithSourceMetadata, commands: { readImageMetadata: readSourceMetadata },
+  });
   register({
     ipcMain,
     heldOriginals: held,
@@ -49,14 +53,12 @@ function setup(t, {
     agentBridge: { broadcastCatalogChanged: (...args) => broadcasts.push(args) },
     refreshPausesMs,
     answerAfterMs,
-    services: {
-      saveFile: saveFile.register({ ipcMain: { handle() {} }, dialogs: {}, rootDir: root, media: {} }),
-    },
+    services: { saveFile: saves },
   });
   const page = new EventEmitter();
   const call = (channel, ...args) => handlers.get(`workspace:${channel}`)({ sender: page }, ...args);
   return {
-    photos, refreshed, broadcasts, page, heldOriginals: held, call,
+    photos, refreshed, broadcasts, page, heldOriginals: held, call, processAndSave: saves.processAndSave,
     hold: async (file) => call("hold-original", file, await call("file-version", file)),
     release: (id) => call("release-original", id),
     overwrite: (id, edit) => call("overwrite-original", id, edit),
@@ -84,7 +86,7 @@ test("a canvas save replaces the opened file: new pixels, the old one's EXIF and
   const bytes = await solid("#c0c0c0", 6, 8).jpeg().toBuffer();
   const answer = await overwrite(held.id, { bytes: new Uint8Array(bytes).buffer });
 
-  assert.deepEqual(answer, { path: photo, catalog: { status: "refreshed" } });
+  assert.deepEqual(answer, { path: photo, catalog: { status: "refreshed" }, fingerprint: await fingerprintOf(photo), width: 6, height: 8 });
   assert.deepEqual(fs.readdirSync(photos), ["a.jpg"]);
   assert.equal((await grey(photo))[0][0] > 180, true);
   const meta = await sharp(fs.readFileSync(photo)).metadata();
@@ -384,7 +386,7 @@ test("one that stays busy past the answer is told of when it is up to date", asy
   const photo = path.join(photos, "a.png");
   fs.writeFileSync(photo, await columns().png().toBuffer());
   const held = await hold(photo);
-  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true } }), { path: photo, catalog: null });
+  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true } }), { path: photo, catalog: null, ...(await writtenAs(photo)) });
   assert.equal(heldOriginals.isTakingIn(photo), true);
   // The editor closes: its copy is what the catalog is still to read from.
   const released = release(held.id);
@@ -410,6 +412,178 @@ test("another library opened meanwhile is not asked about the photo", async (t) 
   assert.equal(refreshed.length, 1);
 });
 
+// ── A saved file, edited again from its photo ────────────────────────────────
+
+// A Display P3 photo with an orientation tag, a file cut from it, and that one opened with
+// the photo as what it is read from.
+async function editedAgain(t, options, format = "jpeg") {
+  // Each file has metadata of its own, as the copy of the saved one would be read too.
+  const app = setup(t, { readSourceMetadata: async (file) => ({ ...SOURCE_FIELDS, camera_model: path.basename(file) }), ...options });
+  const photo = path.join(app.photos, "photo.jpg");
+  const output = path.join(app.photos, `photo edited.${format}`);
+  const pixels = Buffer.from(Array.from({ length: 60 * 40 * 3 }, (_, i) => (i * 7919) % 251));
+  fs.writeFileSync(photo, await sharp(pixels, { raw: { width: 60, height: 40, channels: 3 } })
+    .withMetadata({ orientation: 6, icc: "p3", exif: { IFD0: { Make: "TestMake" } } }).withXmp(XMP).jpeg({ quality: 100 }).toBuffer());
+  await app.processAndSave({ sourcePath: photo, savePath: output, crop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } });
+  const held = await app.hold(output);
+  return { ...app, photo, output, held, from: { path: photo, metadataPath: null, version: await app.call("file-version", photo) } };
+}
+
+for (const format of ["jpeg", "png", "webp"]) {
+  test(`a ${format} edited again from its photo is what a Save As of the edit is, byte for byte, either way it is rendered`, async (t) => {
+    const { photos, output, held, from, overwrite, processAndSave, call } = await editedAgain(t, {}, format);
+    const saveAs = path.join(photos, `save as.${format}`);
+    for (const transform of [{ quarterTurns: 1 }, { freeAngle: 3, crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 } }]) {
+      await processAndSave({ sourcePath: from.path, savePath: saveAs, ...transform, quality: 81 });
+      const answer = await overwrite(held.id, { transform, quality: 81, from });
+      assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)), JSON.stringify(transform));
+      assert.deepEqual([answer.width, answer.height], Object.values(await sharp(fs.readFileSync(saveAs)).metadata().then(({ width, height }) => ({ width, height }))));
+    }
+    const drawn = await solid("#c0c0c0", 30, 20)[format === "jpeg" ? "jpeg" : "png"]().toBuffer();
+    const bytes = new Uint8Array(drawn).buffer;
+    await call("save-image", saveAs, bytes, from.path, { quality: 81 });
+    await overwrite(held.id, { bytes, quality: 81, from });
+    assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)), "drawn on a canvas");
+  });
+}
+
+test("a RAW's edit has the RAW's EXIF when it is edited again, as its Save As has", async (t) => {
+  const { photos, output, held, from, overwrite, processAndSave, call } = await editedAgain(t, {
+    readSourceMetadata: async (file) => ({ ...SOURCE_FIELDS, camera_model: path.extname(file) === ".dng" ? "The RAW's" : "The render's" }),
+  });
+  const metadataPath = path.join(photos, "photo.dng");
+  fs.writeFileSync(metadataPath, "a RAW");
+  const saveAs = path.join(photos, "save as.jpeg");
+  const ofTheRaw = { ...from, metadataPath, version: await call("file-version", metadataPath) };
+  const sameAsSaveAs = async (edit) => {
+    assert.equal((await overwrite(held.id, { ...edit, quality: 81, from: ofTheRaw })).path, output);
+    assert.ok(fs.readFileSync(output).equals(fs.readFileSync(saveAs)));
+    assert.equal((await exifr.parse(output)).Model, "The RAW's");
+  };
+  await processAndSave({ sourcePath: from.path, savePath: saveAs, metadataPath, quarterTurns: 1, quality: 81 });
+  await sameAsSaveAs({ transform: { quarterTurns: 1 } });
+  const bytes = await solid("#c0c0c0", 30, 20).jpeg().toBuffer();
+  await call("save-image", saveAs, bytes, from.path, { quality: 81, exifPath: metadataPath });
+  await sameAsSaveAs({ bytes });
+  // The version is the RAW's: a render that is asked for has another date.
+  fs.utimesSync(from.path, 1, 1);
+  assert.equal((await overwrite(held.id, { bytes, from: ofTheRaw })).refused, undefined);
+  fs.writeFileSync(metadataPath, "another RAW");
+  assert.deepEqual(await overwrite(held.id, { bytes, from: ofTheRaw }), { refused: "changed" });
+});
+
+test("a photo whose metadata can't be read is no reason not to save, where another file is replaced", async (t) => {
+  const { output, held, from, overwrite } = await editedAgain(t, { readSourceMetadata: async () => { throw new Error("the sidecar stopped"); } });
+  assert.equal((await overwrite(held.id, { bytes: await solid("#c0c0c0").jpeg().toBuffer(), from })).path, output);
+});
+
+test("nothing is written where the photo is another by now, whenever that was", async (t) => {
+  const theirs = await solid("#00ff00", 20, 10).jpeg().toBuffer();
+  const { photo, output, held, from, overwrite, refreshed, heldOriginals } = await editedAgain(t);
+  const before = fs.readFileSync(output);
+  const edit = { bytes: await solid("#c0c0c0").jpeg().toBuffer(), from };
+  // Between its reading and the file's writing. Not while it is read: libvips has it mapped
+  // then, and one that is cut short under it ends the process.
+  const { startTakingIn } = heldOriginals;
+  t.mock.method(heldOriginals, "startTakingIn", (hold) => {
+    fs.writeFileSync(photo, theirs);
+    return startTakingIn(hold);
+  }, { times: 1 });
+  assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
+  assert.deepEqual(await overwrite(held.id, edit), { refused: "changed" });
+  // Without its version nothing says that it is the one.
+  assert.deepEqual(await overwrite(held.id, { ...edit, from: { path: photo } }), { refused: "changed" });
+  assert.ok(fs.readFileSync(photo).equals(theirs));
+  fs.rmSync(photo);
+  for (const gone of [edit, { transform: { flipX: true }, from }]) assert.deepEqual(await overwrite(held.id, gone), { refused: "changed" });
+  assert.ok(fs.readFileSync(output).equals(before));
+  assert.deepEqual(refreshed, []);
+  assert.equal(heldOriginals.isTakingIn(output), false);
+});
+
+test("a photo is read only where the library may show it", async (t) => {
+  const { photos, output, held, from, overwrite, call } = await editedAgain(t, { isAllowed: async (file) => path.basename(file) !== "secret.jpg" });
+  const secret = path.join(photos, "secret.jpg");
+  fs.copyFileSync(from.path, secret);
+  const version = [secret, fs.statSync(secret).size, Math.floor(fs.statSync(secret).mtimeMs)].join("|");
+  assert.equal(await call("file-version", secret), null);
+  const before = fs.readFileSync(output);
+  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true }, from: { path: secret, version } }), { refused: "changed" });
+  await assert.rejects(overwrite(held.id, { transform: { flipX: true }, from: { path: secret, metadataPath: from.path, version: from.version } }), /Not a picture of this library/);
+  assert.ok(fs.readFileSync(output).equals(before));
+});
+
+test("a saved file another program wrote after it was looked at is not overwritten from its photo either", async (t) => {
+  const { output, from, overwrite, call, hold } = await editedAgain(t);
+  const version = await call("file-version", output); // getEditRecipe's, of before it compared
+  fs.writeFileSync(output, await solid("#00ff00", 20, 10).jpeg().toBuffer());
+  assert.deepEqual(await call("hold-original", output, version), { refused: "changed" });
+  const held = await hold(output);
+  fs.writeFileSync(output, await solid("#0000ff", 20, 10).jpeg().toBuffer());
+  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true }, from }), { refused: "changed" });
+});
+
+test("the saved file as it was opened is not what its photo is without the edit", async (t) => {
+  const { output, held, from, overwrite } = await editedAgain(t);
+  const before = fs.readFileSync(output);
+  await assert.rejects(overwrite(held.id, { original: true, from }), /can't be put back/);
+  assert.ok(fs.readFileSync(output).equals(before));
+});
+
+// ── The recipe goes with the refresh ─────────────────────────────────────────
+
+const recipe = (doc) => ({ kind: "afterframe.edit-recipe", v: 1, doc, file: { format: "png", quality: 92, slice: null } });
+
+test("the catalog gets the recipe with what was written in it, each time it is asked", async (t) => {
+  const { photos, refreshed, hold, overwrite } = setup(t, {
+    refreshPausesMs: [1, 1],
+    refresh: async (call) => { if (call < 3) throw new Error("database is locked"); return { status: "refreshed", edit_recipe: { stored: true } }; },
+  });
+  const photo = path.join(photos, "a.png");
+  fs.writeFileSync(photo, await columns().png().toBuffer());
+  const held = await hold(photo);
+  const answer = await overwrite(held.id, { transform: { quarterTurns: 1 }, recipe: recipe("one") });
+  const file = { format: "png", quality: 92, slice: null, fingerprint: await fingerprintOf(photo), width: 2, height: 3 };
+  assert.deepEqual(refreshed.map(({ editRecipe }) => editRecipe), Array(3).fill({ ...recipe("one"), file }));
+  assert.deepEqual(answer.catalog.edit_recipe, { stored: true });
+  await overwrite(held.id, { transform: { quarterTurns: 1 } });
+  assert.equal(refreshed[3].editRecipe, null, "one without a recipe has none");
+});
+
+test("a refresh that is still waiting gives way to a newer overwrite's, and never comes after it", async (t) => {
+  // The first one's pause is over when the test says so, however slow the machine is.
+  const PAUSE_MS = 30;
+  let endPause;
+  const { setTimeout: later } = globalThis;
+  t.mock.method(globalThis, "setTimeout", (run, ms, ...rest) => (ms === PAUSE_MS ? void (endPause = run) : later(run, ms, ...rest)));
+  let turnAway;
+  const { photos, refreshed, hold, release, overwrite } = setup(t, {
+    refreshPausesMs: [PAUSE_MS, PAUSE_MS],
+    refresh: (call) => (call === 1 ? new Promise((_resolve, reject) => { turnAway = () => reject(new Error("database is locked")); })
+      : Promise.resolve({ status: "refreshed", asset_id: "image_1", call })),
+  });
+  const photo = path.join(photos, "a.png");
+  const before = await columns().png().toBuffer();
+  fs.writeFileSync(photo, before);
+  const first = await hold(photo);
+  const overwriting = overwrite(first.id, { transform: { quarterTurns: 1 }, recipe: recipe("older") });
+  while (!turnAway) await new Promise(setImmediate);
+  // Another window's, which closes while the first one's is still to be asked again.
+  turnAway();
+  while (!endPause) await new Promise(setImmediate);
+  const released = release(first.id);
+  const second = await hold(photo);
+  const newer = await overwrite(second.id, { transform: { flipX: true }, recipe: recipe("newer") });
+  endPause();
+  const older = await overwriting;
+  await released;
+  assert.deepEqual(refreshed.map(({ editRecipe }) => editRecipe.doc), ["older", "newer"]);
+  assert.deepEqual([older.catalog, newer.catalog], [newer.catalog, { status: "refreshed", asset_id: "image_1", call: 2 }], "one answer for both");
+  // The catalog has read neither: what the photo was is the first one's copy.
+  assert.equal(refreshed[1].asWas, first.path);
+  assert.ok(refreshed[1].asWasBytes.equals(before));
+});
+
 test("one file under two names", async (t) => {
   const { photos, call } = setup(t);
   const photo = path.join(photos, "a.png");
@@ -433,7 +607,7 @@ test("a catalog that can't be refreshed doesn't fail the save", async (t) => {
   const photo = path.join(photos, "a.png");
   fs.writeFileSync(photo, await columns().png().toBuffer());
   const held = await hold(photo);
-  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true } }), { path: photo, catalog: null });
+  assert.deepEqual(await overwrite(held.id, { transform: { flipX: true } }), { path: photo, catalog: null, ...(await writtenAs(photo)) });
   assert.deepEqual((await grey(photo))[0], [230, 120, 10]);
 });
 

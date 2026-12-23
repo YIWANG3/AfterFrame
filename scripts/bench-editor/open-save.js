@@ -35,35 +35,7 @@ const TOOL = process.env.TOOL || null;
           const perf = window.__perf;
           perf.start();
           const t0 = performance.now();
-          // The stage's draws until the photo can be edited: the count is the editor's and
-          // carries over, and the stage draws as the editor mounts, before the photo's own
-          // picture is in (getPreviewReady can still be the last photo's then).
-          let drawsBefore = window.__afterframeTest.getPlanCanvas?.()?.draws ?? 0;
-          window.__afterframeTest.openEditor(item);
-          const marks = {};
-          await new Promise((resolve, reject) => {
-            const deadline = t0 + 60000;
-            const tick = () => {
-              const api = window.__afterframeTest;
-              const now = performance.now();
-              if (!marks.mounted && typeof api.getPreviewReady === "function") {
-                marks.mounted = now - t0;
-                if (tool) api.setTool(tool);
-              }
-              if (!marks.preview && api.getPreviewReady?.()) marks.preview = now - t0;
-              if (!marks.edit && api.getEditReady?.()) marks.edit = now - t0;
-              // The stage's picture of the photo first drawn: getPlanCanvas().draws up from
-              // what it was while the photo could not be edited yet (the same frame as
-              // edit, where they come in one render).
-              const draws = api.getPlanCanvas?.()?.draws ?? 0;
-              if (!marks.edit) drawsBefore = draws;
-              else if (!marks.basePainted && draws > drawsBefore) marks.basePainted = now - t0;
-              if (marks.edit && marks.basePainted) return resolve();
-              if (now > deadline) return reject(new Error("open timeout"));
-              requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-          });
+          const marks = await perf.untilOpen(() => window.__afterframeTest.openEditor(item), tool);
           // keep sampling 3 s after edit-ready: HD / full-res swaps land here
           await new Promise((r) => setTimeout(r, 3000));
           const s = perf.stop();

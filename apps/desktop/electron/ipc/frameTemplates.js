@@ -83,27 +83,35 @@ function cleanTemplates(list) {
   return out;
 }
 
+// My logos: PNGs made by personalLogos.processLogo, plus a manifest. Under
+// userData, which media:// already serves, so the renderer loads them by path.
+const logosDirIn = (userData) => path.join(userData, "afterframe", "personal-logos");
+const logosManifestIn = (userData) => path.join(userData, "afterframe", "personal-logos.json");
+const logoPathIn = (userData, logo) => path.join(logosDirIn(userData), path.basename(logo.file));
+
+function readLogosIn(userData) {
+  try {
+    const list = JSON.parse(fs.readFileSync(logosManifestIn(userData), "utf-8"))?.logos;
+    return Array.isArray(list) ? list.filter((l) => l && typeof l.id === "string" && typeof l.file === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The user's logos as they are now, each with the path of its picture: for a saved edit,
+ *  which keeps those it has (./editAssets.js). */
+const personalLogosIn = (userData) => readLogosIn(userData).map((logo) => ({ ...logo, path: logoPathIn(userData, logo) }));
+
 function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings, updateAppSettings }) {
   const templatesPath = () => path.join(app.getPath("userData"), "afterframe", "frame-templates.json");
-  // My logos: PNGs made by personalLogos.processLogo, plus a manifest. Under
-  // userData, which media:// already serves, so the renderer loads them by path.
-  const logosDir = () => path.join(app.getPath("userData"), "afterframe", "personal-logos");
-  const logosManifest = () => path.join(app.getPath("userData"), "afterframe", "personal-logos.json");
-
-  function readLogos() {
-    try {
-      const list = JSON.parse(fs.readFileSync(logosManifest(), "utf-8"))?.logos;
-      return Array.isArray(list) ? list.filter((l) => l && typeof l.id === "string" && typeof l.file === "string") : [];
-    } catch {
-      return [];
-    }
-  }
+  const userData = () => app.getPath("userData");
+  const readLogos = () => readLogosIn(userData());
   const withPath = (logo) => ({
     ...logo,
     ...logoKind(logo, cleanProfile(readAppSettings()?.watermarkProfile).brandLogos),
-    path: path.join(logosDir(), path.basename(logo.file)),
+    path: logoPathIn(userData(), logo),
   });
-  const saveLogos = (logos) => writeJsonAtomic(logosManifest(), { version: 1, logos });
+  const saveLogos = (logos) => writeJsonAtomic(logosManifestIn(userData()), { version: 1, logos });
 
   ipcMain.handle("app:watermark-profile", () => cleanProfile(readAppSettings()?.watermarkProfile));
 
@@ -191,8 +199,8 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
     const processed = await processLogo(sharp, await fs.promises.readFile(source), source);
     const id = `logo_${crypto.randomUUID().slice(0, 8)}`;
     const file = `${id}.png`;
-    await fs.promises.mkdir(logosDir(), { recursive: true });
-    await fs.promises.writeFile(path.join(logosDir(), file), processed.png);
+    await fs.promises.mkdir(logosDirIn(userData()), { recursive: true });
+    await fs.promises.writeFile(path.join(logosDirIn(userData()), file), processed.png);
     const name = path.basename(source).replace(/\.[^.]+$/, "").trim().slice(0, LOGO_NAME_MAX) || id;
     const logo = {
       id, name, file, width: processed.width, height: processed.height,
@@ -254,7 +262,7 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
     const gone = logos.find((logo) => logo.id === id);
     const rest = logos.filter((logo) => logo.id !== id);
     await saveLogos(rest);
-    if (gone) await fs.promises.rm(path.join(logosDir(), path.basename(gone.file)), { force: true });
+    if (gone) await fs.promises.rm(logoPathIn(userData(), gone), { force: true });
     const profile = cleanProfile(readAppSettings()?.watermarkProfile);
     if (Object.values(profile.brandLogos).includes(id)) {
       await updateAppSettings((settings) => {
@@ -267,4 +275,4 @@ function register({ app, ipcMain, dialog, getMainWindow, sharp, readAppSettings,
   });
 }
 
-module.exports = { register };
+module.exports = { register, personalLogosIn };

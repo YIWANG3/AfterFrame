@@ -371,6 +371,10 @@ describe("the parts of an edit", () => {
       { id: "lut", kind: "lut", v: 1, enabled: true, mask: null, strength: 0.7, lut: { id: "k2383", name: "Kodak 2383", hash: null, input: "display" } },
     ]);
     expect(back.state.lut).toEqual(lut);
+    // Of a recipe that was opened it is known which file it was.
+    const known = roundTrip({ state: editorState({ lut: { ...lut, hash: SHA } }) });
+    expect(known.doc.artboards[0].children[0].adjustments[0].lut).toEqual({ id: "k2383", name: "Kodak 2383", hash: SHA, input: "display" });
+    expect(known.back.state.lut).toEqual({ ...lut, hash: SHA });
     const none = roundTrip();
     expect(none.doc.artboards[0].children[0].adjustments).toEqual([]);
     expect(none.back.state.lut).toBe(null);

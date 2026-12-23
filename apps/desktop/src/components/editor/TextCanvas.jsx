@@ -369,6 +369,11 @@ export default function TextCanvas({
     onEditingChange?.(typedId);
   }, [typedId, onEditingChange]);
   useLayoutEffect(() => () => onEditingChange?.(null), [onEditingChange]);
+  // A drag still held as it is taken down moves nothing more: the layer of that id can be
+  // another document's by then.
+  useEffect(() => () => {
+    dragRef.current = null;
+  }, []);
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {

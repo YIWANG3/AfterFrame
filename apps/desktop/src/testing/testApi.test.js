@@ -39,6 +39,15 @@ describe("the editor's methods", () => {
     expect(Object.keys(page()).sort()).toEqual(apps);
   });
 
+  it("open a photo as the app's own actions do where it is said how, and as it is where not", async () => {
+    const [set, openEditor] = [vi.fn(), vi.fn(async () => "what it did")];
+    testHooks().installApp({ editorItem: null, setEditorItem: set, setEditorSourceId: () => {}, workspaceRef: { current: {} }, openEditor });
+    expect(await page().openEditor("/photos/a.jpg", { from: "original" })).toBe("what it did");
+    expect([openEditor.mock.calls, set.mock.calls]).toEqual([[["/photos/a.jpg", { from: "original" }]], []]);
+    expect(page().openEditor("/photos/a.jpg")).toBe(undefined);
+    expect([openEditor.mock.calls.length, set.mock.calls.length]).toEqual([1, 1]);
+  });
+
   it("leave no depth engine behind: the next photo's save is this build's again", () => {
     const close = testHooks().installEditor(() => ({}));
     testHooks().setDepthEngine(true);

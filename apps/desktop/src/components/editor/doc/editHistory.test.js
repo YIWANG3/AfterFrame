@@ -27,6 +27,9 @@ const ANGLED = { ...BASE_STATE, freeAngle: 7, crop: { cx: 0.5, cy: 0.5, w: 0.5, 
 const LUT = { id: "l", name: "L", strength: 0.4 };
 const pixels = (what) => `data:image/png;base64,${what}`;
 
+// Panels as the split tool opens a photo with them.
+const BLANK_SLICES = { kind: "row", aspectKey: "3:4", auto: true, count: null, custom: { w: 3, h: 4 }, region: null };
+
 const text = (id, patch) => createDefaultLayer({ id, text: id, x: 0.3, y: 0.4, glow: true, ...patch });
 const sticker = (id, stickerPath) => createStickerLayer({ stickerPath, naturalWidth: 9, naturalHeight: 6, sourceLabel: "c" }, { id, x: 0.3, y: 0.4, scale: 0.2 });
 const wash = (id) => createOverlayLayer({ id, sourceLabel: "w", edge: "left", coverage: 0.4 });
@@ -1897,6 +1900,90 @@ describe("what is the same is the same object", () => {
     h.undo();
     h.commitLayers([]);
     expect(h.layers).toEqual([]);
+  });
+});
+
+describe("an edit that was saved, opened again", () => {
+  // Saved of the photo where it was, with pictures and a frame, and opened on one that has
+  // moved, with slices the photo opens with.
+  const SLICES = { ...BLANK_SLICES, aspectKey: "4:5" };
+  let saved;
+  function reopen(doc = saved, options) {
+    create();
+    h.setPhoto({ s1: S1, source: { assetId: 7, path: "/moved/b.jpg" }, slices: SLICES });
+    h.open(doc, options);
+  }
+  beforeEach(() => {
+    h.record({ ...ANGLED, quarterTurns: 1, lut: LUT });
+    h.commitLayers([text("a"), text("b")]);
+    saved = structuredClone(h.live.doc);
+    reopen();
+  });
+
+  it("is its first step, with nothing behind it and nothing edited", () => {
+    expect([h.index, h.steps.length]).toEqual([0, 1]);
+    expect(h.baseline.doc).toBe(h.live.doc);
+    expect(docEquals(h.steps[0].doc, h.live.doc)).toBe(true);
+    expect(h.live.doc.artboards[0].children).toEqual(saved.artboards[0].children);
+    expect(h.problems).toEqual([]);
+    h.undo();
+    expect([h.index, h.live.doc]).toEqual([0, h.baseline.doc]);
+    expect(view.zoom).toBe(1);
+  });
+
+  it("is of the photo there is: where that is, and which one", () => {
+    expect(h.live.doc.sources).toEqual({ s1: expect.objectContaining({ assetId: 7, path: "/moved/b.jpg" }) });
+    expect(validateDoc(h.live.doc)).toEqual([]);
+  });
+
+  it("leaves the crop panel's Reset the photo with nothing done to it", () => {
+    expect(h.stateOf(h.untouched)).toEqual(BASE_STATE);
+    expect(h.stateOf(h.baseline)).toMatchObject({ quarterTurns: 1, freeAngle: 7, lut: LUT });
+    // An ordinary photo is opened with nothing done to it: one and the same.
+    create();
+    open();
+    expect(h.untouched).toBe(h.baseline);
+    h.end();
+    expect(h.untouched).toBe(null);
+  });
+
+  it("has the slices it was saved with, or without any those the photo opens with", () => {
+    const slicesOf = ({ doc }) => boardOf(doc).slices;
+    expect([boardOf(saved).slices, slicesOf(h.live), slicesOf(h.baseline)]).toEqual([null, SLICES, SLICES]);
+    const own = { ...SLICES, aspectKey: "1:1", auto: false, count: 3 };
+    reopen({ ...saved, artboards: [{ ...boardOf(saved), slices: own }] });
+    expect(slicesOf(h.live)).toMatchObject({ aspectKey: "1:1", count: 3 });
+  });
+
+  it("of a photo of another shape is without its turns and its crop, and with the rest", () => {
+    reopen(saved, { resetsCrop: true });
+    expect(h.state).toEqual({ ...BASE_STATE, lut: LUT });
+    expect(childrenOf(h.live).map(({ id, frac, x }) => [id, frac ?? x])).toEqual(photoOf(saved).children.map(({ id, frac, x }) => [id, frac ?? x]));
+    expect(h.baseline.doc).toBe(h.live.doc);
+    expect(h.index).toBe(0);
+  });
+
+  it("goes on in another rendition of the photo, Reset's state too", () => {
+    const wider = { w: 1500, h: 844 };
+    h.setPhoto({ s1: wider });
+    carryTo(wider);
+    expect(h.live.doc.sources.s1.s1Aspect).toBeCloseTo(1500 / 844, 3);
+    expect(h.untouched.doc.sources).toEqual(h.live.doc.sources);
+    const reset = h.stateOf(h.untouched);
+    expect(h.layers.map(({ text: words }) => words)).toEqual(["a", "b"]);
+    // As it is of a photo that is opened as it is.
+    create();
+    open();
+    h.setPhoto({ s1: wider });
+    carryTo(wider);
+    expect(reset).toEqual(h.stateOf(h.baseline));
+  });
+
+  it("lets go of nothing it does not know: a node hidden by its user stays", () => {
+    const hidden = setNodeFields(saved, "b", { visible: false });
+    reopen(hidden);
+    expect(nodeOf(h.live.doc, "b").visible).toBe(false);
+    expect(h.layers.map(({ id }) => id)).toEqual(["a"]);
   });
 });
 

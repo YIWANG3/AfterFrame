@@ -46,6 +46,7 @@ function createSession({ cropViewRef, setCropView }, envRef, measureRef, fontsRe
       historyRef: { get current() { return edits.steps; } },
       historyIndexRef: { get current() { return edits.index; } },
       baseSnapshotRef: { get current() { return edits.baseline && edits.stateOf(edits.baseline); } },
+      untouchedRef: { get current() { return edits.untouched && edits.stateOf(edits.untouched); } },
     },
   });
 }
@@ -170,13 +171,27 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     mapHistory: rendering(edits.mapHistory),
 
     end: rendering(edits.end),
-    /** A photo is open: the first step, and what Edited and Reset go by. */
+    /** A photo is open: the first step, and what Edited goes by. */
     seed: rendering((state, photo) => {
       edits.setPhoto(photo);
       edits.setBaseline(state);
       edits.record(state, { zoom: 1 });
     }),
+    /** A photo is open with an edit of it that was saved (editHistory.open). */
+    reopen: rendering((doc, photo, options) => {
+      edits.setPhoto(photo);
+      edits.open(doc, options);
+    }),
     setPhoto: rendering(edits.setPhoto),
+    /** What the file is made of (saveArgs.savedEdit's), of the edit as it is by now, or with
+     *  `asOpened` as it was opened. */
+    partsNow: ({ asOpened = false } = {}) => {
+      const at = { transition: edits.live.transition, doc: (asOpened ? edits.baseline : edits.live).doc };
+      return {
+        doc: at.doc, state: at.transition.state(at.doc), layers: at.transition.layers(at.doc), depthFeather: featherOf(at.doc),
+        layout: edits.layoutOf(at.doc), offBoard: offBoardOf(session, at),
+      };
+    },
     getProblems: () => edits.problems,
     /** The pixels the documents name by their hash (doc/blobStore.js). */
     blobs: edits.blobs,
