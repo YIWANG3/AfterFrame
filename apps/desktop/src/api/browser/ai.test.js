@@ -1,0 +1,88 @@
+// The web shell's AI repaint: whose repaint a job is, one job at a time, and
+// the list of a photo's repaints. Gemini is a stub.
+
+import { resolveObjectURL } from "node:buffer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { activeRepaintJob, aiMethods } from "./ai";
+import { ingestFile } from "./files";
+import { sessionTokens } from "./state";
+
+let gemini; // what Gemini answers with: a promise of a Response
+let sent;   // the photos it was sent, by their bytes
+beforeEach(() => {
+  sent = [];
+  sessionTokens.set("g", { token: "test" });
+  vi.stubGlobal("createImageBitmap", async (blob) => {
+    if (await blob.text() === "no picture") throw new DOMException("The source image could not be decoded.", "InvalidStateError");
+    return { width: 64, height: 48, close() {} };
+  });
+  vi.stubGlobal("fetch", async (url, init) => {
+    // A photo's own URL, with its name after the "#", which Node's fetch does not take.
+    if (url.startsWith("blob:")) return new Response(resolveObjectURL(url.split("#")[0]));
+    sent.push(atob(JSON.parse(init.body).contents[0].parts[1].inline_data.data));
+    return gemini();
+  });
+  vi.stubGlobal("FileReader", class {
+    async readAsDataURL(blob) {
+      this.result = `data:${blob.type};base64,${btoa(await blob.text())}`;
+      this.onload();
+    }
+  });
+  gemini = answer("repainted");
+});
+afterEach(() => {
+  sessionTokens.clear();
+  vi.unstubAllGlobals();
+});
+
+const answer = (bytes) => async () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/jpeg", data: btoa(bytes) } }] } }] });
+const photo = (name) => ingestFile(new File([name], name, { type: "image/jpeg" }));
+const start = (origin, over = {}) => aiMethods.startAiRepaint({
+  provider: "g", prompt: "warmer", sourcePath: origin.image_path, outputBasePath: origin.image_path, originAssetId: origin.asset_id, ...over,
+});
+const ended = async ({ jobId }) => {
+  await vi.waitFor(async () => expect((await aiMethods.getAiRepaintStatus({ jobId })).running).toBe(false));
+  return aiMethods.getAiRepaintStatus({ jobId });
+};
+
+it("a repaint made from a version is listed under the photo it is of, the newest first, each with its job", async () => {
+  const shot = await photo("shot.jpg");
+  const first = await start(shot);
+  const { result } = await ended(first);
+  // Made from the version in use, whose bytes are what is sent.
+  const second = await start(shot, { sourcePath: result.output_path, prompt: "colder" });
+  const { result: newer, origin } = await ended(second);
+  expect(sent).toEqual(["shot.jpg", "repainted"]);
+  expect(origin).toEqual({ assetId: shot.asset_id, path: shot.image_path });
+  expect(newer.output_path).toMatch(/#\/shot_ai-repaint_/);
+
+  const history = await aiMethods.listRepaintHistory(shot.image_path);
+  expect(history.map((one) => [one.job_id, one.asset_id, one.prompt])).toEqual([
+    [second.jobId, newer.asset_id, "colder"],
+    [first.jobId, result.asset_id, "warmer"],
+  ]);
+  expect(await aiMethods.listRepaintHistory(result.output_path)).toEqual([]);
+});
+
+it("a start while another photo's repaint runs is answered with that one, and each job keeps its end", async () => {
+  let finish;
+  gemini = () => new Promise((resolve) => { finish = resolve; });
+  const [one, other] = [await photo("one.jpg"), await photo("other.jpg")];
+  const running = await start(one);
+  expect(running.alreadyRunning).toBeUndefined();
+  expect(await start(other)).toMatchObject({ jobId: running.jobId, alreadyRunning: true, origin: { assetId: one.asset_id } });
+  expect(activeRepaintJob()).toMatchObject({ jobId: running.jobId, jobType: "ai_repaint", running: true, origin: { assetId: one.asset_id } });
+
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  finish(await answer("no picture")());
+  expect(await ended(running)).toMatchObject({ status: "failed", error: "Could not decode the generated image." });
+  expect(activeRepaintJob()).toBeNull();
+
+  gemini = answer("repainted");
+  const next = await start(other);
+  await ended(next);
+  expect((await aiMethods.getAiRepaintStatus({ jobId: running.jobId })).status).toBe("failed");
+  expect((await aiMethods.getAiRepaintStatus()).jobId).toBe(next.jobId);
+  // An unknown id: no such job, as on the desktop.
+  expect(await aiMethods.getAiRepaintStatus({ jobId: "gone" })).toMatchObject({ jobId: null, status: null });
+});
