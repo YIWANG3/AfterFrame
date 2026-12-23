@@ -468,3 +468,107 @@ test("size a mixed batch and fit a single upright photo from the lightbox", asyn
     await closeApp(app, userDataDir);
   }
 });
+
+// #704. The cap is per photo, measured after all metadata is included.
+// Preserve the small file byte-for-byte while retrying the other one.
+test("limit the final bytes, show mixed results and retry only the photo over the limit", async () => {
+  const ctx = await launchApp({ testName: "export-compress", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const small = path.join(dir, "small.jpg");
+    const big = path.join(dir, "big.jpg");
+    await sharp({ create: { width: 90, height: 60, channels: 3, background: "#2362ff" } }).jpeg().toFile(small);
+    fs.copyFileSync(path.join(__dirname, "fixtures/real-images/B0016108.jpg"), big);
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(2);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(1).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 2 photos" });
+    const format = dialog.getByLabel("File format");
+    await expect(dialog.getByLabel("Lossless PNG optimization")).not.toBeChecked();
+    await expect(dialog.getByLabel("Quality", { exact: true })).toHaveCount(0);
+    await format.selectOption("jpeg");
+    await expect(dialog.getByLabel("Quality", { exact: true })).toHaveValue("92");
+    await dialog.getByLabel("Compression").selectOption("limit");
+    const limit = dialog.getByLabel("File size limit");
+    const save = dialog.getByRole("button", { name: "Export", exact: true });
+    await limit.fill(".0001");
+    await expect(save).toBeDisabled();
+    await limit.fill("5");
+    await save.click();
+    await expect(dialog.getByText(/Over the limit/)).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText(/Copied unchanged/)).toBeVisible();
+    expect(fs.readdirSync(out)).toEqual(["small.jpg"]);
+    expect(fs.readFileSync(path.join(out, "small.jpg")).equals(fs.readFileSync(small))).toBe(true);
+    await limit.fill("500");
+    await dialog.getByLabel("Allow further resizing").check();
+    await dialog.getByRole("button", { name: "Retry remaining" }).click();
+    await expect(dialog.getByText("Exported 2 photos")).toBeVisible({ timeout: 30_000 });
+    expect(fs.readdirSync(out).sort()).toEqual(["big.jpg", "small.jpg"]);
+    expect(fs.statSync(path.join(out, "big.jpg")).size).toBeLessThanOrEqual(500000);
+    expect(fs.statSync(big).size).toBeGreaterThan(500000);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dismissResults(w);
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    await w.keyboard.press(exportKey);
+    const again = w.getByRole("dialog", { name: "导出 2 张照片" });
+    await again.getByRole("combobox").first().selectOption("");
+    await again.getByLabel("压缩", { exact: true }).selectOption("limit");
+    await expect(again.getByLabel("文件大小上限")).toHaveValue("500");
+    await expect(again.getByLabel("允许继续缩小尺寸")).not.toBeChecked();
+    await exportShots(again, "compression");
+    await w.keyboard.press("Escape");
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
+
+test("no partial copy when stopped before publication or when the destination is full", async () => {
+  const ctx = await launchApp({ testName: "export-stop" });
+  const { app, window: w, userDataDir } = ctx;
+  try {
+    const cards = galleryCards(w);
+    await cards.first().waitFor();
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 1 photo" });
+    await dialog.getByLabel("Lossless PNG optimization").check();
+    await app.evaluate((_, folder) => {
+      const io = process.getBuiltinModule("node:fs").promises;
+      const path = process.getBuiltinModule("node:path");
+      const statfs = io.statfs.bind(io);
+      globalThis.__diskMode = "full";
+      io.statfs = async (dir, ...args) => {
+        if (path.relative(folder, dir) === "") {
+          if (globalThis.__diskMode === "full") return { blocks: 1e8, bsize: 4096, bavail: 0 };
+          if (globalThis.__diskMode === "wait" && (await io.readdir(dir)).some((name) => name.endsWith(".tmp"))) {
+            globalThis.__diskMode = "normal";
+            await new Promise((resolve) => { globalThis.__continueExport = resolve; });
+          }
+        }
+        return statfs(dir, ...args);
+      };
+    }, out);
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Not enough disk space");
+    expect(fs.readdirSync(out)).toEqual([]);
+    await app.evaluate(() => { globalThis.__diskMode = "wait"; });
+    await dialog.getByRole("button", { name: "Retry remaining" }).click();
+    await expect.poll(() => app.evaluate(() => !!globalThis.__continueExport), { timeout: 15_000 }).toBe(true);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await app.evaluate(() => globalThis.__continueExport());
+    await expect(dialog.getByRole("status")).toHaveText("Export stopped");
+    expect(fs.readdirSync(out)).toEqual([]);
+    await dialog.getByRole("button", { name: "Retry remaining" }).click();
+    await expect(dialog.getByText("Exported 1 photo")).toBeVisible();
+    expect(fs.readdirSync(out)).toHaveLength(1);
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});

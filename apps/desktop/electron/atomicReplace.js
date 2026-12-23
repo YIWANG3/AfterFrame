@@ -113,11 +113,12 @@ async function writeWhole(file, write, options) {
 // hard links still support an exclusive copy. Never create a missing volume.
 // A collection preview reserves every name up front. In that case a
 // late collision must not take the next photo's reserved name.
-async function writeNew(file, write, { bytes = 0, exactName = false } = {}) {
+async function writeNew(file, write, { bytes = 0, exactName = false, beforeRename = null } = {}) {
   const { dir, name, ext } = path.parse(file);
   let saved;
   const result = await throughTemp(file, write, {
     bytes,
+    beforeRename,
     async rename(temp) {
       for (let n = 1; ; n++) {
         const candidate = n === 1 ? file : path.join(dir, `${name} ${n}${ext}`);

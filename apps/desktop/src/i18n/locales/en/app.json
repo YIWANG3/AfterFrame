@@ -156,6 +156,27 @@
     "more": "Show more"
   },
   "exportPhotos": {
+    "compress": {
+      "label": "Compression",
+      "fixed": "Fixed quality",
+      "quality": "Quality",
+      "maximum": "Maximum per photo",
+      "limit": "File size limit",
+      "unit": "File size unit",
+      "floor": "Minimum quality",
+      "shrink": "Allow further resizing",
+      "minimum": "The longest edge will stay at least {{px}} px unless already smaller.",
+      "optimize": "Lossless PNG optimization",
+      "badLimit": "Enter a valid limit of at least one byte.",
+      "badQuality": "Enter a whole quality value from 1 to 100.",
+      "used": "Quality {{quality}}",
+      "copied": "Copied unchanged",
+      "over": "Over the limit. Lower the minimum quality or allow further resizing.",
+      "overMinimum": "Still over the limit at the smallest allowed size. Raise the limit or lower the minimum quality.",
+      "smallest": "Smallest attempt",
+      "waiting": "Not processed",
+      "stopped": "Export stopped"
+    },
     "size": {
       "label": "Size",
       "original": "Original size",

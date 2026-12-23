@@ -103,6 +103,7 @@ export const CORE_IPC_METHODS = [
   ["inspectPhotoExport", "workspace:inspect-photo-export", 1],
   ["measurePhotoExport", "workspace:measure-photo-export", 1],
   ["exportPhotoCopy", "workspace:export-photo-copy", 1],
+  ["cancelPhotoExport", "workspace:cancel-photo-export", 1],
   ["exportCollectionItem", "workspace:export-collection-item", 2],
   ["processAndSave", "workspace:process-and-save", 1],
   ["processAndSavePanels", "workspace:process-and-save-panels", 1],

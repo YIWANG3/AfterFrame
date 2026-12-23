@@ -6,6 +6,7 @@
 
 const fs = require("node:fs");
 const zlib = require("node:zlib");
+const { promisify } = require("node:util");
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -85,4 +86,30 @@ async function isAnimatedPng(file) {
   }
 }
 
-module.exports = { isAnimatedPng, isCompletePng, pngSize, readPngText, withPngText };
+// Repack the same filtered scanlines. No colour conversion or palette
+// reduction, even for an indexed, 16-bit or fully transparent source. All
+// other chunks (including the profile and text) survive byte-for-byte.
+async function optimizePng(buffer) {
+  const chunks = readChunks(buffer);
+  const parts = chunks?.filter((chunk) => chunk.type === "IDAT");
+  if (!parts?.length) return buffer;
+  const input = Buffer.concat(parts.map((part) => part.data));
+  let rows;
+  try {
+    rows = await promisify(zlib.inflate)(input, { maxOutputLength: 128 * 1024 * 1024 });
+  } catch (error) {
+    if (error.code === "ERR_BUFFER_TOO_LARGE") return buffer;
+    throw error;
+  }
+  const compressed = await promisify(zlib.deflate)(rows, { level: 9 });
+  if (compressed.length >= input.length) return buffer;
+  const block = Buffer.alloc(12 + compressed.length);
+  block.writeUInt32BE(compressed.length);
+  block.write("IDAT", 4, "latin1");
+  compressed.copy(block, 8);
+  block.writeUInt32BE(zlib.crc32(block.subarray(4, -4)), block.length - 4);
+  return Buffer.concat([SIGNATURE, ...chunks.filter((chunk) => chunk.type !== "IDAT" || chunk === parts[0])
+    .map((chunk) => chunk === parts[0] ? block : chunk.bytes)]);
+}
+
+module.exports = { isAnimatedPng, isCompletePng, pngSize, readPngText, withPngText, optimizePng };

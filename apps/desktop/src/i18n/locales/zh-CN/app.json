@@ -154,6 +154,27 @@
     "more": "显示更多"
   },
   "exportPhotos": {
+    "compress": {
+      "label": "压缩",
+      "fixed": "固定质量",
+      "quality": "质量",
+      "maximum": "每张不超过",
+      "limit": "文件大小上限",
+      "unit": "文件大小单位",
+      "floor": "最低质量",
+      "shrink": "允许继续缩小尺寸",
+      "minimum": "长边最小 {{px}} px，原图或指定尺寸更小时不再缩小。",
+      "optimize": "PNG 无损优化",
+      "badLimit": "请输入有效上限，至少为 1 字节。",
+      "badQuality": "质量须为 1 到 100 的整数。",
+      "used": "质量 {{quality}}",
+      "copied": "按原文件复制",
+      "over": "超过上限。请降低最低质量或允许继续缩小尺寸。",
+      "overMinimum": "已尝试最小尺寸，仍超过上限。请调高上限或降低最低质量。",
+      "smallest": "最小试算结果",
+      "waiting": "未处理",
+      "stopped": "已停止导出"
+    },
     "size": {
       "label": "尺寸",
       "original": "原尺寸",
