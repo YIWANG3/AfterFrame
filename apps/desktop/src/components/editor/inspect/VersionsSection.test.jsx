@@ -49,14 +49,14 @@ describe("the photo's versions", () => {
     expect(reads(opened({ rows: [ORIGINAL, { ...REPAINT, size: null }] }).use("s2"))).toEqual(["image.versions.repaint 1", null]);
   });
 
-  it("another one pressed is put in use; the one in use does nothing", () => {
+  it("the one pressed is put in use, and the one in use is kept: pressed while another is on its way, it is the last word", () => {
     const onUse = vi.fn();
-    const { use } = opened({ onUse });
-    use("s3").onClick();
-    expect(onUse).not.toHaveBeenCalled();
-    use("s1").onClick();
-    use("s2").onClick();
-    expect(onUse.mock.calls).toEqual([["s1"], ["s2"]]);
+    const { use } = opened({ rows: [ORIGINAL, { ...REPAINT, state: "preparing" }, SAVED], onUse });
+    for (const sid of ["s2", "s3", "s1"]) use(sid).onClick();
+    expect(onUse.mock.calls).toEqual([["s2"], ["s3"], ["s1"]]);
+    // Its file gone it is in use all the same.
+    opened({ rows: [ORIGINAL, { ...SAVED, state: "missing", canUse: false }], onUse }).use("s3").onClick();
+    expect(onUse.mock.lastCall).toEqual(["s3"]);
   });
 
   it("each but the original is compared with it, by a button that is always there and names it", () => {
@@ -103,6 +103,16 @@ describe("the photo's versions", () => {
     expect(greyed({ state: "offline", inUse: true, canUse: false })).toEqual([false, true]);
     expect(greyed({ state: "notInLibrary", canUse: true })).toEqual([false, false]);
     expect(greyed({ state: "preparing", canUse: false })).toEqual([true, false]);
+  });
+
+  it("is compared with nothing where the original's file is away: an edit on a repaint is opened without it", () => {
+    const onCompare = vi.fn();
+    for (const state of ["missing", "offline"]) {
+      const { use, compare } = opened({ rows: [{ ...ORIGINAL, state, canUse: false }, REPAINT, SAVED], onCompare });
+      expect(["s2", "s3"].map((sid) => [use(sid)["aria-disabled"], compare(sid)["aria-disabled"]]), state).toEqual(Array(2).fill([undefined, true]));
+      compare("s2").onClick();
+    }
+    expect(onCompare).not.toHaveBeenCalled();
   });
 });
 

@@ -10,12 +10,17 @@ import { Columns2, FilePlus2, Loader } from "lucide-react";
 import { Section } from "../text/controls";
 import { versionNameOf } from "./versionNames";
 
+// Whether there is no file to read: one that is held can be used all the same.
+const isAway = ({ state }) => state === "missing" || state === "offline";
+
 /**
  * @param {object} props
  *   rows: the versions, the original first: { sid, via, number, inUse, size: { w, h } or null,
  *     state: "ready" | "preparing" | "missing" | "offline" | "notInLibrary" | "changed",
  *     canUse }. In place of its size, one that is not ready says what it is
- *   onUse(sid): another one put in use; onCompare(sid): one shown beside the original
+ *   onUse(sid): the one pressed, to be put in use. The one in use too: pressed while another
+ *     is on its way, it is to be kept
+ *   onCompare(sid): one shown beside the original
  *   newVersion: { onSave(), disabled, reason, busy }, reason: why it can't be saved, in words,
  *     or null; busy: it is being saved. Null: nothing is saved here (the web)
  */
@@ -48,8 +53,9 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
             const { sid, via, inUse, size, state, canUse } = row;
             const name = versionNameOf(row, t);
             const cantUse = !inUse && !canUse;
-            // The comparison reads the file, which one still held can be used without.
-            const cantCompare = state === "missing" || state === "offline" || (cantUse && state !== "preparing");
+            // It is of two files, this one's and the original's, which an edit on another
+            // version is opened without.
+            const cantCompare = isAway(row) || isAway(rows[0]) || (cantUse && state !== "preparing");
             const compare = t("image.versions.compare", { name });
             return (
               <div
@@ -64,7 +70,7 @@ export default function VersionsSection({ rows, onUse, onCompare, newVersion = n
                   aria-pressed={inUse}
                   aria-disabled={cantUse || undefined}
                   onClick={() => {
-                    if (!inUse && canUse) onUse(sid);
+                    if (!cantUse) onUse(sid);
                   }}
                   className={[
                     "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[11px]",
