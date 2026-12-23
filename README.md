@@ -127,6 +127,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop can still be changed, and the text, frame and LUT stay as they are
 - **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
 - **Edit it again**: a file you saved opens from its original with the whole edit still there. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
+- **Save as New Version**: the photo with its crop, LUT, text and stickers becomes a new file beside it, and the edit goes on from there with the frame still live
 - **Layers and Properties**: a layers panel lists the artboard, the photo, a frame template and every text, sticker, logo and overlay, to select, hide, lock, rename and reorder; Properties shows the settings of whatever is selected. The edit can be saved at the original size, a long edge of 2048 or 4096, or a size of your own
 - **Split** a wide photo into N seamless panels for social-media carousels — per-panel aspect presets (3:4, 4:5, 1:1, 9:16, 2:3 or custom), automatic or manual panel count, a draggable covered region, and full-resolution export of the whole edit, text, stickers, frame and LUT included, into a `<name>_split` folder with every panel registered as a version of the original
 
@@ -150,7 +151,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 
 ![Depth-aware Text](docs/assets/en/editor-text-depth.webp)
 
-- **Stickers** — extract subjects from any photo with one click (VisionKit on macOS 14+), save to a per-catalog library with optional outline and shadow, then drop them as image layers on any other photo. Stickers share the same depth, opacity, rotation, outline (with opacity), shadow, and outer-glow controls as text layers
+- **Stickers** — extract subjects from any photo with one click (VisionKit on macOS 14+), save to a per-catalog library with optional outline and shadow, then drop them as image layers on any other photo. Or put the subject straight on its own photo, exactly over itself, so text goes behind it. Stickers share the same depth, opacity, rotation, outline (with opacity), shadow, and outer-glow controls as text layers
 
 - **Collage** maker with 80 layout templates for 1 to 12 photos, gap, padding and corner radius by slider or typed value, background color, an **edge blend** that cross-fades neighbouring photos, a box that marks the parts of a cell its photo doesn't cover, and export at 4096 px by default. Per-cell pan and zoom with snap-to-center alignment guides, precise zoom slider, and trackpad pinch sync — drag any cell to reframe, swap two cells by dropping one on the other, or **Shuffle** the photos into a new arrangement with one click
 
@@ -183,6 +184,7 @@ Bring your own API key. AfterFrame does not bundle or proxy any AI service — y
 - 25 built-in style prompts (oil painting, anime, watercolor, ink, concept art, and more)
 - Reference images: add one to four photos whose colours, tones and mood the repaint should take on (colour matching against another photographer's look, or your own earlier edit) while this photo's content stays as it is; also available to agents via the MCP `repaint_asset` tool
 - Side-by-side and stacked before/after comparison
+- In the editor the photo is drawn from the repaint as soon as it is done, with the crop, text, stickers, frame and LUT as they were. Undo takes it back, and the photo's panel lists the original and every version to switch between
 - Version history for every repaint
 
 ![AI Repaint — Before & After](docs/assets/en/ai-repaint-compare.webp)
