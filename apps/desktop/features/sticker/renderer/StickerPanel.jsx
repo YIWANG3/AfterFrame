@@ -6,24 +6,34 @@ import { Search, Sparkles, Trash2, Star, Loader2, RotateCcw } from "lucide-react
 import { SliderRow, TextInput } from "../../../src/ui";
 import { localFileUrl, fileName, stickerLabel } from "../../../src/utils/format";
 import ColorPickerPopover from "../../../src/components/collage/ColorPickerPopover";
+import { lutEquals } from "../../../src/components/editor/state/editorStateModel";
 import { bakeOutline, drawOutlinePreview, loadImage } from "./bakeOutline";
+import { cutoutPixels } from "./cutoutLayer";
 import { usePref } from "../../../src/hooks/usePref";
 import { fields, hexColor, intIn } from "../../../src/utils/prefs";
 
-// The Sticker tool's panel (the sticker feature module) — only handles
-// "production" of sticker PNGs:
+// The Sticker tool's panel (the sticker feature module):
 //   • Library tab: browse / star / delete entries from local sticker folder
 //   • Create new tab: run VisionKit subject segmentation on the current image,
-//     pick an instance, adjust outline, bake to PNG, save to library
+//     pick an instance, then either put it on the photo, over itself, as a layer
+//     (cutoutLayer.js), or adjust its outline, bake it to a PNG and save that to
+//     the library
 //
-// This component intentionally does NOT add layers to the editor canvas —
-// consumption happens in the Text tool's layer system.
+// The library's stickers become layers in the Text tool, not here.
 //
 // What is segmented is a picture of what is on screen: `renderInput` (the
 // tool's hook, useStickerTool) draws the selection, or without one the photo as
-// cropped, and `ready` says the photo is there to draw.
+// cropped, and `ready` says the photo is there to draw. `picture` is the hook's
+// too: with another photo, or the same one turned, what was found is let go of.
+//
+// A subject that goes on the photo is as the photo is seen: `lut` is the edit's LUT
+// now ({ id, strength }, or null), `grader` useLutTool's. `onPlace(cut, button)`
+// puts it there: { dataUrl, natural, anchor, scale, name } (cutoutLayer.cutoutNode),
+// and the button it was asked with.
 
-export default function StickerPanel({ sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready }) {
+export default function StickerPanel({
+  sourcePath, sourceLabel, pushToast, region, onClearRegion, renderInput, cropped, ready, picture, lut, grader, onPlace,
+}) {
   const { t } = useTranslation("sticker");
   const [stickers, setStickers] = useState([]);
   const [highlightId, setHighlightId] = useState(null);
@@ -57,6 +67,7 @@ export default function StickerPanel({ sourcePath, sourceLabel, pushToast, regio
     <div className="flex flex-1 min-h-0 flex-col">
       <div className="flex-1 overflow-y-auto pt-3">
         <CreateNew
+          key={picture}
           sourcePath={sourcePath}
           sourceLabel={sourceLabel}
           onSaved={handleSaved}
@@ -66,6 +77,9 @@ export default function StickerPanel({ sourcePath, sourceLabel, pushToast, regio
           renderInput={renderInput}
           cropped={cropped}
           ready={ready}
+          lut={lut}
+          grader={grader}
+          onPlace={onPlace}
         />
         <Library
           stickers={stickers}
@@ -209,9 +223,12 @@ const checkOutline = (value) => {
   return outline ? { ...DEFAULT_OUTLINE, ...outline } : undefined;
 };
 
-function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClearRegion, renderInput, cropped, ready }) {
+function CreateNew({
+  sourcePath, sourceLabel, onSaved, pushToast, region, onClearRegion, renderInput, cropped, ready, lut, grader, onPlace,
+}) {
   const { t } = useTranslation("sticker");
-  const [phase, setPhase] = useState("idle"); // idle | detecting | preview | saving
+  const [phase, setPhase] = useState("idle"); // idle | detecting | preview | placing | saving
+  const busy = phase === "placing" || phase === "saving";
   const [, setScratchDir] = useState(null);
   const [instances, setInstances] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -220,6 +237,11 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
   const [name, setName] = useState("");
   const [error, setError] = useState(null);
   const previousScratchRef = useRef(null);
+  // What the instances were found in (renderInput's), for where they are on the photo.
+  const lookedAtRef = useRef(null);
+  const placeRef = useRef(null);
+  const lutRef = useRef(null);
+  lutRef.current = lut;
 
   // When detection produces instances, prefill the name with the source stem
   // (no extension) — but only if the user hasn't typed one yet.
@@ -274,6 +296,8 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
         if (result.scratchDir) api.stickerCleanupScratch(result.scratchDir);
         return;
       }
+      const { source, geometry, plan } = input;
+      lookedAtRef.current = { source, geometry, plan };
       previousScratchRef.current = result.scratchDir;
       setScratchDir(result.scratchDir);
       setInstances(result.instances || []);
@@ -292,6 +316,31 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
       setError(err instanceof Error ? err.message : String(err));
       setPhase("idle");
     }
+  }
+
+  // The subject chosen as a layer on the photo, over itself. Its pixels are made first, which
+  // takes a while; it is graded as the photo is by then, so once more where the photo's LUT
+  // was undone meanwhile.
+  async function handlePlace() {
+    const instance = instances[activeIdx];
+    if (!instance || busy) return;
+    setPhase("placing");
+    setError(null);
+    try {
+      let cut;
+      let gradedBy;
+      do {
+        gradedBy = lutRef.current;
+        cut = await cutoutPixels({ ...lookedAtRef.current, instance, grade: grader(gradedBy) });
+        if (!aliveRef.current) return;
+      } while (!lutEquals(gradedBy, lutRef.current));
+      onPlace({ ...cut, name: name.trim() || t("cutoutName") }, placeRef.current);
+    } catch (err) {
+      if (!aliveRef.current) return; // its PNG went with the panel
+      console.error("[StickerPanel] placing failed", err);
+      setError(t("placeFailed"));
+    }
+    setPhase("preview");
   }
 
   async function handleSave() {
@@ -451,15 +500,28 @@ function CreateNew({ sourcePath, sourceLabel, onSaved, pushToast, region, onClea
           <button
             type="button"
             onClick={handleReset}
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted2 hover:bg-hover hover:text-text"
+            disabled={busy}
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-muted2 hover:bg-hover hover:text-text disabled:opacity-60"
           >
             <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          {/* Not `disabled`: from the keys, the focus stays on it until it is handed on. */}
+          <button
+            ref={placeRef}
+            type="button"
+            data-testid="place-cutout"
+            onClick={handlePlace}
+            aria-disabled={busy || undefined}
+            className="ml-auto flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-app px-3 text-[11px] text-text transition-colors hover:border-border hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-60"
+          >
+            {phase === "placing" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {phase === "placing" ? t("placing") : t("placeOnPhoto")}
           </button>
           <button
             type="button"
             onClick={handleSave}
-            disabled={phase === "saving"}
-            className="ml-auto flex h-7 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
+            disabled={busy}
+            className="flex h-7 items-center gap-1.5 rounded-md bg-[rgb(var(--accent-color))] px-3 text-[11px] font-medium text-accentInk transition-all hover:brightness-110 disabled:opacity-60"
           >
             {phase === "saving" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             {phase === "saving" ? t("saving") : t("saveSticker")}

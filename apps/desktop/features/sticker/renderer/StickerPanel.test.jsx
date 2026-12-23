@@ -15,7 +15,14 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
 vi.mock("../../../src/api", () => ({ default: api }));
-vi.mock("../../../src/ui", () => ({ SliderRow: () => null, TextInput: () => null }));
+// What is typed in a field, by its placeholder.
+const fields = vi.hoisted(() => ({}));
+vi.mock("../../../src/ui", () => ({
+  SliderRow: () => null,
+  TextInput: ({ placeholder, onChange }) => { fields[placeholder] = onChange; return null; },
+}));
+const cutout = vi.hoisted(() => ({ cutoutPixels: null }));
+vi.mock("./cutoutLayer", () => ({ cutoutPixels: (...args) => cutout.cutoutPixels(...args) }));
 vi.mock("../../../src/components/collage/ColorPickerPopover", () => ({ default: () => null }));
 vi.mock("../../../src/hooks/usePref", () => ({ usePref: (key, fallback) => [fallback, () => {}] }));
 
@@ -46,7 +53,7 @@ function stubDocument() {
   Object.assign(document, {
     createElement: (tag) => new FakeNode(tag.toUpperCase(), document),
     createElementNS: (ns, tag) => new FakeNode(tag, document),
-    createTextNode: (data) => ({ nodeType: 3, data }),
+    createTextNode: (data) => ({ nodeType: 3, data, set nodeValue(text) { this.data = text; } }),
   });
   vi.stubGlobal("document", document);
   vi.stubGlobal("window", { document, addEventListener: () => {}, removeEventListener: () => {}, HTMLIFrameElement: class {} });
@@ -217,6 +224,152 @@ describe("leaving the panel during a detection", () => {
     await show();
     await detect();
     await hide();
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+  });
+});
+
+describe("putting a found subject on the photo", () => {
+  const LUT = { id: "teal", strength: 0.6 };
+  const CUT = { dataUrl: "data:image/png;base64,AQID", natural: { w: 9, h: 9 }, anchor: { u: 0.4, v: 0.5 }, scale: 0.2 };
+  const LOOKED_AT = { source: { name: "the photo" }, geometry: { angle: 2 }, plan: { ops: [] } };
+  const TWO = { ...FOUND, instances: [...FOUND.instances, { index: 2, absolutePath: "/tmp/afterframe-sticker-1/instance_1.png", width: 5, height: 5 }] };
+  const grader = ({ id, strength }) => `${id} at ${strength}`;
+  let onPlace;
+  let props;
+  beforeEach(() => {
+    renderInput.mockImplementation(async () => ({ pngBytes: PNG, ...LOOKED_AT }));
+    cutout.cutoutPixels = vi.fn(async () => CUT);
+    onPlace = vi.fn();
+    props = { onPlace, grader, lut: LUT, picture: 1 };
+  });
+
+  const buttonOf = (label) => all(container).find((node) => node.nodeName === "BUTTON" && textOf(node) === label);
+  const placeButton = () => all(container).find((node) => node.attributes["data-testid"] === "place-cutout");
+  const place = () => act(async () => { propsOf(placeButton()).onClick(); });
+  const isOff = (button) => "disabled" in button.attributes;
+
+  it("gives what was cut of the one that is chosen, graded by the photo's LUT, under its name, and leaves the library alone", async () => {
+    api.stickerDetect = vi.fn(async () => TWO);
+    api.stickerSave = vi.fn();
+    await show(props);
+    await detect();
+    const cells = all(all(container).find((node) => node.attributes["data-testid"] === "detected-sticker-grid")).filter((node) => node.nodeName === "BUTTON");
+    await act(async () => propsOf(cells[1]).onClick());
+    await act(async () => fields.stickerName(" tabby "));
+    await place();
+    expect(cutout.cutoutPixels.mock.calls).toEqual([[{ ...LOOKED_AT, instance: TWO.instances[1], grade: "teal at 0.6" }]]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "tabby" }, placeButton()]]);
+    expect(api.stickerSave).not.toHaveBeenCalled();
+  });
+
+  it("calls it what the panel does, and where that was cleared by what it is", async () => {
+    await show(props);
+    await detect();
+    await place();
+    await act(async () => fields.stickerName(" "));
+    await place();
+    expect(onPlace.mock.calls.map(([{ name }]) => name)).toEqual(["cat", "cutoutName"]);
+  });
+
+  it("says it is at it, and does nothing else meanwhile", async () => {
+    const cutting = waiting();
+    cutout.cutoutPixels = vi.fn(() => cutting.promise);
+    await show(props);
+    await detect();
+    const button = placeButton();
+    expect(textOf(button)).toBe("placeOnPhoto");
+    await place();
+    expect(textOf(button)).toBe("placing");
+    // From the keys the focus is on it, and stays: it is off by its aria-disabled alone.
+    expect(button.attributes).toMatchObject({ "aria-disabled": "true" });
+    expect(isOff(button)).toBe(false);
+    expect(isOff(buttonOf("saveSticker"))).toBe(true);
+    expect(isOff(all(container).filter((node) => node.nodeName === "BUTTON" && textOf(node) === "").at(-1))).toBe(true); // Reset
+    await place();
+    expect(cutout.cutoutPixels).toHaveBeenCalledTimes(1);
+    await act(async () => cutting.resolve(CUT));
+    expect(onPlace).toHaveBeenCalledTimes(1);
+  });
+
+  it("is cut again where the photo's LUT was undone meanwhile", async () => {
+    const [first, second] = [waiting(), waiting()];
+    cutout.cutoutPixels = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await show(props);
+    await detect();
+    await place();
+    await show({ ...props, lut: { ...LUT } }); // the same one
+    await show({ ...props, lut: { ...LUT, strength: 1 } });
+    await act(async () => first.resolve({ ...CUT, dataUrl: "data:before" }));
+    expect(onPlace).not.toHaveBeenCalled();
+    await act(async () => second.resolve(CUT));
+    expect(cutout.cutoutPixels.mock.calls.map(([{ grade }]) => grade)).toEqual(["teal at 0.6", "teal at 1"]);
+    expect(onPlace.mock.calls).toEqual([[{ ...CUT, name: "cat" }, placeButton()]]);
+  });
+
+  it("says that it could not, and can be asked again", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    cutout.cutoutPixels = vi.fn().mockRejectedValueOnce(new Error("no table"));
+    await show(props);
+    await detect();
+    await place();
+    expect(shown()).toContain("placeFailed");
+    expect(said).toHaveBeenCalledTimes(1);
+    said.mockRestore();
+    expect(onPlace).not.toHaveBeenCalled();
+    cutout.cutoutPixels = vi.fn(async () => CUT);
+    await place();
+    expect(shown()).not.toContain("placeFailed");
+    expect(onPlace).toHaveBeenCalledTimes(1);
+  });
+
+  // The tool left, or its photo another one: `after` is what is on screen by then.
+  const ends = {
+    "the tool was left": () => hide(),
+    "it is another picture": () => show({ ...props, picture: 2 }),
+  };
+  for (const [what, end] of Object.entries(ends)) {
+    it(`does nothing once ${what}, whether it could be cut or not`, async () => {
+      for (const how of ["resolve", "reject"]) {
+        const said = vi.spyOn(console, "error").mockImplementation(() => {});
+        const cutting = waiting();
+        cutout.cutoutPixels = vi.fn(() => cutting.promise);
+        await show(props);
+        await detect();
+        await place();
+        await end();
+        await act(async () => cutting[how](how === "resolve" ? CUT : new Error("the PNG is gone")));
+        expect(onPlace).not.toHaveBeenCalled();
+        expect(shown()).not.toContain("placeFailed");
+        expect(said).not.toHaveBeenCalled();
+        said.mockRestore();
+        await hide();
+      }
+    });
+  }
+});
+
+describe("another picture", () => {
+  it("lets go of what was found in the one before, and of its folder, and detects anew", async () => {
+    await show({ picture: 1 });
+    await detect();
+    await show({ picture: 1, cropped: true }); // another crop box is the same picture
+    expect(shown()).toContain("detected");
+    await show({ picture: 2 });
+    expect(shown()).not.toContain("detected");
+    expect(detectButton()).toBeTruthy();
+    expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
+    await detect();
+    expect(shown()).toContain("detected");
+  });
+
+  it("is not looked at by a detection of the one before that comes back late", async () => {
+    const looking = waiting();
+    api.stickerDetect = vi.fn(() => looking.promise);
+    await show({ picture: 1 });
+    await detect();
+    await show({ picture: 2 });
+    await act(async () => looking.resolve(FOUND));
+    expect(shown()).not.toContain("detected");
     expect(api.stickerCleanupScratch.mock.calls).toEqual([[FOUND.scratchDir]]);
   });
 });

@@ -239,6 +239,13 @@ describe("the region's plan", () => {
       }
     }
   });
+
+  it("is as long as it is asked for, 4096 px where nobody says", () => {
+    const s1 = { w: 8256, h: 5504 };
+    const whole = geometry({ normalizedCrop: null });
+    expect(regionPlanOf({ geometry: whole, s1 }).size).toEqual({ w: 4096, h: 2731 });
+    expect(regionPlanOf({ geometry: whole, s1, maxEdge: Infinity }).size).toEqual(s1);
+  });
 });
 
 describe("drawing the region", () => {
@@ -267,7 +274,7 @@ describe("drawing the region", () => {
     expect(canvas.context).toMatchObject({ imageSmoothingEnabled: true, imageSmoothingQuality: "high" });
   });
 
-  it("gives the PNG's bytes and size, the photo decoded first, and lets the canvas go", async () => {
+  it("gives the PNG's bytes, its size and its plan, the photo decoded first, and lets the canvas go", async () => {
     const order = [];
     photo.decode.mockImplementation(async () => { order.push("decode"); });
     encoder.encodeCanvas = vi.fn(async (canvas, type) => {
@@ -280,7 +287,8 @@ describe("drawing the region", () => {
     const { size } = planRegion({ geometry: rotated, region: REGIONS[0], s1: { w: 1000, h: 800 } });
     const input = await photoRegionPng(photo, { geometry: rotated, region: REGIONS[0] });
     expect(order).toEqual(["decode", "encode"]);
-    expect(input).toEqual({ pngBytes: expect.any(ArrayBuffer), width: size.w, height: size.h });
+    const plan = regionPlanOf({ geometry: rotated, region: REGIONS[0], s1: { w: 1000, h: 800 } });
+    expect(input).toEqual({ pngBytes: expect.any(ArrayBuffer), width: size.w, height: size.h, plan });
     expect(canvases).toHaveLength(1);
     expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
   });
