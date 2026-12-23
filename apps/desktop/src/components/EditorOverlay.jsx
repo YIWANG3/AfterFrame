@@ -1406,7 +1406,7 @@ export default function EditorOverlay({
   // What the test api's methods read (editorTestApi.js), this render's: none in the product.
   const testBagRef = useRef(null);
   testBagRef.current = testHooks() && {
-    executeSaveRef, previewSource, resetItemRef: { current: editBegun ? openingKey : undefined }, itemKey: openingKey, baseSnapshotRef, sourceImageRef,
+    executeSaveRef, previewSource, editBegun, itemKey: openingKey, baseSnapshotRef, sourceImageRef,
     addTextLayer, commitLayers, depthAdopting, layers, tool, setTool, panel, t, layersLocked,
     // As the rail switches tools (declared further down, called later).
     selectTool: (key) => selectTool(key),
@@ -1430,7 +1430,7 @@ export default function EditorOverlay({
     layerCanvasRef, layerCompositor, layerNodes, layersFailed: placingFailed,
     docFramed: showsFrame("artboard", outputCanvasOf(editorState.canvas, editLayout)),
     splitToolRef, splitDestRef, splitExportingRef, splitExportRef,
-    splitBox, splitPicture, saveBasePath: originPath,
+    splitBox, splitPicture, originPath,
     splitDecodesBlocks: () => !!splitBlockDecoder(),
     layersPanel: { open: layersPanel === "open", shown: layersShown },
     setLayersPanel: (value) => {

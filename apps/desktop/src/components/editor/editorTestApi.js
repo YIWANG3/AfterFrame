@@ -708,7 +708,7 @@ export function createEditorTestApi(latest, hooks) {
     // 2026-09-17). And reset for this photo: a reopened editor still holds
     // the last session's preview and snapshot until its picture is decided
     // (a RAW's HD, seconds on an Intel Mac), and an edit made then is wiped.
-    getEditReady: (h) => h.resetItemRef.current === h.itemKey && !!h.previewSource && !!h.baseSnapshotRef.current,
+    getEditReady: (h) => h.editBegun && !!h.previewSource && !!h.baseSnapshotRef.current,
     sampleSourcePixel: (h, fx = 0.5, fy = 0.5) => {
       const source = h.sourceImageRef.current;
       const { width, height } = getSourceDimensions(source);
@@ -1192,7 +1192,7 @@ export function createEditorTestApi(latest, hooks) {
         } : null,
         custom: st.custom,
         outputDir: dest.outputDir, subfolder: dest.subfolder,
-        resolvedOutputDir: resolveSplitOutputDir(h.saveBasePath, dest.outputDir, dest.subfolder),
+        resolvedOutputDir: resolveSplitOutputDir(h.originPath, dest.outputDir, dest.subfolder),
         exporting: h.splitExportingRef.current,
       };
     },
