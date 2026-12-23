@@ -7,7 +7,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const { writeJsonAtomic } = require("../../../electron/settingsStore");
-const { jobStatusHandler } = require("../../../electron/ipc/guard");
+const { withCatalog, jobStatusHandler } = require("../../../electron/ipc/guard");
 
 function register({
   app,
@@ -29,7 +29,14 @@ function register({
     }
   }
 
-  ipcMain.handle("workspace:ai-repaint-status", jobStatusHandler({ getCatalogState, latestJobStatus, formatJobStatus }, "ai_repaint"));
+  // One job, for who follows it: rejects when the sidecar fails, as "not
+  // known" is no answer to "is it over" (ask again), and an empty status is
+  // that there is no such job. Without an id, the latest one.
+  const latestRepaint = jobStatusHandler({ getCatalogState, latestJobStatus, formatJobStatus }, "ai_repaint");
+  ipcMain.handle("workspace:ai-repaint-status", withCatalog(getCatalogState, () => formatJobStatus(null), async (_event, { jobId } = {}) => {
+    if (!jobId) return latestRepaint();
+    return formatJobStatus(await commands.getJob(jobId));
+  }));
 
   ipcMain.handle("workspace:ai-repaint-start", (_event, options) => startAiRepaintTask(options));
 

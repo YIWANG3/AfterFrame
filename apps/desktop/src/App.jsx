@@ -12,6 +12,7 @@ import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 // URL fragment) instead of the raw URL in toasts.
 const toastPathLabel = (savePath) =>
   (api.capabilities.web ? decodeURIComponent(fileName(savePath)) : savePath);
+import { dockedJobs } from "./hooks/useJobs";
 import useWorkspace, { INSPECTOR_WIDTH_RANGE, SIDEBAR_WIDTH_RANGE } from "./hooks/useWorkspace";
 import api from "./api";
 import { registerRenderBridge } from "./agent/renderBridge";
@@ -158,6 +159,8 @@ export default function App() {
   // which App owns (openDiscoverTarget, defined further down).
   const showMissingRef = useRef(null);
   const editorOpenRef = useRef(false);
+  // The repaint whose end the open editor's AI Repaint panel tells (useRepaintJob).
+  const followedRepaintRef = useRef(null);
   const [regularSize, setRegularSize] = usePref("gallery.thumbSize", 180, intIn(120, 300));
   const [smallSize, setSmallSize] = useState(null);
   const thumbSize = smallSize ?? regularSize;
@@ -870,9 +873,9 @@ export default function App() {
         ttl: 15_000,
         tone: "error",
       });
-    } else if (fin.status === "failed" && fin.jobType !== "ai_repaint") {
-      // Generic failure surfacing for the other job types (the editor handles
-      // ai_repaint errors inline).
+    } else if (fin.status === "failed" && fin.jobId !== followedRepaintRef.current) {
+      // Generic failure surfacing for the other job types, and for a repaint
+      // no open panel tells the end of: an agent's, or one whose editor was closed.
       pushToast?.({
         title: t("jobTypeFailed", { job: tNav(`activity.jobs.${fin.jobType}`, fin.jobType) }),
         message: fin.error || t("jobFailed"),
@@ -2451,7 +2454,7 @@ export default function App() {
       {/* Single bottom-right surface: running-job cards stacked above
           transient toasts — no overlap between the two. */}
       <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2" style={{ zIndex: Z.toast }}>
-        <JobDock inline jobs={workspace.jobs} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
+        <JobDock inline jobs={dockedJobs(workspace.jobs, (editorOpening.editing?.source ?? editorItem)?.asset_id)} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
       </div>
@@ -2607,6 +2610,9 @@ export default function App() {
         sourceCollectionId={editorSourceId}
         onAddToCollection={workspace.addToCollection}
         catalogKey={activeCatalogPath}
+        followedRepaint={followedRepaintRef}
+        onRepaintStarted={({ jobId }) => workspace.pokeJobs({ jobId, jobType: "ai_repaint" })}
+        repaintingAssetId={workspace.jobs.find((job) => job.jobType === "ai_repaint")?.origin?.assetId ?? null}
         onClose={() => setEditorItem(null)}
         pushToast={pushToast}
         onSaveComplete={async (savePath, notice) => {

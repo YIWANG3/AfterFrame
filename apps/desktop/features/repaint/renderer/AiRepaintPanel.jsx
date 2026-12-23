@@ -1,16 +1,14 @@
 import api from "../../../src/api";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlignJustify,
   ChevronDown,
-  Columns2,
   ImagePlus,
   KeyRound,
   Loader2,
   Pencil,
   Plus,
-  Rows2,
   StretchHorizontal,
   Trash2,
   X,
@@ -20,6 +18,9 @@ import { ProviderModal } from "./providers";
 import {
   activateProvider, modelsFor, removeProvider, saveProvider, selectModel, useRepaintPanelProviders,
 } from "./preferences";
+import RepaintVersions from "./RepaintVersions";
+import { useRepaintJob } from "./useRepaintJob";
+import { versionRows } from "./versionRows";
 import { Button, Checkbox, Modal, Select, SliderRow, TextArea, TextInput } from "../../../src/ui";
 import cx from "../../../src/ui/cx";
 import { fileName, localFileUrl } from "../../../src/utils/format";
@@ -36,25 +37,6 @@ const REFERENCE_PROMPT =
   "Re-grade this photograph so that its colour palette, tonal contrast, white balance, saturation, film grain " +
   "and overall mood match the reference image(s). Keep it a realistic photograph and keep its composition, " +
   "subjects, geometry and details exactly as they are; change only colour and tone.";
-
-// A small picture of a result or an earlier version, so the list says what
-// each one looks like, not only when it was made. Versions use the catalog's
-// 512 px preview; a fresh result its file. A picture that will not load
-// (folder no longer allowed, file gone) leaves an empty tile.
-function VersionThumb({ src }) {
-  if (!src) return null;
-  return (
-    <span className="flex h-7 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-app/80">
-      <img
-        src={localFileUrl(src)}
-        alt=""
-        className="h-full w-full object-cover"
-        data-testid="repaint-version-thumb"
-        onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
-      />
-    </span>
-  );
-}
 
 const ASPECT_OPTIONS = [
   { value: "auto", label: "Auto" },
@@ -221,31 +203,6 @@ function StyleRow({ style, active, onSelect, onEdit, onDelete }) {
   );
 }
 
-// The pair of compare buttons a result and a history entry carry: side by
-// side, one above the other. The one whose layout is showing is lit and
-// closes the compare; the other opens it (or switches the layout).
-function CompareButtons({ afterPath, compareState, onCompareChange, t }) {
-  const comparing = compareState?.afterPath === afterPath;
-  const layouts = [
-    { layout: "side", icon: Columns2, on: comparing && compareState?.layout !== "stack", title: t("compareSide") },
-    { layout: "stack", icon: Rows2, on: comparing && compareState?.layout === "stack", title: t("compareTopBottom") },
-  ];
-  return layouts.map(({ layout, icon: Icon, on, title }) => (
-    <button
-      key={layout}
-      type="button"
-      className={cx(
-        "flex h-5 w-5 items-center justify-center rounded transition-colors",
-        on ? "text-[rgb(var(--accent-color))]" : "text-muted2 opacity-0 group-hover:opacity-100 hover:text-text",
-      )}
-      onClick={() => onCompareChange?.(on ? null : { afterPath, layout })}
-      title={on ? t("exitCompare") : title}
-    >
-      <Icon className="h-3 w-3" />
-    </button>
-  ));
-}
-
 function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
   const { t } = useTranslation("repaint");
   return (
@@ -282,17 +239,27 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
   );
 }
 
-// `inputPath` is what is sent: the photo's file, or the copy of it as it was
-// while the editor overwrites that file. `sourcePath` goes on naming the photo.
-// `targetCollectionId` is the folder the result should join (the editor was
-// opened from it and its box is ticked). The job adds it there, not the panel:
-// a repaint can finish after the editor is closed.
+/**
+ * @param {object} props
+ *   inputPath: what is sent, a picture file of the version in use (of a RAW its
+ *     render, of a photo that is being overwritten the copy as it was); null
+ *     while there is none
+ *   outputBasePath, originAssetId: the photo's own file and its id, whichever
+ *     version is in use: the repaint is a version of it and goes beside it
+ *   historyPath: the photo whose repaints are listed
+ *   versions: what the edit has of the photo, the original first (versionRows.js)
+ *   onUse, compareState, onCompareChange: RepaintVersions's
+ *   onStarted, onResult, followed: useRepaintJob's
+ *   folder, addToFolder, onAddToFolderChange: the folder the editor was opened
+ *     from and whether its box is ticked; targetCollectionId: the one the
+ *     result should join. The job adds it there, not the panel: a repaint can
+ *     finish after the editor is closed
+ */
 export default function AiRepaintPanel({
-  sourcePath, inputPath, outputBasePath, onCompareChange, compareState, onRepaintComplete,
-  folder, addToFolder, onAddToFolderChange, targetCollectionId,
+  inputPath, outputBasePath, historyPath = outputBasePath, originAssetId, versions = [], onUse, onCompareChange, compareState,
+  onStarted, onResult, followed, folder, addToFolder, onAddToFolderChange, targetCollectionId,
 }) {
   const { t } = useTranslation("repaint");
-  const repaintPollRef = useRef(null);
   const providers = useRepaintPanelProviders();
   const prefs = providers?.prefs;
   const providerInstances = prefs?.providers || [];
@@ -319,10 +286,9 @@ export default function AiRepaintPanel({
   const [refPaths, setRefPaths] = useState([]);
   const [compactStyles, setCompactStyles] = usePref("repaint.compactStyles", false, bool);
   const [collapsedSections, setCollapsedSections] = useState(new Set());
-  const [generateStatus, setGenerateStatus] = useState({ running: false, status: null, error: null });
-  const [results, setResults] = useState([]);
-  const [repaintHistory, setRepaintHistory] = useState([]);
-  const [expandedHistoryId, setExpandedHistoryId] = useState(null);
+  const [repaints, setRepaints] = useState([]);
+  const [timesListed, listAgain] = useReducer((times) => times + 1, 0);
+  const job = useRepaintJob({ originAssetId, followed, onStarted, onResult, onEnd: listAgain });
   const selectedStyle = useMemo(
     () => styles?.find((entry) => entry.id === selectedStyleId) || null,
     [styles, selectedStyleId],
@@ -359,20 +325,13 @@ export default function AiRepaintPanel({
   }
 
   useEffect(() => {
-    if (!sourcePath) return;
-    void (async () => {
-      const history = await api.listRepaintHistory(sourcePath);
-      if (Array.isArray(history)) setRepaintHistory(history);
-    })();
-  }, [sourcePath]);
-
-  function refreshHistory() {
-    if (!sourcePath) return;
-    void (async () => {
-      const history = await api.listRepaintHistory(sourcePath);
-      if (Array.isArray(history)) setRepaintHistory(history);
-    })();
-  }
+    let live = true;
+    api.listRepaintHistory(historyPath).then((rows) => {
+      if (live) setRepaints(rows);
+    }, () => { /* not known now: what is listed stays */ });
+    return () => { live = false; };
+  }, [historyPath, timesListed]);
+  const rows = useMemo(() => versionRows(versions, repaints), [versions, repaints]);
 
   function persistStyles(nextStyles) {
     void api.saveAiStyles(nextStyles);
@@ -468,72 +427,26 @@ export default function AiRepaintPanel({
       }
       return;
     }
-    if (!sourcePath) return;
-    void (async () => {
-      const task = await api.startAiRepaint({
-        provider: activeProviderId,
-        providerType: activeInstance.type,
-        sourcePath: inputPath || sourcePath,
-        // RAW sources are edited from the preview, but the repaint output should
-        // land next to the original file, not in the catalog previews dir.
-        outputBasePath: outputBasePath || sourcePath,
-        prompt: isUpscaleModel ? "" : effectivePrompt,
-        aspectRatio: aspectRatio === "auto" ? null : aspectRatio,
-        resolution,
-        temperature,
-        model: activeModelId || null,
-        collectionId: targetCollectionId || null,
-        referencePaths: isUpscaleModel ? [] : refPaths,
-      });
-      setGenerateStatus({
-        running: Boolean(task?.running),
-        status: task?.status || null,
-        error: task?.error || null,
-      });
-    })();
+    void job.start({
+      provider: activeProviderId,
+      providerType: activeInstance.type,
+      sourcePath: inputPath,
+      outputBasePath,
+      prompt: isUpscaleModel ? "" : effectivePrompt,
+      aspectRatio: aspectRatio === "auto" ? null : aspectRatio,
+      resolution,
+      temperature,
+      model: activeModelId || null,
+      collectionId: targetCollectionId || null,
+      referencePaths: isUpscaleModel ? [] : refPaths,
+    });
   }
 
-  // Effect event: the poll is (re)armed by generateStatus.running only, but
-  // must report through whatever onRepaintComplete the parent holds now.
-  const onRepaintFinished = useEffectEvent((outputPath) => {
-    onRepaintComplete?.(outputPath);
-    refreshHistory();
-  });
-  useEffect(() => {
-    if (!generateStatus.running) {
-      if (repaintPollRef.current) {
-        clearInterval(repaintPollRef.current);
-        repaintPollRef.current = null;
-      }
-      return undefined;
-    }
-    repaintPollRef.current = window.setInterval(async () => {
-      const task = await api.getAiRepaintStatus();
-      setGenerateStatus({
-        running: Boolean(task?.running),
-        status: task?.status || null,
-        error: task?.error || null,
-      });
-      if (!task?.running && repaintPollRef.current) {
-        clearInterval(repaintPollRef.current);
-        repaintPollRef.current = null;
-        const outputPath = task?.result?.output_path;
-        if (task?.status === "succeeded" && outputPath) {
-          setResults((prev) => [
-            { path: outputPath, timestamp: Date.now(), prompt: task.result.prompt || "" },
-            ...prev,
-          ]);
-          onRepaintFinished(outputPath);
-        }
-      }
-    }, 1500);
-    return () => {
-      if (repaintPollRef.current) {
-        clearInterval(repaintPollRef.current);
-        repaintPollRef.current = null;
-      }
-    };
-  }, [generateStatus.running]);
+  // A repaint of this photo, whoever started it: one more is not begun.
+  const generating = job.starting || job.whose === "here" || job.whose === "photo";
+  // A RAW is open for a while before there is a picture of it to send.
+  const cantGenerate = generating || checkingKey || !inputPath;
+  const runningElsewhere = job.whose === "photo" ? t("photoRepainting") : job.whose === "other" ? t("otherRepainting") : null;
 
   if (!prefs) return null;
 
@@ -784,70 +697,9 @@ export default function AiRepaintPanel({
           </div>
         </CollapsibleSection>
 
-        {results.length > 0 ? (
-          <CollapsibleSection label={t("results")} border="border-t" collapsed={collapsedSections.has("results")} onToggle={() => toggleSection("results")}>
-            <div className="space-y-1">
-              {results.map((r) => {
-                const name = fileName(r.path);
-                const isComparing = compareState?.afterPath === r.path;
-                return (
-                  <div
-                    key={r.path}
-                    className={cx(
-                      "group flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] transition-colors",
-                      isComparing ? "bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]" : "text-muted hover:bg-hover hover:text-text",
-                    )}
-                  >
-                    <VersionThumb src={r.path} />
-                    <span className="min-w-0 flex-1 truncate" title={r.path}>{name}</span>
-                    <CompareButtons afterPath={r.path} compareState={compareState} onCompareChange={onCompareChange} t={t} />
-                  </div>
-                );
-              })}
-            </div>
-          </CollapsibleSection>
-        ) : null}
-
-        {repaintHistory.length > 0 ? (
+        {rows.some((row) => row.via) ? (
           <CollapsibleSection label={t("versions")} border="border-t" collapsed={collapsedSections.has("versions")} onToggle={() => toggleSection("versions")}>
-            <div className="space-y-0.5">
-              {repaintHistory.map((h) => {
-                const name = fileName(h.output_path);
-                const isComparing = compareState?.afterPath === h.output_path;
-                const isExpanded = expandedHistoryId === h.asset_id;
-                return (
-                  <div key={h.asset_id}>
-                    <div
-                      className={cx(
-                        "group flex items-center gap-2 rounded-md px-2 py-1.5 text-[11px] transition-colors",
-                        isComparing ? "bg-[rgb(var(--accent-color)/0.12)] text-[rgb(var(--accent-color))]" : "text-muted hover:bg-hover hover:text-text",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        className="flex h-4 w-4 shrink-0 items-center justify-center text-muted2"
-                        onClick={() => setExpandedHistoryId(isExpanded ? null : h.asset_id)}
-                      >
-                        <ChevronDown className={cx("h-3 w-3 transition-transform", !isExpanded && "-rotate-90")} />
-                      </button>
-                      <VersionThumb src={h.preview_path || h.output_path} />
-                      <span className="min-w-0 flex-1 truncate" title={h.output_path}>{name}</span>
-                      <CompareButtons afterPath={h.output_path} compareState={compareState} onCompareChange={onCompareChange} t={t} />
-                    </div>
-                    {isExpanded && (
-                      <div className="ml-6 mt-1 mb-1.5 space-y-1 rounded-md bg-app px-2.5 py-2 text-[11px] leading-5 text-muted">
-                        {h.prompt && <div><span className="text-muted2">{t("promptColon")} </span><span className="text-text">{h.prompt}</span></div>}
-                        {h.provider && <div><span className="text-muted2">{t("providerColon")} </span>{h.provider}{h.model ? ` / ${h.model}` : ""}</div>}
-                        {h.temperature != null && <div><span className="text-muted2">{t("temperatureColon")} </span>{h.temperature}</div>}
-                        {h.resolution && <div><span className="text-muted2">{t("resolutionColon")} </span>{h.resolution}</div>}
-                        {h.aspect_ratio && <div><span className="text-muted2">{t("aspectRatioColon")} </span>{h.aspect_ratio}</div>}
-                        {h.created_at && <div><span className="text-muted2">{t("createdColon")} </span>{new Date(h.created_at + "Z").toLocaleString()}</div>}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <RepaintVersions rows={rows} onUse={onUse} compareState={compareState} onCompareChange={onCompareChange} />
           </CollapsibleSection>
         ) : null}
 
@@ -868,28 +720,34 @@ export default function AiRepaintPanel({
             type="button"
             className={cx(
               "inline-flex h-8 items-center justify-center rounded-md px-3 py-0 text-[12px] font-medium transition-colors",
-              generateStatus.running
+              generating
                 ? "ai-generating-btn text-accentInk"
                 : providerConfigured && (isUpscaleModel || selectedStyle || customPrompt.trim() || hasReferences)
                   ? "bg-[rgb(var(--accent-color))] text-accentInk hover:brightness-110"
                   : "bg-[rgb(var(--accent-color)/0.18)] text-[rgb(var(--accent-color))]",
             )}
-            disabled={generateStatus.running || checkingKey}
-            onClick={queueApply}
+            // Not disabled: the keys' focus stays on it while the repaint runs.
+            aria-disabled={cantGenerate || undefined}
+            onClick={() => {
+              if (!cantGenerate) queueApply();
+            }}
           >
             <span className="inline-flex items-center gap-1.5">
-              {generateStatus.running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              {generateStatus.running ? t("generating") : t("generate")}
+              {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {generating ? t("generating") : t("generate")}
             </span>
           </button>
         </div>
-        {generateStatus.error ? (
+        {job.error != null ? (
           <div
+            role="alert"
             className="mt-1.5 line-clamp-2 cursor-default text-[11px] leading-4 text-rose-300/80"
-            title={generateStatus.error}
+            title={job.error || undefined}
           >
-            {generateStatus.error}
+            {job.error || t("failed")}
           </div>
+        ) : runningElsewhere ? (
+          <div role="status" className="mt-1.5 text-[11px] leading-4 text-muted2">{runningElsewhere}</div>
         ) : null}
       </div>
 

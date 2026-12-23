@@ -23,7 +23,7 @@ export default {
     // preferences and model listing are the host's rows (electron/ipc/ai.js):
     // the editor's text tool uses them too.
     ipc: [
-      ["getAiRepaintStatus", "workspace:ai-repaint-status", 0],
+      ["getAiRepaintStatus", "workspace:ai-repaint-status", 1],
       ["startAiRepaint", "workspace:ai-repaint-start", 1],
       ["pickRepaintRefs", "workspace:pick-repaint-refs", 0],
       ["listRepaintHistory", "workspace:list-repaint-history", 1],

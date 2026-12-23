@@ -213,7 +213,22 @@ def _gemini_response_parts(payload: dict) -> list[dict]:
     return candidates[0].get("content", {}).get("parts", [])
 
 
+def _require_picture(image_bytes: bytes) -> None:
+    """A provider can answer with what is no picture: an error page where the
+    link to one led, a download that was cut off. Such an answer is an error,
+    not a version of the photo. Decoded to its end, as the start of a file
+    that was cut off is that of a whole one."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as picture:
+            picture.load()
+    except Exception as error:  # Pillow has an exception of its own for each format
+        raise RuntimeError("The provider's answer is not a picture that can be read.") from error
+
+
 def _write_output_bytes(target: Path, image_bytes: bytes, mime_type: str) -> Path:
+    _require_picture(image_bytes)
     resolved = target
     if target.is_dir():
         resolved = target / f"ai-repaint-output{_image_ext_from_mime(mime_type)}"
@@ -378,6 +393,16 @@ def _gemini_generate(
 # this on the long edge (a few hundred KB each).
 REFERENCE_MAX_EDGE = 1536
 
+_ORIENTATION_TAG = 0x0112
+
+
+def _is_turned(picture) -> bool:
+    """Whether an open picture is stored turned or mirrored, by its tag."""
+    try:
+        return picture.getexif().get(_ORIENTATION_TAG) in range(2, 9)
+    except Exception:  # EXIF that can't be read is met with whatever its bytes led to
+        return False
+
 
 def _reference_image(path: Path) -> tuple[bytes, str]:
     """(bytes, mime) to send for a reference image: the file shrunk to
@@ -385,18 +410,21 @@ def _reference_image(path: Path) -> tuple[bytes, str]:
     Pillow cannot read it."""
     try:
         from PIL import Image, ImageOps
+
+        from .imaging import register_heif
     except ImportError:  # pragma: no cover - Pillow is a sidecar dependency
         return path.read_bytes(), _detect_mime_type(path)
+    register_heif()
     try:
         with Image.open(path) as opened:
-            upright = ImageOps.exif_transpose(opened) or opened
+            upright = ImageOps.exif_transpose(opened) if _is_turned(opened) else opened
             picture = upright.convert("RGB")
             picture.thumbnail((REFERENCE_MAX_EDGE, REFERENCE_MAX_EDGE))
             buffer = io.BytesIO()
             picture.save(buffer, format="JPEG", quality=90)
     except (OSError, ValueError):
-        # Not something Pillow reads (a HEIC without the plugin, say): the
-        # file goes as it is and the provider says what it makes of it.
+        # Not something Pillow reads: the file goes as it is and the provider
+        # says what it makes of it.
         return path.read_bytes(), mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     return buffer.getvalue(), "image/jpeg"
 
@@ -424,24 +452,43 @@ def _reference_data_url(path: Path) -> str:
 SOURCE_MAX_EDGE = 4096
 SOURCE_MAX_BYTES = 2_500_000
 SOURCE_FALLBACK_EDGE = 3072
+# The formats every provider reads, by Pillow's name for them (MPO: a JPEG with
+# a second picture behind the first, as phones and cameras write them), with
+# what each is sent as. By the file's bytes and not its name: a repaint is
+# named .png whatever the provider sent, and the next one is made of it.
+SENT_AS_IT_IS = {"JPEG": "image/jpeg", "MPO": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 
 
-def _source_image(path: Path) -> tuple[bytes, str]:
-    """(bytes, mime) to send for the photo being edited."""
+def _source_image(path: Path, *, every_pixel: bool = False) -> tuple[bytes, str]:
+    """(bytes, mime) to send for the photo being edited: upright, in a format
+    every provider reads (a HEIC is not in one), and within the limits above
+    unless it is to have `every_pixel`."""
     try:
         from PIL import Image, ImageOps
+
+        from .imaging import register_heif
+
+        register_heif()
         with Image.open(path) as opened:
-            if max(opened.size) <= SOURCE_MAX_EDGE and path.stat().st_size <= SOURCE_MAX_BYTES:
-                return path.read_bytes(), _detect_mime_type(path)
-            upright = ImageOps.exif_transpose(opened) or opened
+            fits = every_pixel or (max(opened.size) <= SOURCE_MAX_EDGE and path.stat().st_size <= SOURCE_MAX_BYTES)
+            # A provider that takes no notice of the orientation tag would
+            # answer with a repaint of the photo lying on its side.
+            turned = _is_turned(opened)
+            if fits and not turned and opened.format in SENT_AS_IT_IS:
+                return path.read_bytes(), SENT_AS_IT_IS[opened.format]
+            # A phone's Display P3 without its profile is seen as a paler sRGB.
+            # One of another colour model does not fit the RGB sent here.
+            profile = opened.info.get("icc_profile") if opened.mode in ("RGB", "RGBA") else None
+            upright = ImageOps.exif_transpose(opened) if turned else opened
             picture = upright.convert("RGB")
-            picture.thumbnail((SOURCE_MAX_EDGE, SOURCE_MAX_EDGE))
+            if not every_pixel:
+                picture.thumbnail((SOURCE_MAX_EDGE, SOURCE_MAX_EDGE))
             buffer = io.BytesIO()
-            picture.save(buffer, format="JPEG", quality=92)
-            if buffer.tell() > SOURCE_MAX_BYTES:
+            picture.save(buffer, format="JPEG", quality=92, icc_profile=profile)
+            if buffer.tell() > SOURCE_MAX_BYTES and not every_pixel:
                 picture.thumbnail((SOURCE_FALLBACK_EDGE, SOURCE_FALLBACK_EDGE))
                 buffer = io.BytesIO()
-                picture.save(buffer, format="JPEG", quality=90)
+                picture.save(buffer, format="JPEG", quality=90, icc_profile=profile)
     except (ImportError, OSError, ValueError):
         return path.read_bytes(), _detect_mime_type(path)
     return buffer.getvalue(), "image/jpeg"
@@ -579,8 +626,6 @@ def run_openai_repaint(
         raise ValueError("Missing OpenAI API key. Set OPENAI_API_KEY or pass --api-key.")
 
     sent_prompt, refs = _with_references(prompt, reference_paths)
-    image_bytes, mime_type = _source_image(input_path)
-
     # Build multipart/form-data request
     boundary = f"----FormBoundary{base64.b64encode(os.urandom(12)).decode()}"
     parts: list[bytes] = []
@@ -592,11 +637,14 @@ def run_openai_repaint(
             f"{value}\r\n".encode()
         )
 
-    def _add_file(name: str, filename: str, content: bytes, content_type: str) -> None:
+    def _add_image(path: Path, content: bytes, mime_type: str) -> None:
+        # Named by what is sent, which can be another format than the file: a
+        # server may go by the name.
+        filename = path.stem + _image_ext_from_mime(mime_type)
         parts.append(
             f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
-            f"Content-Type: {content_type}\r\n\r\n".encode()
+            f'Content-Disposition: form-data; name="image[]"; filename="{filename}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n".encode()
             + content
             + b"\r\n"
         )
@@ -605,10 +653,9 @@ def run_openai_repaint(
     _add_field("prompt", sent_prompt)
     # The edits endpoint takes several `image[]` parts; the first is the photo
     # the prompt's note calls "the first image", the rest are the references.
-    _add_file("image[]", input_path.name, image_bytes, mime_type)
+    _add_image(input_path, *_source_image(input_path))
     for ref in refs:
-        ref_bytes, ref_mime = _reference_image(ref)
-        _add_file("image[]", ref.name, ref_bytes, ref_mime)
+        _add_image(ref, *_reference_image(ref))
 
     size = _openai_size_from_resolution(aspect_ratio)
     _add_field("size", size)
@@ -771,7 +818,7 @@ def run_jimeng_repaint(
     req_key = model or DEFAULT_JIMENG_MODEL
     # The upscaler wants every pixel of the original; the others get the
     # photo within SOURCE_MAX_EDGE like every other provider.
-    image_bytes = input_path.read_bytes() if req_key == "jimeng_i2i_seed3_tilesr_cvtob" else _source_image(input_path)[0]
+    image_bytes = _source_image(input_path, every_pixel=req_key == "jimeng_i2i_seed3_tilesr_cvtob")[0]
     img_b64 = base64.b64encode(image_bytes).decode("utf-8")
     # The upscaler and the inpainter take exactly the images they take; only
     # the image-generation models accept more input images, so the references

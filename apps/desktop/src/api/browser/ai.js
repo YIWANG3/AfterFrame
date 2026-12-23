@@ -12,8 +12,11 @@ const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_GEMINI_MODEL = "gemini-3-pro-image-preview";
 const GEMINI_MODELS_WITH_IMAGE_SIZE = new Set(["gemini-3.1-flash-image-preview", "gemini-3-pro-image-preview"]);
 
-let repaintJob = null; // singleton, mirrors formatJobStatus fields the panel reads
-// History rows survive reloads via asset ids (blob URLs are session-scoped).
+// The repaint running now, or the last one: one at a time, as on the desktop.
+let repaintJob = null;
+// Every repaint of this session by its id, for who followed it to its end.
+const repaintJobs = new Map();
+// What each repaint of this session is of and was made with, the oldest first.
 const repaintHistory = [];
 
 async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRatio, imageSize }) {
@@ -45,11 +48,11 @@ async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRa
   throw new Error(`Gemini returned no image output: ${JSON.stringify(payload).slice(0, 500)}`);
 }
 
-async function runRepaint(opts) {
+async function runRepaint(job, opts) {
   const providerConfig = sessionTokens.get(opts.provider);
   if (!providerConfig?.token) throw new Error("No API token configured for provider.");
-  const source = assets.find((a) => a.image_path === opts.sourcePath)
-    || assets.find((a) => a.asset_id === opts.sourcePath);
+  // A version of the photo, whichever of its versions it is made from.
+  const source = assets.find((a) => a.image_path === job.origin.path);
   const sourceBlob = await (await fetch(opts.sourcePath)).blob();
   const model = opts.model || DEFAULT_GEMINI_MODEL;
   const outputBlob = await geminiGenerateImage({
@@ -69,7 +72,7 @@ async function runRepaint(opts) {
   const now = new Date();
   const createdAt = now.toISOString().slice(0, 19).replace("T", " "); // panel appends "Z" itself
   const row = {
-    repaint_id: `rp-${Date.now()}-${randomHex(4)}`,
+    job_id: job.jobId,
     source_asset_id: source?.asset_id || null,
     output_asset_id: outputAsset.asset_id,
     prompt: opts.prompt || "",
@@ -84,7 +87,12 @@ async function runRepaint(opts) {
   return { outputAsset, row };
 }
 
-const repaintStatus = () => (repaintJob ? jobStatus(repaintJob) : jobStatus());
+// The running repaint as a getActiveJobs row, or null.
+export function activeRepaintJob() {
+  if (!repaintJob?.running) return null;
+  const { jobId, kind, running, status, progress, origin } = repaintJob;
+  return { jobId, jobType: "ai_repaint", kind, running, status, progress, origin, result: null };
+}
 
 function readAiPreferences() {
   try { return JSON.parse(localStorage.getItem("afterframe.aiPrefs")) || {}; } catch { return {}; }
@@ -128,42 +136,50 @@ export const aiMethods = {
     } catch { return []; }
   },
 
-  // ── AI repaint job (singleton, ai_repaint.py semantics) ──
+  // ── AI repaint job (one at a time, ai_repaint.py semantics) ──
   startAiRepaint: async (opts = {}) => {
-    if (repaintJob?.running) return repaintStatus(); // mirror desktop: one at a time
-    repaintJob = { running: true, active: true, status: "running", kind: "ai_repaint", error: null, result: null, startedAt: Date.now() };
+    if (repaintJob?.running) return { ...jobStatus(repaintJob), alreadyRunning: true };
+    const job = {
+      jobId: `web-repaint-${randomHex(8)}`,
+      kind: "ai_repaint",
+      origin: { assetId: opts.originAssetId || null, path: opts.outputBasePath || opts.sourcePath },
+      running: true, active: true, status: "running", progress: 0.1, startedAt: Date.now(),
+    };
+    repaintJob = job;
+    repaintJobs.set(job.jobId, job);
     void (async () => {
+      const ended = { running: false, active: false };
       try {
-        const { outputAsset, row } = await runRepaint(opts);
+        const { outputAsset, row } = await runRepaint(job, opts);
         // Opened from a folder with its box ticked, the editor asks for the
         // result there, as the desktop job does.
         if (opts.collectionId) await collectionMethods.collectionAddItems(opts.collectionId, [outputAsset.asset_id]);
-        repaintJob = {
-          running: false, active: false, status: "succeeded", kind: "ai_repaint",
-          finishedAt: Date.now(), error: null,
+        Object.assign(job, ended, {
+          status: "succeeded", progress: 1, finishedAt: Date.now(),
           result: {
             provider: row.provider, model: row.model,
             output_path: outputAsset.image_path,
             mime_type: "image/png", prompt: row.prompt,
             asset_id: outputAsset.asset_id, notes: [], current_phase: null,
           },
-        };
+        });
       } catch (err) {
-        repaintJob = { running: false, active: false, status: "failed", kind: "ai_repaint", finishedAt: Date.now(), error: err?.message || String(err), result: null };
+        Object.assign(job, ended, { status: "failed", progress: 0, finishedAt: Date.now(), error: err?.message || String(err) });
       }
     })();
-    return repaintStatus();
+    return jobStatus(job);
   },
-  getAiRepaintStatus: async () => repaintStatus(),
-  listRepaintHistory: async (sourcePath) => {
-    const source = assets.find((a) => a.image_path === sourcePath);
+  getAiRepaintStatus: async ({ jobId } = {}) => jobStatus((jobId ? repaintJobs.get(jobId) : repaintJob) || {}),
+  listRepaintHistory: async (photoPath) => {
+    const source = assets.find((a) => a.image_path === photoPath);
     if (!source) return [];
     const byId = new Map(assets.map((a) => [a.asset_id, a]));
     return repaintHistory
       .filter((r) => r.source_asset_id === source.asset_id && byId.has(r.output_asset_id))
-      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+      .reverse() // the newest first, two of one second too
       .map((r) => ({
         asset_id: r.output_asset_id,
+        job_id: r.job_id,
         output_path: byId.get(r.output_asset_id).image_path,
         parent_asset_id: r.source_asset_id,
         input_path: source.image_path,

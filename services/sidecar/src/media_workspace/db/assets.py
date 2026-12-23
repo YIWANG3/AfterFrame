@@ -837,69 +837,81 @@ def list_catalog_roots(connection: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, catalog_root: Path | None = None) -> list[dict]:
-    """Return all AI repaint records for the resource set that contains *asset_path*.
+    """Every AI repaint of the photo at *asset_path*, the newest first: those in
+    its resource set or, for a RAW, those made from it.
 
     With *catalog_root*, each record carries `preview_path`: the version's
     512 px catalog preview, so a list of versions can show what each one
     looks like without opening the full file."""
-    # 1. Find asset_id from path
-    row = connection.execute(
-        "SELECT asset_id FROM asset_files WHERE path = ?",
+    photo = connection.execute(
+        """
+        SELECT asset_files.asset_id, assets.asset_type
+        FROM asset_files JOIN assets ON assets.asset_id = asset_files.asset_id
+        WHERE asset_files.path = ?
+        """,
         (asset_path,),
     ).fetchone()
-    if not row:
+    if not photo:
         return []
-    asset_id = row["asset_id"]
 
-    # 2. Find its resource set
-    rs = get_resource_set_for_asset(connection, asset_id)
-    if not rs:
-        return []
-    set_id = rs["set_id"]
-
-    # 3. Get all ai_repaint members in this set
-    repaint_members = connection.execute(
+    if photo["asset_type"] == "raw":
+        # A RAW is in no resource set: what is made from it is linked to it by
+        # the registry, which does not say how it was made. The jobs do. Those
+        # of an older version only have the RAW's path.
+        of_the_photo = """
+            assets.asset_id IN (
+                SELECT json_extract(result_json, '$.asset_id') FROM jobs
+                WHERE job_type = 'ai_repaint' AND status = 'succeeded'
+                  AND (json_extract(payload_json, '$.origin_asset_id') = ?
+                       OR json_extract(payload_json, '$.origin_path') = ?)
+            )
         """
-        SELECT rsi.asset_id, assets.canonical_path, rsi.parent_asset_id,
+        params = [photo["asset_id"], asset_path]
+    else:
+        resource_set = get_resource_set_for_asset(connection, photo["asset_id"])
+        if not resource_set:
+            return []
+        of_the_photo = "rsi.set_id = ? AND rsi.version_kind = 'ai_repaint'"
+        params = [resource_set["set_id"]]
+    repaints = connection.execute(
+        f"""
+        SELECT assets.asset_id, assets.canonical_path, rsi.parent_asset_id,
                pe.relative_path AS preview_relative_path
-        FROM resource_set_items rsi
-        JOIN assets ON assets.asset_id = rsi.asset_id
-        LEFT JOIN preview_entries pe ON pe.asset_id = rsi.asset_id AND pe.kind = 'preview'
-        WHERE rsi.set_id = ? AND rsi.version_kind = 'ai_repaint'
-        ORDER BY rsi.sort_order
+        FROM assets
+        LEFT JOIN resource_set_items rsi ON rsi.asset_id = assets.asset_id
+        LEFT JOIN preview_entries pe ON pe.asset_id = assets.asset_id AND pe.kind = 'preview'
+        WHERE {of_the_photo}
+        ORDER BY assets.created_at DESC, assets.rowid DESC
         """,
-        (set_id,),
+        params,
     ).fetchall()
 
-    if not repaint_members:
-        return []
-
-    # 4. For each repaint member, find the matching succeeded job
     results = []
-    for member in repaint_members:
-        output_path = member["canonical_path"]
-        preview_relative = member["preview_relative_path"]
-        preview_path = str((catalog_root / preview_relative).resolve()) if catalog_root and preview_relative else None
+    for repaint in repaints:
+        preview_relative = repaint["preview_relative_path"]
+        entry: dict = {
+            "asset_id": repaint["asset_id"],
+            "output_path": repaint["canonical_path"],
+            "preview_path": str((catalog_root / preview_relative).resolve()) if catalog_root and preview_relative else None,
+            "parent_asset_id": repaint["parent_asset_id"],
+        }
+        # What it was made with. By the asset and not the file: the user may
+        # have renamed or moved the file since.
         job = connection.execute(
             """
             SELECT job_id, payload_json, result_json, created_at
             FROM jobs
             WHERE job_type = 'ai_repaint' AND status = 'succeeded'
-              AND json_extract(result_json, '$.output_path') = ?
-            ORDER BY created_at DESC LIMIT 1
+              AND json_extract(result_json, '$.asset_id') = ?
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
             """,
-            (output_path,),
+            (repaint["asset_id"],),
         ).fetchone()
-        entry: dict = {
-            "asset_id": member["asset_id"],
-            "output_path": output_path,
-            "preview_path": preview_path,
-            "parent_asset_id": member["parent_asset_id"],
-        }
         if job:
             payload = json.loads(job["payload_json"])
             result = json.loads(job["result_json"])
             entry.update({
+                "job_id": job["job_id"],
                 "input_path": payload.get("input_path"),
                 "prompt": result.get("prompt") or payload.get("prompt", ""),
                 "provider": result.get("provider") or payload.get("provider"),
