@@ -7,7 +7,7 @@ import { asOne, startGesture, transformed } from "../doc/transformNodes";
 /**
  * @param {object} edit  useEditDocument's: { editRef, contextOf, crossings, applyDoc,
  *   commitCurrent, flushLayerCommit, nudge, endNudge }
- * @returns {{ start, move, end, nudge, endNudge }}
+ * @returns {{ start, move, end, nudge, endNudge, isActive }}
  *   start(ids): something was pressed, and has moved. A run of edits that is waiting is a step
  *     of its own first: its timer would make one of half the drag
  *   move(whole, { moving }): how far all of it is by now, all of the way since `start`: a move
@@ -17,6 +17,7 @@ import { asOne, startGesture, transformed } from "../doc/transformNodes";
  *   nudge(ids, { dx, dy }): an arrow key's press, or one of its repeats, as far again. All a key
  *     held down does is one step (editHistory.nudge)
  *   endNudge(): the key let go of
+ *   isActive(): whether something is being dragged, or an arrow key held down
  */
 export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, commitCurrent, flushLayerCommit, nudge: nudgeDoc, endNudge: endRun }) {
   const gestureRef = useRef(null);
@@ -62,5 +63,6 @@ export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, comm
       runRef.current = null;
       endRun();
     },
+    isActive: () => gestureRef.current !== null || runRef.current !== null,
   };
 }
