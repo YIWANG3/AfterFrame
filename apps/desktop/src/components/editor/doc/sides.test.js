@@ -90,7 +90,7 @@ function kept(doc, blobs) {
   // The photo's own file, and which logo is the camera's, stay as they are.
   const keep = (ref) => ({ blob: file, "personal-logo": { ...ref, asset: file } })[ref.kind];
   const source = { assetId: "a", path: "/a.jpg", rendition: "original", fingerprint: null, orientation: 1 };
-  expect(checkStoredDoc(storedDoc(doc, { source, keep }))).toBe(null);
+  expect(checkStoredDoc(storedDoc(doc, { sources: { s1: source }, keep }))).toBe(null);
   const t = createTransition({ s1: S1, blobs, env: () => FULL });
   expect(t.writeLayers(doc, t.layers(doc).map((layer) => ({ ...layer })))).toBe(doc);
 }

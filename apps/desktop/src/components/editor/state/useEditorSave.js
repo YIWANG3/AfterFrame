@@ -162,7 +162,8 @@ export function useEditorSave({
     const ofTheRaw = !overPhoto && source?.asset_type === "raw" && pixelPath !== originPath;
     const { rendition, version: ofItsFile } = photo;
     const recipe = overPhoto ? null : {
-      source: { assetId: source?.asset_id ?? null, path: originPath, rendition, version: ofItsFile }, provenance: { via: "editor" },
+      sources: { [photo.sid]: { assetId: source?.asset_id ?? null, path: originPath, rendition, version: ofItsFile, pixelPath } },
+      provenance: { via: "editor" },
     };
     return saveDocument(doc, { ...env, sources }, {
       savePath, originPath, register: "best-effort", recipe, overwrite, ...(ofTheRaw ? { metadataPath: originPath } : null),

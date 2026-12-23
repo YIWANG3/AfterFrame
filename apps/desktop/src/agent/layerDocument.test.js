@@ -22,8 +22,8 @@ vi.mock("../api", () => ({
     capabilities: null,
     computeDepth: async (request) => { io.calls.push(["computeDepth", request]); return io.depth(request); },
     prepareEditRecipe: async (request) => {
-      const { version: _version, pixelPath: _pixelPath, ...source } = request.source;
-      return { doc: storedDoc(request.doc, { source: { ...source, fingerprint: PRINT } }), reason: null };
+      const { version: _version, pixelPath: _pixelPath, ...source } = request.sources.s1;
+      return { doc: storedDoc(request.doc, { sources: { s1: { ...source, fingerprint: PRINT } } }), reason: null };
     },
     fileVersion: async () => "v1",
     processAndSave: async (args) => {

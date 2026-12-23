@@ -254,8 +254,8 @@ describe("an agent's edit", () => {
     asked = [];
     io.prepare = async (request) => {
       asked.push(request);
-      const { version, pixelPath, ...source } = request.source;
-      return { doc: storedDoc(request.doc, { source: { ...source, fingerprint: null } }), reason: null, at: null };
+      const { version, pixelPath, ...source } = request.sources.s1;
+      return { doc: storedDoc(request.doc, { sources: { s1: { ...source, fingerprint: null } } }), reason: null, at: null };
     };
     io.register = async (savePath) => ({ asset_id: "new", image_path: savePath, edit_recipe: { stored: true } });
   });
@@ -268,8 +268,8 @@ describe("an agent's edit", () => {
   ])("is stored with its recipe, of the photo it was asked of: %s", async (_, run, { route, quality }) => {
     const reply = await run();
     expect(reply).toMatchObject({ asset: { asset_id: "new" }, route, recipe: { stored: true } });
-    expect(asked.map(({ source }) => source)).toEqual([
-      { assetId: "7", path: RAW.originPath, rendition: "raw-render", version: "of the RAW", pixelPath: RAW.pixelPath },
+    expect(asked.map(({ sources }) => sources)).toEqual([
+      { s1: { assetId: "7", path: RAW.originPath, rendition: "raw-render", version: "of the RAW", pixelPath: RAW.pixelPath } },
     ]);
     const [[path, origin, { editRecipe }]] = calls("quickRegister");
     expect([path, origin]).toEqual([reply.saved_path, RAW.originPath]);

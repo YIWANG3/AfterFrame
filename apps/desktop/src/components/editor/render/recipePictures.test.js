@@ -44,7 +44,7 @@ function recipeOf(doc, blobs, moved = new Map()) {
     moved.set(from, pathOf(asset));
     kept.set(stableHash(ref), ref.kind === "personal-logo" ? { ...ref, asset, tintable: true } : asset);
   }
-  const stored = storedDoc(doc, { source: KNOWN, keep: (ref) => kept.get(stableHash(ref)) });
+  const stored = storedDoc(doc, { sources: { s1: KNOWN }, keep: (ref) => kept.get(stableHash(ref)) });
   return createRecipe({ doc: stored, file: FILE, provenance: { at: "2026-12-22T08:00:00Z" } });
 }
 

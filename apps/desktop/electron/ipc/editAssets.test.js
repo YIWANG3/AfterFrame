@@ -65,7 +65,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
   const version = await fileIdentity(photo);
   return {
     dir, root, userData, put, photo, doc, add, version, api, call, stored, services,
-    prepare: (blobs, source = { version }) => call("prepare-edit-recipe", { doc, blobs, source }),
+    prepare: (blobs, s1 = { version }) => call("prepare-edit-recipe", { doc, blobs, sources: { s1 } }),
     fileOf: (asset) => path.join(root, ...assetPathOf(asset)),
     keptFiles: () => fs.readdirSync(path.join(root, "edit-assets"), { recursive: true }).filter((name) => /\.\w+$/.test(name)).map((name) => path.basename(name)).sort(),
   };
@@ -114,7 +114,7 @@ test("what is stored is read back with its pictures where they are, and is the s
   const { doc, missing, readOnly } = await call("get-edit-recipe", "out1");
   assert.deepEqual([missing, readOnly], [[], null]);
   assert.equal(findNode(doc, "ink").node.pixels.path, fileOf(assetOf(ink)));
-  const again = await call("prepare-edit-recipe", { doc, source: { version: await fileIdentity(photo) } });
+  const again = await call("prepare-edit-recipe", { doc, sources: { s1: { version: await fileIdentity(photo) } } });
   assert.deepEqual(again.doc, JSON.parse(JSON.stringify(first.doc)));
 });
 
@@ -310,7 +310,7 @@ test("the photo has the fingerprint of the version the edit was made on, and the
   fs.writeFileSync(photo, await sharp({ create: { width: 9, height: 9, channels: 3, background: "red" } }).jpeg().toBuffer());
   assert.deepEqual((await prepare()).doc.sources.s1.fingerprint, { size, mtimeMs: Math.floor(mtimeMs), quick: null, gone: true });
   // Not said which version it was: not known, and that is no reason to store nothing.
-  for (const source of [{}, null, { version: null }]) assert.equal((await prepare(undefined, source)).doc.sources.s1.fingerprint, null);
+  for (const source of [{}, { version: null }]) assert.equal((await prepare(undefined, source)).doc.sources.s1.fingerprint, null);
 });
 
 test("a LUT is stored with the hash it has in the library today, and as it is where it is not there", async (t) => {
@@ -331,13 +331,16 @@ test("a LUT is stored with the hash it has in the library today, and as it is wh
 test("a LUT whose file was replaced since is stored with the hash of what the picture is graded by", async (t) => {
   const { services, call, doc } = await setup(t);
   services.luts = { read: async () => ({ text: "", revision: "now", hash: "b".repeat(40) }) };
-  const { doc: stored } = await call("prepare-edit-recipe", { doc, lutHash: "a".repeat(40) });
+  const { doc: stored } = await call("prepare-edit-recipe", { doc, sources: { s1: {} }, lutHash: "a".repeat(40) });
   assert.equal(lutOf(stored).hash, "a".repeat(40));
 });
 
 test("what cannot be stored is an answer, with why and where", async (t) => {
   const { doc, call, prepare } = await setup(t);
   assert.deepEqual(await call("prepare-edit-recipe", { doc: null }), { doc: null, reason: "invalid", at: "" });
+  for (const sources of [undefined, null, {}, { s2: { version: null } }]) {
+    assert.deepEqual(await call("prepare-edit-recipe", { doc, sources }), { doc: null, reason: "invalid", at: "sources" });
+  }
   findNode(doc, "t1").node.text = "字".repeat(100_000);
   assert.equal((await prepare()).reason, "too_large");
   const empty = await setup(t, { hasDb: false });
@@ -347,7 +350,7 @@ test("what cannot be stored is an answer, with why and where", async (t) => {
 
 test("the tools of an agent have the same two as the window", async (t) => {
   const { api, doc, version, prepare } = await setup(t);
-  assert.deepEqual(await api.prepareEditRecipe({ doc, source: { version } }), await prepare());
+  assert.deepEqual(await api.prepareEditRecipe({ doc, sources: { s1: { version } } }), await prepare());
   assert.equal(await api.getEditRecipe("a1"), null);
 });
 

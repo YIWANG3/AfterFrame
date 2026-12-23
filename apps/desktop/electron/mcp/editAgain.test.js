@@ -29,7 +29,7 @@ function docOf(assetId, { frame = true } = {}) {
     doc.components = {};
     board.size.pad = { top: 0, right: 0, bottom: 0, left: 0 };
   }
-  return storedDoc(doc, { source: { assetId, path: `/photos/${assetId}.jpg`, rendition: "original", fingerprint: PRINT, orientation: 1 } });
+  return storedDoc(doc, { sources: { s1: { assetId, path: `/photos/${assetId}.jpg`, rendition: "original", fingerprint: PRINT, orientation: 1 } } });
 }
 const recipeOf = (doc, { slice = null, format = "jpeg", maskKeys = { s1: { renditionKey: "r", modelKey: "m" } } } = {}) => createRecipe({
   doc, file: { format, quality: 90, width: 100, height: 100, slice, fingerprint: PRINT }, render: { route: "canvas", app: "0.6.0", maskKeys },

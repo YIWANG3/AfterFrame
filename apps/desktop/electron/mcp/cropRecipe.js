@@ -50,7 +50,7 @@ async function cropRecipe(prepareEditRecipe, { photo: { version, ...photo }, sav
   const { options, s1 } = saved.cut;
   const { doc, reason } = await prepareEditRecipe({
     doc: cropDocument(options, s1, photo),
-    source: { ...photo, rendition: renditionOf({ source: saved.source ?? source }), version, pixelPath: options.sourcePath },
+    sources: { [SOURCE_ID]: { ...photo, rendition: renditionOf({ source: saved.source ?? source }), version, pixelPath: options.sourcePath } },
   }).catch((error) => {
     // The photo is cut: that there is no recipe fails nothing.
     console.warn("[crop-assets] no recipe:", error?.message || error);

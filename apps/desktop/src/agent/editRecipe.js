@@ -98,5 +98,5 @@ export async function saveRecipe(payload, { picture, loadImage, measure = create
     pictures: layerDrawer(stickers),
     measure,
     ...(api ? { api } : null),
-  }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), quality });
+  }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(doc, payload), quality });
 }

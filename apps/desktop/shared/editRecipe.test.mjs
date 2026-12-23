@@ -116,7 +116,7 @@ const keep = (ref) => {
   return ["blob", "library", "file"].includes(ref.kind) ? asset(nameFor(ref)) : undefined;
 };
 const KNOWN = { fingerprint: print("photo"), rendition: "original", orientation: 6 };
-const stored = (doc = session()) => storedDoc(doc, { source: KNOWN, keep });
+const stored = (doc = session()) => storedDoc(doc, { sources: { s1: KNOWN }, keep });
 const FILE = { format: "jpeg", quality: 92, width: 6000, height: 4000, fingerprint: print("file") };
 const recipeOf = (doc = stored(), patch) => createRecipe({ doc, file: FILE, render: { route: "canvas", app: "0.5.32" }, provenance: { at: "2026-12-22T08:00:00Z" }, ...patch });
 
@@ -216,7 +216,7 @@ test("a logo of the user's stays the user's, with the picture kept of it beside"
   const { logoRef } = doc.components["user:1@1"].def.layers[2];
   assert.deepEqual(logoRef, { source: "personal", id: "logo-3", color: "#fff", asset: asset("logo-3"), tintable: true });
   // One that is there no more, and was never kept: only its name.
-  const lost = storedDoc(session(), { source: KNOWN, keep: (ref) => (ref.kind === "personal-logo" ? undefined : keep(ref)) });
+  const lost = storedDoc(session(), { sources: { s1: KNOWN }, keep: (ref) => (ref.kind === "personal-logo" ? undefined : keep(ref)) });
   assert.deepEqual(node(lost, "mine").source, { kind: "personal-logo", key: "logo-1" });
   assert.equal(checkStoredDoc(lost), null);
 });
@@ -250,9 +250,17 @@ test("opened, each asset has its path; stored again it is the same document", ()
 });
 
 test("a photo whose file could not be read is stored with no fingerprint, not without the word", () => {
-  const doc = storedDoc(session(), { source: { ...KNOWN, fingerprint: null }, keep });
+  const doc = storedDoc(session(), { sources: { s1: { ...KNOWN, fingerprint: null } }, keep });
   assert.equal(doc.sources.s1.fingerprint, null);
   assert.equal(checkStoredDoc(doc), null);
+});
+
+test("what is known of each source is put over its own, and one nothing is known of stays as it is", () => {
+  const { sources, ...doc } = session();
+  const [s2, s3] = ["/photos/two.png", "/photos/three.png"].map((path) => ({ ...sources.s1, path, fingerprint: null }));
+  const stored = storedDoc({ ...doc, sources: { ...sources, s2, s3 } }, { sources: { s1: KNOWN, s2: { fingerprint: KNOWN.fingerprint }, s9: KNOWN }, keep });
+  assert.deepEqual(stored.sources, { s1: { ...sources.s1, ...KNOWN }, s2: { ...s2, fingerprint: KNOWN.fingerprint }, s3 });
+  assert.deepEqual(Object.keys(stored.sources), ["s1", "s2", "s3"]);
 });
 
 test("an asset's place is made of a hash and one of three extensions, or of nothing", () => {

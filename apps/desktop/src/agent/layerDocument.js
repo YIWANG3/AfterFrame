@@ -200,7 +200,7 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
         grade: grader,
         measure,
         pictureSize,
-      }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), quality }),
+      }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(own, payload), quality }),
     };
   } finally {
     preview.release();

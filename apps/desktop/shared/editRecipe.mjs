@@ -37,6 +37,10 @@ export const PHOTO_ID = "photo";
 export const SOURCE_ID = "s1";
 export const FRAME_ID = "frame";
 
+/** Which of a document's sources its photo is drawn from: the original's, or that of a picture
+ *  made of it. */
+export const sourceIdOf = (doc) => doc.artboards[0].children.find(({ id }) => id === PHOTO_ID)?.source?.sid;
+
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isWithin = (value, least, most) => Number.isInteger(value) && value >= least && value <= most;
 const isSha1 = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
@@ -253,17 +257,17 @@ export function picturesToKeep(doc) {
  * them and not by where they are on this computer, without those a recipe leaves out. All
  * else is as it was: a LUT's `hash` stays, which is what finds it on another computer.
  * @param {object} options
- *   source: what is known of the photo's file by now, over what the session had of it
- *     ({ fingerprint, rendition, orientation, … })
+ *   sources: { [sid]: what is known of its file by now, over what the session had of it
+ *     ({ fingerprint, rendition, orientation, … }) }; one that is not in it stays as it is
  *   keep: (ref) → what to store for a picture of picturesToKeep's: { kind: "asset", sha1,
  *     ext }, or for a logo of the user's the same reference with that as its `asset`, and
  *     whether it can be tinted (`tintable`); undefined for what stays as it is. It is asked
  *     with an equal reference, not the same object: find it by stableHash
  */
-export function storedDoc(doc, { source = null, keep = () => undefined } = {}) {
+export function storedDoc(doc, { sources = null, keep = () => undefined } = {}) {
   const stored = mapPictures(doc, ({ ref, leftOut }) => (leftOut ? null : bare(keep(ref) ?? ref)));
-  if (!source) return stored;
-  return { ...stored, sources: { ...stored.sources, [SOURCE_ID]: { ...stored.sources[SOURCE_ID], ...source } } };
+  if (!sources) return stored;
+  return { ...stored, sources: Object.fromEntries(Object.entries(stored.sources).map(([sid, entry]) => [sid, { ...entry, ...sources[sid] }])) };
 }
 
 function assetsIn(doc) {
