@@ -17,7 +17,8 @@ function Host() {
   actions = useAssetActions({ workspaceRef, itemById });
   return null;
 }
-const outputs = (...ids) => ids.map((id) => ({ asset_id: id, path: `/photos/${id}.jpg`, name: `${id}.jpg`, slice: null }));
+const outputs = (...ids) => ids.map((id) => ({ asset_id: id, path: `/photos/${id}.jpg`, name: `${id}.jpg`, slice: null, made_from: "original" }));
+const onVersion = (...ids) => outputs(...ids).map((output) => ({ ...output, made_from: "version" }));
 const said = () => confirm.mock.lastCall[0].detail;
 
 beforeEach(() => {
@@ -34,6 +35,15 @@ describe.each([["deleteAssets", "deleteDetail"], ["deleteFromDisk", "diskDeleteD
     await actions[remove](["a", "b", "a"]);
     expect(api.listEditOutputs.mock.calls).toEqual([[["a", "b"]]]);
     expect(said()).toBe(`${detail} deleteDetailEdited:2`);
+  });
+
+  it("says how many lose the picture made of it that they are on, by itself or as well", async () => {
+    api.listEditOutputs.mockResolvedValue(onVersion("x", "y"));
+    await actions[remove](["a"]);
+    expect(said()).toBe(`${detail} deleteDetailOnVersion:2`);
+    api.listEditOutputs.mockResolvedValue([...outputs("x"), ...onVersion("b", "y")]);
+    await actions[remove](["a", "b"]);
+    expect(said()).toBe(`${detail} deleteDetailEdited:1 deleteDetailOnVersion:1`);
   });
 
   it("says nothing where there are none, or where they go as well", async () => {
