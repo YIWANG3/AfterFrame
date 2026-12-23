@@ -128,3 +128,113 @@ test("fit an upright portrait in a box with its alpha and orientation intact", a
     }
   }
 });
+
+const { fitPhoto } = require("./photoCompression");
+const { limitBytes, validCompression } = require("../shared/photoCompression.mjs");
+const limit = (bytes, floor = 70, shrink = false) => ({ mode: "limit", bytes, floor, shrink });
+const real = path.join(__dirname, "../e2e/fixtures/real-images/0Y1A6707-9.jpg");
+
+test("decimal limits use whole bytes, rejecting invalid combinations at the IPC boundary", async (t) => {
+  assert.equal(limitBytes("500", "KB"), 500000);
+  assert.equal(limitBytes(".5000019", "MB"), 500001);
+  assert.equal(limitBytes("1.001", "KB"), 1001);
+  for (const text of ["", "-2", "0", "1e5", "Infinity", ".0001", "9007199254741"]) assert.equal(limitBytes(text, "KB"), null);
+  assert.equal(validCompression("png", limit(500)), false);
+  assert.equal(validCompression("jpeg", { mode: "quality", quality: 80, optimize: true }), false);
+  assert.equal(validCompression("png", { mode: "png", optimize: true, quality: 80 }), false);
+  const { request, write } = await fixture(t);
+  for (const compression of [limit(0), limit(5, 101), limit(5, 55, 1), { mode: "png", optimize: true }, { mode: "quality", quality: 1.2 }]) {
+    await assert.rejects(write(await request("bad.jpg", { compression })), /compression/);
+  }
+});
+
+test("search trusts actual bytes at the boundary and honours the floor, size and cancellation limits", async () => {
+  const original = { width: 2000, height: 1250 };
+  const run = (render, compression = limit(500000), cancelled = () => false) =>
+    fitPhoto({ original, target: original, compression, render, cancelled });
+  for (const bytes of [499999, 500000, 500001]) {
+    const result = await run(() => Buffer.alloc(bytes));
+    assert.equal(result.bytes, bytes);
+    assert.equal(result.problem, bytes <= 500000 ? undefined : "limit");
+    if (result.problem) assert.equal(result.data, undefined);
+  }
+  const tried = [];
+  const result = await run((dim, q) => {
+    tried.push(q);
+    return Buffer.alloc(q === 85 || q <= 80 ? 499 : 501);
+  }, limit(500, 70));
+  assert.equal(result.quality, 85);
+  assert.equal(result.data.length, 499);
+  assert.ok(tried.length <= 9 && Math.min(...tried) >= 70);
+  const edges = [];
+  const miss = await run((dim) => {
+    edges.push(dim.width);
+    return Buffer.alloc(501);
+  }, limit(500, 1, true));
+  assert.equal(miss.problem, "limit");
+  assert.equal(edges.at(-1), 320);
+  assert.equal(new Set(edges).size, 4);
+  assert.ok(edges.length <= 36);
+  let encodes = 0;
+  const cancelled = await run(() => { encodes++; return Buffer.alloc(501); }, limit(500), () => encodes > 0);
+  assert.deepEqual(cancelled, { problem: "cancelled" });
+  assert.equal(encodes, 1);
+});
+
+test("a copy must match the request, and the cap includes all metadata on the final file", async (t) => {
+  const { file, request, write } = await fixture(t);
+  const source = file("input.jpg");
+  await sharp(real).resize(680).withMetadata().withExifMerge({ IFD0: { Artist: "Test Author" } }).jpeg({ quality: 93 }).toFile(source);
+  const before = await fs.readFile(source);
+  const copy = await write(await request("input.jpg", { compression: limit(before.length) }));
+  assert.equal(copy.copied, true);
+  assert.deepEqual(await fs.readFile(copy.path), before);
+  const fixed = await write(await request("input.jpg", { compression: { mode: "quality", quality: 50 } }));
+  assert.ok(fixed.bytes < before.length);
+  const options = await request("input.jpg", { format: "webp", size: edge(350) });
+  const q100 = await write({ ...options, compression: { mode: "quality", quality: 100 } });
+  const exact = await write({ ...options, compression: limit(q100.bytes, 100) });
+  assert.equal(exact.bytes, q100.bytes);
+  assert.equal(exact.width, 350);
+  assert.deepEqual((await sharp(exact.path).metadata()).format, "webp");
+  const miss = await write({ ...options, compression: limit(q100.bytes - 1, 100) });
+  assert.equal(miss.problem, "limit");
+  assert.equal(miss.bytes, q100.bytes);
+  assert.equal(miss.path, undefined);
+  const minimum = await write(await request("input.jpg", { size: edge(320), quality: 50 }));
+  assert.ok(minimum.bytes < fixed.bytes);
+  const smaller = await write(await request("input.jpg", { compression: limit(minimum.bytes, 50, true) }));
+  assert.ok(smaller.path && smaller.width < 680 && smaller.bytes <= minimum.bytes);
+  assert.deepEqual(await fs.readFile(source), before);
+});
+
+test("PNG optimization keeps transparent RGB, alpha and the profile and never increases file size", async (t) => {
+  const { file, request, write } = await fixture(t);
+  const source = file("alpha.png");
+  const samples = Buffer.from([72, 16, 185, 0, 15, 228, 63, 128, 39, 35, 185, 255]);
+  await sharp(Buffer.concat(Array(4096).fill(samples)), { raw: { width: 192, height: 64, channels: 4 } })
+    .withMetadata().png({ compressionLevel: 0 }).toFile(source);
+  const compression = { mode: "png", optimize: true };
+  const output = await write(await request("alpha.png", { format: "png", compression }));
+  assert.ok(output.bytes < (await fs.stat(source)).size);
+  const a = sharp(source);
+  const b = sharp(output.path);
+  assert.deepEqual((await a.metadata()).icc, (await b.metadata()).icc);
+  assert.deepEqual(await a.raw().toBuffer(), await b.raw().toBuffer());
+  const again = await write(await request(path.basename(output.path), { format: "png", compression }));
+  assert.ok(again.bytes <= output.bytes);
+});
+
+test("cancelling the active export prevents publishing even the first candidate", async (t) => {
+  const { file, request, write, cancel } = await fixture(t, {
+    encodeCopy: async (...args) => {
+      const pipeline = await encodeCopy(...args);
+      cancel("test");
+      return pipeline;
+    },
+  });
+  await solid("#dd6611").png().toFile(file("cancel.png"));
+  const opts = await request("cancel.png", { id: "test", compression: limit(1000) });
+  assert.deepEqual(await write(opts), { problem: "cancelled" });
+  assert.deepEqual(await fs.readdir(opts.folder), ["cancel.png"]);
+});

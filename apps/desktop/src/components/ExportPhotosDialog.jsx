@@ -6,7 +6,10 @@ import { EXPORT_FORMATS } from "../../shared/formats.mjs";
 import api from "../api";
 import { exportDirectory, inFolder, presetFolder, useExportPresets } from "../exports/presets";
 import { Button, Modal, Select } from "../ui";
-import { fileName } from "../utils/format";
+import { initialCompression, compressionRule } from "../exports/photoCompression";
+import { validCompression } from "../../shared/photoCompression.mjs";
+import PhotoCompressionFields from "./PhotoCompressionFields";
+import PhotoExportResults from "./PhotoExportResults";
 import ExportPresetPicker from "./ExportPresetPicker";
 import PhotoSizeFields from "./PhotoSizeFields";
 import { initialSize, sizeRule } from "../exports/photoSize";
@@ -63,6 +66,10 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const [resize, setResize] = useState(initialSize);
   const [sample, setSample] = useState(null);
   const size = sizeRule(resize);
+  const [compressionFields, setCompressionFields] = useState(initialCompression);
+  const [completed, setCompleted] = useState([]);
+  const [cancelled, setCancelled] = useState(false);
+  const active = useRef(null);
   const [toInspect, setToInspect] = useState(items);
   const [retry, setRetry] = useState(false);
   const [rows, setRows] = useState(null);
@@ -72,12 +79,16 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const options = preset ?? { destination: "ask", format: "jpeg", quality: DEFAULT_QUALITY };
   const ask = options.destination === "ask";
   const format = override?.preset === preset ? override.format : options.format;
+  const compression = compressionRule(compressionFields, format, options);
+  const valid = validSize(size) && validCompression(format, compression);
+  const showResults = compression.mode === "limit" || compression.optimize ||
+    (compression.mode === "quality" && compressionFields.quality !== null);
   const base = presetFolder(options, items[0].image_path);
   const folder = options.destination === "source" && options.subfolder ? inFolder(base, options.subfolder) : base;
   const title = t("exportPhotos.title", { count: items.length });
   const busy = progress !== null;
   const count = rows?.length ?? toInspect.length;
-  const problems = rows?.filter((row) => row.problem) ?? [];
+  const finished = retry && rows?.length === 0 && !error;
   const alpha = rows?.filter((row) => !row.problem && row.alpha).length ?? 0;
   const candidates = rows?.filter((row) => !row.problem) ?? [];
   const example = candidates.find((row) => row.version === sample) ?? candidates[0];
@@ -94,7 +105,11 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
         setRows([]);
       }
     });
-    return () => { closed = true; stop.current = true; };
+    return () => {
+      closed = true;
+      stop.current = true;
+      if (active.current) api.cancelPhotoExport(active.current).catch(() => {});
+    };
   }, [toInspect]);
 
   function recheck() {
@@ -104,7 +119,8 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   }
 
   async function run() {
-    if (busy || !ready || !validSize(size)) return;
+    if (busy || !ready || !valid) return;
+    setCancelled(false);
     setProgress(0);
     setError("");
     stop.current = false;
@@ -112,19 +128,28 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
       const dir = await exportDirectory(options, items[0].image_path, t);
       if (!dir || stop.current) return;
       const remaining = [];
-      let saved = 0;
+      const saved = [];
+      active.current = crypto.randomUUID();
       for (const [index, row] of rows.entries()) {
-        if (stop.current) break;
+        if (stop.current) {
+          remaining.push(...rows.slice(index));
+          break;
+        }
         if (row.problem) {
           remaining.push(row);
         } else {
           try {
             const result = await api.exportPhotoCopy({
               source: row.item.image_path, version: row.version, folder: dir, format, background, size,
-              quality: format === "jpeg" ? options.quality : DEFAULT_QUALITY,
+              id: active.current, compression,
             });
-            if (result.problem) remaining.push({ ...row, problem: result.problem });
-            else saved++;
+            if (result.problem === "cancelled") {
+              remaining.push(...rows.slice(index));
+              break;
+            }
+            if (result.problem === "limit") remaining.push({ ...row, miss: result });
+            else if (result.problem) remaining.push({ ...row, miss: null, problem: result.problem });
+            else saved.push(result);
             if (result.problem === "write") {
               remaining.push(...rows.slice(index + 1));
               break;
@@ -137,22 +162,26 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
         }
         setProgress(index + 1);
       }
-      if (saved) pushToast({ title: t("exportPhotos.done", { count: saved }), message: dir, ttl: 5000 });
-      if (!remaining.length || stop.current) onClose();
+      if (saved.length) pushToast({ title: t("exportPhotos.done", { count: saved.length }), message: dir, ttl: 5000 });
+      if (!remaining.length && !showResults && !completed.length) onClose();
       else {
+        setCancelled(stop.current);
+        setCompleted((earlier) => earlier.concat(saved));
         setRows(remaining);
         setRetry(true);
       }
     } catch (err) {
       setError(err.message);
     } finally {
+      active.current = null;
       setProgress(null);
     }
   }
 
   function cancel() {
-    if (busy) stop.current = true;
-    else onClose();
+    if (!busy) return onClose();
+    stop.current = true;
+    if (active.current) api.cancelPhotoExport(active.current).catch(() => {});
   }
 
   return (
@@ -162,15 +191,18 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
         <Download className="h-4 w-4 text-accent" />{title}
       </h2>
       <div className="my-4 min-h-0 overflow-y-auto text-[12px]">
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3">
+        <div className={finished ? "hidden" : "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3"}>
           <span className="text-muted">{settings("exports.preset")}</span>
-          <ExportPresetPicker wide disabled={busy} onSelect={() => setOverride(null)} />
+          <ExportPresetPicker wide disabled={busy} onSelect={() => { setOverride(null); setCompressionFields(initialCompression); }} />
           <span className="text-muted">{settings("exports.format")}</span>
           <div className="flex flex-wrap items-center gap-2">
             <Select size="md" aria-label={settings("exports.format")} value={format} disabled={busy}
-              onChange={(next) => setOverride({ preset, format: next })}>
+              onChange={(next) => {
+                setOverride({ preset, format: next });
+                setCompressionFields((old) => ({ ...old, quality: null }));
+              }}>
               {Object.entries(EXPORT_FORMATS).map(([key, spec]) => (
-                <option key={key} value={key}>{spec.label}{key === "jpeg" && " · " + options.quality + "%"}</option>
+                <option key={key} value={key}>{spec.label}</option>
               ))}
             </Select>
             {preset && format !== preset.format && <span className="text-[11px] text-muted">{t("exportPhotos.override")}</span>}
@@ -180,30 +212,22 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
           )}
           <PhotoSizeFields value={resize} rule={size} onChange={setResize} disabled={busy}
             rows={candidates} example={example} onExample={setSample} />
+          <PhotoCompressionFields format={format} value={compressionFields} rule={compression}
+            onChange={setCompressionFields} disabled={busy} />
           <span className="text-muted">{settings("exports.destination")}</span>
           <span className="break-all">{ask ? settings("exports.ask") : folder}</span>
         </div>
-        {retry && <p className="mt-3 font-medium">{t("exportPhotos.remaining", { count })}</p>}
-        {problems.length > 0 && (
-          <ul className="mt-3 max-h-36 space-y-1 overflow-auto rounded-lg bg-app p-2">
-            {problems.map(({ item, problem }) => (
-              <li key={item.asset_id} className="flex flex-wrap justify-between gap-x-2">
-                <span className="break-all">{fileName(item.image_path)}</span>
-                <span className={problem === "multiple" ? "text-muted" : "text-error"}>{t("exportPhotos." + problem)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <PhotoExportResults completed={completed} rows={rows} retry={retry} cancelled={cancelled} />
         {error && <p role="alert" className="mt-3 break-words text-error">{error}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/50 pt-4">
         <Button onClick={cancel}>{!busy && retry ? t("exportPhotos.close") : t("actions.cancel", { ns: "common" })}</Button>
         {rows && !ready && !busy ? (
-          (error || problems.some((row) => row.problem !== "multiple")) &&
+          (error || rows.some((row) => row.problem !== "multiple")) &&
             <Button variant="primary" onClick={recheck}>{t("exportPhotos.checkAgain")}</Button>
         ) : (
-          <Button variant="primary" autoFocus onClick={run} disabled={busy || !validSize(size)}
-            aria-disabled={!ready || busy || !validSize(size)}>
+          <Button variant="primary" autoFocus onClick={run} disabled={busy || !valid}
+            aria-disabled={!ready || busy || !valid}>
             {busy ? t("exportingProgress", { ns: "collage", done: progress, total: count })
               : !rows ? t("exportPhotos.checking") : ask ? t("exportPhotos.choose")
                 : retry ? t("exportPhotos.retry") : settings("shortcuts.actions.app.export")}
