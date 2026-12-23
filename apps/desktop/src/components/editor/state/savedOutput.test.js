@@ -5,9 +5,11 @@ import { setExportScale } from "../doc/artboardCommands";
 import { boardOf, setBoardChildren, setNodeFields } from "../doc/commands";
 import { setHidden } from "../doc/frameCommands";
 import { gathered } from "../doc/nodeTree";
+import { attachToImage, detachFromImage } from "../doc/reparent";
 import { savedScaleOf } from "../render/renderPlan";
 import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
+import { createCrossings } from "../doc/crossings";
 import { createTransition } from "../doc/transition";
 import { savedEdit, savedGroups } from "../render/saveArgs";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
@@ -221,6 +223,19 @@ describe("what a save of a document puts in the file", () => {
       expect(same((doc) => gathered(setNodeFields(doc, "b", { visible: false }), ["a", "b"], createGroup({ id: "g" })), (doc) => gathered(setNodeFields(doc, "b", { visible: false }), ["a"], createGroup({ id: "g" })), again)).toBe(false);
       // Made again as it was, by another id.
       expect(same(grouped(), (doc) => gathered(gathered(doc, ["c"], createGroup({ id: "other" })), ["a", "b", "other"], createGroup({ id: "another" })), again)).toBe(true);
+    });
+
+    // It goes with the photo from then on, or stays where it is on the artboard: that is in the
+    // recipe, though it looks the same.
+    it("is another of one made again from its original with a layer put on the photo or taken off it", () => {
+      const moved = (command, id) => (doc) => command(doc, [id], { ...openBoard().set(doc).board.contextOf(doc), env, crossings: createCrossings() });
+      const again = { isAgain: true };
+      for (const [name, command] of [["off", moved(detachFromImage, "c")], ["on", moved(attachToImage, "d")]]) {
+        expect(same(none, command), name).toBe(true);
+        expect(same(none, command, again), name).toBe(false);
+        expect(same(command, command, again), name).toBe(true);
+      }
+      expect(grouping(openBoard(), true)).toEqual(grouping(openBoard(), false));
     });
   });
 

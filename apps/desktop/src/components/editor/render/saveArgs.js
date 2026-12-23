@@ -7,7 +7,7 @@ import { isOffBoard } from "../doc/boardLayers";
 import { boardOf } from "../doc/commands";
 import { FRAME_ID } from "../doc/legacy";
 import { cameraOf } from "../doc/layout";
-import { leavesOf, shownLeaves } from "../doc/nodeTree";
+import { leavesOf, leavesOn, shownLeaves } from "../doc/nodeTree";
 import { getNormalizedCrop } from "../imageMath";
 import { isOverlayLayer, isStickerLayer, isTextLayer } from "../layerStack";
 
@@ -27,13 +27,18 @@ const groupsIn = (nodes, isIn) => nodes.filter(isIn).flatMap((node) => [
  *  group changes the picture only by being seen through: those that are, with what is drawn in
  *  them. An edit made again from its original (`isAgain`) is kept with its file as it is
  *  grouped, and is another edit where it looks the same: every group then, with all that is in
- *  it and all that the layers panel says of it. `offBoard`: savedEdit's. */
+ *  it and all that the layers panel says of it; and first what is on the photo, which goes with
+ *  that and what is beside it does not. `offBoard`: savedEdit's. */
 export function savedGroups(doc, { offBoard, isAgain }) {
   const { children } = boardOf(doc);
   const idsOf = (leaves) => leaves.map(({ id }) => id);
   if (isAgain) {
-    return groupsIn(children, () => true)
-      .map(({ name, opacity, visible, locked, children: nodes }) => ({ name, opacity, visible, locked, leaves: idsOf(leavesOf(nodes)) }));
+    const onPhoto = idsOf(leavesOn(doc, "photo"));
+    return [
+      ...(onPhoto.length ? [{ side: "photo", leaves: onPhoto }] : []),
+      ...groupsIn(children, () => true)
+        .map(({ name, opacity, visible, locked, children: nodes }) => ({ name, opacity, visible, locked, leaves: idsOf(leavesOf(nodes)) })),
+    ];
   }
   return groupsIn(children, ({ visible }) => visible)
     .map(({ opacity, children: nodes }) => ({ opacity, leaves: idsOf(shownLeaves(nodes)).filter((id) => !offBoard.includes(id)) }))
