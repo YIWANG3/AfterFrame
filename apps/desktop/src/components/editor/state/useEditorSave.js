@@ -19,7 +19,8 @@
 // a save reads its pixels, and the camera's data from the photo all the same, and never writes
 // over the photo, whose only copy that would be, nor over any file the edit draws it from
 // (`sourceFiles`). A repaint may come back while a save asks or writes: it waits for the end
-// of it (`isBusy`), and what may be written over is asked once more after the question.
+// of it (`isBusy`), and what may be written over is asked once more after the question. Those
+// files are asked for at the press: another photo can be open by the answer.
 // `joinFolder` puts a saved copy in the folder the editor was opened from,
 // when that box is ticked. `original` is useHeldOriginal's. `settle({ limit, isWanted })`
 // (useLayoutEnv's) waits until what the edit is drawn with has come, or failed: a save
@@ -33,7 +34,7 @@
 // `keptBack()` says why nothing of the edit may be saved for now (a LUT that is gone, a depth
 // that can't be worked out), or null.
 // The split tool's export (useSplitExport) waits and writes through the same:
-// `ready(on, message)`, `whyNotTo(path)` and `writeSlices(save, { savePaths, onProgress })`,
+// `ready(on, message)`, `whyNotTo(path, files)` and `writeSlices(save, { savePaths, onProgress })`,
 // where `save` is takeEdit's.
 
 import api from "../../../api";
@@ -188,11 +189,11 @@ export function useEditorSave({
     }));
   }
 
-  /** The edit as it is now (buildSave's), and what is known of the photo's pictures: all a save
-   *  goes by that writes it later, when another photo can be open. */
+  /** The edit as it is now (buildSave's), what is known of the photo's pictures and all their
+   *  `files`: all a save goes by that writes it later, when another photo can be open. */
   function takeEdit() {
     const edit = buildSaveRef.current();
-    return { ...edit, sources: sourcesOf(edit) };
+    return { ...edit, sources: sourcesOf(edit), files: sourceFiles() };
   }
 
   /** Keeps the picture `edit` (takeEdit's) is drawn from until `work` is over, also where the
@@ -295,6 +296,7 @@ export function useEditorSave({
     // what is drawn has come: a logo on its way is no change, nor its absence one. The
     // wait shows as the save it is for, as Save As's does.
     const pressed = original.stay;
+    const files = sourceFiles();
     setSaving("overwrite");
     let worth;
     try {
@@ -315,7 +317,7 @@ export function useEditorSave({
     }
     await save("overwrite", async () => {
       // A repaint a save went over by its name: the edit of that file can be on it too.
-      const why = again && await whyNotTo(outputPath);
+      const why = again && await whyNotTo(outputPath, files);
       if (why) throw new Error(why);
       // Closed while it asked, or on another photo: nothing of it goes over this one. What
       // was edited meanwhile is waited for too.
@@ -356,20 +358,20 @@ export function useEditorSave({
   }
 
   // The words for why nothing is to be written to `savePath`, or null: the photo is there, or a
-  // picture of it that the edit uses, or did a step back. The other versions of it are made of
-  // them too.
-  async function whyNotTo(savePath) {
-    for (const path of new Set([originPath, ...sourceFiles()])) {
+  // picture of it that the edit uses, or did a step back (`files`, sourceFiles's of when it was
+  // pressed). The other versions of it are made of them too.
+  async function whyNotTo(savePath, files) {
+    for (const path of new Set([originPath, ...files])) {
       if (await isFile(savePath, path)) return t(path === originPath ? "overlay.pickedOriginal" : "overlay.pickedVersion");
     }
     return null;
   }
 
   const handleSaveAs = () => oneAtATime(async () => {
+    const used = sourceFiles();
     let savePath;
     try {
       // A copy is likely there already where there are other pictures of the photo.
-      const used = sourceFiles();
       const hasMade = used.some((path) => path !== originPath);
       const defaultPath = await copyPathOf(copyOf, { free: !!again || hasMade, not: used, preset });
       if (!preset || preset.destination === "ask") setChoosing(true);
@@ -391,7 +393,7 @@ export function useEditorSave({
       else say(t("overlay.saveFailed"), again ? t("overlay.pickedOutput") : whyNot());
       return;
     }
-    const why = await whyNotTo(savePath);
+    const why = await whyNotTo(savePath, used);
     if (why) say(t("overlay.saveFailed"), why);
     else await executeSave(savePath, options);
   });

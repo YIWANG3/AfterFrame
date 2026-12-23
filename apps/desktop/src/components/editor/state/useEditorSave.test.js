@@ -1019,7 +1019,7 @@ describe("a save of an edit on a repaint", () => {
     await opened.result.handleSaveAs();
     expect(said()).toEqual([1, 2, 3].map(() => ["overlay.saveFailed", "overlay.pickedVersion"]).concat([["overlay.saveFailed", "overlay.pickedOriginal"]]));
     expect(saveDocument).not.toHaveBeenCalled();
-    expect(await Promise.all([REPAINT, photo.image_path, "/out/b.jpg"].map(opened.result.whyNotTo))).toEqual(["overlay.pickedVersion", "overlay.pickedOriginal", null]);
+    expect(await Promise.all([REPAINT, photo.image_path, "/out/b.jpg"].map((file) => opened.result.whyNotTo(file, [REPAINT])))).toEqual(["overlay.pickedVersion", "overlay.pickedOriginal", null]);
   });
 
   it("offers a name no file has, as its copy is likely there", async () => {
@@ -1121,6 +1121,27 @@ describe("a save of an edit on a repaint", () => {
       api.pickSavePath.mockResolvedValueOnce(SAVED);
       await host.result.handleSaveAs();
       expect([said(), saveDocument.mock.calls]).toEqual([[1, 2].map(() => ["overlay.saveFailed", "overlay.pickedVersion"]), []]);
+    });
+
+    // Nothing of the edit is written then, whatever is answered.
+    it("says nothing of the files of another photo that was opened while it asked", async () => {
+      let files; // the history's, which goes on with the next photo
+      pictures.sourceFiles = () => files;
+      const answered = (host, answer) => async () => {
+        files = [SAVED];
+        host.render({ item: { ...photo, asset_id: "b" } });
+        return answer;
+      };
+      files = [REPAINT];
+      const reopened = reopen();
+      confirm.mockImplementationOnce(answered(reopened, true));
+      await reopened.result.handleOverwrite();
+      files = [REPAINT];
+      const host = open();
+      api.pickSavePath.mockImplementationOnce(answered(host, SAVED));
+      await host.result.handleSaveAs();
+      expect([confirm.mock.calls.length, api.pickSavePath.mock.calls.length]).toEqual([1, 1]);
+      expect([said(), saveDocument.mock.calls]).toEqual([[], []]);
     });
 
     it("is refused for what came of it while it asked", async () => {

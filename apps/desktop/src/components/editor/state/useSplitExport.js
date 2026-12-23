@@ -14,7 +14,7 @@
 // is drawn from (`usingPicture`): the editor can be closed meanwhile. Panels of the same
 // names there already (an earlier export, or any file): the user chooses Replace, Keep Both
 // or Cancel first, once for the set (exports/exportSet.js); one that the photo is drawn
-// from is not replaced.
+// from is not replaced, of the photo it was pressed on: another can be open by the answer.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -69,7 +69,7 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), whyNotTo(path), usingPicture(save, work), writeSlices(save, slices):
+ *   ready(on, message), whyNotTo(path, files), usingPicture(save, work), writeSlices(save, slices):
  *     useEditorSave's
  *   buildSave(): the edit as it is, to be written later (useEditorSave's takeEdit)
  *   getWindows(): the panels there are now
@@ -125,7 +125,7 @@ export function useSplitExport({
       if (!claimed) return null;
       const savePaths = claimed.paths;
       for (const path of claimed.output.replace ?? []) {
-        const why = await whyNotTo(path);
+        const why = await whyNotTo(path, save.files);
         if (why) throw new Error(why);
       }
       setProgress({ done: 0, total: count });

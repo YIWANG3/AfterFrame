@@ -2,17 +2,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   has: vi.fn(() => true), revealPath: vi.fn(), holdOriginal: vi.fn(), releaseOriginal: vi.fn(), exportSetTargets: vi.fn(),
+  isSameFile: vi.fn(async () => false), fileVersion: vi.fn(async () => "now"),
 }));
 const dialog = vi.hoisted(() => ({ choose: vi.fn() }));
+const { saveDocument } = vi.hoisted(() => ({ saveDocument: vi.fn() }));
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/effectHost")).hooks }));
 vi.mock("../../../api", () => ({ default: api }));
 vi.mock("../../../components/confirm", () => dialog);
+vi.mock("../render/saveDocument", () => ({ saveDocument }));
 // The document's count of panels: what the edit says (doc/slices.test.js has the rest).
 vi.mock("../doc/slices", () => ({ resolveSlices: (doc) => ({ count: doc.count }) }));
 
 import { effectHost } from "../../../testing/effectHost";
 import { testHooksInPlace } from "../../../testing/testHooksInPlace";
 import { LayerTooLarge } from "../render/layerCut";
+import { useEditorSave } from "./useEditorSave";
 import { useHeldOriginal } from "./useHeldOriginal";
 import { useSplitExport } from "./useSplitExport";
 
@@ -96,6 +100,53 @@ describe("a split export", () => {
     expect([toasts, writeSlices.mock.calls]).toEqual([[expect.objectContaining({ title: "split.failed", message: "in use" })], []]);
     whyNotTo.mockResolvedValue(null);
     expect(await mount({ whyNotTo }).result.exportSplit({ outputDir: "/out", subfolder: false })).toHaveLength(2);
+  });
+
+  // With the editor's own save around it, which knows of the photo that is open.
+  describe("while another photo is opened before the Replace is answered", () => {
+    const TAKEN = "/out/a_split_02.jpg";
+    // The Replace of photo a's panels, answered with photo b open. `files`: what each is drawn from.
+    async function replaced(files) {
+      const host = effectHost(({ owner }) => {
+        const original = useHeldOriginal(owner);
+        const originPath = `/photos/${owner}.jpg`;
+        const save = useEditorSave({
+          output: { asset_id: owner, asset_type: "image", image_path: originPath }, outputPath: originPath, outputVersion: "as loaded",
+          source: { asset_id: owner, asset_type: "image" }, originPath, original, shownEdit: {}, savedEdit: () => ({}), canSave: () => true,
+          buildSave: () => ({
+            doc: { count: 2, sources: { s1: { path: originPath } } }, env: { layout: {} },
+            photo: { sid: "s1", picture: owner, pixelPath: originPath, rendition: "original", version: "as loaded" },
+          }),
+          pushToast: (toast) => toasts.push(toast), t, shownSid: "s1", pathOf: (sid, doc) => doc.sources[sid].path, using: () => {}, knownSources: () => ({}),
+          sourceFiles: () => files[host.props.owner], // the history's, which goes on with the next photo
+        });
+        return useSplitExport({
+          originPath, original, ready: save.ready, whyNotTo: save.whyNotTo, usingPicture: save.usingPicture, writeSlices: save.writeSlices,
+          buildSave: save.takeEdit, getWindows: () => WINDOWS, t, pushToast: (toast) => toasts.push(toast),
+        });
+      }, { owner: "a" });
+      api.exportSetTargets.mockImplementation(async ({ dir, names }) => {
+        const paths = names.map((name) => `${dir}/${name}`);
+        return { paths, existing: paths, unreplaceable: [], home: dir };
+      });
+      saveDocument.mockImplementation(async (doc, env, { slices }) => madeOf(slices));
+      dialog.choose.mockImplementation(async () => {
+        host.render({ owner: "b" });
+        return "replace";
+      });
+      return host.result.exportSplit({ outputDir: "/out", subfolder: false });
+    }
+
+    it("does not replace a file of the photo it was pressed on, which the other one has nothing of", async () => {
+      expect(await replaced({ a: [PHOTO, TAKEN], b: ["/photos/b.jpg"] })).toBe(null);
+      expect(toasts).toEqual([expect.objectContaining({ title: "split.failed", message: "overlay.pickedVersion" })]);
+      expect(saveDocument).not.toHaveBeenCalled();
+    });
+
+    it("replaces one that only the other photo is drawn from, as it does with that closed", async () => {
+      expect(await replaced({ a: [PHOTO], b: ["/photos/b.jpg", TAKEN] })).toHaveLength(2);
+      expect(saveDocument.mock.calls[0][2].slices.savePaths).toEqual(["/out/a_split_01.jpg", TAKEN]);
+    });
   });
 
   it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
