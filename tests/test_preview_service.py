@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageCms
 
-from media_workspace import cli
+from media_workspace import cli, video
 from media_workspace.catalog import ensure_catalog
 from media_workspace.imaging import register_heif
 from media_workspace.preview_service import (
@@ -368,6 +368,62 @@ class PillowPreviewTest(unittest.TestCase):
             with self.assertRaises(OSError):  # PIL.UnidentifiedImageError
                 service._render_image(source, output, 512)
             self.assertEqual(list(output.parent.iterdir()), [])
+
+
+
+class VideoPosterFallbackTest(unittest.TestCase):
+    """A Mac's Quick Look is asked only for a video macOS can read: on any
+    other `qlmanage -t` never returns. The helper and the commands are mocked."""
+
+    def setUp(self) -> None:
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = Path(temp_dir.name)
+        self.clip = self.root / "clip.mkv"
+        self.clip.write_bytes(b"video")
+        self.commands: list[str] = []
+
+    def _thumbnail(self, exit_code: int) -> Path:
+        """The thumbnail when video-tool's poster ends with `exit_code`."""
+
+        def run(cmd, **_options):
+            self.commands.append(cmd[0])
+            if cmd[0] == "video-tool":
+                return subprocess.CompletedProcess(cmd, exit_code, "", "failed to load tracks: Cannot Open\n")
+            if cmd[0] == "qlmanage":
+                Image.new("RGB", (64, 48), (120, 90, 60)).save(Path(cmd[5]) / f"{self.clip.name}.png")
+            else:
+                Image.new("RGB", (64, 48), (120, 90, 60)).save(cmd[cmd.index("--out") + 1], "JPEG")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        catalog = ensure_catalog(self.root / "demo.afcatalog")
+        row = {"asset_id": "vid_abcdef123456", "canonical_path": str(self.clip), "width": 640, "height": 480}
+        with (
+            patch("media_workspace.preview_service.has_image_io", return_value=True),
+            patch.object(video, "tool_path", return_value="video-tool"),
+            patch("subprocess.run", side_effect=run),
+        ):
+            return catalog.root / PreviewService(catalog).generate_for_row(row, "preview", force=True).relative_path
+
+    def test_a_video_macos_cannot_read_fails_without_quick_look(self) -> None:
+        with self.assertRaisesRegex(video.UnreadableVideoError, "clip.mkv: failed to load tracks"):
+            self._thumbnail(65)
+        self.assertEqual(self.commands, ["video-tool"])
+
+    def test_a_frame_that_did_not_come_out_is_asked_of_quick_look(self) -> None:
+        # An AV1 mp4 on macOS 26: it decodes, but the helper gets no frame.
+        self.assertTrue(self._thumbnail(74).exists())
+        self.assertEqual(self.commands, ["video-tool", "qlmanage", "sips"])
+
+    def test_a_helper_that_hangs_or_will_not_start_is_no_verdict_on_the_video(self) -> None:
+        for error in (subprocess.TimeoutExpired("video-tool", 60), OSError("won't start")):
+            with (
+                self.subTest(error=error),
+                patch.object(video, "tool_path", return_value="video-tool"),
+                patch("subprocess.run", side_effect=error),
+            ):
+                self.assertFalse(video.poster(self.clip, self.root / "poster.jpg"))
+
 
 if __name__ == "__main__":
     unittest.main()

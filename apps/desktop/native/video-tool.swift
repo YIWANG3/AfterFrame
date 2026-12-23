@@ -143,7 +143,7 @@ func cmd_probe(_ inputPath: String) async {
 
 func cmd_poster(_ inputPath: String, _ outPath: String, maxEdge: Int) async {
     let asset = loadAsset(inputPath)
-    _ = await firstVideoTrack(asset)
+    let track = await firstVideoTrack(asset)
     let duration = await durationSeconds(asset)
     let t = duration.isFinite && duration > 0 ? min(1.0, duration / 2.0) : 0.0
     let gen = makeGenerator(asset, maxEdge: maxEdge)
@@ -151,6 +151,11 @@ func cmd_poster(_ inputPath: String, _ outPath: String, maxEdge: Int) async {
         let cg = try await copyFrame(gen, at: t)
         writeJPEG(cg, to: outPath, maxEdge: maxEdge)
     } catch {
+        // 65, as for a file with no video track: this Mac has no decoder for
+        // it (VP9, an "hev1" HEVC, an old AVI codec), so Quick Look has none
+        // either and isn't asked (sidecar video.py). 74 is a frame that
+        // didn't come out of a video that does decode.
+        if (try? await track.load(.isDecodable)) == false { fail("no decoder for this video", 65) }
         fail("poster extraction failed: \(error.localizedDescription)", 74)
     }
 }

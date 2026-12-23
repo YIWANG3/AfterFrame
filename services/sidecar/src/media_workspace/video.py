@@ -22,6 +22,15 @@ from .processes import no_window
 
 T = TypeVar("T")
 
+# video-tool's exit code for a file it can't get a video out of: damaged, a
+# container AVFoundation doesn't open (MKV, WebM), no video track, no decoder.
+_UNREADABLE = 65
+
+
+class UnreadableVideoError(RuntimeError):
+    """macOS can't read this video, so nothing else of its can draw it."""
+
+
 def is_video(path: Path) -> bool:
     return formats.kind_of(path) == "video"
 
@@ -62,6 +71,8 @@ def probe(path: Path) -> dict | None:
 
 
 def poster(path: Path, out_path: Path, max_edge: int = 1024) -> bool:
+    """Whether `out_path` now holds a frame of the video. UnreadableVideoError
+    when the helper says macOS can't read the file at all."""
     tool = tool_path()
     if not tool:
         def ffmpeg_poster() -> bool:
@@ -74,9 +85,11 @@ def poster(path: Path, out_path: Path, max_edge: int = 1024) -> bool:
             [tool, "poster", str(path), str(out_path), "--max-edge", str(max_edge)],
             capture_output=True, text=True, encoding="utf-8", timeout=60, **no_window(),
         )
-        return result.returncode == 0 and out_path.exists()
     except (subprocess.SubprocessError, OSError):
         return False
+    if result.returncode == _UNREADABLE:
+        raise UnreadableVideoError(f"{path.name}: {(result.stderr or '').strip()}")
+    return result.returncode == 0 and out_path.exists()
 
 
 def frames(path: Path, out_dir: Path, *, interval: float | None = None, max_edge: int = 512) -> list[dict]:
