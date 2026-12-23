@@ -78,6 +78,46 @@ describe("the artboard's ratio", () => {
   });
 });
 
+describe("the background's colour picker", () => {
+  // The panel over a background that changes as the editor's does: what is live, and the steps.
+  function picking(bg = null) {
+    const at = { bg };
+    const steps = [];
+    const { host } = section({
+      bg,
+      onBg: (next, { live = false } = {}) => { at.bg = next; if (!live) steps.push(next); },
+      onBgCommit: () => steps.push(at.bg),
+    });
+    const elements = () => elementsOf(host.render({ bg: at.bg }));
+    elements().find((el) => el.props?.title === "text.editColor").props.onClick();
+    return { at, steps, picker: () => elements().find((el) => el.type === ColorPickerPopover)?.props ?? null };
+  }
+
+  it("shows a colour on its way, and a step once it is let go of or the picker closed", () => {
+    const { at, steps, picker } = picking({ mode: "blur", blur: 40 });
+    for (const colour of ["#100000", "#800000", "#ff0000"]) picker().onChange(colour);
+    expect(at.bg).toEqual({ mode: "solid", color: "#ff0000", blur: 40 });
+    expect(steps).toEqual([]);
+    picker().onCommit();
+    expect(steps).toEqual([at.bg]);
+    picker().onChange("#00ff00");
+    picker().onClose();
+    expect(picker()).toBeNull();
+    expect(steps.slice(1)).toEqual([{ mode: "solid", color: "#00ff00", blur: 40 }]);
+  });
+
+  it("is the same for a gradient; another kind of background is a step at once", () => {
+    const { at, steps, picker } = picking();
+    picker().onModeChange("gradient");
+    expect(steps).toHaveLength(1);
+    for (const angle of [170, 120, 90]) picker().onGradientChange({ angle });
+    expect(at.bg).toMatchObject({ mode: "gradient", gradient: { from: "#ffffff", to: "#000000", angle: 90 } });
+    expect(steps).toHaveLength(1);
+    picker().onCommit();
+    expect(steps.slice(1)).toEqual([at.bg]);
+  });
+});
+
 describe("the photo's inner border", () => {
   // The rows of the panel, over a photo's style that changes as the editor's does.
   function rows(photo = null) {

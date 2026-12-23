@@ -796,4 +796,150 @@ test.describe("Frame backgrounds made from the photo", () => {
     expect(lined).toBeGreaterThan(0);
     await backdoor("setTool", "frame");
   });
+
+  // ── The background's colour picker ─────────────────────────────────────────
+
+  const bgSwatch = () => window.locator("[data-frame-canvas]").getByTitle("Edit color", { exact: true });
+  const bgPicker = () => window.getByTestId("color-picker-popover");
+  const bgNow = async () => (await state()).canvasBg;
+  // The mouse pressed on an element and taken through `points`, [x, y] of its box each, the
+  // background read at each; it is still down.
+  async function dragOver(target, points) {
+    const box = await target.boundingBox();
+    const seen = [];
+    for (const [i, [x, y]] of points.entries()) {
+      await window.mouse.move(box.x + box.width * x, box.y + box.height * y);
+      if (i === 0) await window.mouse.down();
+      seen.push(JSON.stringify(await bgNow()));
+    }
+    return seen;
+  }
+  // The square of the picker, over its hue strip: 208 × 200, 12 px above it.
+  const square = () => bgPicker().locator(".cursor-crosshair");
+  // The swatch's own colour, at its middle, and its ring's, at its four sides.
+  async function swatchPixels() {
+    const { info, at } = await readPixels(await captureElement(app, window, bgSwatch()));
+    const mid = info.width / 2;
+    return { middle: at(mid, mid), ring: [at(mid, 0), at(info.width - 1, mid), at(mid, info.height - 1), at(0, mid)] };
+  }
+
+  test("a colour dragged for in the background's picker is one step, and undo gives back the blur there was", async () => {
+    await openPlain();
+    await window.locator('[data-bg-mode="blur"]').click();
+    await expect.poll(async () => (await bgNow())?.mode).toBe("blur");
+    const [before, blurred] = [await steps(), await state()];
+    await bgSwatch().click();
+    await expect(bgPicker()).toBeVisible();
+
+    const seen = await dragOver(square(), [[0.2, 0.8], [0.4, 0.6], [0.7, 0.3], [0.9, 0.05], [1.2, -0.2]]);
+    expect(new Set(seen).size, "each move shows").toBe(5);
+    const { mode, color } = await bgNow();
+    expect([mode, color]).toEqual(["solid", "#ff0000"]);
+    await expect.poll(async () => isNear(await onStage(0.5, -0.06), [255, 0, 0])).toBe(true); // the photo's shadow reaches here
+    expect(await steps(), "none of them a step").toBe(before);
+    await window.mouse.up();
+    await expect.poll(steps).toBe(before + 1);
+
+    // A swatch, a hex and closing the picker: a step, a step and none.
+    await bgPicker().getByTitle("#f55b5b", { exact: true }).click();
+    await expect.poll(steps).toBe(before + 2);
+    const hex = bgPicker().locator("input[maxlength='6']");
+    await hex.fill("2458c8");
+    await hex.press("Enter");
+    await expect.poll(steps).toBe(before + 3);
+    await window.keyboard.press("Escape");
+    await expect(bgPicker()).toHaveCount(0);
+    expect([(await bgNow()).color, await steps()]).toEqual(["#2458c8", before + 3]);
+
+    // The swatch shows it, with a ring of many colours around it.
+    await expect.poll(async () => isNear((await swatchPixels()).middle, [36, 88, 200])).toBe(true);
+    const { ring } = await swatchPixels();
+    for (const px of ring) expect(isNear(px, [36, 88, 200], 40), `the ring at ${px}`).toBe(false);
+    expect(new Set(ring.map(String)).size).toBe(4);
+
+    for (let i = 0; i < 3; i++) await backdoor("undo");
+    await expect.poll(async () => (await bgNow())?.mode).toBe("blur");
+    const { canvasBg, canvasPad, canvasPhoto } = await state();
+    expect({ canvasBg, canvasPad, canvasPhoto }).toEqual({ canvasBg: blurred.canvasBg, canvasPad: blurred.canvasPad, canvasPhoto: blurred.canvasPhoto });
+  });
+
+  test("a colour still dragged for is a step when the picker is closed, or before an undo", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    const [before, plain] = [await steps(), await bgNow()];
+    await bgSwatch().click();
+    await dragOver(square(), [[0.5, 0.5], [0.95, 0.1]]);
+    await window.keyboard.press("Escape");
+    await expect(bgPicker()).toHaveCount(0);
+    await expect.poll(steps).toBe(before + 1);
+    await window.mouse.up();
+    const closed = await bgNow();
+    expect(closed).not.toEqual(plain);
+
+    await bgSwatch().click();
+    await dragOver(square(), [[0.3, 0.3], [0.5, 0.2]]);
+    expect(await bgNow()).not.toEqual(closed);
+    await backdoor("undo"); // of the drag so far, and not of the step before it
+    expect(await bgNow()).toEqual(closed);
+    await window.mouse.up();
+    await window.keyboard.press("Escape");
+    await backdoor("undo");
+    expect(await bgNow()).toEqual(plain);
+  });
+
+  test("a gradient background: each drag of a stop, its colour, its opacity or the angle is one step", async () => {
+    await openPlain();
+    await setMargin("Top", 10);
+    await bgSwatch().click();
+    const first = await steps();
+    await bgPicker().getByRole("button", { name: "Linear", exact: true }).click();
+    await expect.poll(steps).toBe(first + 1);
+    const stop = (n) => bgPicker().getByLabel(`Gradient stop ${n}`, { exact: true });
+    const history = [JSON.stringify(await bgNow())];
+    // One thing done with the picker: live at each move, one step once let go of.
+    async function one(what, act) {
+      const before = await steps();
+      const seen = await act();
+      if (seen) {
+        expect(new Set(seen).size, `${what}: live`).toBeGreaterThan(2);
+        expect(await steps(), `${what}: no step on its way`).toBe(before);
+        await window.mouse.up();
+      }
+      await expect.poll(steps, { message: what }).toBe(before + 1);
+      history.push(JSON.stringify(await bgNow()));
+      expect(history.at(-1), what).not.toBe(history.at(-2));
+    }
+    const across = (y, ...xs) => xs.map((x) => [x, y]);
+    await one("the angle", () => dragOver(bgPicker().locator("input[type='range']"), across(0.5, 0.5, 0.4, 0.3, 0.2)));
+    await one("a stop's colour", () => dragOver(square(), [[0.3, 0.3], [0.5, 0.2], [0.8, 0.1]]));
+    await one("its hue", () => dragOver(window.getByTestId("color-picker-hue-slider"), across(0.5, 0.2, 0.4, 0.6)));
+    await one("its opacity", () => dragOver(window.getByTestId("color-picker-opacity-slider"), across(0.5, 0.9, 0.7, 0.5)));
+    await one("a stop added", async () => {
+      const bar = await stop(1).locator("..").boundingBox();
+      await window.mouse.click(bar.x + bar.width * 0.5, bar.y + bar.height / 2);
+    });
+    expect((await bgNow()).gradient.stops).toHaveLength(3);
+    await one("the stop moved", () => dragOver(stop(2), across(0.5, 0.5, 2, 3.5, 4.5)));
+    await one("the stop's place typed in", async () => {
+      const place = bgPicker().getByRole("spinbutton").first();
+      await place.fill("40");
+      await place.press("Enter");
+    });
+    expect((await bgNow()).gradient.stops[1].pos).toBeCloseTo(0.4, 5);
+    await one("the stops the other way round", () => bgPicker().getByTitle("Reverse stops", { exact: true }).click());
+    await one("a stop taken away", () => bgPicker().getByTitle("Remove stop (Delete)", { exact: true }).click());
+
+    // A press on a stop only chooses it.
+    const last = await steps();
+    await stop(1).click();
+    await bgSwatch().click();
+    await expect(bgPicker()).toHaveCount(0);
+    expect(await steps()).toBe(last);
+
+    // Undo goes back over them one by one.
+    for (const was of history.slice(0, -1).reverse()) {
+      await backdoor("undo");
+      expect(JSON.stringify(await bgNow())).toBe(was);
+    }
+  });
 });
