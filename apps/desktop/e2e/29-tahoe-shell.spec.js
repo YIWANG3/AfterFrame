@@ -30,12 +30,14 @@ test.describe("Tahoe window and toolbar", () => {
 
   test("add menu dismisses on outside click and Escape", async () => {
     const page = ctx.window;
-    const trigger = page.locator(".app-toolbar > div").first().getByRole("button").first();
+    const trigger = page.getByRole("button", { name: "Import and library actions", exact: true });
     // Windows and Linux split Import into Import Files… / Import Folder… (#123).
     const action = page.getByRole("button", { name: splitsImport(process.platform) ? "Import Files…" : "Import", exact: true });
     await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
     await expect(action).toBeVisible();
     await page.getByRole("button", { name: /All Assets/ }).first().click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await expect(action).toBeHidden();
     await trigger.click();
     await expect(action).toBeVisible();

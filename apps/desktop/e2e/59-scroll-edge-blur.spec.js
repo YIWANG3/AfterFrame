@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { expectActiveOnHover } = require("./helpers/controls");
 const sharp = require("sharp");
 const { launchApp, closeApp } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
@@ -101,9 +102,36 @@ test.describe("Scroll edge", () => {
     await window.evaluate(() => {
       document.getElementById("edge-no-blur").remove();
       document.getElementById("edge-stamp").remove();
+      document.querySelector('[data-testid="edge-probe"]').remove();
+      document.querySelector('[data-testid="gallery-scroll"]').scrollTop = 0;
     });
 
     expect(sharpOnly).toBeGreaterThan(1);
     expect(blurred / sharpOnly).toBeLessThan(0.5);
+  });
+
+  test("one scroll edge protects the tools and the second row of filters", async () => {
+    await expect(window.locator("[data-gallery-item='true'] img").first()).toBeVisible({ timeout: 10_000 });
+    const filters = window.getByRole("button", { name: "Filters", exact: true });
+    await window.mouse.move(4, 4);
+    for (const control of [filters, filters.locator(".."), window.locator(".toolbar-sort"), window.getByTitle("Refresh")]) {
+      await expect(control).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    }
+    await filters.click();
+    await window.mouse.move(4, 4);
+    await expect(filters).toHaveAttribute("aria-expanded", "true");
+    await expectActiveOnHover(filters);
+    // A thumbnail starts only 16px below the last filter at rest.
+    const scroller = window.getByTestId("gallery-scroll");
+    await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThanOrEqual(24);
+    await scroller.evaluate((el) => { el.scrollTop = 24; });
+    await expect.poll(() => window.getByTestId("workspace-split").evaluate((el) => {
+      const edge = getComputedStyle(el, "::before");
+      const buttons = [...document.querySelectorAll("[data-filter-bar] button")];
+      const bottom = Math.max(...buttons.map((button) => button.getBoundingClientRect().bottom)) - el.getBoundingClientRect().top;
+      const solid = Number.parseFloat(edge.getPropertyValue("--tools-bottom"));
+      return edge.opacity === "1" && edge.backdropFilter.includes("blur") &&
+        edge.backgroundImage.includes("linear-gradient") && edge.maskImage.includes(solid + "px") && solid >= bottom;
+    })).toBe(true);
   });
 });

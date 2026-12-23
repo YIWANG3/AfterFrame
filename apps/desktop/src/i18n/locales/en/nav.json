@@ -87,6 +87,7 @@
     "allBack_other": "Their files are back on disk: nothing to remove"
   },
   "toolbar": {
+    "addMenu": "Import and library actions",
     "closeSearch": "Close search",
     "search": "Search",
     "searchHint": "Separate words with spaces to match all of them. Use double quotes for a phrase.",

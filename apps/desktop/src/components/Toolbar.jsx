@@ -107,6 +107,7 @@ function DisplayModeDropdown({ displayMode, setDisplayMode }) {
       <button
         type="button"
         data-testid="display-mode-trigger"
+        aria-expanded={open}
         className="flex h-8 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted transition-colors hover:bg-hover hover:text-text"
         title={t("toolbar.displayMode")}
         onClick={() => setOpen((c) => !c)}
@@ -155,6 +156,7 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
       {compact ? (
         <IconButton
           aria-label={t("toolbar.sortFallback")}
+          aria-expanded={open}
           title={label}
           onClick={() => setOpen((c) => !c)}
         >
@@ -164,11 +166,15 @@ function SortDropdown({ sort, setSort, inFolder = false, compact = false }) {
         type="button"
         title={label}
         aria-label={label}
-        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-app px-2 text-[12px] text-text transition-colors hover:border-border"
+        aria-expanded={open}
+        className="toolbar-sort flex h-8 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 text-[12px] text-text transition-colors"
         onClick={() => setOpen((c) => !c)}
       >
         <ArrowUpDown className="hidden h-3.5 w-3.5 stroke-[1.8]" aria-hidden="true" />
-        <span>{label}</span>
+        <span className="flex items-center gap-1">
+          {label}
+          {(!current || current === "rating-desc") && <ChevronDown aria-hidden="true" className="h-2.5 w-2.5 text-muted" />}
+        </span>
       </button>}
       {open && (
         <div className="motion-popover motion-from-right absolute right-0 top-full mt-1.5 min-w-[160px] rounded-lg border border-border/60 bg-chrome p-1 shadow-overlay" style={{ zIndex: Z.dropdown }}>
@@ -285,7 +291,7 @@ export default function Toolbar({
 
   const addMenu = (
       <div ref={menuRef} className={cx("relative", compact && "compact-add")}>
-        <IconButton onClick={() => setMenuOpen((c) => !c)}>
+        <IconButton title={t("toolbar.addMenu")} aria-label={t("toolbar.addMenu")} aria-expanded={menuOpen} onClick={() => setMenuOpen((c) => !c)}>
           <Plus className="h-4 w-4 stroke-[1.8]" />
         </IconButton>
         {menuOpen ? (
@@ -327,7 +333,7 @@ export default function Toolbar({
   );
 
   return (
-    <div className="app-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
+    <div className="app-toolbar gallery-toolbar relative z-50 flex h-11 items-center gap-1 bg-chrome px-2.5" data-search-open={compact && searchShown ? "true" : undefined}>
       {compact ? null : addMenu}
       {onReturnToSearch && (
         <IconButton className="shrink-0" aria-label={t("gallery.returnToSearch")} title={t("gallery.returnToSearch")} onClick={onReturnToSearch}>
@@ -404,7 +410,7 @@ export default function Toolbar({
         {onToggleMap ? (
           <IconButton
             onClick={onToggleMap}
-            className={mapExpanded ? "bg-selected text-accent" : ""}
+            aria-expanded={mapExpanded}
             title={mapExpanded ? t("toolbar.map.hide") : t("toolbar.map.show")}
             data-testid="map-toggle"
           >
@@ -506,7 +512,6 @@ export default function Toolbar({
           aria-pressed={includeDescendants}
           aria-label={includeDescendants ? t("toolbar.withSubfolders") : t("toolbar.thisFolderOnly")}
           title={includeDescendants ? t("toolbar.withSubfolders") : t("toolbar.thisFolderOnly")}
-          className={includeDescendants ? "bg-selected text-accent" : ""}
           onClick={() => onToggleDescendants(!includeDescendants)}
         >
           <FolderTree className="h-3.5 w-3.5 stroke-[1.8]" />
@@ -522,7 +527,8 @@ export default function Toolbar({
       <div className="relative">
         <IconButton
           onClick={onToggleFilters}
-          className={showFilters || filterCount > 0 ? "bg-selected text-accent" : ""}
+          aria-expanded={showFilters}
+          className={filterCount > 0 ? "bg-selected text-accent" : ""}
           title={t("toolbar.filters")}
         >
           <SlidersHorizontal className="h-3.5 w-3.5 stroke-[1.8]" />

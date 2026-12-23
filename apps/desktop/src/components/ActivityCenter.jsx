@@ -93,6 +93,7 @@ export default function ActivityCenter({ jobs, lastFinishedJob, onCancel, onPaus
           ref={btnRef}
           variant="icon"
           title={t("activity.tip")}
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           className={cx("cursor-pointer", (count > 0 || open) && "bg-selected text-accent")}
         >

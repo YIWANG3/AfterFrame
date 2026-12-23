@@ -74,6 +74,7 @@ test("a camera can be excluded, and a photo with no camera is not that camera ei
   await expect(cards()).toHaveCount(notCanon);
   const chip = bar().getByRole("button", { name: `Camera is not ${CANON}` });
   await expect(chip).toHaveAttribute("data-excluded", "true");
+  await expect(chip.locator("svg.lucide-circle-minus")).toBeVisible();
   // One condition, flipped: still one.
   await expect(ctx.window.getByRole("button", { name: /^Clear 1$/ })).toBeVisible();
 
