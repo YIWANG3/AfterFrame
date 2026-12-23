@@ -20,6 +20,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     transcodeImage: commands.transcodeImage, encodeCopy: (...args) => services.saveFile.encodeCopy(...args),
   });
   ipcMain.handle("workspace:inspect-photo-export", (_event, sources) => photos.inspectBatch(sources));
+  ipcMain.handle("workspace:measure-photo-export", (_event, options) => photos.measure(options));
   ipcMain.handle("workspace:export-photo-copy", (_event, options) => photos.write(options));
   const exporter = collectionExporter({
     getCatalogState, commands, rawEditSource, processAndSave: (opts) => services.saveFile.processAndSave(opts),

@@ -453,4 +453,4 @@ function register({
 
 // uprightSize: crop_assets' box is worked out of it (../mcp/saveGeometry.js).
 // rotatedBounds: for saveFile.test.js, which checks it against sharp itself.
-module.exports = { register, uprightSize, rotatedBounds };
+module.exports = { register, uprightSize, uprightSizeOf, rotatedBounds };

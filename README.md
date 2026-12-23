@@ -94,7 +94,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Add Tags…** (**T**) tags every selected photo at once, and a tag can have a key of its own (Settings → Shortcuts → Tag shortcuts). Your tags and the AI's share one list, and a description you write wins over the AI's caption
 - **Tags by group**: every tag sits in a group (weather, season, time of day, light, subject, place, occasion, gear, composition, style, color, mood, use, or your own), and a tag can have aliases, so `sunset` and `日落` are one tag. The inspector's **Add** opens a picker of every tag in the library, by group, that narrows as you type. A **Tags page** renames, merges, moves, pins and deletes them; **Remove Tags…** (**Shift+T**) takes tags off the selection
 - **Open With** the apps you choose, and ⌘E sends the selection to your default external editor
-- **Export** (⇧⌘E) JPEG, PNG or WebP copies from the grid or lightbox. Change the format for this export without editing the preset shared with Save As, Split and collages. Pick a fill colour for transparent areas when making JPEGs. Export a collection as a tree of folders, or the selection as a CSV pick list with ratings and flags
+- **Export** (⇧⌘E) JPEG, PNG or WebP copies from the grid or lightbox. Set a longest edge, fit within a box or scale by percentage. Smaller photos stay at their original size. Pick a fill colour for transparent areas in JPEGs. These choices leave shared presets alone. Export a collection as a folder tree, or a selection as a CSV pick list with ratings and flags
 - Virtual-scroll gallery that handles 10,000+ images smoothly
 
 ![Lightbox](docs/assets/en/lightbox.webp)

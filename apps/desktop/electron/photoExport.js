@@ -5,6 +5,8 @@ const path = require("node:path");
 const sharp = require("./sharp");
 const { isAnimatedPng } = require("./ipc/pngText");
 const { fileIdentity } = require("./ipc/renditionInfo");
+const { uprightSize, uprightSizeOf } = require("./ipc/saveFile");
+const { photoSize, validSize } = require("../shared/photoSize.mjs");
 const { writeNew } = require("./atomicReplace");
 const { isSpaceError, requireSpace } = require("./diskSpace");
 const { EXPORT_FORMATS, familyOf, kindOf } = require("../shared/formats.mjs");
@@ -24,7 +26,8 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
       const meta = await sharp(source, { limitInputPixels: false }).metadata();
       if (meta.pages > 1 || (meta.format === "png" && await isAnimatedPng(source))) return { problem: "multiple" };
       // Sharp may read the container header without having an HEVC decoder.
-      return { version, alpha: meta.hasAlpha, heif: heif || meta.compression === "hevc" };
+      const { w, h } = uprightSizeOf(meta);
+      return { version, width: w, height: h, alpha: meta.hasAlpha, heif: heif || meta.compression === "hevc" };
     } catch {
       // A HEIC whose header Sharp cannot read still gets a full decode below.
       return heif ? { version, heif, alpha: true } : { problem: "decode" };
@@ -59,7 +62,22 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     }
   }
 
-  async function write({ source, folder, format, quality, background, version }) {
+  // A RAW header can describe an embedded thumbnail. Render only the example
+  // requested by the user. The full-size RAW cache serves the export too.
+  async function dimensions(info, pixels) {
+    if (info.width && !info.heif) return { width: info.width, height: info.height };
+    const { w, h } = await uprightSize(pixels.sourcePath);
+    return { width: w, height: h };
+  }
+
+  async function measure({ source, version }) {
+    const info = await inspect(source);
+    if (info.problem || info.version !== version) return { problem: info.problem || "changed" };
+    return withPixels(source, info, (pixels) => dimensions(info, pixels));
+  }
+
+  async function write({ source, folder, format, quality, background, version, size = { mode: "original" } }) {
+    if (!validSize(size)) throw new Error("Invalid photo size");
     if (!Object.hasOwn(EXPORT_FORMATS, format) || !path.isAbsolute(folder)) throw new Error("Invalid photo export");
     if (format === "jpeg" && !/^#[0-9a-f]{6}$/i.test(background)) throw new Error("Invalid JPEG background");
     const requestedQuality = qualityOf(quality);
@@ -71,9 +89,17 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     let writing = false;
     try {
       return await withPixels(source, info, async (pixels) => {
+        const original = await dimensions(info, pixels);
+        const targetSize = photoSize(original, size);
         const pipeline = await encodeCopy({ ...pixels, quality: requestedQuality }, format);
+        if (targetSize.width !== original.width || targetSize.height !== original.height) {
+          // Both axes already come from the same scale. Do not have the
+          // encoder choose another scale from the rounded dimensions.
+          pipeline.resize({ ...targetSize, fit: "fill" });
+        }
         if (format === "jpeg" && info.alpha) pipeline.flatten({ background });
         const { data, info: output } = await pipeline.toBuffer({ resolveWithObject: true });
+        if (output.width !== targetSize.width || output.height !== targetSize.height) return { problem: "decode" };
         if (getCatalogState().currentCatalogPath !== catalog || await fileIdentity(source) !== version) {
           return { problem: "changed" };
         }
@@ -87,7 +113,7 @@ function createPhotoExporter({ isAllowed, getCatalogState, rawEditSource, encode
     }
   }
 
-  return { inspectBatch, write };
+  return { inspectBatch, measure, write };
 }
 
 module.exports = { createPhotoExporter };

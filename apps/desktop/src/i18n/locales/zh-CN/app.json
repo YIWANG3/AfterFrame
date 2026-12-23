@@ -154,6 +154,21 @@
     "more": "显示更多"
   },
   "exportPhotos": {
+    "size": {
+      "label": "尺寸",
+      "original": "原尺寸",
+      "preset": "长边 {{px}} px",
+      "custom": "自定义长边",
+      "edge": "长边像素",
+      "box": "宽高范围",
+      "width": "最大宽度",
+      "height": "最大高度",
+      "percent": "百分比",
+      "fit": "完整放入，不裁切，不放大小图。",
+      "badPixels": "像素值须为正整数。",
+      "badPercent": "请输入 1 到 100 的整数。",
+      "example": "示例照片"
+    },
     "title_other": "导出 {{count}} 张照片",
     "noPhotos": "请选择要导出的照片",
     "choose": "选择文件夹…",

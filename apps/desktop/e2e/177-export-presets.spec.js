@@ -388,3 +388,83 @@ test("skip animation, show an offline original, then export only the repaired fi
     await closeApp(app, userDataDir);
   }
 });
+
+// #703. The number beside the example and the encoded photo agree for
+// either orientation. Invalid inputs never reach the folder picker.
+test("size a mixed batch and fit a single upright photo from the lightbox", async () => {
+  const ctx = await launchApp({ testName: "export-size", catalogFixture: "empty", lightboxGpu: false });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
+  try {
+    const dir = path.join(userDataDir, "photos");
+    fs.mkdirSync(dir);
+    const phone = path.join(dir, "phone.heic");
+    fs.copyFileSync(path.join(__dirname, "fixtures/heic/iphone-style.heic"), phone);
+    turnHeifClockwise(phone);
+    await sharp({ create: { width: 1200, height: 800, channels: 3, background: "#a37ccd" } })
+      .jpeg().toFile(path.join(dir, "landscape.jpg"));
+    await sharp({ create: { width: 160, height: 80, channels: 4, background: "#2050aa80" } })
+      .png().toFile(path.join(dir, "small.png"));
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
+    const cards = galleryCards(w);
+    await expect(cards).toHaveCount(3);
+    const out = await fixedFolder(ctx);
+    await cards.first().click();
+    await cards.nth(2).click({ modifiers: ["Shift"] });
+    await w.keyboard.press(exportKey);
+    const dialog = w.getByRole("dialog", { name: "Export 3 photos" });
+    const size = dialog.getByLabel("Size", { exact: true });
+    await expect(size).toHaveValue("original");
+    await size.selectOption("2048");
+    const example = dialog.getByLabel("Example photo");
+    await example.selectOption({ label: "landscape.jpg" });
+    await expect(dialog.getByText("1200 × 800 → 1200 × 800 px")).toBeVisible();
+    await size.selectOption("percent");
+    const save = dialog.getByRole("button", { name: "Export", exact: true });
+    const percent = dialog.getByLabel("Percentage");
+    await percent.fill("101");
+    await expect(save).toBeDisabled();
+    await percent.fill("50");
+    await expect(dialog.getByText("1200 × 800 → 600 × 400 px")).toBeVisible();
+    await size.selectOption("edge");
+    const edge = dialog.getByLabel("Longest edge in pixels");
+    for (const text of ["", "-2", "25.5", "2e3"]) {
+      await edge.fill(text);
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(save).toBeDisabled();
+    }
+    expect(fs.readdirSync(out)).toEqual([]);
+    await edge.fill("400");
+    await example.selectOption({ label: "phone.heic" });
+    await expect(dialog.getByText("533 × 800 → 267 × 400 px")).toBeVisible();
+    await save.click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    for (const [name, width, height] of [["phone", 267, 400], ["landscape", 400, 267], ["small", 160, 80]]) {
+      const meta = await sharp(path.join(out, name + ".png")).metadata();
+      expect(meta).toMatchObject({ width, height, format: "png" });
+      if (name === "small") expect(meta.hasAlpha).toBe(true);
+    }
+    await dismissResults(w);
+    await w.locator('[data-image-path$="phone.heic"]').first().dblclick();
+    await expect(w.locator("[data-lightbox-viewport]")).toBeVisible();
+    await w.evaluate(() => window.__afterframeTest.setLocale("zh-CN"));
+    await w.keyboard.press(exportKey);
+    const one = w.getByRole("dialog", { name: "导出 1 张照片" });
+    const mode = one.getByLabel("尺寸", { exact: true });
+    await expect(mode).toHaveValue("original");
+    await expect(one.getByLabel("文件格式")).toHaveValue("png");
+    await one.getByRole("combobox").first().selectOption("");
+    await mode.selectOption("box");
+    await one.getByLabel("最大宽度").fill("200");
+    await one.getByLabel("最大高度").fill("400");
+    await expect(one.getByText("533 × 800 → 200 × 300 px")).toBeVisible();
+    await exportShots(one, "size");
+    await one.getByRole("button", { name: "选择文件夹…" }).click();
+    await expect(one).toHaveCount(0);
+    const jpeg = path.join(out, "phone.jpg");
+    expect(await sharp(jpeg).metadata()).toMatchObject({ width: 200, height: 300, orientation: 1 });
+    expect(readExif(jpeg)).toMatchObject({ "ExifIFD:ExifImageWidth": 200, "ExifIFD:ExifImageHeight": 300 });
+    expect(await sharp(phone).metadata()).toMatchObject({ width: 533, height: 800 });
+  } finally {
+    await closeApp(app, userDataDir);
+  }
+});
