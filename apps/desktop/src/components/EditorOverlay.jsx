@@ -715,7 +715,7 @@ export default function EditorOverlay({
     rememberLayersPanel("collapsed");
   }
 
-  const carriedCrop = useCarriedCrop({ previewSource, editorStateRef, apply: applyState, mapHistory });
+  const carriedCrop = useCarriedCrop({ previewSource, editRef, apply: applyState, mapHistory });
 
   // What the document is of: the photo itself, whatever file its pixels are read from or
   // the edit is written to, and the full size of the rendition that is edited.

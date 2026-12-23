@@ -14,6 +14,7 @@ import { blobKeysOf } from "../blobStore";
 import { quadOfLayer } from "../boardLayers";
 import { rotateArtboard, setExportScale } from "../artboardCommands";
 import { boardOf, isTaken, patchBoard, photoOf, setOcclusion } from "../commands";
+import { shapeChange } from "../carriedCrop";
 import { componentFromBuiltin, componentFromUserTemplate } from "../components";
 import { regroupOf } from "../copiedTrees";
 import { createEditHistory } from "../editHistory";
@@ -24,7 +25,7 @@ import { legacyFromDoc } from "../legacy";
 import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOn, placeIn, withChildren } from "../nodeTree";
 import { ORIGINAL, addSource, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
 import { elementKeys } from "../resolveInstance";
-import { initialSlices, isWholeCrop, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
+import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
 import { createTransition, layOutColoured } from "../transition";
 import { EXIF, envOf, logoOfNeed, measure, savedTemplate } from "./todaysFrame";
@@ -228,9 +229,8 @@ const artboardOf = ({ size }) => ({ x: 0, y: 0, ...size });
  *   history: createEditHistory()
  *   view: { zoom }, the crop tool's
  *   photo: { s1 }, which the photo is at the time
- *   clip: { layers, nodes, keys, sid }, what was copied last, and on which of the photo's
- *     pictures; no nodes once they are not those any more. `keys`: the blobs of the copied
- *     nodes, which the history keeps for them
+ *   clip: { layers, nodes, keys }, what was copied last; no nodes once they are not those
+ *     any more. `keys`: the blobs of the copied nodes, which the history keeps for them
  *   files: Map, the name of each picture there ever was → its file
  * @returns { usual, unusual, rare }, and what only some edits have (runEdit's options):
  *   `ofGroups`, what makes groups, and `ofPictures`, what the photo is drawn from
@@ -269,7 +269,7 @@ function operations(chance, sides) {
     const carry = (state) => carryCrop(state, from, to, first);
     const live = carry(history.state);
     const were = [history.live, ...history.steps];
-    history.mapHistory(carry, carriedNodes(from, to, first));
+    history.mapHistory(carry, carriedNodes(from, to, first), shapeChange(from, to, first) ?? [1, 1]);
     apply(live, { carried: true });
     clip.nodes = null;
     [history.live, ...history.steps].forEach(({ doc }, i) => {
@@ -343,7 +343,6 @@ function operations(chance, sides) {
     const nodes = attachedOf(history.live.doc).filter((node) => ids.has(node.id));
     clip.nodes = new Map(nodes.map((node) => [node.id, node]));
     clip.keys = blobKeysOf(nodes);
-    clip.sid = sourceIdOf(history.live.doc);
   };
 
   // ── The layers panel's, by its rows (doc/layerCommands.js) ──
@@ -1115,25 +1114,21 @@ function operations(chance, sides) {
       const sid = anotherSid();
       if (!sid) return;
       const w = 1200 * pick(PICTURES);
-      clip.nodes = null;
       change((doc) => switchSource(doc, sid, { size: { w, h: 1200 } }));
       if (sid !== ORIGINAL && Math.abs(sourceEntry(history.live.doc).s1Aspect / (w / 1200) - 1) > 0.00501) throw new Error(`${sid} has the shape it had`);
     },
-    // Another picture and home again: every number that is there. (A box that was all of a
-    // picture, held inside another, is none that is all of one any more.)
+    // Another picture and home again: every number that is there.
     pictureAndBack() {
       commit();
       const { doc } = history.live;
       const [own, other] = [sourceIdOf(doc), anotherSid()];
       if (!other) return;
       change((now) => switchSource(now, other));
-      const there = history.live.doc;
       change((now) => switchSource(now, own));
-      if (isWholeCrop(photoOf(doc).geometry.crop) !== isWholeCrop(photoOf(there).geometry.crop)) return;
       const [was, is] = [doc, history.live.doc].map(photoOf);
       const nodes = difference(is.children, was.children);
       if (nodes) throw new Error(`on ${other} and back on ${own}, what is attached is elsewhere: ${nodes}`);
-      const crop = own === ORIGINAL && isInside(doc) && difference(is.geometry, was.geometry);
+      const crop = isInside(doc) && difference(is.geometry, was.geometry);
       if (crop) throw new Error(`on ${other} and back, the crop is another: ${crop}`);
       moved.home += 1;
     },
@@ -1372,12 +1367,12 @@ function expectSound({ history, photo, clip, env, files }, report, fail) {
     for (const sid of named) if (doc.sources[sid].path !== files.get(sid)) fail(`${sid} is ${doc.sources[sid].path}, not ${files.get(sid)}`);
   }
 
-  // A copy is what it was. On the picture of the photo it was copied on it is where its node
-  // is, as long as that is the same one, hidden or not.
+  // A copy is what it was. On the photo it was copied on, whatever that is drawn from, it is
+  // where its node is, as long as that is the same one, hidden or not.
   const { copiedLayers } = history;
   same("copied", copiedLayers.map(({ id }) => id), clip.layers.map(({ id }) => id));
   for (const node of attachedOf(live.doc)) {
-    if (clip.nodes?.get(node.id) !== node || clip.sid !== sourceIdOf(live.doc)) continue;
+    if (clip.nodes?.get(node.id) !== node) continue;
     same(`copy of ${node.id}`, copiedLayers.find(({ id }) => id === node.id), live.transition.read(live.doc, node));
   }
 
@@ -1574,7 +1569,7 @@ export function runEdit(seed, report, { groups = false, pictures = false } = {})
   const moved = { fromPhoto: new Set(), dragged: 0, away: 0, depths: 0, edges: 0, beyond: 0, stale: 0, groupedOnPhoto: 0, groupedOnBoard: 0, nested: 0, pasted: 0, home: 0 };
   // `touched`: the ids the layers panel's last operation named.
   // `detachedIds`: how many ids detached elements have been given.
-  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set(), sid: null }, files: new Map(), env, moved, touched: new Set(), detachedIds: 0 };
+  const sides = { history, view, photo: { s1: S1 }, clip: { layers: [], nodes: null, keys: new Set() }, files: new Map(), env, moved, touched: new Set(), detachedIds: 0 };
   const { usual, unusual, rare, ofGroups, ofPictures } = operations(chance, sides);
   for (const name of groups ? NOT_WITH_GROUPS : []) delete unusual[name];
   const ops = { ...usual, ...unusual, ...rare, ...(groups ? ofGroups : null), ...(pictures ? ofPictures : null) };

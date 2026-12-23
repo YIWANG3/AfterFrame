@@ -11,34 +11,44 @@
 // that its steps are on.
 
 import { useLayoutEffect, useRef } from "react";
+import { shapeChange } from "../doc/carriedCrop";
+import { ORIGINAL, previewSize, sourceEntry } from "../doc/photoSources";
 import { carriedNodes, carryCrop } from "./cropGestures";
 
 const sizeOf = ({ width, height }) => ({ width, height });
 const sameSize = (a, b) => a.width === b.width && a.height === b.height;
+// Whether a preview is of this shape: its sides are whole px.
+const isOfShape = ({ width, height }, aspect) => Math.abs(aspect >= 1 ? height - width / aspect : width - height * aspect) <= 1;
 
 // `previewSource`: of the photo itself; null while another picture is in its place.
+// `editRef`: useEditDocument's. What its documents say of the photo's shape is what its steps
+// are on: they hear of the new one (setPhoto) in the commit that shows it, after this. If they
+// have heard of it before, which is right only while no step is on the photo, nothing is left
+// to carry.
 // → { begin, end }
 //   begin  the edit starts, on the photo's preview: from now on, until the end. Null where
-//          the photo itself is not shown yet (an edit opened again on a picture made of it):
-//          its first preview is then the one its steps are on, and has to be the history's
-//          (setPhoto) before there is a step on the photo
+//          the photo itself is not shown yet (an edit opened again on a picture made of it)
 //   end    the edit is over
-export function useCarriedCrop({ previewSource, editorStateRef, apply, mapHistory }) {
-  const sizesRef = useRef(null); // { first, last } of the previews it has been on
+export function useCarriedCrop({ previewSource, editRef, apply, mapHistory }) {
+  const sizesRef = useRef(null); // { first, last } of the previews it has been on; null: none yet
 
   // Before the paint: the crop would be seen on the wrong part of the picture.
   useLayoutEffect(() => {
     if (!sizesRef.current || !previewSource) return;
-    const { first, last } = sizesRef.current;
+    const { last } = sizesRef.current;
     const to = sizeOf(previewSource);
-    if (!last) sizesRef.current = { first: to, last: to };
-    if (!last || sameSize(last, to)) return;
+    const { s1Aspect } = sourceEntry(editRef.current.doc, ORIGINAL);
+    const { w, h } = previewSize(s1Aspect);
+    const from = [last, to].find((size) => size && isOfShape(size, s1Aspect)) ?? { width: w, height: h };
+    const first = sizesRef.current.first ?? from;
     sizesRef.current = { first, last: to };
-    const isFirst = sameSize(last, first);
+    if (sameSize(from, to)) return;
+    const isFirst = sameSize(from, first);
     // Every state by its own turns, which are none of the preview's.
-    const carry = (state) => carryCrop(state, last, to, isFirst);
-    mapHistory(carry, carriedNodes(last, to, isFirst));
-    const state = editorStateRef.current;
+    const carry = (state) => carryCrop(state, from, to, isFirst);
+    mapHistory(carry, carriedNodes(from, to, isFirst), shapeChange(from, to, isFirst) ?? [1, 1]);
+    const { doc, transition } = editRef.current;
+    const state = transition.state(doc);
     const carried = carry(state);
     if (carried !== state) apply(carried, { carried: true });
   }, [previewSource]); // eslint-disable-line react-hooks/exhaustive-deps

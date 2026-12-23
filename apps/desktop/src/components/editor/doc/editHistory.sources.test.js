@@ -10,6 +10,7 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
 import { rotateArtboard } from "./artboardCommands";
 import { boardOf, photoOf, setNodeFields } from "./commands";
+import { shapeChange } from "./carriedCrop";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
 import { componentOf, frameOf, unitOf } from "./frameCommands";
@@ -58,11 +59,11 @@ function expectVery(now, was) {
 }
 // What the editor does once another picture is on the stage: what the photo's own next
 // rendition would, over the one there is (setPhoto, then useCarriedCrop's maps).
-function shown(s1 = S1, from = S1) {
+function shown(s1 = S1, from = S1, isFirst = true) {
   const [was, is] = [from, s1].map(({ w, h: height }) => ({ width: w / 3, height: height / 3 }));
-  const carry = (state) => carryCrop(state, was, is, true);
+  const carry = (state) => carryCrop(state, was, is, isFirst);
   const live = carry(h.state);
-  h.mapHistory(carry, carriedNodes(was, is, true));
+  h.mapHistory(carry, carriedNodes(was, is, isFirst), shapeChange(was, is, isFirst) ?? [1, 1]);
   h.apply(live, { stash: false, carried: true });
   h.setPhoto({ ...PHOTO, s1 });
 }
@@ -318,6 +319,20 @@ describe("another rendition of the photo itself", () => {
     allDocs().forEach((doc, i) => expect(doc).toBe(docs[i]));
   });
 
+  // What was read of a step is what a drag on it goes by: another object would be an edit.
+  it("leaves what was read of the steps on a picture of the shape the photo had", () => {
+    take(1.5);
+    const were = h.steps.map(read);
+    shown(RAW);
+    const [now, was] = [read(h.steps[h.index]), were.at(-1)];
+    for (const key of ["state", "layers"]) expect(now[key], key).toBe(was[key]);
+    const { length } = h.steps;
+    h.applyLayers(h.layers.map((layer) => ({ ...layer, x: 0.7 })));
+    h.applyLayers(was.layers);
+    h.commitCurrent();
+    expect(h.steps.length).toBe(length);
+  });
+
   it("leaves those that shared a table of the pictures sharing one", () => {
     take(1);
     h.commitLayers([text("a"), text("b")]);
@@ -328,6 +343,94 @@ describe("another rendition of the photo itself", () => {
     expect(h.baseline.doc.sources).toBe(plain);
     expect([taken.s1, taken.s2.path]).toEqual([plain.s1, "/s2.png"]);
     expect(plain.s1.path).toBe("/raw.tif");
+  });
+});
+
+// A repaint of a RAW's embedded JPEG has what is in the JPEG, and its own render can have more
+// at the sides. All of the JPEG is in the one and in the other.
+describe("a picture made of the rendition before", () => {
+  const JPEG = { w: 4000, h: 4000 };
+  const RAW = { w: 6000, h: 4000 };
+  const SMALLER = { ...BASE_STATE, aspectKey: "1:1", crop: { cx: 0.5, cy: 0.5, w: 0.8, h: 0.8 } };
+  const IN_RAW = expect.closeTo(2 / 3, 12); // how much of its width is in the JPEG
+  // What there is to see of the text, and how large it is in that.
+  const sizeInCrop = () => photoOf(h.live.doc).children[0].fontSize / h.state.crop.w;
+  function opened(state) {
+    create();
+    open({ ...PHOTO, s1: JPEG });
+    h.record(state);
+    h.commitLayers([text("a", { fontSize: 97 })]);
+    return h.state.crop;
+  }
+
+  it.each([["1:1", 1], ["wider", 16 / 9]])("is seen whole where the photo is, whichever rendition came between: %s", (_, shape) => {
+    const whole = opened(BASE_STATE);
+    const sid = take(shape);
+    use("s1");
+    shown(RAW, JPEG);
+    // The photo's step is still of all the JPEG; the next is of all there is.
+    for (const crop of [{ ...whole, w: IN_RAW }, whole]) {
+      if (crop === whole) h.record(BASE_STATE);
+      const home = h.state.crop;
+      expect(home).toEqual(crop);
+      use(sid);
+      expect(h.state.crop).toEqual(whole);
+      use("s1");
+      expect(h.state.crop).toBe(home);
+    }
+    // One that is made of the new one is that, to its edges.
+    take(1);
+    expect(h.state.crop).toEqual(whole);
+  });
+
+  it("is of as much of the photo as the photo's own steps are, where that is another by now", () => {
+    opened(BASE_STATE);
+    take(1);
+    shown(RAW, JPEG);
+    use("s1");
+    // All of the picture is all of the JPEG.
+    expect(h.state.crop).toEqual({ cx: 0.5, cy: 0.5, w: IN_RAW, h: 1 });
+    expect(sizeInCrop()).toBeCloseTo(97, 9);
+  });
+
+  it("has a crop over the same of it as the photo has, on the way there and back", () => {
+    const crop = opened(SMALLER);
+    const sid = take(1);
+    expect(h.state.crop).toEqual(crop);
+    shown(RAW, JPEG);
+    expect(h.state.crop).toEqual(crop);
+    use("s1");
+    const home = h.state.crop;
+    expect(home).toEqual({ ...crop, w: expect.closeTo(0.8 * (2 / 3), 12) });
+    expect(sizeInCrop()).toBeCloseTo(97 / 0.8, 9);
+    use(sid);
+    expect(h.state.crop).toEqual(crop);
+    expect(sizeInCrop()).toBeCloseTo(97 / 0.8, 9);
+    h.undo();
+    h.undo();
+    h.undo();
+    expect(h.state.crop).toEqual(home);
+  });
+
+  // The RAW's render was the first, and its embedded JPEG comes after: what the crops are
+  // carried by is what is cut of the render, not all of it.
+  it("goes by how the crops were carried to the next, and is as it was once the photo is", () => {
+    create();
+    open({ ...PHOTO, s1: JPEG });
+    shown(RAW, JPEG);
+    h.record({ ...SMALLER, crop: { cx: 0.5, cy: 0.5, w: 1 / 3, h: 0.5 } });
+    const sid = take(1.5);
+    const on = h.state.crop;
+    use("s1");
+    shown(JPEG, RAW, false);
+    expect(h.state.crop).toEqual({ cx: 0.5, cy: 0.5, w: expect.closeTo(0.5, 12), h: 0.5 });
+    use(sid);
+    expect(h.state.crop).toEqual({ ...on, w: expect.closeTo(1 / 3, 9) });
+    use("s1");
+    shown(RAW, JPEG);
+    const { crop } = h.state;
+    use(sid);
+    expect(h.state.crop).toBe(crop);
   });
 });
 
@@ -361,8 +464,10 @@ describe("an edit opened again on a picture made of the photo", () => {
     const doc = saved();
     h.end();
     open();
-    h.open(doc, { size: { w: 1200, h: 900 } });
-    expect(sourceEntry(h.live.doc)).toMatchObject({ path: "/s2.png", s1Aspect: 4 / 3 });
+    const known = { ...doc, sources: { ...doc.sources, s2: { ...doc.sources.s2, fingerprint: { size: 3 } } } };
+    h.open(known, { size: { w: 1200, h: 900 } });
+    // Another file, as one that is used is.
+    expect(sourceEntry(h.live.doc)).toEqual({ ...doc.sources.s2, fingerprint: null, s1Aspect: 4 / 3 });
     expect(h.layoutOf(h.live.doc).photo.box.w / h.layoutOf(h.live.doc).photo.box.h).toBeCloseTo(4 / 3, 9);
     // The size is never the photo's: what is on the photo is on the one that was opened.
     h.end();
@@ -397,6 +502,42 @@ describe("what was copied", () => {
     h.copyNodes(["a"]);
     h.undo();
     expect(h.copiedLayers[0]).toEqual(copy);
+  });
+
+  // The crop there is by then says nothing of where a copy goes: the layer it is of went with
+  // the crop there was.
+  it("goes with the step that changes the picture, whatever is done to the crop since", () => {
+    create();
+    open({ ...PHOTO, s1: { w: 5328, h: 3996 } });
+    h.commitLayers([text("a", { fontSize: 97, x: 0.2 })]);
+    h.copyNodes(["a"]);
+    const [copy] = h.copiedLayers;
+    const sid = take(1.5);
+    h.record({ ...h.state, aspectKey: "4:5", crop: { cx: 0.5, cy: 0.5, w: 8 / 15, h: 1 } });
+    expect(h.copiedLayers).toEqual(h.layers);
+    expect(h.copiedLayers[0]).toEqual({ ...copy, fontSize: 97 });
+    h.undo();
+    h.undo();
+    expect(h.copiedLayers[0]).toEqual(copy);
+    h.redo();
+    h.redo();
+    expect(h.copiedLayers).toEqual(h.layers);
+    use("s1");
+    use(sid);
+    expect(h.copiedLayers).toEqual(h.layers);
+  });
+
+  it("on a picture whose taking is undone is where it would be on the photo", () => {
+    h.record(SQUARE_CROP);
+    take(1);
+    h.commitLayers([text("a", { fontSize: 97 })]);
+    h.copyNodes(["a"]);
+    h.undo();
+    h.undo();
+    const [copy] = h.copiedLayers;
+    h.commitLayers([copy]);
+    take(1);
+    expect(h.layers[0]).toMatchObject({ x: expect.closeTo(0.3, 9), y: expect.closeTo(0.4, 9), fontSize: expect.closeTo(97, 9) });
   });
 
   it("on another picture is not carried with the photo to its next rendition", () => {
@@ -436,6 +577,19 @@ describe("the files of the pictures", () => {
     open();
     expect(h.knownSources()).toEqual({});
   });
+});
+
+// A layer is kept as it was read as long as there is a step it is of.
+it("what was read of a picture is let go of with the last step that is on one of its shape", () => {
+  take(1);
+  h.commitLayers([text("a")]);
+  const were = h.steps.slice(-2);
+  const states = were.map(h.stateOf);
+  h.undo();
+  h.undo();
+  were.forEach((step, i) => expect(h.stateOf(step)).toBe(states[i]));
+  h.record(SQUARE_CROP);
+  were.forEach((step, i) => expect(h.stateOf(step)).not.toBe(states[i]));
 });
 
 it("a document of the photo alone keeps one transition, whatever is done to it", () => {

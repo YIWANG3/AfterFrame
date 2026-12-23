@@ -94,9 +94,9 @@ function openEditor(photo = PHOTO, viewport = VIEWPORT) {
   const Editor = () => {
     const edits = useEditDocument(useEditorView());
     const {
-      edit, layout, editRef, editorStateRef, apply, mapHistory, baseSnapshotRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
+      edit, layout, editRef, apply, mapHistory, baseSnapshotRef, setPhoto, command, applyDoc, commitCurrent, historyIndexRef,
     } = edits;
-    const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+    const carried = useCarriedCrop({ previewSource: source, editRef, apply, mapHistory });
     useLayoutEffect(() => {
       if (baseSnapshotRef.current) setPhoto(photoNow());
     }, [source]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -8,6 +8,7 @@
 import { SOURCE_ID } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
 import { settle } from "../state/cropGestures";
+import { cropEquals } from "../state/editorStateModel";
 import { scaledCrop, scaledOnPhoto, shapeChange } from "./carriedCrop";
 import { mapAttached, patchPhoto, photoOf } from "./commands";
 import { isWholeCrop } from "./slices";
@@ -44,7 +45,45 @@ export function sourceRowsOf(doc) {
 
 // ── The same edit on a picture of another shape ──────────────────────────────
 
+// As long as the editor's previews are (render/canvasHelpers.js).
+const PREVIEW_EDGE = 2200;
+
+/** The size, { w, h }, a picture of this shape (its width over its height) is edited at. */
+export const previewSize = (aspect) => (aspect >= 1 ? { w: PREVIEW_EDGE, h: PREVIEW_EDGE / aspect } : { w: PREVIEW_EDGE * aspect, h: PREVIEW_EDGE });
+
+// Below, [x, y] is how the fractions of one picture, from its middle, are another's.
+const SAME = [1, 1];
+const isSame = ([x, y], [u, v]) => x === u && y === v;
+const times = ([x, y], [u, v]) => [x * u, y * v];
+const over = ([x, y], [u, v]) => [x / u, y / v];
+
 const pxOf = ({ w, h }) => ({ width: w, height: h });
+// All of a picture of the one shape in one of the other: as large as it goes, in its middle.
+const lyingIn = (from, to) => shapeChange(pxOf(previewSize(from)), pxOf(previewSize(to)), true) ?? SAME;
+
+// A picture that was made of another rendition of the photo than there is by now, by what a
+// document says of it: { of, by, now }. `of`: the shape of the one it was made of, all of which
+// is in it; `now`: of the one there is; `by`: how the fractions of the one are the other's. No
+// document has it: opened again, a picture counts as made of the rendition the photo has then.
+const madeOn = new WeakMap();
+const renditionOf = (entry, { s1Aspect }) => {
+  const known = madeOn.get(entry);
+  return known?.now === s1Aspect ? known : { of: s1Aspect, by: SAME, now: s1Aspect };
+};
+
+/**
+ * The photo has another rendition: a picture made of it goes on being of the scene it is of.
+ * @param {object} entry  what the documents say of the picture
+ * @param {object} rendition
+ *   from, to: what they say of the photo, before and now
+ *   by: how the crops and what is attached were carried over (cropGestures.carryCrop), as
+ *     factors; by default as all of the one in the other
+ */
+export function onNextRendition(entry, { from, to, by = lyingIn(from.s1Aspect, to.s1Aspect) }) {
+  const { of, by: before } = renditionOf(entry, from);
+  const now = to.s1Aspect;
+  madeOn.set(entry, { of, now, by: now === of ? SAME : times(before, by) });
+}
 
 // A number that is off in its last digits is the one it was: 96.99999999999999 is 97.
 function settled(value) {
@@ -54,24 +93,33 @@ function settled(value) {
 const allSettled = (part) => Object.fromEntries(Object.entries(part).map(([key, value]) => (
   [key, typeof value === "number" ? settled(value) : allSettled(value)]
 )));
+const cropBy = (crop, by) => allSettled(scaledCrop(crop, by));
+const nodeBy = (node, by) => ({ ...node, ...allSettled(scaledOnPhoto(node, by)) });
 
 // What was carried → { from, at, on }: what it was before it was carried at all, and how the
-// original lies in the picture that was on, and in the one this is on. Carried on it is
-// worked out from that again, and where it comes back it is that very thing: from picture to
-// picture and home again, by whatever way, no digit is lost.
+// photo lies in the picture that was on, and in the one this is on. Carried on it is worked
+// out from that again, and where it comes back it is that very thing: from picture to picture
+// and home again, by whatever way, no digit is lost.
 const carriedFrom = new WeakMap();
-const sameFactors = ([x, y], [u, v]) => x === u && y === v;
-function carried(item, was, is, make) {
+function originOf(item, was) {
   const known = carriedFrom.get(item);
-  const { from, at } = known && sameFactors(known.on, was) ? known : { from: item, at: was };
-  if (sameFactors(is, at)) return from;
-  const made = make(from, [is[0] / at[0], is[1] / at[1]]);
+  return known && isSame(known.on, was) ? known : { from: item, at: was };
+}
+
+// `seen`: how the photo is seen to lie in the picture it goes to, where that is not how it
+// does (carriedOver).
+function carried(item, was, is, make, seen = is) {
+  if (isSame(was, is)) return item;
+  const { from, at } = originOf(item, was);
+  if (isSame(is, at)) return from;
+  const made = make(from, over(seen, at));
   carriedFrom.set(made, { from, at, on: is });
   return made;
 }
 
-const carriedCrop = (crop, was, is) => carried(crop, was, is, (from, by) => allSettled(scaledCrop(from, by)));
-const carriedNode = (node, was, is) => carried(node, was, is, (from, by) => ({ ...from, ...allSettled(scaledOnPhoto(from, by)) }));
+// A geometry whose crop had to be held inside the picture it is on → what it was before: from
+// there on to a picture that has the room, it is as large as it was.
+const heldFrom = new WeakMap();
 
 // The geometry with its crop inside the photo, `px` large. One that is inside is left alone,
 // to the edge itself; one that is not is held in as the crop tool holds one. A crop that may
@@ -80,27 +128,13 @@ function heldInside(geometry, px) {
   const { w, h } = d4Dims(geometry.orient, px.w, px.h);
   if (geometry.overflow || cropFits(geometry, { w, h }, 1e-9 * Math.min(w, h))) return geometry;
   const { crop } = settle({ crop: geometry.crop, zoom: 1, angle: geometry.angle }, { width: w, height: h });
-  return { ...geometry, crop };
-}
-
-// The same of a geometry whose crop is of any picture, where one had to be held in: from a
-// picture it does not fit into to one that it does, it is as large as it was.
-const heldFrom = new WeakMap();
-function heldAnew(geometry, was, is, px) {
-  const known = heldFrom.get(geometry);
-  const from = known && sameFactors(known.on, was) ? known.from : geometry;
-  const held = heldInside(from, px);
-  if (held !== from) heldFrom.set(held, { from, on: is });
+  const held = { ...geometry, crop };
+  heldFrom.set(held, geometry);
   return held;
 }
 
-// Whether the crop is a part of whatever picture there is, not of what is in it: nothing was
-// cut off, or the picture's own ratio was asked for.
-const isOfAnyPicture = ({ aspect, crop }) => aspect === "original" || (aspect === "free" && isWholeCrop(crop));
-
 /**
- * The photo's geometry and what is attached to it, from one of its pictures to another.
- *   Of the same shape, to half a percent: as they are.
+ * The photo's geometry and what is attached to it, on another of the photo's pictures.
  *   The whole photo, no ratio chosen, or the ratio "original": the same fractions, so all of
  *     the new picture is seen, and what is attached stays at its fractions of it.
  *   Another ratio, one of the presets or of the user's own: over the same of the scene, with
@@ -109,39 +143,62 @@ const isOfAnyPicture = ({ aspect, crop }) => aspect === "original" || (aspect ==
  *   A free crop: over the same of the scene too, straightened or not. A straightened one is
  *     turned about its middle by as much.
  *   On its side or mirrored: likewise, by the picture as it is turned.
- *   Then it is held inside the picture, but one that may leave it (`overflow`).
- * Every picture is held against the original, middle on middle, all of the original in it:
- * between two that were made of it goes the quotient, so no way round adds up. What was made
- * on the original comes back to the bit; a crop of what only the other picture has is moved
- * into the original, smaller where it is too large, and an undo is the way back from that.
- * @param {object} photo  the photo's node
- * @param {object} sizes  from, to and original: { w, h } of each, upright, in px of the
- *   preview: a straightened crop is held as many of them clear of the edge as the crop tool
- *   leaves (cropGestures.edgeOf)
- * @returns {{ geometry, mapNode }}  mapNode: for mapAttached, of one attached node
+ *   Then it is held inside the picture, but one that may leave it (`overflow`). On a picture
+ *     of the same shape, to half a percent, nothing else is done, and where it is inside that
+ *     too it is the same geometry.
+ * Every picture is held against the photo, middle on middle, and every way goes by it: from
+ * one that was made of it to another as over the photo itself, so no way round adds up. All
+ * of the photo is in a picture made of it, as the photo was then: where it has another
+ * rendition by now, that is held against the one there was (onNextRendition), and "whole" is
+ * all of that one, or of the one there is. A crop comes back to the picture it was made on to
+ * the bit; one of what only that picture has is moved into the photo, smaller where it is too
+ * large.
+ * @param {string} sid  the picture it goes to, and by default what the document says of it
+ * @returns {{ geometry, mapNode, mapBack }}  mapNode: for mapAttached, of one attached node;
+ *   mapBack: of one that is on the other picture, where it is on this one
  */
-export function carriedOver({ geometry }, { from, to, original }) {
-  // How all of the original lies in each: as large as it goes, in its middle.
-  const [was, is] = [from, to].map((size) => shapeChange(pxOf(original), pxOf(size), true) ?? [1, 1]);
-  const isSame = sameFactors(was, is);
-  if (isSame || isOfAnyPicture(geometry)) {
-    return { geometry: isSame ? heldInside(geometry, to) : heldAnew(geometry, was, is, to), mapNode: (node) => node };
-  }
+export function carriedOver(doc, sid, entry = sourceEntry(doc, sid)) {
+  const { geometry } = photoOf(doc);
+  const original = sourceEntry(doc, ORIGINAL);
   // The crop is of the picture as it is turned.
   const turned = ([x, y]) => (d4SwapsAxes(geometry.orient) ? [y, x] : [x, y]);
-  const crop = carriedCrop(geometry.crop, turned(was), turned(is));
+  // Whether a crop is a part of whatever picture there is, not of what is in it.
+  const isOriginal = geometry.aspect === "original";
+  const isAll = (crop) => (isOriginal || geometry.aspect === "free") && isWholeCrop(crop);
+
+  // How the photo there is lies in each, for this crop.
+  const wished = heldFrom.get(geometry) ?? geometry;
+  let was = SAME;
+  if (!isOnOriginal(doc)) {
+    const { of, by } = renditionOf(sourceEntry(doc), original);
+    was = over(isOriginal || isAll(wished.crop) ? SAME : lyingIn(of, sourceEntry(doc).s1Aspect), by);
+  }
+  let is = SAME;
+  let seen = SAME;
+  if (sid !== ORIGINAL) {
+    const { of, by } = renditionOf(entry, original);
+    const { from, at } = originOf(wished.crop, turned(was));
+    const onPhoto = cropBy(from, over(SAME, at));
+    // Whether it is all of the photo there is, or of the one that picture was made of, and
+    // was made as that: one of a part of another picture, that is all the photo has of it, is
+    // that part.
+    const isAsked = isAll(from) || isSame(at, SAME);
+    const isAllThereIs = isAsked && isAll(onPhoto);
+    const isAny = isOriginal || isAllThereIs || (isAsked && isAll(cropBy(onPhoto, turned(over(SAME, by)))));
+    is = over(isAny ? SAME : lyingIn(of, entry.s1Aspect), by);
+    seen = isAllThereIs ? SAME : is;
+  }
+
+  const crop = carried(wished.crop, turned(was), turned(is), cropBy, turned(seen));
+  const held = heldInside(crop === wished.crop ? wished : { ...wished, crop }, previewSize(entry.s1Aspect));
+  // A wash has no point: it covers the photo, whatever its shape.
+  const mapBy = (from, to, as) => (node) => (node.anchor ? carried(node, from, to, nodeBy, as) : node);
   return {
-    geometry: heldInside({ ...geometry, crop }, to),
-    // A wash has no point: it covers the photo, whatever its shape.
-    mapNode: (node) => (node.anchor ? carriedNode(node, was, is) : node),
+    geometry: crop === wished.crop && cropEquals(held.crop, geometry.crop) ? geometry : held,
+    mapNode: mapBy(was, is, seen),
+    mapBack: mapBy(is, was),
   };
 }
-
-// As long as the editor's previews are (render/canvasHelpers.js).
-const PREVIEW_EDGE = 2200;
-
-/** The size, { w, h }, a picture of this shape (its width over its height) is edited at. */
-export const previewSize = (aspect) => (aspect >= 1 ? { w: PREVIEW_EDGE, h: PREVIEW_EDGE / aspect } : { w: PREVIEW_EDGE * aspect, h: PREVIEW_EDGE });
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 // For editHistory.changeSource, which works out the rest of what goes by the photo's shape.
@@ -170,27 +227,29 @@ export function addSource(doc, { sid, source, via, at, job = null }) {
 /** The same, and the photo drawn from it. */
 export const takeSource = (doc, picture) => switchSource(addSource(doc, picture), picture.sid);
 
+/** What a document says of one of the pictures, whose file is `size`, { w, h }, by now: of
+ *  another shape it was replaced by another file, and what is known of the one that was there
+ *  is not known of this one. */
+export function entryOfSize(entry, size) {
+  const isReplaced = !!shapeChange(pxOf(previewSize(entry.s1Aspect)), pxOf(size), true);
+  return isReplaced ? { ...entry, fingerprint: null, s1Aspect: size.w / size.h } : entry;
+}
+
 /**
  * The photo drawn from another of its pictures, with its edit carried over to it
  * (carriedOver). The document itself where that is the one it is drawn from.
  * @param {object} options
- *   size: { w, h } of that picture as it is by now, where that is known. Its file can have
- *     been replaced since by one of another shape, and then the document says the new one.
- *     Not of the original, whose shape every step has from the history (setPhoto)
+ *   size: { w, h } of that picture as it is by now, where that is known (entryOfSize). Not of
+ *     the photo itself, whose shape every step has from the history (setPhoto)
  */
 export function switchSource(doc, sid, { size = null } = {}) {
-  const photo = photoOf(doc);
   const known = sourceEntry(doc, sid);
   if (!known) throw new RangeError(`No such source: ${sid}`);
-  if (sid === photo.source.sid) return doc;
-  const isReplaced = !!size && sid !== ORIGINAL && !!shapeChange(pxOf(previewSize(known.s1Aspect)), pxOf(size), true);
-  // What is known of the file that was there is not known of this one.
-  const entry = isReplaced ? { ...known, fingerprint: null, s1Aspect: size.w / size.h } : known;
-  const { geometry, mapNode } = carriedOver(photo, {
-    from: previewSize(sourceEntry(doc).s1Aspect), to: previewSize(entry.s1Aspect), original: previewSize(sourceEntry(doc, ORIGINAL).s1Aspect),
-  });
+  if (sid === sourceIdOf(doc)) return doc;
+  const entry = size && sid !== ORIGINAL ? entryOfSize(known, size) : known;
+  const { geometry, mapNode } = carriedOver(doc, sid, entry);
   const next = patchPhoto(mapAttached(doc, mapNode), { source: nameOf(sid), geometry });
-  return isReplaced ? { ...next, sources: { ...next.sources, [sid]: entry } } : next;
+  return entry === known ? next : { ...next, sources: { ...next.sources, [sid]: entry } };
 }
 
 /** A document of the photo as it is on the picture that another, `other`, is drawn from. */

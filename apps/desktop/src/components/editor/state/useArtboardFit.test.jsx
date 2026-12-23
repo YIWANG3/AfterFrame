@@ -58,12 +58,12 @@ async function rest() {
 function Editor({ source, kind, inset = 0 }) {
   const view = useEditorView();
   const edits = useEditDocument(view);
-  const { editorState, editorStateRef, layout, layoutRef, apply, mapHistory } = edits;
+  const { editorState, editorStateRef, layout, layoutRef, editRef, apply, mapHistory } = edits;
   const { quarterTurns } = editorState;
   const transformedPreview = useMemo(() => source && turnedSize({ quarterTurns }, source), [source, quarterTurns]);
   const viewport = useEditorViewport({ open: true, transformedPreview, editorState, kind, cropZoom: view.cropView.zoom, pad: layout.pad, inset });
   const { viewportSize, placement, outputView } = viewport;
-  const carried = useCarriedCrop({ previewSource: source, editorStateRef, apply, mapHistory });
+  const carried = useCarriedCrop({ previewSource: source, editRef, apply, mapHistory });
   const fitTransform = () => fitTransformFor(
     kind, { ...editorStateRef.current, pad: layoutRef.current.pad }, { transformedPreview, viewportSize, placement },
   );
@@ -94,6 +94,7 @@ async function open(kind) {
   await rest();
   measure(LARGE);
   await rest();
+  editor.setPhoto({ s1: { w: EMBEDDED.width, h: EMBEDDED.height }, source: null });
   editor.record(CROPPED, { zoom: 4 });
   editor.carried.begin(EMBEDDED);
   await rest();
@@ -178,7 +179,6 @@ describe("the artboard's view", () => {
   // one the last leaves.
   it("is fitted in the margins the document is laid out with after the step", async () => {
     await open("artboard");
-    editor.setPhoto({ s1: { w: EMBEDDED.width, h: EMBEDDED.height }, source: null });
     const framed = { ...CROPPED, canvas: { ...CROPPED.canvas, pad: { top: 0.1, right: 0.1, bottom: 0.6, left: 0.1 }, aspect: "9:16" } };
     editor.record(framed);
     await rest();
