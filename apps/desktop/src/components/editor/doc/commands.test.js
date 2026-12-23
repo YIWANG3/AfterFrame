@@ -38,6 +38,8 @@ function edit({ attached = [], own = [], ...options } = {}) {
 }
 // Words and a picture on the photo, a wash over it, and two lines on the artboard.
 const framed = () => edit({ attached: [text("a"), picture("b"), wash("c")], own: ["f", "g"] });
+// The same on the photo, `b` and `c` in groups there, one in the other.
+const grouped = () => edit({ attached: [text("a"), createGroup({ id: "g1", children: [picture("b"), createGroup({ id: "g2", children: [wash("c")] })] })], own: ["f"] });
 // A node on the artboard in a group.
 const final = () => deepFreeze(photoDoc({
   s1: S1,
@@ -263,7 +265,7 @@ describe("the depth's softness", () => {
 // tools do with v1's zPosition, as a command.
 describe("setOcclusion", () => {
   const behind = (z) => ({ mask: "depth", invert: false, z });
-  const occlusionOf = (doc, id) => photoOf(doc).children.find((node) => node.id === id).occlusion;
+  const occlusionOf = (doc, id) => node(doc, id).occlusion;
   const masksOf = (doc) => photoOf(doc).masks;
 
   it("puts what is attached behind the subject, with the depth mask, and in front again without it", () => {
@@ -290,6 +292,21 @@ describe("setOcclusion", () => {
     expect(setOcclusion(doc, "a", 0.4)).toBe(doc);
     expect(setOcclusion(doc, "b", 1)).toBe(doc);
     expect(setOcclusion(doc, "c", 1)).toBe(doc);
+  });
+
+  it("of what is in a group on the photo is its own, and holds the mask as any other's", () => {
+    const doc = grouped();
+    for (const id of ["b", "c"]) {
+      const out = deepFreeze(setOcclusion(doc, id, 0.4));
+      expect(occlusionOf(out, id)).toEqual(behind(0.4));
+      expect(masksOf(out)).toHaveLength(1);
+      expectSound(out);
+      // Another in front again, and a softness as it was: the mask is this one's yet.
+      expect(masksOf(setOcclusion(deepFreeze(setOcclusion(out, "a", 0.2)), "a", 1))).toEqual(masksOf(out));
+      expect(patchFeather(out, DEFAULT_FEATHER)).toBe(out);
+      expect(docEquals(setOcclusion(out, id, 1), doc)).toBe(true);
+    }
+    for (const id of ["g1", "g2", "f"]) expect(() => setOcclusion(doc, id, 0.4)).toThrow(RangeError);
   });
 
   it("is only of what is attached to the photo, and of a place in front of or behind its subject", () => {
@@ -376,6 +393,37 @@ describe("mapAttached", () => {
     const doc = framed();
     expect(mapAttached(doc, (item) => item)).toBe(doc);
     expect(mapAttached(doc, (item) => item, mapAttached(doc, movedB))).toBe(doc);
+  });
+
+  it("reaches into groups, and one is another only where what is in it is", () => {
+    const doc = grouped();
+    const seen = [];
+    const next = mapAttached(doc, (item) => {
+      seen.push(item.id);
+      return movedB(item);
+    });
+    expect(seen).toEqual(["a", "b", "c"]);
+    expect(node(next, "b").anchor).toEqual(anchor(0.9, 0.9));
+    expect(node(next, "g1")).toEqual({ ...node(doc, "g1"), children: [node(next, "b"), node(doc, "g2")] });
+    for (const id of ["a", "g2", "c"]) expect(node(next, id)).toBe(node(doc, id));
+    expect(mapAttached(doc, (item) => item)).toBe(doc);
+    expectSound(next);
+  });
+
+  it("shares groups with a document that has the same", () => {
+    const doc = grouped();
+    const made = movedB(node(doc, "b"));
+    const map = (item) => (item.id === "b" ? made : item);
+    const before = mapAttached(doc, map);
+    const styled = patchPhoto(doc, { style: { radius: 1 } });
+    expect(photoOf(mapAttached(styled, map, before)).children).toBe(photoOf(before).children);
+    // One of them otherwise: the others are the same yet.
+    const seenThrough = mapAttached(setNodeFields(styled, "g1", { opacity: 40 }), map, before);
+    expect(node(seenThrough, "g1")).toEqual({ ...node(before, "g1"), opacity: 40 });
+    expect(node(seenThrough, "g1").children).toBe(node(before, "g1").children);
+    const nested = mapAttached(styled, (item) => (item.id === "b" ? movedB(item) : item), before);
+    expect(node(nested, "g1")).not.toBe(node(before, "g1"));
+    expect(node(nested, "g2")).toBe(node(before, "g2"));
   });
 
   it("shares the list with a document that has the same", () => {

@@ -155,6 +155,7 @@
     "background": "Background",
     "padding": "Padding",
     "opacity": "Opacity",
+    "mixed": "Mixed",
     "blur": "Blur",
     "soft": "Soft",
     "stroke": "Stroke",
@@ -271,6 +272,7 @@
     "deleteMessage": "Photos already framed with it stay as they are.",
     "templateSaved": "Saved as template",
     "templateSkipped": "{{count}} layer(s) exist only as pixels (a handwriting sticker) and were left out",
+    "templateOnPhoto": "{{count}} layer(s) on the photo were left out. Detach them from the photo to keep them in the template",
     "templateFailed": "Could not save the template",
     "placeLogo": "Put in the frame",
     "dropLogo": "Drop to add as my logo",
@@ -428,7 +430,8 @@
       "logo": "Logo",
       "overlay": "Overlay",
       "layer": "Layer",
-      "frame": "Frame"
+      "frame": "Frame",
+      "group": "Group"
     },
     "collapse": "Hide Layers",
     "expand": "Show Layers",
@@ -453,9 +456,23 @@
       "unlock": "Unlock",
       "bringForward": "Bring Forward",
       "sendBackward": "Send Backward",
+      "group": "Group",
+      "ungroup": "Ungroup",
+      "attach": "Attach to Photo",
+      "detach": "Detach from Photo",
+      "detachFrame": "Detach Frame",
       "copy": "Copy",
       "paste": "Paste",
-      "delete": "Delete"
+      "delete": "Delete",
+      "reason": {
+        "main": "The photo and the artboard can’t be grouped",
+        "instance": "Detach the frame first",
+        "element": "Detach it from the frame first",
+        "wash": "Washes stay on the photo",
+        "noPicture": "This logo has no picture yet",
+        "camera": "A camera frame can’t be grouped or detached",
+        "deep": "Groups can’t nest any deeper"
+      }
     }
   }
 }

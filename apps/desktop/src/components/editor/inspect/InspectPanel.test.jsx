@@ -1,16 +1,16 @@
 // Properties' right card: the component each panel is, the template's row over an element,
-// the align bar only over layers that can be aligned, and the footer each has.
+// what a group and several have, and the footer each has.
 
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../../testing/hookHost";
-import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
+import { createDefaultLayer } from "../textState";
 import FooterButton from "../components/FooterButton";
-import { AlignBar } from "../text/controls";
 import LayerInspector from "../text/LayerInspector";
 import ArtboardInspector from "./ArtboardInspector";
 import ImageInspector from "./ImageInspector";
 import InspectPanel from "./InspectPanel";
 import InstanceInspector from "./InstanceInspector";
+import SelectionSection from "./SelectionSection";
 import TemplateHeader from "./TemplateHeader";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../../testing/hookHost")).hooks }));
@@ -18,10 +18,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
 const TEXT = createDefaultLayer({ id: "a", text: "a" });
-const OTHER = createDefaultLayer({ id: "b", text: "b" });
-const STICKER = { ...createStickerLayer({ stickerPath: "/s.png", naturalWidth: 9, naturalHeight: 6, sourceLabel: "s" }), id: "s" };
-const WASH = { ...createOverlayLayer({ sourceLabel: "wash" }), id: "w" };
-const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null };
+const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null, detachFrame: { onDetach() {}, reason: null } };
 const IMAGE = { lut: { name: "Film", strength: 0.5 }, hasLut: true, onCrop() {}, onLut() {} };
 const HISTORY = { onReset() {}, onUndo() {}, onRedo() {}, canUndo: true, canRedo: false };
 
@@ -42,6 +39,24 @@ describe("Properties' panels", () => {
     expect(footer({ panel: "instance" })).toEqual(["text.reset", "icon", "icon"]);
   });
 
+  it("of the instance has a button to detach all of it, greyed where it can't be: its title says why, where there is something to say", () => {
+    const button = (detachFrame) => {
+      const [{ props }] = one({ panel: "instance", artboard: { ...ARTBOARD, detachFrame } }, InstanceInspector);
+      return elementsOf(hookHost(InstanceInspector, props).tree.props.children[0].props.action).find((el) => el.props["data-testid"] === "instance-detach-all").props;
+    };
+    const onDetach = vi.fn();
+    const can = button({ onDetach, reason: null });
+    expect([can.disabled, can.title]).toEqual([false, undefined]);
+    can.onClick({ type: "click" });
+    expect(onDetach.mock.calls).toEqual([[]]);
+    for (const [reason, title] of [["camera", "layers.menu.reason.camera"], ["notLaidOut", undefined]]) {
+      const props = button({ onDetach, reason });
+      expect([props.disabled, props.title], reason).toEqual([true, title]);
+      // One the pointer goes through has no title to show.
+      expect(props.className).not.toContain("pointer-events-none");
+    }
+  });
+
   it("of the photo is its own, with Undo and Redo alone", () => {
     expect(one({ panel: "image" }, ImageInspector)[0].props).toEqual(IMAGE);
     expect(footer({ panel: "image" })).toEqual(["icon", "icon"]);
@@ -59,19 +74,24 @@ describe("Properties' panels", () => {
     expect(footer(props)).toEqual(["icon", "icon"]);
   });
 
-  it("of two or more has the align bar over those that can be aligned, and none without two of them", () => {
-    const onAlign = () => {};
-    const bar = (selected) => one({ panel: "multi", selected, onAlign }, AlignBar).map((el) => el.props);
-    expect(bar([TEXT, STICKER, WASH])).toEqual([{ layers: [TEXT, STICKER], onPatch: onAlign }]);
-    expect(bar([TEXT, OTHER])[0].layers).toEqual([TEXT, OTHER]);
-    // The photo and the artboard, or one text and a wash: nothing to align.
-    expect(bar([])).toEqual([]);
-    expect(bar([TEXT, WASH])).toEqual([]);
-    expect(footer({ panel: "multi", selected: [] })).toEqual(["icon", "icon"]);
+  it("of two or more has the align bar and the opacity they share, of a group its opacity; each where there is one", () => {
+    const align = { count: 2, onAlign() {} };
+    const opacity = { value: 50, onChange() {}, onCommit() {} };
+    const section = (props) => {
+      const [{ props: { align: bar, opacity: slider } }] = one(props, SelectionSection);
+      return [bar, slider];
+    };
+    expect(section({ panel: "multi", align, opacity })).toEqual([align, opacity]);
+    // A text and a wash; the photo and the artboard.
+    expect(section({ panel: "multi", opacity })).toEqual([null, opacity]);
+    expect(section({ panel: "multi" })).toEqual([null, null]);
+    expect(section({ panel: "group", opacity })).toEqual([null, opacity]);
+    expect(section({ panel: "image", opacity })).toEqual([null, null]);
+    expect(footer({ panel: "multi" })).toEqual(["icon", "icon"]);
   });
 
   it("is a body of the same height in each, the footer under it", () => {
-    for (const panel of ["instance", "image", "layer", "multi"]) {
+    for (const panel of ["instance", "image", "layer", "group", "multi"]) {
       const bodies = all({ panel, layer: TEXT }).filter((el) => el.props.className?.includes("h-[calc(100vh-10rem)]"));
       expect(bodies, panel).toHaveLength(1);
     }

@@ -222,9 +222,9 @@ describe("LayerCanvas", () => {
   it("without risk 18's fallback, holds a sticker with an outline while it is resized, and draws it made at its size 150 ms after; a plain one, and a text with a glow resized by its handle, not", async () => {
     const at = (scale, fontSize) => [{ id: "s", layer: outlined(scale) }, { id: "p", layer: plain(scale) }, { id: "t", layer: { ...glowing, fontSize } }];
     await show({ nodes: at(0.2, 40), fallbacks: NO_TEXT_HOLD });
-    await show({ nodes: at(0.25, 50), resizing: "t", fallbacks: NO_TEXT_HOLD });
+    await show({ nodes: at(0.25, 50), resizing: new Set(["t"]), fallbacks: NO_TEXT_HOLD });
     await wait(50);
-    await show({ nodes: at(0.3, 60), resizing: "t", fallbacks: NO_TEXT_HOLD });
+    await show({ nodes: at(0.3, 60), resizing: new Set(["t"]), fallbacks: NO_TEXT_HOLD });
     expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["s"], ["s"]]);
     await wait(100);
     expect(views()).toHaveLength(3);
@@ -232,8 +232,8 @@ describe("LayerCanvas", () => {
     expect(views()).toHaveLength(4);
     expect(views().at(-1).hold).toBe(null);
     // Risk 18's fallback: a text with effects resized by its handle too.
-    await show({ nodes: at(0.3, 70), resizing: "t" });
-    await show({ nodes: at(0.3, 80), resizing: "t" });
+    await show({ nodes: at(0.3, 70), resizing: new Set(["t"]) });
+    await show({ nodes: at(0.3, 80), resizing: new Set(["t"]) });
     expect([...views().at(-1).hold]).toEqual(["t"]);
   });
 
@@ -403,11 +403,11 @@ describe("LayerCanvas", () => {
     await show({ nodes: at(0.2) });
     hooks().traceLayers(handle.canvas);
     const from = performance.now();
-    await show({ nodes: at(0.25), resizing: "s" });
+    await show({ nodes: at(0.25), resizing: new Set(["s"]) });
     await wait(149);
-    await show({ nodes: at(0.3), resizing: "s" });
+    await show({ nodes: at(0.3), resizing: new Set(["s"]) });
     await wait(150);
-    await show({ nodes: at(0.35), resizing: "s" });
+    await show({ nodes: at(0.35), resizing: new Set(["s"]) });
     expect(hooks().layersTraced(handle.canvas).composes.map(({ held, sizes, time }) => [held, sizes.s, time - from])).toEqual([
       [["s"], 0.25, 0], [["s"], 0.3, 149], [null, 0.3, 299], [["s"], 0.35, 299],
     ]);
@@ -415,9 +415,9 @@ describe("LayerCanvas", () => {
 
   it("with risk 18's fallback, holds a text with a shadow or a glow while its handle resizes it, and draws it made at its size 150 ms after", async () => {
     await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 40 } }] });
-    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 50 } }], resizing: "t" });
+    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 50 } }], resizing: new Set(["t"]) });
     await wait(50);
-    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 60 } }], resizing: "t" });
+    await show({ nodes: [{ id: "t", layer: { ...glowing, fontSize: 60 } }], resizing: new Set(["t"]) });
     expect(views().slice(1).map(({ hold }) => (hold === null ? null : [...hold]))).toEqual([["t"], ["t"]]);
     await wait(150);
     expect(views()).toHaveLength(4);
@@ -426,10 +426,25 @@ describe("LayerCanvas", () => {
 
   it("with risk 18's fallback, does not hold a plain text resized by its handle, nor one with effects whose size is set elsewhere (a panel)", async () => {
     await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 40 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 40 } }] });
-    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 40 } }], resizing: "t" });
+    await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 40 } }], resizing: new Set(["t"]) });
     await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 50 } }] });
     await show({ nodes: [{ id: "t", layer: { ...text, fontSize: 50 } }, { id: "g", layer: { ...glowing, id: "g", fontSize: 60 } }] });
     expect(views().map(({ hold }) => hold)).toEqual([null, null, null, null]);
+  });
+
+  it("holds each of several texts resized at once, plain ones too, from the first size on, and draws them made at theirs 150 ms after", async () => {
+    const at = (k) => [["t", { ...text, fontSize: 40 * k }], ["g", { ...glowing, id: "g", fontSize: 30 * k }], ["other", { ...text, id: "other", fontSize: 20 }]].map(([id, layer]) => ({ id, layer }));
+    const resizing = new Set(["t", "g"]);
+    await show({ nodes: at(1) });
+    await show({ nodes: at(1), resizing });
+    await show({ nodes: at(1.2), resizing });
+    await wait(50);
+    await show({ nodes: at(1.4), resizing });
+    expect(views().slice(-2).map(({ hold }) => hold && [...hold])).toEqual([["t", "g"], ["t", "g"]]);
+    const drawn = views().length;
+    await wait(150);
+    expect(views()).toHaveLength(drawn + 1);
+    expect(views().at(-1).hold).toBe(null);
   });
 
   it("says where each node's block is while the canvas is stretched by CSS (a zoom), and that it is", async () => {
@@ -503,7 +518,7 @@ describe("LayerCanvas", () => {
       await show({ nodes: at(0.2) });
       // Held 150 ms (a sticker with an outline resized), a piece waiting 60: once, at 150.
       comp.answer({ stillIn: 60 });
-      await show({ nodes: at(0.25), resizing: "s" });
+      await show({ nodes: at(0.25), resizing: new Set(["s"]) });
       comp.answer({ stillIn: 0 });
       await wait(149);
       expect(views()).toHaveLength(2);
@@ -541,7 +556,7 @@ describe("LayerCanvas", () => {
           id: "t", drawn: true, occluded: false, density: 1200, box: { x: 400, y: 300, width: 80, height: 40 },
           piece: { x: 100, y: 60, width: 1000, height: 600 }, cut: true, covered: false, standIn: "drawn", fits: false,
         }, { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0, y: 0, width: 10, height: 10 }, piece: null, cut: false, covered: null, standIn: null, fits: true }],
-        pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1,
+        pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1, groupComposes: 2,
       });
       await show({ nodes: [{ id: "t", layer: text }, { id: "u", layer: { ...text, id: "u" } }] });
       const stats = handle.stats();
@@ -552,7 +567,7 @@ describe("LayerCanvas", () => {
         },
         { id: "u", drawn: true, occluded: false, density: 1200, box: { x: 0.5, y: 10, width: 5, height: 5 }, piece: null, cut: false, covered: null, standIn: null, fits: true },
       ]);
-      expect(stats).toMatchObject({ pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1 });
+      expect(stats).toMatchObject({ pieces: 1, pieceBytes: 2.4e6, standIns: 1, standInBytes: 1e6, margin: 128, stillIn: 0, pieceRasters: 3, standInRasters: 1, groupComposes: 2 });
       // The output's box as composed, in the canvas's px.
       expect(stats.target).toEqual({ x: 200, y: 100, width: 1201, height: 801 });
     });

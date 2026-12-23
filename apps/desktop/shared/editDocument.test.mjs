@@ -10,7 +10,7 @@ import {
 } from "./editDocument.mjs";
 
 // The two documents of section 3.12: a framed photo with text behind its
-// subject, and a 2×2 collage.
+// subject, and a 2×2 collage; and one with a group on the photo and one beside it.
 const EXAMPLES = JSON.parse(fs.readFileSync(new URL("./fixtures/edit-document.json", import.meta.url), "utf8"));
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -31,6 +31,7 @@ const place = () => copy(node(EXAMPLES.framed, "sig").place);
 const text = (patch) => createTextLayer({ id: "x", place: { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" }, ...patch });
 const logo = (source, patch) => createImageLayer({ id: "x", source, height: 0.1, place: place(), ...patch });
 const NO_WORD = { toString: 1, valueOf: 1 }; // not a string, and none can be made of it
+const attached = (patch) => createTextLayer({ id: "x", anchor: { u: 0.5, v: 0.5 }, ...patch });
 const wash = (patch) => createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1, ...patch });
 
 // ── The examples ─────────────────────────────────────────────────────────────
@@ -72,7 +73,15 @@ const BROKEN = [
   ["a ratio that is not one", (d) => { board(d).size.aspect = "1:0"; }, "artboards[0].size.aspect", "size-aspect"],
   ["an attached layer without an anchor", (d) => { delete node(d, "t1").anchor; }, "artboards[0].children[0].children[0].anchor", "anchor"],
   ["an attached picture with layers of its own", (d) => { node(d, "k1").children = []; }, "artboards[0].children[0].children[1].children", "attached-children"],
-  ["an attached group", (d) => { photo(d).children.push(createGroup({ id: "g" })); }, "artboards[0].children[0].children[2]", "attached-type"],
+  ["an attached clip group", (d) => { photo(d).children.push(createGroup({ id: "g", kind: "clip", width: 1, height: 1, place: place() })); }, "artboards[0].children[0].children[2]", "attached-type"],
+  ["an attached group behind something", (d) => { photo(d).children.push(createGroup({ id: "g", occlusion: { mask: "depth", invert: false, z: 0.4 } })); }, "artboards[0].children[0].children[2].occlusion", "occlusion"],
+  ["a text in an attached group without an anchor", (d) => { photo(d).children.push(createGroup({ id: "g", children: [attached({ anchor: undefined })] })); }, "artboards[0].children[0].children[2].children[0].anchor", "anchor"],
+  ["a text in two attached groups, behind a mask the photo has not", (d) => { photo(d).children.push(createGroup({ id: "g", children: [createGroup({ id: "h", children: [attached({ occlusion: { mask: "m9", invert: false, z: 0.4 } })] })] })); }, "artboards[0].children[0].children[2].children[0].children[0].occlusion", "mask-ref"],
+  ["a picture in an attached group with layers of its own", (d) => { photo(d).children.push(createGroup({ id: "g", children: [{ ...copy(node(d, "k1")), id: "x", children: [] }] })); }, "artboards[0].children[0].children[2].children[0].children", "attached-children"],
+  ["an instance in an attached group", (d) => { photo(d).children.push(createGroup({ id: "g", children: [createInstance({ id: "x", component: BAR })] })); }, "artboards[0].children[0].children[2].children[0]", "attached-type"],
+  ["a group more than all there", (d) => { board(d).children.push(createGroup({ id: "g", opacity: 101 })); }, "artboards[0].children[3].opacity", "bad-number"],
+  ["an attached group less than not there", (d) => { photo(d).children.push(createGroup({ id: "g", opacity: -1 })); }, "artboards[0].children[0].children[2].opacity", "bad-number"],
+  ["a group as opaque as a word", (d) => { board(d).children.push(createGroup({ id: "g", opacity: "50" })); }, "artboards[0].children[3].opacity", "bad-number"],
   ["an attached instance", (d) => { photo(d).children.push(createInstance({ id: "i", component: "builtin:bar-id@1" })); }, "artboards[0].children[0].children[2]", "attached-type"],
   ["behind a mask the photo does not have", (d) => { node(d, "t1").occlusion.mask = "other"; }, "artboards[0].children[0].children[0].occlusion", "mask-ref"],
   ["behind a depth mask at no depth", (d) => { delete node(d, "t1").occlusion.z; }, "artboards[0].children[0].children[0].occlusion", "mask-z"],
@@ -344,6 +353,9 @@ test("sound: what looks like one of those and is not", () => {
     ...["left", "center", "right"].map((edge) => [`a text from the ${edge}`, (d) => { node(d, "sig").place.h.edge = edge; }]),
     ...["top", "center", "bottom"].map((edge) => [`a text from the ${edge}`, (d) => { node(d, "sig").place.v.edge = edge; }]),
     ["a group, with a text in it", (d) => { board(d).children.push(createGroup({ id: "g", children: [text()] })); }],
+    ["a group on the photo, one in it, and a text in that behind the subject", (d) => { photo(d).children.push(createGroup({ id: "g", children: [wash(), createGroup({ id: "h", children: [attached({ occlusion: { mask: "depth", invert: true, z: 0.4 } })] })] })); }],
+    ["a group with nothing in it, on either side", (d) => { photo(d).children.push(createGroup({ id: "g" })); board(d).children.push(createGroup({ id: "h" })); }],
+    ["a group that is not there at all, and one that has not said", (d) => { board(d).children.push(createGroup({ id: "g", opacity: 0 }), createGroup({ id: "h" })); delete node(d, "h").opacity; }],
     ["a clip group", (d) => { board(d).children.push(createGroup({ id: "g", kind: "clip", width: 1, height: 1, place: copy(node(d, "sig").place) })); }],
     ["hugging the instance the photo is in", (d) => { board(d).size.target = "frame"; }],
     ["a ratio", (d) => { board(d).size.aspect = "4:5"; }],
@@ -549,6 +561,12 @@ test("what this build cannot do is read-only too", () => {
   // An adjustment in a depth mask as well, but not a mask nothing uses.
   const local = changed((d) => { node(d, "t1").occlusion = null; photo(d).adjustments[0].mask = { mask: "depth", invert: true, z: 0.5 }; });
   assert.deepEqual(normalizeDoc(local, { capabilities: { depth: false } }).readOnly, { reason: "mask-unavailable", at: "artboards[0].children[0].adjustments[0].mask" });
+  // And behind the photo's mask in a group on it; not in one beside it, which has none.
+  const grouped = EXAMPLES.groups;
+  assert.deepEqual(normalizeDoc(grouped, { capabilities: { depth: false } }).readOnly, { reason: "mask-unavailable", at: "artboards[0].children[0].children[0].children[0].occlusion" });
+  const nested = changed((d) => { node(d, "t2").occlusion = node(d, "t1").occlusion; node(d, "t1").occlusion = null; }, "groups");
+  assert.deepEqual(normalizeDoc(nested, { capabilities: { depth: false } }).readOnly, { reason: "mask-unavailable", at: "artboards[0].children[0].children[0].children[1].children[1].occlusion" });
+  assert.equal(normalizeDoc(changed((d) => { node(d, "t1").occlusion = null; }, "groups"), { capabilities: { depth: false } }).readOnly, null);
   const unused = changed((d) => { node(d, "t1").occlusion = null; });
   assert.equal(normalizeDoc(unused, { capabilities: { depth: false } }).readOnly, null);
 });
@@ -597,6 +615,10 @@ test("what is left out is filled in, and the document given is not touched", () 
             { id: "t", type: "text", anchor: { u: 0.5, v: 0.5 }, text: "a" },
             { id: "k", type: "image", anchor: { u: 0.5, v: 0.5 }, source: { kind: "file", path: "/s.png" }, scale: 0.2 },
             { id: "w", type: "shape", mode: "solid" },
+            { id: "gp", type: "group", children: [
+              { id: "kg", type: "image", anchor: { u: 0.5, v: 0.5 }, source: { kind: "file", path: "/s.png" }, scale: 0.2 },
+              { id: "gg", type: "group", children: [{ id: "tg", type: "text", anchor: { u: 0.5, v: 0.5 }, text: "a" }] },
+            ] },
           ] },
         { id: "g", type: "group", children: [{ id: "q", type: "image", source: { kind: "source", sid: "s1" }, width: 0.5, place: { h: { edge: "left", d: 0 }, v: { edge: "top", d: 0 }, of: "parent" } }] },
       ],
@@ -615,6 +637,10 @@ test("what is left out is filled in, and the document given is not touched", () 
   assert.deepEqual(node(doc, "p").adjustments[0], { enabled: true, mask: null, strength: 1, id: "lut", kind: "lut", v: 1, lut: { id: "k" } });
   assert.equal(node(doc, "t").occlusion, null);
   assert.equal("children" in node(doc, "k"), false, "an attached picture has no layers");
+  assert.equal("children" in node(doc, "kg"), false, "nor has one in a group there");
+  assert.deepEqual([node(doc, "kg").occlusion, node(doc, "tg").occlusion], [null, null]);
+  assert.deepEqual(node(doc, "gg"), createGroup({ id: "gg", children: [node(doc, "tg")] }));
+  assert.equal("occlusion" in node(doc, "gp"), false, "a group is behind nothing itself");
   assert.deepEqual(node(doc, "q").children, [], "one on the artboard has, though empty");
   assert.equal("occlusion" in node(doc, "q"), false);
   assert.equal(node(doc, "w").shape, "wash");
@@ -664,20 +690,19 @@ function keeps(doc, raw) {
   return (!Array.isArray(raw) || raw.length === doc.length) && Object.keys(raw).every((key) => keeps(doc[key], raw[key]));
 }
 
-test("the check takes anything, in any place, and does not throw; reading keeps it", () => {
-  const JUNK = [null, 0, "x", true, [], [null], {}, { id: "photo" }, { toString: 1, valueOf: 1 }, undefined];
-  // Every member of the documents, as a list of keys to it.
-  const paths = [];
-  const collect = (value, path) => {
-    if (value === null || typeof value !== "object") return;
-    for (const key of Object.keys(value)) {
-      paths.push([...path, key]);
-      collect(value[key], [...path, key]);
-    }
-  };
-  for (const name of Object.keys(EXAMPLES)) {
-    paths.length = 0;
-    collect(EXAMPLES[name], []);
+for (const [name, example] of Object.entries(EXAMPLES)) {
+  test(`the check takes anything, in any place of the ${name} example, and does not throw; reading keeps it`, () => {
+    const JUNK = [null, 0, "x", true, [], [null], {}, { id: "photo" }, { toString: 1, valueOf: 1 }, undefined];
+    // Every member of the document, as a list of keys to it.
+    const paths = [];
+    const collect = (value, path) => {
+      if (value === null || typeof value !== "object") return;
+      for (const key of Object.keys(value)) {
+        paths.push([...path, key]);
+        collect(value[key], [...path, key]);
+      }
+    };
+    collect(example, []);
     for (const path of paths) {
       for (const junk of JUNK) {
         const doc = changed((d) => {
@@ -689,8 +714,8 @@ test("the check takes anything, in any place, and does not throw; reading keeps 
         assert.ok(keeps(normalizeDoc(doc).doc, doc), `${path.join(".")} = ${JSON.stringify(junk)}`);
       }
     }
-  }
-});
+  });
+}
 
 test("layers nested without end are not followed there", () => {
   const nested = (depth) => {
@@ -911,6 +936,24 @@ test("a key says which mask", () => {
   const sticker = withoutIds(layer).children[1];
   assert.equal(sticker.occlusion.mask, 0);
   assert.equal(sticker.adjustments[0].mask.mask, 0);
+});
+
+test("a key says which mask of the photo a layer in a group is behind", () => {
+  const layer = photo(EXAMPLES.groups);
+  assert.equal(withoutIds(layer).children[0].children[0].occlusion.mask, 0);
+  const called = photo(changed((d) => {
+    photo(d).masks[0].id = "m7";
+    node(d, "t1").occlusion.mask = "m7";
+    node(d, "group-1").id = "g9";
+  }, "groups"));
+  assert.equal(key(called), key(layer));
+  const second = photo(changed((d) => {
+    photo(d).masks.push({ ...photo(d).masks[0], id: "second" });
+    node(d, "t2").occlusion = { mask: "second", invert: false, z: 0.4 };
+  }, "groups"));
+  assert.equal(withoutIds(second).children[0].children[1].children[1].occlusion.mask, 1);
+  // How much of the group is seen is in it.
+  assert.notEqual(key(photo(changed((d) => { node(d, "group-1").opacity = 79; }, "groups"))), key(layer));
 });
 
 test("making a key leaves the layer alone", () => {

@@ -13,25 +13,28 @@ import { drawablesOf } from "../render/drawables";
  *   blobs  the document's pixels (blobStore)
  *   on     whether they are wanted (a tool that edits layers)
  *   item   the photo the editor is on
- * @returns {{ placed: Map<string, object> | null, failed: boolean }}
+ * @returns {{ placed: Map<string, object> | null, within: Map<string, object[]> | null, failed: boolean }}
+ *   within: of each that is in groups that are seen through, those (drawablesOf's)
  */
 export function usePlacedLayers({ plan, blobs, on = true, item = null }) {
   const lastRef = useRef(null);
   const placing = useMemo(() => {
-    if (!on || !plan) return { placed: null, error: null };
+    if (!on || !plan) return { placed: null, within: null, error: null };
     let drawn;
     try {
       drawn = drawablesOf(plan, { blobs });
     } catch (error) {
-      return { placed: null, error };
+      return { placed: null, within: null, error };
     }
     const last = lastRef.current;
     const placed = new Map();
-    for (const { id, layer } of drawn) {
+    const within = new Map();
+    for (const { id, layer, within: groups } of drawn) {
       const was = last?.get(id);
       placed.set(id, was && valueEquals(was, layer) ? was : layer);
+      if (groups) within.set(id, groups);
     }
-    return { placed, error: null };
+    return { placed, within, error: null };
   }, [on, plan, blobs]);
   useEffect(() => {
     lastRef.current = placing.placed;
@@ -43,5 +46,5 @@ export function usePlacedLayers({ plan, blobs, on = true, item = null }) {
     toldRef.current = item;
     console.warn("[layers] the layers go by the layout:", placing.error?.message || placing.error);
   }, [placing.error, item]);
-  return { placed: placing.placed, failed: !!placing.error };
+  return { placed: placing.placed, within: placing.within, failed: !!placing.error };
 }

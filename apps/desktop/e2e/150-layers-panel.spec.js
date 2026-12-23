@@ -9,7 +9,7 @@
 // stage with a camera's template hidden or shown; the outlines on the stage;
 // which tool a row picked leaves open (U2's question 1: Properties where the tool can't
 // edit it); Escape; beside the stage in CI's window, collapsed and remembered, the wheel,
-// ⌘ click, the keys and where their focus goes.
+// ⌘ click and ⇧ click, the keys and where their focus goes.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -73,12 +73,13 @@ function nodeIn(doc, id) {
 const nodeNow = async (id) => nodeIn(await call("getDocument"), id);
 const instanceNow = async () => (await call("getDocument")).artboards[0].children.find((node) => node.type === "instance") ?? null;
 
-// A row dragged onto the upper or the lower half of another, as the panel's drags go: the
-// HTML5 drag events, sent by hand as 41 and 54 do, the dragover twice a frame apart.
+// A row dragged onto the upper or the lower half of another, or its middle, as the panel's
+// drags go: the HTML5 drag events, sent by hand as 41 and 54 do, the dragover twice a frame
+// apart.
 // → the line the panel drew where it would go, null for none.
 async function dragRow(from, to, half = "above") {
   const box = await rowOf(to).boundingBox();
-  const at = { x: box.x + box.width / 2, y: box.y + box.height * (half === "above" ? 0.25 : 0.75) };
+  const at = { x: box.x + box.width / 2, y: box.y + box.height * { above: 0.25, middle: 0.5, below: 0.75 }[half] };
   return window().evaluate(async ({ from, to, x, y }) => {
     const rowIn = (id) => document.querySelector(`[data-testid="layers-panel"] [data-layer-row="${id}"]`);
     const [source, target] = [rowIn(from), rowIn(to)];
@@ -375,6 +376,66 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
   await expect(window().locator("[data-frame-layers-hint]")).toHaveCount(0);
 });
 
+test("a group is a row, closed; open, what is in it, a level in; its keys open and close it, what is selected in it opens it", async () => {
+  await open();
+  await step(() => call("setTestLayers", ["a", "b", "c"].map((id, i) => square(id, "red", { fromPreset: true, x: 0.2 + 0.2 * i, scale: 0.1 }))));
+  const doc = await call("getDocument");
+  const [board] = doc.artboards;
+  const [photoNode, a, b, c] = board.children;
+  board.children = [photoNode, { id: "g", type: "group", kind: "group", name: null, visible: true, locked: false, opacity: 100, blend: "normal", children: [a, b] }, c];
+  await step(() => call("loadDocument", doc));
+  const expanded = () => rowOf("g").getAttribute("aria-expanded");
+  expect(await rowIds()).toEqual(["artboard", "c", "g", "photo"]);
+  await expect(labelOf("g")).toHaveText("Group");
+  expect(await expanded()).toBe("false");
+
+  await rowOf("g").getByRole("button", { name: "Expand", exact: true }).click();
+  await expect.poll(rowIds).toEqual(["artboard", "c", "g", "b", "a", "photo"]);
+  await expect(rowOf("a")).toHaveAttribute("aria-level", "3");
+  expect(await selected(), "its arrow selects nothing").toEqual([]);
+
+  // ← closes it, → opens it and goes in, ← goes back to it.
+  await call("selectLayers", ["g"]);
+  await expect(rowOf("g")).toHaveAttribute("tabindex", "0");
+  await collapseButton().focus();
+  await press("Tab");
+  expect(await focusedRow()).toBe("g");
+  await press("ArrowLeft");
+  await expect.poll(expanded).toBe("false");
+  await press("ArrowRight");
+  await expect.poll(expanded).toBe("true");
+  await press("ArrowRight");
+  await expect.poll(async () => [await focusedRow(), await selected()]).toEqual(["b", ["b"]]);
+  await press("ArrowLeft");
+  await expect.poll(focusedRow).toBe("g");
+  await press("ArrowLeft");
+  await expect.poll(expanded).toBe("false");
+
+  await call("selectLayers", ["a"]);
+  await expect.poll(expanded).toBe("true");
+  await expect(rowOf("a")).toHaveAttribute("aria-selected", "true");
+
+  // Dragged, a row changes places in it, comes into it and leaves it (222); it is not dropped
+  // into itself.
+  const childIds = async () => (await nodeNow("g")).children.map(({ id }) => id);
+  let line;
+  await step(async () => { line = await dragRow("a", "b", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a"]]);
+  await noStep(async () => expect(await dragRow("g", "a", "above"), "g onto what is in it").toBeNull());
+  await step(async () => { line = await dragRow("c", "a", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a", "c"]]);
+  await step(async () => { line = await dragRow("c", "g", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a"]]);
+  expect(await rowIds()).toEqual(["artboard", "c", "g", "a", "b", "photo"]);
+
+  // Locked, it locks what is in it: that has no lock of its own to press.
+  const lock = (id) => rowOf(id).getByTestId("layer-lock");
+  await step(() => lock("g").click());
+  for (const id of ["a", "b"]) await expect(lock(id)).toBeDisabled();
+  await expect(lock("a")).toHaveAttribute("aria-pressed", "true");
+  await expect(lock("c")).toBeEnabled();
+});
+
 test("the wheel over the rows scrolls them, and moves nothing of the photo", async () => {
   await open();
   const many = Array.from({ length: 40 }, (_, i) => square(`sq${i}`, i % 2 ? "red" : "blue", { x: 0.05 + i * 0.022, scale: 0.04 }));
@@ -392,7 +453,7 @@ test("the wheel over the rows scrolls them, and moves nothing of the photo", asy
   expect([after.imageZoom, after.viewTransform, after.historyIndex]).toEqual([before.imageZoom, before.viewTransform, before.historyIndex]);
 });
 
-test("⌘ click (Ctrl on Windows) adds a layer to the selection and takes it away, on the panel and on the canvas", async () => {
+test("⌘ click (Ctrl on Windows) on the panel, and ⇧ click on the canvas, adds a layer to the selection and takes it away", async () => {
   await open();
   await step(() => call("setTestLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
   const before = await rendered();
@@ -406,9 +467,9 @@ test("⌘ click (Ctrl on Windows) adds a layer to the selection and takes it awa
   await expect.poll(selected).toEqual(["left"]);
 
   const onCanvas = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
-  await onCanvas("right").click({ modifiers: ["ControlOrMeta"] });
+  await onCanvas("right").click({ modifiers: ["Shift"] });
   await expect.poll(selected).toEqual(["left", "right"]);
-  await onCanvas("left").click({ modifiers: ["ControlOrMeta"] });
+  await onCanvas("left").click({ modifiers: ["Shift"] });
   await expect.poll(selected).toEqual(["right"]);
   await expect(rowOf("left")).toHaveAttribute("aria-selected", "false");
   expect((await rendered()).historyIndex, "clicks are no edit").toBe(before.historyIndex);
@@ -894,14 +955,24 @@ test("dragged among its siblings a row is drawn there; ⌘] and ⌘[ step it; th
   expect(colourOf((await save()).at(0.5, 0.5))).toBe("red");
 });
 
-test("a row is not dropped among another parent's, under the photo, or into the template", async () => {
+test("a row is dropped among the photo's and among the artboard's, whichever it was of", async () => {
   await open();
-  // With nothing attached to it, the photo's row has nothing under it either.
-  await step(() => call("setTestLayers", [square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  // With nothing attached to it, the photo's row has nothing under it, and takes what is dropped there.
+  await step(() => call("setTestLayers", [square("first", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
   await expect(rowOf("photo")).not.toHaveAttribute("aria-expanded", "true");
-  const bare = await call("getDocument");
-  await noStep(async () => expect(await dragRow("mine", "photo", "below"), "mine under a photo with nothing on it").toBeNull());
-  expect(await call("getDocument")).toEqual(bare);
+  expect((await step(async () => expect(await dragRow("first", "photo", "below")).toBe("into"))).attachedLayers).toEqual(["first"]);
+  await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
+  let line;
+  let s = await step(async () => { line = await dragRow("on-photo", "mine", "above"); });
+  expect([line, s.attachedLayers, s.artboardLayers.map(({ id }) => id)]).toEqual(["above", [], ["mine", "on-photo"]]);
+  s = await step(async () => { line = await dragRow("on-photo", "photo", "middle"); });
+  expect([line, s.attachedLayers, s.artboardLayers.map(({ id }) => id)]).toEqual(["into", ["on-photo"], ["mine"]]);
+  s = await step(async () => { line = await dragRow("mine", "on-photo", "below"); });
+  expect([line, s.attachedLayers, s.artboardLayers]).toEqual(["below", ["mine", "on-photo"], []]);
+});
+
+test("a row is not dropped into the template, and an element of that nowhere", async () => {
+  await open();
   await step(() => call("setTestLayers", [square("on-photo", "red"), square("mine", "blue", { fromPreset: true, x: 0.2, scale: 0.1 })]));
   await step(() => call("applyFramePreset", "bar-id"));
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
@@ -911,7 +982,7 @@ test("a row is not dropped among another parent's, under the photo, or into the 
   const doc = await call("getDocument");
   await noStep(async () => {
     for (const [from, to, half] of [
-      ["on-photo", "mine", "above"], ["on-photo", instanceId, "below"], ["mine", "photo", "below"], ["mine", modelId, "above"], [modelId, "mine", "above"],
+      ["on-photo", instanceId, "below"], ["mine", modelId, "above"], ["on-photo", modelId, "below"], [modelId, "mine", "above"], [modelId, "on-photo", "above"], [modelId, "photo", "middle"],
     ]) expect(await dragRow(from, to, half), `${from} onto the ${half} half of ${to}`).toBeNull();
   });
   expect(await call("getDocument")).toEqual(doc);
@@ -1205,6 +1276,16 @@ test("from the keys, collapsing and opening the panel hand the focus between its
   // And on: ↓ goes from there.
   await press("ArrowUp");
   await expect.poll(focusedRow).toBe("photo");
+
+  // Something else still selected: the keys go to that, not to the next one, and nothing more
+  // is selected.
+  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("high", "red", { x: 0.7 })]));
+  await press("ArrowDown");
+  await expect.poll(focusedRow).toBe("high");
+  await call("selectLayers", ["photo", "high"]);
+  s = await step(() => press("Delete"));
+  expect(s.attachedLayers).toEqual(["low"]);
+  await expect.poll(async () => [await focusedRow(), await selected()]).toEqual(["photo", ["photo"]]);
 });
 
 test("in CI's window the panel is beside the stage: the angle ruler, Space and a drag, a sticker's box are of the stage; a larger UI collapses it, its button opens it", async () => {

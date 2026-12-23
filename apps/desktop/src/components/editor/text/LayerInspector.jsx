@@ -108,7 +108,7 @@ export default function LayerInspector({
       <Section label={t("text.font")}>
         <div className="flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
-            <FontSelect value={current.fontFamily} onChange={(f) => update(current.id, { fontFamily: f })} />
+            <FontSelect key={current.id} value={current.fontFamily} onChange={(f) => update(current.id, { fontFamily: f })} />
           </div>
           <div className="flex w-24 flex-none">
             <WeightSelect value={fontWeightOf(current)} onChange={(w) => update(current.id, { fontWeight: w, bold: w >= 600 })} />

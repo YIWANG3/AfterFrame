@@ -902,7 +902,9 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   await backdoor("selectLayers", ["outlined"]);
   await settle();
   before = (await layerCanvas()).rasters;
-  const resized = await traced(await cornerOf("outlined").boundingBox(), 40, 40, 8);
+  // As far as keeps it off the corner of the text beside it in a small window: what lies
+  // over a layer is over its handles too.
+  const resized = await traced(await cornerOf("outlined").boundingBox(), 16, 16, 8);
   const scales = [...new Set(resized.map((c) => c.sizes.outlined))];
   await settle();
   const afterResize = (await layerCanvas()).rasters;
@@ -950,6 +952,72 @@ test("8: a drag makes no picture; a sticker with an outline and a text with a gl
   expect(glowSizes.length, "resized as it went").toBeGreaterThan(1);
   problems.push(...glow.problems);
   expect(problems).toEqual([]);
+});
+
+// A group less than fully opaque is drawn as one, on a canvas of its own (docs/edit-document.md
+// 5.3): put where it is while all of it is dragged, and by a part of a px drawn again once it
+// has been still STILL_MS. A pause that long within the drag draws it again too (each compose
+// traced says when it was); with none, never. One of what is in it dragged by itself is drawn
+// on that canvas anew, once a compose at most. No picture of a layer is made by either.
+test("8b: a group at 50 % dragged is drawn from the canvas it has; one of its layers dragged, on it once a move", async () => {
+  test.setTimeout(90_000);
+  await open(photos.paper);
+  await putLayers([
+    text("a", { text: "Over", fontSize: 120, x: 0.3, y: 0.3 }), text("b", { text: "lapping", fontSize: 90, x: 0.36, y: 0.34, ...glowOf(16, 2) }),
+    { id: "c", type: "sticker", stickerPath: await squareOf("#303030"), naturalWidth: 64, naturalHeight: 64, scale: 0.08, x: 0.42, y: 0.42, rotation: 0, opacity: 100, zPosition: 1 },
+    text("beside", { x: 0.75, y: 0.7 }),
+  ]);
+  const doc = await backdoor("getDocument");
+  const [board] = doc.artboards;
+  const { children } = board.children.find((node) => node.id === board.driver);
+  const inIt = children.splice(children.findIndex((node) => node.id === "a"), 3);
+  expect(inIt.map((node) => node.id)).toEqual(["a", "b", "c"]);
+  children.unshift({ id: "g", type: "group", kind: "group", name: null, visible: true, locked: false, opacity: 50, blend: "normal", children: inIt });
+  await backdoor("loadDocument", doc);
+  await settle();
+  const ids = ["a", "b", "c"];
+  const places = async () => Promise.all(ids.map(hitBox));
+  const wentBy = (from, to) => to.map((box, i) => [round(box.x - from[i].x, 1), round(box.y - from[i].y, 1)]);
+  // How many times it was drawn at each compose, and those a pause of STILL_MS came before.
+  const drawnAt = (composes, before) => composes.map((c, i) => c.groupComposes - (i ? composes[i - 1].groupComposes : before));
+  const pauses = (composes) => composes.filter((c, i) => i && c.time - composes[i - 1].time >= STILL_MS - 1).length;
+
+  // All of it, by one of them.
+  let [before, from] = [await layerCanvas(), await places()];
+  expect(before.groupComposes, "it is drawn as one").toBeGreaterThan(0);
+  let composes = await traced(from[1], 63, 41, 10);
+  await settle();
+  let after = await layerCanvas();
+  let went = wentBy(from, await places());
+  let drawn = drawnAt(composes, before.groupComposes);
+  note("8b the group: composes, the group's canvas drawn at each and once still, pauses, how far each layer went (css px)", {
+    composes: composes.length, during: drawn, after: after.groupComposes - before.groupComposes, pauses: pauses(composes), went,
+  });
+  expect(await backdoor("getState").then((s) => [...s.selectedIds])).toEqual(["g"]);
+  expect(composes.length, "drawn as it went").toBeGreaterThan(2);
+  expect(Math.hypot(...went[0]), "it was dragged").toBeGreaterThan(40);
+  for (const way of went) expect(Math.hypot(way[0] - went[0][0], way[1] - went[0][1]), "all of it").toBeLessThan(0.5);
+  const during = composes.at(-1).groupComposes - before.groupComposes;
+  expect(during, "drawn again only where it stood still").toBeLessThanOrEqual(pauses(composes));
+  expect(after.groupComposes - before.groupComposes - during, "once at most when it stopped").toBeLessThanOrEqual(1);
+  expect(after.rasters, "no picture of a layer").toBe(before.rasters);
+
+  // One of them.
+  await backdoor("selectLayers", ["c"]);
+  await settle();
+  [before, from] = [await layerCanvas(), await places()];
+  composes = await traced(from[2], -47, 38, 10);
+  await settle();
+  after = await layerCanvas();
+  went = wentBy(from, await places());
+  drawn = drawnAt(composes, before.groupComposes);
+  note("8b one of its layers: composes, the group's canvas drawn at each and once still, how far each layer went (css px)", {
+    composes: composes.length, during: drawn, after: after.groupComposes - before.groupComposes, went,
+  });
+  expect([went[0], went[1]]).toEqual([[0, 0], [0, 0]]);
+  expect(Math.hypot(...went[2]), "it was dragged").toBeGreaterThan(40);
+  expect(Math.max(...drawn), "the group once a compose").toBe(1);
+  expect(after.rasters, "no picture of a layer").toBe(before.rasters);
 });
 
 // R5's plan 4.4: a text dragged from the photo into a margin changes hands (141) as it goes.

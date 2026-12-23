@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
+import { groupNodes } from "./doc/groupCommands";
 import { deleteNodes, setShown } from "./doc/layerCommands";
 import { shownView } from "./doc/testing/shownView";
 import { addLayers, patchLayers } from "./layerEdits";
@@ -14,7 +15,9 @@ import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import { inspectedOf } from "./inspect/inspected";
 import ArtboardInspector from "./inspect/ArtboardInspector";
-import { AlignBar, Section } from "./text/controls";
+import SelectionSection from "./inspect/SelectionSection";
+import { useSelectionEdits } from "./state/useSelectionEdits";
+import { Section } from "./text/controls";
 import DepthPositionSection from "./text/DepthPositionSection";
 import ToolRow from "./inspect/ToolRow";
 import LayerInspector from "./text/LayerInspector";
@@ -347,17 +350,33 @@ describe("the Text tool's row to the scene depth", () => {
   });
 });
 
-describe("the align bar", () => {
+// What it has for a group and for several, as the editor gives it (state/useSelectionEdits.js).
+describe("the align bar and the opacity of several", () => {
+  const several = (selected) => hookHost(useSelectionEdits, {
+    doc: edits.live.doc, layout: edits.layoutOf(edits.live.doc), ids: new Set(selected), editRef: { get current() { return edits.live; } },
+    contextOf: edits.contextOf, crossings: edits.crossings, command: edits.command, commandCoalesced: edits.commandCoalesced, flushLayerCommit: edits.flushLayerCommit,
+  }).tree;
+  const section = (selected) => panel(selected, { ...panelWrites(), ...several(selected) })(SelectionSection);
+
   it("moves the selected texts and nothing else of them", () => {
-    const { layers, onPatch } = panel(["a", "b"])(AlignBar);
-    const spy = vi.fn(onPatch);
-    const bar = hookHost(AlignBar, { layers, onPatch: spy });
+    const bar = elementsOf(SelectionSection(section(["a", "b"])));
     panelWrites().onPatch({ a: { text: "meanwhile" } });
-    elementsOf(bar.tree).find((el) => el.props.title === "text.align.left").props.onClick();
-    expect(spy.mock.calls).toEqual([[{ a: { x: layers[0].x, y: layers[0].y }, b: { x: layers[0].x, y: layers[1].y } }]]);
+    bar.find((el) => el.props.title === "text.align.left").props.onClick();
     expect(layer("a")).toEqual(text("a", { text: "meanwhile" }));
     expect(layer("b")).toEqual(text("b", { x: expect.closeTo(0.3, 12) }));
     expect(layer("h")).toBe(edits.headLayers[0]);
+  });
+
+  it("is with the inspector of none of them: what is typed there would be one's alone", () => {
+    for (const selected of [["a", "b"], ["a", "h"]]) expect(panel(selected)(LayerInspector).layer, String(selected)).toBeNull();
+  });
+
+  it("so is it of a group and one layer, in the Frame tool as well", () => {
+    edits.command((doc) => groupNodes(doc, ["a", "h"], edits.contextOf(doc), { id: "g" }));
+    const inspected = (Panel, selected) => elementsOf(hookHost(Panel, {
+      ...panelWrites(), ...several(selected), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {},
+    }).tree).find((el) => el.type === LayerInspector)?.props.layer?.id ?? null;
+    for (const Panel of [TextPanel, ArtboardInspector]) expect([["b"], ["g"], ["g", "b"]].map((ids) => inspected(Panel, ids)), Panel.name).toEqual(["b", null, null]);
   });
 });
 

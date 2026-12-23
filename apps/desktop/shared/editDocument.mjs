@@ -263,6 +263,15 @@ export function walkNodes(doc, visit) {
   list(doc?.artboards).forEach((board, i) => { if (isPlain(board)) walk(board, `artboards[${i}]`, 1); });
 }
 
+// The photo a node is attached to, itself or by the groups it is in; null on the artboard.
+// `photos`: what each group there is attached to, kept from one node of a walk to the next
+// (it has a parent before what is in it).
+function photoAround(node, parent, photos) {
+  const photo = parent.type === "image" ? parent : photos.get(parent) ?? null;
+  if (photo && node.type === "group") photos.set(node, photo);
+  return photo;
+}
+
 const isTooDeep = (node, depth) => depth >= MAX_DEPTH && list(node.children).length > 0;
 
 /** { node, parent, path } of the node with this id, or null. */
@@ -322,8 +331,9 @@ function solidOf(fill) {
   return { ...rest, kind: "solid" };
 }
 
+// `attached`: on a photo, in a group there too, where a picture has no layers of its own.
 function fillNode(raw, attached, depth) {
-  const inPhoto = raw.type === "image";
+  const inPhoto = raw.type === "image" || (raw.type === "group" && attached);
   const node = Array.isArray(raw.children) && depth < MAX_DEPTH
     ? { ...raw, children: mapItems(raw.children, (child) => fillNode(child, inPhoto, depth + 1)) }
     : raw;
@@ -368,8 +378,9 @@ function* unsupportedIn(doc, capabilities = null) {
   }
 
   const nodes = [];
-  walkNodes(doc, (node, { parent, path, depth }) => nodes.push({ node, parent, path, depth }));
-  for (const { node, parent, path, depth } of nodes) {
+  const photos = new Map();
+  walkNodes(doc, (node, { parent, path, depth }) => nodes.push({ node, photo: photoAround(node, parent, photos), path, depth }));
+  for (const { node, photo, path, depth } of nodes) {
     if (isTooDeep(node, depth)) yield { reason: "too-deep", at: path };
     if (node.type === ADJUSTMENT_LAYER) yield { reason: "adjustment-layer", at: path };
     else if (!NODE_TYPES.includes(node.type)) yield { reason: "unknown-node", at: path };
@@ -384,7 +395,7 @@ function* unsupportedIn(doc, capabilities = null) {
     }
     if (node.type === "image") yield* unsupportedInImage(node, path, capabilities);
     // Only a mask something refers to has to be worked out.
-    if (parent.type === "image") yield* missingMask(node.occlusion, parent.masks, `${path}.occlusion`, lacks);
+    if (photo) yield* missingMask(node.occlusion, photo.masks, `${path}.occlusion`, lacks);
   }
 }
 
@@ -694,9 +705,8 @@ function checkArtboard(board, path, { doc, add }) {
   const slotted = slotTargets(instances);
 
   if (board.driver != null && !driver) add(`${path}.driver`, "driver");
-  // Under all else: the photo is fixed at the bottom of the artboard (U1, docs/edit-document.md
-  // 8.2 and the end of 13.3); U3 decides it again, with the layers panel, when nodes can
-  // change parents.
+  // Under all else: the photo is fixed at the bottom of the artboard (docs/edit-document.md
+  // 8.2 and the end of 13.3), also now that a node can change its parent.
   if (driver && list(board.children)[0] !== driver) add(`${path}.children`, "driver-order");
   if (size.mode === "hug") {
     if (board.driver == null) add(`${path}.driver`, "driver");
@@ -716,7 +726,7 @@ function checkArtboard(board, path, { doc, add }) {
   checkScale(board.export?.scale, `${path}.export.scale`, add);
   checkSlices(board.slices, `${path}.slices`, add);
 
-  const context = { doc, add, images, slotted, driver, taken: new Set() };
+  const context = { doc, add, images, slotted, driver, taken: new Set(), photos: new Map() };
   checkChildren(board, path, context);
   walkNodes({ artboards: [board] }, (node, { parent, path: at }) => {
     checkNode(node, parent, at.replace("artboards[0]", path), context);
@@ -810,7 +820,9 @@ function checkNode(node, parent, path, context) {
   if (node.type === "text") checkBind(node.bind, `${path}.bind`, add);
   if (node.type === "image") checkImage(node, path, context);
   if (node.type === "instance") checkInstance(node, path, context);
-  if (parent.type === "image") checkAttached(node, parent, path, context);
+  if (node.type === "group" && node.kind === "group") checkNumbers(node, ["opacity"], path, add, { least: 0, most: 100 });
+  const photo = photoAround(node, parent, context.photos);
+  if (photo) checkAttached(node, photo, path, context);
   else checkPlaced(node, parent, path, context);
 }
 
@@ -904,13 +916,18 @@ function checkDetached({ detached, hidden }, path, add) {
   if (Array.isArray(hidden) && detached.some((key) => hidden.includes(key))) add(at, "detached-hidden");
 }
 
-function checkAttached(node, parent, path, { add }) {
+function checkAttached(node, photo, path, { add }) {
+  // A group has no place of its own, nor a depth: each thing in it has.
+  if (node.type === "group" && node.kind === "group") {
+    if (node.occlusion != null) add(`${path}.occlusion`, "occlusion");
+    return;
+  }
   if (!["image", "text", "shape"].includes(node.type)) {
     add(path, "attached-type");
     return;
   }
   if (node.children !== undefined) add(`${path}.children`, "attached-children");
-  checkMaskRef(node.occlusion, parent.masks, `${path}.occlusion`, add);
+  checkMaskRef(node.occlusion, photo.masks, `${path}.occlusion`, add);
   if (node.type === "shape") return;
   // It may be off the photo: what hangs over an edge is still the photo's.
   const { u, v } = isPlain(node.anchor) ? node.anchor : {};
@@ -1009,6 +1026,9 @@ function stripIds(value, masks) {
   if (Array.isArray(node.adjustments)) {
     node.adjustments = node.adjustments.map(({ id: _adjustment, ...item }) => (item.mask ? { ...item, mask: indexed(item.mask, value.masks) } : item));
   }
-  if (Array.isArray(node.children)) node.children = stripIds(node.children, value.type === "image" ? value.masks : null);
+  if (Array.isArray(node.children)) {
+    const within = value.type === "group" ? masks : null; // what is in a group on a photo is the photo's
+    node.children = stripIds(node.children, value.type === "image" ? value.masks : within);
+  }
   return node;
 }

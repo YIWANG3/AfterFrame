@@ -1,6 +1,7 @@
-// Shared interaction math for on-canvas selection handles (text layers + frame
-// elements). Kept framework-free so both TextCanvas and FrameEditOverlay use
-// ONE implementation of "resize by distance-from-center" and "rotate with snap".
+// The arithmetic of dragging, scaling and turning by the pointer: TextCanvas's, of the photo's
+// and the artboard's layers and a template's elements alike.
+
+import { affine } from "../../../shared/editGeometry.mjs";
 
 const ROT_SNAPS = [0, 90, 180, 270, -90, -180, -270];
 
@@ -17,6 +18,33 @@ export function resizeRatio(center, start, cur) {
   const sd = Math.hypot(start.x - center.x, start.y - center.y);
   if (!sd) return 1;
   return Math.hypot(cur.x - center.x, cur.y - center.y) / sd;
+}
+
+/** The upright box about these points: { x, y, width, height }. */
+export function boundsOf(points) {
+  const { x, y, w, h } = affine.bbox(points);
+  return { x, y, width: w, height: h };
+}
+
+/** How many times as large a box is with its corner taken from `from` to `to`, [x, y] each,
+ *  while `fixed` stays: by how far along the line through both that is, so that it keeps its
+ *  shape. Past `fixed`, less than none. */
+export function boxScale(to, from, fixed) {
+  const [dx, dy] = [from[0] - fixed[0], from[1] - fixed[1]];
+  return ((to[0] - fixed[0]) * dx + (to[1] - fixed[1]) * dy) / (dx * dx + dy * dy);
+}
+
+/** `k`, or as near to it as all of these can be made as many times as large: { size, min, max }
+ *  each, a limit as far as the size where that is past it already. The first to come to its own
+ *  stops them all, for they are scaled as one. */
+export function commonLimit(sizes, k) {
+  let [least, most] = [0, Infinity];
+  for (const { size, min, max } of sizes) {
+    if (!(size > 0)) continue;
+    least = Math.max(least, Math.min(min / size, 1));
+    most = Math.min(most, Math.max(max / size, 1));
+  }
+  return Math.min(most, Math.max(least, k));
 }
 
 // Smart-guide snap for one axis: try the dragged element's [left, center, right]

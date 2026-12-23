@@ -104,6 +104,8 @@ export const SHORTCUT_ACTIONS = [
   { id: "editor.sendBackward", group: "editor", scope: "editor", defaults: ["Mod+BracketLeft"], yields: true },
   { id: "editor.toggleVisible", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyH"], yields: true },
   { id: "editor.toggleLock", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyL"], yields: true },
+  { id: "editor.group", group: "editor", scope: "editor", defaults: ["Mod+KeyG"], yields: true },
+  { id: "editor.ungroup", group: "editor", scope: "editor", defaults: ["Mod+Shift+KeyG"], yields: true },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((action) => [action.id, action]));

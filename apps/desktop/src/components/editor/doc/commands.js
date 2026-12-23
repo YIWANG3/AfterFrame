@@ -8,6 +8,7 @@
 import { DEFAULT_FEATHER, findNode, isSoundId, slotTargets, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { depthMaskFromLegacy } from "./legacy";
 import { DEPTH_MASK_ID } from "./legacyLayers";
+import { leavesOn } from "./nodeTree";
 
 export const boardOf = (doc) => doc.artboards[0];
 
@@ -110,15 +111,32 @@ export function setGeometry(doc, geometry) {
   return valueEquals(photoOf(doc).geometry, geometry) ? doc : patchPhoto(doc, { geometry });
 }
 
+// These nodes, each made what `map` makes of it, and a group's by what is in it.
+const mapLeaves = (nodes, map) => sameItems(nodes, nodes.map((node) => (
+  node.type === "group" ? patched(node, { children: mapLeaves(node.children, map) }) : map(node)
+)));
+
+// `after`, or the array `before` where that has the same: the same nodes, and groups that are
+// as they were with the same in them.
+function likeBefore(before, after) {
+  return sameItems(before, after.map((node) => {
+    const was = node.type === "group" ? before.find(({ id }) => id === node.id) : null;
+    if (was?.type !== "group") return node;
+    const next = { ...node, children: likeBefore(was.children, node.children) };
+    return Object.keys(was).length === Object.keys(next).length && patched(was, next) === was ? was : next;
+  }));
+}
+
 /**
- * What is attached to the photo, each made what `map` makes of it.
+ * What is attached to the photo, in groups there too, each made what `map` makes of it: a
+ * group is what is in it, and another only where that is.
  * @param {object} like  a document whose array of them it is, where that has the same
  */
 export function mapAttached(doc, map, like = null) {
   const { id, children } = photoOf(doc);
-  const mapped = sameItems(children, children.map(map));
+  const mapped = mapLeaves(children, map);
   if (mapped === children) return doc;
-  const next = like ? sameItems(photoOf(like).children, mapped) : mapped;
+  const next = like ? likeBefore(photoOf(like).children, mapped) : mapped;
   return editNode(doc, id, (photo) => ({ ...photo, children: next }));
 }
 
@@ -129,7 +147,7 @@ const depthMaskOf = (doc) => photoOf(doc).masks.find(({ id }) => id === DEPTH_MA
 /** How softly what is behind the subject goes behind it: the depth mask's say. */
 export const featherOf = (doc) => depthMaskOf(doc)?.feather ?? DEFAULT_FEATHER;
 
-const hasLayerBehind = (doc) => photoOf(doc).children.some(({ occlusion }) => occlusion?.mask === DEPTH_MASK_ID);
+const hasLayerBehind = (doc) => leavesOn(doc, "photo").some(({ occlusion }) => occlusion?.mask === DEPTH_MASK_ID);
 
 /** Sets that softness, and nothing else of the mask. There is a depth mask while a
  *  layer is behind the subject, and for a softness that is not the default: either
@@ -148,10 +166,11 @@ export function patchFeather(doc, feather) {
 /**
  * How far behind the photo's subject something attached to it is: z in [0, 1), and 1 in
  * front of it (v1's zPosition, legacyLayers.attachedFromLegacy). The depth mask is there
- * while something is behind, as patchFeather has it.
+ * while something is behind, as patchFeather has it. A group has no depth: each thing in it
+ * has its own.
  */
 export function setOcclusion(doc, id, z) {
-  const node = photoOf(doc).children.find((child) => child.id === id);
+  const node = leavesOn(doc, "photo").find((leaf) => leaf.id === id);
   if (!node) throw new RangeError(`Not attached to the photo: ${id}`);
   if (!(typeof z === "number" && z >= 0 && z <= 1)) throw new RangeError(`Not a place in front of or behind the subject: ${z}`);
   // A wash in front has no occlusion at all, a picture or text one of null (createShapeLayer).

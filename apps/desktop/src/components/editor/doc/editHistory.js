@@ -11,8 +11,11 @@ import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
 import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
+import { createCrossings } from "./crossings";
+import { regrouped, treesOf } from "./copiedTrees";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
+import { leafIdsOf, leavesOf, leavesOn } from "./nodeTree";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
 import { createTransition } from "./transition";
 
@@ -20,7 +23,7 @@ import { createTransition } from "./transition";
 const MAX_STEPS = 80;
 const MAX_PROBLEMS = 20;
 
-// What a run of the arrow keys' moves is called (nudgeLayers): no panel's field is.
+// What a run of the arrow keys' moves is called (nudge): no panel's field is.
 const NUDGE = "nudge:";
 
 // As long as nothing is turned or straightened, nothing depends on the photo's size.
@@ -47,8 +50,8 @@ const idsOf = (items) => items.map(({ id }) => id);
  *   crop tool's zoom is (useEditorView)
  * @param {object} options
  *   env: () => what the artboard is laid out with now (doc/layout.js), as in
- *     createBoardLayers. Null while nothing is laid out (useLayoutEnv's): then it is
- *     as where nobody says. A change of it is no edit and no step
+ *     createBoardLayers. While nothing is laid out it is only a text's width
+ *     (useEditDocument's); null where nobody says. A change of it is no edit and no step
  */
 export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) {
   const env = () => given() ?? NO_ENV;
@@ -64,10 +67,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
+  let copiedTrees = []; // how they are grouped (copiedTrees.treesOf)
   let kept = 0; // how many blobs the last pruning left
-  // What a drag took off the photo onto the artboard while it is open, which goes back
-  // onto it if it is dragged back: no document's, and another photo's is nothing of it.
-  const fromPhoto = new Map();
+  // What went from the photo to the artboard or back while it is open, and how: what a drag
+  // took off it goes back onto it if it is dragged back. No document's, and another photo's
+  // is nothing of it.
+  const { fromPhoto, clear: clearCrossings, ...crossings } = createCrossings();
 
   const blankOf = (photo) => docFromLegacy({ editorState: BASE_STATE, layers: [] }, { ...photo, blobs, env: env() });
 
@@ -81,15 +86,16 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   const head = () => steps[index];
   // The ids of what is drawn on the artboard, hidden ones too, in the order the v1 layers
-  // have: a template's elements on the photo, what is attached to it, what is over it.
+  // have: a template's elements on the photo, what is attached to it, what is over it. Of a
+  // group, what is in it.
   function drawnIds(doc) {
     const photo = photoOf(doc);
     const frame = frameOf(doc);
     const parts = frame ? transition.layoutOf(doc).resolved[frame.id] ?? [] : [];
     return [
       ...idsOf(parts.filter(({ place }) => !place)),
-      ...idsOf(photo.children),
-      ...boardOf(doc).children.filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
+      ...idsOf(leavesOf(photo.children)),
+      ...leavesOf(boardOf(doc).children).filter((node) => node !== photo).flatMap((node) => (node === frame ? idsOf(parts.filter(({ place }) => place)) : [node.id])),
     ];
   }
   const stateOf = ({ doc }) => transition.state(doc);
@@ -174,7 +180,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   // `options`: as transition.writeLayers's, which new layers go on the artboard.
   function applyLayers(layers, options) {
     stashView();
-    setLive(transition.writeLayers(live.doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
+    const { doc } = live;
+    setLive(transition.writeLayers(doc, dropEditedSources(layers, layersOf(live)), head()?.doc, options));
+    // Only what was moved is taken to the other side by a write of the layers (parentsOf).
+    crossings.note(doc, live.doc, { dragged: true });
   }
 
   // A run of edits that is waiting becomes a step of its own.
@@ -219,13 +228,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
 
   /** What copyNodes copies of these of the document's nodes (the layers panel's rows, an
    *  array of ids), in the order they are drawn: what is attached to the photo and what
-   *  the user put on the artboard, hidden or not, and a template's elements that are
-   *  shown. Not the template, the photo or the artboard. */
+   *  the user put on the artboard, hidden or not, all that is in a group for the group, and a
+   *  template's elements that are shown. Not the template, the photo or the artboard. */
   function copiesOf(ids) {
     const { doc } = live;
-    const chosen = new Set(ids);
+    const chosen = new Set(leafIdsOf(doc, ids));
     const read = new Map(layersOf(live).map((layer) => [layer.id, layer]));
-    const attached = new Map(photoOf(doc).children.map((node) => [node.id, node]));
+    const attached = new Map(leavesOn(doc, "photo").map((node) => [node.id, node]));
     return drawnIds(doc).filter((id) => chosen.has(id)).flatMap((id) => {
       const node = attached.get(id);
       if (node) return [{ layer: transition.read(doc, node), node, onBoard: false }];
@@ -252,6 +261,9 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get copiedOnBoard() {
       return new Set(copied.filter(({ onBoard }) => onBoard).map(({ layer }) => layer.id));
     },
+    /** The groups what was copied last was in, by where each layer is in copiedLayers
+     *  (copiedTrees.treesOf). */
+    get copiedTrees() { return copiedTrees; },
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
@@ -280,7 +292,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       untouched = null;
       problems = [];
       copied = copied.map(({ layer, onBoard }) => ({ layer, node: null, onBoard })); // another photo gets the numbers
-      fromPhoto.clear();
+      clearCrossings();
       begin(NO_PHOTO);
       live = { doc: blank, transition };
       setSteps([], -1);
@@ -298,6 +310,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
      */
     setPhoto(photo) {
       const opening = Object.hasOwn(photo, "slices");
+      if (opening) clearCrossings();
       const given = opening ? photo : { ...photo, slices: boardOf(blank).slices };
       // What the layers read as depends on its shape.
       const reshaped = photo.s1.w / photo.s1.h !== aspect;
@@ -372,9 +385,12 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       zoomTo({ zoom });
       push();
     },
-    commitLayers(layers, options) {
+    /** `regroup`: the groups new ones among them are put in (copiedTrees.regroupOf), in the
+     *  same step. `options`: writeLayers's. */
+    commitLayers(layers, { regroup = [], ...options } = {}) {
       flushLayerCommit();
       applyLayers(layers, options);
+      setLive(regrouped(live.doc, regroup));
       push();
     },
     /** What a command of the document's makes of it (doc/commands.js …), as a step. */
@@ -399,6 +415,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** Where everything on a document's artboard is (boardTransition.layoutOf). */
     layoutOf: (doc) => transition.layoutOf(doc),
+    /** What a command that takes something to the other side goes by (doc/sides.js): the
+     *  layout with what it is told by (transition.contextOf), the env it is laid out with,
+     *  never null, and what went there before. */
+    contextOf: (doc) => ({ ...transition.contextOf(doc), env: env(), crossings }),
+    /** What went from the photo to the artboard or back, and how (doc/crossings.js). A
+     *  command writes nothing in it: who made the step does (`note`), once there is one. */
+    crossings,
     /** The text panel's Reset: nothing is on the photo, as one step. The frame's layers
      *  stay, and with `keepFeather` the softness; else it is the one a photo begins with. */
     resetPhotoLayers({ keepFeather }) {
@@ -410,9 +433,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     },
     /** `signature`: the layer, and what of it. */
     commitLayersCoalesced: (layers, signature, options) => coalesce(signature, () => applyLayers(layers, options)),
-    /** These moved by the arrow keys: all a key held down does to them is one step. No
-     *  time ends it, its release does (endNudge), or whatever is done next. */
-    nudgeLayers: (layers, ids) => coalesce(`${NUDGE}${[...ids].join(",")}`, () => applyLayers(layers)),
+    /** These moved by the arrow keys, which is what `make` makes of the document that is live
+     *  by then: all a key held down does to them is one step. No time ends it, its release
+     *  does (endNudge), or whatever is done next. */
+    nudge: (ids, make) => coalesce(`${NUDGE}${[...ids].join(",")}`, () => {
+      stashView();
+      setLive(make(live.doc));
+    }),
     /** An arrow key let go of: the nudge it did is a step, and the next press another. */
     endNudge() {
       if (pending?.startsWith(NUDGE)) flushLayerCommit();
@@ -440,10 +467,13 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     /** Copies these of the document's nodes, if copiesOf has any of them; else what was
      *  copied stays. On the photo they stay at their points of it, whatever is done to it,
      *  or to them, meanwhile. Each remembers whether it was on the photo or on the
-     *  artboard (copiedOnBoard). A copy of a hidden one is shown. */
+     *  artboard (copiedOnBoard), and the groups it was in (copiedTrees). A copy of a hidden
+     *  one is shown, but for what is hidden in a group that is copied. */
     copyNodes(ids) {
       const copies = copiesOf(ids);
-      if (copies.length) copied = copies;
+      if (!copies.length) return;
+      copied = copies;
+      copiedTrees = treesOf(live.doc, ids, copies);
     },
 
     /**

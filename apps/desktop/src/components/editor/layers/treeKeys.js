@@ -1,6 +1,6 @@
 // The layers panel's keys (docs/focus-design.md, a tree): on a row the keyboard focused,
-// ↑ ↓ go from row to row, the selection with them; ← closes a template's instance or goes
-// to the row it is in, → opens it or goes to the first row in it. Return or F2 names it.
+// ↑ ↓ go from row to row, the selection with them; ← closes a group or a template's instance,
+// or goes to the row it is in, → opens it or goes to the first row in it. Return or F2 names it.
 // Space does nothing there (no hand tool). A row the pointer focused is not the tree's: its
 // keys are the editor's (the arrows move what is selected), and so are the keys of a name
 // being typed in a row.
@@ -8,15 +8,16 @@
 import { keyboardFocused } from "../../../ui/layers";
 import { shouldIgnoreKey } from "../keys";
 
-// Only an instance opens and closes: the artboard and the photo are always open.
-const opens = (row) => row.kind === "instance" && row.hasChildren;
+/** Whether a row opens and closes: a group's or an instance's with something in it. The
+ *  artboard and the photo are always open. */
+export const opens = (row) => (row.kind === "instance" || row.kind === "group") && row.hasChildren;
 
 /** Whether a row can be named: not the artboard, nor an element of a template. */
 export const renames = (row) => row.kind !== "artboard" && row.kind !== "element";
 
 /**
  * What `key` does on the row `id` of `rows` (layerTree.layerTreeOf, as they are shown):
- * { focus: id } to go to another row, { open: id } or { close: id } an instance,
+ * { focus: id } to go to another row, { open: id } or { close: id } one that opens,
  * { rename: id } to name it, { stay: true } for a key the tree takes that does nothing
  * here, or null for one it does not take.
  */

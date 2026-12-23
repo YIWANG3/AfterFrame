@@ -8,19 +8,23 @@ import api from "../api";
 import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lut/lutPool";
 import { walkNodes } from "../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
-import { mapPictures } from "../../shared/editRecipe.mjs";
+import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
+import { exifOf, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
 import { createBlobStore } from "../components/editor/doc/blobStore";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
 import { lutToLegacy } from "../components/editor/doc/legacy";
+import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
+import { logoRefOfPicture, pictureFromLegacy } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
+import { logoHeightFactor } from "../components/editor/render/frameLogos";
 import { previewContent } from "../components/editor/render/renderContent";
 import { pictureCutOf } from "../components/editor/render/renderPlan";
 import { saveDocument } from "../components/editor/render/saveDocument";
 import { envFor } from "../components/editor/state/frameEnv";
 import { frameLoaders } from "../components/editor/state/frameLoaders";
 import { depthFieldOf, sameShape } from "../components/editor/state/sceneDepthModel";
-import { exifFromItem } from "../components/editor/state/useFrameResources";
+import { cameraLabel, exifFromItem } from "../components/editor/state/useFrameResources";
 import { decodeField, depthAvailable } from "../components/editor/state/useSceneDepth";
 import { unseenIn } from "./checkDocument";
 import { recipeOfAgent } from "./savedRecipe";
@@ -58,13 +62,11 @@ function onPhoto(doc, { w, h, assetId, path }) {
   return patchPhoto({ ...doc, sources: { ...doc.sources, [sid]: source } }, { geometry: constrainCrop(photo.geometry, size) });
 }
 
-const isBehind = ({ visible, occlusion }) => visible && !!occlusion && occlusion.z < 1;
-
 // The photo's depth where a layer is behind its subject: { [sid]: field }. null, drawn in
 // front, only for who says that will do (`needsDepth`).
 async function depthFor(doc, { pixelPath, size, needsDepth }) {
-  const { source: { sid }, children } = photoOf(doc);
-  if (!children.some(isBehind)) return {};
+  if (!isAnyBehind(doc)) return {};
+  const { sid } = photoOf(doc).source;
   if (!needsDepth) return { [sid]: null };
   const cannot = "A layer is behind the photo's subject, and how deep the photo is cannot be worked out";
   if (!depthAvailable()) throw new Error(`${cannot} on this computer. Nothing was saved.`);
@@ -107,15 +109,52 @@ async function previewOf(picture, photo, size) {
   }
 }
 
+// A camera's logo beside the photo is found when it is laid out (doc/layout.js withLogo); one on
+// the photo is a picture, of the logo of the camera that took the photo it was put on. Drawn on
+// another photo it is the logo of the camera that took this one, of the same weight as beside the
+// photo, with its middle where it was, in the colour it is asked for in, and called by this camera
+// where it was called by the other; one this camera has none for is hidden, as there is nothing of
+// it beside the photo. All stay as they are where the camera is the same, or the photo does not
+// say. `exif`: this photo's; `madeOn`: the other's, {} where nobody knows which that was; pictures:
+// what is loaded, by its path. → { doc, without }: the ids of those there is none for, which were to
+// be seen
+function withThisCamerasLogos(doc, { env, exif, madeOn, logos: marks, pictures, blobs }) {
+  const { sid } = photoOf(doc).source;
+  const without = [];
+  if (!env.registry || !exifOf(env, sid).make) return { doc, without };
+  const logos = leavesOn(doc, "photo").filter(({ source }) => source?.kind === "brand-logo");
+  const own = logos.reduce((next, { id, name, pixels, scale, ...node }) => {
+    const ref = logoRefOfPicture(node);
+    const need = logoNeed(ref, env, sid);
+    if (madeOn.make && need?.key === logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid)?.key) return next;
+    const image = logoImage(need, env);
+    const natural = naturalSize(image);
+    if (!natural) {
+      if (isShownIn(doc, id)) without.push(id);
+      return setNodeFields(next, id, { visible: false });
+    }
+    const was = naturalSize(pictures.get(pixels.path));
+    const [aspect, aspectWas] = [natural, was].map(({ w, h }) => w / h);
+    return setNodeFields(next, id, {
+      ...(madeOn.make && name === cameraLabel(madeOn, marks, ref.scope) ? { name: cameraLabel(exif, marks, ref.scope) } : null),
+      pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source,
+      natural,
+      scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
+    });
+  }, doc);
+  return { doc: own, without };
+}
+
 /**
  * A document made ready to be saved on a photo: all it is drawn with has come, and nothing is
  * written. Throws where something of it can't be had.
  * @param {object} doc  a sound one of one photo, each of its pictures with its path
  * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, source, version,
- *   neutral, derivedFrom, exifItem, savePath, quality, needsDepth }. exifItem: the photo's
- *   { image_metadata, raw_metadata }, for the words of a frame; needsDepth: false where a
- *   layer behind the subject may be drawn in front of it for want of the depth; the others as
- *   saveRecipe's and savedRecipe.js have them
+ *   neutral, derivedFrom, exifItem, madeOnExif, savePath, quality, needsDepth }. exifItem: the
+ *   photo's { image_metadata, raw_metadata }, for the words of a frame; madeOnExif: likewise,
+ *   of the photo the document was made on where that is another, for its camera's logo;
+ *   needsDepth: false where a layer behind the subject may be drawn in front of it for want of
+ *   the depth; the others as saveRecipe's and savedRecipe.js have them
  * @param {object} context
  *   picture: pixelPath's picture, loaded; loadImage(path) → Promise of a picture, or throws
  *   profile, logos: the watermark profile and loadLogoRegistry()'s; limit: frameEnv.settle's
@@ -123,9 +162,9 @@ async function previewOf(picture, photo, size) {
  *   save() → saveDocument's
  */
 export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
-  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, savePath, quality, needsDepth = true } = payload;
+  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, madeOnExif, savePath, quality, needsDepth = true } = payload;
   const { width: w, height: h } = getSourceDimensions(picture);
-  const own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
+  let own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
   const photo = photoOf(own);
   const { sid } = photo.source;
   // Each picture once before it is laid out: there, one that fails counts as come.
@@ -136,15 +175,22 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
   const blobs = createBlobStore();
   const preview = await previewOf(picture, photo, { w, h });
   try {
+    const exif = exifFromItem(exifItem || {});
     const frame = envFor({
-      sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut,
+      sid, source: picture, photoKey: pixelPath, exif, profile, logos, blobs, cut: preview.cut,
       load: loadersWith(pictures, { logos, blobs }),
     });
-    const layout = await frame.settle(own, limit ? { limit } : undefined);
+    const settled = () => frame.settle(own, limit ? { limit } : undefined);
+    let layout = await settled();
+    let without = [];
+    if (madeOnExif) {
+      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, exif, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
+      layout = await settled();
+    }
     const { measure, pictureSize } = frame.env;
     return {
       doc: own,
-      unseen: unseenIn(own, layout),
+      unseen: [...unseenIn(own, layout), ...without.map((id) => ({ id, why: "noLogo" }))],
       save: () => saveDocument(own, {
         layout,
         sources: { [sid]: { picture, pixelPath, version: null } },

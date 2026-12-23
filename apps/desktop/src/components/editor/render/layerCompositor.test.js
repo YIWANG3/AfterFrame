@@ -206,6 +206,18 @@ describe("layerCompositor", () => {
       expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 2, rasters: 1, settled: true });
     });
 
+    // A layer put on the photo or taken off it by the menu, which looks as it did.
+    it("has a size to a billionth: one that ends in another digit is the picture there is", () => {
+      for (const [layer, field] of [[text({ ...glow, strokeEnabled: true, strokeWidth: 2.1 }), "fontSize"], [text({ strokeEnabled: true, strokeWidth: 2.1 }), "strokeWidth"], [sticker(glow), "scale"]]) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(layer)], view);
+        const again = layer[field] * (1 + 4e-16);
+        expect(again).not.toBe(layer[field]);
+        expect(comp.compose(ctx, [node({ ...layer, [field]: again })], view).rasters, field).toBe(1);
+        expect(comp.compose(ctx, [node({ ...layer, [field]: layer[field] * 1.0001 })], view).rasters, field).toBe(2);
+      }
+    });
+
     it("has the density, to 1/64 px", () => {
       const { ctx, comp } = setup();
       const nodes = [node(text())];
@@ -947,6 +959,21 @@ describe("layerCompositor", () => {
         node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { width: 1.5 * W, height: 1.5 * H, hold: true }).rasters).toBe(4);
       expect(comp.compose(ctx, [node(text({ id: "t", fontSize: 100, text: "Hello again", fillColor: "#ff0000" })),
         node(sticker({ id: "s", outlineWidth: 16, outlineColor: "#ff0000", scale: 0.35 }))], { width: 1.6 * W, height: 1.6 * H, hold: true }).rasters).toBe(5);
+    });
+
+    it("holds one scaled with its stroke, shadows and glow, and not one scaled with but some of them", () => {
+      const { ctx, comp, view } = setup();
+      const words = (k, more) => text({
+        id: "t", fontSize: 60 * k, strokeEnabled: true, strokeWidth: 3 * k, shadow: true, shadowX: 2 * k, shadowY: 4 * k, shadowBlur: 7 * k, glow: true, glowBlur: 11 * k, ...more,
+      });
+      const picture = (k, more) => sticker({ id: "s", outlineWidth: 16, scale: 0.2 * k, shadow: true, shadowX: 0, shadowY: 5 * k, shadowBlur: 9 * k, glowBlur: 24 * k, ...more });
+      const at = (k, more) => [node(words(k, more)), node(picture(k, more))];
+      comp.compose(ctx, at(1), view);
+      const hold = new Set(["t", "s"]);
+      for (const k of [1.1, 1.37, 0.73]) expect(comp.compose(ctx, at(k), { ...view, hold }).rasters).toBe(2);
+      expect(comp.stats().nodes.map(({ stale }) => stale)).toEqual([true, true]);
+      expect(comp.compose(ctx, at(0.73, { shadowBlur: 9 }), { ...view, hold }).rasters).toBe(4);
+      expect(comp.compose(ctx, at(1.5, { shadowBlur: (9 * 1.5) / 0.73, shadowColor: "#ff0000" }), { ...view, hold }).rasters).toBe(6);
     });
 
     it("makes one held that it never drew: there is nothing to stretch", () => {

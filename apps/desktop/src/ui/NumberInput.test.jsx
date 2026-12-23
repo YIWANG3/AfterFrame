@@ -72,6 +72,34 @@ describe("a number field that is clicked into and out of", () => {
   });
 });
 
+describe("a number field with no value, of several things that differ", () => {
+  const mixed = { value: null, min: 0, max: 100, placeholder: "Mixed", drag: true };
+
+  it("is empty, and stays so clicked into and out of", () => {
+    const field = mount(mixed);
+    expect(field.shown()).toBe("");
+    field.focus();
+    field.blur();
+    expect(field.calls).toEqual({ change: [], commit: [] });
+  });
+
+  it("typed into gives the number for all of them, 0 too, once; scrubbed, it starts from 0", () => {
+    const typed = mount(mixed);
+    typed.focus();
+    typed.type("50");
+    typed.blur();
+    expect(typed.calls).toEqual({ change: [5, 50], commit: [50] });
+    const none = mount(mixed);
+    none.focus();
+    none.type("0");
+    none.blur();
+    expect(none.calls).toEqual({ change: [0], commit: [0] });
+    const scrubbed = mount(mixed);
+    scrubbed.drag(10, 30);
+    expect(scrubbed.calls).toEqual({ change: [10, 30], commit: [30] });
+  });
+});
+
 describe("a number field that is edited", () => {
   it("applies what is in range as it is typed, and commits it once", () => {
     const field = mount({ value: 194.5946, min: 8, max: 2000 });

@@ -253,17 +253,18 @@ async function installCanvasRegistry(window) {
       window.OffscreenCanvas = new Proxy(Offscreen, { construct: (Target, args) => track(new Target(...args)) });
     }
     window.__canvasMemory = () => {
-      let count = 0, bytes = 0, at = 0;
+      let bytes = 0, at = 0;
+      const sizes = [];
       for (const ref of made) {
         const canvas = ref.deref();
         if (!canvas) continue;
         made[at++] = ref;
         if (!drawn.has(canvas) || !canvas.width || !canvas.height) continue;
-        count += 1;
+        sizes.push(`${canvas.width}x${canvas.height}`);
         bytes += canvas.width * canvas.height * 4;
       }
       made.length = at;
-      return { count, MB: Math.round((bytes / 2 ** 20) * 10) / 10 };
+      return { count: sizes.length, MB: Math.round((bytes / 2 ** 20) * 10) / 10, sizes };
     };
   });
 }
@@ -286,8 +287,10 @@ async function canvasMemory(window) {
   return { canvasMB: before?.MB ?? null, canvases: before?.count ?? null, canvasGcMB: after?.MB ?? null, canvasesGc: after?.count ?? null };
 }
 
+// The sizes of the canvases canvasMemory counts, as it left them: ["1200x800", …].
+const canvasSizes = (window) => window.evaluate(() => window.__canvasMemory?.().sizes ?? []);
 
 module.exports = {
   REPO, DESKTOP, PHOTOS, helpers, installSampler, sample, metrics, readbacks, planDraws, counted, medianOf, fmt,
-  pause, wiggle, cost, openRow, closeEd, memory, installCanvasRegistry, canvasMemory,
+  pause, wiggle, cost, openRow, closeEd, memory, installCanvasRegistry, canvasMemory, canvasSizes,
 };

@@ -18,9 +18,12 @@ vi.mock("../render/personalLogos", async (original) => ({
 }));
 
 import api from "../../../api";
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { photoOf, setNodeFields } from "../doc/commands";
 import { patchOverride, placedOf, setHidden } from "../doc/frameCommands";
+import { legacyFromDoc } from "../doc/legacy";
+import { gathered } from "../doc/nodeTree";
 import { builtin, framed, openBoard, ownLogo, ownText } from "../doc/testing/boardEdit";
 import { measure } from "../doc/testing/todaysFrame";
 import { FRAME_FONTS } from "../frameTemplates";
@@ -31,6 +34,7 @@ import { createDefaultLayer } from "../textState";
 import { createTurns } from "./useTurns";
 import { occupiedOn, useFramePlacement } from "./useFramePlacement";
 
+const S1 = { w: 6000, h: 4000 };
 const BASE = { width: 3000, height: 2000 }; // the photo as it is seen, half its 6000 × 4000
 const CROP = { x: 0.5, y: 0, width: 0.5, height: 1 }; // 1500×2000 of it
 const AS_CROPPED = { cx: 0.75, cy: 0.5, w: 0.5, h: 1 }; // the same, in the document
@@ -200,6 +204,24 @@ describe("what is in the way", () => {
       [patchOverride(doc, first.slice("frame/".length), { locked: true }), [...elements, "mine"]],
     ];
     for (const [hidden, shown] of cases) expect(inTheWay(hidden, edit)).toEqual(boxesOf(hidden, edit, shown));
+  });
+
+  // Not the group's own box, which has all between them in it.
+  it("is what is in a group each by itself, on the artboard and on the photo, and not what is in a hidden one", () => {
+    const edit = framed("bar-id").add(ownText({ x: 0.1 }), ownText({ id: "far", x: 0.9 }))
+      .attach(ownText({ id: "on", x: 0.2, y: 0.5 })).attach(ownText({ id: "too", x: 0.8, y: 0.5 }));
+    const { doc } = edit;
+    const grouped = (more) => gathered(gathered(doc, ["mine", "far"], createGroup({ id: "g", ...more })), ["on", "too"], createGroup({ id: "h", ...more }));
+    const given = (of) => {
+      const layout = edit.board.layoutOf(of);
+      return { doc: of, layout, layers: legacyFromDoc(of, { s1: S1, blobs: edit.blobs, layout }).layers, measure };
+    };
+    const geom = outputGeometry({ fullW: S1.w, fullH: S1.h, crop: null, pad: edit.board.layoutOf(doc).pad });
+    const flat = occupiedOn(geom, given(doc));
+    const elements = edit.board.layoutOf(doc).resolved.frame.filter(({ type }) => type !== "shape").length;
+    expect(flat).toHaveLength(elements + 4);
+    expect(occupiedOn(geom, given(grouped()))).toEqual(flat);
+    expect(occupiedOn(geom, given(grouped({ visible: false })))).toHaveLength(elements);
   });
 });
 
@@ -591,6 +613,20 @@ describe("Save as template", () => {
     const [[, given]] = saveTemplate.mock.calls;
     expect(given.doc).toBe(edit.doc);
     expect(given.layout).toBe(layout());
+  });
+
+  // What was dragged onto the photo is the photo's, and is not in the template: that is said.
+  it.each([
+    ["all of it", { skipped: 0, leftOnPhoto: 0 }, "Mine", 4000],
+    ["without what is only pixels", { skipped: 2, leftOnPhoto: 0 }, "border.templateSkipped 2", 7000],
+    ["without what is on the photo", { skipped: 0, leftOnPhoto: 3 }, "border.templateOnPhoto 3", 7000],
+    ["without either", { skipped: 2, leftOnPhoto: 3 }, "border.templateSkipped 2 · border.templateOnPhoto 3", 7000],
+  ])("says what is not in it: %s", async (_what, res, message, ttl) => {
+    const pushToast = vi.fn();
+    props.frameToolRef.current = { saveTemplate: async () => ({ template: {}, ...res }) };
+    await show({ pushToast, t: (key, { count } = {}) => [key, count].filter((part) => part !== undefined).join(" ") });
+    await act(() => hook.saveFrameTemplate("Mine"));
+    expect(pushToast.mock.calls).toEqual([[{ title: "border.templateSaved", message, ttl }]]);
   });
 });
 

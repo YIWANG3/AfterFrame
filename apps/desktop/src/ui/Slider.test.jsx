@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../testing/hookHost";
+import NumberInput from "./NumberInput";
 import { SliderRow } from "./Slider";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../testing/hookHost")).hooks }));
@@ -60,6 +61,32 @@ describe("a slider whose range reaches as far as its value", () => {
     const slider = mount(320, { holdRange: true });
     slider.moveTo(319 / 320);
     expect(slider.ends()).toEqual([2, 319, 319]);
+  });
+});
+
+describe("a slider over several things whose values differ", () => {
+  const parts = (props) => {
+    const [onChange, onCommit] = [vi.fn(), vi.fn()];
+    const all = elementsOf(hookHost(SliderRow, { label: "Opacity", min: 0, max: 100, value: null, mixed: "Mixed", onChange, onCommit, ...props }).tree);
+    return { onChange, onCommit, range: all.find((el) => el.props.type === "range").props, field: all.find((el) => el.type === NumberInput).props };
+  };
+
+  it("is at its lower end, says so in place of a number, and gives nothing as it is let go of without having moved", () => {
+    const { range, field, onCommit } = parts();
+    expect([range.value, range["aria-valuetext"], field.value, field.placeholder]).toEqual([0, "Mixed", null, "Mixed"]);
+    range.onPointerUp({ currentTarget: { value: "0" } });
+    range.onKeyUp?.({ currentTarget: { value: "0" } });
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("moved, gives the one value for all of them; then it is a slider as any other", () => {
+    const { range, onChange } = parts();
+    range.onChange({ target: { value: "40" } });
+    expect(onChange.mock.calls).toEqual([[40]]);
+    const one = parts({ value: 40, mixed: undefined });
+    expect([one.range.value, one.range["aria-valuetext"], one.field.value, one.field.placeholder]).toEqual([40, undefined, 40, undefined]);
+    one.range.onPointerUp({ currentTarget: { value: "40" } });
+    expect(one.onCommit.mock.calls).toEqual([[40]]);
   });
 });
 

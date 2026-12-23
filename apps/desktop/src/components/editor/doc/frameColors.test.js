@@ -6,7 +6,7 @@ import { bgUsesPhoto } from "../render/frameBackdrop";
 import { marginLightOn } from "../render/sampleBase";
 import { logoImage, logoNeed } from "./bindings";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
-import { withColors } from "./frameColors";
+import { keepColors, withColors } from "./frameColors";
 import { resolveArtboard } from "./layout";
 import { fillFromLegacy, legacyFromDoc } from "./legacy";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
@@ -447,6 +447,38 @@ describe("what is one's own", () => {
 
   it("is found in a group", () => {
     expect(colored("bar-id", { bg: FLAT.black, children: [createGroup({ id: "g", children: [own()] })] }).colors).toEqual({ mine: { fillColor: "#f4f4f4" } });
+  });
+});
+
+describe("keepColors", () => {
+  // The template's line, changed so, and its logo made nodes of one's own, at `place`.
+  function made(bg, place, changed) {
+    const { layout: seen, parts } = colored("bar-id", { bg, exif: IPHONE, instance: { overrides: { model: { place, ...changed }, logo: { place } } } });
+    const instance = { detached: ["model", "logo"] };
+    const { doc, env } = colored("bar-id", { bg, exif: IPHONE, instance, children: [own({ place, shadow: false, shadowColor: "#000000", ...changed }), ownLogo({ place })] });
+    const out = deepFreeze(keepColors(doc, new Map([["frame/model", "mine"], ["frame/logo", "logo"]]), seen, env));
+    expect(validateDoc(out)).toEqual([]);
+    return { doc, out, parts, nodes: out.artboards[0].children.slice(2) };
+  }
+
+  it("leaves to the app what it goes on giving, and is the document itself then", () => {
+    for (const [bg, place] of [[FLAT.white, UNDER], [FLAT.black, UNDER], [FLAT.white, OVER]]) {
+      const { doc, out } = made(bg, place);
+      expect(out).toBe(doc);
+    }
+  });
+
+  it("gives a node the colour it was seen in where the app would not, for good", () => {
+    const { nodes: [text, logo], doc } = made(FLAT.black, OVER);
+    expect(text).toEqual({ ...doc.artboards[0].children[2], fillColor: "#f4f4f4", autoColor: false });
+    expect(logo).toEqual({ ...doc.artboards[0].children[3], tint: { color: "#ffffff" }, autoColor: false });
+  });
+
+  it("and where the app would give it another", () => {
+    const { nodes: [text], parts, doc, out } = made(FLAT.black, UNDER, { shadow: true, shadowColor: "#c8102e" });
+    expect(text).toMatchObject({ fillColor: "#f4f4f4", shadowColor: "#c8102e", autoColor: false });
+    expect(parts.model).toMatchObject({ fillColor: "#f4f4f4", shadowColor: "#c8102e" });
+    expect(out.artboards[0].children[3]).toBe(doc.artboards[0].children[3]);
   });
 });
 

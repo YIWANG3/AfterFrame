@@ -6,7 +6,7 @@ let nextId = 1;
 let opened = 0;
 
 // An id made here. One of more digits is no app's, and is never come to.
-const OWN_ID = /^(?:text|sticker|overlay)-(\d{1,9})$/;
+const OWN_ID = /^(?:text|sticker|overlay|group)-(\d{1,9})$/;
 
 /** No layer made from now on has an id of this document's. For one that is opened, before it
  *  is edited: it was made in another session, and the ids start again at 1 with the app.
@@ -19,6 +19,9 @@ export function skipIdsOf(doc) {
     if (n) nextId = Math.max(nextId, Number(n) + 1);
   });
 }
+
+/** The id of a new group. */
+export const newGroupId = () => `group-${nextId++}`;
 
 /** Which layer an id is of, for what is written to it only later: a document opened
  *  meanwhile can have the same id for another. */

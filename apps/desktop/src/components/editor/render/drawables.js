@@ -59,7 +59,8 @@ function onTarget(layer, { x, y }, { place, target, turn, k }) {
 
 /**
  * What a plan draws over its photo, in the order it is drawn: { id, layer }, the layer as
- * drawLayersOnCanvas takes it on a canvas of the target's size.
+ * drawLayersOnCanvas takes it on a canvas of the target's size, and `within` as the plan has
+ * it, where it is in a group that is seen through (drawInGroups.js).
  * @param {object} plan  planDocument's, of a photo whose picture is known
  * @param {object} options
  *   layout: the one the plan was made with, which it has; blobs: the document's pixels
@@ -72,9 +73,10 @@ export function drawablesOf(plan, { layout = plan.layout, blobs }) {
     frames, toTarget: image.toTarget, target: plan.size, layout, place: image.place,
     turn: affine.turnOf(image.toTarget), k: (frames.s2.w * image.k) / plan.size.w,
   };
-  return drawnNodes(plan).map(({ id, from, node }) => {
-    if (from === "attached") return { id, layer: onTarget(legacyFromAttached(withLaidOutWords(node, layout?.texts), frames, { blobs }), projectAttached(node, ctx), ctx) };
+  const layerOf = ({ from, node }) => {
+    if (from === "attached") return onTarget(legacyFromAttached(withLaidOutWords(node, layout?.texts), frames, { blobs }), projectAttached(node, ctx), ctx);
     const projected = node.place ? projectPlaced(node, ctx) : projectAttached(node, ctx);
-    return { id, layer: onTarget(legacyFromNode(node, frames, layout, { blobs }), projected, ctx) };
-  });
+    return onTarget(legacyFromNode(node, frames, layout, { blobs }), projected, ctx);
+  };
+  return drawnNodes(plan).map((item) => ({ id: item.id, layer: layerOf(item), ...(item.within && { within: item.within }) }));
 }

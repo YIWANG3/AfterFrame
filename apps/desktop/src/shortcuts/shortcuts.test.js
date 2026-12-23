@@ -208,12 +208,14 @@ describe("shortcut bindings", () => {
     expect(both({ "photo.addTags": ["Mod+Shift+KeyS"] })[1]).toEqual(["Mod+Shift+KeyS"]);
   });
 
-  it("the layers panel's four are the editor's, on ⌘] ⌘[ ⇧⌘H ⇧⌘L, and give way to keys of the whole app the user set", () => {
+  it("the layers panel's six are the editor's, on ⌘] ⌘[ ⇧⌘H ⇧⌘L ⌘G ⇧⌘G, and give way to keys of the whole app the user set", () => {
     const keys = {
       "editor.bringForward": ["Mod+BracketRight", "⌘]", "Ctrl+]"],
       "editor.sendBackward": ["Mod+BracketLeft", "⌘[", "Ctrl+["],
       "editor.toggleVisible": ["Mod+Shift+KeyH", "⇧⌘H", "Ctrl+Shift+H"],
       "editor.toggleLock": ["Mod+Shift+KeyL", "⇧⌘L", "Ctrl+Shift+L"],
+      "editor.group": ["Mod+KeyG", "⌘G", "Ctrl+G"],
+      "editor.ungroup": ["Mod+Shift+KeyG", "⇧⌘G", "Ctrl+Shift+G"],
     };
     for (const [id, [binding, mac, windows]] of Object.entries(keys)) {
       expect(SHORTCUT_ACTIONS.find((action) => action.id === id)).toMatchObject({ group: "editor", scope: "editor", yields: true });

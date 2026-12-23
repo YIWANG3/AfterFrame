@@ -18,8 +18,9 @@
 // followed. A text hidden is inspected and edited all the same, and stays hidden. The
 // photo's row has a picture of it, made again once it is turned, none read back on the
 // main thread, none made for words typed. In Properties a template put on stays there,
-// Change template opens its panel, two texts are aligned, Split opens from the artboard's
-// panel; from the keys, Undo and Escape that take a panel away hand the focus on in the
+// Change template opens its panel, two texts are aligned by their edges, Split opens from the
+// artboard's panel; several layers have one opacity between them in Text, Frame and
+// Properties; from the keys, Undo and Escape that take a panel away hand the focus on in the
 // card, and a field's Enter, from the mouse or the keys, gives it to the page, which keeps
 // it. In Chinese the ratio's cells are one line each. A photo the editor could not decode
 // whole is saved at the size of the picture it has where a long edge is held to that.
@@ -807,7 +808,7 @@ test("the photo's row has a picture of it, made again once it is turned and not 
 
 test("in Properties a template put on stays there, Change template opens its panel, two texts are aligned, Split opens from the artboard's", async () => {
   await open();
-  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("b", { x: 0.6, y: 0.6 })]));
+  await step(() => call("setTestLayers", [textLayer("a", { x: 0.3, y: 0.4 }), textLayer("wider", { x: 0.6, y: 0.6 })]));
   expect(await openTool(window(), "artboard")).toEqual({ tool: "inspect", panel: "artboard" });
   await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
   await window().waitForTimeout(300);
@@ -818,15 +819,63 @@ test("in Properties a template put on stays there, Change template opens its pan
   await expect.poll(async () => (await state()).selectedIds).toHaveLength(1);
   await expect.poll(() => panelOf(window())).toBe("instance");
   await expect(window().locator('[data-editor-panel="instance"] [data-frame-template="bar-id"] > button')).toHaveAttribute("aria-current", "true");
-  await call("selectLayers", ["a", "b"]);
+  await call("selectLayers", ["a", "wider"]);
   await expect.poll(() => panelOf(window())).toBe("multi");
-  const before = await rendered();
-  const after = await step(() => window().locator('[data-editor-panel="multi"]').getByTitle("Align left", { exact: true }).click());
-  const xOf = (s) => ["a", "b"].map((id) => s.displayLayers.find((layer) => layer.id === id).x);
-  expect(xOf(after)).not.toEqual(xOf(before));
+  await step(() => window().locator('[data-editor-panel="multi"]').getByTitle("Align left", { exact: true }).click());
+  // One is far wider than the other: it is their left edges that are one above the other.
+  await openTool(window(), "text");
+  const [a, b] = await Promise.all(["a", "wider"].map((id) => onCanvas(id).boundingBox()));
+  expect(b.width).toBeGreaterThan(a.width * 2);
+  expect(Math.abs(a.x - b.x), "their left edges").toBeLessThan(1);
   await openTool(window(), "artboard");
   await window().getByTestId("artboard-split").click();
   await expect.poll(async () => (await state()).tool).toBe("split");
+  await expectSoundDocument(window());
+});
+
+// Two texts and a line of the template's: how opaque they are is one row, whichever tool the
+// card is of.
+test("several layers have one opacity between them, in Text, Frame and Properties: Mixed where it differs, one step for all of them", async () => {
+  await open();
+  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, opacity: 30 }), textLayer("b", { y: 0.6, opacity: 70 })]));
+  await openTool(window(), "frame");
+  await step(() => window().locator('[data-frame-template="bar-id"] > button').click());
+  const field = () => window().getByTestId("selection-opacity-input");
+  const range = () => window().getByTestId("selection-opacity");
+  const opacityOf = async (...ids) => {
+    const s = await rendered();
+    return ids.map((id) => s.layers.find((layer) => layer.id === id).opacity);
+  };
+  for (const [tool, value] of [["frame", 50], ["text", 40], ["inspect", 20]]) {
+    await openTool(window(), tool);
+    await call("selectLayers", ["a", "b", "frame/model"]);
+    await expect(field(), tool).toHaveValue("");
+    await expect(field()).toHaveAttribute("placeholder", "Mixed");
+    // Nothing of one of them alone is there to be changed by mistake.
+    await expect(window().locator('[data-editor-section="Content"]')).toHaveCount(0);
+    await step(async () => {
+      await field().fill(String(value));
+      await field().press("Enter");
+    });
+    expect(await opacityOf("a", "b", "frame/model"), tool).toEqual([value, value, value]);
+    await expect(field()).toHaveValue(String(value));
+    await call("undo");
+    expect(await opacityOf("a", "b", "frame/model"), `${tool}, undone`).toEqual([30, 70, 100]);
+  }
+  // The slider dragged is one step too, however far.
+  await call("selectLayers", ["a", "b"]);
+  const box = await range().boundingBox();
+  const y = box.y + box.height / 2;
+  await step(async () => {
+    await window().mouse.move(box.x + 4, y);
+    await window().mouse.down();
+    await window().mouse.move(box.x + box.width / 2, y, { steps: 8 });
+    await window().mouse.up();
+  });
+  const [a, b] = await opacityOf("a", "b");
+  expect(a).toBe(b);
+  expect(Math.abs(a - 50)).toBeLessThan(10);
+  expect((await call("getPlanCanvas")).failed, "the plan").toBeFalsy();
   await expectSoundDocument(window());
 });
 
@@ -944,6 +993,104 @@ test("Enter in a field from the keys gives the focus to the page: the arrows mov
   expect(await onPage(), "after Escape").toBe(true);
   await spaceIsTheHand();
   expect(boardOf(await call("getDocument")).children.filter(({ type }) => type === "instance"), "no template").toEqual([]);
+});
+
+// ── Typed, and the canvas pressed ────────────────────────────────────────────
+
+const fontSize = () => window().locator('[data-editor-panel="text"] [data-editor-section="Font"] input[type="number"]').first();
+const sizesNow = async () => Object.fromEntries((await rendered()).layers.map((layer) => [layer.id, layer.fontSize]));
+const undo = () => step(() => window().keyboard.press("ControlOrMeta+z"), -1);
+// A size typed for the text "a", and not entered.
+async function typeSize(size) {
+  await onCanvas("a").click();
+  await fontSize().click();
+  await window().keyboard.type(String(size));
+}
+
+// A press on the canvas drags, so it takes the focus from nothing by itself: what is typed ends
+// all the same, before the press selects anything.
+test("a size or words typed for one text are that one's when another, or the photo, is pressed on the canvas, and the keys are the canvas's from then on", async () => {
+  await open();
+  expect((await openTool(window(), "text")).panel).toBe("text");
+  await step(() => call("setTestLayers", [textLayer("a", { y: 0.3, fontSize: 70 }), textLayer("b", { y: 0.7, fontSize: 100 })]));
+  // By the photo nothing is selected, and the panel has the text on top, which is b too.
+  const photoBeside = () => window().locator("[data-editor-photo-pan-hotspot]").click({ position: { x: 20, y: 20 } });
+  for (const [next, selectedIds] of [[() => onCanvas("b").click(), ["b"]], [photoBeside, []]]) {
+    await step(async () => {
+      await typeSize(40);
+      await next();
+    });
+    expect([(await state()).selectedIds, await onPage()]).toEqual([selectedIds, true]);
+    await expect(fontSize(), "b's own").toHaveValue("100");
+    expect(await sizesNow()).toEqual({ a: 40, b: 100 });
+    await undo();
+    expect(await sizesNow()).toEqual({ a: 70, b: 100 });
+  }
+
+  await onCanvas("a").click();
+  await window().locator('[data-editor-panel="text"] textarea').first().click();
+  await window().keyboard.press("End");
+  await step(async () => {
+    await window().keyboard.type("lpha");
+    await onCanvas("b").click();
+  });
+  const at = async () => (await rendered()).displayLayers.find(({ id }) => id === "b").x;
+  const from = await at();
+  await step(() => window().keyboard.press("ArrowRight"));
+  expect(await at()).toBeGreaterThan(from);
+  await step(() => window().keyboard.press("Backspace"));
+  expect((await state()).layers.map(({ id, text }) => [id, text])).toEqual([["a", "alpha"]]);
+
+  // A row the keys went through gives them up as a field does.
+  await undo();
+  await rowOf("a").focus();
+  await window().keyboard.press("ArrowUp");
+  expect(await focusedRow()).toBe("b");
+  await onCanvas("a").click();
+  await step(() => window().keyboard.press("ArrowLeft"));
+  expect((await state()).selectedIds).toEqual(["a"]);
+});
+
+test("a size typed for a text and the text at once dragged, scaled or turned on the canvas: both, each a step, from the size typed", async () => {
+  await open();
+  await openTool(window(), "text");
+  await step(() => call("setTestLayers", [textLayer("a", { x: 0.42, y: 0.42, fontSize: 70 })]));
+  const a = async () => (await rendered()).layers[0];
+  const middle = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
+  const grip = (name) => window().locator(`[data-selection-handle="${name}"]`).last();
+  // From the middle of `on` to `to(it, the text's own middle)`.
+  async function pull(on, to) {
+    const [from, about] = [middle(await on.boundingBox()), middle(await onCanvas("a").boundingBox())];
+    const end = to(from, about);
+    await window().mouse.move(from.x, from.y);
+    await window().mouse.down();
+    await window().mouse.move(end.x, end.y, { steps: 6 });
+    await window().mouse.up();
+  }
+  const from = await a();
+  const times = (k) => ({ x, y }, about) => ({ x: about.x + k * (x - about.x), y: about.y + k * (y - about.y) });
+  const GESTURES = {
+    dragged: [() => onCanvas("a"), ({ x, y }) => ({ x: x + 47, y: y + 61 }), (now) => expect([now.fontSize, now.x > from.x + 0.02, now.y > from.y + 0.02]).toEqual([40, true, true])],
+    scaled: [() => grip("resize"), times(2), (now) => expect(now.fontSize).toBe(80)],
+    turned: [() => grip("rotate"), ({ x, y }) => ({ x: x + 60, y: y + 20 }), (now) => expect([now.fontSize, now.rotation > 20]).toEqual([40, true])],
+  };
+  for (const [name, [on, to, check]] of Object.entries(GESTURES)) {
+    await step(async () => {
+      await typeSize(40);
+      await pull(on(), to);
+    }, 2);
+    check(await a());
+    await undo();
+    expect(await a(), `${name}, undone`).toEqual({ ...from, fontSize: 40 });
+    await undo();
+    expect(await a()).toEqual(from);
+  }
+  // One that is only the text's once the field is left: 8, the least, and no smaller by its handle.
+  await step(async () => {
+    await typeSize(5);
+    await pull(grip("resize"), times(0.5));
+  });
+  expect((await a()).fontSize).toBe(8);
 });
 
 test("in Chinese the ratio's cells are one line each, the turn button beside them", async () => {
