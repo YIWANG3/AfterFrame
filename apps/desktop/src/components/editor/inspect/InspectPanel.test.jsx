@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) })
 vi.mock("../../../api", () => ({ default: { platform: "darwin", capabilities: {}, has: () => false, can: () => false } }));
 
 const TEXT = createDefaultLayer({ id: "a", text: "a" });
-const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null };
+const ARTBOARD = { framePresets: [{ id: "bar-id" }], currentTemplate: "bar-id", canvasMockup: null, detachFrame: { onDetach() {}, reason: null } };
 const IMAGE = { lut: { name: "Film", strength: 0.5 }, hasLut: true, onCrop() {}, onLut() {} };
 const HISTORY = { onReset() {}, onUndo() {}, onRedo() {}, canUndo: true, canRedo: false };
 
@@ -39,12 +39,11 @@ describe("Properties' panels", () => {
     expect(footer({ panel: "instance" })).toEqual(["text.reset", "icon", "icon"]);
   });
 
-  it("of the instance has a button to detach all of it where there is one to have, greyed where it can't be: its title says why, where there is something to say", () => {
+  it("of the instance has a button to detach all of it, greyed where it can't be: its title says why, where there is something to say", () => {
     const button = (detachFrame) => {
-      const [{ props }] = one({ panel: "instance", artboard: { ...ARTBOARD, ...(detachFrame && { detachFrame }) } }, InstanceInspector);
-      return elementsOf(hookHost(InstanceInspector, props).tree.props.children[0].props.action).find((el) => el.props["data-testid"] === "instance-detach-all")?.props;
+      const [{ props }] = one({ panel: "instance", artboard: { ...ARTBOARD, detachFrame } }, InstanceInspector);
+      return elementsOf(hookHost(InstanceInspector, props).tree.props.children[0].props.action).find((el) => el.props["data-testid"] === "instance-detach-all").props;
     };
-    expect(button(null)).toBeUndefined();
     const onDetach = vi.fn();
     const can = button({ onDetach, reason: null });
     expect([can.disabled, can.title]).toEqual([false, undefined]);

@@ -8,7 +8,7 @@ import { boardOf, setBoardChildren } from "../doc/commands";
 import { componentFromBuiltin } from "../doc/components";
 import { createEditHistory } from "../doc/editHistory";
 import { moveSiblings, setLocked, setShown } from "../doc/layerCommands";
-import { childrenOf, gathered } from "../doc/nodeTree";
+import { childrenOf, gathered, placeIn } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
@@ -89,10 +89,15 @@ function pressOnRow(host, id, key) {
   }
 }
 
+// Rows can be dropped among their own siblings, and nothing stops the menu's commands, unless
+// the test says so.
+const amongSiblings = (doc) => (ids, to) => (
+  ids.every((id) => placeIn(doc, id)?.parent?.id === to.parentId) && moveSiblings(doc, ids, to) !== doc
+);
+const anyAction = () => ({ group: null, ungroup: null, attach: null, detach: null, detachFrame: null });
 function panel(props = {}) {
-  return hookHost(LayersPanel, {
-    shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), t, size: "6000 × 4500", ...props,
-  });
+  const all = { shown: true, ...edited(), selectedIds: new Set(), onSelectionChange: vi.fn(), t, size: "6000 × 4500", ...props };
+  return hookHost(LayersPanel, { allows: amongSiblings(all.doc), actionsOf: anyAction, ...all });
 }
 const rowsOf = (host) => elementsOf(host.tree).filter((el) => el.type === LayerRow).map((el) => el.props);
 const rowProps = (host, id) => rowsOf(host).find(({ row }) => row.id === id);
@@ -400,9 +405,9 @@ describe("a row dragged", () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
-  // Every row over every other, on both halves, with nobody asked whether it can go: what the
-  // siblings are then, by hand. Anything not here is nowhere.
-  it("goes only among its own siblings, above the photo, and only where that is another order", () => {
+  // Every row over every other, on both halves, where only siblings can go: what they are
+  // then, by hand. Anything not here is nowhere.
+  it("goes only where it is said it can, above the photo and not under it", () => {
     const { doc, layout } = edited((now) => setBoardChildren(now, [...boardOf(now).children, createTextLayer({ id: "own", text: "own", fontSize: 0.1, place: AT })]));
     const BOARD = "photo own frame";
     const PHOTO = "s a";
@@ -440,7 +445,7 @@ describe("a row dragged", () => {
     const alone = dragged("a", "frame", 105, { ...inGroups, selectedIds: new Set(["g", "s"]), allows });
     alone.drop();
     expect(alone.onMove.mock.calls).toEqual([[["a"], { parentId: "artboard", above: "frame" }]]);
-    // All of them, or none: they are not all of one parent, with nobody to ask.
+    // All of them, or none: they are not all of one parent.
     const mixed = dragged("a", "s", 105, { selectedIds: new Set(["a", "frame"]) });
     mixed.drop();
     expect([lines(mixed.host), mixed.onMove.mock.calls]).toEqual([[], []]);
@@ -459,7 +464,7 @@ describe("a row dragged", () => {
       drop();
       expect(onMove.mock.lastCall, `${over} ${y}`).toEqual([["frame"], to]);
     }
-    // With nobody to ask, what is in a group stays in it, and nothing else goes there.
+    // Where only siblings can go, what is in a group stays in it, and nothing else goes there.
     expect(lines(dragged("a", "g", 115, inGroups).host)).toEqual([]);
   });
 
@@ -545,17 +550,18 @@ describe("the menu on a row", () => {
   it("says what can be done to these rows", () => {
     const { doc } = edited();
     const canCopy = (ids) => ids.includes("a");
-    expect(menuStateOf(doc, ["a"], "a", false, canCopy)).toEqual({
-      hides: true, locks: true, can: { rename: true, forward: true, backward: false, copy: true, paste: false, delete: true },
+    const stateOf = (now, ids, canPaste = false) => menuStateOf(now, ids, ids[0], canPaste, canCopy, anyAction);
+    expect(stateOf(doc, ["a"])).toEqual({
+      actions: { group: null, ungroup: null, detach: null }, hides: true, locks: true, can: { rename: true, forward: true, backward: false, copy: true, paste: false, delete: true },
     });
     const locked = setLocked(setShown(doc, ["s"], false), ["s"], true);
-    expect(menuStateOf(locked, ["s"], "s", true)).toMatchObject({ hides: false, locks: false, can: { forward: false, backward: true, copy: false, paste: true } });
-    expect(menuStateOf(doc, ["photo"], "photo", false, canCopy)).toEqual({
-      hides: null, locks: null, can: { rename: true, forward: false, backward: false, copy: false, paste: false, delete: false },
+    expect(stateOf(locked, ["s"], true)).toMatchObject({ hides: false, locks: false, can: { forward: false, backward: true, copy: false, paste: true } });
+    expect(stateOf(doc, ["photo"])).toEqual({
+      actions: { group: null, ungroup: null, attach: null }, hides: null, locks: null, can: { rename: true, forward: false, backward: false, copy: false, paste: false, delete: false },
     });
-    expect(menuStateOf(doc, ["artboard"], "artboard").can).toMatchObject({ rename: false, delete: false });
-    expect(menuStateOf(doc, ["frame/model"], "frame/model").can).toMatchObject({ rename: false, delete: true });
-    expect(menuStateOf(doc, ["frame"], "frame").can).toMatchObject({ rename: true, delete: true });
+    expect(stateOf(doc, ["artboard"]).can).toMatchObject({ rename: false, delete: false });
+    expect(stateOf(doc, ["frame/model"]).can).toMatchObject({ rename: false, delete: true });
+    expect(stateOf(doc, ["frame"]).can).toMatchObject({ rename: true, delete: true });
   });
 
   // Attach and Detach have one place: Detach where all of them are on the photo.
@@ -571,7 +577,6 @@ describe("the menu on a row", () => {
     expect(actions(["frame"])).toEqual({ ...both, attach: "wash", detachFrame: "camera" });
     // On both sides: those on the artboard can go over.
     expect(actions(["frame", "a"], "a")).toEqual({ ...both, attach: "wash" });
-    expect(menuStateOf(doc, ["a"], "a")).not.toHaveProperty("actions");
   });
 
   it("passes them on to the menu, for all that is selected", () => {
@@ -588,7 +593,7 @@ describe("the menu on a row", () => {
   it("offers Copy where the edit's history copies something: not of an element hidden, nor of the template", () => {
     const h = history();
     const canCopy = (ids) => h.copiesOf(ids).length > 0;
-    const copies = (ids) => menuStateOf(h.live.doc, ids, ids[0], false, canCopy).can.copy;
+    const copies = (ids) => menuStateOf(h.live.doc, ids, ids[0], false, canCopy, anyAction).can.copy;
     expect([copies(["a"]), copies(["s"]), copies(["frame/model"]), copies(["frame"]), copies(["photo", "artboard"])]).toEqual([true, true, true, false, false]);
     h.command((doc) => setShown(doc, ["frame/model"], false));
     expect([copies(["frame/model"]), copies(["frame/model", "a"])]).toEqual([false, true]);
