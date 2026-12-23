@@ -475,6 +475,142 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     expect(shown(host)).toBe(null);
   });
 
+  describe("the versions of a photo", () => {
+    const version = (sid, name) => ({ ...picture("a", name), sid });
+    const ORIGINAL = version("s1", "a.jpg");
+    const REPAINT = version("s2", "a repaint.png");
+    const FLAT = version("s3", "a flat.png");
+    // What is asked about one that is not on screen: its file is a copy that is kept.
+    const about = ({ sid, rendition, sourcePath }) => ({ sid, rendition, pixelPath: sourcePath });
+    const seen = []; // the field of each render
+    function useSeen(props) {
+      const depth = useSceneDepth(props);
+      seen.push(depth.field?.canvas.url ?? null);
+      return depth;
+    }
+    // On the original, whose field is in the cache, or is not (null).
+    async function onOriginal(found = "original.png") {
+      const host = effectHost(useSeen, { open: true, photoChangedLabel: CHANGED, ...ORIGINAL }, { strict });
+      await answer("lookup", { outputPath: found && `/maps/${found}` });
+      if (found) await decode();
+      return host;
+    }
+    // Goes to a version: the field of the first render that shows it.
+    function first(host, to) {
+      seen.length = 0;
+      host.render(to);
+      return seen[0];
+    }
+    const readyFor = (host, ...versions) => versions.map((one) => host.result.isReady(about(one)));
+
+    it("have one each, and have it at once when they come back", async () => {
+      const host = await onOriginal();
+      expect(first(host, REPAINT)).toBe(null); // not the original's, whose shape it has
+      await answer("lookup");
+      expect(shown(host)).toBe(null);
+      void host.result.compute();
+      await generated("repaint.png");
+      for (const [to, map] of [[ORIGINAL, "original.png"], [REPAINT, "repaint.png"], [ORIGINAL, "original.png"]]) {
+        expect(first(host, to)).toBe(url(map));
+        await answer("lookup", { outputPath: `/maps/${map}` });
+      }
+      expect(images).toEqual([]); // decoded once
+    });
+
+    it("an inference is that of the version it was asked for, whichever is on screen when it ends", async () => {
+      const host = await onOriginal(null);
+      void host.result.compute();
+      await answer("lookup");
+      const slow = nextAsk("inference");
+      host.render(REPAINT);
+      await answer("lookup");
+      slow.resolve(answerTo(ORIGINAL.sourcePath, { outputPath: "/maps/original.png" }));
+      await settled();
+      await decode();
+      expect(shown(host)).toBe(null);
+      expect(first(host, ORIGINAL)).toBe(url("original.png"));
+      // Of its other picture too, as it is the original's.
+      expect(first(host, version("s1", "a neutral.jpg"))).toBe(url("original.png"));
+    });
+
+    it("so is one found in the cache", async () => {
+      const host = await onOriginal();
+      host.render(REPAINT);
+      const slow = nextAsk("lookup");
+      host.render(ORIGINAL);
+      await answer("lookup", { outputPath: "/maps/original.png" });
+      slow.resolve(answerTo(REPAINT.sourcePath, { outputPath: "/maps/repaint.png" }));
+      await settled();
+      await decode();
+      expect(shown(host)).toBe(url("original.png"));
+      expect(first(host, REPAINT)).toBe(url("repaint.png"));
+    });
+
+    it("one about to be shown is prepared, of the file it is given, and has its field as it comes", async () => {
+      const host = await onOriginal();
+      expect(readyFor(host, ORIGINAL, REPAINT)).toEqual([true, false]);
+      seen.length = 0;
+      const prepared = host.result.prepare(about(REPAINT));
+      await answer("lookup");
+      expect(host.result.generating).toBe(false); // nothing of what is on screen
+      const { sourcePath } = await answer("inference", { outputPath: "/maps/repaint.png" });
+      expect(sourcePath).toBe(REPAINT.sourcePath);
+      expect(readyFor(host, REPAINT)).toEqual([false]);
+      await decode();
+      expect(await prepared).toBe(true);
+      expect(readyFor(host, REPAINT, FLAT)).toEqual([true, false]);
+      expect(new Set(seen)).toEqual(new Set([url("original.png")]));
+      expect(first(host, REPAINT)).toBe(url("repaint.png"));
+    });
+
+    it("is ready as soon as it is prepared, by the model that was heard of only then", async () => {
+      const host = await onOriginal(null);
+      const { prepare, isReady } = host.result; // of a render before the model is known
+      const prepared = prepare(about(REPAINT));
+      await generated("repaint.png", { modelKey: CUSTOM });
+      expect(await prepared).toBe(true);
+      expect(isReady(about(REPAINT))).toBe(true);
+    });
+
+    it("one whose depth can't be worked out is not waited for, and says so once it is on screen", async () => {
+      const host = await onOriginal();
+      const prepared = host.result.prepare(about(REPAINT));
+      await answer("lookup");
+      nextAsk("inference").reject(new Error("exit 1"));
+      expect(await prepared).toBe(false);
+      expect(host.result.error).toBe(null);
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      expect(first(host, REPAINT)).toBe(null);
+      expect(host.result.error).toBe("exit 1");
+    });
+
+    it("nothing is prepared without a depth engine, a known picture or a photo, nor once the depth was cleared", async () => {
+      const host = await onOriginal();
+      const unknown = { ...REPAINT, rendition: null };
+      expect(readyFor(host, unknown)).toEqual([true]);
+      expect(await host.result.prepare(about(unknown))).toBe(false);
+      host.result.clear();
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      api.can.mockReturnValue(false);
+      expect(await host.result.prepare(about(REPAINT))).toBe(false);
+      api.can.mockReturnValue(true);
+      host.render({ open: false });
+      expect(readyFor(host, REPAINT)).toEqual([true]);
+      expect(await host.result.prepare(about(REPAINT))).toBe(false);
+      expect(asked).toEqual([]);
+    });
+
+    it("one still being prepared when the editor closes is dropped", async () => {
+      const host = await onOriginal();
+      const prepared = host.result.prepare(about(REPAINT));
+      const question = nextAsk("lookup");
+      host.render({ open: false });
+      question.resolve(answerTo(REPAINT.sourcePath));
+      expect(await prepared).toBe(false);
+      expect(asked).toEqual([]);
+    });
+  });
+
   it("keeps an error of the model's picker on its photo", async () => {
     const host = await opened();
     host.result.setError("Path not found");

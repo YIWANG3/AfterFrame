@@ -10,6 +10,6 @@ export async function adoptDepthField({ store, latest, setDismissed }, fieldPath
   const since = store.generation;
   const adopted = depthFieldOf(await decodeField(fieldPath));
   if (about.keyNow) store.put(about.keyNow, adopted, since);
-  store.put(depthLastKey(about.visit), adopted, since);
+  store.put(depthLastKey(about.visit, about.sid), adopted, since);
   setDismissed(null);
 }

@@ -6,6 +6,7 @@
 
 import api from "../../../api";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SOURCE_ID } from "../../../../shared/editRecipe.mjs";
 import { testHooks } from "../../../testHooks";
 import { localFileUrl } from "../../../utils/format";
 import { createDerivedStore } from "../derived/derivedStore";
@@ -23,8 +24,8 @@ const UNNAMED_MODEL = "unnamed";
 let visits = 0;
 
 // The question whether a picture's depth is there already: one of each for every
-// stay, so the store's entry also says that it was on screen in it.
-const lookupKey = (visit, renditionKey) => `depth-lookup|${visit}|${renditionKey}`;
+// stay, so the store's entry also says that it was on screen in it, as which version.
+const lookupKey = (visit, sid, renditionKey) => `depth-lookup|${visit}|${sid}|${renditionKey}`;
 
 /** Is there a depth engine here (not on the web, nor on Windows for now)? */
 export function depthAvailable() {
@@ -50,24 +51,26 @@ export async function decodeField(fieldPath) {
 /**
  * @param o.itemKey    the photo; `sourcePath` is the picture of it on screen (of
  *   a RAW its preview, or the neutral render the LUT tool puts in its place)
+ * @param o.sid        which version of the photo that is a picture of, one of the document's
+ *   sources: the original, a repaint of it
  * @param o.rendition  what useRendition says of that picture, null until it does
  * @param o.photoChangedLabel  the error about a picture that is another file now
  */
-export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChangedLabel }) {
+export function useSceneDepth({ open, itemKey, sid = SOURCE_ID, sourcePath, rendition, photoChangedLabel }) {
   const [store] = useState(() => createDerivedStore(KEPT));
   const [, setChanges] = useState(0);
   useEffect(() => store.subscribe(() => setChanges((n) => n + 1)), [store]);
 
   // The model in use, by the main process's word: each of its answers says, and
-  // the one to the latest question counts.
+  // the one to the latest question counts. `questions` has it before the next render.
   const [modelKey, setModelKey] = useState(null);
-  const questions = useRef({ asked: 0, heard: 0 });
+  const questions = useRef({ asked: 0, heard: 0, modelKey: null });
   async function askMain(request) {
     questions.current.asked += 1;
     const nth = questions.current.asked;
     const answer = await api.computeDepth(request);
     if (answer?.modelKey && nth > questions.current.heard) {
-      questions.current.heard = nth;
+      Object.assign(questions.current, { heard: nth, modelKey: answer.modelKey });
       setModelKey(answer.modelKey);
     }
     return answer;
@@ -97,6 +100,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   const field = pickDepthField({
     get: store.get,
     visit,
+    sid,
     renditionKey,
     modelKey: modelKey ?? UNNAMED_MODEL,
     s1: rendition?.s1 ?? null,
@@ -108,7 +112,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   // read then: the model's dialog may have been open since the render whose
   // compute() it calls.
   const latest = useRef(null);
-  latest.current = { open, itemKey, visit, sourcePath, rendition, modelKey, keyNow, dismissed };
+  latest.current = { open, itemKey, visit, sid, sourcePath, rendition, keyNow, dismissed };
 
   // A picture whose depth was worked out before has it at once: the main
   // process's cache is asked, nothing is inferred. So is it about the picture
@@ -116,7 +120,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
   useEffect(() => {
     if (!open || !renditionKey || !depthAvailable()) return;
     const since = store.generation;
-    store.ensure(lookupKey(visit, renditionKey), async () => {
+    store.ensure(lookupKey(visit, sid, renditionKey), async () => {
       const answer = await askMain({ sourcePath, checkOnly: true });
       if (!isAnswerFor(answer, renditionKey)) return answer;
       const key = depthStoreKey({ renditionKey, modelKey: answer?.modelKey ?? UNNAMED_MODEL });
@@ -127,13 +131,50 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
       }
       // Of an earlier visit it is there already.
       const shown = store.get(key).value;
-      if (shown) store.put(depthLastKey(visit), shown, since);
+      if (shown) store.put(depthLastKey(visit, sid), shown, since);
       return answer;
     }, { force: true }).catch(() => {}); // it has none, then
-  }, [open, visit, sourcePath, renditionKey, store]);
+  }, [open, visit, sid, sourcePath, renditionKey, store]);
 
-  // Works out the field of the picture on screen, by the model in use now.
-  // `force`: again, where there is one.
+  // Works out the field of a picture ({ sourcePath, rendition }) of a version of the
+  // photo, by the model in use now. Whether it is there then: not where the editor was
+  // closed meanwhile, nor where it failed. The store has the error in that case, under
+  // the key it is about (depthStatus).
+  async function workOut({ visit: asOf, sid: version, sourcePath: path, rendition: { renditionKey: picture } }, { force = false } = {}) {
+    const since = store.generation;
+    // Which model that is: another may just have been picked, or put where the
+    // custom one was.
+    const asked = await askMain({ sourcePath: path, checkOnly: true }).catch(() => null);
+    if (since !== store.generation) return false; // closed meanwhile
+    const model = asked?.modelKey ?? questions.current.modelKey ?? UNNAMED_MODEL;
+    const key = depthStoreKey({ renditionKey: picture, modelKey: model });
+    try {
+      const made = await store.ensure(key, async () => {
+        if (!isAnswerFor(asked, picture)) throw new Error(photoChangedLabel);
+        const answer = await askMain({ sourcePath: path, force });
+        if (!answer?.outputPath) throw new Error("Empty result");
+        if (!isAnswerFor(answer, picture)) throw new Error(photoChangedLabel);
+        return depthFieldOf(await decodeField(answer.outputPath), answer);
+      }, { force });
+      if (since !== store.generation) return false;
+      if (made.modelKey && made.modelKey !== model) {
+        // The model was swapped between the two questions: it is that one's.
+        store.evict((stored) => stored === key);
+        store.put(depthStoreKey({ renditionKey: picture, modelKey: made.modelKey }), made);
+      }
+      // It is what that version shows from here on, in the stay it was asked for in. Or
+      // the next one, whose lookup came too soon: of a picture that was on screen in that
+      // one too, by the model in use. Another can be of a file that was replaced since.
+      const { visit: here } = latest.current;
+      const hadIt = store.get(lookupKey(here, version, picture)).status !== "missing";
+      if (here === asOf || (hadIt && made.modelKey === questions.current.modelKey)) store.put(depthLastKey(here, version), made);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // The field of the picture on screen. `force`: again, where there is one.
   async function compute({ force = false } = {}) {
     const about = latest.current;
     setMessage(null);
@@ -142,39 +183,27 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
       setMessage({ itemKey: about.itemKey, text: "Depth API unavailable." });
       return;
     }
-    const since = store.generation;
-    const picture = about.rendition.renditionKey;
-    // Which model that is: another may just have been picked, or put where the
-    // custom one was.
-    const asked = await askMain({ sourcePath: about.sourcePath, checkOnly: true }).catch(() => null);
-    if (since !== store.generation) return; // closed meanwhile
-    const model = asked?.modelKey ?? latest.current.modelKey ?? UNNAMED_MODEL;
-    const key = depthStoreKey({ renditionKey: picture, modelKey: model });
-    try {
-      const made = await store.ensure(key, async () => {
-        if (!isAnswerFor(asked, picture)) throw new Error(photoChangedLabel);
-        const answer = await askMain({ sourcePath: about.sourcePath, force });
-        if (!answer?.outputPath) throw new Error("Empty result");
-        if (!isAnswerFor(answer, picture)) throw new Error(photoChangedLabel);
-        return depthFieldOf(await decodeField(answer.outputPath), answer);
-      }, { force });
-      if (since !== store.generation) return;
-      if (made.modelKey && made.modelKey !== model) {
-        // The model was swapped between the two questions: it is that one's.
-        store.evict((stored) => stored === key);
-        store.put(depthStoreKey({ renditionKey: picture, modelKey: made.modelKey }), made);
-      }
-      // It is what the stay it was asked for in shows from here on. Or the next one,
-      // whose lookup came too soon: of a picture that was on screen in that one too,
-      // by the model in use. Another can be of a file that was replaced since.
-      const { visit: here, modelKey: inUse } = latest.current;
-      const hadIt = store.get(lookupKey(here, picture)).status !== "missing";
-      if (here === about.visit || (hadIt && made.modelKey === inUse)) store.put(depthLastKey(here), made);
-      // Unless it was cleared while it was worked out.
-      setDismissed((now) => (now === about.dismissed ? null : now));
-    } catch {
-      // The store has the error, under the key it is about (depthStatus).
-    }
+    if (!await workOut(about, { force })) return;
+    // Unless it was cleared while it was worked out.
+    setDismissed((now) => (now === about.dismissed ? null : now));
+  }
+
+  // The field of a version of the photo that is about to be shown, so that no frame of
+  // it is without: of `pixelPath`, the file its pixels are read from, and `rendition`,
+  // what is known of that file. Whether it has one then; never rejects.
+  async function prepare({ sid: version, rendition: shown, pixelPath }) {
+    const { visit: here } = latest.current;
+    if (here == null || !shown || !depthAvailable()) return false;
+    return workOut({ visit: here, sid: version, sourcePath: pixelPath, rendition: shown });
+  }
+
+  // Is there nothing to prepare for that one ({ sid, rendition })? Its field is there, or
+  // is not to be had, or the user cleared the photo's.
+  function isReady({ sid: version, rendition: shown }) {
+    const { visit: here, itemKey: photo, dismissed: off } = latest.current;
+    if (here == null || !shown || !depthAvailable() || off?.itemKey === photo) return true;
+    const by = { renditionKey: shown.renditionKey, modelKey: questions.current.modelKey ?? UNNAMED_MODEL };
+    return !!pickDepthField({ get: store.get, visit: here, sid: version, ...by, s1: shown.s1 }) || depthStatus(store.get(depthStoreKey(by))).error != null;
   }
 
   function setError(text) {
@@ -200,6 +229,7 @@ export function useSceneDepth({ open, itemKey, sourcePath, rendition, photoChang
     modelKey,
     mapVisible, setMapVisible,
     compute,
+    prepare, isReady,
     clear,
     setError,
     // What a test's own field is put in (testing/adoptDepthField.js).

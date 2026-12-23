@@ -49,10 +49,10 @@ describe("depthFieldOf", () => {
 });
 
 describe("the keys", () => {
-  it("are one per picture and model, and one per stay on a photo", () => {
+  it("are one per picture and model, and one per stay on a photo and version of it", () => {
     const keys = [
       depthStoreKey({ renditionKey: "r", modelKey: MODEL }), depthStoreKey({ renditionKey: "r2", modelKey: MODEL }),
-      depthStoreKey({ renditionKey: "r", modelKey: OTHER_MODEL }), depthLastKey(1), depthLastKey(2),
+      depthStoreKey({ renditionKey: "r", modelKey: OTHER_MODEL }), depthLastKey(1, "s1"), depthLastKey(2, "s1"), depthLastKey(1, "s2"),
     ];
     expect(new Set(keys).size).toBe(keys.length);
   });
@@ -61,9 +61,9 @@ describe("the keys", () => {
 describe("pickDepthField", () => {
   let store;
   beforeEach(() => { store = createDerivedStore(); });
-  const pick = (on) => pickDepthField({ get: store.get, visit: "photo A", renditionKey: "a", modelKey: MODEL, s1: S1, ...on });
+  const pick = (on) => pickDepthField({ get: store.get, visit: "photo A", sid: "s1", renditionKey: "a", modelKey: MODEL, s1: S1, ...on });
   const put = (field) => store.put(depthStoreKey(field), field);
-  const showed = (visit, field) => store.put(depthLastKey(visit), field);
+  const showed = (visit, field, sid = "s1") => store.put(depthLastKey(visit, sid), field);
 
   it("is the field of the picture on screen by the model in use", () => {
     expect(pick()).toBe(null);
@@ -115,6 +115,15 @@ describe("pickDepthField", () => {
     // The camera's JPEG was 16:9, the render is the whole sensor.
     expect(pick({ renditionKey: "a neutral", s1: { w: 6000, h: 5000 } })).toBe(null);
     expect(pick({ renditionKey: "a neutral", s1: { w: 7768, h: 11648 } })).toBe(null);
+  });
+
+  it("is never another version's of the photo, though that has its shape", () => {
+    const [original, repaint] = [fieldOf("a"), fieldOf("a repaint")];
+    showed("photo A", original);
+    const onRepaint = { sid: "s2", renditionKey: "a repaint" };
+    expect(pick(onRepaint)).toBe(null);
+    showed("photo A", repaint, "s2");
+    expect([pick(onRepaint), pick()]).toEqual([repaint, original]);
   });
 
   it("takes an inference of the picture before the swap, which ended after it", async () => {
