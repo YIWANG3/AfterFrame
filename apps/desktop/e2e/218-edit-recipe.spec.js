@@ -387,7 +387,7 @@ test("E, the pencil and the menu open it on its original, and a file changed by 
   // The original is a photo like any other, and so is the file where that is asked for.
   expect(textsOf(await press("quay.jpg"))).toEqual([]);
   await closeEditor(ctx.window);
-  expect(await openFrom("quay-post.jpg", "file")).toEqual({ opened: true, editing: "file", reason: null });
+  expect(await openFrom("quay-post.jpg", "file")).toEqual({ opened: true, editing: "file", reason: null, via: null });
   expect(textsOf(await rendered())).toEqual([]);
 
   // Written over as it is, it keeps what it was made of and is that no more.
@@ -399,7 +399,7 @@ test("E, the pencil and the menu open it on its original, and a file changed by 
   await saysNothing();
   await closeEditor(ctx.window);
 
-  expect(await openFrom("quay-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await openFrom("quay-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null, via: null });
   await says("Later changes to this file aren’t in this edit. You can only use Save As.");
   expect(textsOf(await rendered())).toEqual(["again"]);
   await expectNoOverwrite("This file was changed later. Use Save As.");
@@ -429,7 +429,7 @@ test("the original written over since: the file opens as it is, and from it only
   await saysNothing();
   await closeEditor(ctx.window);
 
-  expect(await openFrom("cliff-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null });
+  expect(await openFrom("cliff-post.jpg", "original")).toEqual({ opened: true, editing: "original", reason: null, via: null });
   const toast = toastWith("The original changed since. This edit is on the current one; you can only use Save As.");
   await expect(toast).toHaveCount(1);
   await expect(toast).toContainText("The original has another shape. The crop was reset.");
@@ -456,7 +456,7 @@ test("a recipe of a newer version opens only the file, and stays when that is wr
   await call("addTextLayer", "on the file");
   await overwrite();
   await closeEditor(ctx.window);
-  expect(await openFrom("dunes-post.jpg", "original")).toEqual({ opened: true, editing: "file", reason: "newer" });
+  expect(await openFrom("dunes-post.jpg", "original")).toEqual({ opened: true, editing: "file", reason: "newer", via: null });
   await closeEditor(ctx.window);
   expect(await rowOf(inDir("dunes-post.jpg"))).toEqual(newer);
 });
@@ -700,7 +700,7 @@ test("a version that is open as the file goes on as that, unsaved, when an agent
   test.setTimeout(120_000);
   const { path: file } = await agentVersion(await assetOf(inDir("quay.jpg")), "kept");
   expect(await call("openEditor", await ctx.window.evaluate((p) => window.mediaWorkspace.getAssetDetail(p), file), { from: "file" }))
-    .toEqual({ opened: true, editing: "file", reason: null });
+    .toEqual({ opened: true, editing: "file", reason: null, via: null });
   await opened();
   await call("addTextLayer", "not saved");
   expect(textsOf(await rendered())).toEqual(["not saved"]);

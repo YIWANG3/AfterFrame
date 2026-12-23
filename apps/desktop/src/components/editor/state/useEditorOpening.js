@@ -9,7 +9,7 @@ import { whenOverwritten } from "../../../utils/replacedFiles";
 import { UNREAD, openRecipe } from "../openRecipe";
 import { openingOf } from "./useOpening";
 
-const NOT_OPENED = (reason) => ({ opened: false, editing: null, reason });
+const NOT_OPENED = (reason) => ({ opened: false, editing: null, reason, via: null });
 const nameOf = ({ item, source = item }) => openingOf({ output: item, source });
 
 // Whether a photo was saved with a recipe, undefined where only the library can tell. Its
@@ -72,10 +72,11 @@ export function useEditorOpening() {
      *   onOpen(isAnother): as it opens, in the same render, false where the same edit is open
      *     by then, which goes on; onMissing(): its file is not there;
      *   onSay(says): what openRecipe has to say of a file that opens as it is
-     * @returns {Promise<{ opened: boolean, editing: "original"|"file"|null, reason: string|null }>}
+     * @returns {Promise<{ opened: boolean, editing: "original"|"file"|null, reason: string|null, via: string|null }>}
      *   once the editor is asked to open. Not opened: reason "notFound", "notAPhoto",
      *   "fileMissing", or "superseded" where another was asked for meanwhile, or this one is
-     *   not wanted any more. Opened: why it is not the original, by openRecipe, or null
+     *   not wanted any more. Opened: why it is not the original, by openRecipe, or null, and
+     *   `via` which of its pictures that is about, as openRecipe says it: null of the photo itself
      */
     async open({ find, from, shownDetail = null, isWanted = () => true, onOpen, onMissing, onSay }) {
       asked.current += 1;
@@ -104,13 +105,13 @@ export function useEditorOpening() {
       // edit goes on, with what is not saved of it.
       if (isAnother && from === undefined && item.asset_id && now?.item.asset_id === item.asset_id) {
         onOpen?.(false);
-        return { opened: true, editing: now.recipe ? "original" : "file", reason: null };
+        return { opened: true, editing: now.recipe ? "original" : "file", reason: null, via: null };
       }
       onOpen?.(isAnother);
       setEditing(next);
-      const { opens: editing = "file", reason = null, says = [] } = how ?? {};
+      const { opens: editing = "file", reason = null, via = null, says = [] } = how ?? {};
       if (editing === "file" && says.length) onSay?.(says);
-      return { opened: true, editing, reason };
+      return { opened: true, editing, reason, via };
     },
   };
 }
