@@ -359,12 +359,9 @@ describe("the align bar and the opacity of several", () => {
   const section = (selected) => panel(selected, { ...panelWrites(), ...several(selected) })(SelectionSection);
 
   it("moves the selected texts and nothing else of them", () => {
-    const { align, t } = section(["a", "b"]);
-    const spy = vi.fn(align.onAlign);
-    const bar = elementsOf(SelectionSection({ t, align: { ...align, onAlign: spy } }));
+    const bar = elementsOf(SelectionSection(section(["a", "b"])));
     panelWrites().onPatch({ a: { text: "meanwhile" } });
     bar.find((el) => el.props.title === "text.align.left").props.onClick();
-    expect(spy.mock.calls).toEqual([[{ b: { dx: expect.closeTo(-0.5, 12), dy: 0 } }]]);
     expect(layer("a")).toEqual(text("a", { text: "meanwhile" }));
     expect(layer("b")).toEqual(text("b", { x: expect.closeTo(0.3, 12) }));
     expect(layer("h")).toBe(edits.headLayers[0]);

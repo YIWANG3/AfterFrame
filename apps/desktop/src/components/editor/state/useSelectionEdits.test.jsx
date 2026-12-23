@@ -11,7 +11,7 @@ import { groupNodes } from "../doc/groupCommands";
 import { setLocked, setOpacity, setShown } from "../doc/layerCommands";
 import { placeIn } from "../doc/nodeTree";
 import { EXIF, envOf } from "../doc/testing/todaysFrame";
-import { aligned } from "../textAlign";
+import { startGesture } from "../doc/transformNodes";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
 import { boxesOf, opacitiesOf, useSelectionEdits } from "./useSelectionEdits";
@@ -42,20 +42,40 @@ function edited(layers, { template = "bar-full", onBoard = [], change = (doc) =>
 const several = (h, ...ids) => hookHost(useSelectionEdits, {
   ...h, doc: h.live.doc, layout: h.layoutOf(h.live.doc), ids: new Set(ids), editRef: { get current() { return h.live; } },
 }).tree;
-const boxOf = (h, id) => boxesOf(h.live.doc, [id], h.contextOf(h.live.doc))[0].box;
+const boxedOf = (h, ids) => boxesOf(startGesture(h.live.doc, ids, h.contextOf(h.live.doc)));
+const boxOf = (h, id) => boxedOf(h, [id])[0].box;
 const nodeOf = (h, id) => placeIn(h.live.doc, id).node;
 // `ids` in a group, and what `then` makes of that.
 const grouped = (ids, then = (doc) => doc) => ({ change: (doc, ctx) => then(groupNodes(doc, ids, ctx, { id: "g" })) });
 
 describe("what can be lined up", () => {
   const h = edited([text("a"), text("b", { x: 0.2 }), { ...createOverlayLayer({ sourceLabel: "w" }), id: "w" }, text("own", { y: 1.1 })], { onBoard: ["own"] });
-  const itemsOf = (...ids) => several(h, ...ids).align?.items.map(({ id }) => id) ?? null;
+  // What a button would line up, as many as the panel is told there are.
+  const itemsOf = (...ids) => {
+    const { align } = several(h, ...ids);
+    const items = boxedOf(h, ids).map(({ id }) => id);
+    expect(align?.count ?? null, String(ids)).toBe(items.length > 1 ? items.length : null);
+    return align && items;
+  };
 
   it("is two layers or more, a template's element too; not a wash, the photo, the artboard or the template", () => {
     expect(itemsOf("a", "own")).toEqual(["a", "own"]);
     expect(itemsOf("a", "frame/model").sort()).toEqual(["a", "frame/model"]);
-    expect(itemsOf("a", "b", "w", "photo", "artboard", "frame").sort()).toEqual(["a", "b"]);
+    expect(itemsOf("a", "b", "w", "photo", "artboard", "frame", "frame/none").sort()).toEqual(["a", "b"]);
     for (const ids of [["a"], ["a", "w"], ["photo", "artboard"], ["a", "frame"]]) expect(itemsOf(...ids), String(ids)).toBeNull();
+  });
+
+  it("is only counted until a button is pressed: no text is measured for it", () => {
+    const measured = vi.spyOn(ENV, "measure");
+    try {
+      const { align } = several(h, "a", "b", "own");
+      expect([align.count, measured.mock.calls.length]).toEqual([3, 0]);
+      align.onAlign("left");
+      expect(measured).toHaveBeenCalled();
+      h.undo();
+    } finally {
+      measured.mockRestore();
+    }
   });
 
   it("is each with its box, in shares of the artboard as a file has them", () => {
@@ -76,7 +96,7 @@ describe("what can be lined up", () => {
     const [a, b, g] = ["a", "b", "g"].map((id) => boxOf(none, id));
     expect([g.x, g.x + g.w]).toEqual([b.x, expect.closeTo(a.x + a.w, 12)]);
     // With one of its own, which is in it already.
-    expect(several(one, "g", "a", "c").align.items.map(({ id }) => id)).toEqual(["g", "c"]);
+    expect([several(one, "g", "a", "c").align.count, boxedOf(one, ["g", "a", "c"]).map(({ id }) => id)]).toEqual([2, ["g", "c"]]);
   });
 });
 
@@ -88,7 +108,7 @@ describe("lining up", () => {
     const ids = ["b", "c", "d"];
     const was = new Map(ids.map((id) => [id, nodeOf(h, id).anchor.u]));
     const { align } = several(h, "a", "g");
-    align.onAlign(aligned(align.items, "left"));
+    align.onAlign("left");
     expect(h.index).toBe(index + 1);
     expect(boxOf(h, "g").x).toBeCloseTo(boxOf(h, "a").x, 9);
     const ways = ids.map((id) => nodeOf(h, id).anchor.u - was.get(id));
@@ -102,21 +122,21 @@ describe("lining up", () => {
     const h = edited([text("a"), text("b", { y: 0.7 })]);
     const { align } = several(h, "a", "b");
     const { index } = h;
-    align.onAlign(aligned(align.items, "centerH"));
+    align.onAlign("centerH");
     expect(h.index).toBe(index);
   });
 
   it("takes one off the photo as a drag does: it is the artboard's, and a drag back gives it to the photo", () => {
     const h = edited([text("a", { x: 0.3 }), text("own", { y: 1.06 })], { onBoard: ["own"] });
     const { align } = several(h, "a", "own");
-    align.onAlign(aligned(align.items, "bottom"));
+    align.onAlign("bottom");
     expect([placeIn(h.live.doc, "a").side, h.crossings.wasDragged("a")]).toEqual(["board", true]);
   });
 
   it("puts none that is the user's own on the artboard on the photo, though it is all on it then", () => {
     const h = edited([text("a", { y: 0.3 }), text("own", { y: 1.06 })], { onBoard: ["own"] });
     const { align } = several(h, "a", "own");
-    align.onAlign(aligned(align.items, "top"));
+    align.onAlign("top");
     expect(boxOf(h, "own").y).toBeCloseTo(boxOf(h, "a").y, 9);
     expect(placeIn(h.live.doc, "own").side).toBe("board");
   });

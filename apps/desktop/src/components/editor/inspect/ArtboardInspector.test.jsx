@@ -59,7 +59,7 @@ describe("the artboard's panel", () => {
   });
 
   it("has what several and a group have in the place of the inspector", () => {
-    const several = { align: { items: [], onAlign() {} }, opacity: { value: null, onChange() {}, onCommit() {} } };
+    const several = { align: { count: 2, onAlign() {} }, opacity: { value: null, onChange() {}, onCommit() {} } };
     const section = (props) => opened(props).find((el) => el.type === SelectionSection).props;
     expect(section({ selectedIds: new Set(["a", "b"]), ...several })).toMatchObject(several);
     expect(section()).toMatchObject({ align: null, opacity: null });
