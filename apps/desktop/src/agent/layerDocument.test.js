@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGroup, createImageLayer, createTextLayer, findNode } from "../../shared/editDocument.mjs";
 import { storedDoc } from "../../shared/editRecipe.mjs";
 import { registry } from "../components/editor/doc/testing/todaysFrame";
-import { cameraNamer } from "../components/editor/render/frameLogos";
+import { cameraNamer, logoHeightFactor } from "../components/editor/render/frameLogos";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 import { createDefaultLayer } from "../components/editor/textState";
 
@@ -356,7 +356,7 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
     return readyToSave(doc, { ...PHOTO, savePath: "/out/edit.jpg", ...payload }, { picture: new Picture(), loadImage: async (path) => Object.assign(new Picture(), { src: path }), logos: LOGOS });
   }
 
-  it("is this one's camera's, as high, with its middle where it was and in its colour, in a group too", async () => {
+  it("is this one's camera's, of the same weight, with its middle where it was and in its colour, in a group too", async () => {
     const { doc, unseen } = await drawn([logo("one"), createGroup({ id: "g", children: [logo("two", { scale: 0.15 })] })], { exifItem: SONY, madeOnExif: CANON });
     expect(io.logos).toEqual(["sony:wordmark:#b0b0b0"]);
     for (const [id, scale] of [["one", 0.3], ["two", 0.15]]) {
@@ -364,10 +364,17 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
       const { pixels: _pixels, natural: _natural, scale: _scale, ...given } = logo(id);
       expect(own).toEqual(given);
       expect(pixels.kind).toBe("blob");
-      expect(natural.w / natural.h).toBeGreaterThan(4);
-      expect(width / (natural.w / natural.h)).toBeCloseTo(scale / 1.5, 12);
+      const aspect = natural.w / natural.h;
+      expect(aspect).toBeGreaterThan(4);
+      // Its height goes as that of one beside the photo does (doc/layout.js).
+      expect(width / aspect / logoHeightFactor(aspect)).toBeCloseTo(scale / 1.5 / logoHeightFactor(1.5), 12);
     }
     expect(unseen).toEqual([]);
+  });
+
+  it("is called by this one's camera where it was called by the other, not where the user named it", async () => {
+    const { doc } = await drawn([logo("one", { name: "Canon" }), logo("mine", { name: "Corner" }), logo("none")], { exifItem: SONY, madeOnExif: CANON });
+    expect(["one", "mine", "none"].map((id) => at(doc, id).name)).toEqual(["Sony", "Corner", null]);
   });
 
   it("stays as it is where the camera is the same, the photo says none, or it is the photo it was made on", async () => {
@@ -377,13 +384,10 @@ describe("a camera's logo on the photo, in a recipe of one photo drawn on anothe
     }
   });
 
-  it("is told by its shape where nobody knows any more which photo it was made on", async () => {
-    const canon = registry.byId.get("canon").variants.find(({ id }) => id === "wordmark").aspect;
-    PICTURE.width = Math.round(PICTURE.height * canon);
-    try {
-      for (const [exifItem, kind] of [[CANON, "asset"], [SONY, "blob"]]) expect(at((await drawn([logo("one")], { exifItem, madeOnExif: {} })).doc, "one").pixels.kind).toBe(kind);
-    } finally {
-      PICTURE.width = 1200;
+  it("is this one's camera's too where nobody knows any more which photo it was made on", async () => {
+    for (const [exifItem, key] of [[CANON, "canon"], [SONY, "sony"]]) {
+      expect(at((await drawn([logo("one")], { exifItem, madeOnExif: {} })).doc, "one").pixels.kind).toBe("blob");
+      expect(io.logos).toEqual([`${key}:wordmark:#b0b0b0`]);
     }
   });
 

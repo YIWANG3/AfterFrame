@@ -287,11 +287,11 @@ test("a camera's logo on the photo is, where an agent draws the recipe on a phot
     expect(node.source.kind).toBe("brand-logo");
     return node;
   };
-  // What is in the margin of a file: its middle, and the mark itself at one size.
+  // What is in the margin of a file: its middle and its size, and the mark itself at one size.
   const inkOf = async (file) => {
     const margin = await sharp(file).extract({ left: 0, top: 830, width: 1200, height: 200 }).png().toBuffer();
     const { data, info } = await sharp(margin).trim({ background: "#ffffff", threshold: 60 }).png().toBuffer({ resolveWithObject: true });
-    return { x: info.width / 2 - info.trimOffsetLeft, y: info.height / 2 - info.trimOffsetTop, mark: await fileRaw(data, 200, 50) };
+    return { x: info.width / 2 - info.trimOffsetLeft, y: info.height / 2 - info.trimOffsetTop, width: info.width, height: info.height, mark: await fileRaw(data, 200, 50) };
   };
   const drawnOn = async (photo, name) => {
     const { recipe } = await tool("get_edit_recipe", { asset_id: await assetOf(inDir(name)) });
@@ -310,14 +310,14 @@ test("a camera's logo on the photo is, where an agent draws the recipe on a phot
   const scan = await drawnOn("scan.jpg", "attached.jpg");
   expect((await pixelsOf(scan.path)).equals(await pixelsOf(own.path))).toBe(true);
 
-  // Sony's: the one beside the photo there, as high as Canon's was and about the same middle.
+  // Sony's: the one beside the photo there, as large, about the middle Canon's had.
   const sony = await drawnOn("sony.jpg", "attached.jpg");
   expect(sony.note).toBeUndefined();
-  const { natural, scale, anchor, rotation, tint } = nodeIn(sony.doc, logo.id);
+  const { anchor, rotation, tint } = nodeIn(sony.doc, logo.id);
   expect({ anchor, rotation, tint }).toEqual({ anchor: logo.anchor, rotation: logo.rotation, tint: logo.tint });
-  expect(scale * (natural.h / natural.w), "its height").toBeCloseTo(logo.scale * (logo.natural.h / logo.natural.w), 9);
   const [was, now, beside] = await Promise.all([own.path, sony.path, (await drawnOn("sony.jpg", "beside.jpg")).path].map(inkOf));
   for (const side of ["x", "y"]) expect(Math.abs(now[side] - was[side]), `its middle, ${side}`).toBeLessThan(3);
+  for (const side of ["width", "height"]) expect(Math.abs(now[side] - beside[side]), `its ${side}`).toBeLessThanOrEqual(1);
   expect(gridDiff(now.mark, was.mark).mean).toBeGreaterThan(20);
   expect(gridDiff(now.mark, beside.mark).mean).toBeLessThan(10);
 

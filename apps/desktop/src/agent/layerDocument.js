@@ -17,13 +17,14 @@ import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
 import { logoRefOfPicture, pictureFromLegacy } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
+import { logoHeightFactor } from "../components/editor/render/frameLogos";
 import { previewContent } from "../components/editor/render/renderContent";
 import { pictureCutOf } from "../components/editor/render/renderPlan";
 import { saveDocument } from "../components/editor/render/saveDocument";
 import { envFor } from "../components/editor/state/frameEnv";
 import { frameLoaders } from "../components/editor/state/frameLoaders";
 import { depthFieldOf, sameShape } from "../components/editor/state/sceneDepthModel";
-import { exifFromItem } from "../components/editor/state/useFrameResources";
+import { cameraLabel, exifFromItem } from "../components/editor/state/useFrameResources";
 import { decodeField, depthAvailable } from "../components/editor/state/useSceneDepth";
 import { unseenIn } from "./checkDocument";
 import { recipeOfAgent } from "./savedRecipe";
@@ -110,30 +111,36 @@ async function previewOf(picture, photo, size) {
 
 // A camera's logo beside the photo is found when it is laid out (doc/layout.js withLogo); one on
 // the photo is a picture, of the logo of the camera that took the photo it was put on. Drawn on
-// another photo it is the logo of the camera that took this one, as high, with its middle where it
-// was and in the colour it is asked for in; one this camera has none for is hidden, as there is
-// nothing of it beside the photo. All stay as they are where the camera is the same, or the photo
-// does not say. `madeOn`: the EXIF of the other photo; pictures: what is loaded, by its path.
-// → { doc, without }: the ids of those there is none for, which were to be seen
-function withThisCamerasLogos(doc, { env, madeOn, pictures, blobs }) {
+// another photo it is the logo of the camera that took this one, of the same weight as beside the
+// photo, with its middle where it was, in the colour it is asked for in, and called by this camera
+// where it was called by the other; one this camera has none for is hidden, as there is nothing of
+// it beside the photo. All stay as they are where the camera is the same, or the photo does not
+// say. `madeOn`: the EXIF of the other photo, {} where nobody knows which that was; pictures: what
+// is loaded, by its path. → { doc, without }: the ids of those there is none for, which were to be
+// seen
+function withThisCamerasLogos(doc, { env, madeOn, logos: marks, pictures, blobs }) {
   const { sid } = photoOf(doc).source;
   const without = [];
   if (!env.registry || !exifOf(env, sid).make) return { doc, without };
   const logos = leavesOn(doc, "photo").filter(({ source }) => source?.kind === "brand-logo");
-  const own = logos.reduce((next, { id, pixels, scale, ...node }) => {
+  const own = logos.reduce((next, { id, name, pixels, scale, ...node }) => {
     const ref = logoRefOfPicture(node);
     const need = logoNeed(ref, env, sid);
+    if (madeOn.make && need?.key === logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid)?.key) return next;
     const image = logoImage(need, env);
-    const [natural, was] = [image, pictures.get(pixels.path)].map(naturalSize);
-    const wider = natural && (natural.w * was.h) / (natural.h * was.w);
-    // Of a camera nobody knows by now, it is told by its shape.
-    const isSame = madeOn.make ? need?.key === logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid)?.key : Math.abs(wider - 1) < 0.01;
-    if (isSame) return next;
+    const natural = naturalSize(image);
     if (!natural) {
       if (isShownIn(doc, id)) without.push(id);
       return setNodeFields(next, id, { visible: false });
     }
-    return setNodeFields(next, id, { pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source, natural, scale: scale * wider });
+    const was = naturalSize(pictures.get(pixels.path));
+    const [aspect, aspectWas] = [natural, was].map(({ w, h }) => w / h);
+    return setNodeFields(next, id, {
+      ...(madeOn.make && name === cameraLabel(madeOn, marks) ? { name: env.label[sid] } : null),
+      pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source,
+      natural,
+      scale: scale * (aspect / aspectWas) * (logoHeightFactor(aspect) / logoHeightFactor(aspectWas)),
+    });
   }, doc);
   return { doc: own, without };
 }
@@ -176,7 +183,7 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
     let layout = await settled();
     let without = [];
     if (madeOnExif) {
-      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, madeOn: exifFromItem(madeOnExif), pictures, blobs }));
+      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, madeOn: exifFromItem(madeOnExif), logos, pictures, blobs }));
       layout = await settled();
     }
     const { measure, pictureSize } = frame.env;
