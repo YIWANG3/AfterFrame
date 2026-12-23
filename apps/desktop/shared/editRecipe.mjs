@@ -32,14 +32,25 @@ export const NOT_STORED = /* @__PURE__ */ Object.freeze([
 
 // The names of the one photo, its source and its frame (a template's instance) in every
 // document the app makes. The editor finds them by these, the frame's elements too
-// ("frame/model").
+// ("frame/model"). The source of that name is the original: a picture that was made of it, a
+// repaint or the edit flattened, is a source by another name, which the photo has among its
+// `sourceVersions`.
 export const PHOTO_ID = "photo";
 export const SOURCE_ID = "s1";
 export const FRAME_ID = "frame";
 
-/** Which of a document's sources its photo is drawn from: the original's, or that of a picture
- *  made of it. */
-export const sourceIdOf = (doc) => doc.artboards[0].children.find(({ id }) => id === PHOTO_ID)?.source?.sid;
+const photoIn = (doc) => doc.artboards[0].children.find(({ id }) => id === PHOTO_ID);
+
+/** Which of a document's sources its photo is drawn from: the original, or a picture made of it. */
+export const sourceIdOf = (doc) => photoIn(doc)?.source?.sid;
+
+/** What a document's photo has of each picture made of the original: { source: { kind, sid },
+ *  via, … }. */
+export const versionsOf = (doc) => (photoIn(doc)?.sourceVersions ?? []).filter(({ source }) => source?.kind === "source");
+
+/** How one of a document's sources was made: "repaint", "flatten" (the edit saved as a new
+ *  version); null for the original. */
+export const viaOf = (doc, sid) => versionsOf(doc).find(({ source }) => source.sid === sid)?.via ?? null;
 
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isWithin = (value, least, most) => Number.isInteger(value) && value >= least && value <= most;
@@ -378,11 +389,14 @@ function isLayerIn(parent, { type, kind }, board) {
 function docProblem(doc, { given = false } = {}) {
   const [unsound] = validateDoc(doc, { forWrite: true });
   if (unsound) return invalid(unsound.path, unsound.code);
-  // One photo, on an artboard that hugs it, is all the editor opens. A collage has more, and
-  // none of its own (U5).
-  if (Object.keys(doc.sources ?? {}).join() !== SOURCE_ID) return invalid("sources", "sources");
+  // One photo, on an artboard that hugs it, is all the editor opens: the original, and the
+  // pictures made of it that the photo names. A collage has others, and no photo of its own (U5).
+  const made = versionsOf(doc).map(({ source }) => source);
+  const named = new Set([SOURCE_ID, ...made.map(({ sid }) => sid)]);
+  const sids = Object.keys(doc.sources ?? {});
+  if (sids.length !== named.size || !sids.every((sid) => named.has(sid))) return invalid("sources", "sources");
   const [board] = doc.artboards;
-  const photo = board.children.find(({ id }) => id === PHOTO_ID);
+  const photo = photoIn(doc);
   if (board.size.mode !== "hug" || board.driver !== PHOTO_ID || photo.source?.kind !== "source") return invalid("artboards[0].driver", "photo");
   // Over it what the editor has, and one frame, by its name and nothing else by that.
   let other = null;
@@ -391,11 +405,14 @@ function docProblem(doc, { given = false } = {}) {
     else if ((node.type === "instance") !== (node.id === FRAME_ID)) other ??= invalid(path, "frame");
   });
   if (other) return other;
-  const bad = badMember(doc.sources[SOURCE_ID], SOURCE_MEMBERS);
-  if (bad) return invalid(`sources["${SOURCE_ID}"].${bad}`, bad);
+  for (const sid of sids) {
+    const bad = badMember(doc.sources[sid], SOURCE_MEMBERS);
+    if (bad) return invalid(`sources["${sid}"].${bad}`, bad);
+  }
+  const ofPhoto = new Set([photo.source, ...made]);
   let found = null;
   mapPictures(doc, (picture) => {
-    const code = picture.ref === photo.source ? null : pictureProblem(picture, given);
+    const code = ofPhoto.has(picture.ref) ? null : pictureProblem(picture, given);
     if (code) found ??= { reason: "assets", at: picture.at, code };
   });
   return found;

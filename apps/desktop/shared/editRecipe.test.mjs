@@ -10,7 +10,7 @@ import {
 import {
   FRAME_ID, MAX_RECIPE_BYTES, NOT_STORED, RECIPE_VERSION, RENDITIONS,
   assetPathOf, checkRecipe, checkStoredDoc, createRecipe, isAnyBehind, mapPictures, picturesToKeep, readOnlyKind, readRecipe,
-  refOfText, renditionOf, sameFile, storedDoc,
+  refOfText, renditionOf, sameFile, sourceIdOf, storedDoc, versionsOf, viaOf,
 } from "./editRecipe.mjs";
 
 const EXAMPLES = JSON.parse(fs.readFileSync(new URL("./fixtures/edit-document.json", import.meta.url), "utf8"));
@@ -345,6 +345,56 @@ test("a document with its layers in groups is stored and read as it is, with the
   assert.deepEqual(recipeOf(doc).assets, recipeOf().assets);
   assert.deepEqual(picturesToKeep(grouped()).map(({ ref }) => ref), picturesToKeep(session()).map(({ ref }) => ref));
   for (const id of ["ink", "badge", "board-badge", "mine"]) assert.deepEqual(node(doc, id), node(stored(), id));
+});
+
+// The edit on a repaint of its photo, which was flattened before that: three sources.
+function repainted(doc = stored(), inUse = "s3") {
+  const next = copy(doc);
+  for (const [sid, name] of [["s2", "flattened"], ["s3", "repainted"]]) {
+    next.sources[sid] = { assetId: name, path: `/photos/${name}.png`, rendition: "original", fingerprint: print(name), s1Aspect: next.sources.s1.s1Aspect, orientation: 1 };
+  }
+  Object.assign(node(next, "photo"), {
+    source: { kind: "source", sid: inUse },
+    sourceVersions: [["s2", "flatten", null], ["s3", "repaint", "job-1"]].map(([sid, via, job]) => ({ source: { kind: "source", sid }, via, at: "2026-12-23T08:00:00Z", job })),
+  });
+  return next;
+}
+
+test("a photo has the pictures that were made of it as sources too, and is drawn from any of them", () => {
+  for (const [inUse, via] of [["s1", null], ["s2", "flatten"], ["s3", "repaint"]]) {
+    const doc = repainted(stored(), inUse);
+    assert.deepEqual([sourceIdOf(doc), viaOf(doc, inUse)], [inUse, via]);
+    assert.deepEqual([checkStoredDoc(doc), checkRecipe(recipeOf(doc))], [null, null]);
+    assert.deepEqual(readRecipe(JSON.stringify(recipeOf(doc))), { recipe: recipeOf(doc), doc, readOnly: null });
+    assert.deepEqual(readRecipe(doc, { given: true }), { recipe: null, doc, readOnly: null });
+  }
+  assert.deepEqual(versionsOf(repainted()).map(({ source: { sid } }) => sid), ["s2", "s3"]);
+  assert.deepEqual([versionsOf(stored()), sourceIdOf(stored())], [[], "s1"]);
+  // They are files of the user's: nothing of them is copied into the library.
+  assert.deepEqual(recipeOf(repainted()).assets, recipeOf().assets);
+});
+
+test("each source is one the photo names, and as one is said to be", () => {
+  const cases = [
+    [(d) => { node(d, "photo").sourceVersions.pop(); node(d, "photo").source.sid = "s2"; }, "sources", "sources"],
+    [(d) => { node(d, "photo").sourceVersions = []; node(d, "photo").source.sid = "s1"; }, "sources", "sources"],
+    [(d) => { d.sources.s4 = copy(d.sources.s3); }, "sources", "sources"],
+    [(d) => { delete d.sources.s1; }, "sources", "sources"],
+    [(d) => { d.sources.s3.rendition = "raw-embedded"; }, 'sources["s3"].rendition', "rendition"],
+    [(d) => { d.sources.s2.path = 5; }, 'sources["s2"].path', "path"],
+    [(d) => { delete d.sources.s3.fingerprint; }, 'sources["s3"].fingerprint', "fingerprint"],
+    // Named by another picture, it is nothing the photo was made into.
+    [(d) => { node(d, "cat").sourceVersions = node(d, "photo").sourceVersions.splice(0, 1); }, "sources", "sources"],
+  ];
+  for (const [change, at, code] of cases) {
+    const doc = broken(change, repainted);
+    assert.deepEqual(validateDoc(doc, { forWrite: true }), []);
+    assert.deepEqual(checkStoredDoc(doc), { reason: "invalid", at, code }, String(change));
+    const { readOnly } = readRecipe(recipeOf(doc));
+    assert.equal(readOnlyKind(readOnly), ["sources", "rendition"].includes(code) ? "newer" : "unreadable");
+  }
+  const twice = broken((d) => { node(d, "cat").sourceVersions = copy(node(d, "photo").sourceVersions); }, repainted);
+  assert.equal(checkStoredDoc(twice).code, "unknown-source");
 });
 
 test("a document with no photo of its own is refused, and not an error", () => {

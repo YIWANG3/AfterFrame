@@ -43,7 +43,7 @@ async function setup(t, { transcodeToJpeg = async () => null, hasDb = true } = {
     ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) },
     catalog: { path: () => root, state: () => ({ currentCatalogPath: root, catalogHasDb: () => hasDb }) },
     commands: {
-      getEditRecipe: async (assetId) => ({ asset_id: assetId, path: photo, recipe_text: stored.text, source: null }),
+      getEditRecipe: async (assetId) => ({ asset_id: assetId, path: photo, recipe_text: stored.text, source: null, sources: { s1: null } }),
       checkSources: async () => ({}),
     },
     services,
@@ -311,6 +311,26 @@ test("the photo has the fingerprint of the version the edit was made on, and the
   assert.deepEqual((await prepare()).doc.sources.s1.fingerprint, { size, mtimeMs: Math.floor(mtimeMs), quick: null, gone: true });
   // Not said which version it was: not known, and that is no reason to store nothing.
   for (const source of [{}, { version: null }]) assert.equal((await prepare(undefined, source)).doc.sources.s1.fingerprint, null);
+});
+
+test("each source has its own fingerprint and orientation, and one nothing is said of stays as it is stored", async (t) => {
+  const { put, photo, version, doc, call } = await setup(t);
+  // The picture made of the photo is what the edit is on. Shown upright: it has no orientation.
+  const made = put("photos/IMG_42_repaint.png", await picture("red"));
+  const known = { assetId: "a7", path: made, rendition: "original", orientation: 1 };
+  const before = { ...known, assetId: "a8", path: "/gone.png", fingerprint: { size: 1, mtimeMs: 2, quick: "0".repeat(40) } };
+  doc.sources.s2 = { ...known, fingerprint: null, s1Aspect: doc.sources.s1.s1Aspect };
+  doc.sources.s3 = { ...before, s1Aspect: doc.sources.s1.s1Aspect };
+  const entry = { kind: "source", sid: "s2" };
+  Object.assign(findNode(doc, "photo").node, { source: entry, sourceVersions: [{ source: entry, via: "repaint" }, { source: { kind: "source", sid: "s3" }, via: "repaint" }] });
+  const prepare = (sources) => call("prepare-edit-recipe", { doc, sources });
+  const { doc: stored } = await prepare({ s1: { version }, s2: { version: await fileIdentity(made) } });
+  assert.deepEqual([stored.sources.s1.fingerprint, stored.sources.s1.orientation], [await fingerprintOf(photo), 6]);
+  assert.deepEqual([stored.sources.s2.fingerprint, stored.sources.s2.orientation], [await fingerprintOf(made), 1]);
+  assert.deepEqual(stored.sources.s3, doc.sources.s3);
+  assert.deepEqual(Object.keys(stored.sources), ["s1", "s2", "s3"]);
+  // Of the one the photo is drawn from it has to be said.
+  assert.deepEqual(await prepare({ s1: { version } }), { doc: null, reason: "invalid", at: "sources" });
 });
 
 test("a LUT is stored with the hash it has in the library today, and as it is where it is not there", async (t) => {

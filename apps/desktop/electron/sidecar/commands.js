@@ -727,13 +727,15 @@ function createSidecarCommands(callJson, callJsonOneShot = callJson, callText, w
       return callJson(editRecipe === null ? [...argv, ...drop] : argv);
     },
 
-    // The recipe a saved file is of, as text, and the photo it was made from:
-    // { asset_id, path, recipe_text, source: { asset_id, asset_type, path } }.
+    // The recipe a saved file is of, as text, the photo it was made from and each source its
+    // document has, that one too, null for one the library has not:
+    // { asset_id, path, recipe_text, source: { asset_id, asset_type, path }, sources: { [sid]: the same } }.
     getEditRecipe(assetId) {
       return callJson(["get-edit-recipe", "--asset-id", String(assetId)]);
     },
 
-    // The files made from these photos: [{ asset_id, path, name, slice: { index, count } | null }].
+    // The files made from these photos: [{ asset_id, path, name, slice: { index, count } | null, made_from }],
+    // made_from "original", or "version" where the photo is a picture made of its original the edit is on.
     listEditOutputs(assetIds) {
       if (!assetIds?.length) return Promise.resolve([]);
       return callJson(["list-edit-outputs", ...assetIds.flatMap((id) => ["--asset-id", String(id)])]).then((rows) => rows || []);
