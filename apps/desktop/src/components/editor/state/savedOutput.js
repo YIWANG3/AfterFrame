@@ -6,8 +6,8 @@
 // `outputOf` takes what of the edit goes into the file (saveArgs.savedEdit, by the names
 // the save before the document had for it), with the depth field: what is drawn, not the
 // document, so a logo or an author's name that is another is another output. And so is
-// another picture of the photo (`rendition`), where the file has the one it was saved on, or
-// one that was made of it (`source`: its name in the document, none for the photo itself).
+// another picture of the photo (`rendition`): one that was made of it, by its name in the
+// document, or another rendition of the photo itself, where the file has the one it was saved on.
 
 import { d4FromLegacy } from "../../../../shared/editGeometry.mjs";
 import { isNativeScale } from "../doc/layout";
@@ -38,7 +38,7 @@ export function outputOf({
   quarterTurns = 0, flipX = false, flipY = false, freeAngle = 0, normalizedCrop = null,
   canvasPad = null, canvasBg = null, canvasAspect = null, canvasPhoto = null, canvasMockup = null,
   layers = [], groups = [], isLayerRenderable = () => true, offBoard = [], depthField = null, depthFeather = null, lut = null, lutRevision = null,
-  exportScale = null, rendition = null, source = null,
+  exportScale = null, rendition = null,
 } = {}) {
   // A template is on the artboard whether or not it draws anything: what counts is what does,
   // a margin, a ratio, a camera, or one of its elements.
@@ -61,7 +61,6 @@ export function outputOf({
     // The size it is saved at, as it is saved (renderPlan.savedScaleOf): none at the photo's own.
     scale: exportScale && !isNativeScale(exportScale) ? exportScale : null,
     rendition,
-    source,
   };
 }
 

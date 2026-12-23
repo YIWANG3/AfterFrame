@@ -34,8 +34,8 @@ const TOO_LARGE = "The photo is too large to be drawn at its full size";
 // pixels still come to more than the canvas's limit.
 const FIT_TRIES = 3;
 
-// Is the file still the one the editor loaded? `version` is of that one (useEditorImage),
-// null where it isn't known.
+// Is the file still the one the editor loaded? `version` is of that one, null where it isn't
+// known.
 async function isAsLoaded(bridge, path, version) {
   if (!version || !bridge.has("fileVersion")) return true;
   return (await bridge.fileVersion(path).catch(() => null)) === version;
@@ -85,7 +85,7 @@ function leftOut(pictures) {
  * @param {object} env
  *   layout: doc/layout.js's of it, as the editor lays it out (transition.layoutOf)
  *   sources: { [sid]: { picture, pixelPath, version } } of each photo: the picture it is
- *     drawn from (useEditorImage's, `downsampled` where it is smaller than the file, null
+ *     drawn from (`downsampled` where the editor has only a smaller one than the file, null
  *     where it is not loaded), the file it is the pixels of, and that file's version
  *     where it is the one the editor loaded (null: not asked)
  *   depth: { [sid]: the photo's depth field }, null where it has none (the user cleared it):
@@ -188,7 +188,7 @@ export async function saveDocument(doc, env, target) {
     shrink, measure, blobs, pictureSize,
   });
   const plan = planOf(1);
-  // Over the photo it is at its own size: one made smaller is a Save As (U2).
+  // Over the photo it is at its own size: one made smaller is a Save As.
   if (overPhoto && !isNativeScale(plan.exportScale)) throw new OverwriteRefused("size");
   const image = imageOf(plan);
   const encode = { format: target.format ?? exportFormatForTarget(slices ? slices.savePaths[0] : savePath), quality: target.quality ?? plan.encode.quality };
@@ -279,7 +279,7 @@ export async function saveDocument(doc, env, target) {
   // process writes the file, and encodes a WebP itself (encodeOutput).
   const sink = { kind: "encoded", ...encode, mainEncodes: bridge.has("processAndSave") };
   const { bytes } = await executor.run(drawn, { picture, grade, depth: depth[sid] ?? null, pictures, mockupImage, blobs, trace, limit }, sink);
-  // A smaller picture of the photo (useEditorImage's fallback) is planned at its own pixels:
+  // A smaller picture of the photo than its file is planned at its own pixels:
   // at the photo's own size the file is smaller than the photo, at a size in px it is not.
   const smaller = drawn !== plan || (picture.downsampled && isNativeScale(plan.exportScale)) ? { w: drawn.size.w, h: drawn.size.h } : null;
   const size = { width: drawn.size.w, height: drawn.size.h };
@@ -301,8 +301,8 @@ export async function saveDocument(doc, env, target) {
 
 // A width or a long edge as large as the photo or larger is saved at its own size
 // (renderPlan.savedScaleOf): the size of the picture the editor has of it, which the header
-// says. Where that picture is smaller than the file (useEditorImage's, where the whole photo
-// was not decoded), it is drawn from it: the size asked for, or smaller, and said so.
+// says. Where that picture is smaller than the file (the whole photo was not decoded), it is
+// drawn from it: the size asked for, or smaller, and said so.
 function heldToPicture(doc, plan) {
   const { mode } = boardOf(doc).export?.scale ?? {};
   return (mode === "width" || mode === "long-edge") && isNativeScale(plan.exportScale) && imageOf(plan).source.tier === "preview";

@@ -116,11 +116,6 @@ describe("what a save puts in the file", () => {
     expect(same(by("1", 0), by("2", 0))).toBe(true);
   });
 
-  it("counts which picture of the photo it is drawn from, the photo itself being none", () => {
-    expect([isUnedited({ source: null }), isUnedited({ source: undefined }), isUnedited({ source: "s2" })]).toEqual([true, true, false]);
-    expect([same({ source: "s2" }, { source: "s2" }), same({ source: "s2" }, { source: "s3" })]).toEqual([true, false]);
-  });
-
   it("counts how the camera shows it", () => {
     expect(same({ canvasMockup: CAMERA }, { canvasMockup: { ...CAMERA, layout: "stack" } })).toBe(false);
   });
@@ -327,6 +322,7 @@ describe("what a save of a document puts in the file", () => {
   it("is another of another picture of the photo, where it says which it is of", () => {
     expect(sameOutput(outputOf({ ...opened, rendition: null }), UNEDITED)).toBe(true);
     const neutral = outputOf({ ...opened, rendition: "raw-neutral" });
+    expect(sameOutput(outputOf({ ...opened, rendition: "s2" }), UNEDITED)).toBe(false); // a repaint and nothing else
     expect(sameOutput(neutral, outputOf({ ...opened, rendition: "raw-neutral" }))).toBe(true);
     expect(sameOutput(neutral, outputOf({ ...opened, rendition: "raw-hd" }))).toBe(false);
   });

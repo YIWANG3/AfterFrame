@@ -1033,9 +1033,9 @@ describe("the artboard's slices", () => {
     expect(api.processAndSavePanels.mock.calls[1][0]).not.toHaveProperty("metadataPath");
   });
 
-  // A smaller picture of the photo (useEditorImage's, where the whole of it was not
-  // decoded): the main process cuts the file's own size, which the plan does not know, and
-  // what is handed back is of that, not of the plan's (D5's exception).
+  // A smaller picture of the photo (where the whole of it was not decoded): the main process
+  // cuts the file's own size, which the plan does not know, and what is handed back is of
+  // that, not of the plan's.
   it("of a smaller picture of the photo are the file's own size, as the main process cuts it", async () => {
     const picture = Object.assign(r.picture("photo", 600, 400), { downsampled: true });
     const { doc, env } = slicedOf(bare, 3, { picture });

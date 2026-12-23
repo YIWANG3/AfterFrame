@@ -21,7 +21,7 @@ import { setShown } from "./layerCommands";
 import { adjustmentsFromLegacy } from "./legacy";
 import { attachedFromLegacy } from "./legacyLayers";
 import { gathered, leavesOf, withChildren } from "./nodeTree";
-import { ORIGINAL, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "./photoSources";
+import { ORIGINAL, addSource, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "./photoSources";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition } from "./transition";
@@ -75,7 +75,7 @@ function flattenedEntry(entry, dress) {
   const whole = planned(doc, before.layoutOf(doc), s1, { blobs, env });
   const file = planned(part.doc, part.layout, s1, { blobs, env });
   const s2 = file.size;
-  const next = before.writeSource(doc, (from) => onFlattened(from, { sid: "s2", source: { ...FILE, s1Aspect: s2.w / s2.h }, at: AT, ...part }), doc);
+  const next = before.writeSource(doc, (from) => onFlattened(from, { sid: "s2", source: { ...FILE, s1Aspect: s2.w / s2.h }, at: AT, ...part }, before.contextOf), doc);
   return { doc, part, blobs, whole, file, next, after: planned(next, at({ w: s2.w / s2.h, h: 1 }).layoutOf(next), s2, { blobs, env }) };
 }
 
@@ -150,7 +150,7 @@ const partOf = (h, doc = h.live.doc) => flattenedPart(doc, h.contextOf);
 // The file is there, `w` × `h` px, and the photo is drawn from it.
 function flatten(h, { w, h: height } = S1, part = partOf(h)) {
   const sid = h.newSid();
-  h.changeSource((doc) => onFlattened(doc, { sid, source: { ...FILE, s1Aspect: w / height }, at: AT, ...part }));
+  h.changeSource((doc) => onFlattened(doc, { sid, source: { ...FILE, s1Aspect: w / height }, at: AT, ...part }, h.contextOf));
   return sid;
 }
 const inFile = (part) => idsOf(photoOf(part.doc).children);
@@ -176,8 +176,13 @@ describe("what a new version is made of", () => {
     expect(why({ state: { canvas: { pad: PAD } } })).toBe("nothing");
     expect(why({ state: { quarterTurns: 1 } })).toBe(null);
     expect(why({ layers: [text("a", { y: 1 })], state: { canvas: { pad: PAD } } })).toBe(null);
-    expect(why({ state: { lut: LUT } }, { downsampled: true })).toBe("tooLarge");
-    expect(why({}, { downsampled: true })).toBe("nothing");
+  });
+
+  it("is not made of a photo too large to be drawn whole, but where it is only turned and cut, which is done to its file", () => {
+    const why = (edit) => whyNoVersion(opened(edit).live.doc, { downsampled: true });
+    const cut = { quarterTurns: 1, crop: { cx: 0.4, cy: 0.5, w: 0.5, h: 0.5 } };
+    expect([why({ state: { lut: LUT } }), why({ layers: [text("a")] }), why({ state: { ...cut, lut: LUT } })]).toEqual(["tooLarge", "tooLarge", "tooLarge"]);
+    expect([why({ state: cut }), why()]).toEqual([null, "nothing"]);
   });
 
   it.each([
@@ -314,15 +319,61 @@ describe("the edit that goes on over a new version", () => {
     expect(h.live.doc).toBe(doc);
   });
 
+  // The file is asked for, `meanwhile` is done, and it is there: whether the edit went on with it.
+  function goesOn(h, meanwhile, size = S1) {
+    const part = partOf(h);
+    meanwhile(h);
+    const { doc } = h.live;
+    flatten(h, size, part);
+    return h.live.doc !== doc;
+  }
+  const margins = (pad) => (h) => h.command((doc) => patchBoard(doc, { size: { ...boardOf(doc).size, pad } }));
+
   it("has what was done to the frame and the artboard since the file was asked for", () => {
     const h = framed();
-    const part = partOf(h);
-    h.command((doc) => patchBoard(doc, { fill: { kind: "solid", color: "#123456" } }));
-    expect(photoOf(h.live.doc)).toBe(part.photo); // how the caller tells
-    const frame = frameOf(h.live.doc);
-    flatten(h, { w: 3600, h: 2000 }, part);
-    expect([boardOf(h.live.doc).fill, frameOf(h.live.doc)]).toEqual([{ kind: "solid", color: "#123456" }, frame]);
+    const fill = { kind: "solid", color: "#123456" };
+    const style = { radius: 30, shadow: 20 };
+    let frame;
+    expect(goesOn(h, () => {
+      h.command((doc) => patchPhoto(patchBoard(doc, { fill }), { style })); // the photo's corners are the frame's
+      frame = frameOf(h.live.doc);
+    }, { w: 3600, h: 2000 })).toBe(true);
+    expect([boardOf(h.live.doc).fill, photoOf(h.live.doc).style]).toEqual([fill, style]);
     expect(frameOf(h.live.doc)).toBe(frame);
+  });
+
+  it("has a repaint that was put on the list meanwhile", () => {
+    const h = framed();
+    const listed = (doc) => addSource(doc, { sid: h.newSid(), source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: 1.5 }, via: "repaint", at: AT });
+    expect(goesOn(h, () => h.changeSource(listed))).toBe(true);
+    expect(sourceRowsOf(h.live.doc).map(({ via, inUse }) => [via, inUse])).toEqual([[null, false], ["repaint", false], ["flatten", true]]);
+  });
+
+  it("is not on it, and no step, where the photo or what is on it is another by then", () => {
+    const changes = [
+      (h) => h.commitLayers([...h.layers, text("b")]), (h) => h.command((doc) => setShown(doc, ["a"], false)),
+      (h) => h.record({ ...h.state, lut: { ...LUT, strength: 0.5 } }), (h) => h.record({ ...h.state, flipX: true }),
+      (h) => h.changeSource((doc) => takeSource(doc, { sid: h.newSid(), source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: 1.5 }, via: "repaint", at: AT })),
+    ];
+    for (const change of changes) {
+      const h = framed();
+      let step;
+      expect(goesOn(h, () => {
+        change(h);
+        step = h.index;
+      })).toBe(false);
+      expect(h.index).toBe(step);
+    }
+  });
+
+  // The file ends where the photo does, and has none of what hangs over that.
+  it("is not on it where there is room by then for what the file cut off, and is where there is no more", () => {
+    const layers = [text("a"), text("over", { y: 1 })];
+    expect(goesOn(opened({ layers }), margins(PAD))).toBe(false);
+    expect(goesOn(opened({ layers: [text("a")] }), margins(PAD))).toBe(true);
+    const h = opened({ layers, state: { canvas: { pad: PAD } } });
+    expect(goesOn(h, margins(null))).toBe(true);
+    expect(idsOf(photoOf(h.live.doc).children)).toEqual(["over"]);
   });
 
   it("goes back to the original as it is without the crop, the LUT and the layers, and the frame over it", () => {
@@ -357,11 +408,15 @@ describe("the edit that goes on over a new version", () => {
       expect([count(h), slicesOf(h).count], String(width)).toEqual([was, kept]);
       if (kept === null) expect(slicesOf(h)).toBe(slices);
     }
-    // One that was asked for, and a region the user dragged, are as they were.
+    // One that was asked for, and a region the user dragged, are as they were. So is one that
+    // was asked for while the file was written.
     const h = pano(2.99);
     h.command((doc) => setSliceRegion(setSliceCount(doc, 3, h.layoutOf(doc)), { x: 0.1, y: 0, w: 0.75, h: 1 }));
     const slices = slicesOf(h);
     flatten(h, { w: 6000, h: 2007 });
     expect(slicesOf(h)).toBe(slices);
+    const asked = pano(2.99);
+    expect(goesOn(asked, () => asked.command((doc) => setSliceCount(doc, 2, asked.layoutOf(doc))), { w: 6000, h: 2007 })).toBe(true);
+    expect(count(asked)).toBe(2);
   });
 });
