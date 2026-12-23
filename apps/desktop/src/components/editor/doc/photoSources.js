@@ -7,6 +7,7 @@
 
 import { SOURCE_ID } from "../../../../shared/editDocument.mjs";
 import { cropFits, d4Dims, d4SwapsAxes } from "../../../../shared/editGeometry.mjs";
+import { sourceIdOf, versionsOf } from "../../../../shared/editRecipe.mjs";
 import { settle } from "../state/cropGestures";
 import { cropEquals } from "../state/editorStateModel";
 import { scaledCrop, scaledOnPhoto, shapeChange } from "./carriedCrop";
@@ -17,15 +18,13 @@ import { isWholeCrop } from "./slices";
 export const ORIGINAL = SOURCE_ID;
 
 /** The name of the one the photo is drawn from. */
-export const sourceIdOf = (doc) => photoOf(doc).source.sid;
+export { sourceIdOf };
 
 export const isOnOriginal = (doc) => sourceIdOf(doc) === ORIGINAL;
 
 /** What a document says of one of them, of the one in use by default: { assetId, path,
  *  rendition, fingerprint, orientation, s1Aspect }. Undefined for one it does not have. */
 export const sourceEntry = (doc, sid = sourceIdOf(doc)) => doc.sources[sid];
-
-const madeOf = (doc) => photoOf(doc).sourceVersions.filter(({ source }) => source.kind === "source");
 
 /**
  * What the photo can be drawn from, the photo itself first, then what was made of it in the
@@ -36,7 +35,7 @@ const madeOf = (doc) => photoOf(doc).sourceVersions.filter(({ source }) => sourc
 export function sourceRowsOf(doc) {
   const made = {};
   const inUse = sourceIdOf(doc);
-  return [{ source: { sid: ORIGINAL }, via: null, job: null }, ...madeOf(doc)].map(({ source: { sid }, via, job = null }) => {
+  return [{ source: { sid: ORIGINAL }, via: null, job: null }, ...versionsOf(doc)].map(({ source: { sid }, via, job = null }) => {
     const { path, assetId } = sourceEntry(doc, sid);
     made[via] = (made[via] ?? 0) + 1;
     return { sid, via, number: made[via], inUse: sid === inUse, path, assetId, job };
