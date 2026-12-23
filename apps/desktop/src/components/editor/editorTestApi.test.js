@@ -721,6 +721,10 @@ describe("what the specs read and write of the layers", () => {
     expect(attachedLayers).toEqual([]);
     edit.attach(createDefaultLayer({ id: "on it", text: "on it", x: 0.5, y: 0.5 }));
     expect(api.getState().attachedLayers).toEqual(["on it"]);
+    // In a group, it is what is in it.
+    edit.attach(createDefaultLayer({ id: "over it", text: "over it", x: 0.5, y: 0.5 }));
+    edit.run((doc) => gathered(doc, ["over it"], createGroup({ id: "g" })));
+    expect(api.getState().attachedLayers).toEqual(["on it", "over it"]);
   });
 
   it("are not a logo the camera has none of", () => {

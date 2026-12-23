@@ -1231,7 +1231,34 @@ for (const strict of [false, true]) {
         expect(placedOf(editor.edit.doc)).toHaveLength(0);
       });
 
-      it("taken off the photo by a command, it is where it was, pinned by its width", () => {
+      it("the history's own record says that a drag took it there", () => {
+        const { crossings, contextOf } = editor;
+        expect([crossings.wasDragged("title"), contextOf(editor.edit.doc).crossings]).toEqual([false, crossings]);
+        moveTo(0.3, 1.15);
+        expect([crossings.wasDragged("title"), crossings.depthOf("title")]).toEqual([true, null]);
+        expect([editor.crossings, editor.contextOf(editor.edit.doc).crossings].map((record) => record === crossings)).toEqual([true, true]);
+      });
+
+      // The words' widths are told anew; where the photo is has nothing to do with them, and a
+      // layout that is another is all of the artboard drawn and measured again.
+      it("fonts that load are no other layout while the photo is alone, and are one with a text beside it", () => {
+        const { layout, contextOf, edit } = editor;
+        const { env } = contextOf(edit.doc);
+        expect(contextOf(edit.doc).env).toBe(env);
+        for (const fonts of [1, 2]) {
+          giveFonts(fonts);
+          expect(editor.layout).toBe(layout);
+          expect(editor.contextOf(edit.doc).env).not.toBe(env);
+          expect(editor.contextOf(edit.doc).env).toBe(editor.contextOf(edit.doc).env);
+        }
+        moveTo(0.3, 1.15);
+        const beside = editor.layout;
+        giveFonts(3);
+        expect(editor.layout).not.toBe(beside);
+      });
+
+      it.each([["with margins", { right: 0.5, bottom: 0.5 }], ["with none", {}]])("taken off the photo by a command, it is where it was, pinned by its width: %s", (_name, pad) => {
+        run((h) => h.record({ ...BASE_STATE, canvas: { ...BASE_STATE.canvas, pad: { top: 0, right: 0, bottom: 0, left: 0, ...pad } } }));
         run((h) => {
           const [node] = photoOf(editor.edit.doc).children;
           const { node: made } = convertNode(node, "board", editor.contextOf(editor.edit.doc));
