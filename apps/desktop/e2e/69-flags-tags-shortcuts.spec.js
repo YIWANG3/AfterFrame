@@ -415,7 +415,7 @@ test("rebound keys outlive a restart, and Restore Defaults brings the old ones b
   await expect(ctx.window.getByTestId("shortcuts-settings")).toHaveCount(0);
 });
 
-test("the layers panel's four keys are the editor's in Settings; Bring Forward rebound moves a layer up in the editor, ⌘] no longer", async () => {
+test("the layers panel's six keys are the editor's in Settings; Bring Forward rebound moves a layer up in the editor, ⌘] no longer", async () => {
   await ctx.window.keyboard.press("ControlOrMeta+Slash");
   await expect(ctx.window.getByTestId("shortcuts-settings")).toBeVisible();
   for (const [id, name, keys] of [
@@ -423,6 +423,8 @@ test("the layers panel's four keys are the editor's in Settings; Bring Forward r
     ["editor.sendBackward", "Send Backward", "Mod+BracketLeft"],
     ["editor.toggleVisible", "Show or Hide", "Mod+Shift+KeyH"],
     ["editor.toggleLock", "Lock or Unlock", "Mod+Shift+KeyL"],
+    ["editor.group", "Group", "Mod+KeyG"],
+    ["editor.ungroup", "Ungroup", "Mod+Shift+KeyG"],
   ]) {
     await expect(shortcutRow(id)).toContainText(name);
     await expect(shortcutRow(id).locator(`[data-shortcut-key='${keys}']`)).toBeVisible();

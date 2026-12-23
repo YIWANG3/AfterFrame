@@ -3,6 +3,7 @@
 // there, to show or hide it and to lock it. The artboard and the photo are neither hidden
 // nor locked: their row keeps the buttons' room empty, so the names line up.
 
+import { useEffect, useRef } from "react";
 import {
   Blend, Cannabis, ChevronDown, Eye, EyeOff, Group, Image, Layers, Lock, LockOpen, RectangleHorizontal, Type,
 } from "lucide-react";
@@ -78,6 +79,11 @@ export default function LayerRow({
   const fixed = row.icon === "artboard" || row.icon === "photo";
   const indent = 6 + ROW_INDENT * Math.min(row.depth, MAX_INDENTS);
   const z = row.marks.z;
+  // A row taken away from under the pointer (into a group that is closed) is told of no leave,
+  // and its layer would stay outlined on the canvas.
+  const hover = useRef(onHover);
+  useEffect(() => { hover.current = onHover; });
+  useEffect(() => () => hover.current?.(false), []);
   const glyph = <Icon className={`h-3.5 w-3.5 flex-none ${selected ? "text-text" : "text-muted"}${dimmed ? " opacity-40" : ""}`} strokeWidth={1.75} />;
   return (
     <div

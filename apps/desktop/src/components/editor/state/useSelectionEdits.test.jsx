@@ -112,6 +112,14 @@ describe("lining up", () => {
     align.onAlign(aligned(align.items, "bottom"));
     expect([placeIn(h.live.doc, "a").side, h.crossings.wasDragged("a")]).toEqual(["board", true]);
   });
+
+  it("puts none that is the user's own on the artboard on the photo, though it is all on it then", () => {
+    const h = edited([text("a", { y: 0.3 }), text("own", { y: 1.06 })], { onBoard: ["own"] });
+    const { align } = several(h, "a", "own");
+    align.onAlign(aligned(align.items, "top"));
+    expect(boxOf(h, "own").y).toBeCloseTo(boxOf(h, "a").y, 9);
+    expect(placeIn(h.live.doc, "own").side).toBe("board");
+  });
 });
 
 describe("the opacity of several", () => {
