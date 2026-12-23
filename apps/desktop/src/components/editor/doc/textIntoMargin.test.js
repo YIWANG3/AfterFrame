@@ -732,8 +732,10 @@ describe("a locked layer a write takes to the other side", () => {
     added(h, text("t"));
     h.command((doc) => setLocked(doc, ["t"], true));
     const ids = ["t", "own"];
-    const moves = aligned(boxesOf(h.live.doc, ids, h.contextOf(h.live.doc)), "bottom");
-    h.command((doc) => transformed(doc, startGesture(doc, ids, h.contextOf(doc)), perLeaf(doc, moves), { judges: "panel" }));
+    h.command((doc) => {
+      const gesture = startGesture(doc, ids, h.contextOf(doc));
+      return transformed(doc, gesture, perLeaf(doc, aligned(boxesOf(gesture), "bottom")), { judges: "panel" });
+    });
     expect([whose(h, "t"), locked(h, "t")]).toEqual(["board", true]);
   });
 

@@ -75,7 +75,7 @@ describe("Properties' panels", () => {
   });
 
   it("of two or more has the align bar and the opacity they share, of a group its opacity; each where there is one", () => {
-    const align = { items: [{ id: "a", box: {} }, { id: "g", box: {} }], onAlign() {} };
+    const align = { count: 2, onAlign() {} };
     const opacity = { value: 50, onChange() {}, onCommit() {} };
     const section = (props) => {
       const [{ props: { align: bar, opacity: slider } }] = one(props, SelectionSection);

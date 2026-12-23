@@ -3,8 +3,14 @@ import { elementsOf, hookHost } from "../../testing/hookHost";
 import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import TextCanvas, { editBoxPlace, typedText } from "./TextCanvas";
+import { measureTextWidthDOM } from "./textState";
 
 vi.mock("react", async (original) => ({ ...(await original()), ...(await import("../../testing/hookHost")).hooks }));
+// As it is, and counted.
+vi.mock("./textState", async (original) => {
+  const own = await original();
+  return { ...own, measureTextWidthDOM: vi.fn(own.measureTextWidthDOM) };
+});
 
 // 1920 px wide, so a size is shown at its own number of pixels.
 const imageRect = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -310,10 +316,23 @@ describe("a layer locked, pressed, hovered, or selected", () => {
   });
 
   it("an empty place pressed lets go of all of it", () => {
-    vi.stubGlobal("document", { activeElement: null });
     const canvas = canvasOf();
     canvas.tree.props.onPointerDown({ target: canvas, currentTarget: canvas });
     expect(canvas.props.onSelect.mock.calls).toEqual([[new Set()]]);
+  });
+
+  // Of any press here, before it gets to what it is on: a field's number is written as it loses
+  // the focus, to what is selected still.
+  it("pressed anywhere, takes the focus from what has it, but not from the text pressed that is typed in", () => {
+    const canvas = canvasOf();
+    const [words, elsewhere] = [{}, {}];
+    const focused = { contains: (target) => target === words, blur: vi.fn() };
+    vi.stubGlobal("document", { activeElement: focused });
+    canvas.tree.props.onPointerDownCapture({ target: words });
+    expect(focused.blur).not.toHaveBeenCalled();
+    canvas.tree.props.onPointerDownCapture({ target: elsewhere });
+    expect(focused.blur).toHaveBeenCalledTimes(1);
+    expect([canvas.props.onPick, canvas.props.onSelect].map(({ mock }) => mock.calls.length)).toEqual([0, 0]);
   });
 });
 
@@ -454,6 +473,28 @@ describe("the one box about several, or a group", () => {
     expect(boxIn(canvas).turn).toBeUndefined();
   });
 
+  // To measure a text the page is laid out: for each of them, at every place the pointer comes to.
+  it("goes with them as they are dragged, measured as they are pressed and not again until they are let go of", () => {
+    const texts = [0.3, 0.4].map((y, i) => ({ ...text, id: "ab"[i], y }));
+    const canvas = boxed([...texts, c], { onPick: () => ({ drags: true, released: null, moved: both.moved }) });
+    const from = boxIn(canvas).box;
+    layerEl(canvas, "a").props.onPress(at([576, 324]));
+    measureTextWidthDOM.mockClear();
+    let went;
+    // The last snaps: its middle is 3 px from that of c.
+    for (const [x, y, dx = x] of [[20, 10], [41, 33], [421, 33, 424]]) {
+      listeners.pointermove(at([576 + x, 324 + y]));
+      canvas.render({ layers: [...texts.map((layer) => ({ ...layer, x: layer.x + dx / 1920, y: layer.y + y / 1080 })), c] });
+      went = close({ ...from, x: from.x + dx, y: from.y + y });
+      expect(boxIn(canvas).box).toEqual(went);
+    }
+    expect(measureTextWidthDOM).not.toHaveBeenCalled();
+    listeners.pointerup(at([0, 0]));
+    canvas.render();
+    expect(boxIn(canvas).box).toEqual(went);
+    expect(measureTextWidthDOM).toHaveBeenCalledTimes(2);
+  });
+
   it("begins once it goes anywhere, with what goes, and says which are resized as long as it is held", () => {
     const canvas = boxed();
     const { onGestureStart, onGesture, onGestureEnd, onResizingChange, onSelect } = canvas.props;
@@ -552,8 +593,8 @@ describe("a layer's hit box and a sticker's shape", () => {
 });
 
 // Where a layer is drawn is the plan's (R5 plan 丙4): its box is there, at the plan's angle
-// and size; what a drag gives is how far the pointer went (丙5), for the layer's own place to
-// go as far, and it snaps by where the boxes are drawn.
+// and size; what a drag gives is how far the pointer went, for the layer's own place to go as
+// far, and it snaps by where the boxes are drawn.
 describe("a layer placed by the plan", () => {
   const other = { ...text, id: "other", x: 0.8, y: 0.3 };
   // Drawn elsewhere than the layers say: a text 2/1920 of the output to the right and

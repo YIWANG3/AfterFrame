@@ -7,7 +7,6 @@ import {
   AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, Columns2, Rows2,
 } from "lucide-react";
 import { SliderRow } from "../../../ui";
-import { aligned } from "../textAlign";
 
 const ALIGN = [
   [["left", AlignHorizontalJustifyStart], ["centerH", AlignHorizontalJustifyCenter], ["right", AlignHorizontalJustifyEnd]],
@@ -17,8 +16,8 @@ const ALIGN = [
 
 /**
  * @param {object} props
- *   align: null, or { items: [{ id, box }], onAlign(moves) }: those that can be aligned, each
- *     with the box around it, and by how much they move to be (textAlign.aligned), one step
+ *   align: null, or { count, onAlign(how) }: how many can be aligned, and the step that does,
+ *     `how` one of text.align's
  *   opacity: null, or { value, onChange(value), onCommit() }: how opaque they are, in percent,
  *     null where that differs; onChange as it is dragged or typed, onCommit at its end
  */
@@ -37,9 +36,9 @@ export default function SelectionSection({ t, align = null, opacity = null }) {
                 title={t(`text.align.${how}`)}
                 data-align={how}
                 // Two have but one gap between them.
-                disabled={i === 2 && align.items.length < 3}
+                disabled={i === 2 && align.count < 3}
                 className="flex h-6 w-6 items-center justify-center rounded text-muted2 transition-colors hover:bg-hover hover:text-text disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted2"
-                onClick={() => align.onAlign(aligned(align.items, how))}
+                onClick={() => align.onAlign(how)}
               >
                 <Icon className="h-3.5 w-3.5" />
               </button>

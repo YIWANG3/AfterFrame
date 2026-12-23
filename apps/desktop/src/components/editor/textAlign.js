@@ -1,5 +1,5 @@
 // Lining up what is selected by its edges, and spreading it: by how much each one moves
-// (inspect/SelectionSection.jsx's bar).
+// (state/useSelectionEdits.js, the bar of inspect/SelectionSection.jsx).
 
 const AXES = { h: ["x", "w", "dx"], v: ["y", "h", "dy"] };
 // Each way to align: along which axis, and where a box goes of what they span together: its

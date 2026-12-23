@@ -12,6 +12,7 @@ import { clamp } from "../../utils/math";
 import SelectionBox from "./components/SelectionBox";
 import SelectionHandles from "./components/SelectionHandles";
 import { naturalSize } from "./doc/bindings";
+import { boxAbout } from "./doc/boxes";
 import { pictureShapeOf } from "./doc/layout";
 import { boundsOf, boxScale, commonLimit, snapAngle, resizeRatio, snapAxis } from "./selectionMath";
 import { textFill } from "./render/layerRaster";
@@ -60,12 +61,8 @@ function layerHalfFrac(layer, imageRect, stickerPicture) {
 // The corners of a layer's box as it is drawn, turned, on the stage (px).
 function drawnQuad(layer, imageRect, stickerPicture) {
   const { hw, hh } = layerHalfFrac(layer, imageRect, stickerPicture);
-  const [w, h] = [hw * imageRect.width, hh * imageRect.height];
-  const radians = ((layer.rotation ?? 0) * Math.PI) / 180;
-  const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
-  const cx = imageRect.x + layer.x * imageRect.width;
-  const cy = imageRect.y + layer.y * imageRect.height;
-  return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => [cx + x * cos - y * sin, cy + x * sin + y * cos]);
+  const { x, y, width, height } = imageRect;
+  return boxAbout({ x: x + layer.x * width, y: y + layer.y * height }, { w: 2 * hw * width, h: 2 * hh * height }, layer.rotation).quad;
 }
 
 const BLOCKS = new Set(["DIV", "P"]);
@@ -333,6 +330,16 @@ const middleOf = ({ x, y, width, height }, rect) => ({
 
 const NONE = Object.freeze([]);
 
+// A press here takes the focus from what has it and is not pressed itself, as any press on a page
+// does; the ones below, which drag, prevent that. So what is being typed ends, a number in the
+// right card, a layer's name in its row or the words of a text here: as it loses the focus it
+// is written to what it was typed for, and drawn, before the press gets to what it is on and
+// selects that or begins to move it. The keys are the canvas's from then on.
+function takeFocus(e) {
+  const focused = document.activeElement;
+  if (focused && !focused.contains(e.target)) focused.blur();
+}
+
 export default function TextCanvas({
   layers,
   // How the stage shows what is selected (layers/stageSelection.js): { moved: { ids, leaves,
@@ -369,8 +376,9 @@ export default function TextCanvas({
   // A ref this puts the element the typed text's editor is placed by in (null once none is
   // typed in): the layer canvas moves it to where it draws the words (LayerCanvas's typedBox).
   editBoxRef = null,
-  // Told the ids of the layers a handle resizes (a Set) as that begins, null once it ends (the
-  // layer canvas holds a text with effects resized: R5's risk 18; and each text of several).
+  // Told the ids of the layers a handle resizes (a Set) as that begins, null once it ends:
+  // meanwhile the layer canvas stretches a text with effects, and each text of several, and
+  // makes it at its size once the pointer rests.
   onResizingChange = null,
   backgroundPanRect = null,
   onBackgroundPointerDown = null,
@@ -391,8 +399,8 @@ export default function TextCanvas({
   // Where each layer is drawn, by id (R5 plan 丙4): the plan's layers as the stage and the
   // file draw them (EditorOverlay's, drawablesOf), in the same units as `layers`. A layer's
   // box is there, at its angle and size; one the plan does not draw (hidden, wholly off
-  // the artboard) is where `layers` has it. What a gesture writes is of `layers`, by the
-  // pointer's way from where it began (丙5).
+  // the artboard) is where `layers` has it. A gesture is told as how far the pointer went from
+  // where it began (onGesture), never as a place.
   placed = null,
 }) {
   const dragRef = useRef(null);
@@ -402,8 +410,9 @@ export default function TextCanvas({
   // of imageRect's width, as a layer's x; null where it grows from its middle).
   const [editFrom, setEditFrom] = useState(null);
   const [guides, setGuides] = useState({ x: null, y: null }); // alignment guide-line fractions, or null
-  // The box about several, while a handle of it is held: { box, turn }, as large as it was then
-  // but for what has been done to it; null: about what they are.
+  // The box about several, while they are dragged or a handle of it is held: { box, turn }, as
+  // it was when they were pressed but for what has been done to it. (To work it out measures
+  // each of them, which every move of the pointer would.) Null: about what they are.
   const [heldBox, setHeldBox] = useState(null);
   // A layer where it is drawn: its place, angle and size the plan's (`placed`).
   const shownOf = useCallback((layer) => shownLayer(layer, placed?.get(layer.id)), [placed]);
@@ -425,10 +434,6 @@ export default function TextCanvas({
 
   const handleBgPointerDown = useCallback((e) => {
     if (e.target === e.currentTarget) {
-      // Blur active contentEditable first so onBlur fires and saves the text
-      if (document.activeElement?.isContentEditable) {
-        document.activeElement.blur();
-      }
       onSelect(new Set());
       setEditingId(null);
     }
@@ -436,10 +441,6 @@ export default function TextCanvas({
 
   const handleBackgroundPanPointerDown = useCallback((e) => {
     if (!onBackgroundPointerDown) return;
-    // Blur active contentEditable first so onBlur fires and saves the text
-    if (document.activeElement?.isContentEditable) {
-      document.activeElement.blur();
-    }
     onSelect(new Set());
     setEditingId(null);
     onBackgroundPointerDown(e);
@@ -490,8 +491,9 @@ export default function TextCanvas({
     // computed once at drag start (they don't move during the drag). Where they are drawn,
     // as what goes is (`placed`): the line is where the boxes meet on screen. Several, and a
     // group, meet them by the box about them all, not each by its own.
-    const shown = moved.isOne ? shownOf(layer) : middleOf(boxOf(going), imageRect);
-    const half = moved.isOne ? layerHalfFrac(shown, imageRect, stickerPicture) : shown;
+    const box = moved.isOne ? null : boxOf(going);
+    const shown = box ? middleOf(box, imageRect) : shownOf(layer);
+    const half = box ? shown : layerHalfFrac(shown, imageRect, stickerPicture);
     const targetsX = [0, 0.5, 1];
     const targetsY = [0, 0.5, 1];
     for (const l of layers) {
@@ -511,7 +513,7 @@ export default function TextCanvas({
       if (type === "move") {
         // Where it is drawn, moved with the pointer, then snapped there: its left/center/right
         // edges snap to other layers' edges/centers (and the canvas's). What is given is how
-        // far that is: the place of each layer that goes is moved as far (丙5).
+        // far that is: the place of each layer that goes is moved as far.
         let nx = shown.x + (me.clientX - e.clientX) / imageRect.width;
         let ny = shown.y + (me.clientY - e.clientY) / imageRect.height;
         const sx = snapAxis(nx, half.hw, targetsX, 6 / imageRect.width);
@@ -519,7 +521,9 @@ export default function TextCanvas({
         if (sx) nx = sx.center;
         if (sy) ny = sy.center;
         setGuides({ x: sx ? sx.line : null, y: sy ? sy.line : null });
-        onGesture?.({ dx: nx - shown.x, dy: ny - shown.y }, { moving: true });
+        const [dx, dy] = [nx - shown.x, ny - shown.y];
+        if (box) setHeldBox({ box: { ...box, x: box.x + dx * imageRect.width, y: box.y + dy * imageRect.height } });
+        onGesture?.({ dx, dy }, { moving: true });
       } else if (type === "rotate") {
         const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
         const curAngle = Math.atan2(me.clientY - cy, me.clientX - cx);
@@ -540,6 +544,7 @@ export default function TextCanvas({
     follow(e, moved.ids, go, (isClick) => {
       if (type === "resize") onResizingChange?.(null);
       setGuides({ x: null, y: null });
+      setHeldBox(null);
       if (released && isClick) onSelect(released);
     });
   }, [layers, shownOf, boxOf, imageRect, follow, onSelect, onGesture, onResizingChange, stickerPicture]);
@@ -626,6 +631,7 @@ export default function TextCanvas({
       ref={containerRef}
       className="absolute inset-0"
       style={{ zIndex: 15 }}
+      onPointerDownCapture={takeFocus}
       onPointerDown={handleBgPointerDown}
     >
       {backgroundPanRect && onBackgroundPointerDown ? (

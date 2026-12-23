@@ -1,5 +1,5 @@
-// Several layers of an edit, or a group, moved on the stage as one (docs/edit-document.md 11,
-// U3): a drag by any of them takes them all, as one step and with no picture drawn anew; what
+// Several layers of an edit, or a group, moved on the stage as one (docs/edit-document.md 3.8
+// and 3.13): a drag by any of them takes them all, as one step and with no picture drawn anew; what
 // the photo's own data says and logos keep their side, what is locked and selected by itself
 // stays, what is locked or hidden in a group that goes, goes along; the edges and the middle of
 // all of it snap to what stays, never to one another. What the user put on the artboard and
@@ -741,6 +741,63 @@ test("a group is as opaque as it is set to with what is selected beside it, lock
     await expect(field(), tool).toHaveAttribute("placeholder", "Mixed");
     await expect(ofOne(), tool).toHaveCount(0);
     await expect(window().locator("[data-align]"), tool).toHaveCount(8);
+  }
+});
+
+// Of single layers, and of the same one dragged at once, it is 162's; of words typed on the canvas, 41's.
+test("an opacity typed for two, a group's name in its row, and words typed in one of it are theirs when another is pressed on the canvas; a group's own opacity too as the group is scaled at once", async () => {
+  await open();
+  await call("setLayersPanel", true);
+  try {
+    await put(words("a", { x: 0.35, y: 0.3 }), words("b", { x: 0.35, y: 0.5 }), square("c", "blue", { x: 0.65, y: 0.3 }), square("d", "blue", { x: 0.65, y: 0.6 }));
+    await grouped("g", ["a", "b"]);
+    const field = () => window().getByTestId("selection-opacity-input");
+    const onPage = () => window().evaluate(() => document.activeElement === document.body);
+    const opacities = async () => { const { g, c, d } = await nodesNow(); return [g, c, d].map(({ opacity }) => opacity); };
+    await call("selectLayers", ["c", "d"]);
+    await step(async () => {
+      await field().click();
+      await window().keyboard.type("40");
+      await click("a");
+    });
+    expect([await selected(), await onPage()]).toEqual([["g"], true]);
+    await expect(field(), "the group's own").toHaveValue("100");
+    expect(await opacities()).toEqual([100, 40, 40]);
+
+    const { g: { children: [{ fontSize }] } } = await nodesNow();
+    await step(async () => {
+      await field().click();
+      await window().keyboard.type("60");
+      await pull("se", [70, 50]);
+    }, 2);
+    expect((await nodesNow()).a.fontSize).toBeGreaterThan(fontSize * 1.1);
+    expect(await opacities()).toEqual([60, 40, 40]);
+    await step(() => press("ControlOrMeta+z"), -1);
+    expect([(await nodesNow()).a.fontSize, await opacities()]).toEqual([fontSize, [60, 40, 40]]);
+
+    // Its row, named; the layer pressed is the one the keys are for.
+    await rowOf("g").dblclick();
+    await rowOf("g").locator("input").fill("Title");
+    await step(() => click("c"));
+    expect([(await nodesNow()).g.name, await selected(), await onPage()]).toEqual(["Title", ["c"], true]);
+    await step(() => press("Delete"));
+    expect(Object.keys(await nodesNow())).not.toContain("c");
+
+    // Of two in a group, one typed in and then the other: a double click in the group, and one more.
+    const editor = () => window().locator("[contenteditable]");
+    await boxed("a").dblclick();
+    await boxed("a").dblclick();
+    await expect(editor()).toBeFocused();
+    await window().keyboard.type("Typed");
+    await step(() => boxed("b").dblclick());
+    await expect(editor()).toHaveCount(1);
+    await expect(editor()).toBeFocused();
+    const { a, b } = await nodesNow();
+    expect([a.text, b.text]).toEqual(["Typed", "Words"]);
+    await press("Escape");
+    await expect(editor()).toHaveCount(0);
+  } finally {
+    await call("setLayersPanel", false);
   }
 });
 

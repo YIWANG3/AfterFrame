@@ -22,12 +22,12 @@ import { near } from "./boardTransition";
 import { boxAbout, nodeSize, pinsAt, placedCentre } from "./boxes";
 import { removeNode, setNodeFields } from "./commands";
 import { componentOf, frameOf, patchOverride } from "./frameCommands";
-import { pictureShapeOf, resolveInstance, seenAspect } from "./layout";
+import { resolveInstance } from "./layout";
 import { withLaidOutWords } from "./legacyLayers";
 import { childrenOf, isShownIn, leafIdsOf, leavesOf, placeIn, siblingsOf, topmost } from "./nodeTree";
 import { scaledNodeSizes } from "./nodeSizes";
 import { logoRefOfPicture, pictureFromLegacy } from "./pictures";
-import { canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
+import { aspectOf, canConvert, convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
 
 const isGroup = ({ type }) => type === "group";
 const otherSide = (side) => (side === "photo" ? "board" : "photo");
@@ -63,15 +63,29 @@ export function startGesture(doc, ids, ctx) {
   const units = [];
   const items = [];
   const elements = elementsAt(doc, ctx);
-  for (const id of topmost(doc, ids)) {
+  for (const id of movableOf(doc, ids, ctx.layout)) {
     const place = placeIn(doc, id);
-    const own = place ? leafItems(doc, place, ctx) : [elements(id)].filter(Boolean);
-    if (!own.length) continue;
+    const own = place ? leafItems(doc, place, ctx) : [elements(id)];
     items.push(...own.map((item) => ({ ...item, unit: units.length })));
     units.push(place ? unitOf(doc, id, place, own, ctx) : { id, side: "board", isJudged: false });
   }
   return { doc, ctx, units, items, across: new Map() };
 }
+
+/** Those of these that a gesture moves, a group as one: the topmost of them that are a text or a
+ *  picture, or have one in them. */
+export function movableOf(doc, ids, layout) {
+  const parts = partsOf(doc, layout);
+  return topmost(doc, ids).filter((id) => {
+    const place = placeIn(doc, id);
+    if (!place) return parts.some((part) => part.id === id && isMovable(part));
+    // Where the photo is not known to be, neither is what is attached to it.
+    return (place.side === "board" || layout.photo) && leavesOf([place.node]).some(isMovable);
+  });
+}
+
+// What a template has on this photo, as it is drawn.
+const partsOf = (doc, layout) => layout.resolved[frameOf(doc)?.id] ?? [];
 
 function unitOf(doc, id, { node, side, groups }, items, ctx) {
   const isJudged = !groups.length && leavesOf([node]).every(goesAcross) && canConvert(doc, id, otherSide(side), ctx) === null;
@@ -81,30 +95,27 @@ function unitOf(doc, id, { node, side, groups }, items, ctx) {
   return { id, side, isJudged, wasOn: seen.every(({ quad }) => within(quad, box)), wasApart: seen.every(({ quad }) => apart(quad, quadOfBox(box))) };
 }
 
-// Those that are seen, which say where a group is; all where none is.
-function seenOf(items) {
+/** Those of a unit's items that are seen, which say where a group is; all where none is. */
+export function seenOf(items) {
   const shown = items.filter(({ isShown }) => isShown);
   return shown.length ? shown : items;
 }
 
 function leafItems(doc, { node, side }, ctx) {
-  // Where the photo is not known to be, neither is what is attached to it.
-  if (side === "photo" && !ctx.layout.photo) return [];
   return leavesOf([node]).filter(isMovable).map((leaf) => {
     const inR = side === "photo" ? { ...leaf, ...scaledNodeSizes(leaf, ctx.layout.photo.unit) } : leaf;
     return { ...boxOf(inR, ctx), id: leaf.id, kind: "node", press: leaf, isShown: isShownIn(doc, leaf.id) };
   });
 }
 
-// What a template has on this photo of an id ("frame/model"), as an item; null for none.
+// What a template has on this photo of an id ("frame/model"), as an item.
 function elementsAt(doc, ctx) {
   const { layout, env } = ctx;
   const frame = frameOf(doc);
-  const parts = (frame && layout.resolved[frame.id]) ?? [];
+  const parts = partsOf(doc, layout);
   let placed = null; // the elements, those on the photo too, by the place they have on the artboard
   return (id) => {
     const drawn = parts.find((part) => part.id === id);
-    if (!drawn || !isMovable(drawn)) return null;
     if (!drawn.place) placed ??= resolveInstance(frame, componentOf(doc, frame), layout, env, { onBoard: true });
     const part = drawn.place ? drawn : placed.find((other) => other.id === id);
     const override = Object.hasOwn(frame.overrides, part.element) ? frame.overrides[part.element] : {};
@@ -133,8 +144,7 @@ function laidOut(node, { layout, measure, env }) {
   }
   // The history lays out nothing that is attached to the photo. And a logo this photo's camera
   // has none of is nowhere: in a group it goes with the rest, as it is stored.
-  const aspect = node.type === "image" ? seenAspect(node, logoRefOfPicture(node) ? node.natural : pictureShapeOf(node, env)) : undefined;
-  const size = nodeSize(withLaidOutWords(node, layout.texts), { measure, aspect });
+  const size = nodeSize(withLaidOutWords(node, layout.texts), { measure, aspect: aspectOf(node, env) });
   const artboard = { x: 0, y: 0, ...layout.size };
   const center = node.anchor ? pointOf(affine.apply(affine.invert(layout.photo.toS1n), [node.anchor.u, node.anchor.v])) : placedCentre(node, size, artboard);
   return { matrix: boxAbout(center, size, node.rotation).matrix, size };
