@@ -96,9 +96,9 @@ R5 的计划把它从 R5 挪到「R5 之后带迁移的一步」，没有名字�
 
 修法照设计稿 R5 一节「R4 留下的」手写字那一条；R5 的命中框也读这个形状，一起看。
 
-- [ ] **MH-22 排版取决于图载没载好：图解码前 `pictureShapeOf` 退回 `node.natural`，手写字和宽贴纸会跳大小**（CONFIRMED，已有计划，低；CR-7 改判为 CONFIRMED、没有排期）`doc/layout.js` 的 `pictureShapeOf`；手写字读的是生成的原文件，不是墨迹。设计稿 R5 一节写了「在 main 上另开小分支（#610 合并以后），不等 R5」，没做。去处：**RC1**。 手写字的一半做了（2026-12-22，RC1 的第一个 PR，MD-22）；库贴纸（形状和 `natural` 不同的旧条目）还看图载没载好，在 RC1 的第二个 PR 和存贴纸的图一起，没打勾。
+- [ ] **MH-22 排版取决于图载没载好：图解码前 `pictureShapeOf` 退回 `node.natural`，手写字和宽贴纸会跳大小**（CONFIRMED，已有计划，低；CR-7 改判为 CONFIRMED、没有排期）`doc/layout.js` 的 `pictureShapeOf`；手写字读的是生成的原文件，不是墨迹。设计稿 R5 一节写了「在 main 上另开小分支（#610 合并以后），不等 R5」，没做。去处：**RC1**。 手写字的一半做了（2026-12-22，RC1 的第一个 PR，MD-22）；库贴纸（形状和 `natural` 不同的旧条目）还没改：第二个 PR 把贴纸的图存进了 edit-assets，`natural` 没有跟着改对，`pictureShapeOf` 在图解码前仍退回它。没打勾。
 - [x] **MD-22 手写字按原文件排版、按墨迹画**（CONFIRMED（部分），低）同上一处。推翻的一半：R5 的计划查过，画和命中都不读这个框的形状（R5 的命中框按解码的墨迹，判画板外也按墨迹，3702f03b）。改了以后已放下的手写字框从 1536 × 512 变 600 × 600（R5 的计划里的探针），所以要赶在存 recipe 之前。去处：**RC1**。 做了（2026-12-22，RC1 的第一个 PR）：手写字按 `natural`（墨迹的尺寸）排版，图解没解码都一样。
-- [ ] **CR-7 结论质疑：MH-22 不是「已有计划」**（PLAUSIBLE，低）MH-22、MD-22 对同一件事说法相反；R5 还多了一处依赖它：`TextCanvas.jsx` 的 `stickerShape` 用 `pictureShapeOf(decoded ?? natural)` 定命中框。采纳：MH-22 改成 CONFIRMED、没有排期，本记录定在 RC1。去处：**RC1**。 同 MH-22：手写字做了，库贴纸没有，没打勾。
+- [ ] **CR-7 结论质疑：MH-22 不是「已有计划」**（PLAUSIBLE，低）MH-22、MD-22 对同一件事说法相反；R5 还多了一处依赖它：`TextCanvas.jsx` 的 `stickerShape` 用 `pictureShapeOf(decoded ?? natural)` 定命中框。采纳：MH-22 改成 CONFIRMED、没有排期，本记录定在 RC1。去处：**RC1**。 同 MH-22：手写字做了，库贴纸在 RC1 的两个 PR 里都没做，没打勾。
 
 ## 其余各条，按区域
 
@@ -169,7 +169,7 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 - [x] **MH-8 预览和导出的一致性对着 `renderPreviewAt` 量，它在后门里另拼一遍舞台的画，照片没放在舞台放的地方**（CONFIRMED（部分），低）`editorTestApi.js` 的 `renderPreviewAt`、`render/drawView.js`、`components/PlanCanvas.jsx`。推翻的一半：它是 6.8 第 5 条定的参照，调同一份计划和画法，11a 到 11c 把它钉在真舞台上。成立的：小照片上差在 `drawFramed` 的 `content`；它内联算相机转角，没调 `cameraOf`。去处：R5（#625）的 C3 去掉了 `content`；`drawFramedAt` 调 `cameraOf` 随手（T1 动这个文件时）。 已做：T1 里 `drawFramedAt` 调 `cameraOf`。
 - [ ] **MD-24 测试 API 的 `renderPreviewAt` 画没边框的照片走的路舞台不走**（CONFIRMED（部分），低）推翻的一半：它没有另写，调的是产品的 `pickPicture` 和执行器；和舞台 1:1 加 CSS 的差别是 6.6 定的。去处：随手（T1 动这个文件时，在注释里写明没边框时画的是计划的图，不是舞台的 DOM 组合）。
 - [ ] **MH-24 编辑器 spec 靠睡来等安静（这段范围里加了 62 个 `waitForTimeout`，删了 2 个）**（CONFIRMED，低）`e2e/159-save-document.spec.js`、`e2e/162-artboard-inspector.spec.js` 把「计数 1.5 秒没变」当成停了，慢的机器上可能提前满足。去处：随手（下次改 159、162 时，后门给缩略图队列一个 idle，等它）。
-- [ ] **MH-26 编辑器的审查条目在代码里还开着，有一条修了没打勾**（CONFIRMED，低）[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)的 F19、N24、N26、N27、N28、N35、N39、N42、N43。N28（另存为拉直过的照片丢 EXIF、XMP）看起来已被 R2 的 66589397 修好，没打勾。去处：N28、N27 落 **RC1**（N28 加一条 e2e 再打勾）；N39 落 U6；N26 就是 D2g；F19、N43 是 R5 的；N24、N35、N42 照旧在那份记录里开着。
+- [ ] **MH-26 编辑器的审查条目在代码里还开着，有一条修了没打勾**（CONFIRMED，低）[2026-12-01 的记录](2026-12-01-编辑管线梳理.md)的 F19、N24、N26、N27、N28、N35、N39、N42、N43。N28（另存为拉直过的照片丢 EXIF、XMP）看起来已被 R2 的 66589397 修好，没打勾。去处：N28、N27 落 **RC1**（N27 做了，有 e2e 220；N28 修好了、那边已打勾，e2e 还没加）；N39 落 U6；N26 就是 D2g；F19、N43 是 R5 的；N24、N35、N42 照旧在那份记录里开着。
 
 ### 保存与渲染（main）
 
@@ -178,8 +178,8 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 - [x] **MH-16 main 上两个图层渲染引擎：DOM 和 CSS 遮罩的预览，画布 `drawLayers` 的文件，中间是显示单位的适配（`shownBasis`）**（CONFIRMED，已有计划，中）`doc/shownBasis.js`、`render/drawables.js`、`TextCanvas.jsx`、`render/drawLayers.js`。即 2026-12-01 的 F19。去处：R5（#625）去掉第二个引擎；`shownBasis.js` 的写回 U3，剩下的 R6（MD-2）。
 - [x] **MD-14 贴纸描边由舞台的画布组件和 `drawLayers` 各画一份，底图上限也抄了**（CONFIRMED，已有计划，低）`render/drawLayers.js`、`render/artboardBacking.js`。R5 自己又把上限写成了字面量。去处：R5（#625）：`StickerOutlineCanvas` 删了，上限 C4b 共用（R5D-16）。
 - [x] **MH-9 计划抛错时舞台悄悄留最后一份好的计划（或光照片），一次挂载只提示一次，只有后门看得到 `failed`**（CONFIRMED（部分），低）`state/usePlanView.js`。推翻的一半：舞台不空是 R4 定的（`usePlanView` 留上一份好的计划）；计划只在违反不变量时抛，保存会再排一次、错误到用户那里，不会悄悄存坏文件。去处：R5（#625）C4b 改成同一张照片才留、每张照片提示一次（R5H-11）；界面上不提示：不改（R4 定的）。
-- [ ] **MH-10 保存时的期限会悄悄丢东西（解码 3 秒、贴纸 10 秒、字体 5 秒），编码却一直等；两个叫 `DECODE_DEADLINE_MS` 的常量意思不同**（CONFIRMED（部分），低）`render/stickerPictures.js`、`render/drawLayers.js`、`render/encodeCanvas.js` 等。推翻的一半：照片 3 秒的 `decodeWithin` 不丢东西，重构前就有；编码不设期限有理由。成立的：贴纸过期只留一句 `console.warn` 就不画，字体等 5 秒吞掉错误，存出的文件可能和舞台不同。去处：**RC1**（保存结果带上错过期限的贴纸、字体，界面给一句）；常量改名随手。
-- [ ] **MH-19 原生保存失败退回画布，只有 `console.error`（sRGB、目录元数据）；`saveSlices` 里有一处查旧主进程的**（CONFIRMED（部分），低）`render/saveDocument.js`。推翻的一半：退回画布重构前就有，D9 接受；结果已带 `route`；「旧主进程」那一支查的是回答的形状。去处：**RC1**（和 MH-10 一起：结果带上退回的原因，走了画布时给一句不挡路的提示）。
+- [ ] **MH-10 保存时的期限会悄悄丢东西（解码 3 秒、贴纸 10 秒、字体 5 秒），编码却一直等；两个叫 `DECODE_DEADLINE_MS` 的常量意思不同**（CONFIRMED（部分），低）`render/stickerPictures.js`、`render/drawLayers.js`、`render/encodeCanvas.js` 等。推翻的一半：照片 3 秒的 `decodeWithin` 不丢东西，重构前就有；编码不设期限有理由。成立的：贴纸过期只留一句 `console.warn` 就不画，字体等 5 秒吞掉错误，存出的文件可能和舞台不同。去处：**RC1**（保存结果带上错过期限的贴纸、字体，界面给一句）；常量改名随手。 贴纸的一半做了（2026-12-22，RC1 的第二个 PR）：`saveDocument` 的结果带没画上的贴纸数（`missing`），保存后提示「已保存，有 N 张贴纸没能画上」，切图也是；`DECODE_DEADLINE_MS` 只剩一个。字体没做：`layerDrawer` 的 `missing()` 里有缺的字体，`saveDocument` 没用，`loadLayerFonts` 照旧 5 秒后吞掉；缺字体只在再次打开时提示。没打勾。
+- [ ] **MH-19 原生保存失败退回画布，只有 `console.error`（sRGB、目录元数据）；`saveSlices` 里有一处查旧主进程的**（CONFIRMED（部分），低）`render/saveDocument.js`。推翻的一半：退回画布重构前就有，D9 接受；结果已带 `route`；「旧主进程」那一支查的是回答的形状。去处：**RC1**（和 MH-10 一起：结果带上退回的原因，走了画布时给一句不挡路的提示）。 RC1 没做，另开一个小 PR。
 - [ ] **MH-13 为了不让 CI 的软件 GPU 饿死保存，改了产品动画（模板的点不动、转圈改成跳格）；LUT 保存在主线程上的 GPU 读回还在**（CONFIRMED（部分），低）`components/EditorHeader.jsx`、`components/frame/TemplateSection.jsx`、`e2e/183-editor-steady-animations.spec.js`。推翻的一半：卡住的根因 #620 修了；动画是产品负责人 12-13 批的、有量过的依据，183 守的是产品规则。成立的：`gradeCanvas` 仍在主线程读回，设计稿写「后续在 main 上另开」，没有排。去处：随手，最晚 R6（R6 改调色器的输入）：保存的调色先经 `inMemoryCopy` 读，像 `gradingInMemory` 那样。
 - [ ] **MH-18 WebP 超过 24 MP 编码两次（页面一次有损，主进程再一次），门槛是一台机器的计时**（CONFIRMED（部分），低）`render/encodeOutput.js`。推翻的一半：重构前所有尺寸都编两次，R2 让 24 MP 以下只编一次；门槛是对着 45 MP 结构化克隆卡主线程 98 ms 的取舍，2026-12-01 的记录有。去处：不改（要改就整条换成可转移的缓冲或临时文件）。
 - [ ] **MD-6 画布执行器的导出走计划之前的保存管线，视图走计划的矩阵**（CONFIRMED（部分），低）`render/executors/canvas2d.js` 的 `contentOf`（`renderContent` 加 `composeArtboard`）和 `paintPhoto`。推翻的一半：设计稿 6.4 为了保存逐字节不变有意留着。去处：不改（以后哪一步本来就要改保存的像素时，导出并进 `paintPhoto` 的 1 倍）。
@@ -187,7 +187,7 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 
 ### 编辑器状态、几何与小工具（main）
 
-- [ ] **MH-17 编辑器的 hook 里手挑的依赖表（关 exhaustive-deps）；按 `sourcePath` 的重置 effect 在同一张照片换渲染件路径时清掉历史（N27）**（CONFIRMED（部分），低）`EditorOverlay.jsx` 的重置 effect、`state/useLayoutEnv.js`、`state/usePlanView.js`、`state/useFrameResources.js`。重构期间这类压制从 20 处到 41 处。推翻的一半：N27 重构前就有，只读过代码、没在界面复现；`sampledBoard(laid, layout)` 只按 `[layout]` 是注释写明的。去处：N27 落 **RC1**（RC1 要定载入 recipe 时什么算换照片）；其余的压制随手，没写理由的换成显式的键。
+- [ ] **MH-17 编辑器的 hook 里手挑的依赖表（关 exhaustive-deps）；按 `sourcePath` 的重置 effect 在同一张照片换渲染件路径时清掉历史（N27）**（CONFIRMED（部分），低）`EditorOverlay.jsx` 的重置 effect、`state/useLayoutEnv.js`、`state/usePlanView.js`、`state/useFrameResources.js`。重构期间这类压制从 20 处到 41 处。推翻的一半：N27 重构前就有，只读过代码、没在界面复现；`sampledBoard(laid, layout)` 只按 `[layout]` 是注释写明的。去处：N27 落 **RC1**（RC1 要定载入 recipe 时什么算换照片）；其余的压制随手，没写理由的换成显式的键。 N27 的一半做了（2026-12-22，RC1 的第二个 PR，`state/useOpening.js`）；其余的压制还在，没打勾。
 - [ ] **MH-20 产品代码里的轮询：保存的门每 100 ms 查一次换没换照片；边框放置每 30 ms 查一次色板，2 秒后拿 null 接着走**（CONFIRMED，低）`state/useEditorSave.js`、`state/useFramePlacement.js`。去处：随手（`settle()` 收一个换照片时触发的 `AbortSignal`，色板给 `whenRead()`）。
 - [ ] **MH-25 时间和基准的常量各模块再声明一遍（`SETTLE_LIMIT_MS`、1920 的基准、适配重试 0.999）**（CONFIRMED，低）`state/useEditorSave.js`、`state/useLayoutEnv.js` 重声明 `state/frameEnv.js` 的 `SETTLE_LIMIT_MS`；`logoPlacement.js`、`state/useFramePlacement.js` 的 `TEXT_SIZE_BASIS` 等于 `doc/boxes.js` 的 `PX_PER_R`；`render/saveDocument.js` 的 `fitted()` 按 0.999 缩小重试三次。去处：随手（从 `frameEnv`、`boxes` import；各模块的去抖常量不是一个规则，留着）。
 - [ ] **MD-10 文字的量法分在 DOM 和画布，排版框和命中框对大小写不一致**（CONFIRMED（部分），低）`render/drawLayers.js`、`doc/boardLayers.js`。推翻的一半：用 DOM 量是 3.7 定的，R5 选 B 让画布按页面排，C1 起量差 ≤ 0.015 css px；按输入的字还是大小写变换后的字量是 4.7 的决定；R5 起命中框不读排版框。去处：不改（181 逐字体比着；哪天不用 DOM 量，比如在 worker 里排版，再并）。
@@ -206,6 +206,6 @@ R5 的条目由 #625 自己处理：C4b 改了大部分，打字相关的留给 
 
 ### MCP 与 Agent（main）
 
-- [ ] **MH-15 后门的 `loadRecipe` 重写了 Agent 的 `recipeDocument`，量法和贴纸载法不同，e2e 159 拿 Agent 的输出对着它比**（CONFIRMED（部分），低）`editorTestApi.js` 的 `loadRecipe`、`src/agent/editRecipe.js`。推翻的一半：核心的换法（`docFromAgentRecipe`）共用；举的例子不对，MH-3 的补偿只在 `add_text`，不在 `edit_asset` 的 recipe。去处：**RC1**（RC1 让编辑器自己载 recipe，后门改调那条路，贴纸尺寸和字体的准备抽成一个共用的）。
+- [ ] **MH-15 后门的 `loadRecipe` 重写了 Agent 的 `recipeDocument`，量法和贴纸载法不同，e2e 159 拿 Agent 的输出对着它比**（CONFIRMED（部分），低）`editorTestApi.js` 的 `loadRecipe`、`src/agent/editRecipe.js`。推翻的一半：核心的换法（`docFromAgentRecipe`）共用；举的例子不对，MH-3 的补偿只在 `add_text`，不在 `edit_asset` 的 recipe。去处：**RC1**（RC1 让编辑器自己载 recipe，后门改调那条路，贴纸尺寸和字体的准备抽成一个共用的）。 RC1 没做：`loadRecipe` 收的是 `edit_asset` 的简写，不是存下来的文档，仍自己解码贴纸、载字体；没打勾。
 - [x] **MD-15 MCP 渲染工具的 `recipeError`、`qualityOf` 抄了别处的逻辑**（CONFIRMED，低）`electron/mcp/tools/render.js` 的 `qualityOf`（缺省 92，1 到 100 的整数）和 `recipeError`（注释说是用它自己的话重说 `doc/agentRecipe.js` 的拒绝）；`electron/ipc/saveFile.js` 另有一个 `qualityOf`，报错不同。在主进程先查有理由（RAW 渲染慢），但规则是抄的。去处：**RC1**（RC1 给 `edit_asset` 加 `recipe` 参数和它的拒绝；规则放进 `shared/` 的一个 .mjs，三处 import）。 做了（2026-12-22，RC1 的第一个 PR）：两处的规则和措辞在 `shared/saveQuality.mjs`。
 - [x] **MD-18 默认的 JPEG 质量 92 或 0.92 写了 12 处**（CONFIRMED，低）`shared/editDocument.mjs`、`render/encodeOutput.js`、`electron/ipc/saveFile.js`（三处）、`electron/ipc/overwrite.js`、`electron/mcp/tools/render.js` 等。去处：**RC1**（和 MD-15 一起：`shared/editDocument.mjs` 导出 `DEFAULT_QUALITY`，到画布那一边再换成 0 到 1）。 做了（2026-12-22，RC1 的第一个 PR）：`DEFAULT_QUALITY` 在 `shared/saveQuality.mjs`；另有两处 95（`add_text`、`crop_assets` 的比例模式）不是默认质量，照旧。

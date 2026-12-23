@@ -123,8 +123,9 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 *Demo portraits are AI-generated and do not depict real people.*
 
 ### Edit
-- **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop stays editable until you save, and the text, frame and LUT stay as they are
+- **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop can still be changed, and the text, frame and LUT stay as they are
 - **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
+- **Edit it again**: a file you saved opens from its original with the whole edit still there. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
 - **Layers and Properties**: a layers panel lists the artboard, the photo, a frame template and every text, sticker, logo and overlay, to select, hide, lock, rename and reorder; Properties shows the settings of whatever is selected. The edit can be saved at the original size, a long edge of 2048 or 4096, or a size of your own
 - **Split** a wide photo into N seamless panels for social-media carousels — per-panel aspect presets (3:4, 4:5, 1:1, 9:16, 2:3 or custom), automatic or manual panel count, a draggable covered region, and full-resolution export of the whole edit, text, stickers, frame and LUT included, into a `<name>_split` folder with every panel registered as a version of the original
 
