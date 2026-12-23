@@ -92,6 +92,14 @@ describe("what is open in the tree", () => {
     expect(undone.open).toEqual(["G"]);
   });
 
+  it("is only what the selection has come to be in: another it was in, closed since, stays closed", () => {
+    const panel = tree(docOf(group("G", a), c), ["a", "c"]);
+    expect(panel.open).toEqual(["G"]);
+    panel.do("close", "G");
+    panel.draw({ doc: docOf(group("G", a), group("K", c)) });
+    expect(panel.open).toEqual(["K"]);
+  });
+
   it("opens and closes by its row's arrow and its keys, and has no rows without a document", () => {
     const panel = tree(GROUPED);
     panel.do("open", "G");

@@ -134,9 +134,9 @@ export function zoneOf(row, y, height) {
 /**
  * Where rows dragged onto a `zone` of another (zoneOf) go: { parentId, above }, right over
  * `above` in what `parentId` has in it, null for under all of it (on the artboard, right over
- * its photo); or null where they can't. Dropped into something they are on top of all in it.
- * So they are under the photo, the artboard or a group that is open: what is in it is listed
- * there. Under a template that is open are its elements, which are in its order.
+ * its photo); or null where they can't. Dropped into something, they are on top of all in it;
+ * under the photo, the artboard or a group that is open is into it too, as what is in it is
+ * listed there. A template that is open has its elements under it, which keep its order.
  * @param {object} options
  *   allows(ids, to): whether the document's command can have these there, or they are there
  */
