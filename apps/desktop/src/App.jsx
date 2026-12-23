@@ -46,6 +46,7 @@ import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
 import CatalogSources from "./components/CatalogSources";
 import CatalogHistory, { showCatalogHistory } from "./components/CatalogHistory";
+import FirstRunSetup from "./components/FirstRunSetup";
 import WelcomeOverlay from "./components/WelcomeOverlay";
 import SampleCatalogBanner from "./components/SampleCatalogBanner";
 import MissingFilesBar from "./components/MissingFilesBar";
@@ -959,10 +960,29 @@ export default function App() {
   // first key press if they can be.
   useEffect(() => { void loadShortcuts(); }, []);
 
-  // First-run / no-catalog gate. info loads via refreshAll; until then info is
-  // null (don't flash the welcome). In packaged mode a fresh install has no
-  // catalog at all (catalogPath null) — show the welcome to create/open one.
+  // A new profile starts in setup. Remember an interrupted setup even if
+  // choosing a language has since created settings.json. A successful catalog
+  // switch (including via the native menu) finishes it, a cancelled picker doesn't.
   const noCatalog = !!workspace.info && !workspace.info.catalogPath;
+  const isSampleCatalog = !!workspace.info?.isSampleCatalog;
+  const [setupComplete, setSetupComplete] = usePref("setup.complete", null, bool);
+  const [tourStep, setTourStep] = useState(null);
+  const showSetup = noCatalog && !api.capabilities.web && (setupComplete === null ? workspace.info.firstRun : !setupComplete);
+  useEffect(() => {
+    if (showSetup && setupComplete === null) setSetupComplete(false);
+    if (catalogPath && setupComplete === false) {
+      setSetupComplete(true);
+      if (isSampleCatalog) setTourStep("view");
+    }
+  }, [showSetup, setupComplete, catalogPath, isSampleCatalog, setSetupComplete]);
+
+  // The tour follows the real sample gallery and lasts only for this visit.
+  useEffect(() => {
+    if (!tourStep) return;
+    if (!isSampleCatalog || (tourStep === "edit" && editorItem)) setTourStep(null);
+    else if (tourStep === "view" && lightboxOpen) setTourStep("rate");
+  }, [tourStep, isSampleCatalog, lightboxOpen, editorItem]);
+
   async function handleCreateCatalog() {
     const created = await api.createCatalog();
     if (created) await workspace.switchCatalog(created);
@@ -976,7 +996,6 @@ export default function App() {
   // and makes it the current catalog; switchCatalog then resets renderer state
   // and follows the import main started. Reset deletes and rebuilds the same
   // catalog.
-  const isSampleCatalog = !!workspace.info?.isSampleCatalog;
   async function runSampleCatalogAction(action) {
     if (sampleBusy) return;
     setSampleBusy(true);
@@ -1191,8 +1210,15 @@ export default function App() {
   function applyRating(nextRating, { advance = false } = {}) {
     const targetIds = keyTargets();
     if (!targetIds.length) return;
-    void workspace.setAssetRating(targetIds, nextRating);
+    const saved = workspace.setAssetRating(targetIds, nextRating);
     if (advance) advanceAfter(targetIds);
+    // A sample may already have five stars. Count a successful rating even
+    // when it leaves the number of stars unchanged.
+    if (tourStep === "rate" && nextRating > 0) {
+      void saved.then((written) => {
+        if (written) setTourStep((step) => step === "rate" ? "edit" : step);
+      });
+    }
   }
 
   // flag: "pick" | "reject" | "none" (P / X / U).
@@ -1979,6 +2005,18 @@ export default function App() {
   return (
     <div className="noise-overlay h-full overflow-hidden bg-app text-text" onPointerDownCapture={handleDetailPointerDown}>
       {api.platform === "win32" ? <WindowTitleBar /> : null}
+      {showSetup ? (
+        <FirstRunSetup
+          samplePhotosDir={workspace.info.samplePhotosDir}
+          theme={workspace.theme}
+          setTheme={workspace.setTheme}
+          settingsOpen={settingsOpen}
+          onCreate={handleCreateCatalog}
+          onOpen={handleOpenCatalog}
+          onSample={handleOpenSampleCatalog}
+          onSkip={() => setSetupComplete(true)}
+        />
+      ) : (
       <div className="relative grid h-full min-w-0 overflow-hidden" style={layoutStyle} data-drawer={compact ? (drawerOpen ? "open" : "closed") : undefined}>
         {compact ? (
           <div className="compact-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={closeDrawer} />
@@ -2076,11 +2114,15 @@ export default function App() {
               onCreateOwn={handleCreateCatalog}
               onReset={handleResetSampleCatalog}
               busy={sampleBusy}
+              galleryReady={viewMode === "assets" && currentItems.length > 0}
+              step={tourStep}
+              setStep={setTourStep}
             />
           ) : null}
           {noCatalog ? (
             <WelcomeOverlay
               web={!!api.capabilities.web}
+              onSetup={() => setSetupComplete(false)}
               onCreate={handleCreateCatalog}
               onOpen={handleOpenCatalog}
               onHistory={showCatalogHistory}
@@ -2447,6 +2489,7 @@ export default function App() {
           />
         )}
       </div>
+      )}
 
       {/* Single bottom-right surface: running-job cards stacked above
           transient toasts — no overlap between the two. */}

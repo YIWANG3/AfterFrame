@@ -17,8 +17,9 @@ app settings are the default and do not need a repeated label:
 | Library | Assets, roots, tags, collections, annotations, jobs | Current Catalog | `.afcatalog/catalog.sqlite3` |
 | Library | Merge RAW+JPG with the same name (`raw_pairs`, docs/raw-jpg-pairing-plan.md) | Current Catalog | `app_settings` in `.afcatalog/catalog.sqlite3` |
 | People | Face embeddings, groups, index progress/model version | Current Catalog | `.afcatalog/catalog.sqlite3` |
-| General | Language | Global | app `settings.json` |
+| General | Language | Global | OS display language until a choice is saved in app `settings.json` |
 | General | Theme and panel widths | Global | renderer `localStorage` |
+| First launch | Setup in progress or complete | Global | renderer `localStorage` (`afterframe.pref.setup.complete`) |
 | Keyboard Shortcuts | Rebound keys (overrides of `shared/shortcuts.mjs`'s defaults; the native menu's accelerators follow) | Global | `shortcuts` in app `settings.json` (web: `afterframe.shortcuts` in `localStorage`); in `.afsettings` under General |
 | Keyboard Shortcuts | Tag shortcuts for selected photos and the lightbox (desktop) | Current Catalog | `tag_shortcuts` in `app_settings` in `.afcatalog/catalog.sqlite3` |
 | AI Annotation | Provider list, active provider, behavior | Global | app `settings.json` |
@@ -29,6 +30,23 @@ app settings are the default and do not need a repeated label:
 | Library | Depth, sticker, and video-proxy caches | Global | app support directories |
 | Library | LUT library (imported .cube copies) and the LUT folders read in place | Global | `afterframe/luts/` in app support, `lutFolders` in app `settings.json`, header cache and Log marks in `afterframe/luts-index.json` |
 | Integrations | Detected external editors | Global | detected at runtime |
+
+## First launch
+
+On each desktop launch, an explicit language choice takes priority. Otherwise,
+AfterFrame uses the system's first preferred language. Chinese variants use
+Simplified Chinese. English and unsupported languages use English. Selecting
+the detected language in setup also saves it as a preference.
+
+The setup screen uses the same language, appearance and HD preview preferences
+as Settings. Opening a catalog or skipping setup completes it. Closing the app
+partway through resumes setup on next launch.
+The completion flag applies across app versions. Profiles with settings from
+an earlier version skip setup even if their last catalog is offline.
+
+Choosing the sample library during setup starts a short tour. The tour can be
+replayed from the sample banner and ends when the user leaves that library.
+Tour progress stays in memory.
 
 ## Tag shortcuts
 

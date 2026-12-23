@@ -1013,6 +1013,15 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 /* ───────── 12 · 灯箱控件:Clear(媒体之上) ───────── */
 .bg-black\/42, .bg-black\/60.p-1 { background: rgba(20,20,23,.35); backdrop-filter: blur(14px) saturate(1.4); }
 
+/* The setup screen replaces the draggable sidebar and toolbar on first launch. */
+html.electron:not(.fs):not(.platform-win32) .first-run::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: calc(40 * var(--pt));
+  -webkit-app-region: drag; z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .setup-photos > img + img { animation: app-edge-in 700ms ease-in-out; }
+}
+
 /* Catalog actions: the welcome page and sample prompt share one button family. */
 .catalog-actions .catalog-action {
   height: 32px; gap: 6px; border: 0; border-radius: 10px;
@@ -1023,7 +1032,11 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
 /* The sample notice shares the bottom status surface; only layout is local. */
 .sample-catalog-dock { container: sample-banner / inline-size; }
 @container sample-banner (max-width: 760px) {
-  .sample-catalog-banner { flex-direction: column; align-items: stretch; gap: 8px; width: 100%; max-width: 500px; }
+  .sample-catalog-controls { flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
+}
+@container sample-banner (max-width: 440px) {
+  .sample-tour { flex-direction: column; align-items: stretch; gap: 6px; }
+  .sample-tour > :last-child { justify-content: flex-end; }
 }
 
 /* Discover shares the gallery toolbar's top inset and floating material. */

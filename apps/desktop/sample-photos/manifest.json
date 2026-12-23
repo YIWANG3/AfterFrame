@@ -37,7 +37,15 @@
   },
   "sample-04.jpg": {
     "width": 2400,
-    "height": 1594
+    "height": 1641,
+    "camera_make": "Hasselblad",
+    "camera_model": "CFV 100C/907X",
+    "lens_model": "XCD 35-75@75",
+    "aperture": 5.6,
+    "shutter_speed": 23,
+    "iso": 400,
+    "focal_length": 75,
+    "capture_time": "2025-04-21T12:34:46"
   },
   "sample-05.jpg": {
     "width": 2400,

@@ -5,6 +5,7 @@ import JobDock from "./JobDock";
 import SampleCatalogBanner from "./SampleCatalogBanner";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key) => key }) }));
+vi.mock("../shortcuts/store", () => ({ useShortcuts: () => {}, shortcutLabel: () => "" }));
 
 describe("shared bottom floating surfaces", () => {
   it("uses the same surface for every job kind, including future kinds", () => {
@@ -27,5 +28,12 @@ describe("shared bottom floating surfaces", () => {
 
   it("uses the shared surface for the bottom-center sample notice", () => {
     expect(renderToStaticMarkup(<SampleCatalogBanner />)).toContain("floating-status-card sample-catalog-banner");
+  });
+
+  it("gives mouse instructions when a tour shortcut has been unbound", () => {
+    for (const step of ["rate", "edit"]) {
+      const html = renderToStaticMarkup(<SampleCatalogBanner galleryReady step={step} />);
+      expect(html).toContain(`tour.${step}.hint`);
+    }
   });
 });
