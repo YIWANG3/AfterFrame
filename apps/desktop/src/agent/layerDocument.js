@@ -9,9 +9,12 @@ import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lu
 import { walkNodes } from "../../shared/editDocument.mjs";
 import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
 import { isAnyBehind, mapPictures } from "../../shared/editRecipe.mjs";
+import { exifOf, logoImage, logoNeed, naturalSize } from "../components/editor/doc/bindings";
 import { createBlobStore } from "../components/editor/doc/blobStore";
 import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
 import { lutToLegacy } from "../components/editor/doc/legacy";
+import { isShownIn, leavesOn } from "../components/editor/doc/nodeTree";
+import { logoRefOfPicture, pictureFromLegacy } from "../components/editor/doc/pictures";
 import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
 import { layerDrawer } from "../components/editor/render/drawLayers";
 import { previewContent } from "../components/editor/render/renderContent";
@@ -105,15 +108,46 @@ async function previewOf(picture, photo, size) {
   }
 }
 
+// A camera's logo beside the photo is found when it is laid out (doc/layout.js withLogo); one on
+// the photo is a picture, of the logo of the camera that took the photo it was put on. Drawn on
+// another photo it is the logo of the camera that took this one, as high, with its middle where it
+// was and in the colour it is asked for in; one this camera has none for is hidden, as there is
+// nothing of it beside the photo. All stay as they are where the camera is the same, or the photo
+// does not say. `madeOn`: the EXIF of the other photo; pictures: what is loaded, by its path.
+// → { doc, without }: the ids of those there is none for, which were to be seen
+function withThisCamerasLogos(doc, { env, madeOn, pictures, blobs }) {
+  const { sid } = photoOf(doc).source;
+  const without = [];
+  if (!env.registry || !exifOf(env, sid).make) return { doc, without };
+  const logos = leavesOn(doc, "photo").filter(({ source }) => source?.kind === "brand-logo");
+  const own = logos.reduce((next, { id, pixels, scale, ...node }) => {
+    const ref = logoRefOfPicture(node);
+    const need = logoNeed(ref, env, sid);
+    const image = logoImage(need, env);
+    const [natural, was] = [image, pictures.get(pixels.path)].map(naturalSize);
+    const wider = natural && (natural.w * was.h) / (natural.h * was.w);
+    // Of a camera nobody knows by now, it is told by its shape.
+    const isSame = madeOn.make ? need?.key === logoNeed(ref, { ...env, exif: { [sid]: madeOn } }, sid)?.key : Math.abs(wider - 1) < 0.01;
+    if (isSame) return next;
+    if (!natural) {
+      if (isShownIn(doc, id)) without.push(id);
+      return setNodeFields(next, id, { visible: false });
+    }
+    return setNodeFields(next, id, { pixels: pictureFromLegacy({ stickerPath: image.src }, blobs).source, natural, scale: scale * wider });
+  }, doc);
+  return { doc: own, without };
+}
+
 /**
  * A document made ready to be saved on a photo: all it is drawn with has come, and nothing is
  * written. Throws where something of it can't be had.
  * @param {object} doc  a sound one of one photo, each of its pictures with its path
  * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, source, version,
- *   neutral, derivedFrom, exifItem, savePath, quality, needsDepth }. exifItem: the photo's
- *   { image_metadata, raw_metadata }, for the words of a frame; needsDepth: false where a
- *   layer behind the subject may be drawn in front of it for want of the depth; the others as
- *   saveRecipe's and savedRecipe.js have them
+ *   neutral, derivedFrom, exifItem, madeOnExif, savePath, quality, needsDepth }. exifItem: the
+ *   photo's { image_metadata, raw_metadata }, for the words of a frame; madeOnExif: likewise,
+ *   of the photo the document was made on where that is another, for its camera's logo;
+ *   needsDepth: false where a layer behind the subject may be drawn in front of it for want of
+ *   the depth; the others as saveRecipe's and savedRecipe.js have them
  * @param {object} context
  *   picture: pixelPath's picture, loaded; loadImage(path) → Promise of a picture, or throws
  *   profile, logos: the watermark profile and loadLogoRegistry()'s; limit: frameEnv.settle's
@@ -121,9 +155,9 @@ async function previewOf(picture, photo, size) {
  *   save() → saveDocument's
  */
 export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
-  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, savePath, quality, needsDepth = true } = payload;
+  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, madeOnExif, savePath, quality, needsDepth = true } = payload;
   const { width: w, height: h } = getSourceDimensions(picture);
-  const own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
+  let own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
   const photo = photoOf(own);
   const { sid } = photo.source;
   // Each picture once before it is laid out: there, one that fails counts as come.
@@ -138,11 +172,17 @@ export async function readyToSave(doc, payload, { picture, loadImage, profile = 
       sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut,
       load: loadersWith(pictures, { logos, blobs }),
     });
-    const layout = await frame.settle(own, limit ? { limit } : undefined);
+    const settled = () => frame.settle(own, limit ? { limit } : undefined);
+    let layout = await settled();
+    let without = [];
+    if (madeOnExif) {
+      ({ doc: own, without } = withThisCamerasLogos(own, { env: frame.env, madeOn: exifFromItem(madeOnExif), pictures, blobs }));
+      layout = await settled();
+    }
     const { measure, pictureSize } = frame.env;
     return {
       doc: own,
-      unseen: unseenIn(own, layout),
+      unseen: [...unseenIn(own, layout), ...without.map((id) => ({ id, why: "noLogo" }))],
       save: () => saveDocument(own, {
         layout,
         sources: { [sid]: { picture, pixelPath, version: null } },

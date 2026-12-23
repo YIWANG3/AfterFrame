@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, openTool, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -39,7 +39,11 @@ test.beforeAll(async () => {
     IFD0: { Make: "Canon", Model: "Canon EOS R6m2" },
     IFD2: { LensModel: "RF50mm F1.8 STM", FNumber: "28/10", ExposureTime: "1/250", ISOSpeedRatings: "400", FocalLength: "50/1" },
   }).jpeg({ quality: 95 }).toFile(inDir("photo.jpg"));
-  await sharp(gradient).jpeg({ quality: 95 }).toFile(inDir("scan.jpg")); // no camera took this one
+  // The same picture, taken by other cameras, and by none.
+  for (const [name, Make, Model] of [["canon.jpg", "Canon", "Canon EOS R5"], ["sony.jpg", "SONY", "ILCE-7M4"], ["acme.jpg", "Acme Optics", "Acme One"]]) {
+    await sharp(gradient).withExif({ IFD0: { Make, Model } }).jpeg({ quality: 95 }).toFile(inDir(name));
+  }
+  await sharp(gradient).jpeg({ quality: 95 }).toFile(inDir("scan.jpg"));
   expect((await importAndWait(ctx.mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
 });
 test.afterAll(() => closeApp(ctx?.app, ctx?.userDataDir));
@@ -267,6 +271,60 @@ test("a group an agent makes is stored, read back and changed as a layer is, and
   await call("saveAs", inDir("half.jpg"));
   await closeEditor(ctx.window);
   expect(await apart(half.path, inDir("half.jpg"))).toBeLessThan(0.05);
+});
+
+test("a camera's logo on the photo is, where an agent draws the recipe on a photo of another camera, that one's, as beside the photo; on one of the same camera, or of none, it is drawn as it was", async () => {
+  test.setTimeout(120_000);
+  // In the margin, where there is nothing else: the one is laid out there, the other is on the photo.
+  const logoOn = async (name, side) => {
+    const doc = await savedWith(name, [], async () => {
+      await openTool(page(), "frame");
+      await page().locator('[data-editor-panel="frame"] [data-place-camera-logo]').first().click();
+      await expect.poll(async () => (await rendered()).layers.filter(({ logoRef }) => logoRef)).toHaveLength(1);
+      if (side === "photo") await call("attachLayers", (await rendered()).layers.map(({ id }) => id));
+    });
+    const [node] = side === "photo" ? nodeIn(doc, "photo").children : doc.artboards[0].children.slice(1);
+    expect(node.source.kind).toBe("brand-logo");
+    return node;
+  };
+  // What is in the margin of a file: its middle, and the mark itself at one size.
+  const inkOf = async (file) => {
+    const margin = await sharp(file).extract({ left: 0, top: 830, width: 1200, height: 200 }).png().toBuffer();
+    const { data, info } = await sharp(margin).trim({ background: "#ffffff", threshold: 60 }).png().toBuffer({ resolveWithObject: true });
+    return { x: info.width / 2 - info.trimOffsetLeft, y: info.height / 2 - info.trimOffsetTop, mark: await fileRaw(data, 200, 50) };
+  };
+  const drawnOn = async (photo, name) => {
+    const { recipe } = await tool("get_edit_recipe", { asset_id: await assetOf(inDir(name)) });
+    const made = await tool("edit_asset", { asset_id: await assetOf(inDir(photo)), recipe });
+    return { ...made, doc: recipeOf(made.new_asset_id).doc };
+  };
+  await logoOn("beside.jpg", "board");
+  const logo = await logoOn("attached.jpg", "photo");
+
+  // The very file of its own photo, on another of the same camera.
+  const own = await drawnOn("photo.jpg", "attached.jpg");
+  const canon = await drawnOn("canon.jpg", "attached.jpg");
+  const pixelsOf = (file) => sharp(file).raw().toBuffer();
+  expect((await pixelsOf(canon.path)).equals(await pixelsOf(own.path))).toBe(true);
+  expect(await apart(own.path, inDir("attached.jpg"))).toBeLessThan(0.05);
+  const scan = await drawnOn("scan.jpg", "attached.jpg");
+  expect((await pixelsOf(scan.path)).equals(await pixelsOf(own.path))).toBe(true);
+
+  // Sony's: the one beside the photo there, as high as Canon's was and about the same middle.
+  const sony = await drawnOn("sony.jpg", "attached.jpg");
+  expect(sony.note).toBeUndefined();
+  const { natural, scale, anchor, rotation, tint } = nodeIn(sony.doc, logo.id);
+  expect({ anchor, rotation, tint }).toEqual({ anchor: logo.anchor, rotation: logo.rotation, tint: logo.tint });
+  expect(scale * (natural.h / natural.w), "its height").toBeCloseTo(logo.scale * (logo.natural.h / logo.natural.w), 9);
+  const [was, now, beside] = await Promise.all([own.path, sony.path, (await drawnOn("sony.jpg", "beside.jpg")).path].map(inkOf));
+  for (const side of ["x", "y"]) expect(Math.abs(now[side] - was[side]), `its middle, ${side}`).toBeLessThan(3);
+  expect(gridDiff(now.mark, was.mark).mean).toBeGreaterThan(20);
+  expect(gridDiff(now.mark, beside.mark).mean).toBeLessThan(10);
+
+  // Of a camera there is no logo of, there is none, there as beside the photo, and that is said.
+  const acme = await drawnOn("acme.jpg", "attached.jpg");
+  expect(acme.note).toBe(`Nothing is seen of layer "${logo.id}": the photo's camera has no logo.`);
+  expect(await apart(acme.path, (await drawnOn("acme.jpg", "beside.jpg")).path)).toBeLessThan(0.05);
 });
 
 test("a frame, a wash and a group that cuts off are refused in a group, with where that is, and nothing is written", async () => {
