@@ -67,19 +67,8 @@ describe("the RAW and other versions of the photo", () => {
     return answer;
   };
 
-  it("the render comes with a LUT too, the tool open or not, and a RAW without one is left as it is", () => {
-    const host = mount({ hasLut: false });
-    expect(isAsked()).toBe(false);
-    host.render({ hasLut: true });
-    expect(isAsked()).toBe(true);
-    expect(host.result).toMatchObject({ rendering: true, base: "rendering", sourceOverride: null });
-    render = NEUTRAL;
-    host.render({ hasLut: false }); // the LUT undone: the picture stays
-    expect(host.result).toMatchObject({ rendering: false, base: "apple", sourceOverride: NEUTRAL.path, version: "v" });
-  });
-
   it("another version of the photo is graded as it is: nothing is asked for, nor put in its place", () => {
-    for (const asks of [{ active: true }, { hasLut: true }, { neutral: true }]) {
+    for (const asks of [{ active: true }, { neutral: true }]) {
       const host = mount({ onOriginal: false, ...asks });
       expect(isAsked()).toBe(false);
       expect(host.result).toMatchObject({ sourceOverride: null, version: null, rendering: false, base: null });
@@ -98,15 +87,15 @@ describe("the RAW and other versions of the photo", () => {
     expect(pathOf(host)).toBe(NEUTRAL.path);
   });
 
-  it("a render under way goes on while another version is on screen", () => {
-    const host = mount({ active: true });
+  it.each([["the tool", { active: true }], ["an edit saved on it", { neutral: true }]])("is asked for once by %s: it goes on while another version is on screen", (_, asks) => {
+    const host = mount(asks);
     host.render({ onOriginal: false, active: false });
     expect(isAsked()).toBe(true);
     expect(host.result.rendering).toBe(false);
   });
 
   it("can be asked for before the RAW is gone back to", async () => {
-    const host = mount({ onOriginal: false, hasLut: true });
+    const host = mount({ onOriginal: false });
     const prepared = host.result.prepare();
     expect(isAsked()).toBe(true);
     expect(await answerOf(prepared)).toBe("none yet");
@@ -116,7 +105,7 @@ describe("the RAW and other versions of the photo", () => {
     expect(await answerOf(prepared)).toBe(NEUTRAL);
     expect(await answerOf(host.result.prepare())).toBe(NEUTRAL); // there from then on
     host.render({ onOriginal: true });
-    expect(pathOf(host)).toBe(NEUTRAL.path);
+    expect(host.result).toMatchObject({ rendering: false, base: "apple", sourceOverride: NEUTRAL.path, version: "v" });
   });
 
   it("says there is none where it fails, and for what is not a RAW or can't be graded", async () => {

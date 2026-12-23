@@ -1,17 +1,16 @@
 // What the LUT tool grades when the photo is a RAW (docs/lut-plan.md, RAW):
 // Apple's rendering of it, never the camera's embedded JPEG. Once the tool is
-// opened on a RAW, or a RAW that has a LUT is what is edited, the picture swaps
-// to that render for the rest of the session — edits, layers and history stay.
-// An edit that was saved on that render has it from the start (`neutral`), the
-// tool open or not: the same file and its original are two openings, and only
-// one of them asks for it.
+// opened on a RAW, the picture swaps to that render for the rest of the
+// session — edits, layers and history stay. An edit that was saved on that
+// render has it from the start (`neutral`), the tool open or not: the same
+// file and its original are two openings, and only one of them asks for it.
 //
 // That is about the RAW itself. While another version of the photo is what is
 // edited (`onOriginal` false: an AI repaint, a flattened copy), a LUT grades that
 // one's own pixels: nothing here is asked for, or in place of it. A render under
-// way goes on, for when the RAW is gone back to.
-//
-// `hasLut`: whether the edit has a LUT.
+// way goes on, for when the RAW is gone back to. A LUT put on the other version
+// comes along then, and the tool was never open on the RAW: whoever goes back
+// asks for the render first (`prepare`).
 //
 // Returns:
 //   sourceOverride  the render's path once made, for the editor to show in
@@ -26,12 +25,13 @@
 //                   null when the LUT tool does not apply to this photo
 //   prepare()       → Promise of the render, before the RAW is gone back to under a
 //                   LUT (or was edited on it): { path, version }, null where there
-//                   is none to be had, or the photo is closed first. Never rejects
+//                   is none to be had, or the photo is closed first. Never rejects.
+//                   From then on the RAW is shown on it, as with the tool
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNeutralRawRender } from "../../../src/hooks/useRawEditSource";
 
-export function useLutSource({ open, opening, active, item, isRaw, available, neutral = false, onOriginal = true, hasLut = false }) {
+export function useLutSource({ open, opening, active, item, isRaw, available, neutral = false, onOriginal = true }) {
   // Per opening (keyed, so the first render of the next one is already clean).
   const [neutralOf, setNeutralOf] = useState(null);
   const applies = isRaw && available;
@@ -40,10 +40,10 @@ export function useLutSource({ open, opening, active, item, isRaw, available, ne
   useEffect(() => {
     if (!open) {
       setNeutralOf(null);
-    } else if (applies && onOriginal && (active || hasLut)) {
+    } else if ((active || neutral) && applies && onOriginal) {
       setNeutralOf(opening);
     }
-  }, [open, active, applies, opening, onOriginal, hasLut]);
+  }, [open, active, neutral, applies, opening, onOriginal]);
 
   const latest = useRef(null);
   latest.current = { canAsk: open && applies, opening, neutralWanted, neutralRaw };
