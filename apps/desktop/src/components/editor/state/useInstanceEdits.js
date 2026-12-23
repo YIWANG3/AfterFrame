@@ -9,10 +9,10 @@ import {
   componentOf, deletedElementsOf, detachableOf, detachElement, frameOf, restoreAll, restoreElement,
 } from "../doc/frameCommands";
 import { kindOf } from "../doc/layerCommands";
-import { resolveArtboard } from "../doc/layout";
 import { FRAME_ID } from "../doc/legacy";
 import { changesOf, isChanged } from "../doc/overrides";
 import { elementKeys } from "../doc/resolveInstance";
+import { layOutColoured } from "../doc/transition";
 
 const ELEMENT = `${FRAME_ID}/`;
 
@@ -67,14 +67,12 @@ export function useInstanceEdits({ doc, layout, editRef, envRef, blobs, command,
   function detach(key) {
     const now = editRef.current.doc;
     const env = envRef.current;
-    // Laid out without the colours the app gives it on this background: the node starts
-    // from the template's own.
-    const laidOut = env && resolveArtboard(now, env);
-    if (!laidOut || !detachableOf(now, laidOut, key).ok) return false;
+    const seen = env && layOutColoured(now, env);
+    if (!seen || !detachableOf(now, seen, key).ok) return false;
     const id = detachedIdOf(now, key);
     framed((live) => {
-      const at = live === now ? laidOut : resolveArtboard(live, env);
-      return detachableOf(live, at, key).ok && !isTaken(live, id) ? detachElement(live, key, { layout: at, id, blobs }) : live;
+      const at = live === now ? seen : layOutColoured(live, env);
+      return detachableOf(live, at, key).ok && !isTaken(live, id) ? detachElement(live, key, { env, seen: at, id, blobs }) : live;
     });
     setSelectedIds(new Set([id]));
     return true;

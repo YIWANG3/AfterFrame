@@ -931,7 +931,7 @@ function operations(chance, sides) {
         id = `detached-${(sides.detachedIds += 1)}`;
       } while (isTaken(doc, id));
       sides.touched = new Set([`${frame.id}/${key}`]);
-      history.command((now) => detachElement(now, key, { layout: resolveArtboard(now, env), id, blobs: history.blobs }));
+      history.command((now) => detachElement(now, key, { env, seen: layOutColoured(now, env), id, blobs: history.blobs }));
       const { doc: after } = history.live;
       if (!frameOf(after).detached.includes(key) || !isTaken(after, id)) throw new Error(`${key} is not detached as ${id}`);
     },

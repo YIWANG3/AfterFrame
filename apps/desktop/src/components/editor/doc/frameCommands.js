@@ -15,6 +15,8 @@ import { templateLayoutUnit } from "../render/frameRender";
 import { pinsAt } from "./boxes";
 import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
+import { keepColors } from "./frameColors";
+import { resolveArtboard } from "./layout";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
@@ -382,46 +384,55 @@ function picturePixels(part, blobs) {
   return { pixels: (blobs ? pictureFromLegacy(saved, blobs) : pictureFromTemplate(saved)).pixels };
 }
 
+// An element of `frame` as a node of the user's own: with its words, look, binding and
+// picture, and its `place` where it has one. A text's `autoColor` is the part's: false where
+// the template's colour is for the photo's pixels, or the user chose one (resolveInstance
+// withOverride). So it is of a camera's logo they chose a colour for.
+function nodeOfPart(part, frame, { id, blobs }) {
+  const fields = Object.fromEntries(Object.entries(part).filter(([field]) => !RESOLVED_ONLY.includes(field)));
+  const isTinted = part.source?.kind === "brand-logo" && !!frame.overrides[part.element]?.tint;
+  const make = part.type === "text" ? createTextLayer : createImageLayer;
+  return make({ ...fields, ...picturePixels(part, blobs), ...(isTinted ? { autoColor: false } : null), id });
+}
+
 /**
  * An element made a node of the user's own, where it is and as it is drawn, in place of
  * the template's: one on the artboard goes right over the instance, pinned to the edges it
  * is nearest; one on the photo is attached to it, under what the user attached. Its words,
  * look, binding and picture go with it, and a text in a margin goes on taking its colour
- * from the background, unless one was chosen for it. Its key is the instance's `detached`:
- * the template no longer has it, whatever is restored. What detachableOf says cannot be
- * detached throws.
+ * from the background, unless one was chosen for it or it would not be the one it has now
+ * (frameColors.keepColors). Its key is the instance's `detached`: the template no longer has
+ * it, whatever is restored. What detachableOf says cannot be detached throws.
  * @param {object} options
- *   layout: resolveArtboard's, without the app's colours (frameColors.withColors), which
- *     are of the background there is now: the node is to start from the template's own
+ *   env: resolveArtboard's; seen: the layout of `doc` with it, with the app's colours
+ *     (frameColors.withColors), which are of the background there is now: the node starts
+ *     from the template's own, and has one of them only where it would not be given it
  *   id: the node's, its own: not a template's ("frame/…")
  *   blobs: the document's pixels (blobStore), for a logo of the user's; may be left out
  */
-export function detachElement(doc, key, { layout, id, blobs = null }) {
-  if (layout?.colors) throw new RangeError("The layout to detach from is without the app's colours");
+export function detachElement(doc, key, { env, seen, id, blobs = null }) {
+  const layout = resolveArtboard(doc, env);
   const { ok, reason } = detachableOf(doc, layout, key);
   if (!ok) throw new RangeError(`Not an element to detach (${reason}): ${key}`);
   if (!isSoundId(id) || isFramesId(id) || isTaken(doc, id)) throw new RangeError(`Not an id of its own: ${id}`);
   const frame = frameOf(doc);
   const part = layout.resolved[frame.id].find(({ element }) => element === key);
-  // Its `autoColor` is the part's: false where the template's colour is chosen for the photo's
-  // pixels, or the user chose one (resolveInstance withOverride), as frameColors gives none then.
-  const own = { ...Object.fromEntries(Object.entries(part).filter(([field]) => !RESOLVED_ONLY.includes(field))), ...picturePixels(part, blobs) };
-  const make = part.type === "text" ? createTextLayer : createImageLayer;
+  const node = nodeOfPart(part, frame, { id, blobs });
   let out;
   if (part.place) {
     const box = layout.boxes[part.id];
     const [x, y] = affine.apply(box.matrix, [0.5, 0.5]);
     const [a, c, , b, d] = box.matrix;
     const place = pinsAt({ x, y }, { w: Math.hypot(a, b), h: Math.hypot(c, d) }, part.rotation ?? 0, { x: 0, y: 0, ...layout.size });
-    const node = make({ ...own, id, place });
     const { children } = boardOf(doc);
     const at = children.indexOf(frame) + 1;
-    out = setBoardChildren(doc, [...children.slice(0, at), node, ...children.slice(at)]);
+    out = setBoardChildren(doc, [...children.slice(0, at), { ...node, place }, ...children.slice(at)]);
   } else {
-    out = addAttached(doc, { layerId: photoOf(doc).id, node: make({ ...own, id }), index: 0 });
+    out = addAttached(doc, { layerId: photoOf(doc).id, node, index: 0 });
   }
   const detached = [...(frame.detached ?? []), key];
-  return setNodeFields(setOverride(out, key, null), frame.id, { detached });
+  const alone = setNodeFields(setOverride(out, key, null), frame.id, { detached });
+  return keepColors(alone, new Map([[part.id, id]]), seen, env);
 }
 
 // ── What is the user's own on the artboard ───────────────────────────────────

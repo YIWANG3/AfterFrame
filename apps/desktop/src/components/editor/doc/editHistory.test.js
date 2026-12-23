@@ -19,7 +19,7 @@ import { createEditHistory, sameView } from "./editHistory";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
 import { setSliceAspect, setSliceCount, setSliceRegion } from "./slices";
 import { convertNode, placeOnBoard, placeOnPhoto, putConverted } from "./sides";
-import { createTransition } from "./transition";
+import { createTransition, layOutColoured } from "./transition";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
 const S1 = { w: 6048, h: 4024 };
@@ -523,7 +523,7 @@ describe("U2's commands", () => {
   it.each([
     ["restoreElement", framed, (doc) => restoreElement(doc, "model")],
     ["restoreAll", framed, restoreAll],
-    ["detachElement", framed, (doc) => detachElement(doc, "lens", { layout: layoutOf(doc), id: "mine" })],
+    ["detachElement", framed, (doc) => detachElement(doc, "lens", { env: ENV, seen: layOutColoured(doc, ENV), id: "mine" })],
     ["rotateArtboard", () => {}, (doc) => rotateArtboard(doc, layoutOf(doc))],
     ["setExportScale", () => {}, (doc) => setExportScale(doc, { mode: "long-edge", px: 2048 })],
     ["setOcclusion", () => {}, (doc) => setOcclusion(doc, "a", 0.4)],

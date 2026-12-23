@@ -4,12 +4,16 @@
 //
 // They start from the colour the template, or the node, has. One the user chose stays,
 // and a text of their own says whether its colour is the app's to give (`autoColor`). A
-// camera's logo says it only where it is not: false, of one that was on the photo (sides.js).
+// camera's logo says it only where it is not: false, of one that was on the photo (sides.js)
+// or was a template's in a colour of its own (keepColors, frameCommands.detachElement).
 
-import { BUILTIN_FRAME_FORMAT, walkNodes } from "../../../../shared/editDocument.mjs";
+import { BUILTIN_FRAME_FORMAT, valueEquals, walkNodes } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { backgroundLightness, readableLogoColor, readableTextColor } from "../logoPlacement";
 import { logoImage, logoNeed } from "./bindings";
+import { setNodeFields } from "./commands";
+import { resolveArtboard } from "./layout";
+import { placeIn } from "./nodeTree";
 import { logoRefOfPicture } from "./pictures";
 import { isOverPhoto } from "./resolveInstance";
 
@@ -83,6 +87,35 @@ export function withColors(doc, layout, env) {
     if (given) colors[node.id] = given;
   });
   return { ...layout, resolved, colors };
+}
+
+/**
+ * A document in which elements of a template were made nodes of the user's own, each in the
+ * colours it was seen in. A template has what the app gives by rules of its own (withColors:
+ * a line in a margin moved onto the photo, a colour the user chose), and a node of the user's
+ * by theirs. Where the two come to the same, on this background, the app goes on giving it,
+ * on another one too; where they do not, the colour it was seen in is the node's from here on.
+ * @param {object} doc  with the nodes in it
+ * @param {Map<string, string>} made  the ids of the elements ("frame/model") and of what each became
+ * @param {object} seen  withColors' of the document before that, with `env`
+ * @param {object} env  what `doc` is laid out with
+ */
+export function keepColors(doc, made, seen, env) {
+  const { colors } = withColors(doc, resolveArtboard(doc, env), env);
+  const shown = new Map(Object.values(seen.resolved).flat().map((part) => [part.id, part]));
+  let out = doc;
+  for (const [elementId, id] of made) {
+    const { node } = placeIn(doc, id);
+    const was = colorsOf(shown.get(elementId));
+    if (!valueEquals(was, colorsOf({ ...node, ...colors[id] }))) out = setNodeFields(out, id, { ...was, autoColor: false });
+  }
+  return out;
+}
+
+// The fields the app gives a colour in.
+function colorsOf({ type, fillColor, shadowColor, tint }) {
+  if (type === "text") return { fillColor, shadowColor };
+  return type === "image" ? { tint } : {};
 }
 
 function textColors({ fillColor, shadow }, light, override) {
