@@ -22,7 +22,7 @@ import { changesOfFrame, componentOfFrame } from "./legacyFrame";
 import {
   DEPTH_MASK_ID, attachedFromLegacy, boardOf, isBehindSubject, isOfFrame, isOnPhoto, legacyFromNode, placedFromLegacy,
 } from "./legacyLayers";
-import { groupsAround, shownLeaves } from "./nodeTree";
+import { fadedBy, groupsAround, shownLeaves } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { isWholeCrop } from "./slices";
 
@@ -167,20 +167,10 @@ function layersOfArtboard(doc, photo, frames, layout, blobs) {
   const attached = shownLeaves(photo.children).map((node) => legacyFromNode(node, frames, layout ?? { texts: {}, logos: {} }, { blobs }));
   const mockup = others.map(({ params }) => params?.mockup).findLast(Boolean) ?? null;
   const withRole = rolesOf(doc, others, layout);
-  const layers = [...onPhoto.map(withRole), ...attached, ...onBoard.map(withRole)].map((layer) => outOfGroups(layer, groupsAround(doc, layer.id)));
+  // v1 has no groups: a layer in some is seen through as much as it is in them.
+  const outOfGroups = (layer) => groupsAround(doc, layer.id).reduce((left, { opacity }) => fadedBy(left, opacity), layer);
+  const layers = [...onPhoto.map(withRole), ...attached, ...onBoard.map(withRole)].map(outOfGroups);
   return { layers, mockup, scrim: null };
-}
-
-// A layer seen through as much as it is in these groups, a text's background with it, which is
-// drawn by an opacity of its own. Between nothing and 1 % it is 1, as an opacity is written.
-function outOfGroups(layer, groups) {
-  if (!groups.length) return layer;
-  const faded = (own) => {
-    const opacity = groups.reduce((left, group) => (left * group.opacity) / 100, own ?? 100);
-    return opacity > 0 ? Math.max(1, opacity) : 0;
-  };
-  const hasBackground = ["solid", "gradient"].includes(layer.bgMode);
-  return { ...layer, opacity: faded(layer.opacity), ...(hasBackground ? { bgOpacity: faded(layer.bgOpacity) } : null) };
 }
 
 // A v1 layer of the frame says so (fromPreset), and one of a template's elements which

@@ -5,7 +5,7 @@
 
 import { createGroup, isSoundId } from "../../../../shared/editDocument.mjs";
 import { isTaken } from "./commands";
-import { MAX_GROUP_DEPTH, gathered, groupDepthOf, placeIn, topmost, withChildren, withoutEmptyGroups } from "./nodeTree";
+import { MAX_GROUP_DEPTH, fadedBy, gathered, groupDepthOf, placeIn, topmost, withChildren, withoutEmptyGroups } from "./nodeTree";
 import { across } from "./reparent";
 import { canConvert, firstRefusal } from "./sides";
 
@@ -46,25 +46,10 @@ export function groupNodes(doc, ids, ctx, { id, name = null }) {
 /** Those of these that are groups. */
 export const groupsOf = (doc, ids) => [...new Set(ids)].filter((id) => placeIn(doc, id)?.node.type === "group");
 
-// A percentage of a percentage. Between nothing and 1 % it is 1, as setOpacity has it.
-function faded(own, by) {
-  const opacity = ((own ?? 100) * by) / 100;
-  return opacity > 0 ? Math.max(1, opacity) : 0;
-}
-
-const HAS_BACKGROUND = ["solid", "gradient"];
-
-// A node seen through as much as it was in its group, and hidden with it. A text's background
-// is drawn by an opacity of its own (layerRaster.drawTextBackground).
+// A node seen through as much as it was in its group, and hidden with it.
 function released(node, { opacity, visible }) {
-  const isHidden = visible === false && node.visible !== false;
-  if (!isHidden && opacity === 100) return node;
-  const hasBackground = node.type === "text" && HAS_BACKGROUND.includes(node.bgMode);
-  return {
-    ...node,
-    ...(isHidden ? { visible: false } : null),
-    ...(opacity === 100 ? null : { opacity: faded(node.opacity, opacity), ...(hasBackground ? { bgOpacity: faded(node.bgOpacity, opacity) } : null) }),
-  };
+  const seen = opacity === 100 ? node : fadedBy(node, opacity);
+  return visible === false && node.visible !== false ? { ...seen, visible: false } : seen;
 }
 
 /**
