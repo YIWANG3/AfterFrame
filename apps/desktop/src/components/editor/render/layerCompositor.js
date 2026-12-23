@@ -110,6 +110,9 @@ const bytesOf = (canvas) => (canvas ? canvas.width * canvas.height * 4 : 0);
 // as long as what is kept has room for it with what is seen.
 const NEAR = 256;
 const near = (v) => Math.round(v * 1e6) / 1e6;
+// A node's sizes can end in another digit once it is put on the photo or taken off it: it is
+// the same content, and a picture made again can come out filtered otherwise.
+const steady = (v) => (typeof v === "number" ? Math.round(v * 1e9) / 1e9 : v);
 // Past the cap (R5's C6): a stand-in's most, a side and in all (two canvases of half that with
 // glow or shadows: what is drawn in motion, and those alone); and the narrowest blur, px at
 // the stand-in's density, its glow and shadows are drawn from it with. The margins a piece is
@@ -308,7 +311,7 @@ export function createLayerCompositor({
   function contentOf(layer, but = null) {
     const sticker = layer.type === "sticker";
     const fields = sticker ? STICKER_KEY : TEXT_KEY;
-    return fields.map((field) => (field === but ? 0 : field === "stickerPath" ? pathId(layer.stickerPath) : layer[field] ?? null));
+    return fields.map((field) => (field === but ? 0 : field === "stickerPath" ? pathId(layer.stickerPath) : steady(layer[field]) ?? null));
   }
   const generationOf = (layer) => (layer.type === "sticker" ? generations.get(layer.stickerPath) ?? 0 : 0);
   function keyOf(layer, W) {

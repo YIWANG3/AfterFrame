@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { elementsOf, hookHost } from "../../testing/hookHost";
 import { photoOf } from "./doc/commands";
 import { createEditHistory } from "./doc/editHistory";
+import { groupNodes } from "./doc/groupCommands";
 import { deleteNodes, setShown } from "./doc/layerCommands";
 import { shownView } from "./doc/testing/shownView";
 import { addLayers, patchLayers } from "./layerEdits";
@@ -371,6 +372,14 @@ describe("the align bar and the opacity of several", () => {
 
   it("is with the inspector of none of them: what is typed there would be one's alone", () => {
     for (const selected of [["a", "b"], ["a", "h"]]) expect(panel(selected)(LayerInspector).layer, String(selected)).toBeNull();
+  });
+
+  it("so is it of a group and one layer, in the Frame tool as well", () => {
+    edits.command((doc) => groupNodes(doc, ["a", "h"], edits.contextOf(doc), { id: "g" }));
+    const inspected = (Panel, selected) => elementsOf(hookHost(Panel, {
+      ...panelWrites(), ...several(selected), layers: view.toDisplay(edits.layers), selectedIds: new Set(selected), onSelectionChange() {},
+    }).tree).find((el) => el.type === LayerInspector)?.props.layer?.id ?? null;
+    for (const Panel of [TextPanel, ArtboardInspector]) expect([["b"], ["g"], ["g", "b"]].map((ids) => inspected(Panel, ids)), Panel.name).toEqual(["b", null, null]);
   });
 });
 

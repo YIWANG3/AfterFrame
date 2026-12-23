@@ -1,4 +1,7 @@
-// Groups in the recipe an agent gives and gets back: stored, changed, drawn and refused.
+// Groups in the recipe an edit is stored with. The editor's own: saved, opened again from its
+// original and written over, where nothing of the picture is another too: layers put in a
+// group, or on the other side of the photo's edge, are a change to keep. And the one an agent
+// gives and gets back: stored, changed, drawn and refused.
 //
 // And a recipe from before there were any, opened as the edit it was: the one in
 // shared/fixtures/rc1-recipe.json was stored by the first build that stores any (main at
@@ -10,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, closeEditor, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
+const { launchApp, closeApp, openEditorOn, waitForEditor, closeEditor, dismissToasts, expectSoundDocument, mcpCall, callToolOk, importAndWait } = require("./helpers/app");
 const { fileRaw, gridDiff, writeGradient } = require("./helpers/parity");
 const { sqlite } = require("./helpers/sqlite");
 
@@ -48,6 +51,144 @@ async function apart(one, other) {
   const { width, height } = await sharp(one).metadata();
   return gridDiff(await fileRaw(one, width, height), await fileRaw(other, width, height)).mean;
 }
+
+// ── The editor's own ─────────────────────────────────────────────────────────
+
+const page = () => ctx.window;
+const press = (keys) => page().keyboard.press(keys);
+const bytesOf = (name) => fs.readFileSync(inDir(name));
+const rendered = async () => {
+  await call("waitForRender");
+  return call("getState");
+};
+// With the sizes a text of the editor's own always has: one put on the other side of the
+// photo's edge is given them, which would be a change of its own.
+const text = (id, over = {}) => ({
+  id, type: "text", text: id, fontFamily: "Inter", fontSize: 70, fontWeight: 600, tracking: 0, lineHeight: 1.2, textCase: "none", align: "center",
+  fillMode: "solid", fillColor: "#ffffff", fillOpacity: 100, opacity: 100, rotation: 0, zPosition: 1, x: 0.5, y: 0.5,
+  bgMode: "none", strokeEnabled: false, strokeColor: "#000000", strokeWidth: 0,
+  shadow: false, shadowX: 0, shadowY: 4, shadowBlur: 12, glow: false, glowBlur: 24, ...over,
+});
+const nodeIn = (doc, id) => {
+  const find = (node) => (node.id === id ? node : (node.children ?? []).map(find).find(Boolean));
+  return find(doc.artboards[0]);
+};
+const idsIn = (node) => node.children.map(({ id }) => id);
+// The artboard but for the panels' ratio, which is the last one picked where it has none.
+const contentsOf = ({ artboards: [board] }) => ({ ...board, slices: null });
+
+// These on the photo, and saved as `name` beside it.
+async function savedWith(name, layers, edit = async () => {}) {
+  await openEditorOn(page(), await rowOf(await assetOf(inDir("photo.jpg"))), "text");
+  await call("setPad", { bottom: 0.3 });
+  await call("setTestLayers", layers);
+  await edit();
+  await rendered();
+  const doc = await call("getDocument");
+  await call("saveAs", inDir(name));
+  await expectSoundDocument(page());
+  await closeEditor(page());
+  return doc;
+}
+// That file opened as the edit it is, on its original, with nothing to write over it.
+async function openAgain(name) {
+  await dismissToasts(page());
+  expect(await call("openEditor", await rowOf(await assetOf(inDir(name))), { from: "original" })).toEqual({ opened: true, editing: "original", reason: null });
+  await waitForEditor(page(), { preview: true });
+  await rendered();
+  await expect(overwriteButton()).toBeDisabled();
+  return call("getDocument");
+}
+const overwriteButton = () => page().locator("[data-layer='editor']").getByRole("button", { name: "Overwrite", exact: true });
+// Written over with what the edit is now. → the document its recipe has then
+async function overwrite(name) {
+  await dismissToasts(page());
+  await overwriteButton().click();
+  const question = page().locator("[data-layer='confirm']").getByRole("button", { name: "Overwrite" });
+  const saved = page().getByTestId("toast-card").filter({ hasText: /^Saved/ });
+  await expect(question.or(saved)).toBeVisible(); // asked once while the photo is open
+  if (await question.count()) await question.click();
+  await expect(saved).toHaveCount(1, { timeout: 30_000 });
+  await expect(overwriteButton()).toBeDisabled();
+  return recipeOf(await assetOf(inDir(name))).doc;
+}
+
+test("an edit with groups on the photo and beside it opens again from its original with all of them as they were, and is saved again to the byte", async () => {
+  test.setTimeout(120_000);
+  const layers = ["a", "b", "hidden", "c"].map((id, i) => text(id, { x: 0.35 + i * 0.1, y: 0.3 + i * 0.1 }));
+  const beside = ["x", "y"].map((id, i) => text(id, { fromPreset: true, x: 0.4 + i * 0.2, y: 1.15, fillColor: "#404040" }));
+  const doc = await savedWith("grouped.jpg", [...layers, ...beside], async () => {
+    const group = async (ids) => {
+      await call("groupLayers", ids);
+      return (await rendered()).selectedIds[0];
+    };
+    const inner = await group(["a", "b", "hidden"]);
+    const outer = await group([inner, "c"]);
+    const own = await group(["x", "y"]);
+    const now = await call("getDocument");
+    Object.assign(nodeIn(now, inner), { name: "Title", opacity: 60 });
+    Object.assign(nodeIn(now, outer), { name: "All of it", opacity: 80 });
+    Object.assign(nodeIn(now, own), { name: "Caption", locked: true });
+    nodeIn(now, "hidden").visible = false;
+    await call("loadDocument", now);
+  });
+  expect(idsIn(nodeIn(doc, "photo"))).toHaveLength(1);
+  expect(contentsOf(recipeOf(await assetOf(inDir("grouped.jpg"))).doc)).toEqual(contentsOf(doc));
+
+  expect(contentsOf(await openAgain("grouped.jpg"))).toEqual(contentsOf(doc));
+  await call("saveAs", inDir("grouped-again.jpg"));
+  await closeEditor(page());
+  expect(bytesOf("grouped-again.jpg").equals(bytesOf("grouped.jpg"))).toBe(true);
+});
+
+test("layers of an edit opened again put in a group, which changes nothing of the picture, are written over it: the group is there the next time", async () => {
+  test.setTimeout(120_000);
+  await savedWith("apart.jpg", [text("a", { y: 0.3 }), text("b", { y: 0.5 })]);
+  fs.copyFileSync(inDir("apart.jpg"), inDir("before.jpg"));
+  await openAgain("apart.jpg");
+  await call("selectLayers", ["a", "b"]);
+  await press("ControlOrMeta+g");
+  await expect.poll(async () => (await rendered()).historyIndex).toBe(1);
+  const [group] = (await rendered()).selectedIds;
+  await expect(overwriteButton()).toBeEnabled();
+  const now = await call("getDocument");
+  expect(idsIn(nodeIn(now, group))).toEqual(["a", "b"]);
+  expect(contentsOf(await overwrite("apart.jpg"))).toEqual(contentsOf(now));
+  expect(await apart(inDir("apart.jpg"), inDir("before.jpg")), "the picture").toBe(0);
+  await closeEditor(page());
+  expect(idsIn(nodeIn(await openAgain("apart.jpg"), "photo"))).toEqual([group]);
+  await closeEditor(page());
+});
+
+test("a layer of an edit opened again taken off the photo by its row's menu, or put on it, looks as it did and is written over it: the recipe has it on that side", async () => {
+  test.setTimeout(120_000);
+  await savedWith("sides.jpg", [text("on", { y: 0.4 }), text("beside", { y: 0.7, fromPreset: true })]);
+  fs.copyFileSync(inDir("sides.jpg"), inDir("before.jpg"));
+  await openAgain("sides.jpg");
+  await call("setLayersPanel", true);
+  const sides = (doc) => [idsIn(nodeIn(doc, "photo")), idsIn(doc.artboards[0])];
+  expect(sides(await call("getDocument"))).toEqual([["on"], ["photo", "beside"]]);
+  // Each leaves them in the order they are drawn in, which would be another picture.
+  for (const [id, key, after] of [
+    ["on", "detach", [[], ["photo", "on", "beside"]]],
+    ["on", "attach", [["on"], ["photo", "beside"]]],
+    ["beside", "attach", [["on", "beside"], ["photo"]]],
+  ]) {
+    await page().locator(`[data-testid="layers-panel"] [data-layer-row="${id}"]`).click({ button: "right" });
+    await page().getByTestId("layer-menu").locator(`[data-menu-item="${key}"]`).click();
+    await expect.poll(async () => sides(await call("getDocument")), { message: `${id}, ${key}` }).toEqual(after);
+    await rendered();
+    await expect(overwriteButton(), `${id}, ${key}`).toBeEnabled();
+    expect(sides(await overwrite("sides.jpg")), `${id}, ${key}, stored`).toEqual(after);
+    expect(await apart(inDir("sides.jpg"), inDir("before.jpg")), `${id}, ${key}, the picture`).toBeLessThan(0.05);
+  }
+  await expectSoundDocument(page());
+  await closeEditor(page());
+  expect(sides(await openAgain("sides.jpg"))).toEqual([["on", "beside"], ["photo"]]);
+  await closeEditor(page());
+});
+
+// ── An agent's ───────────────────────────────────────────────────────────────
 
 test("a group an agent makes is stored, read back and changed as a layer is, and drawn as the editor draws it", async () => {
   test.setTimeout(120_000);

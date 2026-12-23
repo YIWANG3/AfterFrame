@@ -113,9 +113,10 @@ export default function ArtboardInspector({
   onCanvasMockup,
 }) {
   const { t } = useTranslation("editor");
-  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
+  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden. A
+  // group is no layer here, but one selected with it is not alone: they have what several have.
   const selected = [...selectedIds].map(layerOf).filter(Boolean);
-  const current = selected.length === 1 ? selected[0] : null;
+  const current = selected.length === 1 && !align && !opacity ? selected[0] : null;
   const inspected = isTextLayer(current) || isStickerLayer(current) || isOverlayLayer(current) ? current : null;
   useRememberTextStyle(current, isAttached, styleBasis);
 

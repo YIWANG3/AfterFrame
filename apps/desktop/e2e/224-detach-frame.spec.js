@@ -109,6 +109,8 @@ async function pictures() {
   await rendered();
   await expect.poll(async () => (await call("getPlanCanvas")).settled, { timeout: 10_000 }).toBe(true);
   expect((await call("getPlanCanvas")).failed, "the plan").toBeFalsy();
+  // What the page has now is on the screen: the outline of what was selected can still be.
+  await window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
   const shot = await readRaw(await captureElement(ctx.app, window(), viewport()));
   const { width } = await viewport().boundingBox();
   const { outputRect: o } = await state();

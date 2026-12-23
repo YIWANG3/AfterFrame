@@ -4,14 +4,15 @@
 // is hidden, locked, faded, copied, moved and deleted as one. What goes onto the photo or off
 // it is where it was, says what it said and looks as it did, in the saved file too. Each is
 // one step. A text dragged into a margin with no template on lands where it is let go of.
-// The layers panel is open: CI's window collapses it.
+// The canvas picks a group first, and what is in it by double clicks or ⌘ click; that is then
+// changed by itself. The layers panel is open: CI's window collapses it.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, openEditorOn, openTool, closeEditor, dismissToasts, expectSoundDocument, lacks } = require("./helpers/app");
+const { launchApp, atCiWindow, closeApp, openEditorOn, openTool, closeEditor, dismissToasts, expectSoundDocument, lacks } = require("./helpers/app");
 const { captureElement } = require("./helpers/screenshot");
 const { crop, difference, pixelAt, readRaw } = require("./helpers/pixels");
 
@@ -46,6 +47,8 @@ const instanceRow = () => panel().locator('[data-layer-kind="instance"]');
 const menu = () => window().getByTestId("layer-menu");
 const menuItem = (key) => menu().locator(`[data-menu-item="${key}"]`);
 const onCanvas = (id) => window().locator(`[data-editor-layer-wrapper="${id}"]`).locator("div").first();
+const click = (id, ...modifiers) => onCanvas(id).click({ modifiers });
+const typing = () => window().locator("[data-editor-layer-wrapper] [contenteditable]");
 const opacityField = () => window().getByTestId("selection-opacity-input");
 const focusedRow = () => window().evaluate(() => document.activeElement?.getAttribute("data-layer-id") ?? null);
 const selected = async () => [...(await state()).selectedIds].sort();
@@ -148,6 +151,9 @@ async function grouped(...ids) {
   return id;
 }
 
+// Where each layer is across, in shares of the photo.
+const across = async () => (await rendered()).displayLayers.map(({ x }) => x);
+
 // The tree's keys on this row, as Tab gives them to it.
 async function keysOn(id) {
   await select(id);
@@ -182,19 +188,21 @@ async function dragRow(from, to, part) {
   const box = await rowOf(to).boundingBox();
   await rowOf(from).dragTo(rowOf(to), { targetPosition: { x: box.width / 2, y: box.height * part } });
 }
-// Likewise, held there. → what is drawn where it would go, null for nothing; let go of outside.
-async function lineOf(from, to, part) {
-  const [a, b] = [await rowOf(from).boundingBox(), await rowOf(to).boundingBox()];
-  await window().mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+// A row pressed, and with the button down over a part of another.
+async function holdRow(id) {
+  const box = await rowOf(id).boundingBox();
+  await window().mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await window().mouse.down();
-  await window().mouse.move(b.x + b.width / 2 - 6, b.y + b.height * part, { steps: 6 });
-  await window().mouse.move(b.x + b.width / 2, b.y + b.height * part, { steps: 3 });
-  await window().waitForTimeout(60);
-  const line = await panel().evaluate((el) => el.querySelector("[data-layer-drop-line]")?.getAttribute("data-layer-drop-line") ?? null);
-  await window().mouse.up();
-  return line;
 }
+async function overRow(id, part) {
+  const box = await rowOf(id).boundingBox();
+  await window().mouse.move(box.x + box.width / 2, box.y + box.height * part, { steps: 6 });
+  await rendered();
+}
+// Where it would go, as it is drawn.
+const dropLine = () => panel().locator("[data-layer-drop-line]");
 
+const middleOf = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 async function drag(from, to) {
   await window().mouse.move(from.x, from.y);
   await window().mouse.down();
@@ -202,6 +210,9 @@ async function drag(from, to) {
   await window().mouse.up();
 }
 
+// What the page has now is on the screen: a picture of the window taken right after nothing is
+// selected any more can still have the outline.
+const onScreen = () => window().evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
 // The artboard as it is on the stage, with nothing selected over it and the pointer nowhere on
 // it, and as it is saved.
 async function pictures() {
@@ -211,6 +222,7 @@ async function pictures() {
   await rendered();
   await expect.poll(async () => [(await call("getPlanCanvas")).settled, (await call("getLayerCanvas"))?.settled ?? true], { timeout: 10_000 }).toEqual([true, true]);
   await planned();
+  await onScreen();
   const shot = await readRaw(await captureElement(ctx.app, window(), viewport()));
   const { width } = await viewport().boundingBox();
   const { outputRect: o } = await state();
@@ -361,6 +373,9 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
   await expect.poll(async () => (await state()).artboardLayers.some(({ element }) => element === "model")).toBe(true);
   const now = (await rendered()).layers;
   await put(...now, text("a", { x: 0.3, y: 0.3 }), text("b", { x: 0.6, y: 0.5 }), square("mine", "blue", { x: 0.7, y: 0.3, scale: 0.1, fromPreset: true }));
+  // Of the stage before anything on it was selected: the browser can leave a hundredth of a
+  // handle's colour in a pixel beside where it was.
+  const [before, looked] = [await nodes(), await pictures()];
 
   await select("a", "b");
   const [group] = await undoable(() => choose("a", "group"));
@@ -380,7 +395,6 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
     });
   }
 
-  const [before, looked] = [await nodes(), await pictures()];
   await select("a", "mine");
   const [mixed] = await undoable(() => choose("mine", "group"));
   expect([await parentOf(mixed), await childrenOf(mixed)]).toEqual(["photo", ["a", "mine"]]);
@@ -388,10 +402,15 @@ test("the row's menu does the same; greyed, it says why; of one on the photo and
   await expectSame(looked, "one of each");
 });
 
-test("a group hidden is not on the stage nor in the file; locked, the canvas neither picks nor drags what is in it, its row does", async () => {
+test("a group hidden is not on the stage nor in the file; locked, the canvas neither picks nor drags what is in it and the arrows leave it, its row picks it", async () => {
   await open();
   await put(square("red", "red", { x: 0.4 }), square("blue", "blue", { x: 0.6 }));
   const group = await grouped("red", "blue");
+  // The arrows move it as long as it is not locked.
+  const was = await across();
+  await step(() => press("ArrowRight"));
+  expect((await across()).every((x, i) => x > was[i])).toBe(true);
+  await step(() => press("ControlOrMeta+z"), -1);
   const eye = () => rowOf(group).getByTestId("layer-visibility");
   await step(() => eye().click());
   for (const [kind, raw] of Object.entries(await pictures())) expect([at(raw, 0.4, 0.5), at(raw, 0.6, 0.5)].every((pixel) => near(pixel, GREY)), kind).toBe(true);
@@ -402,8 +421,7 @@ test("a group hidden is not on the stage nor in the file; locked, the canvas nei
   await step(() => rowOf(group).getByTestId("layer-lock").click());
   await select();
   await nothing(async () => {
-    const box = await onCanvas("red").boundingBox();
-    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const from = middleOf(await onCanvas("red").boundingBox());
     await window().mouse.click(from.x, from.y);
     expect(await selected()).toEqual([]);
     await drag(from, { x: from.x + 60, y: from.y + 40 });
@@ -473,11 +491,16 @@ test("a row is dragged into a group and out of it, the last one out takes it awa
   await expectStill(before, ["a", "b", "c"]);
 
   await expand("frame");
+  await expect(rowOf("frame/model"), "nor is an element itself dragged").toHaveAttribute("draggable", "false");
   await nothing(async () => {
+    await holdRow("a");
     for (const part of [0.2, 0.5, 0.8]) {
-      expect(await lineOf("a", "frame/model", part)).toBeNull();
-      expect(await lineOf("frame/model", "a", part)).toBeNull();
+      await overRow("frame", 0.1);
+      await expect(dropLine(), "over the template").toHaveAttribute("data-layer-drop-line", "above");
+      await overRow("frame/model", part);
+      await expect(dropLine()).toHaveCount(0);
     }
+    await window().mouse.up();
   });
 });
 
@@ -574,19 +597,24 @@ test("⌘G held down makes one group; from a row the keys are on, the group's ro
   await step(async () => {
     await window().keyboard.down("ControlOrMeta");
     for (let i = 0; i < 6; i++) await window().keyboard.down("g");
-    await window().waitForTimeout(100);
+    await rendered();
     await window().keyboard.up("g");
     await window().keyboard.up("ControlOrMeta");
   });
   const [group] = await groups();
   expect(await groups(), "one group").toHaveLength(1);
   expect(await focusedRow(), "no row has the keys").toBeNull();
-  const x = async (id) => (await rendered()).displayLayers.find((layer) => layer.id === id).x;
-  await step(() => press(UNGROUP));
-  expect(await focusedRow()).toBeNull();
-  const from = await x("low");
-  await step(() => press("ArrowRight"));
-  expect(await x("low"), "the arrows are the layers'").toBeGreaterThan(from);
+  // The arrows are the layers' then: all of the group goes, as far, and so does what was in it.
+  for (const from of [[group], ["high", "low"]]) {
+    if (from.length > 1) await step(() => press(UNGROUP));
+    expect(await focusedRow()).toBeNull();
+    expect(await selected()).toEqual(from);
+    const was = await across();
+    expect(await undoable(() => press("Shift+ArrowRight"))).toEqual(from);
+    const [low, high] = (await across()).map((x, i) => x - was[i]);
+    expect(low, "to the right").toBeGreaterThan(0);
+    expect(high, "both as far").toBeCloseTo(low, 9);
+  }
 
   await keysOn("low");
   await step(() => press(GROUP));
@@ -726,6 +754,56 @@ test("in Split ⌘G and ⇧⌘G do nothing and a row has no menu; the same selec
   await expect(window().locator('[data-editor-section="Content"]')).toHaveCount(0);
 });
 
+test("a text in a group has its size, colour and words changed as one by itself, a step each; dragged off the photo it is in it still, on the photo's side, and what is dragged onto the group is not", async () => {
+  await open();
+  await step(() => call("setPad", { bottom: 0.5 }));
+  await put(text("a", { x: 0.3, y: 0.3 }), text("b", { x: 0.7, y: 0.3 }), square("other", "red", { x: 0.5, y: 0.8, scale: 0.1 }));
+  const group = await grouped("a", "b");
+  const other = await nodeNow("b");
+  await click("a", "ControlOrMeta");
+  await expect.poll(selected).toEqual(["a"]);
+  const section = (name) => window().locator(`[data-editor-section="${name}"]`);
+  const layer = async (id) => (await rendered()).layers.find((one) => one.id === id);
+  const picker = () => window().getByTestId("color-picker-popover");
+  const changes = {
+    fontSize: [90, async () => {
+      const size = section("Font").locator('input[type="number"]').first();
+      await size.fill("90");
+      await size.press("Enter");
+    }],
+    fillColor: ["#f55b5b", async () => {
+      await section("Fill").getByTitle("Edit color").click();
+      await picker().getByTitle("#f55b5b", { exact: true }).click();
+      await press("Escape");
+      await expect(picker()).toHaveCount(0);
+    }],
+    text: ["Kyoto", async () => {
+      await onCanvas("a").dblclick();
+      await typing().selectText();
+      await window().keyboard.type("Kyoto");
+      await press("ControlOrMeta+Enter");
+      await expect(typing()).toHaveCount(0);
+    }],
+  };
+  for (const [field, [value, change]] of Object.entries(changes)) {
+    expect((await layer("a"))[field], field).not.toBe(value);
+    await undoable(change);
+    expect((await layer("a"))[field], field).toBe(value);
+    expect(await childrenOf(group), field).toEqual(["a", "b"]);
+  }
+  expect(await nodeNow("b"), "the other in it").toEqual(other);
+
+  // Into the margin and out of the photo altogether.
+  const { outputRect: o, outputContentRect: c } = await state();
+  const view = await viewport().boundingBox();
+  const from = middleOf(await onCanvas("a").boundingBox());
+  await undoable(() => drag(from, { x: from.x, y: view.y + (c.y + c.height + o.y + o.height) / 2 }));
+  expect((await onCanvas("a").boundingBox()).y, "under the photo").toBeGreaterThan(view.y + c.y + c.height);
+  expect([await childrenOf(group), await isOnPhoto("a")]).toEqual([["a", "b"], true]);
+  await undoable(async () => drag(middleOf(await onCanvas("other").boundingBox()), middleOf(await onCanvas("b").boundingBox())));
+  expect([await childrenOf(group), await childrenOf("photo")]).toEqual([["a", "b"], [group, "other"]]);
+});
+
 test("⌘] and ⌘[ move a group among the others, what is in it in its order; one in a group stops at its ends; a double click on its row names it", async () => {
   await open();
   await put(...["a", "b", "c", "d"].map((id, i) => text(id, { y: 0.2 + i * 0.2 })));
@@ -749,6 +827,53 @@ test("⌘] and ⌘[ move a group among the others, what is in it in its order; o
   });
   await expect(rowOf(group)).toContainText("Caption");
   expect((await nodeNow(group)).name).toBe("Caption");
+});
+
+test("a click on the canvas is of a group, each double click goes one further in, to the words of a text; ⌘ click is of the layer itself, whose groups open, ⇧⌘ click adds it or takes it out", async () => {
+  await open();
+  await put(square("s", "red", { x: 0.3, y: 0.3, scale: 0.1 }), text("a", { x: 0.5, y: 0.5 }), square("b", "blue", { x: 0.7, y: 0.3, scale: 0.1 }), text("out", { x: 0.5, y: 0.8 }));
+  const inner = await grouped("s", "a");
+  const outer = await grouped(inner, "b");
+  const expectPicked = async (what, ...ids) => {
+    await expect.poll(selected, { message: what }).toEqual([...ids].sort());
+    for (const id of ids) await expect(rowOf(id), what).toHaveAttribute("aria-selected", "true");
+  };
+  await select();
+  await nothing(async () => {
+    await expect(rowOf("a"), "in closed groups").toHaveCount(0);
+    await click("a", "ControlOrMeta");
+    await expectPicked("⌘ click", "a");
+    for (const group of [inner, outer]) await expect(rowOf(group)).toHaveAttribute("aria-expanded", "true");
+    await click("s", "ControlOrMeta", "Shift");
+    await expectPicked("⇧⌘ click", "a", "s");
+    await click("a", "ControlOrMeta", "Shift");
+    await expectPicked("⇧⌘ click again", "s");
+    // The group that s is in is open: b is as far in as that, and ⇧ click takes what is there.
+    await click("b", "Shift");
+    await expectPicked("⇧ click", "b", "s");
+
+    await click("out");
+    await expectPicked("a click outside them", "out");
+    await click("a");
+    await expectPicked("a click", outer);
+    for (const [id, words] of [["a", 1], ["s", 0]]) {
+      await click("out");
+      await onCanvas(id).dblclick();
+      await expectPicked("a double click", inner);
+      await onCanvas(id).dblclick();
+      await expectPicked("another", id);
+      await expect(typing()).toHaveCount(0);
+      await onCanvas(id).dblclick();
+      await expectPicked("a third", id);
+      await expect(typing(), "typed in, where it is a text").toHaveCount(words);
+      if (words) await press("Escape");
+      await expect(typing()).toHaveCount(0);
+      await expectPicked("no longer typed in", id);
+    }
+    // One in its group, clicked: that one, no further out.
+    await click("a");
+    await expectPicked("a click beside it", "a");
+  });
 });
 
 test("Escape lets go of what is in a group for the group, then of that, and closes the editor last", async () => {
@@ -789,4 +914,25 @@ test("with no template on, a text dragged into a margin is where it was let go o
   expect(Math.abs(now.x + now.width / 2 - to.x), "across").toBeLessThan(8);
   expect(Math.abs(now.y + now.height / 2 - to.y), "down").toBeLessThan(8);
   expect(Math.abs(now.width - box.width)).toBeLessThan(2);
+});
+
+test("in CI's window two are grouped and ungrouped by the keys, a text in them is typed in by double clicks, and a row is dragged onto the photo's", async () => {
+  await atCiWindow(ctx, async () => {
+    await open();
+    await put(text("a", { y: 0.3 }), text("b", { y: 0.5 }), text("mine", { y: 0.8, fromPreset: true }));
+    await select("a", "b");
+    const [group] = await undoable(() => press(GROUP));
+    expect(await childrenOf(group)).toEqual(["a", "b"]);
+    await select();
+    await onCanvas("a").dblclick();
+    await expect.poll(selected).toEqual(["a"]);
+    await onCanvas("a").dblclick();
+    await expect(typing()).toHaveCount(1);
+    await press("Escape");
+    await expect(typing()).toHaveCount(0);
+    await select(group);
+    expect(await undoable(() => press(UNGROUP))).toEqual(["a", "b"]);
+    await undoable(() => dragRow("mine", "photo", 0.5));
+    expect(await childrenOf("photo")).toEqual(["a", "b", "mine"]);
+  });
 });

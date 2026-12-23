@@ -82,9 +82,10 @@ export default function TextPanel({
   // What the Text tool adds to is what is on the photo. Its top text is what the
   // inspector shows when nothing is selected.
   const ownLayers = layers.filter((l) => isAttached(l.id));
-  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden.
+  // The one layer selected, if one is: a hidden one too, which the inspector edits hidden. A
+  // group is no layer here, but one selected with it is not alone: they have what several have.
   const selected = [...selectedIds].map(layerOf).filter(Boolean);
-  const current = selected.length === 1 ? selected[0] : null;
+  const current = selected.length === 1 && !align && !opacity ? selected[0] : null;
   const currentIsText = isTextLayer(current);
   const currentIsSticker = isStickerLayer(current);
   const currentIsOverlay = isOverlayLayer(current);

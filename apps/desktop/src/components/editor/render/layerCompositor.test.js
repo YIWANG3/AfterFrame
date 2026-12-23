@@ -206,6 +206,18 @@ describe("layerCompositor", () => {
       expect(comp.compose(ctx, nodes, view)).toEqual({ draws: 2, rasters: 1, settled: true });
     });
 
+    // A layer put on the photo or taken off it by the menu, which looks as it did.
+    it("has a size to a billionth: one that ends in another digit is the picture there is", () => {
+      for (const [layer, field] of [[text({ ...glow, strokeEnabled: true, strokeWidth: 2.1 }), "fontSize"], [text({ strokeEnabled: true, strokeWidth: 2.1 }), "strokeWidth"], [sticker(glow), "scale"]]) {
+        const { ctx, comp, view } = setup();
+        comp.compose(ctx, [node(layer)], view);
+        const again = layer[field] * (1 + 4e-16);
+        expect(again).not.toBe(layer[field]);
+        expect(comp.compose(ctx, [node({ ...layer, [field]: again })], view).rasters, field).toBe(1);
+        expect(comp.compose(ctx, [node({ ...layer, [field]: layer[field] * 1.0001 })], view).rasters, field).toBe(2);
+      }
+    });
+
     it("has the density, to 1/64 px", () => {
       const { ctx, comp } = setup();
       const nodes = [node(text())];
