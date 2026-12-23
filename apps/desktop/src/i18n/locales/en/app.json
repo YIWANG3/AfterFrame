@@ -156,6 +156,21 @@
     "more": "Show more"
   },
   "exportPhotos": {
+    "size": {
+      "label": "Size",
+      "original": "Original size",
+      "preset": "Longest edge · {{px}} px",
+      "custom": "Custom longest edge",
+      "edge": "Longest edge in pixels",
+      "box": "Fit within width and height",
+      "width": "Maximum width",
+      "height": "Maximum height",
+      "percent": "Percentage",
+      "fit": "Keep the whole photo. Smaller photos stay at their original size.",
+      "badPixels": "Enter a positive whole number of pixels for each side.",
+      "badPercent": "Enter a whole number from 1 to 100.",
+      "example": "Example photo"
+    },
     "title_one": "Export {{count}} photo",
     "title_other": "Export {{count}} photos",
     "noPhotos": "Select a photo to export",

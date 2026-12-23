@@ -83,3 +83,48 @@ test("a failed write never runs the HEIC decoder twice or leaves a lossless temp
   assert.equal(calls, 1);
   assert.deepEqual(await fs.readdir(path.dirname(opts.source)), ["photo.heic"]);
 });
+
+const { photoSize, validSize } = require("../shared/photoSize.mjs");
+const edge = (px) => ({ mode: "edge", edge: px });
+const box = (width, height) => ({ mode: "box", width, height });
+const percent = (value) => ({ mode: "percent", percent: value });
+
+test("size rules round once from upright pixels, never enlarging or rounding below one", async (t) => {
+  const { file, request, write } = await fixture(t);
+  for (const [i, [width, height, size, w, h]] of [
+    [6000, 4000, edge(2048), 2048, 1365], [4000, 6000, edge(2048), 1365, 2048],
+    [6000, 4000, box(1080, 1350), 1080, 720], [800, 600, edge(1280), 800, 600],
+    [4033, 3025, percent(50), 2017, 1513], [1, 200, percent(10), 1, 20], [50, 50, percent(29), 15, 15],
+  ].entries()) {
+    assert.deepEqual(photoSize({ width, height }, size), { width: w, height: h });
+    const name = i + ".jpg";
+    await sharp({ create: { width, height, channels: 3, background: "#3860aa" } }).jpeg().toFile(file(name));
+    const result = await write(await request(name, { size }));
+    const output = await sharp(result.path).metadata();
+    assert.deepEqual([output.width, output.height], [w, h]);
+  }
+});
+
+test("reject invalid size rules before decoding, including extraneous forms sent over IPC", async (t) => {
+  const { request, write } = await fixture(t);
+  for (const size of [null, {}, { mode: "fill" }, edge(0), edge(-10), edge(Infinity), edge(2 ** 53), edge(2.1),
+    box(1), box("1", 2), percent(0), percent(101), percent(NaN)]) {
+    assert.equal(validSize(size), false);
+    await assert.rejects(write(await request("missing.jpg", { size })), /Invalid photo size/);
+  }
+});
+
+test("fit an upright portrait in a box with its alpha and orientation intact", async (t) => {
+  const { file, request, write, inspectBatch } = await fixture(t);
+  for (const orientation of [6, 8]) {
+    const name = orientation + ".png";
+    await solid("#ff331180").withMetadata({ orientation }).png().toFile(file(name));
+    const [row] = await inspectBatch([file(name)]);
+    assert.deepEqual([row.width, row.height], [24, 40]);
+    for (const format of ["jpeg", "png", "webp"]) {
+      const result = await write(await request(name, { format, size: box(10, 30) }));
+      const output = await sharp(result.path).metadata();
+      assert.deepEqual([output.width, output.height, output.orientation, output.hasAlpha], [10, 17, 1, format !== "jpeg"]);
+    }
+  }
+});

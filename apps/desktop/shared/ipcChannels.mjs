@@ -101,6 +101,7 @@ export const CORE_IPC_METHODS = [
   ["savePickList", "workspace:save-pick-list", 1],
   ["planCollectionExport", "workspace:plan-collection-export", 1],
   ["inspectPhotoExport", "workspace:inspect-photo-export", 1],
+  ["measurePhotoExport", "workspace:measure-photo-export", 1],
   ["exportPhotoCopy", "workspace:export-photo-copy", 1],
   ["exportCollectionItem", "workspace:export-collection-item", 2],
   ["processAndSave", "workspace:process-and-save", 1],

@@ -8,6 +8,9 @@ import { exportDirectory, inFolder, presetFolder, useExportPresets } from "../ex
 import { Button, Modal, Select } from "../ui";
 import { fileName } from "../utils/format";
 import ExportPresetPicker from "./ExportPresetPicker";
+import PhotoSizeFields from "./PhotoSizeFields";
+import { initialSize, sizeRule } from "../exports/photoSize";
+import { validSize } from "../../shared/photoSize.mjs";
 
 function Background({ count, value, onChange, disabled }) {
   const { t } = useTranslation("app", { keyPrefix: "exportPhotos" });
@@ -57,6 +60,9 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const { preset } = useExportPresets();
   const [override, setOverride] = useState(null);
   const [background, setBackground] = useState("#ffffff");
+  const [resize, setResize] = useState(initialSize);
+  const [sample, setSample] = useState(null);
+  const size = sizeRule(resize);
   const [toInspect, setToInspect] = useState(items);
   const [retry, setRetry] = useState(false);
   const [rows, setRows] = useState(null);
@@ -73,7 +79,9 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   const count = rows?.length ?? toInspect.length;
   const problems = rows?.filter((row) => row.problem) ?? [];
   const alpha = rows?.filter((row) => !row.problem && row.alpha).length ?? 0;
-  const ready = rows && problems.length < rows.length;
+  const candidates = rows?.filter((row) => !row.problem) ?? [];
+  const example = candidates.find((row) => row.version === sample) ?? candidates[0];
+  const ready = candidates.length > 0;
 
   useEffect(() => {
     let closed = false;
@@ -96,7 +104,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
   }
 
   async function run() {
-    if (busy || !ready) return;
+    if (busy || !ready || !validSize(size)) return;
     setProgress(0);
     setError("");
     stop.current = false;
@@ -112,7 +120,7 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
         } else {
           try {
             const result = await api.exportPhotoCopy({
-              source: row.item.image_path, version: row.version, folder: dir, format, background,
+              source: row.item.image_path, version: row.version, folder: dir, format, background, size,
               quality: format === "jpeg" ? options.quality : DEFAULT_QUALITY,
             });
             if (result.problem) remaining.push({ ...row, problem: result.problem });
@@ -170,6 +178,8 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
           {format === "jpeg" && alpha > 0 && (
             <Background count={alpha} value={background} onChange={setBackground} disabled={busy} />
           )}
+          <PhotoSizeFields value={resize} rule={size} onChange={setResize} disabled={busy}
+            rows={candidates} example={example} onExample={setSample} />
           <span className="text-muted">{settings("exports.destination")}</span>
           <span className="break-all">{ask ? settings("exports.ask") : folder}</span>
         </div>
@@ -192,7 +202,8 @@ export default function ExportPhotosDialog({ items, onClose, pushToast }) {
           (error || problems.some((row) => row.problem !== "multiple")) &&
             <Button variant="primary" onClick={recheck}>{t("exportPhotos.checkAgain")}</Button>
         ) : (
-          <Button variant="primary" autoFocus onClick={run} disabled={busy} aria-disabled={!ready || busy}>
+          <Button variant="primary" autoFocus onClick={run} disabled={busy || !validSize(size)}
+            aria-disabled={!ready || busy || !validSize(size)}>
             {busy ? t("exportingProgress", { ns: "collage", done: progress, total: count })
               : !rows ? t("exportPhotos.checking") : ask ? t("exportPhotos.choose")
                 : retry ? t("exportPhotos.retry") : settings("shortcuts.actions.app.export")}
