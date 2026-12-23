@@ -70,7 +70,7 @@ describe("which picture the photo is drawn from", () => {
 });
 
 describe("a picture made of the photo", () => {
-  it("is added without being used: nothing else is another object", () => {
+  it("is added with nothing else another object: that the photo is drawn from it comes after", () => {
     const doc = docOf();
     const next = addSource(doc, picture("s2", 1));
     expect([sourceIdOf(next), photoOf(next).source, geometryOf(next), photoOf(next).children]).toEqual([ORIGINAL, photoOf(doc).source, geometryOf(doc), photoOf(doc).children]);

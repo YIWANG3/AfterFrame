@@ -462,7 +462,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       zoomTo({ zoom });
       push();
     },
-    /** The photo drawn from another of its pictures, or one more to draw it from, as a step:
+    /** The photo drawn from another of its pictures, one it has or a new one, as a step:
      *  `make`, a command of photoSources.js. What of the edit goes by the photo's shape
      *  follows (transition.writeSource). The EXIF is asked for by the picture's name: the env
      *  has it for a new one (newSid) before this, or a camera would be laid out without.

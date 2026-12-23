@@ -39,7 +39,7 @@ import {
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
 import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
-import { ORIGINAL, addSource, isOnOriginal, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
+import { ORIGINAL, isOnOriginal, sourceIdOf, sourceRowsOf, takeSource } from "./editor/doc/photoSources";
 import { whyNoVersion } from "./editor/doc/flattened";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, patchLayers } from "./editor/layerEdits";
@@ -208,9 +208,9 @@ function sizeOfSource(source) {
 // How many times a photo was made into a new file it goes on as.
 const flattensOf = (doc) => sourceRowsOf(doc).filter(({ via }) => via === "flatten").length;
 
-// The document with a repaint among the photo's pictures, by the job that made it: the one it is
-// drawn from, or only one of them (usePhotoSources, `make`).
-const withRepaint = (job) => (doc, { isUsed, ...made }) => (isUsed ? takeSource : addSource)(doc, { ...made, via: "repaint", job });
+// The document with the photo drawn from a repaint, by the job that made it (usePhotoSources,
+// `make`).
+const withRepaint = (job) => (doc, made) => takeSource(doc, { ...made, via: "repaint", job });
 
 // What a photo is opened with: all of it, and nothing on it. An edit that differs from
 // it is Edited. The crop panel's Reset goes back to its geometry, and so does that of an
@@ -1322,8 +1322,9 @@ export default function EditorOverlay({
   // only the library has.
   const pickVersion = ({ sid: of, jobId, assetId, path }) => photoSources.use(of ?? { path, assetId, make: withRepaint(jobId) });
   // A repaint asked for there is what the photo is drawn from once it is done. Where the edit
-  // was made into a new file meanwhile, that is what it goes on as: the repaint has none of it,
-  // and is only on the list, which is said.
+  // was made into a new file meanwhile, that is what it goes on as: the repaint has none of it.
+  // Then the edit stays as it is, it is said that the repaint is ready, and it can be used from
+  // there or from the panel, which has it from the library.
   const flattenedRef = useRef(new Map()); // jobId → how many times it had been as that was asked for
   function repaintStarted({ jobId }) {
     flattenedRef.current.set(jobId, flattensOf(editRef.current.doc));
@@ -1334,8 +1335,10 @@ export default function EditorOverlay({
     const { stay } = original;
     const repaint = { path, assetId, make: withRepaint(jobId) };
     const before = flattenedRef.current.get(jobId);
-    const became = await photoSources.take({ ...repaint, ifStill: () => flattensOf(editRef.current.doc) <= before });
-    if (became !== "listed") return;
+    const became = await photoSources.take({
+      ...repaint, make: (doc, made) => (flattensOf(doc) > before ? doc : repaint.make(doc, made)),
+    });
+    if (became !== "offered") return;
     pushToast?.({
       title: t("overlay.version.repaintReady"),
       message: t("overlay.version.repaintReadyMsg"),

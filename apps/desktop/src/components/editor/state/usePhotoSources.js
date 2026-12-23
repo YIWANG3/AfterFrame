@@ -4,7 +4,10 @@
 //   use   the user picked one. It is wanted for as long as nothing else was done since: a
 //         later pick, an undo or a redo, another step, or another photo, and it is dropped.
 //   take  one came by itself: a repaint is done, the edit was flattened. It is not to be lost:
-//         one at a time, after a pick on its way, until the photo is closed.
+//         one at a time, after a pick on its way, until the photo is closed. Whoever gives it
+//         says by then whether the edit is still to go on with it. Where it is not, nothing of
+//         the edit is changed, no step and no row: a document has only pictures it was drawn
+//         from. It can be picked then as any other.
 //
 // Either puts the picture in place in the one step that has the document on it, and only once
 // the picture is decoded and all it is seen with is made (photoLook.js): the frame that shows
@@ -74,12 +77,10 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  *     that of the one in use, which drops a pick on its way and is no step; or, as take's, one
  *     the edit does not have yet
  *   drop(): a pick on its way is not wanted any more
- *   take({ path, assetId, make, ifStill }) → Promise: "taken"; "listed" where the photo is not
- *     drawn from it once `make` was done; "left" where the photo was closed first; "unreadable",
- *     with nothing changed.
- *     make(doc, { sid, source, at, isUsed }): the document with it (photoSources.addSource,
- *     takeSource). ifStill(): whether it is still to be used by the time it can be, its `isUsed`;
- *     null: always
+ *   take({ path, assetId, make }) → Promise: "taken"; and with nothing changed "offered", where
+ *     it is not to be used by itself, "left" where the photo was closed first, "unreadable".
+ *     make(doc, { sid, source, at }): the document with the photo drawn from it (photoSources.
+ *     takeSource), or `doc` itself where it is not to be: asked once it can be, more than once
  *   Neither rejects.
  *   pathOf(sid, doc): the file one of them is read from; of the document there is, without `doc`
  */
@@ -171,9 +172,9 @@ export function usePhotoSources(o) {
       const { edits, tools, lookFor } = latest.current;
       first();
       const made = make(docNow());
-      // Put on the list only, nothing else is seen.
-      const look = sourceIdOf(made) === sourceIdOf(docNow()) ? null : lookFor(made, picture);
-      if (!look || isLookReady(look, tools)) {
+      if (made === docNow()) return true; // it is not to be, or is there already
+      const look = lookFor(made, picture);
+      if (isLookReady(look, tools)) {
         edits.changeSource(make);
         return true;
       }
@@ -226,7 +227,7 @@ export function usePhotoSources(o) {
 
   // One it has not, by a name of its own and `make`. Where it has one of the same photo of the
   // library, that one is switched to: there is one row of each. `before`: what it comes after.
-  function add({ path: file, assetId, make, ifStill = null }, { isWanted, isFree, before = async () => {} }) {
+  function add({ path: file, assetId, make }, { isWanted, isFree, before = async () => {} }) {
     const { pictures: held } = latest.current;
     const reading = held.hold(file); // from now on, whatever it comes after
     return held.using(file, (async () => {
@@ -241,14 +242,13 @@ export function usePhotoSources(o) {
       const isDone = await put({
         picture, isWanted, isFree,
         make(now) {
-          const isUsed = !ifStill || ifStill();
+          const next = make(now, made);
           const same = sidOf(now, assetId);
-          if (!same) return make(now, { ...made, isUsed });
-          return isUsed ? switchSource(now, same, { size }) : now;
+          return same && next !== now ? switchSource(now, same, { size }) : next;
         },
       });
       if (!isDone) return "left";
-      return sourceIdOf(docNow()) === (sidOf(docNow(), assetId) ?? sid) ? "taken" : "listed";
+      return sourceIdOf(docNow()) === (sidOf(docNow(), assetId) ?? sid) ? "taken" : "offered";
     })());
   }
 

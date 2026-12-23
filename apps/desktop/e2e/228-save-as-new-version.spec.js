@@ -365,29 +365,44 @@ test("a repaint that is done while a new version is written comes first, and the
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
 });
 
-test("a repaint that is done once the edit went on from a new version waits to be used", async () => {
-  await openWithText(await photoFor("sluice"));
+test("a repaint that is done once the edit went on from a new version changes nothing of it, and waits to be used", async () => {
+  const photo = await photoFor("sluice");
+  await openWithText(photo);
   provider.answer(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
   provider.hold();
   await openTool(ctx.window, "ai");
   await startRepaint(ctx.window, "make it dusk");
   await expect.poll(() => provider.requests.length, { timeout: 30_000 }).toBe(1);
   await newVersion();
-  expect(await editNow()).toEqual({ sid: "s2", at: [2, 3], texts: [] });
+  // Something to undo, and something to redo.
+  await call("addTextLayer", "one");
+  await call("addTextLayer", "two");
+  await call("undo");
+  const before = [await editNow(), await call("getDocument")];
+  expect(before[0]).toEqual({ sid: "s2", at: [3, 5], texts: ["one"] });
   await dismissToasts(ctx.window);
   provider.release();
   expect((await repaintEnd(ctx.window)).status).toBe("succeeded");
 
   const ready = toastWith("The repaint is ready");
   await expect(ready).toContainText("The photo goes on as the version saved since.", { timeout: 15_000 });
-  // On the photo's list of versions, which is a step.
-  expect(await editNow()).toEqual({ sid: "s2", at: [3, 4], texts: [] });
+  expect([await editNow(), await call("getDocument")]).toEqual(before);
+  await ctx.window.keyboard.press("ControlOrMeta+z");
+  await expect.poll(editNow).toEqual({ sid: "s2", at: [2, 5], texts: [] });
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await ctx.window.keyboard.press("ControlOrMeta+Shift+z");
+  await expect.poll(editNow).toEqual({ sid: "s2", at: [4, 5], texts: ["one", "two"] });
   await ready.getByRole("button", { name: "Use This Repaint" }).click();
   await expect.poll(sidNow, { timeout: 15_000 }).toBe("s3");
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
-  expect(await stepsNow()).toEqual([4, 5]);
+  expect(await stepsNow()).toEqual([5, 6]);
+
+  // Undone, the edit has none of it, and it is one of the photo's repaints in the library.
   await call("undo");
-  expect(await editNow()).toEqual({ sid: "s2", at: [3, 5], texts: [] });
+  expect(await editNow()).toEqual({ sid: "s2", at: [4, 6], texts: ["one", "two"] });
+  const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
+  await openTool(ctx.window, "ai");
+  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version").filter({ hasText: path.basename(made) })).toHaveCount(1);
 });
 
 test("an edit on a new version is opened again on it, and a file says whose camera it is of for as long as one that knows is there", async () => {

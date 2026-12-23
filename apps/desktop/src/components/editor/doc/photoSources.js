@@ -205,8 +205,8 @@ export function carriedOver(doc, sid, entry = sourceEntry(doc, sid)) {
 const nameOf = (sid) => ({ kind: "source", sid });
 
 /**
- * A picture made of the photo, among those it can be drawn from; it goes on being drawn from
- * the one it is.
+ * A picture made of the photo, among those it can be drawn from. Whoever adds one has the photo
+ * drawn from it in the same step (takeSource, flattened.js): a document has none it never was.
  * @param {object} picture
  *   sid: its name, one no picture of this opening had (editHistory.newSid)
  *   source: { assetId, path, s1Aspect }: the file, and its width over its height
@@ -223,7 +223,7 @@ export function addSource(doc, { sid, source, via, at, job = null }) {
   return patchPhoto({ ...doc, sources: { ...doc.sources, [sid]: entry } }, { sourceVersions: [...photoOf(doc).sourceVersions, version] });
 }
 
-/** The same, and the photo drawn from it. */
+/** A picture made of the photo, and the photo drawn from it: addSource's `picture`. */
 export const takeSource = (doc, picture) => switchSource(addSource(doc, picture), picture.sid);
 
 /** What a document says of one of the pictures, whose file is `size`, { w, h }, by now: of

@@ -12,7 +12,7 @@ vi.mock("../../../utils/nextTask", () => ({ nextTask: async () => {} }));
 import { effectHost } from "../../../testing/effectHost";
 import { setOcclusion } from "../doc/commands";
 import { createEditHistory } from "../doc/editHistory";
-import { addSource, sourceEntry, sourceIdOf, sourceRowsOf, takeSource } from "../doc/photoSources";
+import { sourceEntry, sourceIdOf, sourceRowsOf, takeSource } from "../doc/photoSources";
 import { createDefaultLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
 import { lookOf } from "./photoLook";
@@ -124,7 +124,7 @@ function outcome(promise) {
 }
 const repaint = (name, more = {}) => ({
   path: `/${name}.png`, assetId: name,
-  make: (now, { isUsed, ...picture }) => (isUsed ? takeSource : addSource)(now, { ...picture, via: "repaint", job: name }),
+  make: (now, picture) => takeSource(now, { ...picture, via: "repaint", job: name }),
   ...more,
 });
 // Taken, with its picture there: a step on it. → its sid
@@ -629,15 +629,42 @@ describe("one that comes by itself", () => {
     expect([answers[1].is, inUse(), at()]).toEqual(["taken", "/b.png", [1, 2]]); // the next one comes all the same
   });
 
-  it("is only on the list where it is not to be used by then", async () => {
+  // The edit was made into a new file while the repaint was, say.
+  it("changes nothing where it is not to be used by then: what was done last is undone, and what was undone is there to redo", async () => {
+    record({ flipX: true });
+    record({ flipX: false });
+    does(() => edits.undo());
+    const { steps } = edits;
     let isStill = true;
-    const answer = outcome(host.result.take(repaint("a", { ifStill: () => isStill })));
+    const { make, ...a } = repaint("a");
+    const answer = outcome(host.result.take({ ...a, make: (now, picture) => (isStill ? make(now, picture) : now) }));
     isStill = false;
     reads["/a.png"].read();
     await tick();
-    expect([answer.is, inUse()]).toEqual(["listed", PHOTO]);
-    expect(host.result.rows.map(({ assetId, inUse: isIt }) => [assetId, isIt])).toEqual([["photo", true], ["a", false]]);
-    expect(made).toEqual([]);
+    expect(answer.is).toBe("offered");
+    expect([edits.steps, at(), doc()]).toEqual([steps, [1, 3], steps[1].doc]);
+    expect([host.result.rows.map(({ assetId }) => assetId), made]).toEqual([["photo"], []]);
+    does(() => edits.redo());
+    expect([edits.state.flipX, at()]).toEqual([false, [2, 3]]);
+    does(() => edits.undo());
+    does(() => edits.undo());
+    expect([edits.state.flipX, at()]).toEqual([false, [0, 3]]);
+
+    // It can be picked all the same, and is one more of the edit's then.
+    expect(await host.result.use(repaint("a"))).toBe(true);
+    expect([inUse(), at()]).toEqual(["/a.png", [1, 2]]);
+  });
+
+  it("that is not to be used by itself is taken where the user picked it meanwhile", async () => {
+    let isIdle = false;
+    host.render({ isIdle: () => isIdle });
+    const used = outcome(host.result.use(repaint("a")));
+    const answer = outcome(host.result.take({ ...repaint("a"), make: (now) => now }));
+    reads["/a.png"].read();
+    isIdle = true;
+    await tick();
+    await tick();
+    expect([used.is, answer.is, inUse(), at()]).toEqual([true, "taken", "/a.png", [1, 2]]);
   });
 
   it("is the edit's own where it has it already: there is one row of each", async () => {

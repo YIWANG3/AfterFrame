@@ -9,7 +9,7 @@ import { findNode } from "../../../../shared/editDocument.mjs";
 import { createRecipe } from "../../../../shared/editRecipe.mjs";
 import { effectHost } from "../../../testing/effectHost";
 import { overwriting } from "../../../utils/replacedFiles";
-import { addSource, switchSource } from "../doc/photoSources";
+import { takeSource } from "../doc/photoSources";
 import { useEditorOpening } from "./useEditorOpening";
 
 const FINGERPRINT = { size: 8123456, mtimeMs: 1766361600000, quick: "b".repeat(40) };
@@ -148,9 +148,9 @@ describe("a file with a recipe", () => {
 
   // An edit on a repaint does without its original, and not without the repaint.
   it("says which of the photo's pictures that is about", async () => {
-    const onRepaint = switchSource(addSource(RECIPE.doc, {
+    const onRepaint = takeSource(RECIPE.doc, {
       sid: "s2", source: { assetId: "r", path: "/photos/r.jpg", s1Aspect: 1.5 }, via: "repaint", at: "2026-12-23T00:00:00.000Z", job: "j",
-    }), "s2");
+    });
     const answered = (state) => ({
       ...ANSWER, doc: onRepaint, recipe: { ...RECIPE, doc: onRepaint }, source: { ...SOURCE, state: "missing", version: null, changed: null },
       sources: { s1: { ...SOURCE, state: "missing" }, s2: { ...SOURCE, assetId: "r", path: "/photos/r.jpg", state } },

@@ -14,7 +14,7 @@ import { shapeChange } from "./carriedCrop";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
 import { componentOf, frameOf, unitOf } from "./frameCommands";
-import { addSource, sourceEntry, sourceIdOf, switchSource, takeSource } from "./photoSources";
+import { sourceEntry, sourceIdOf, switchSource, takeSource } from "./photoSources";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 
@@ -158,17 +158,11 @@ describe("another picture of another shape, taken", () => {
     expect(h.isEdited(h.live)).toBe(false);
   });
 
-  it("is no step where it is the one in use, and one more to use is one that is not seen", () => {
+  it("is no step where it is the one in use", () => {
     const sid = take(1);
     const { index } = h;
     use(sid);
     expect(h.index).toBe(index);
-    const before = read();
-    const other = h.newSid();
-    h.changeSource((doc) => addSource(doc, picture(other, 2)));
-    expect([h.index, sourceIdOf(h.live.doc), h.state, h.layers]).toEqual([index + 1, sid, before.state, before.layers]);
-    expect(h.state).toBe(before.state);
-    expect(h.layers).toBe(before.layers);
   });
 
   it("is seen with all of it around the crop, and the way back is at the zoom there was", () => {
@@ -261,7 +255,7 @@ describe("the names of the pictures", () => {
   });
 
   it("go on after those an edit has that is opened again, and begin again with the next photo", () => {
-    const doc = [picture("s2", 1), picture("s7", 1)].reduce(addSource, h.live.doc);
+    const doc = [picture("s2", 1), picture("s7", 1)].reduce(takeSource, h.live.doc);
     open();
     h.open(deepFreeze(doc));
     expect(h.newSid()).toBe("s8");

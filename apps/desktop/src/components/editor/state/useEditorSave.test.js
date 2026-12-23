@@ -1207,7 +1207,7 @@ describe("Save as New Version", () => {
       take: vi.fn(async ({ path, assetId, make }) => {
         const sid = history.newSid();
         history.changeSource((doc) => make(doc, { sid, source: { path, assetId, s1Aspect: 1.5 }, at: AT }));
-        return onIt() === sid ? "taken" : "listed";
+        return onIt() === sid ? "taken" : "offered";
       }),
       sourceFiles: () => history.sourceFiles(),
     };

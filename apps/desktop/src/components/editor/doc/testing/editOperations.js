@@ -23,7 +23,7 @@ import { componentOf, detachableOf, detachElement, frameOf, restoreAll, restoreE
 import { resolveArtboard } from "../layout";
 import { legacyFromDoc } from "../legacy";
 import { childrenOf, gathered, groupDepthOf, isShownIn, leafIdsOf, leavesOn, placeIn, withChildren } from "../nodeTree";
-import { ORIGINAL, addSource, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
+import { ORIGINAL, isOnOriginal, sourceEntry, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "../photoSources";
 import { elementKeys } from "../resolveInstance";
 import { initialSlices, keepSlices, resetSliceRegion, setSliceAspect, setSliceCount, setSliceRegion } from "../slices";
 import { boardOf as boardBox, centreOnBoard } from "../legacyLayers";
@@ -1096,14 +1096,6 @@ function operations(chance, sides) {
       history.undo();
       ofPictures.tookPicture();
     },
-    // One that came too late to be used: it is only there to be.
-    addedPicture() {
-      const picture = newPicture(pick(PICTURES));
-      const { layers: read, state } = history;
-      commit();
-      change((doc) => addSource(doc, picture));
-      if (history.state !== state || (boardOf(history.live.doc).children.length === 1 && history.layers !== read)) throw new Error("a picture that is not used is another edit");
-    },
     usedPicture() {
       const { sid } = pick(sourceRowsOf(history.live.doc));
       change((doc) => switchSource(doc, sid));
@@ -1166,7 +1158,7 @@ function operations(chance, sides) {
 // What leaves what is attached to the photo alone, whichever way up it is, and what leaves
 // the tools the same array of layers, and the same state.
 const SLICE_OPS = ["sliceAspect", "sliceCount", "sliceReset", "sliceDragged"];
-const PICTURE_OPS = ["tookPicture", "tookAnother", "addedPicture", "usedPicture", "usedReplaced", "pictureAndBack", "pictureUndone"];
+const PICTURE_OPS = ["tookPicture", "tookAnother", "usedPicture", "usedReplaced", "pictureAndBack", "pictureUndone"];
 const SAME_NODES = new Set([
   "geometry", "turnedByCommand", "ruler", "rulerBack", "pan", "cropDrag", "cropDragBack", "zoomingDrag", "reset", "staleState", "burst",
   "restoredElement", "restoredAll", "exportScaled", "turnedArtboard", ...SLICE_OPS,

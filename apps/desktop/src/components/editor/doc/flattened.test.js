@@ -21,7 +21,7 @@ import { setShown } from "./layerCommands";
 import { adjustmentsFromLegacy } from "./legacy";
 import { attachedFromLegacy } from "./legacyLayers";
 import { gathered, leavesOf, withChildren } from "./nodeTree";
-import { ORIGINAL, addSource, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "./photoSources";
+import { ORIGINAL, sourceIdOf, sourceRowsOf, switchSource, takeSource } from "./photoSources";
 import { initialSlices, resolveSlices, setSliceCount, setSliceRegion } from "./slices";
 import { EXIF, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createTransition } from "./transition";
@@ -340,13 +340,6 @@ describe("the edit that goes on over a new version", () => {
     }, { w: 3600, h: 2000 })).toBe(true);
     expect([boardOf(h.live.doc).fill, photoOf(h.live.doc).style]).toEqual([fill, style]);
     expect(frameOf(h.live.doc)).toBe(frame);
-  });
-
-  it("has a repaint that was put on the list meanwhile", () => {
-    const h = framed();
-    const listed = (doc) => addSource(doc, { sid: h.newSid(), source: { assetId: 9, path: "/photos/repaint.png", s1Aspect: 1.5 }, via: "repaint", at: AT });
-    expect(goesOn(h, () => h.changeSource(listed))).toBe(true);
-    expect(sourceRowsOf(h.live.doc).map(({ via, inUse }) => [via, inUse])).toEqual([[null, false], ["repaint", false], ["flatten", true]]);
   });
 
   it("is not on it, and no step, where the photo or what is on it is another by then", () => {
