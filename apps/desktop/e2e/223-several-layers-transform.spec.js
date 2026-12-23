@@ -783,10 +783,10 @@ test("an opacity typed for two, a group's name in its row, and words typed in on
     await step(() => press("Delete"));
     expect(Object.keys(await nodesNow())).not.toContain("c");
 
-    // Of two in a group, one typed in and then the other.
+    // Of two in a group, one typed in and then the other: a double click in the group, and one more.
     const editor = () => window().locator("[contenteditable]");
-    await click("a");
-    for (const id of ["a", "a"]) await boxed(id).dblclick();
+    await boxed("a").dblclick();
+    await boxed("a").dblclick();
     await expect(editor()).toBeFocused();
     await window().keyboard.type("Typed");
     await step(() => boxed("b").dblclick());
