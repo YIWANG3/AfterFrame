@@ -167,8 +167,9 @@ export function createTestHooks() {
 
     /** The product's, for each layer compositor it makes (render/layerCompositor.js,
      *  `counts`): how many nodes it drew, how many pictures it made, of them pieces and
-     *  stand-ins, and how many pictures of a layer behind the subject. */
-    layerCounts: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, pieceRasters: 0, standInRasters: 0 }),
+     *  stand-ins, how many pictures of a layer behind the subject, and how many times it
+     *  composed what is in a group. */
+    layerCounts: () => ({ draws: 0, rasters: 0, occlusionBuilds: 0, pieceRasters: 0, standInRasters: 0, groupComposes: 0 }),
 
     // The composes of a layer canvas (components/PlanCanvas.jsx), written down while it is
     // traced: { composes, cut } (cut: there were more than LAYER_TRACE_MOST).

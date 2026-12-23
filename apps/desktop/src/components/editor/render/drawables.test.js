@@ -16,6 +16,7 @@ import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer } from "../textState";
 import { drawablesOf, projectPlaced } from "./drawables";
 import { imageOf, planDocument } from "./renderPlan";
+import { crowded, inGroups } from "./testing/groupedDocs";
 import { legacyLattice, legacySavedEdit } from "./testing/legacySave";
 import { differences } from "./testing/nearly";
 import { corpusEnv, corpusGroups } from "./testing/saveCorpus";
@@ -142,6 +143,20 @@ describe("what the plan draws over the photo", () => {
   it("has every kind of layer in it", () => {
     const types = new Set(Object.values(GROUPS).flatMap((make) => make()).flatMap((entry) => drawnBoth(entry).planned.map(({ type }) => type)));
     expect([...types].sort()).toEqual(["overlay", "sticker", "text"]);
+  });
+
+  it("has the groups each thing is in as the plan has them, and no such key where it is in none", () => {
+    const entry = Object.values(GROUPS).flatMap((make) => make()).find(({ name }) => name === "layers/margin-text");
+    const drawn = (doc) => drawablesOf(
+      planDocument(doc, transitionOf(entry).layoutOf(doc), { kind: "export" }, { sources: { [photoOf(doc).source.sid]: entry.s1 } }), { blobs: entry.blobs },
+    );
+    const plain = drawn(crowded(entry.doc));
+    expect(plain.flatMap((item) => Object.keys(item))).toEqual(plain.flatMap(() => ["id", "layer"]));
+    const grouped = drawn(inGroups(crowded(entry.doc), { onPhoto: 80, inner: 50 }));
+    expect(grouped.map(({ id, layer }) => ({ id, layer }))).toEqual(plain);
+    const [onPhoto, inner] = [{ id: "on-photo", opacity: 80 }, { id: "inner", opacity: 50 }];
+    expect(Object.fromEntries(grouped.map(({ id, within }) => [id, within]))).toMatchObject({ p1: [onPhoto], p2: [onPhoto, inner], p3: [onPhoto, inner] });
+    expect(grouped.filter((item) => "within" in item)).toHaveLength(4);
   });
 });
 

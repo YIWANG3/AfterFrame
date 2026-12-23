@@ -528,8 +528,8 @@ const textHasEffects = (layer) => !!layer.shadow || !!layer.glow;
  *
  * @param {object} p
  *   compositor  createLayerCompositor's
- *   nodes       [{ id, layer }], in the order they are drawn (drawablesOf's, and what is
- *               off the artboard: R5's 丙3)
+ *   nodes       [{ id, layer, within? }], in the order they are drawn (drawablesOf's, and
+ *               what is off the artboard: R5's 丙3)
  *   rect        the output's box on the stage (the parent's css px): what the layers' places
  *               are fractions of, as TextCanvas's imageRect
  *   size        the stage's size { width, height } (the parent's css px)
@@ -715,8 +715,9 @@ export function LayerCanvas({
       panning: now < timers.current.panUntil, editing: typed, now,
     });
     const { queued, waiting, nodes: drawn, drafts, stillIn = 0, rasters } = compositor.stats();
-    // A piece waits for what it needs to stand still (R5's C6): drawn again once it has, or
-    // once what is held is no longer, the later (`later` keeps one timer).
+    // A piece waits for what it needs to stand still (R5's C6), a group moved by a part of a
+    // px to be still: drawn again once they are, or once what is held is no longer, the later
+    // (`later` keeps one timer).
     if (stillIn > 0) later(Math.max(stillIn, timers.current.heldUntil - now));
     // Written down for a test that traces this canvas: the pictures made so far, what was
     // held (true: all), each node's size by id (a text's fontSize, a sticker's scale), the
@@ -853,14 +854,14 @@ export function LayerCanvas({
       const stats = compositor.stats();
       const holding = timers.current.settle !== null || !!drawn.transformed;
       return {
-        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds,
+        draws: stats.draws, rasters: stats.rasters, occlusionBuilds: stats.occlusionBuilds, groupComposes: stats.groupComposes,
         settled: stats.settled && !holding && latest.current?.settled !== false,
         view: onPage(drawn.view) || null, target: drawn.view ? { ...drawn.view } : null,
         width: canvas.width, height: canvas.height, dpr, density: d, bytes: stats.bytes, overBudget: stats.overBudget, drafts: stats.drafts,
-        provisional: stats.provisional ?? 0, transformed: !!drawn.transformed,
+        provisional: stats.provisional ?? 0, stillIn: stats.stillIn, transformed: !!drawn.transformed,
         // Past the cap (R5's C6; a compositor without `pieces` has none of these).
         pieces: stats.pieces, pieceBytes: stats.pieceBytes, standIns: stats.standIns, standInBytes: stats.standInBytes,
-        margin: stats.margin, stillIn: stats.stillIn, pieceRasters: stats.pieceRasters, standInRasters: stats.standInRasters,
+        margin: stats.margin, pieceRasters: stats.pieceRasters, standInRasters: stats.standInRasters,
         nodes: stats.nodes.map(({ id, box, drawn: on, density, occluded, piece, cut, covered, standIn, fits }) => ({
           id, box: onPage(box) || null, drawn: on, density: density ?? null, occluded, piece: onPage(piece), cut, covered, standIn, fits,
         })),

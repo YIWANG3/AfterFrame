@@ -54,14 +54,27 @@ describe("usePlacedLayers", () => {
     expect(got.placed.get("b")).toEqual({ id: "b", x: 3 });
     expect(got.failed).toBe(false);
     await show({ plan: planOf({ id: "a", x: 1 }), on: false, item: "p" });
-    expect(got).toEqual({ placed: null, failed: false });
+    expect(got).toEqual({ placed: null, within: null, failed: false });
+  });
+
+  it("says of each that is in groups that are seen through which, and nothing of the others", async () => {
+    const groups = [{ id: "g", opacity: 50 }, { id: "h", opacity: 20 }];
+    await show({ plan: { nodes: [{ id: "a", layer: { id: "a" } }, { id: "b", layer: { id: "b" }, within: groups }] }, item: "p" });
+    expect([...got.within]).toEqual([["b", groups]]);
+    // The layer it places is the layer alone: the same object while only its group is another.
+    const b = got.placed.get("b");
+    expect(b).toEqual({ id: "b" });
+    const seenThrough = [{ id: "g", opacity: 40 }];
+    await show({ plan: { nodes: [{ id: "a", layer: { id: "a" } }, { id: "b", layer: { id: "b" }, within: seenThrough }] }, item: "p" });
+    expect(got.placed.get("b")).toBe(b);
+    expect(got.within.get("b")).toEqual(seenThrough);
   });
 
   it("where the plan's nodes cannot be had, places none, fails, and tells of it once a photo", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     drawing.throws = true;
     await show({ plan: planOf({ id: "a" }), item: "p" });
-    expect(got).toEqual({ placed: null, failed: true });
+    expect(got).toEqual({ placed: null, within: null, failed: true });
     await show({ plan: planOf({ id: "a", x: 2 }), item: "p" });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0].join(" ")).toContain("no such node");

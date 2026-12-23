@@ -39,7 +39,7 @@ import {
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
-import { leavesOn, placeIn } from "./editor/doc/nodeTree";
+import { groupsAround, leavesOn, placeIn } from "./editor/doc/nodeTree";
 import { shownBasisOf } from "./editor/doc/shownBasis";
 import { addLayers, moveLayers, patchLayers } from "./editor/layerEdits";
 import { exportLimitOf, exportSizeOf } from "./editor/layers/exportSize";
@@ -1000,7 +1000,7 @@ export default function EditorOverlay({
   // photo alone (丙 18): then they go by the layout, as the stage's picture does.
   const layerPlan = stageView.alone ? null : stageView.plan;
   // Where each layer is drawn, by id (丙4, drawablesOf): TextCanvas puts its box there.
-  const { placed, failed: placingFailed } = usePlacedLayers({ plan: layerPlan, blobs, on: layerTool, item: openingKey });
+  const { placed, within: placedWithin, failed: placingFailed } = usePlacedLayers({ plan: layerPlan, blobs, on: layerTool, item: openingKey });
   // Where that plan puts the photo on screen: the output's box on screen, by the plan's
   // place in it (planPhotoOn). Where there is no plan, where the layout has the photo.
   const planPhotoRect = useMemo(
@@ -1010,7 +1010,8 @@ export default function EditorOverlay({
   // What the stage's layer canvas draws (R5's plan 4.1, 丙3): the plan's nodes (`placed`), in
   // its order; and what is shown and is no node of it (a node dragged wholly off the
   // artboard) at its place in the document, as displayLayers has it. Without a plan,
-  // displayLayers, a wash over the photo as the layout has it.
+  // displayLayers, a wash over the photo as the layout has it. Each says which groups it is
+  // in that are seen through (`within`), where it is in any.
   const photoBoxRect = planPhotoRect || screenImageRect;
   const outputBoxRect = stageRect || screenImageRect;
   // The wash's box, in millionths of the output: the nodes are the same for a box that
@@ -1019,11 +1020,17 @@ export default function EditorOverlay({
     (photoBoxRect.x - outputBoxRect.x) / outputBoxRect.width, (photoBoxRect.y - outputBoxRect.y) / outputBoxRect.height,
     photoBoxRect.width / outputBoxRect.width, photoBoxRect.height / outputBoxRect.height,
   ].map((v) => Math.round(v * 1e6)).join() : "";
+  // Of what is no node of the plan, those groups by id: as a string, which is the same where
+  // the document is another for something else.
+  const outsideWithinKey = JSON.stringify(Object.fromEntries(displayLayers.filter(({ id }) => !placed?.has(id))
+    .map(({ id }) => [id, groupsAround(edit.doc, id)]).filter(([, within]) => within.length)));
   const layerNodes = useMemo(() => {
     if (!layerTool) return null;
     const [x, y, width, height] = washKey ? washKey.split(",").map((v) => Number(v) / 1e6) : [];
     const washRect = washKey ? { x, y, width, height } : null;
-    const nodes = placed ? [...placed].map(([id, layer]) => ({ id, layer })) : [];
+    const inGroups = (node, within) => (within ? { ...node, within } : node);
+    const nodes = placed ? [...placed].map(([id, layer]) => inGroups({ id, layer }, placedWithin.get(id))) : [];
+    const outsideWithin = JSON.parse(outsideWithinKey);
     let at = 0;
     for (const layer of displayLayers) {
       const i = placed ? nodes.findIndex((n) => n.id === layer.id) : -1;
@@ -1032,11 +1039,12 @@ export default function EditorOverlay({
         continue;
       }
       if (placed && layer.type === "overlay") continue;
-      nodes.splice(at, 0, { id: layer.id, layer: layer.type === "overlay" && washRect ? { ...layer, overlayRect: washRect } : layer });
+      const node = { id: layer.id, layer: layer.type === "overlay" && washRect ? { ...layer, overlayRect: washRect } : layer };
+      nodes.splice(at, 0, inGroups(node, outsideWithin[layer.id]));
       at += 1;
     }
     return nodes;
-  }, [layerTool, placed, displayLayers, washKey]);
+  }, [layerTool, placed, placedWithin, displayLayers, washKey, outsideWithinKey]);
 
   // What hides the layers behind the subject on the stage's layer canvas (R5's plan 4.5): the
   // depth where the layers' plan has it, as a save hides them (canvas2d's paintLayers): its

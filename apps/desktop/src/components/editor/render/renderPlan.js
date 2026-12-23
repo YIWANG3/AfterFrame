@@ -13,6 +13,7 @@ import { isLayer, isOffBoard, offBoardIds } from "../doc/boardLayers";
 import { featherOf, photoOf } from "../doc/commands";
 import { fillToLegacy } from "../doc/legacy";
 import { exportPxPerR, exportScaleOf, nativePxPerROf, nativeScale, savedScaleOf as savedInR } from "../doc/layout";
+import { groupsAround, shownLeaves } from "../doc/nodeTree";
 import { canvasActive, canvasMockupAsset, getNormalizedCrop } from "../imageMath";
 import { steady } from "../../../utils/math";
 
@@ -226,41 +227,58 @@ const slotOf = ({ kind }) => (Object.hasOwn(ADJUSTMENT_KINDS, kind) ? ADJUSTMENT
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const adjustOf = (photo) => photo.adjustments.filter(({ enabled }) => enabled).sort((a, b) => slotOf(a) - slotOf(b) || byId(a, b));
 
-// No command makes a group yet (U3 does), and nothing draws one.
-function refuseGroups(nodes) {
+// A group cut to its box is not drawn yet, and without its cut it would be another picture.
+function refuseClips(nodes) {
   for (const node of nodes) {
-    if (node.type === "group") throw new RangeError(`planDocument: "${node.id}" is a group, which is not drawn yet`);
-    if (Array.isArray(node.children)) refuseGroups(node.children);
+    if (node.type === "group" && node.kind === "clip") throw new RangeError(`planDocument: "${node.id}" is a group cut to its box, which is not drawn yet`);
+    if (Array.isArray(node.children)) refuseClips(node.children);
   }
+}
+
+// `item`, and where its node is in groups that are seen through, which (`within`, the
+// outermost first): it is drawn on theirs (drawInGroups.js). An opaque group is only what is
+// in it.
+function inGroups(doc, item) {
+  const within = groupsAround(doc, item.id);
+  return within.length ? { ...item, within } : item;
 }
 
 // What is drawn of the artboard, in the order of its children: the photo (PHOTO, where it
 // is); of a template's instance, what it has on the photo (under what is attached there,
-// `onPhoto`) and what it puts on the artboard, where the instance is; and what the user put
-// on the artboard. What is hidden is not drawn, and neither is what the save before the
-// plan had nothing like (a node that is no text or picture, a camera's logo this photo's
-// camera has none of), nor what the user moved wholly off the artboard (R2's question 8;
-// what is attached to the photo, in planDocument): none of it is in the file. A template's
-// element is drawn wherever it is. The photo is drawn whatever its `visible` says: nothing
-// hides it (layerCommands).
+// `onPhoto`) and what it puts on the artboard, where the instance is; what the user put on
+// the artboard; and of a group what is in it, between a "begin" and an "end" where it is seen
+// through and something in it is drawn. What is hidden is not drawn, and neither is what the
+// save before the plan had nothing like (a node that is no text or picture, a camera's logo
+// this photo's camera has none of), nor what the user moved wholly off the artboard (R2's
+// question 8; what is attached to the photo, in planDocument): none of it is in the file. A
+// template's element is drawn wherever it is. The photo is drawn whatever its `visible`
+// says: nothing hides it (layerCommands).
 const PHOTO = Symbol("photo");
 
-function boardNodesOf(board, photo, layout) {
+function boardNodesOf(doc, photo, layout) {
   const onPhoto = [];
-  const order = [];
-  for (const node of board.children) {
-    if (node === photo) order.push(PHOTO);
-    else if (!node.visible) continue;
-    else if (node.type === "instance") {
-      for (const part of layout.resolved[node.id] ?? []) {
-        if (part.visible === false) continue;
-        if (part.place) order.push({ op: "node", id: part.id, from: "element", node: part });
-        else onPhoto.push({ id: part.id, from: "element", node: part });
+  const orderOf = (nodes) => {
+    const order = [];
+    for (const node of nodes) {
+      if (node === photo) order.push(PHOTO);
+      else if (!node.visible) continue;
+      else if (node.type === "group") {
+        const { id, opacity } = node;
+        const drawn = orderOf(node.children);
+        order.push(...(drawn.length && opacity < 100 ? [{ op: "begin", id, opacity }, ...drawn, { op: "end", id }] : drawn));
+      } else if (node.type === "instance") {
+        for (const part of layout.resolved[node.id] ?? []) {
+          if (part.visible === false) continue;
+          if (part.place) order.push({ op: "node", id: part.id, from: "element", node: part });
+          else onPhoto.push({ id: part.id, from: "element", node: part });
+        }
+      } else if (isLayer(node) && layout.logos[node.id] !== null && !isOffBoard(layout, node.id)) {
+        order.push(inGroups(doc, { op: "node", id: node.id, from: "placed", node }));
       }
-    } else if (isLayer(node) && layout.logos[node.id] !== null && !isOffBoard(layout, node.id)) {
-      order.push({ op: "node", id: node.id, from: "placed", node });
     }
-  }
+    return order;
+  };
+  const order = orderOf(doc.artboards[0].children);
   return { onPhoto, order };
 }
 
@@ -307,7 +325,10 @@ function boardNodesOf(board, photo, layout) {
  *   ops: the camera { op: "camera", spec, asset } where one is drawn, then the
  *     artboard's children in their order: the photo { op: "image", … } (imagePlan below),
  *     first where the document is sound (driver-order), and what is on the artboard
- *     { op: "node", id, from, node }, from "element" (a template's) or "placed"
+ *     { op: "node", id, from, node }, from "element" (a template's) or "placed". What is in
+ *     a group that is seen through is between { op: "begin", id, opacity } and
+ *     { op: "end", id }, a group in it too, and has `within` ([{ id, opacity }], the
+ *     outermost group first); no other node has that key
  *   encode { format, quality }: the document's, DEFAULT_QUALITY where it says none; null for a
  *     view and a layer, which are not encoded
  *   layout: the one given, whose words, logos, colours and boxes the nodes are drawn with
@@ -333,7 +354,7 @@ export function planDocument(doc, layout, target, env = {}) {
     throw new RangeError(`planDocument: a view is drawn at a scale above 0, not ${JSON.stringify(target.scale)}`);
   }
   const [board] = doc.artboards;
-  refuseGroups(board.children);
+  refuseClips(board.children);
   const photo = photoOf(doc);
 
   // The edit as the save before the plan has it (transition.state, savedEdit).
@@ -363,9 +384,9 @@ export function planDocument(doc, layout, target, env = {}) {
     lattice = frames && latticeOf(frames, layout, { board, pxPerR, scale: saved, overflow: !!photo.geometry.overflow, shrink });
   }
 
-  const { onPhoto, order } = boardNodesOf(board, photo, layout);
+  const { onPhoto, order } = boardNodesOf(doc, photo, layout);
   const away = new Set(frames && env.measure ? offBoardIds(doc, { frames, layout, measure: env.measure, blobs: env.blobs ?? null, pictureSize: env.pictureSize }) : []);
-  const attached = photo.children.filter(({ visible, id }) => visible && !away.has(id)).map((node) => ({ id: node.id, from: "attached", node }));
+  const attached = shownLeaves(photo.children).filter(({ id }) => !away.has(id)).map((node) => inGroups(doc, { id: node.id, from: "attached", node }));
   const children = [...onPhoto, ...attached];
   // A thumbnail's photo is a small picture of what is seen, whose depth is the photo's
   // own: it is drawn where the env says where that is on the picture.
@@ -576,9 +597,10 @@ function thumbnailLattice(frames, layout, { board, s1, photo, maxEdge = Infinity
  *   style: how it is drawn on the background (corners, shadow), where that is drawn
  *   adjust: its adjustments that are on, by slot; children: what is drawn on it, a
  *     template's elements on the photo first, then what is attached to it, each
- *     { id, from, node }; masks: { depth: { feather, matrix, clip, s1? } } where something is
- *     behind the subject (depthOf), else null: `matrix` the photo's own (source.matrix),
- *     `s1` a thumbnail's, of the photo the field is of
+ *     { id, from, node } and, in a group that is seen through, `within` (planDocument);
+ *     masks: { depth: { feather, matrix, clip, s1? } } where something is behind the
+ *     subject (depthOf), else null: `matrix` the photo's own (source.matrix), `s1` a
+ *     thumbnail's, of the photo the field is of
  */
 function imagePlan({ photo, turns, normalizedCrop, picture, s1, frames, lattice, drawn, adjust, children }) {
   const tier = s1 ? (picture.downsampled ? "preview" : "full") : null;
@@ -704,7 +726,8 @@ export const savedScaleOf = (doc, layout, s1) => exportOf(doc, layout, s1).scale
 export const imageOf = (plan) => plan.ops.find(({ op }) => op === "image");
 
 /** What a plan draws over the background, but the photo itself, in the order it is drawn:
- *  { id, from, node }, what is on the photo where the photo is. */
+ *  { id, from, node } and `within` where it has one (planDocument), what is on the photo
+ *  where the photo is. */
 export const drawnNodes = (plan) => plan.ops.flatMap((op) => (op.op === "image" ? op.children : op.op === "node" ? [op] : []));
 
 /** Their ids. */
