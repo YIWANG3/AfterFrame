@@ -2,7 +2,7 @@
 // shared/editDocument.mjs's (validateDoc, normalizeDoc) and shared/editRecipe.mjs's, made for
 // the app's own documents: few of them say what should have been there.
 
-const { BIND_EXIF_FIELDS, BIND_TOKENS } = require("../../shared/editDocument.mjs");
+const { BIND_EXIF_FIELDS, BIND_TOKENS, MAX_GLOWS } = require("../../shared/editDocument.mjs");
 
 const WHAT_ONE_IS = "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone";
 const PHOTO = "the artboard hugs one photo, its driver, whose source is { kind: \"source\", sid }";
@@ -114,8 +114,11 @@ const WORDS = {
   asset: "a kept picture is named by the 40 hex digits of its sha1, and png, jpg or webp",
 };
 
-// Where "unsupported" is of a value there are others for.
-const OTHERS = { "fill.kind": FILL, ".blend": WORDS.blend, "place.of": WORDS.place, "encode.format": "it is \"jpeg\", \"png\" or \"webp\"" };
+// Where a code of many values is of one there is more to say of.
+const OTHERS = {
+  "fill.kind": FILL, ".blend": WORDS.blend, "place.of": WORDS.place, "encode.format": "it is \"jpeg\", \"png\" or \"webp\"",
+  ".glowIntensity": `it is how often the glow is drawn over itself, ${MAX_GLOWS} times at most`,
+};
 
 /** A code found at `at`, as an agent is told it. One without words of its own is of a part
  *  no agent has a reason to touch. */

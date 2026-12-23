@@ -379,6 +379,14 @@ test("an opacity is of 100: a fraction, a word and more than all are refused, an
   assert.match((await read(withSticker({ source: { kind: "file", path: star }, opacity: 1 }))).note, /^An opacity is counted from 0 to 100, and that of "star" is 1/);
 });
 
+test("a glow is drawn a few times at most, and an agent that counts it to 100 is told so", async (t) => {
+  const { read } = computer(t);
+  const glow = { glow: true, glowBlur: 20 };
+  for (const glowIntensity of [undefined, 1, 4]) assert.equal(await why(read(withWords({ ...glow, glowIntensity }))), null);
+  assert.equal(await why(read(withWords({ ...glow, glowIntensity: 50 }))),
+    "recipe.artboards[0].children[0].children[1].glowIntensity: it is how often the glow is drawn over itself, 4 times at most (bad-number)");
+});
+
 test("a text without words, a fill without its gradient, and a photo that is clear or hidden are refused", async (t) => {
   const { read } = computer(t);
   assert.equal(await why(read(withWords({ text: undefined }))), "recipe.artboards[0].children[0].children[1].text: a text has its words here");
