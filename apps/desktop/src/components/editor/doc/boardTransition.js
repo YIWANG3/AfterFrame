@@ -36,7 +36,7 @@ const NO_IDS = new Set();
 const TEMPLATES = Symbol("templates");
 // A text whose colour was picked (no `autoColor`, or a colour in its element's override), or
 // a camera's logo that keeps the one it has (`autoColor` false), on its layer as TEMPLATES
-// is: a copy of it keeps that colour wherever it is pasted, as the text does (F5).
+// is: a copy of it keeps that colour wherever it is pasted, as the text does.
 const PICKED = Symbol("picked");
 const keepsColour = ({ autoColor }) => autoColor === false;
 // Pictures that are a camera's logo or the user's.

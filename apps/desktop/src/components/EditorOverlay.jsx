@@ -451,7 +451,7 @@ export default function EditorOverlay({
   const [typedLayerId, setTypedLayerId] = useState(null);
   const typedBoxRef = useRef(null);
   // The layers resized by a handle on the stage (TextCanvas), their ids: a text with effects is
-  // held while it is (R5's risk 18), and each of several.
+  // held while it is, and each of several.
   const [resizedLayers, setResizedLayers] = useState(null);
   const layerCanvasRef = useRef(null);
   // The words typed drawn where the layout will put the text with them: one pinned to its
