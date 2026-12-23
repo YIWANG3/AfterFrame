@@ -242,7 +242,8 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
 /**
  * @param {object} props
  *   inputPath: what is sent, a picture file of the version in use (of a RAW its
- *     render, of a photo that is being overwritten the copy as it was)
+ *     render, of a photo that is being overwritten the copy as it was); null
+ *     while there is none
  *   outputBasePath, originAssetId: the photo's own file and its id, whichever
  *     version is in use: the repaint is a version of it and goes beside it
  *   historyPath: the photo whose repaints are listed
@@ -443,7 +444,8 @@ export default function AiRepaintPanel({
 
   // A repaint of this photo, whoever started it: one more is not begun.
   const generating = job.starting || job.whose === "here" || job.whose === "photo";
-  const cantGenerate = generating || checkingKey;
+  // A RAW is open for a while before there is a picture of it to send.
+  const cantGenerate = generating || checkingKey || !inputPath;
   const runningElsewhere = job.whose === "photo" ? t("photoRepainting") : job.whose === "other" ? t("otherRepainting") : null;
 
   if (!prefs) return null;

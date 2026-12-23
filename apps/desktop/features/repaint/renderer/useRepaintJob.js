@@ -57,9 +57,10 @@ export function useRepaintJob({ originAssetId, followed, onStarted, onResult, on
     setStarting(false);
   }
 
-  // Opened again on a photo whose repaint is still running.
+  // Opened again on a photo whose repaint is still running. One that was started
+  // here before this is answered is the newer.
   const followIfOfPhoto = useEffectEvent((job) => {
-    if (job?.running && originAssetId && job.origin?.assetId === originAssetId) follow(job);
+    if (!running && job.running && originAssetId && job.origin?.assetId === originAssetId) follow(job);
   });
   useEffect(() => {
     let live = true;

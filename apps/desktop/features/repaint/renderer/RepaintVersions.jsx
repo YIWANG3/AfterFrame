@@ -1,8 +1,8 @@
 // The photo's versions in the AI Repaint panel (versionRows.js). A press puts
 // one in use, the original too: the next repaint is made of what is in use.
 // Every other one can be compared with the original, and says what it was made
-// with. A row keeps its element as another is put in use, and what can't be
-// pressed is aria-disabled: the keys' focus stays where it is.
+// with. A row keeps its element as it is put in use (versionRows' keys), and
+// what can't be pressed is aria-disabled: the keys' focus stays where it is.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -32,7 +32,7 @@ function VersionThumb({ src }) {
 
 // The pair of compare buttons: side by side, one above the other. The one
 // whose layout is showing is lit and closes the compare; the other opens it
-// (or switches the layout). `disabled`: there is no file to show.
+// (or switches the layout). `disabled`: a file of the two is not there to show.
 function CompareButtons({ afterPath, disabled, compareState, onCompareChange }) {
   const { t } = useTranslation("repaint");
   const comparing = compareState?.afterPath === afterPath;
@@ -79,11 +79,17 @@ function MadeWith({ made, path }) {
   );
 }
 
+// Whether its file is not there to be shown. It may still be used (`canUse`): the
+// editor has its picture from before.
+const isAway = ({ state }) => state === "missing" || state === "offline";
+
 /**
  * @param {object} props
  *   rows: versionRows's
  *   onUse({ sid } | { jobId, assetId, path }): put a version of the edit in
- *     use, or a repaint only the library has; its promise settles when that is done
+ *     use, or a repaint only the library has; its promise resolves when that is
+ *     done, or given up. The one in use too: pressed while another is on its
+ *     way, it is to be kept
  *   compareState, onCompareChange: the comparison that is showing
  */
 export default function RepaintVersions({ rows, onUse, compareState, onCompareChange }) {
@@ -92,8 +98,11 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
   // The one pressed last, until its picture is there.
   const [pressed, setPressed] = useState(null);
 
-  async function use({ key, sid, job, assetId, path }) {
-    setPressed(key);
+  // An edit on a repaint is opened without its original, which each is compared with.
+  const originalIsAway = rows.some((row) => !row.via && isAway(row));
+
+  async function use({ key, sid, job, assetId, path, inUse }) {
+    setPressed(inUse ? null : key);
     await onUse?.(sid ? { sid } : { jobId: job, assetId, path });
     setPressed((current) => (current === key ? null : current));
   }
@@ -104,6 +113,7 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
         const { key, name, via, inUse, state, canUse, path, previewPath, made } = row;
         const comparing = Boolean(via) && compareState?.afterPath === path;
         const cantUse = !inUse && !canUse;
+        const cantCompare = originalIsAway || isAway(row) || (cantUse && state !== "preparing");
         const isExpanded = expanded === key;
         const said = pressed === key ? "preparing" : state !== "ready" ? state : inUse ? "inUse" : null;
         return (
@@ -134,7 +144,7 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
                 aria-pressed={inUse}
                 aria-disabled={cantUse || undefined}
                 onClick={() => {
-                  if (!inUse && canUse) void use(row);
+                  if (!cantUse) void use(row);
                 }}
                 title={inUse || cantUse ? undefined : t("useVersion")}
               >
@@ -145,7 +155,7 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
               {via ? (
                 <CompareButtons
                   afterPath={path}
-                  disabled={state === "missing" || state === "offline"}
+                  disabled={cantCompare}
                   compareState={compareState}
                   onCompareChange={onCompareChange}
                 />

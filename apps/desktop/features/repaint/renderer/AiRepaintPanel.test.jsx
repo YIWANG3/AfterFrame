@@ -152,6 +152,16 @@ describe("a repaint started here", () => {
     expect(generateButton().attributes).not.toHaveProperty("disabled");
   });
 
+  it("waits for a picture to send", async () => {
+    await show({ inputPath: null });
+    await generate();
+    expect(api.startAiRepaint).not.toHaveBeenCalled();
+    expect(generateButton().attributes).toHaveProperty("aria-disabled");
+    await show();
+    await generate();
+    expect(api.startAiRepaint).toHaveBeenCalledTimes(1);
+  });
+
   it("is asked about again when its status is not known", async () => {
     await show();
     await generate();
@@ -266,17 +276,18 @@ describe("a repaint started elsewhere", () => {
     expect(editor.followed.current).toBe("r1");
   });
 
-  it("is told from one's own by the job: a start answered with this panel's own still hands it on", async () => {
+  it("does not take the place of one's own when it is heard of after the start", async () => {
     let latest;
     api.getAiRepaintStatus.mockReturnValueOnce(new Promise((resolve) => { latest = resolve; }));
     await show();
     await generate();
-    // Asked for when the panel opened, answered after the start.
-    await act(async () => latest(running("r1")));
+    // Asked for when the panel opened, and over by the time the start was answered.
+    await act(async () => latest(running("r0")));
     expect(shown()).not.toContain("photoRepainting");
+    jobs.r0 = done("r0");
     jobs.r1 = done("r1");
     await poll();
-    expect(editor.onResult).toHaveBeenCalledTimes(1);
+    expect(editor.onResult.mock.calls).toEqual([[{ jobId: "r1", assetId: "asset r1", path: "/photos/r1.png" }]]);
   });
 });
 
@@ -290,17 +301,24 @@ describe("the versions", () => {
     expect(versionButtons()).toHaveLength(0);
   });
 
-  it("puts the original, one of the edit or one only the library has in use by a press, but not the one that is", async () => {
+  it("puts the original, one of the edit or one only the library has in use by a press", async () => {
     api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", job_id: "j0", output_path: "/photos/older.png" }]);
     await show({ versions: [original, repainted] });
     expect(versionButtons().map((node) => [textOf(node), propsOf(node)["aria-pressed"]])).toEqual([
       ["Original", false], ["Repaint 1versionState.inUse", true], ["older.png", false],
     ]);
-    await press(row("Repaint 1"));
-    expect(editor.onUse).not.toHaveBeenCalled();
     await press(row("Original"));
     await press(row("older.png"));
     expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png" }]]);
+  });
+
+  it("keeps a repaint's row, and the keys' focus on it, as it becomes one of the edit", async () => {
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r1", job_id: "j1", output_path: "/photos/r1.png" }]);
+    await show({ versions: [{ ...original, inUse: true }] });
+    const pressed = row("r1.png");
+    await press(pressed);
+    await show({ versions: [original, repainted] });
+    expect(row("Repaint 1")).toBe(pressed);
   });
 
   it("says what one was made with", async () => {
@@ -322,6 +340,15 @@ describe("the versions", () => {
     expect(textOf(row("Original"))).toBe("OriginalversionState.preparing");
     await act(async () => settle(true));
     expect(textOf(row("Original"))).toBe("Original");
+  });
+
+  it("keeps the one in use when it is pressed while another is on its way", async () => {
+    editor.onUse.mockReturnValueOnce(new Promise(() => {}));
+    await show({ versions: [original, repainted] });
+    await press(row("Original"));
+    await press(row("Repaint 1"));
+    expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ sid: "s2" }]]);
+    expect(versionButtons().map(textOf)).toEqual(["Original", "Repaint 1versionState.inUse"]);
   });
 
   it("says why one can't be used, and lets a changed one be", async () => {
@@ -353,5 +380,11 @@ describe("the versions", () => {
     await show({ versions: [original, repainted, gone], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
     await press(compares().find((node) => node.attributes.title === "exitCompare"));
     expect(onCompareChange).toHaveBeenLastCalledWith(null);
+
+    // The original's file is needed for it too: an edit on a repaint is opened without.
+    onCompareChange.mockClear();
+    await show({ versions: [{ ...original, state: "offline", canUse: false }, repainted], onCompareChange });
+    for (const button of compares()) await press(button);
+    expect(onCompareChange).not.toHaveBeenCalled();
   });
 });
