@@ -982,9 +982,11 @@ export function createEditorTestApi(latest, hooks) {
     // Each one place up (1) or down (-1) among its siblings.
     stepLayers: (h, ids, by) => h.stepLayers(ids, by),
     deleteLayers: (h, ids) => h.deleteLayers(ids),
-    // Its menu's Group, as the user does it (state/useTreeEdits.js): the group is selected.
-    // → whether it was a step.
+    // Its menu's Group, Attach to Photo and Detach Frame, as the user does them
+    // (state/useTreeEdits.js): what each makes is selected. → whether it was a step.
     groupLayers: (h, ids) => h.groupLayers(ids),
+    attachLayers: (h, ids) => h.attachLayers(ids),
+    detachFrame: (h) => h.detachFrame(),
     // The box around several layers, or a group, on the stage (SelectionBox.jsx): where it is
     // in the window, { x, y, width, height }; null where there is none.
     getSelectionBox: () => {

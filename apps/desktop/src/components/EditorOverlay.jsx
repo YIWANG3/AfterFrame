@@ -1468,7 +1468,7 @@ export default function EditorOverlay({
     commitAspect, applyCanvasPad, clearFramePreset, applyFramePreset, frameToolRef, layoutEnv, blobs, transformedPreview, normalizedCrop,
     deleteLayer: (id) => deleteRows([id]), deleteLayers: deleteRows,
     moveLayer: handleMoveLayer, selectLayers, undo: handleUndo, redo: handleRedo, setLayerFields,
-    stepLayers: stepRows, groupLayers: treeEdits.group,
+    stepLayers: stepRows, groupLayers: treeEdits.group, attachLayers: treeEdits.attach, detachFrame: treeEdits.detachFrame,
     lutTool, stickerTool, sourcePath, roi, frames, planCanvasRef, planView: stageView,
     // What renderPreviewAt draws from, as the stage does; with `layers`, the stickers'
     // pictures and the depth field a save draws them with.
