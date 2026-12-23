@@ -16,7 +16,7 @@ const GEMINI_MODELS_WITH_IMAGE_SIZE = new Set(["gemini-3.1-flash-image-preview",
 let repaintJob = null;
 // Every repaint of this session by its id, for who followed it to its end.
 const repaintJobs = new Map();
-// History rows survive reloads via asset ids (blob URLs are session-scoped).
+// What each repaint of this session is of and was made with, the oldest first.
 const repaintHistory = [];
 
 async function geminiGenerateImage({ apiKey, model, prompt, sourceBlob, aspectRatio, imageSize }) {

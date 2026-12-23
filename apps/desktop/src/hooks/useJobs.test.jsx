@@ -4,7 +4,7 @@ import { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api from "../api";
-import useJobs from "./useJobs";
+import useJobs, { dockedJobs } from "./useJobs";
 
 vi.mock("../api", () => ({
   default: {
@@ -70,6 +70,16 @@ it("reports how the repaint that ended did, not the one that started since, and 
   await act(() => vi.runOnlyPendingTimersAsync());
   expect(onFinish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ jobId: "r", jobType: "ai_repaint", status: "failed", error: "HTTP 503" }));
   expect(refreshAll).toHaveBeenCalledExactlyOnceWith({ preserveView: true });
+});
+
+it("has no card in the dock for the repaint of the photo being edited, which the editor tells of", () => {
+  const repaint = (jobId, origin) => ({ jobId, jobType: "ai_repaint", origin });
+  const running = [
+    { jobId: "i", jobType: "import", origin: null }, repaint("this", { assetId: "a1" }), repaint("other", { assetId: "a2" }), repaint("unnamed", null),
+  ];
+  const ids = (editedAssetId) => dockedJobs(running, editedAssetId).map((job) => job.jobId);
+  expect(ids("a1")).toEqual(["i", "other", "unnamed"]);
+  expect(ids(undefined)).toEqual(["i", "this", "other", "unnamed"]);
 });
 
 it("discards completions on a catalog switch, including any still in flight", async () => {

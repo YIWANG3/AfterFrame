@@ -12,6 +12,15 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
 
+/**
+ * The running jobs the dock has a card for: not the repaint of the photo that is
+ * being edited (`editedAssetId`, undefined while none is). The editor says that
+ * one itself, in the corner where the card would lie over it.
+ */
+export const dockedJobs = (jobs, editedAssetId) => jobs.filter((job) => (
+  job.jobType !== "ai_repaint" || !editedAssetId || job.origin?.assetId !== editedAssetId
+));
+
 export default function useJobs(bridgeRef) {
   const [activeJobs, setActiveJobs] = useState([]);
   // Several jobs can finish in one poll. React can batch their updates, so

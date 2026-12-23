@@ -12,6 +12,7 @@ import { maybeNoticeRawPairs, RAW_PAIRS_CHANGED } from "./hooks/rawPairsNotice";
 // URL fragment) instead of the raw URL in toasts.
 const toastPathLabel = (savePath) =>
   (api.capabilities.web ? decodeURIComponent(fileName(savePath)) : savePath);
+import { dockedJobs } from "./hooks/useJobs";
 import useWorkspace, { INSPECTOR_WIDTH_RANGE, SIDEBAR_WIDTH_RANGE } from "./hooks/useWorkspace";
 import api from "./api";
 import { registerRenderBridge } from "./agent/renderBridge";
@@ -2453,7 +2454,7 @@ export default function App() {
       {/* Single bottom-right surface: running-job cards stacked above
           transient toasts — no overlap between the two. */}
       <div className="fixed bottom-4 right-4 flex flex-col items-end gap-2" style={{ zIndex: Z.toast }}>
-        <JobDock inline jobs={workspace.jobs} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
+        <JobDock inline jobs={dockedJobs(workspace.jobs, (editorOpening.editing?.source ?? editorItem)?.asset_id)} queuedNote={workspace.queuedImportNote} onCancel={workspace.cancelJob} onPause={workspace.pauseJob} onResume={workspace.resumeJob} />
         <ToastStack inline toasts={toasts} onDismiss={dismissToast} />
         {!api.isPackaged && <DevStaleNotice />}
       </div>
