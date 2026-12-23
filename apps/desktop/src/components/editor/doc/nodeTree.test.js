@@ -232,6 +232,13 @@ describe("several in a group of their own", () => {
     expect(photoTree(into(DOC, ["c", "g2"]))).toEqual(["w1", "a", ["g1", ["b", ["new", [["g2", ["c", "d"]]]]]]]);
   });
 
+  it("leaves a group that was empty before where it is", () => {
+    const doc = deepFreeze(docOf({ photo: [group("empty", []), on("a"), group("g1", [on("b")])] }));
+    const next = gathered(doc, ["a", "b"], createGroup({ id: "new" }));
+    sound(next);
+    expect(photoTree(next)).toEqual([["empty", []], ["new", ["a", "b"]]]);
+  });
+
   it("of nothing is nothing", () => expect(gathered(DOC, ["nope"], createGroup({ id: "new" }))).toBe(DOC));
 });
 

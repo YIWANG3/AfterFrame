@@ -216,6 +216,13 @@ describe("setOpacity", () => {
     sound(out);
   });
 
+  it("of an element is written also where it is the template's: the document does not say what that is", () => {
+    const doc = groupedDoc();
+    const out = setOpacity(doc, ["frame/model"], 100);
+    expect(frameOf(out).overrides.model).toEqual({ opacity: 100 });
+    expect(setOpacity(out, ["frame/model"], 100)).toBe(out);
+  });
+
   it("is a whole percent at least where it is more than none", () => {
     const doc = groupedDoc();
     expect([0.5, 0.001, 1, 1.5, 99.9].map((value) => nodeAt(setOpacity(doc, ["g1"], value), "g1").opacity)).toEqual([1, 1, 1, 1.5, 99.9]);
@@ -352,7 +359,9 @@ describe("moveSiblings", () => {
     for (const [ids, to] of [
       [["b"], { parentId: "g1", above: "a" }], [["a"], { parentId: "photo", above: "b" }], [["a"], { parentId: "g1", above: "b" }],
       [["photo"], { parentId: "artboard", above: "g3" }], [["frame/lens"], { parentId: "frame", above: null }], [["a"], { parentId: "nothing", above: null }],
-      [["g2"], { parentId: "g1", above: "a" }], [[], { parentId: "photo", above: null }],
+      [["g2"], { parentId: "g1", above: "a" }], [["g2"], { parentId: "g1", above: "b" }], [[], { parentId: "photo", above: null }],
+      // The photo is among the artboard's alone.
+      [["b"], { parentId: "photo", above: "photo" }], [["g2"], { parentId: "g1", above: "photo" }], [["mine"], { parentId: "g3", above: "photo" }],
     ]) expect(moveSiblings(doc, ids, to)).toBe(doc);
   });
 });

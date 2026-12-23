@@ -57,7 +57,10 @@ export const setLocked = (doc, ids, locked) => setFlag(doc, ids, "locked", !!loc
 /** How opaque these are, in percent, each by itself: a layer, a wash and a group by their own,
  *  an element by its override. The photo, the artboard and the template's instance have none
  *  to set. More than nothing is at least 1 %: a number between 0 and 1 is refused as a share
- *  of 1 where an agent gives the document (electron/mcp/undrawnRecipe.js). */
+ *  of 1 where an agent gives the document (electron/mcp/undrawnRecipe.js).
+ *  An element with none in its override gets one, also of what it is seen with: what its
+ *  template gives it goes by the photo (resolveInstance), and only a layout has it. Who has
+ *  one leaves out those that are that opaque already. */
 export function setOpacity(doc, ids, value) {
   if (!(typeof value === "number" && value >= 0 && value <= 100)) throw new RangeError(`Not a percentage: ${value}`);
   const opacity = value > 0 ? Math.max(1, value) : 0;
@@ -164,7 +167,8 @@ export function orderSiblings(doc, parentId, ids) {
  *  not. What is not in `parentId` stays where it is. */
 export function moveSiblings(doc, ids, { parentId, above = null }) {
   const order = orderIn(doc, parentId);
-  const under = above === boardOf(doc).driver ? null : above;
+  const { id: boardId, driver } = boardOf(doc);
+  const under = parentId === boardId && above === driver ? null : above;
   if (!order || (under !== null && !order.includes(under))) return doc;
   const chosen = new Set(ids);
   const stay = order.filter((id) => !chosen.has(id));
