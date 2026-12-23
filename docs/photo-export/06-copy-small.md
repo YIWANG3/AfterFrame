@@ -31,6 +31,8 @@
 
 [图像单测](../../apps/desktop/electron/photoExport.test.js)检查缩放、方向、半透明像素和元数据。[剪贴板单测](../../apps/desktop/electron/ipc/clipboard.test.js)控制异步任务完成顺序，检查取消、切库、旧请求和拒绝写入。[端到端测试](../../apps/desktop/e2e/224-copy-small-image.spec.js)在独立图库覆盖中英文、灯箱和网格、已保存的编辑、离线原件与旋转 HEIC。macOS 和 Windows 的系统粘贴用例在串行项目中运行，验证实际收到的 PNG 的尺寸、像素和元数据，同时检查剪贴板上没有文件引用。
 
+macOS 可能在粘贴时给没有 EXIF 的图像补上色彩空间和像素宽高。测试逐项核对这些字段，位置、署名、相机信息等源文件数据均不允许出现。接收方重新编码后的字节数可能与剪贴板不同。
+
 | 深色 | 浅色 |
 | --- | --- |
 | ![深色文件操作菜单](copy-small-dark.png) | ![浅色文件操作菜单](copy-small-light.png) |

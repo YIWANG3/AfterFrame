@@ -158,7 +158,7 @@ async function pastePng(app, w) {
   await w.waitForFunction(() => !!window.__pasted, null, { timeout: 10_000 });
   const url = await w.evaluate(() => window.__pasted);
   expect(url.startsWith("data:image/png;base64,")).toBe(true);
-  return sharp(Buffer.from(url.split(",")[1], "base64"));
+  return Buffer.from(url.split(",")[1], "base64");
 }
 
 test("native paste keeps alpha and orientation without exposing source files or metadata", async () => {
@@ -184,10 +184,26 @@ test("native paste keeps alpha and orientation without exposing source files or 
     await expect(toast(w, "Copied 600 × 800 px")).toBeVisible({ timeout: 15_000 });
     expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe("");
     expect(readClipboardFiles()).toEqual([]);
-    const pasted = await pastePng(app, w);
+    const bytes = await pastePng(app, w);
+    const pasted = sharp(bytes);
     const meta = await pasted.metadata();
     expect(meta).toMatchObject({ width: 600, height: 800, hasAlpha: true });
-    expect(meta.exif || meta.iptc || meta.xmp).toBeFalsy();
+    expect(meta.iptc || meta.xmp).toBeFalsy();
+    // AppKit can add a fresh EXIF directory even for a plain RGBA bitmap
+    // with no metadata. Inspect every tag in the pasted file, allowing
+    // only the colour space and the dimensions of the upright image.
+    const received = path.join(userDataDir, "received.png");
+    fs.writeFileSync(received, bytes);
+    const tags = readExif(received);
+    const technical = {
+      "ExifIFD:ColorSpace": 1,
+      "ExifIFD:ExifImageWidth": 600, "ExifIFD:ExifImageHeight": 800,
+    };
+    for (const [key, value] of Object.entries(tags)) {
+      if (key === "SourceFile") continue; // ExifTool's input filename
+      expect(Object.hasOwn(technical, key), key).toBe(true);
+      expect(value, key).toBe(technical[key]);
+    }
     const pixels = await pasted.raw().toBuffer();
     // Orientation 6 turns the opaque green left edge into the top edge.
     expect(pixels[1] - pixels[0]).toBeGreaterThan(150);

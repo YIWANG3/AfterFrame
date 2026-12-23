@@ -186,11 +186,20 @@ test("single and batch collages use a preset without a save panel and Tool defau
 });
 
 test("Export follows the grid selection, only the visible lightbox photo, and a custom shortcut", async () => {
-  const ctx = await launchApp({ testName: "export-shortcut" });
-  const { app, window: w, userDataDir } = ctx;
+  const ctx = await launchApp({ testName: "export-shortcut", catalogFixture: "empty" });
+  const { app, window: w, userDataDir, mcpPort } = ctx;
   try {
+    // Another worker starting a seeded catalog resets the shared fixtures'
+    // timestamps. The version guard correctly refuses a changed original.
+    const dir = path.join(userDataDir, "originals");
+    fs.mkdirSync(dir);
+    for (const [name, background] of [["a", "#305060"], ["b", "#ca7c46"], ["c", "#1a6a39"]]) {
+      await sharp({ create: { width: 640, height: 480, channels: 3, background } })
+        .jpeg().toFile(path.join(dir, name + ".jpg"));
+    }
+    expect((await importAndWait(mcpPort, { image_dirs: [dir] })).status).toBe("succeeded");
     const cards = galleryCards(w);
-    await cards.first().waitFor();
+    await expect(cards).toHaveCount(3);
     await cards.first().click();
     await w.keyboard.press("ControlOrMeta+f");
     await expect(w.locator("input:focus")).toBeVisible();
