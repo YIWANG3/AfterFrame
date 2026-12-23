@@ -124,10 +124,10 @@ export function layerTreeOf(doc, layout, { expanded = NONE, t = englishLabels, d
 }
 
 /** Which part of a row `y` down its `height` is in: the upper or the lower half ("above",
- *  "below"), and of a group, which other rows go into, the middle third of it ("into"). */
+ *  "below"); of one that others can be dropped into, the middle third is that ("into"). */
 export function zoneOf(row, y, height) {
   const at = y / height;
-  if (row.kind === "group" && at >= 1 / 3 && at < 2 / 3) return "into";
+  if (row.top !== undefined && at >= 1 / 3 && at < 2 / 3) return "into";
   return at < 0.5 ? "above" : "below";
 }
 
@@ -151,7 +151,8 @@ const isPhoto = (row) => row.icon === "photo";
 
 function placeAt(rows, over, zone) {
   if (over.kind === "element") return null;
-  if (zone === "into" || (zone === "below" && over.expanded && over.top !== undefined)) return { parentId: over.id, above: over.top };
+  const isInto = zone === "into" || (zone === "below" && over.expanded);
+  if (over.top !== undefined && isInto) return { parentId: over.id, above: over.top };
   if (over.kind === "artboard") return null;
   if (zone === "above") return { parentId: over.parentId, above: isPhoto(over) ? null : over.id };
   if (over.kind === "instance" && over.expanded) return null;

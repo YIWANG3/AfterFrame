@@ -249,17 +249,16 @@ describe("where rows dragged go", () => {
     return to && [to.parentId, to.above];
   };
 
-  it("is over a row on its upper half and under it on its lower one; into a group on the middle third of its", () => {
-    const zones = (kind) => [0, 9.9, 10, 14.9, 15, 19.9, 20, 29.9].map((y) => zoneOf({ kind }, y, 30));
-    expect(zones("text")).toEqual(["above", "above", "above", "above", "below", "below", "below", "below"]);
-    for (const kind of ["instance", "image", "artboard", "element"]) expect(zones(kind)).toEqual(zones("text"));
-    expect(zones("group")).toEqual(["above", "above", "into", "into", "into", "into", "below", "below"]);
+  it("is over a row on its upper half and under it on its lower one; into a group, the photo or the artboard on the middle third of its", () => {
+    const zones = (id) => [0, 9.9, 10, 14.9, 15, 19.9, 20, 29.9].map((y) => zoneOf(ROWS.find((row) => row.id === id), y, 30));
+    for (const id of ["S", "F", "B"]) expect(zones(id), id).toEqual(["above", "above", "above", "above", "below", "below", "below", "below"]);
+    for (const id of ["G", "O", "P", "artboard"]) expect(zones(id), id).toEqual(["above", "above", "into", "into", "into", "into", "below", "below"]);
   });
 
   // By hand, for each row: what they go in and what they are then right over there.
   it("is among what the row is in, over it or under it; on top in a group, on the photo or on the artboard", () => {
     const TABLE = {
-      artboard: { above: null, below: ["artboard", "S"] },
+      artboard: { above: null, into: ["artboard", "S"], below: ["artboard", "S"] },
       S: { above: ["artboard", "S"], below: ["artboard", "G"] },
       G: { above: ["artboard", "G"], into: ["G", "g2"], below: ["artboard", "O"] },
       // Under a group that is open is what is in it.
@@ -268,7 +267,7 @@ describe("where rows dragged go", () => {
       o1: { above: ["O", "o1"], below: ["O", null] },
       // Nothing goes under the photo: what is over it alone is over nothing else.
       F: { above: ["artboard", "F"], below: ["artboard", null] },
-      P: { above: ["artboard", null], below: ["P", "B"] },
+      P: { above: ["artboard", null], into: ["P", "B"], below: ["P", "B"] },
       B: { above: ["P", "B"], below: ["P", "H"] },
       H: { above: ["P", "H"], into: ["H", "h1"], below: ["P", "A"] },
       A: { above: ["P", "A"], below: ["P", null] },

@@ -446,12 +446,13 @@ describe("a row dragged", () => {
     expect([lines(mixed.host), mixed.onMove.mock.calls]).toEqual([[], []]);
   });
 
-  it("over the middle of a group, or the photo's lower half, goes into it: the whole row says so", () => {
+  it("over the middle of a group, or anywhere lower than that of the photo or the artboard, goes into it: the whole row says so", () => {
     const inGroups = edited((doc) => gathered(doc, ["s"], createGroup({ id: "g" })));
     const allows = () => true;
     for (const [over, y, line, to] of [
       ["g", 105, "above", { parentId: "photo", above: "g" }], ["g", 115, "into", { parentId: "g", above: "s" }], ["g", 125, "below", { parentId: "photo", above: "a" }],
-      ["photo", 105, "above", { parentId: "artboard", above: null }], ["photo", 125, "into", { parentId: "photo", above: "g" }], ["artboard", 125, "into", { parentId: "artboard", above: "frame" }],
+      ["photo", 105, "above", { parentId: "artboard", above: null }], ["photo", 115, "into", { parentId: "photo", above: "g" }],
+      ["photo", 125, "into", { parentId: "photo", above: "g" }], ["artboard", 125, "into", { parentId: "artboard", above: "frame" }],
     ]) {
       const { host, onMove, drop } = dragged("frame", over, y, { ...inGroups, allows });
       expect(lines(host), `${over} ${y}`).toEqual([[over, line]]);
