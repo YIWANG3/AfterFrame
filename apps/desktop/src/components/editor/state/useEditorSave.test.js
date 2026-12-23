@@ -69,7 +69,7 @@ function mount(patch = {}, strict = false) {
     });
     const buildSave = () => ({
       doc: edit.doc ?? { layers: edit.layers, sources: edit.sources ?? { s1: { path: originPath } } }, env: { layout: "laid out" },
-      photo: { sid: edit.sid ?? SID, picture: "picture", pixelPath, rendition: "raw-hd", version },
+      photo: { sid: edit.sid ?? SID, picture: edit.lacksPicture ? null : "picture", pixelPath, rendition: "raw-hd", version },
     });
     return {
       original,
@@ -1062,7 +1062,9 @@ describe("a save of an edit on a repaint", () => {
     expect(isOver).toBe(true);
     pictures.heldOf.mockReturnValue(null);
     await host.result.handleSaveAs();
-    expect(said()).toEqual([["overlay.saveFailed", "overlay.saveNotReady"]]);
+    Object.assign(edit, { sid: "s1", lacksPicture: true }); // back on the photo, which was never read
+    await host.result.handleSaveAs();
+    expect(said()).toEqual([1, 2].map(() => ["overlay.saveFailed", "overlay.saveNotReady"]));
     expect(saveDocument).toHaveBeenCalledTimes(1);
   });
 

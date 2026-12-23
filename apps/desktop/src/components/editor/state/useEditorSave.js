@@ -7,8 +7,9 @@
 //
 // The caller passes `buildSave()`, which gives the document as it is at that moment and
 // what it is drawn with ({ doc, env, photo }: photo { sid, picture, pixelPath, rendition,
-// version }, the picture of the photo, the file it is the pixels of, which picture of the
-// photo that is and of which version of the photo's own file), and `savedEdit()`, what of
+// version }: which picture of the photo the document is on, and of the photo's own, whichever
+// that is, the picture, null while there is none, the file it is the pixels of, which
+// rendition it is and of which version of the photo's own file), and `savedEdit()`, what of
 // the same edit goes into the file (render/saveArgs.js savedEdit, with the depth field),
 // which Overwrite tells a change by (savedOutput.js). Both are read through refs, so
 // `executeSave`/`executeSaveRef` always run against the latest render (the E2E backdoor
@@ -180,9 +181,9 @@ export function useEditorSave({
   // The picture the edit is drawn from: the photo's own as the editor has it, one that was made
   // of it as its file is.
   function pictureOf({ doc, photo }) {
-    if (photo.sid === ORIGINAL) return photo;
-    const pixelPath = pathOf(photo.sid, doc);
-    const held = heldOf(pixelPath);
+    const isMade = photo.sid !== ORIGINAL;
+    const pixelPath = isMade ? pathOf(photo.sid, doc) : photo.pixelPath;
+    const held = isMade ? heldOf(pixelPath) : photo.picture && { image: photo.picture, version: photo.version };
     // A step back to one that is being read: there is nothing to draw yet.
     if (!held) throw new Error(t("overlay.saveNotReady"));
     return { ...photo, picture: held.image, pixelPath, version: held.version };
