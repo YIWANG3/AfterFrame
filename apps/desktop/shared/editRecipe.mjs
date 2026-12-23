@@ -400,6 +400,8 @@ function pictureProblem({ ref, place, leftOut }, given) {
   if (kind === "asset") return !isAsset(ref) ? "asset" : path === undefined || given ? null : "path";
   if (path !== undefined || place !== "source") return "picture";
   if (UNUSED_KINDS.includes(kind)) return "unknown-source";
+  // One that says it is the user's (pictures.js logoRefOfPicture) would be drawn from its own path.
+  if (kind === "brand-logo" && ["source", "asset"].some((key) => ref.logoRef?.[key] != null)) return "camera-logo";
   return LOGO_KINDS.includes(kind) ? null : "picture";
 }
 

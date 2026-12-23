@@ -109,6 +109,7 @@ const WORDS = {
   // Its pictures.
   picture: PICTURE,
   "unknown-source": PICTURE,
+  "camera-logo": "a brand-logo is the logo of the camera that took the photo; one of the user's is { kind: \"personal-logo\", key }",
   path: "a picture's path is an absolute one",
   asset: "a kept picture is named by the 40 hex digits of its sha1, and png, jpg or webp",
 };

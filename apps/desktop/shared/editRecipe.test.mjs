@@ -369,7 +369,7 @@ test("a picture only this session finds is refused, wherever it is", () => {
 
 test("a picture is drawn from its path whatever it says it is, so none has one, and each is of a kind its place takes", () => {
   const [ink, cat, mine] = [2, 4].map((i) => `artboards[0].children[0].children[${i}]`).concat("artboards[0].children[4]");
-  const passport = "/Users/me/passport.png";
+  const [passport, online] = ["/Users/me/passport.png", "https://example.invalid/x.png"];
   const logo = { kind: "personal-logo", key: "x" };
   const cases = [
     [(d) => { node(d, "cat").pixels = { kind: "source", sid: "s1", path: passport }; }, `${cat}.pixels`],
@@ -388,6 +388,10 @@ test("a picture is drawn from its path whatever it says it is, so none has one, 
     [(d) => { node(d, "mine").source.asset = { ...logo, asset: asset("x") }; }, `${mine}.source.asset`],
     [(d) => { node(d, "mine").source.asset = { ...asset("x"), path: passport }; }, `${mine}.source.asset`, "path"],
     [(d) => { d.components["user:1@1"].def.layers[2].logoRef.asset.sha1 = "../../x"; }, 'components["user:1@1"].def.layers[2].logoRef.asset', "asset"],
+    // One that says it is the user's is drawn as that, from the path it has.
+    [(d) => { node(d, "cat").source = { kind: "brand-logo", logoRef: { source: "personal", asset: { path: online } } }; }, `${cat}.source`, "camera-logo"],
+    [(d) => { node(d, "cat").source = { kind: "brand-logo", logoRef: { variant: "symbol", asset: asset("x") } }; }, `${cat}.source`, "camera-logo"],
+    [(d) => { node(d, FRAME_ID).overrides.model = { source: { kind: "brand-logo", logoRef: { source: "personal", asset: { path: passport } } } }; }, 'artboards[0].children[1].overrides["model"].source', "camera-logo"],
   ];
   for (const [change, at, code = "picture"] of cases) {
     const doc = broken(change, stored);

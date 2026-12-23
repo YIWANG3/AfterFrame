@@ -413,6 +413,18 @@ test("a camera's logo is the photo's own camera's: another is not named", async 
   }
 });
 
+test("nor is it a logo of the user's by another name, with a picture of its own to be drawn from", async (t) => {
+  const { read } = computer(t);
+  const says = "a brand-logo is the logo of the camera that took the photo; one of the user's is { kind: \"personal-logo\", key } (camera-logo)";
+  for (const logoRef of [{ source: "personal", asset: { path: "https://example.invalid/x.png" } }, { source: "personal", id: "mine" }, { asset: { path: "/x.png" } }]) {
+    const source = { kind: "brand-logo", logoRef, bind: "driver" };
+    assert.equal(await why(read(onBoard({ type: "image", height: 0.1, source }))), `recipe.artboards[0].children[3].source: ${says}`);
+    const doc = example();
+    doc.artboards[0].children.find(({ type }) => type === "instance").overrides = { model: { source } };
+    assert.equal(await why(read(doc)), `recipe.artboards[0].children[1].overrides["model"].source: ${says}`);
+  }
+});
+
 test("no refusal is a bare word of the code's", async (t) => {
   const { read } = computer(t);
   const refusals = await Promise.all([
