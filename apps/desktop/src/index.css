@@ -979,6 +979,7 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   @apply grid h-9 w-9 place-items-center rounded-full bg-clip-content p-0.5 text-white/90 transition-colors hover:bg-white/15 hover:text-white;
 }
 .lightbox-tools button:focus-visible { outline-offset: 0; }
+.lightbox-tools button:disabled { @apply cursor-default opacity-40 hover:bg-transparent; }
 .lightbox-tools button[aria-pressed="true"] { @apply bg-white/20 text-white; }
 .lightbox-tools [role="group"]::after {
   content: "";
@@ -988,6 +989,11 @@ button.flex-col.rounded-md.border[class*="border-[rgb(var(--accent-color))]"]:ha
   .lightbox-tools button { @apply h-8 w-8; }
   .lightbox-marks { @apply gap-1; }
   .lightbox-marks [data-lightbox-flag] { @apply px-1.5; }
+}
+/* Leave room for Stop to appear to the left of Play without moving it
+   under the pointer, even at 125% with Details at its widest. */
+@container lightbox-header (max-width: 320px) {
+  .lightbox-tools button { @apply h-7 w-7; }
 }
 @container lightbox-header (max-width: 400px) {
   .lightbox-caption {

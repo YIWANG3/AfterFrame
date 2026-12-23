@@ -95,6 +95,7 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 - **Tags by group**: every tag sits in a group (weather, season, time of day, light, subject, place, occasion, gear, composition, style, color, mood, use, or your own), and a tag can have aliases, so `sunset` and `日落` are one tag. The inspector's **Add** opens a picker of every tag in the library, by group, that narrows as you type. A **Tags page** renames, merges, moves, pins and deletes them; **Remove Tags…** (**Shift+T**) takes tags off the selection
 - **Open With** the apps you choose, and ⌘E sends the selection to your default external editor
 - **Export** (⇧⌘E) JPEG, PNG or WebP copies. Resize by longest edge, bounding box or percentage. Limit each JPEG or WebP by bytes or quality, or optimize PNGs losslessly. Preview at 100% with the exact file size. Choose a JPEG background, remove location tags, keep only the credits or strip descriptive metadata. Shared presets stay intact. Export a collection as a folder tree, or a selection as a CSV pick list with ratings and flags
+- **Copy Small Image** from File Actions or the lightbox to paste a photo into a message. The longest edge is at most 1600 px. Transparency is preserved and descriptive metadata is removed. ⌘C / Ctrl+C still copies files
 - Virtual-scroll gallery that handles 10,000+ images smoothly
 
 ![Lightbox](docs/assets/en/lightbox.webp)

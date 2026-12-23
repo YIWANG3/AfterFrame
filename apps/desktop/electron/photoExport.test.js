@@ -406,3 +406,28 @@ test("failed or unreadable credits never become empty or unfiltered copies or ra
   }
   assert.deepEqual((await fs.readdir(path.dirname(file("bad.jpg")))).sort(), ["bad.jpg", "unknown.jpg"]);
 });
+
+test("small images use the selected file, upright pixels, transparency and no source metadata", async (t) => {
+  const { file, smallImage } = await fixture(t, { isAllowed: async (p) => !p.endsWith("denied.png") });
+  const catalog = file(".");
+  const source = file("wide.jpg");
+  await sharp({ create: { width: 6000, height: 4000, channels: 3, background: "#199447" } })
+    .withMetadata().jpeg().toFile(source);
+  const small = await smallImage({ source, catalog });
+  assert.deepEqual([small.width, small.height], [1600, 1067]);
+  const meta = await sharp(small.data).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1600, 1067]);
+  assert.ok(!meta.exif && !meta.iptc && !meta.xmp);
+
+  const edited = file("wide_edited.png");
+  await solid("#ff000080").withMetadata({ orientation: 6 }).png().toFile(edited);
+  const result = await smallImage({ source: edited, catalog });
+  assert.deepEqual([result.width, result.height], [24, 40]);
+  const pixels = await sharp(result.data).raw().toBuffer();
+  assert.deepEqual([...pixels.subarray(0, 4)], [255, 0, 0, 128]);
+  assert.deepEqual(await smallImage({ source, catalog: "stale" }), { problem: "cancelled" });
+  assert.deepEqual(await smallImage({ source, catalog }, () => true), { problem: "cancelled" });
+  assert.deepEqual(await smallImage({ source: file("denied.png"), catalog }), { problem: "unavailable" });
+  assert.deepEqual(await smallImage({ source: file("gone.jpg"), catalog }), { problem: "missing" });
+  assert.deepEqual((await fs.readdir(catalog)).sort(), ["wide.jpg", "wide_edited.png"]);
+});
