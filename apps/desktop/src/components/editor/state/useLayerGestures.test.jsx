@@ -6,7 +6,7 @@ import { act, StrictMode, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { photoOf, setNodeFields, setOcclusion } from "../doc/commands";
-import { placeIn } from "../doc/nodeTree";
+import { placeIn, topmost } from "../doc/nodeTree";
 import { measure, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createDefaultLayer } from "../textState";
 import { BASE_STATE } from "./editorStateModel";
@@ -61,14 +61,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const drag = (id, move) => run(() => h.gestures.move({ [id]: move }, { moving: true }));
+const drag = (move) => run(() => h.gestures.move(move, { moving: true }));
 const DOWN = { dx: 0, dy: 0.5 };
 
 describe("a gesture", () => {
   it("is live on its way, all of it from where it began, and one step once it is let go of", () => {
     run(() => h.gestures.start(["a"]));
-    drag("a", { dx: 0.1, dy: 0 });
-    drag("a", { dx: 0.2, dy: 0 });
+    drag({ dx: 0.1, dy: 0 });
+    drag({ dx: 0.2, dy: 0 });
     expect(u("a")).toBeCloseTo(0.7, 12);
     expect([at(), h.onItsWay]).toEqual([[2, 3], true]);
     run(() => h.gestures.end());
@@ -77,21 +77,44 @@ describe("a gesture", () => {
     expect(u("a")).toBe(0.5);
   });
 
+  it("moves all that was pressed the same way, as one step", () => {
+    run(() => h.gestures.start(["a", "b"]));
+    drag({ dx: 0.1, dy: 0 });
+    drag({ dx: 0.2, dy: 0 });
+    run(() => h.gestures.end());
+    expect([u("a"), u("b"), at()]).toEqual([expect.closeTo(0.7, 12), expect.closeTo(0.5, 12), [3, 4]]);
+  });
+
+  it("scales and turns all of it about one point, as one step, and takes none of it to the other side", () => {
+    run(() => h.gestures.start(["a", "own"]));
+    // The photo is the upper three quarters of the artboard: its middle, and what is under it.
+    const about = { x: 0.5, y: 1 };
+    run(() => h.gestures.move({ k: 1.2, about }));
+    run(() => h.gestures.move({ k: 0.4, about }));
+    expect([u("a"), nodeOf("a").anchor.v, nodeOf("a").fontSize]).toEqual([0.5, expect.closeTo(1.1, 9), 16]);
+    run(() => h.gestures.end());
+    expect([sideOf("a"), sideOf("own"), at()]).toEqual(["photo", "board", [3, 4]]);
+    run(() => h.gestures.start(["a", "own"]));
+    run(() => h.gestures.move({ turn: 90, about }));
+    run(() => h.gestures.end());
+    expect([nodeOf("a").rotation, nodeOf("own").rotation, at()]).toEqual([90, 90, [4, 5]]);
+  });
+
   it("is no step where it went nowhere, or came back", () => {
     run(() => h.gestures.end());
     run(() => h.gestures.start(["a"]));
-    drag("a", { dx: 0.1, dy: 0.1 });
-    drag("a", { dx: 0, dy: 0 });
+    drag({ dx: 0.1, dy: 0.1 });
+    drag({ dx: 0, dy: 0 });
     run(() => h.gestures.end());
     expect(at()).toEqual([2, 3]);
   });
 
   it("is nothing before it begins and once it has ended", () => {
     const before = doc();
-    drag("a", { dx: 0.1, dy: 0 });
+    drag({ dx: 0.1, dy: 0 });
     run(() => h.gestures.start(["a"]));
     run(() => h.gestures.end());
-    drag("a", { dx: 0.1, dy: 0 });
+    drag({ dx: 0.1, dy: 0 });
     expect(doc()).toBe(before);
   });
 
@@ -99,7 +122,7 @@ describe("a gesture", () => {
     run(() => h.commandCoalesced("a:opacity", (now) => setNodeFields(now, "a", { opacity: 50 })));
     run(() => h.gestures.start(["a"]));
     expect(at()).toEqual([3, 4]);
-    drag("a", { dx: 0.1, dy: 0 });
+    drag({ dx: 0.1, dy: 0 });
     act(() => vi.advanceTimersByTime(1000));
     expect(at()).toEqual([3, 4]);
     run(() => h.gestures.end());
@@ -110,32 +133,35 @@ describe("a gesture", () => {
   it("is of the document there is at each move: an undo in the middle of it stays", () => {
     run(() => h.command((now) => setNodeFields(now, "a", { opacity: 50 })));
     run(() => h.gestures.start(["a"]));
-    drag("a", { dx: 0.1, dy: 0 });
+    drag({ dx: 0.1, dy: 0 });
     run(() => h.undo());
-    drag("a", { dx: 0.2, dy: 0 });
+    drag({ dx: 0.2, dy: 0 });
     expect([u("a"), nodeOf("a").opacity]).toEqual([expect.closeTo(0.7, 12), 100]);
   });
 
-  it("dragged takes a layer off the photo and back as deep as it was, and nothing else onto it", () => {
+  it("dragged takes a layer off the photo and back as deep as it was, and onto it what was in the margin", () => {
     run(() => h.command((now) => setOcclusion(now, "a", 0.4)));
     run(() => h.gestures.start(["a"]));
-    drag("a", DOWN);
+    drag(DOWN);
     run(() => h.gestures.end());
     expect([sideOf("a"), h.crossings.wasDragged("a")]).toEqual(["board", true]);
     run(() => h.gestures.start(["a"]));
-    drag("a", { dx: 0, dy: -0.5 });
+    drag({ dx: 0, dy: -0.5 });
     // Over the others now.
     expect([photoOf(doc()).children.map(({ id }) => id), nodeOf("a").occlusion.z]).toEqual([["b", "a"], 0.4]);
     run(() => h.gestures.end());
     run(() => h.gestures.start(["own"]));
-    drag("own", { dx: 0, dy: -0.5 });
+    drag({ dx: 0, dy: -0.5 });
+    expect([sideOf("own"), nodeOf("own").occlusion]).toEqual(["photo", null]);
+    // Not once half of it is on it: the photo's lower edge is two thirds down the artboard.
+    drag({ dx: 0, dy: -0.5 / 3 });
     expect(sideOf("own")).toBe("board");
   });
 
   it("that scales or turns takes nothing to the other side, wherever that leaves it", () => {
     run(() => h.gestures.start(["a"]));
-    run(() => h.gestures.move({ a: { ...DOWN, turn: 90 } }));
-    run(() => h.gestures.move({ a: { ...DOWN, k: 0.5 } }));
+    run(() => h.gestures.move({ ...DOWN, turn: 90 }));
+    run(() => h.gestures.move({ ...DOWN, k: 0.5 }));
     expect([sideOf("a"), nodeOf("a").fontSize]).toEqual(["photo", 20]);
   });
 });
@@ -187,6 +213,15 @@ describe("the arrow keys", () => {
     nudge(["b"], 0.1);
     letGo();
     expect([u("a"), u("b"), at()]).toEqual([expect.closeTo(0.7, 12), expect.closeTo(0.5, 12), [5, 6]]);
+  });
+
+  it("held down are one step though what they move changes places on the way", () => {
+    run(() => h.command((now) => setNodeFields(now, "b", { anchor: { u: 0.3, v: 0.2 } })));
+    for (let i = 0; i < 5; i += 1) run(() => h.gestures.nudge(topmost(doc(), ["a", "b"]), { dx: 0, dy: 0.1 }));
+    // The one that was under the other is drawn over it now, in the margin.
+    expect([sideOf("a"), sideOf("b"), topmost(doc(), ["a", "b"])]).toEqual(["board", "photo", ["b", "a"]]);
+    letGo();
+    expect([begun, at()]).toEqual([1, [4, 5]]);
   });
 
   it("take a layer into the margin as a drag does", () => {

@@ -9,7 +9,7 @@
 // stage with a camera's template hidden or shown; the outlines on the stage;
 // which tool a row picked leaves open (U2's question 1: Properties where the tool can't
 // edit it); Escape; beside the stage in CI's window, collapsed and remembered, the wheel,
-// ⌘ click, the keys and where their focus goes.
+// ⌘ click and ⇧ click, the keys and where their focus goes.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -450,7 +450,7 @@ test("the wheel over the rows scrolls them, and moves nothing of the photo", asy
   expect([after.imageZoom, after.viewTransform, after.historyIndex]).toEqual([before.imageZoom, before.viewTransform, before.historyIndex]);
 });
 
-test("⌘ click (Ctrl on Windows) adds a layer to the selection and takes it away, on the panel and on the canvas", async () => {
+test("⌘ click (Ctrl on Windows) on the panel, and ⇧ click on the canvas, adds a layer to the selection and takes it away", async () => {
   await open();
   await step(() => call("setTestLayers", [square("left", "red", { x: 0.3 }), square("right", "blue", { x: 0.7 })]));
   const before = await rendered();
@@ -464,9 +464,9 @@ test("⌘ click (Ctrl on Windows) adds a layer to the selection and takes it awa
   await expect.poll(selected).toEqual(["left"]);
 
   const onCanvas = (id) => window().locator(`[data-editor-layer-wrapper="${id}"] > div`).first();
-  await onCanvas("right").click({ modifiers: ["ControlOrMeta"] });
+  await onCanvas("right").click({ modifiers: ["Shift"] });
   await expect.poll(selected).toEqual(["left", "right"]);
-  await onCanvas("left").click({ modifiers: ["ControlOrMeta"] });
+  await onCanvas("left").click({ modifiers: ["Shift"] });
   await expect.poll(selected).toEqual(["right"]);
   await expect(rowOf("left")).toHaveAttribute("aria-selected", "false");
   expect((await rendered()).historyIndex, "clicks are no edit").toBe(before.historyIndex);

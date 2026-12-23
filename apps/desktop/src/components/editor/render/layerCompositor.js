@@ -84,6 +84,7 @@ import { buildDepthOcclusion, occludeOn } from "./depthProjection";
 import { drawInGroups } from "./drawInGroups";
 import { editedLook } from "./editedLook";
 import { fontLoaded } from "../fontFaces";
+import { layerSize, sizeFieldsOf } from "../layerSizeFields";
 import { applyTextCase, fontWeightOf } from "../textState";
 import {
   beginLayer, drawWash, finishLayer, layerBox, measureText, pictureBox, pictureOf, rasterLayer, setTextHead, shadowsOf, textBackgroundBox,
@@ -322,6 +323,15 @@ export function createLayerCompositor({
   function lookOf(layer) {
     return JSON.stringify([contentOf(layer, layer.type === "sticker" ? "scale" : "fontSize"), generationOf(layer)]);
   }
+  // The same of one scaled with its stroke, shadows and glow (several, or a group, by one box):
+  // each of those as so much of its size, for they are stretched with it in the picture held.
+  function scaledLookOf(layer) {
+    const fields = sizeFieldsOf(layer).filter((field) => field !== "fontSize");
+    const size = layer.type === "sticker" ? layer.scale : layer.fontSize;
+    const without = { ...layer, ...Object.fromEntries(fields.map((field) => [field, 0])) };
+    return { look: lookOf(without), parts: fields.map((field) => layerSize(layer, field) / size) };
+  }
+  const isScaledLook = (a, b) => a.look === b.look && a.parts.every((part, i) => Math.abs(part - b.parts[i]) <= 1e-6);
   function fieldId(field) {
     if (!fields.has(field)) fields.set(field, ++fieldCount);
     return fields.get(field);
@@ -401,12 +411,12 @@ export function createLayerCompositor({
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2, width: 0, height: 0 };
     const behind = (layer) => !!view.depth && layer.zPosition != null && layer.zPosition < 1;
     const holds = given.hold === true ? () => true : given.hold ? (id) => given.hold.has(id) : () => false;
-    // Held: one that has a picture from before, of what it looks like now but for its size,
-    // is drawn from that, none made.
+    // Held: one that has a picture from before, of what it looks like now but for its size, or
+    // scaled with all it has, is drawn from that, none made.
     const held = (item) => {
       if (!holds(item.id)) return false;
       const had = lastOf.get(item.id);
-      return !!had && !had.released && had.look === lookOf(item.layer);
+      return !!had && !had.released && (had.look === lookOf(item.layer) || isScaledLook(had.scaledLook, scaledLookOf(item.layer)));
     };
     // A draft the document has caught up with is let go of (4.3): drawn from the plan. So is
     // one whose text is drawn no more (taken out, hidden): the editor it was typed in went
@@ -1059,7 +1069,7 @@ export function createLayerCompositor({
     // A text made before its face had loaded: made again at fontsLoaded once it has.
     const face = faceToCome(layer);
     return keep(item.key, {
-      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional: !!face, face, look: lookOf(layer),
+      serial: ++serials, raster, W, extent, measured: head.measured ?? null, provisional: !!face, face, look: lookOf(layer), scaledLook: scaledLookOf(layer),
       bytes: bytesOf(raster.picture) + bytesOf(raster.below), released: false,
       size: sizeOf(layer), block: blockOf(layer, W, head.measured, item.picture),
     });

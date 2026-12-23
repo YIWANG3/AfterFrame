@@ -2,7 +2,7 @@
 // (doc/transformNodes.js): written live on the way, and one step once it is let go of.
 
 import { useRef } from "react";
-import { startGesture, transformed } from "../doc/transformNodes";
+import { asOne, startGesture, transformed } from "../doc/transformNodes";
 
 /**
  * @param {object} edit  useEditDocument's: { editRef, contextOf, crossings, applyDoc,
@@ -10,9 +10,9 @@ import { startGesture, transformed } from "../doc/transformNodes";
  * @returns {{ start, move, end, nudge, endNudge }}
  *   start(ids): something was pressed, and has moved. A run of edits that is waiting is a step
  *     of its own first: its timer would make one of half the drag
- *   move(moves, { moving }): where it is by now, transformNodes' moves, all of the way since
- *     `start`. moving: whether what is dragged can go to the other side, off the photo or back
- *     onto it; nothing does that is scaled or turned
+ *   move(whole, { moving }): how far all of it is by now, all of the way since `start`: a move
+ *     of all of it (asOne). moving: whether it is dragged, and can go to the other side, off the
+ *     photo or onto it; nothing does that is scaled or turned
  *   end(): let go of: a step, where anything came of it
  *   nudge(ids, { dx, dy }): an arrow key's press, or one of its repeats, as far again. All a key
  *     held down does is one step (editHistory.nudge)
@@ -22,8 +22,8 @@ export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, comm
   const gestureRef = useRef(null);
   const runRef = useRef(null); // { ids, gesture, dx, dy, doc }: `doc`, as its last press left it
 
-  function written(doc, gesture, moves, { moving }) {
-    const next = transformed(doc, gesture, moves, { judges: moving ? "panel" : false });
+  function written(doc, gesture, whole, { moving }) {
+    const next = transformed(doc, gesture, asOne(gesture, whole), { judges: moving ? "drag" : false });
     crossings.note(doc, next, { dragged: true });
     return next;
   }
@@ -34,15 +34,17 @@ export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, comm
       const { doc } = editRef.current;
       gestureRef.current = startGesture(doc, ids, contextOf(doc));
     },
-    move(moves, { moving = false } = {}) {
+    move(whole, { moving = false } = {}) {
       const gesture = gestureRef.current;
-      if (gesture) applyDoc((doc) => written(doc, gesture, moves, { moving }));
+      if (gesture) applyDoc((doc) => written(doc, gesture, whole, { moving }));
     },
     end() {
       gestureRef.current = null;
       commitCurrent();
     },
-    nudge(ids, { dx, dy }) {
+    nudge(selected, { dx, dy }) {
+      // In an order that stays: one of them going into a margin changes the one they are drawn in.
+      const ids = [...selected].sort();
       nudgeDoc(ids, (doc) => {
         const last = runRef.current;
         // Undone, or anything else done, with the key still down: it goes on from there, not from
@@ -51,8 +53,7 @@ export function useLayerGestures({ editRef, contextOf, crossings, applyDoc, comm
         const run = goesOn ? last : { ids, gesture: startGesture(doc, ids, contextOf(doc)), dx: 0, dy: 0 };
         run.dx += dx;
         run.dy += dy;
-        const way = { dx: run.dx, dy: run.dy };
-        run.doc = written(doc, run.gesture, Object.fromEntries(run.gesture.items.map(({ id }) => [id, way])), { moving: true });
+        run.doc = written(doc, run.gesture, { dx: run.dx, dy: run.dy }, { moving: true });
         runRef.current = run;
         return run.doc;
       });

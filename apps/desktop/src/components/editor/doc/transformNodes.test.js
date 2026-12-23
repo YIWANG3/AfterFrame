@@ -17,7 +17,7 @@ import { childrenOf, gathered, placeIn } from "./nodeTree";
 import { shownBasisOf } from "./shownBasis";
 import { convertNode, placeOnBoard, putConverted } from "./sides";
 import { EXIF, envOf, measure, savedTemplate, stubbedDocument } from "./testing/todaysFrame";
-import { perLeaf, startGesture, transformed } from "./transformNodes";
+import { asOne, perLeaf, startGesture, transformed } from "./transformNodes";
 
 beforeAll(() => { vi.stubGlobal("document", stubbedDocument()); });
 afterAll(() => vi.unstubAllGlobals());
@@ -394,6 +394,36 @@ describe("a group", () => {
     expect(node(h, "p")).toMatchObject({ fontSize: p.fontSize * 2, shadowY: p.shadowY * 2, shadowBlur: p.shadowBlur * 2, glowBlur: p.glowBlur * 2, rotation: 30 });
     expect(node(h, "q")).toMatchObject({ scale: q.scale / 2, shadowBlur: q.shadowBlur / 2, rotation: 30 });
     write({ p: { dx: 0, dy: 0, k: 1, turn: 0, effects: true }, q: { dx: 0, dy: 0, k: 1, turn: 0, effects: true } });
+    expect(docEquals(h.live.doc, h.steps.at(-1).doc)).toBe(true);
+  });
+
+  it("is scaled or turned about one point as one thing: how far each corner is from it, and all sizes", () => {
+    const h = made({ photo, board: [[text("a", { strokeWidth: 3, rotation: 20 }), 0.2, 0.8], [sticker("b"), 0.7, 0.85]], groups: { g: ["p", "q"] } });
+    const ids = ["p", "q", "a", "b"];
+    const about = { x: 0.1, y: 0.3 };
+    const { size } = resolveArtboard(h.live.doc, FULL);
+    const point = [about.x * size.w, about.y * size.h];
+    const cornersNow = () => Object.fromEntries(startGesture(h.live.doc, ids, h.contextOf(h.live.doc)).items.map(({ id, typedQuad }) => [id, typedQuad]));
+    const before = [ids.map((id) => node(h, id)), cornersNow()];
+    const write = asNodes(h, ["g", "a", "b"], false);
+    const begun = startGesture(h.live.doc, ["g", "a", "b"], h.contextOf(h.live.doc));
+    const expectBy = (matrix) => {
+      for (const id of ids) {
+        const want = before[1][id].map(([x, y]) => affine.apply(matrix, [x - point[0], y - point[1]]).map((v, i) => v + point[i]));
+        cornersNow()[id].forEach((corner, i) => corner.forEach((v, axis) => expect(v, `${id}, corner ${i}`).toBeCloseTo(want[i][axis], 9)));
+      }
+    };
+    write(asOne(begun, { turn: 35, about }));
+    expectBy(affine.rotateDeg(35));
+    expect(ids.map((id) => node(h, id).rotation)).toEqual(before[0].map(({ rotation }) => (rotation ?? 0) + 35));
+    write(asOne(begun, { turn: 0, about }));
+    write(asOne(begun, { k: 1.5, about }));
+    expectBy(affine.scale(1.5));
+    const [p, , a] = before[0];
+    expect(node(h, "p")).toMatchObject({ fontSize: p.fontSize * 1.5, shadowY: p.shadowY * 1.5, shadowBlur: p.shadowBlur * 1.5, glowBlur: p.glowBlur * 1.5 });
+    expect(node(h, "a")).toMatchObject({ fontSize: a.fontSize * 1.5, strokeWidth: 4.5 });
+    expect(ids.map((id) => sideOf(h, id))).toEqual(["photo", "photo", "board", "board"]);
+    write(asOne(begun, { k: 1, about }));
     expect(docEquals(h.live.doc, h.steps.at(-1).doc)).toBe(true);
   });
 

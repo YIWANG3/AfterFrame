@@ -49,6 +49,8 @@ import { layerDensityOf, stageBoxOf } from "./editor/render/stageLattice";
 import { placeOnTarget } from "./editor/render/planOnTarget";
 import LayersPanel from "./editor/layers/LayersPanel";
 import { lockedIds as lockedIdsOf } from "./editor/layers/layerTree";
+import { entered, press } from "./editor/layers/picking";
+import { hoveredOf, movedOf, stageSelectionOf } from "./editor/layers/stageSelection";
 import EditorHeader from "./editor/components/EditorHeader";
 import EditorLoading from "./editor/components/EditorLoading";
 import ToolRail from "./editor/components/ToolRail";
@@ -360,9 +362,10 @@ export default function EditorOverlay({
     (size) => layersInsetFor(size, { open: layersPanel === "open", forced: layersForced }),
     [layersPanel, layersForced],
   );
-  // The layer the pointer is over, on the canvas or on its row: outlined on the canvas.
-  const [hoverId, setHoverId] = useState(null);
-  const hoverLayer = useCallback((id, entered) => setHoverId((now) => (entered ? id : now === id ? null : now)), []);
+  // What the pointer is over, a layer on the canvas (`onStage`) or a row: outlined on the canvas.
+  const [hover, setHover] = useState(null);
+  const hoverRow = useCallback((id, isOver) => setHover((now) => (isOver ? { id, onStage: false } : now?.id === id ? null : now)), []);
+  const hoverOnStage = useCallback((id, isOver) => setHover((now) => (isOver ? { id, onStage: true } : now?.id === id ? null : now)), []);
   // Changes of the frame wait for different things (logos, fonts, a LUT's grade): they
   // are made in the order they were asked for, so a later choice is what stays. One
   // still waiting is not made any more after an undo, a Clear or another tool, on
@@ -437,9 +440,9 @@ export default function EditorOverlay({
   // it draws them; once the text is no longer typed in, from the document again.
   const [typedLayerId, setTypedLayerId] = useState(null);
   const typedBoxRef = useRef(null);
-  // The layer resized by its handle on the stage (TextCanvas): a text with effects is held
-  // while it is (R5's risk 18).
-  const [resizedLayerId, setResizedLayerId] = useState(null);
+  // The layers resized by a handle on the stage (TextCanvas), their ids: a text with effects is
+  // held while it is (R5's risk 18), and each of several.
+  const [resizedLayers, setResizedLayers] = useState(null);
   const layerCanvasRef = useRef(null);
   // The words typed drawn where the layout will put the text with them: one pinned to its
   // left or right across the artboard (a frame's) keeps that edge, moved as the layout moves
@@ -695,7 +698,7 @@ export default function EditorOverlay({
     else if (layersPanel !== "open") rememberLayersPanel("open");
   }
   function collapseLayersPanel() {
-    setHoverId(null);
+    setHover(null);
     setLayersForced(false);
     // Opened only for this photo in a narrow window: back to how that shows it.
     if (layersForced && layersInsetFor(viewportSize, { open: true }) === 0) return;
@@ -809,6 +812,20 @@ export default function EditorOverlay({
   const attachedIds = useMemo(() => new Set(leavesOn(edit.doc, "photo").map(({ id }) => id)), [edit.doc]);
   // What the canvas lets the pointer through: what is locked, and a locked template's elements.
   const lockedLayerIds = useMemo(() => lockedIdsOf(edit.doc, editLayout), [edit.doc, editLayout]);
+  // The layers that have a box on the canvas: a wash has none.
+  const boxedIds = useMemo(() => new Set(displayLayers.filter(({ type }) => type !== "overlay").map(({ id }) => id)), [displayLayers]);
+  const stageSelection = useMemo(() => stageSelectionOf(edit.doc, selectedIds, boxedIds), [edit.doc, selectedIds, boxedIds]);
+  // A layer pressed on the canvas, and double-clicked: what is chosen then (TextCanvas).
+  function pressOnStage(id, how) {
+    const { next, drags, released } = press(edit.doc, selectedIds, id, how);
+    setSelectedIds(next);
+    return { drags, released, moved: movedOf(edit.doc, next, boxedIds) };
+  }
+  function openOnStage(id) {
+    const { select, edit: isTyped } = entered(edit.doc, selectedIds, id);
+    if (select) setSelectedIds(select);
+    return isTyped;
+  }
   // The edge a layer on the artboard is pinned to across, as laid out: what its box grows
   // from as it is edited (TextCanvas). Null for one on the photo.
   function pinnedSide(id) {
@@ -1240,7 +1257,7 @@ export default function EditorOverlay({
   // panel it was over.
   function toFrameTool() {
     setTool((now) => (now === "inspect" ? now : "frame"));
-    setHoverId(null);
+    setHover(null);
   }
 
   // A command of the frame's, as one step: the view fitted again where the output has
@@ -1467,7 +1484,7 @@ export default function EditorOverlay({
     // stage's picture is of the document as it is then, and Undo counts from that step.
     if (locksLayers(next) && !locksLayers(tool)) flushLayerCommit();
     setTool(next);
-    setHoverId(null);
+    setHover(null);
     if (next !== "inspect") setDepthMapVisible(false);
   };
 
@@ -1483,7 +1500,7 @@ export default function EditorOverlay({
       const focused = document.activeElement;
       if (panelRef.current?.contains(focused) && !focused.hasAttribute(POINTER_FOCUS_ATTR)) focusToolRef.current = next;
       setTool(next);
-      setHoverId(null);
+      setHover(null);
       if (next !== "inspect") setDepthMapVisible(false);
     },
   });
@@ -1660,10 +1677,9 @@ export default function EditorOverlay({
     // its arrows already (layers/treeKeys.js).
     const nudge = NUDGES[event.key];
     if (nudge && layerTool && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target?.closest?.(SLIDER)) {
-      const movable = new Set(displayLayers.filter((layer) => layer.type !== "overlay" && !lockedLayerIds.has(layer.id)).map(({ id }) => id));
-      const ids = [...selectedIds].filter((id) => movable.has(id));
+      const { ids, leaves } = stageSelection.moved;
       const rect = screenOutputRect || screenImageRect;
-      if (!ids.length || !rect) return;
+      if (!leaves.length || !rect) return;
       event.preventDefault();
       const by = event.shiftKey ? 10 : 1;
       const move = { dx: (nudge[0] * by) / rect.width, dy: (nudge[1] * by) / rect.height };
@@ -1741,7 +1757,7 @@ export default function EditorOverlay({
     { id: photoOf(edit.doc).id, kind: "photo", rect: planPhotoRect },
     { id: boardOf(edit.doc).id, kind: "artboard", rect: stageRect },
   ].flatMap(({ id, kind, rect }) => {
-    const how = selectedIds.has(id) ? "selected" : hoverId === id ? "hovered" : null;
+    const how = selectedIds.has(id) ? "selected" : hover?.id === id ? "hovered" : null;
     return how && rect ? [{ kind, how, rect }] : [];
   });
   const dimsLabel = (() => {
@@ -2063,17 +2079,19 @@ export default function EditorOverlay({
                   settled={latticeOn ? stageSettled : undefined}
                   typed={typedLayerId}
                   typedBox={typedBoxRef}
-                  resizing={resizedLayerId}
+                  resizing={resizedLayers}
                   pictures={stickerImageCache}
                 />
                 {/* Of one opening: the same id is another text in the next one's document. */}
                 <TextCanvas
                   key={openingKey}
                   layers={displayLayers}
-                  selectedIds={selectedIds}
+                  selection={stageSelection}
                   imageRect={stageRect || screenImageRect}
                   placed={placed}
-                  onSelectionChange={setSelectedIds}
+                  onPick={pressOnStage}
+                  onSelect={setSelectedIds}
+                  onOpen={openOnStage}
                   onPatch={patchLayersLive}
                   onLayersCommit={commitCurrent}
                   onGestureStart={layerGestures.start}
@@ -2082,15 +2100,15 @@ export default function EditorOverlay({
                   onEditingChange={setTypedLayerId}
                   onDraft={draftTyped}
                   editBoxRef={typedBoxRef}
-                  onResizingChange={setResizedLayerId}
+                  onResizingChange={setResizedLayers}
                   pinnedSide={pinnedSide}
                   tool={tool}
                   backgroundPanRect={planPhotoRect || screenImageRect}
                   onBackgroundPointerDown={beginOutputViewPan}
                   onBackgroundDoubleClick={onPhotoDoubleClick}
                   lockedIds={lockedLayerIds}
-                  hoverId={hoverId}
-                  onHover={hoverLayer}
+                  hovered={hoveredOf(edit.doc, selectedIds, hover, boxedIds)}
+                  onHover={hoverOnStage}
                   stickerPicture={stickerPicture}
                 />
                 {stageOutlines.map(({ kind, how, rect }) => (
@@ -2175,7 +2193,7 @@ export default function EditorOverlay({
           size={exportSize}
           photoThumb={photoThumb}
           frozen={layersLocked}
-          onHover={hoverLayer}
+          onHover={hoverRow}
           onShow={(id) => toggleRows(toggleShown, [id])}
           onLock={(id) => toggleRows(toggleLocked, [id])}
           onRename={(id, name) => layersCommand((doc) => renameNode(doc, id, name))}
