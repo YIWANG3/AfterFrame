@@ -280,7 +280,7 @@ class ProviderRequestsTest(unittest.TestCase):
                     photo, self.out, "", access_key_id="a", secret_access_key="s", model="jimeng_i2i_seed3_tilesr_cvtob",
                 )
         self.assertEqual(submitted[2], large.read_bytes())
-        for data, size in zip(submitted, ((800, 533), (60, 80))):
+        for data, size in zip(submitted[:2], ((800, 533), (60, 80)), strict=True):
             with Image.open(io.BytesIO(data)) as sent:
                 self.assertEqual((sent.format, sent.size), ("JPEG", size))
 
