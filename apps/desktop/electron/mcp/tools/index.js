@@ -10,7 +10,8 @@
 //                        agent bridge (revealAssetsInApp, askRenderer,
 //                        requireWindow, getCurrentSelection,
 //                        broadcastCatalogChanged), task starters, the watcher, annotation / save-file apis,
-//                        the media:// transcoder (transcodeToJpeg)
+//                        the media:// transcoder (transcodeToJpeg), a stored recipe
+//                        (getEditRecipe) and what this computer can draw (capabilities)
 //   commands             sidecar verb layer
 //   getCatalogState      catalog.state
 //   port                 the server's port, for thumbnail URLs
@@ -21,7 +22,10 @@
 //   rememberPreview / forgetPreview / resolvePreviewPaths / withRawHdPreviews
 //                        the preview-path cache behind /assets/{id}
 //   editSourceFor(detail) the file an edit reads an asset's pixels from, and
-//                        which: { path, source, error? } (../../rawEditSource.js)
+//                        which: { path, source, error? } (../../rawEditSource.js), with
+//                        `version`: which one of the asset's own file that is of; with
+//                        { neutral: true } a RAW's neutral render, and `neutral`
+//   readGivenRecipe(value) what an agent hands in as a recipe, checked (../givenRecipe.js)
 
 const { loadMcpToolGroups } = require("../../features");
 

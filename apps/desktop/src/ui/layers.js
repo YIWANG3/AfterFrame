@@ -59,6 +59,13 @@ export function ownsKeys(layer) {
   return ownerOf(list) === (layer ?? null);
 }
 
+// Begins to watch what opens over the app: what it gives says whether anything has since, a
+// layer that was open then (the menu a command was chosen from) being none.
+export function watchLayers() {
+  const before = new Set(list);
+  return () => list.some((layer) => !before.has(layer));
+}
+
 // ownsKeys for the layer this component is inside.
 export function useOwnsKeys() {
   const layer = useContext(LayerContext);

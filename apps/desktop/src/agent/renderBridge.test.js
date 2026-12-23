@@ -8,22 +8,28 @@
 // and 159-save-document's.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkRecipe, readRecipe, storedDoc } from "../../shared/editRecipe.mjs";
 import { testHooksInPlace } from "../testing/testHooksInPlace";
 import { recorder } from "../components/editor/render/testing/recordingContext";
 
 const hooks = testHooksInPlace();
-const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null }));
+const PRINT = vi.hoisted(() => ({ size: 3, mtimeMs: 1, quick: "0".repeat(40) }));
+const io = vi.hoisted(() => ({ handler: null, reply: null, calls: [], register: null, fonts: null, prepare: null, loaded: [] }));
 vi.mock("../api", () => ({
   default: {
     onAgentRender: (handler) => { io.handler = handler; return () => {}; },
     sendAgentRenderResult: (_id, result) => { io.reply = result; },
-    has: (name) => name === "processAndSave" || name === "fileVersion",
+    has: (name) => name === "processAndSave" || name === "fileVersion" || (name === "prepareEditRecipe" && !!io.prepare),
+    prepareEditRecipe: async (request) => io.prepare(request),
     fileVersion: async () => "v1",
     processAndSave: async (args) => {
       io.calls.push(["processAndSave", args]);
-      return { path: args.savePath, width: 600, height: 400 };
+      return { path: args.savePath, width: 600, height: 400, fingerprint: PRINT };
     },
-    saveImage: async (...args) => { io.calls.push(["saveImage", ...args]); },
+    saveImage: async (...args) => {
+      io.calls.push(["saveImage", ...args]);
+      return { path: args[0], fingerprint: PRINT };
+    },
     listFrameTemplates: async () => [{ id: "user:1", name: "Mine", kind: "layers", layers: [] }],
     quickRegister: async (...args) => {
       io.calls.push(["quickRegister", ...args]);
@@ -54,7 +60,7 @@ class Picture {
   height = PICTURE.height;
   complete = true;
   decode = async () => {};
-  set src(value) { this.url = value; queueMicrotask(() => this.onload()); }
+  set src(value) { this.url = value; io.loaded.push(value); queueMicrotask(() => this.onload()); }
   get src() { return this.url; }
 }
 
@@ -66,8 +72,10 @@ beforeEach(() => {
   vi.stubGlobal("document", recorder().document);
   vi.spyOn(console, "error").mockImplementation(() => {});
   io.calls = [];
+  io.loaded = [];
   io.reply = null;
   io.fonts = null;
+  io.prepare = null;
   io.register = async (savePath) => ({ asset_id: "new", image_path: savePath });
 });
 afterEach(() => {
@@ -235,6 +243,89 @@ describe("apply_frame's handler", () => {
     expect(reply.width * reply.height).toBeLessThanOrEqual(400_000);
     expect(reply).toMatchObject({ route: "canvas", smaller: { w: reply.width, h: reply.height } });
     expect((await frame(RAW)).smaller).toBe(null);
+  });
+});
+
+// The library as it is with its recipes: what is stored with an agent's edit.
+describe("an agent's edit", () => {
+  const ASKED = { source: "full-render", version: "of the RAW" };
+  let asked;
+  beforeEach(() => {
+    asked = [];
+    io.prepare = async (request) => {
+      asked.push(request);
+      const { version, pixelPath, ...source } = request.source;
+      return { doc: storedDoc(request.doc, { source: { ...source, fingerprint: null } }), reason: null, at: null };
+    };
+    io.register = async (savePath) => ({ asset_id: "new", image_path: savePath, edit_recipe: { stored: true } });
+  });
+
+  it.each([
+    ["edit_asset's, drawn", () => edit({ ...RAW, ...ASKED, layers: [CAPTION], quality: 40 }), { route: "canvas", quality: 40 }],
+    ["edit_asset's, cut", () => edit({ ...RAW, ...ASKED, geometry: { quarter_turns: 1 } }), { route: "sharp", quality: 92 }],
+    ["add_text's", () => edit({ ...RAW, ...ASKED, textOverlay: { text: "雪" } }), { route: "canvas", quality: 92 }],
+    ["apply_frame's", () => frame({ ...RAW, ...ASKED }), { route: "canvas", quality: 92 }],
+  ])("is stored with its recipe, of the photo it was asked of: %s", async (_, run, { route, quality }) => {
+    const reply = await run();
+    expect(reply).toMatchObject({ asset: { asset_id: "new" }, route, recipe: { stored: true } });
+    expect(asked.map(({ source }) => source)).toEqual([
+      { assetId: "7", path: RAW.originPath, rendition: "raw-render", version: "of the RAW", pixelPath: RAW.pixelPath },
+    ]);
+    const [[path, origin, { editRecipe }]] = calls("quickRegister");
+    expect([path, origin]).toEqual([reply.saved_path, RAW.originPath]);
+    expect(checkRecipe(editRecipe)).toBe(null);
+    expect(readRecipe(JSON.stringify(editRecipe)).readOnly).toBe(null);
+    expect(editRecipe.provenance).toMatchObject({ via: "agent", batchId: null, derivedFrom: null });
+    expect(editRecipe.render.route).toBe(route);
+    expect(editRecipe.file).toMatchObject({ format: "jpeg", quality, width: reply.width, height: reply.height });
+    expect(editRecipe.doc.sources.s1).toMatchObject({ assetId: "7", path: RAW.originPath });
+  });
+
+  it("whose recipe is not stored is in the library, and says why it is not", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    io.prepare = async () => ({ doc: null, reason: "too_large", at: "" });
+    expect(await edit({ ...RAW, ...ASKED, layers: [CAPTION] })).toMatchObject({ asset: { asset_id: "new" }, recipe: { stored: false, reason: "too_large" } });
+    expect(calls("quickRegister")[0][2]).toEqual({ editRecipe: null });
+    // And where the catalog has no record of the file, as ever.
+    io.register = async () => null;
+    expect((await frame({ ...RAW, ...ASKED })).error).toBe("/out/IMG_1_frame.jpg was written but is not in the catalog");
+  });
+
+  it("of several photos in one is a collage, which has none", async () => {
+    const { document } = recorder();
+    vi.stubGlobal("document", {
+      ...document, createElement: (tag) => Object.assign(document.createElement(tag), { toBlob: (done) => done(new Blob(["png"])) }),
+    });
+    await io.handler({
+      requestId: 3, kind: "collage",
+      payload: { files: [{ imagePath: "/a.jpg" }, { imagePath: "/b.jpg" }], savePath: "/out/c.jpg", sourceAssetIds: ["1", "2"] },
+    });
+    expect(io.reply).toMatchObject({ asset: { asset_id: "new" } });
+    expect(calls("quickRegister")).toEqual([["/out/c.jpg", "/a.jpg", { collageSourceIds: ["1", "2"], editRecipe: null }]]);
+  });
+});
+
+// Chromium answers a URL it has shown from its memory, whatever is in the file by now.
+describe("a picture an agent's edit is drawn from", () => {
+  const PHOTO = "/photos/harbour bridge.jpg";
+  const STAR = { type: "sticker", path: "/photos/star.png", x: 0.2, y: 0.2, scale: 0.1 };
+
+  it("is read from its file each time, the photo and the stickers", async () => {
+    const photo = { pixelPath: PHOTO, originPath: PHOTO };
+    for (let i = 0; i < 2; i++) {
+      expect((await edit({ ...photo, layers: [STAR, STAR] })).error).toBeUndefined();
+      expect((await frame(photo)).error).toBeUndefined();
+    }
+    const files = io.loaded.map((url) => url.split("?")[0]);
+    expect(files.filter((file) => file === "media:///photos/harbour%20bridge.jpg")).toHaveLength(4);
+    expect(files.filter((file) => file === "media:///photos/star.png")).toHaveLength(2); // once an edit
+    expect(new Set(io.loaded).size).toBe(io.loaded.length);
+  });
+
+  it("is what a data: URL holds", async () => {
+    const url = "data:image/png;base64,iVBORw0KGgo=";
+    await edit({ ...RAW, layers: [{ ...STAR, path: url }] });
+    expect(io.loaded).toContain(url);
   });
 });
 

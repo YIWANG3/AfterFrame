@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInstance, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { createRecipe, readRecipe } from "../../../../shared/editRecipe.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { blobKeysOf } from "./blobStore";
 import { componentFromBuiltin, componentFromUserTemplate, componentId } from "./components";
@@ -37,6 +38,26 @@ function framed(component, { overrides = {}, pad, geometry, exif = CANON, instan
 
 const builtin = (id) => componentFromBuiltin({ id });
 const textsOf = ({ nodes }) => [...nodes.values()].filter(({ type }) => type === "text").map(({ element, text }) => [element, text]);
+
+describe("an edit stored with a template that is another in the app by now", () => {
+  it("is drawn by the document's own copy of it, read back from its recipe too", () => {
+    const today = builtin("bar-id");
+    const { elements } = today.def;
+    // The first version of it: the camera twice as large, and no lens yet.
+    const old = { ...today, def: { ...today.def, elements: elements.filter(({ key }) => key !== "lens").map((element) => (
+      element.key === "model" ? { ...element, content: "By {camera_model}", style: { ...element.style, size: element.style.size * 2 } } : element)) } };
+    const now = framed(today);
+    const drawn = framed(old);
+    expect(componentId(old.def)).toBe(componentId(today.def));
+    expect(textsOf(now).map(([key]) => key)).toEqual(["model", "lens"]);
+    expect(textsOf(drawn)).toEqual([["model", `By ${now.nodes.get("model").text}`]]);
+    expect(drawn.nodes.get("model").fontSize).toBeCloseTo(now.nodes.get("model").fontSize * 2, 9);
+
+    const { doc, readOnly } = readRecipe(JSON.stringify(createRecipe({ doc: drawn.doc, file: { format: "jpeg", quality: 95, width: 6000, height: 4488, fingerprint: { quick: "0".repeat(40), size: 1, mtimeMs: 1 } } })));
+    expect(readOnly).toBeNull();
+    expect(resolveArtboard(doc, drawn.env).resolved.frame).toEqual(drawn.layout.resolved.frame);
+  });
+});
 
 describe("a template's text the user emptied", () => {
   const BOTH = [["a built-in one", builtin("bar-id"), "model"], ["one of the user's", componentFromUserTemplate(savedTemplate()), "l3"]];
@@ -174,6 +195,29 @@ describe("a template's sticker that is a data: URL", () => {
     const { template: saved, skipped } = userTemplateFromArtboard(doc, layout, { id: "user:9", name: "Again", measure: envOf(CANON).measure });
     expect(skipped).toBe(1);
     expect(JSON.stringify(saved)).not.toContain("data:");
+  });
+});
+
+// A recipe can bring one from anywhere, and what was looked at is the picture it names.
+describe("a template's sticker with what only a node has", () => {
+  const OTHER = "https://example.invalid/x.png";
+  const FILE = { kind: "file", path: OTHER };
+  const NODES = { src: OTHER, source: FILE, pixels: FILE, tint: { color: "#ff0000" }, matte: { kind: "luminance" }, generation: { kind: "handwriting" } };
+  const withMembers = (members) => {
+    const tpl = savedTemplate();
+    return componentFromUserTemplate({ ...tpl, layers: tpl.layers.map((layer) => (layer.type === "sticker" ? { ...layer, ...members } : layer)) });
+  };
+
+  it("is drawn from the picture the template names, and from no other", () => {
+    const [plain, odd] = [framed(withMembers({})), framed(withMembers(NODES))];
+    expect([...odd.nodes.values()]).toEqual([...plain.nodes.values()]);
+    const drawn = ({ doc, nodes, layout }) => {
+      const frames = makeFrames(doc.artboards[0].children[0].geometry, { s1: S1 });
+      return [...nodes.values()].filter(({ type }) => type === "image").map((node) => legacyFromNode(node, frames, layout).stickerPath);
+    };
+    expect(drawn(odd)).toEqual(drawn(plain));
+    expect(drawn(odd)).toContain(savedTemplate().layers.find(({ stickerPath }) => stickerPath).stickerPath);
+    expect(needsResources(odd.doc, odd.env)).toEqual(needsResources(plain.doc, plain.env));
   });
 });
 

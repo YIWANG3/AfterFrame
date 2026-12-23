@@ -199,7 +199,7 @@ describe("the crop", () => {
   const STATE = { ...BASE_STATE, freeAngle: 3, crop: { cx: 0.4, cy: 0.55, w: 0.3, h: 0.5 } };
   const opened = (patch = {}) => {
     const handles = {
-      lutTool: {}, stickerTool: {}, itemKey: 7, resetItemRef: ref(7),
+      lutTool: {}, stickerTool: {}, itemKey: 7, editBegun: true,
       editorState: STATE, editorStateRef: ref(STATE), layers: [], layersRef: ref([]), displayLayers: [], selectedIds: [],
       cropView: { zoom: 1 }, cropViewRef: ref({ zoom: 1 }), baseSnapshotRef: ref(BASE_STATE), historyRef: ref([{}, {}]), historyIndexRef: ref(1),
       previewSource: { width: 2200, height: 1467 }, viewportSize: SIZE, ...patch,
@@ -253,7 +253,7 @@ describe("the crop", () => {
     expect([opened({ previewSource: null }).getPreviewReady(), opened({ previewSource: null }).getEditReady()]).toEqual([false, false]);
     const unseeded = opened({ baseSnapshotRef: ref() });
     expect([unseeded.getPreviewReady(), unseeded.getEditReady()]).toEqual([true, false]);
-    expect(opened({ resetItemRef: ref(6) }).getEditReady()).toBe(false);
+    expect(opened({ editBegun: false }).getEditReady()).toBe(false);
   });
 
   it("waitForRender waits for the frame that is laid out, and for a render after it", async () => {
@@ -762,7 +762,7 @@ describe("the split", () => {
   const split = (patch = {}) => buildEditorTestApi({
     lutTool: {}, stickerTool: {},
     splitToolRef: ref(tool), splitDestRef: ref({ outputDir: null, subfolder: true }), splitExportingRef: ref(false),
-    splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, saveBasePath: "/photos/a.png", ...patch,
+    splitBox: BOX, splitPicture: { canvas: {}, status: "ready", generation: 3, size: { w: 1, h: 1 } }, originPath: "/photos/a.png", ...patch,
   });
 
   it("is the tool's: the region as it is read, the ratio of one's own as { width, height }, and the panels it cuts", () => {

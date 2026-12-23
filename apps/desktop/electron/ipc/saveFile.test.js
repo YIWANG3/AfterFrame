@@ -19,6 +19,7 @@ const zlib = require("node:zlib");
 const sharp = require("sharp");
 
 const { register, rotatedBounds, uprightSize } = require("./saveFile");
+const { fingerprintOf } = require("../editRecipes");
 const { affine, geometryFromLegacy, makeFrames, rasterize, sharpLattice } = require("../../shared/editGeometry.mjs");
 
 // register() only needs ipcMain.handle to exist; we call the returned functions
@@ -918,11 +919,41 @@ async function slicesAgainstSave(t, { sourcePath, s1, transform, region, count, 
   const result = await cut({ sourcePath, savePaths, ...transform, lattice: { expected }, region, count, size, quality: 92 });
   const windows = windowsOf(boxToPx(region, size.w, size.h), count);
   assert.deepEqual(result.size, size, label);
-  assert.deepEqual(result.panels, windows.map((window, index) => ({ path: savePaths[index], width: window.width, height: window.height, index, window })), label);
+  const prints = await Promise.all(savePaths.map((file) => fingerprintOf(file)));
+  assert.deepEqual(result.panels, windows.map((window, index) => ({ path: savePaths[index], width: window.width, height: window.height, fingerprint: prints[index], index, window })), label);
   for (const [i, window] of windows.entries()) {
     assert.ok(sameRaster(await rgba(savePaths[i]), await blockOf(whole, window)), `${label}: panel ${i + 1} is not its block of the Save As`);
   }
 }
+
+// A recipe is only of the file that was written: what it was is asked for here, not later.
+test("every save says what it wrote: the size it is seen in and the fingerprint of the file it left there", async (t) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-written-"));
+  t.after(() => fs.promises.rm(dir, { recursive: true, force: true }));
+  const sourcePath = path.join(dir, "noise.png");
+  await noise(60, 40).png().toFile(sourcePath);
+  const writer = metadataWriter({ readSourceMetadata: async () => null });
+  const channels = new Map();
+  register({
+    ipcMain: { handle: (channel, fn) => channels.set(channel, fn) }, dialogs: {}, rootDir: os.tmpdir(),
+    writeImageWithSourceMetadata: writer.writeImageWithSourceMetadata, media: { addAllowedMediaDir: () => {} },
+  });
+  const cut = { sourcePath, quarterTurns: 1, crop: { x: 0, y: 0, width: 0.5, height: 1 } };
+  const png = await noise(30, 20).png().toBuffer();
+  for (const [name, channel, args, size] of [
+    ["cut.jpg", "process-and-save", (savePath) => [{ ...cut, savePath }], [20, 60]],
+    ["cut.webp", "process-and-save", (savePath) => [{ ...cut, savePath, unique: true }], [20, 60]],
+    ["canvas.jpg", "save-image", (savePath) => [savePath, png, sourcePath], [30, 20]],
+    ["canvas.webp", "save-image", (savePath) => [savePath, png, sourcePath, { unique: true }], [30, 20]],
+  ]) {
+    const savePath = path.join(dir, name);
+    const saved = await channels.get(`workspace:${channel}`)({}, ...args(savePath));
+    assert.equal(saved.path, savePath);
+    assert.deepEqual([saved.width, saved.height], size, name);
+    assert.deepEqual(saved.fingerprint, await fingerprintOf(savePath), name);
+    assert.equal(saved.fingerprint.size, fs.statSync(savePath).size);
+  }
+});
 
 test("the slices are the Save As's blocks, pixel for pixel: as is, turned, mirrored and turned, straightened and cropped", async (t) => {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "afterframe-slices-"));

@@ -57,6 +57,14 @@ describe("a set of files to export", () => {
     expect(api.exportSetTargets).toHaveBeenLastCalledWith({ dir: "/photos", folder: "pano_split", names: NAMES, keepBoth: true });
   });
 
+  it("made again of a panel that was saved is kept beside the set there is, unasked", async () => {
+    disk({ existing: PATHS });
+    expect(await claimExportSet({ ...SET, keepsBoth: true })).toEqual({ paths: KEPT, output: { unique: true, create: true } });
+    expect(dialog.choose).not.toHaveBeenCalled();
+    disk();
+    expect((await claimExportSet({ ...SET, keepsBoth: true })).paths).toEqual(PATHS);
+  });
+
   it("cancelled: nothing", async () => {
     disk({ existing: PATHS });
     dialog.choose.mockResolvedValue(null);

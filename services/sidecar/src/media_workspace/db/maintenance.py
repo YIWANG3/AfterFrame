@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..source_presence import gone, probe, probe_all, verify_all
 from .browse import count_summary_views
+from .edit_recipes import keep_recipes_of
 from .locations import delete_asset_location
 from .resource_sets import get_resource_set_for_asset
 
@@ -417,7 +418,7 @@ def _copy_imported_first(connection: sqlite3.Connection, asset_id: str) -> str |
 
 # Something the user made on a record: a rating or flag set in the app (a
 # rating the file itself carries is the original's too), a description, a
-# tag, a collection, a place put on the map.
+# tag, a collection, a place put on the map, the edit it was saved from.
 _USER_MADE_SQL = """
     SELECT 1 FROM assets
     WHERE asset_id = :id AND (
@@ -427,6 +428,7 @@ _USER_MADE_SQL = """
         OR EXISTS (SELECT 1 FROM asset_tags WHERE asset_id = :id AND source = 'user')
         OR EXISTS (SELECT 1 FROM collection_items WHERE asset_id = :id)
         OR EXISTS (SELECT 1 FROM asset_locations WHERE asset_id = :id AND source = 'manual')
+        OR EXISTS (SELECT 1 FROM asset_links WHERE parent_asset_id = :id AND relation_type = 'edit_source')
     )
 """
 
@@ -754,6 +756,7 @@ def delete_image_asset_from_catalog(
         "DELETE FROM image_lookup_registry WHERE image_asset_id = ? OR raw_asset_id = ?",
         (asset_id, asset_id),
     )
+    keep_recipes_of(connection, asset_id)
     connection.execute(
         "DELETE FROM asset_links WHERE parent_asset_id = ? OR child_asset_id = ?",
         (asset_id, asset_id),

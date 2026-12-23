@@ -10,6 +10,17 @@
     "reject": "不是这张",
     "failed": "RAW 源没有改成功"
   },
+  "editedFrom": {
+    "title": "由 {{name}} 编辑而来",
+    "original": "从原图再次编辑",
+    "file": "编辑这个文件",
+    "changed": "之后又改过",
+    "sourceChanged": "原图换过",
+    "notInLibrary": "原图不在图库",
+    "missing": "原图缺失",
+    "offline": "原图没有连接",
+    "unreadable": "编辑记录打不开"
+  },
   "colors": {
     "swatch": "{{hex}}，占 {{share}}%，点击按此颜色筛选"
   },

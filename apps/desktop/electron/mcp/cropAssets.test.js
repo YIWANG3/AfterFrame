@@ -13,10 +13,15 @@ const path = require("node:path");
 const sharp = require("sharp");
 
 const { createMcpServer } = require("./server");
+const { fingerprintOf } = require("../editRecipes");
+const { createRecipePreparer } = require("../ipc/editAssets");
+const { fileIdentity } = require("../ipc/renditionInfo");
 const saveFile = require("../ipc/saveFile");
 const {
   cropFits, d4FromExif, d4Invert, d4ToSharp, geometryFromLegacy, makeFrames, rasterize, sharpLattice,
 } = require("../../shared/editGeometry.mjs");
+const { checkRecipe, readRecipe } = require("../../shared/editRecipe.mjs");
+const { version: APP_VERSION } = require("../../package.json");
 
 // A RAW's EXIF, read where a cut's pixels are another file's (metadataPath).
 const RAW_METADATA = { camera_make: "Synthetic", camera_model: "Synthetic DNG" };
@@ -33,10 +38,11 @@ const { processAndSave } = saveFile.register({
 const EXIF_TAGS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 // One catalog of photos, `{ id: image path }` (or the asset's row, for a RAW),
-// served by a running MCP server. A RAW is rendered by renderRawFull.
-async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFull } = {}) {
+// served by a running MCP server. A RAW is rendered by renderRawFull. `stored`: what
+// quickRegister says of a recipe.
+async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFull, stored = { stored: true }, prepareEditRecipe } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-crop-"));
-  const calls = { saves: [], registered: [] };
+  const calls = { saves: [], registered: [], recipes: [] };
   const mcp = createMcpServer({
     catalog: { state: () => ({ currentCatalogPath: dir, catalogHasDb: () => true }) },
     getUserDataPath: () => path.join(dir, "userData"),
@@ -47,9 +53,10 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
         return typeof photo === "string" ? { asset_id: assetId, image_path: photo } : { asset_id: assetId, ...photo };
       },
       renderRawFull,
-      async quickRegister(options) {
+      async quickRegister({ editRecipe, ...options }) {
         calls.registered.push(options);
-        return { asset_id: `new${calls.registered.length}`, image_path: options.imagePath };
+        calls.recipes.push(editRecipe);
+        return { asset_id: `new${calls.registered.length}`, image_path: options.imagePath, edit_recipe: editRecipe ? stored : { dropped: false } };
       },
       async readImageMetadata() {
         return imageMetadata || null;
@@ -63,7 +70,14 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
           return processAndSave(options);
         },
       },
+      editRecipes: {
+        prepareEditRecipe: prepareEditRecipe ?? createRecipePreparer({
+          catalogPath: () => dir, isAllowed: async () => true, versionOf: fileIdentity, personalLogos: () => [],
+          renditionInfo: async ({ path: file }) => ({ orientation: (await sharp(file).metadata()).orientation }),
+        }),
+      },
     },
+    heldOriginals: { versionOf: fileIdentity },
     agentBridge: {},
     transcodeToJpeg,
   }, { port: 0 });
@@ -84,6 +98,22 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
     return result.isError ? { error: text } : JSON.parse(text);
   }
 
+  // The recipe stored with every file says how to cut it again: the whole pixels it was cut on.
+  async function assertRecut(recipe, { sourcePath, crop: box, ...turns }, { width, height }) {
+    assert.equal(checkRecipe(recipe), null);
+    const { doc, readOnly } = readRecipe(JSON.stringify(recipe));
+    assert.equal(readOnly, null);
+    const s1 = await saveFile.uprightSize(sourcePath);
+    const cutBy = (geometry) => {
+      const { extract, bounds } = sharpLattice(makeFrames(geometry, { s1 }));
+      return { extract, bounds };
+    };
+    const [photo] = doc.artboards[0].children;
+    assert.deepEqual(cutBy(photo.geometry), cutBy(geometryFromLegacy({ ...turns, normalizedCrop: box })));
+    assert.deepEqual([recipe.file.width, recipe.file.height], [width, height]);
+    assert.equal(doc.sources.s1.s1Aspect, s1.w / s1.h);
+  }
+
   // One photo, which must work: the result row. In every mode it has the file's size.
   async function cropOne(id, args) {
     const { error, results } = await crop({ asset_ids: [id], ...args });
@@ -92,6 +122,8 @@ async function library(t, photos, { transcodeToJpeg, imageMetadata, renderRawFul
     assert.equal(results[0].error, undefined);
     const { width, height } = await sharp(results[0].path).metadata();
     assert.deepEqual([results[0].width, results[0].height], [width, height]);
+    const recipe = calls.recipes[calls.registered.findIndex(({ imagePath }) => imagePath === results[0].path)];
+    if (recipe) await assertRecut(recipe, calls.saves.findLast(({ savePath }) => savePath === results[0].path), { width, height });
     return results[0];
   }
 
@@ -484,4 +516,62 @@ test("arguments that are wrong for every photo are refused before one is read; a
   assert.deepEqual(results, [{ source_asset_id: "a", error: 'rect is outside the photo: {"x":1.1,"y":0,"w":0.5,"h":1}' }]);
   assert.deepEqual([calls.saves, calls.registered], [[], []]);
   assert.deepEqual(fs.existsSync(path.join(dir, "derived")) ? fs.readdirSync(path.join(dir, "derived")) : [], []);
+});
+
+test("every crop is stored with its recipe: of the photo it was cut from, by the main process, at its quality", async (t) => {
+  const photos = {};
+  const { dir, calls, cropOne } = await library(t, photos);
+  photos.jpg = await writePhoto(path.join(dir, "portrait.jpg"), { width: 40, height: 60, tag: 6, pixel: quarters(40, 60) });
+  const result = await cropOne("jpg", { ratio: "1:1", gravity: "top" });
+  await cropOne("jpg", { free_angle: 5, rect: { x: 0.8, y: 0.8, w: 0.5, h: 0.5 } });
+  assert.equal(result.recipe_error, undefined);
+
+  const [square, turned] = calls.recipes;
+  assert.deepEqual(square.file, { format: "jpeg", quality: 95, width: 40, height: 40, fingerprint: await fingerprintOf(result.path), slice: null });
+  assert.deepEqual(square.render, { route: "sharp", app: APP_VERSION, maskKeys: null });
+  assert.deepEqual({ ...square.provenance, at: null }, { via: "crop", batchId: null, derivedFrom: null, at: null });
+  assert.deepEqual(square.doc.sources.s1, {
+    assetId: "jpg", path: photos.jpg, rendition: "original", fingerprint: await fingerprintOf(photos.jpg), orientation: 6, s1Aspect: 40 / 60,
+  });
+  assert.equal(square.doc.artboards[0].name, "portrait.jpg");
+  assert.deepEqual(square.doc.artboards[0].children[0].geometry.crop, { cx: 0.5, cy: 20 / 60, w: 1, h: 40 / 60 });
+  // The box past the turned photo's edge is where it was moved to, not where it was asked for.
+  assert.equal(turned.file.quality, 92);
+  const { crop, overflow } = turned.doc.artboards[0].children[0].geometry;
+  assert.equal(overflow, true);
+  assert.ok(crop.cx < 1.05 && crop.cy < 1.05, `${crop.cx}, ${crop.cy}`);
+});
+
+test("the recipe of a HEIC and of a RAW names the picture that was cut, and is of the photo's own file", async (t) => {
+  const photos = {};
+  let render;
+  const { dir, calls, cropOne } = await library(t, photos, { transcodeToJpeg: async () => render });
+  render = await writePhoto(path.join(dir, "render.jpg"), { width: 40, height: 60, tag: 6, pixel: quarters(40, 60) });
+  photos.heic = path.join(dir, "IMG_1.HEIC");
+  const raw = path.join(dir, "a.dng");
+  fs.writeFileSync(photos.heic, "not something sharp reads");
+  fs.writeFileSync(raw, "raw");
+  photos.raw = { asset_type: "raw", image_path: raw, image_preview_hd_path: render, image_metadata: { width: 60, height: 40 } };
+  await cropOne("heic", { flip_x: true });
+  await cropOne("raw", { flip_x: true });
+  assert.deepEqual(calls.recipes.map(({ doc: { sources: { s1 } } }) => [s1.path, s1.rendition, s1.fingerprint.gone]), [
+    [photos.heic, "transcode", undefined], [raw, "raw-hd", undefined],
+  ]);
+});
+
+test("a crop whose recipe is not stored is a crop all the same, and says so", async (t) => {
+  const shot = (dir) => writePhoto(path.join(dir, "a.jpg"), { width: 40, height: 60, pixel: quarters(40, 60) });
+  const answers = [];
+  for (const options of [
+    { prepareEditRecipe: async () => ({ doc: null, reason: "assets", at: "" }) },
+    { prepareEditRecipe: async () => { throw new Error("disk full"); } },
+    { stored: { stored: false, reason: "source_not_in_library" } },
+  ]) {
+    const photos = {};
+    const { dir, calls, cropOne } = await library(t, photos, options);
+    photos.a = await shot(dir);
+    const { new_asset_id: id, recipe_error: reason } = await cropOne("a", { quarter_turns: 1 });
+    answers.push([id, reason, calls.recipes[0] === null]);
+  }
+  assert.deepEqual(answers, [["new1", "assets", true], ["new1", "invalid", true], ["new1", "source_not_in_library", false]]);
 });

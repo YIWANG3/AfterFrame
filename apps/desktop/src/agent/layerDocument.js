@@ -1,0 +1,162 @@
+// A document of layers drawn on a photo outside the editor: a recipe an agent gives
+// edit_asset (electron/mcp/givenRecipe.js has checked it), or one that was stored with a file
+// apply_frame puts another frame on (reframe.js). It is laid out and saved as the editor's own
+// is, with all it is drawn with: the pictures, the LUT, the photo's depth. What can't be had is
+// an error, and nothing is written: a layer is never left out and not said.
+
+import api from "../api";
+import { fullSizeParallelism, gradeCanvas } from "../../features/lut/renderer/lut/lutPool";
+import { walkNodes } from "../../shared/editDocument.mjs";
+import { constrainCrop, d4Dims, legacyFromGeometry } from "../../shared/editGeometry.mjs";
+import { mapPictures } from "../../shared/editRecipe.mjs";
+import { createBlobStore } from "../components/editor/doc/blobStore";
+import { patchPhoto, photoOf, setNodeFields } from "../components/editor/doc/commands";
+import { lutToLegacy } from "../components/editor/doc/legacy";
+import { buildPreviewSource, buildTransformedCanvas, getSourceDimensions, releaseCanvasImage } from "../components/editor/render/canvasHelpers";
+import { layerDrawer } from "../components/editor/render/drawLayers";
+import { previewContent } from "../components/editor/render/renderContent";
+import { pictureCutOf } from "../components/editor/render/renderPlan";
+import { saveDocument } from "../components/editor/render/saveDocument";
+import { envFor } from "../components/editor/state/frameEnv";
+import { frameLoaders } from "../components/editor/state/frameLoaders";
+import { depthFieldOf, sameShape } from "../components/editor/state/sceneDepthModel";
+import { exifFromItem } from "../components/editor/state/useFrameResources";
+import { decodeField, depthAvailable } from "../components/editor/state/useSceneDepth";
+import { unseenIn } from "./checkDocument";
+import { recipeOfAgent } from "./savedRecipe";
+
+/** What a text is drawn with where an agent's leaves it out: a new one's of the editor
+ *  (createDefaultLayer). These alone have no default where a text is drawn; filling in the
+ *  others would only make another document of one that is handed back as it was read. */
+export const TEXT_DEFAULTS = Object.freeze({
+  fontFamily: "Plus Jakarta Sans", fontSize: 120, align: "center", fillColor: "#ffffff", strokeColor: "#000000", bgColor: "#000000",
+});
+
+function withTextDefaults(doc) {
+  const texts = [];
+  walkNodes(doc, (node) => { if (node.type === "text") texts.push(node); });
+  return texts.reduce((next, node) => {
+    const left = Object.fromEntries(Object.entries(TEXT_DEFAULTS).filter(([field]) => node[field] === undefined));
+    return Object.keys(left).length ? setNodeFields(next, node.id, left) : next;
+  }, doc);
+}
+
+const ratioOf = ({ w, h }) => (w / h).toFixed(3);
+
+// The document on this photo: its shape is the picture's, and the crop is held to it where
+// the two are a hair apart (a RAW's preview and its render). Of a photo of another shape the
+// crop and all that is placed by it would be somewhere else.
+function onPhoto(doc, { w, h, assetId, path }) {
+  const photo = photoOf(doc);
+  const { sid } = photo.source;
+  const { s1Aspect } = doc.sources[sid];
+  if (!sameShape({ w: s1Aspect, h: 1 }, { w, h })) {
+    throw new Error(`The recipe is of a photo ${ratioOf({ w: s1Aspect, h: 1 })} wide to its height, and this one is ${ratioOf({ w, h })} (${w} × ${h}). Nothing was saved.`);
+  }
+  const size = d4Dims(photo.geometry.orient, w, h);
+  const source = { ...doc.sources[sid], assetId, path, s1Aspect: w / h };
+  return patchPhoto({ ...doc, sources: { ...doc.sources, [sid]: source } }, { geometry: constrainCrop(photo.geometry, size) });
+}
+
+const isBehind = ({ visible, occlusion }) => visible && !!occlusion && occlusion.z < 1;
+
+// The photo's depth where a layer is behind its subject: { [sid]: field }. null, drawn in
+// front, only for who says that will do (`needsDepth`).
+async function depthFor(doc, { pixelPath, size, needsDepth }) {
+  const { source: { sid }, children } = photoOf(doc);
+  if (!children.some(isBehind)) return {};
+  if (!needsDepth) return { [sid]: null };
+  const cannot = "A layer is behind the photo's subject, and how deep the photo is cannot be worked out";
+  if (!depthAvailable()) throw new Error(`${cannot} on this computer. Nothing was saved.`);
+  const answer = await api.computeDepth({ sourcePath: pixelPath }).catch((error) => { throw new Error(`${cannot}: ${error?.message || error}`); });
+  if (!answer?.outputPath || !sameShape({ w: answer.srcW, h: answer.srcH }, size)) throw new Error(`${cannot}. Nothing was saved.`);
+  return { [sid]: depthFieldOf(await decodeField(answer.outputPath), answer) };
+}
+
+// The loaders of what the document is laid out with: its pictures are the ones already loaded
+// (path → picture). By its path alone one that was loaded before comes from Chromium's memory,
+// as its file was then (renderBridge.js loadImage).
+function loadersWith(pictures, { logos, blobs }) {
+  const loaders = frameLoaders({ logos: async () => logos, blobs: () => blobs });
+  return { ...loaders, stickers: async (source) => pictures.get(source.path) ?? loaders.stickers(source) };
+}
+
+// The LUT's file as it is now, as the editor's save grades with it (useLutTool's grader).
+const grader = ({ id, strength }) => (strength > 0
+  ? (canvas) => gradeCanvas(canvas, id, strength, { parallel: fullSizeParallelism(), save: true })
+  : null);
+
+// The photo as the editor's preview has it, turned, cut and graded: what a frame's colours
+// and backdrop are worked out from. `cut()` a canvas of it; release() lets go of the rest.
+async function previewOf(picture, photo, size) {
+  const { quarterTurns, flipX, flipY, freeAngle } = legacyFromGeometry(photo.geometry);
+  const turned = (canvas) => buildTransformedCanvas(canvas, canvas.width, canvas.height, quarterTurns * 90, flipX, flipY);
+  const made = [];
+  const kept = (canvas) => { made.push(canvas); return canvas; };
+  const release = () => made.splice(0).forEach(releaseCanvasImage);
+  try {
+    const preview = kept(buildPreviewSource(picture));
+    const base = kept(turned(preview));
+    const lut = lutToLegacy(photo.adjustments);
+    const graded = lut?.strength > 0 ? kept(turned(kept(await gradeCanvas(preview, lut.id, 1)))) : null;
+    const rect = pictureCutOf(photo.geometry, { s1: size, size: { w: base.width, h: base.height } });
+    return { cut: () => previewContent({ base, graded, strength: lut?.strength, rect, freeAngle }), release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+/**
+ * A document made ready to be saved on a photo: all it is drawn with has come, and nothing is
+ * written. Throws where something of it can't be had.
+ * @param {object} doc  a sound one of one photo, each of its pictures with its path
+ * @param {object} payload  the bridge's: { pixelPath, originPath, assetId, source, version,
+ *   neutral, derivedFrom, exifItem, savePath, quality, needsDepth }. exifItem: the photo's
+ *   { image_metadata, raw_metadata }, for the words of a frame; needsDepth: false where a
+ *   layer behind the subject may be drawn in front of it for want of the depth; the others as
+ *   saveRecipe's and savedRecipe.js have them
+ * @param {object} context
+ *   picture: pixelPath's picture, loaded; loadImage(path) → Promise of a picture, or throws
+ *   profile, logos: the watermark profile and loadLogoRegistry()'s; limit: frameEnv.settle's
+ * @returns {Promise<{ doc, unseen, save }>} doc: as it will be saved; unseen: unseenIn's;
+ *   save() → saveDocument's
+ */
+export async function readyToSave(doc, payload, { picture, loadImage, profile = {}, logos = null, limit }) {
+  const { pixelPath, originPath = pixelPath, assetId = null, exifItem, savePath, quality, needsDepth = true } = payload;
+  const { width: w, height: h } = getSourceDimensions(picture);
+  const own = withTextDefaults(onPhoto(doc, { w, h, assetId, path: originPath }));
+  const photo = photoOf(own);
+  const { sid } = photo.source;
+  // Each picture once before it is laid out: there, one that fails counts as come.
+  const files = new Set();
+  mapPictures(own, ({ ref, place }) => { if (ref.path && place !== "kept") files.add(ref.path); });
+  const pictures = new Map(await Promise.all([...files].map(async (path) => [path, await loadImage(path)])));
+  const depth = await depthFor(own, { pixelPath, size: { w, h }, needsDepth });
+  const blobs = createBlobStore();
+  const preview = await previewOf(picture, photo, { w, h });
+  try {
+    const frame = envFor({
+      sid, source: picture, photoKey: pixelPath, exif: exifFromItem(exifItem || {}), profile, logos, blobs, cut: preview.cut,
+      load: loadersWith(pictures, { logos, blobs }),
+    });
+    const layout = await frame.settle(own, limit ? { limit } : undefined);
+    const { measure, pictureSize } = frame.env;
+    return {
+      doc: own,
+      unseen: unseenIn(own, layout),
+      save: () => saveDocument(own, {
+        layout,
+        sources: { [sid]: { picture, pixelPath, version: null } },
+        depth,
+        blobs,
+        pictures: layerDrawer(new Map([...pictures, ...frame.pictures])),
+        grade: grader,
+        measure,
+        pictureSize,
+      }, { savePath, originPath, metadataPath: originPath, register: "required", recipe: recipeOfAgent(payload), quality }),
+    };
+  } finally {
+    preview.release();
+  }
+}

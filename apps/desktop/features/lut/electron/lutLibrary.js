@@ -246,7 +246,8 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
   }
 
   // A LUT's text and the revision it is of: one reading of the file, not a stat of one and
-  // the text of the next, nor half of each.
+  // the text of the next, nor half of each. `hash` is of the same bytes: what a saved edit
+  // knows its LUT by, as the revision and the id are of this computer alone.
   async function read(id) {
     const where = await locate(id);
     if (!where) return { error: "missing" };
@@ -256,9 +257,9 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
         try {
           const stat = await handle.stat();
           if (stat.size > MAX_FILE_BYTES) return { error: "too_large" };
-          const text = await handle.readFile("utf8");
+          const bytes = await handle.readFile();
           const revision = revisionOf(stat);
-          if (revisionOf(await handle.stat()) === revision) return { text, revision };
+          if (revisionOf(await handle.stat()) === revision) return { text: bytes.toString("utf8"), revision, hash: sha1(bytes) };
         } finally {
           await handle.close();
         }
@@ -303,6 +304,18 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
       }
     });
     return hashes;
+  }
+
+  // The library's own LUT with this content, wherever in it and by whatever name, or null.
+  // Not of the folders the user added: they are read where they are, a drive's included. It
+  // is read again to be sure: the index knows a file by its size and date alone.
+  async function idOfHash(hash) {
+    loadIndex();
+    const file = (await libraryHashes()).get(hash);
+    await saveIndex();
+    if (!file) return null;
+    const id = lutId(file);
+    return (await read(id)).hash === hash ? id : null;
   }
 
   function freeName(dir, base) {
@@ -447,6 +460,7 @@ function createLutLibrary({ libraryDir, indexPath, readFolders, writeFolders, lo
     libraryDir,
     list,
     read,
+    idOfHash,
     importPaths,
     addFolder,
     removeFolder,

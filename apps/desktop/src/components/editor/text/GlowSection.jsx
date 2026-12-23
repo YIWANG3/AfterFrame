@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { MAX_GLOWS } from "../../../../shared/editDocument.mjs";
 import { SliderRow, Toggle } from "../../../ui";
 import { Section } from "./controls";
 import { StrokeFieldRow } from "./PaintRow";
@@ -35,7 +36,7 @@ export default function GlowSection({ layer, update }) {
           <SliderRow
             label={t("text.glowIntensity")}
             min={1}
-            max={4}
+            max={MAX_GLOWS}
             value={layer.glowIntensity ?? 2}
             onChange={(v) => update(layer.id, { glowIntensity: v })}
           />

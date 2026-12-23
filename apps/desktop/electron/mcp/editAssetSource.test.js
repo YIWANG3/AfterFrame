@@ -17,8 +17,8 @@ const { createMcpServer } = require("./server");
 // drive that is not there, and the edits its renderer is asked for. `reply(kind,
 // payload)`: the renderer's answer, by default a file saved and registered; `agentBridge`:
 // another bridge to the window than one that asks it. `looked`: the photos looked up, which
-// comes before their pixels are read.
-async function server(t, { reply = null, agentBridge = null } = {}) {
+// comes before their pixels are read. `heldOriginals`: the app's, for a file's version.
+async function server(t, { reply = null, agentBridge = null, heldOriginals = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-mcp-edit-source-"));
   const photo = path.join(dir, "photo.jpg");
   const raw = path.join(dir, "IMG_1.dng");
@@ -40,6 +40,7 @@ async function server(t, { reply = null, agentBridge = null } = {}) {
     commands: { async assetDetail({ assetId }) { looked.push(assetId); return assets[assetId]; } },
     tasks: {},
     services: {},
+    heldOriginals,
     agentBridge: agentBridge ?? {
       requireWindow() {},
       async askRenderer(kind, payload) {
@@ -187,6 +188,26 @@ test("edit_asset's quality: a whole number from 1 to 100, refused before the ren
   assert.equal(asked.length, 0);
   for (const quality of [1, 100]) assert.equal((await call("edit_asset", { asset_id: "photo", geometry: CROP, quality })).error, undefined);
   assert.deepEqual(asked.map(({ payload }) => payload.quality), [1, 100]);
+});
+
+test("what a recipe says of its photo: the asset, which picture of it, and the version of its own file", async (t) => {
+  const { asked, call } = await server(t, { heldOriginals: { versionOf: async (file) => `version of ${path.basename(file)}` } });
+  await call("edit_asset", { asset_id: "raw", geometry: CROP });
+  await call("apply_frame", { asset_ids: ["raw", "heic"], template: "polaroid" });
+  assert.deepEqual(
+    drawn(asked).map(({ kind, payload: { assetId, source, version } }) => [kind, assetId, source, version]),
+    [["edit", "raw", "hd", "version of IMG_1.dng"], ["frame", "raw", "hd", "version of IMG_1.dng"], ["frame", "heic", "original", "version of IMG_2.HEIC"]],
+  );
+});
+
+test("a version saved without its recipe says why; one with it has no word of it", async (t) => {
+  const recipes = [{ stored: false, reason: "too_large" }, { stored: true }, { stored: false, reason: "source_not_in_library" }];
+  const { call } = await server(t, {
+    reply: (kind, { savePath }) => (kind === "frameCheck" ? {} : { asset: { asset_id: "new" }, saved_path: savePath, width: 64, height: 48, recipe: recipes.shift() }),
+  });
+  assert.equal((await call("edit_asset", { asset_id: "photo", geometry: CROP })).recipe_error, "too_large");
+  const { results } = await call("apply_frame", { asset_ids: ["photo", "photo"], template: "polaroid" });
+  assert.deepEqual(results.map((row) => [row.error, row.recipe_error]), [[undefined, undefined], [undefined, "source_not_in_library"]]);
 });
 
 test("apply_frame: a RAW framed from its HD, a version of the RAW", async (t) => {

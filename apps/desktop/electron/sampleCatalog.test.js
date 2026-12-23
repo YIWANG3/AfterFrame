@@ -68,7 +68,7 @@ test("legacy cleanup preserves unrelated files and can resume after a failed cat
 // removes the folder with the sidecar paused. Each names the import it started,
 // for the window to follow. prepareCatalogPath runs the sidecar migrations only
 // for a catalog that has a database.
-function fakeWiring(dir, { hasDb, isSample = () => false }) {
+function fakeWiring(dir, { hasDb, isSample = () => false, gcEditAssets = async () => {} }) {
   const calls = [];
   const samplePath = path.join(dir, "sample.afcatalog");
   const catalog = {
@@ -88,6 +88,7 @@ function fakeWiring(dir, { hasDb, isSample = () => false }) {
       repairResourceSets: async () => { calls.push(["repairResourceSets"]); throw new Error("best effort"); },
       listActiveJobs: async () => [],
       assetDetail: async ({ imagePath }) => { throw new Error(`unknown export asset: ${imagePath}`); },
+      gcEditAssets,
     },
     startImportTask: async (options) => {
       calls.push(["import", options.mode, options.imageDirs.length]);
@@ -150,13 +151,18 @@ test("prepareCatalogPath: creates the folder, and runs the (best-effort) sidecar
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "afterframe-sample-prepare-"));
   try {
     let populated = false;
-    const { sample, samplePath, calls } = fakeWiring(dir, { hasDb: () => populated });
+    // Sent and not waited for, whatever comes of it.
+    let stopCleaning;
+    const gcEditAssets = () => { calls.push(["gcEditAssets"]); return new Promise((_resolve, reject) => { stopCleaning = reject; }); };
+    const { sample, samplePath, calls } = fakeWiring(dir, { hasDb: () => populated, gcEditAssets });
     await sample.prepareCatalogPath();
     assert.ok(fs.existsSync(samplePath));
     assert.deepEqual(calls, []);
     populated = true;
     await sample.prepareCatalogPath();
-    assert.deepEqual(calls, [["splitSharedAssets"], ["repairResourceSets"]], "a failing migration does not stop the open");
+    assert.deepEqual(calls, [["splitSharedAssets"], ["repairResourceSets"], ["gcEditAssets"]], "a failing migration does not stop the open");
+    stopCleaning(new Error("the library was closed"));
+    await new Promise(setImmediate); // an unhandled rejection fails the run
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

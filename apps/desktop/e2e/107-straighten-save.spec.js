@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, closeApp, waitForEditor, expectSoundDocument } = require("./helpers/app");
+const { launchApp, closeApp, waitForEditor, openEditorOn, closeEditor, expectSoundDocument } = require("./helpers/app");
 const { readRaw, difference, markCentroid } = require("./helpers/pixels");
 
 const W = 1200;
@@ -196,4 +196,36 @@ test("a straightened box whose corner is on a half pixel saves the same pixels o
   expect(inside(crop, -3)).toBe(true);
   await straighten(-3, crop);
   await bothPaths("half-pixel");
+});
+
+test("a straightened photo keeps its EXIF and its XMP on both paths", async () => {
+  const shot = path.join(tmp, "shot.jpg");
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Keeper" /></rdf:RDF></x:xmpmeta>';
+  await sharp(fixturePath)
+    .withExif({ IFD0: { Make: "Canon", Model: "Canon EOS R6m2", Artist: "Kept Author" }, IFD2: { LensModel: "RF 35mm" } })
+    .withXmp(xmp).jpeg({ quality: 95 }).toFile(shot);
+  await ctx.window.evaluate((p) => window.mediaWorkspace.quickRegister(p, null), shot);
+  await closeEditor(ctx.window);
+  await openEditorOn(ctx.window, shot, "crop");
+  await straighten(4, { cx: 0.5, cy: 0.5, w: 0.7, h: 0.7 });
+
+  const native = path.join(tmp, "shot-native.jpg");
+  await saveTo(native);
+  await expect.poll(() => mainLog.includes(`→ ${native}`), { timeout: 5_000 }).toBe(true);
+  await backdoor("setTestLayers", [{ id: "canvas-path", type: "overlay", mode: "solid", color: "#000000", opacity: 0, coverage: 1 }]);
+  await expect.poll(async () => (await state()).layers.length).toBe(1);
+  const canvas = path.join(tmp, "shot-canvas.jpg");
+  await saveTo(canvas);
+  expect(mainLog.includes(`→ ${canvas}`)).toBe(false);
+
+  // The native path copies the EXIF whole. The canvas path writes the fields the sidecar
+  // reads (electron/exif.js), which the author is not among.
+  const camera = ["Canon EOS R6m2", "RF 35mm"];
+  for (const [file, fields] of [[native, [...camera, "Kept Author"]], [canvas, camera]]) {
+    const { width, exif, xmp: packet, orientation } = await sharp(file).metadata();
+    expect(width, file).toBe(Math.round(W * 0.7));
+    for (const words of fields) expect(exif?.toString("latin1") ?? "", file).toContain(words);
+    expect(packet?.toString() ?? "", file).toContain("Keeper");
+    expect(orientation ?? 1, file).toBe(1);
+  }
 });

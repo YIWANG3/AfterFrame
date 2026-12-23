@@ -123,8 +123,9 @@ The core of AfterFrame — a catalog-based workflow that keeps your originals on
 *Demo portraits are AI-generated and do not depict real people.*
 
 ### Edit
-- **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop stays editable until you save, and the text, frame and LUT stay as they are
+- **Crop** with preset aspect ratios, rotation, straightening and flip. After Done the crop can still be changed, and the text, frame and LUT stay as they are
 - **Save As or Overwrite**: Save As writes the edit to a new file and leaves the photo as it is; Overwrite writes it back over a JPEG, PNG or WebP photo, which keeps its place, rating and tags in the library
+- **Edit it again**: a file you saved opens from its original with the whole edit still there. Change the crop, the text, the frame or the LUT, then overwrite that version or save another; the original stays as it is
 - **Layers and Properties**: a layers panel lists the artboard, the photo, a frame template and every text, sticker, logo and overlay, to select, hide, lock, rename and reorder; Properties shows the settings of whatever is selected. The edit can be saved at the original size, a long edge of 2048 or 4096, or a size of your own
 - **Split** a wide photo into N seamless panels for social-media carousels — per-panel aspect presets (3:4, 4:5, 1:1, 9:16, 2:3 or custom), automatic or manual panel count, a draggable covered region, and full-resolution export of the whole edit, text, stickers, frame and LUT included, into a `<name>_split` folder with every panel registered as a version of the original
 
@@ -199,7 +200,7 @@ AfterFrame embeds an [MCP](https://modelcontextprotocol.io) server, so any AI ag
 
 > "Import the photos on my Desktop" · "Find the vertical shots from last month and show them to me" · "Crop these to 4:3 for Xiaohongshu" · "Tag everything that has no tags yet" · "Export this collection at 2048px JPEG"
 
-- **40 tools**: search (keywords, EXIF facets and, with the local model, by meaning), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, library statistics, Find by List, library maintenance, deletion — plus job control
+- **41 tools**: search (keywords, EXIF facets and, with the local model, by meaning), thumbnails the agent can actually see, look-alikes and similar photos, import, crop, export, tags/ratings, collections and smart collections, people, the map and locations, AI annotation & repaint jobs, collages, frames and text rendered by the app's own pipeline, saved edits read back and changed, library statistics, Find by List, library maintenance, deletion — plus job control
 - **Two-way selection bridge** — select photos in the app and say "these"; the agent's picks get highlighted and scrolled into view right in your gallery (`show_in_app`)
 - **Visible & cancellable** — agent-started work appears in the same background-activity dock as your own, with live progress and a Cancel button
 - **Local-only** — the server listens on `127.0.0.1:41706` while the app runs; same BYOK privacy stance as everything else

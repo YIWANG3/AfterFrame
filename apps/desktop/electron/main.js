@@ -28,6 +28,7 @@ const assetsIpc = require("./ipc/assets");
 const renditionInfoIpc = require("./ipc/renditionInfo");
 const saveFileIpc = require("./ipc/saveFile");
 const overwriteIpc = require("./ipc/overwrite");
+const editAssetsIpc = require("./ipc/editAssets");
 const annotationIpc = require("./ipc/annotation");
 const peopleIpc = require("./ipc/people");
 const frameLogosIpc = require("./ipc/frameLogos");
@@ -54,6 +55,7 @@ const { createSampleCatalog } = require("./sampleCatalog");
 const { IPC_METHODS } = require("../shared/ipcChannels.mjs");
 const { createImageMetadataWriter } = require("./imageMetadata");
 const { createHeldOriginals } = require("./heldOriginals");
+const { createRecipeFiles } = require("./editRecipes");
 const { removeUnfinished } = require("./atomicReplace");
 const { createTaskStarters } = require("./tasks");
 const { createImportPipeline } = require("./pipeline");
@@ -62,7 +64,7 @@ const { createMediaAllowlist } = require("./media/allowlist");
 const { registerMediaProtocol, createTranscoder } = require("./media/protocol");
 const { createMediaHttpServer } = require("./media/httpServer");
 const { createAppShell } = require("./appShell");
-const { desktopCapabilities } = require("./capabilities");
+const { capabilitiesHere } = require("./capabilities");
 const { registerFeatures } = require("./features");
 const { createHost, createServices } = require("./host");
 const { claimSingleInstance, launchPaths } = require("./singleInstance");
@@ -213,11 +215,14 @@ const sidecarTransport = createSidecarTransport({
 const launchSidecarJob = sidecarTransport.launchJob;
 const stopResidentSidecar = sidecarTransport.stopResident;
 
+// The recipes of saved edits the commands below hand over in files — see ./editRecipes.js.
+const recipeFiles = createRecipeFiles({ dir: path.join(app.getPath("userData"), "edit-recipes") });
+
 // Domain-verb command layer — the only place argv is assembled. IPC handlers
 // and MCP tools both receive this instead of building commands by hand.
 const sidecarCommands = createSidecarCommands(
   sidecarTransport.callJsonAsync, sidecarTransport.callJsonOneShot, sidecarTransport.callAsync,
-  (run, thumbnails) => semantic.watchMedia(run, thumbnails),
+  (run, thumbnails) => semantic.watchMedia(run, thumbnails), recipeFiles,
 );
 
 // Image write-back with the original's EXIF/XMP, and the background-task
@@ -412,7 +417,7 @@ require("./devStaleness").register(host);
 
 // What this platform can do (api.can in the renderer); read once by preload.
 ipcMain.on("app:capabilities", (event) => {
-  event.returnValue = desktopCapabilities(process.platform, { hasHelper: (name) => fs.existsSync(path.join(nativeBin, name)) });
+  event.returnValue = capabilitiesHere(process.platform, nativeBin);
 });
 
 // The clipboard: text (paths, names) and, like Finder, the selected photos as
@@ -431,6 +436,8 @@ agentClientsIpc.register(host);
 
 services.set("saveFile", saveFileIpc.register(host));
 overwriteIpc.register(host);
+// What a saved edit is stored as, and read back — see ./ipc/editAssets.js.
+services.set("editRecipes", editAssetsIpc.register(host));
 frameLogosIpc.register(host);
 frameTemplatesIpc.register(host);
 // The feature modules (features/<id>/manifest.mjs `electron`): the LUT
@@ -498,8 +505,9 @@ app.whenReady().then(async () => {
       .catch((err) => console.warn("[models] could not remove compiled models left in the temp folder:", err?.message || err));
   }
 
-  // Copies of overwritten originals that a crash left.
+  // Copies of overwritten originals that a crash left, and recipes on their way.
   void heldOriginals.removeLeftovers();
+  void recipeFiles.removeLeftovers();
 
   const catalogPreparation = sample.prepareCatalogPath().finally(() => {
     // A paused task remains paused; only queued durable people tasks are

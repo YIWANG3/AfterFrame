@@ -7,6 +7,7 @@ vi.mock("../../../api", () => ({ default: api }));
 import { effectHost } from "../../../testing/effectHost";
 import { whenOverwritten } from "../../../utils/replacedFiles";
 import { OverwriteRefused } from "../overwriteRefused";
+import { UNEDITED } from "./savedOutput";
 import { overwriteTarget, useHeldOriginal } from "./useHeldOriginal";
 
 const FILE = "/photos/a.jpg";
@@ -140,6 +141,21 @@ describe.each([["", false], [" in StrictMode", true]])("useHeldOriginal%s", (_, 
     expect(host.result.copyPath).toBe(null);
     await overwrite(host); // asked again, not taken for held
     expect(api.holdOriginal).toHaveBeenCalledTimes(2);
+  });
+
+  it("of a photo starts with a file nothing is edited in, of a saved edit with one that is not known until it is told", () => {
+    expect(mount().result.stay).toMatchObject({ written: UNEDITED, replaced: false });
+    const host = effectHost(({ owner, ...options }) => useHeldOriginal(owner, options), { owner: "a", reopens: true }, { strict });
+    expect(host.result.stay).toMatchObject({ written: undefined, replaced: false });
+    const [{ stay }, { renders }] = [host.result, host];
+    host.result.holds(stay, null);
+    expect(host.renders).toBeGreaterThan(renders); // what is shown of it goes by that
+    expect([host.result.stay, host.result.stay.written]).toEqual([stay, null]);
+    // The next opening of the same file knows nothing again.
+    host.render({ owner: "a again" });
+    expect(host.result.stay.written).toBe(undefined);
+    host.render({ owner: "b", reopens: false });
+    expect(host.result.stay.written).toBe(UNEDITED);
   });
 
   it("lets others know when the file is being overwritten, until the last of it", async () => {

@@ -5,7 +5,7 @@ import { loadMockupImage } from "../mockups";
 import { prepareLogoNeed } from "../render/brandLogos";
 import { decodeWithin } from "../render/canvasHelpers";
 import { loadLayerFonts } from "../render/drawLayers";
-import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey } from "../render/personalLogos";
+import { ensurePersonalLogos, isPersonalLogoRef, personalLogoKey, preparePersonalLogo } from "../render/personalLogos";
 import { STICKER_DEADLINE_MS, loadSticker } from "../render/stickerPictures";
 
 /** How many of the page's fonts are loaded. */
@@ -32,6 +32,14 @@ async function stickerPicture(source, blobs) {
   return (await decodeWithin(image, "sticker", STICKER_DEADLINE_MS)) ? image : null;
 }
 
+// One of the user's logos; where they have it no more (deleted, or another computer), the
+// picture a recipe kept of it.
+async function personalLogo(need) {
+  const own = (await ensurePersonalLogos([need])).get(personalLogoKey(need));
+  if (own || !need.asset?.path) return own ?? null;
+  return preparePersonalLogo({ path: need.asset.path, tintable: need.tintable }, need.color).catch(() => null);
+}
+
 /**
  * The loaders of createFrameResources, one for each of RESOURCE_KINDS.
  * @param {object} options
@@ -41,7 +49,7 @@ async function stickerPicture(source, blobs) {
 export function frameLoaders({ logos, blobs = () => null }) {
   return {
     logos: (need) => (isPersonalLogoRef(need)
-      ? ensurePersonalLogos([need]).then((images) => images.get(personalLogoKey(need)) ?? null)
+      ? personalLogo(need)
       : logos().then((lg) => prepareLogoNeed(need, lg.svgs))),
     fonts: fontsOf,
     stickers: (source) => stickerPicture(source, blobs()),

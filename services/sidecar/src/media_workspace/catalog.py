@@ -21,6 +21,12 @@ class CatalogPaths:
         return self.root / "previews-hd"
 
     @property
+    def edit_assets_dir(self) -> Path:
+        """The pictures the recipes of saved edits need: the main process writes
+        them (shared/editRecipe.mjs), gc-edit-assets clears them."""
+        return self.root / "edit-assets"
+
+    @property
     def derived_dir(self) -> Path:
         return self.root / "derived"
 

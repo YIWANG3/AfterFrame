@@ -59,6 +59,10 @@ Describe what the user gets in plain words. CI checks the PR title
 
 - **Catalog upgrades.** [VersionedUpgradeTest](tests/test_schema_migrations.py)
   checks the [migration chain and upgrade cases](docs/developer-setup.md#catalog-schema-changes).
+- **Saved edits.** Every save stores its edit document in the user's catalog
+  (`apps/desktop/shared/editRecipe.mjs`), and the ones stored before must still
+  open. A change to the document's fields needs a new version and a step in
+  `migrateDoc` (`apps/desktop/shared/editDocument.mjs`).
 - **E2E fixtures.** Extend a private copy with `prepareCatalog`
   ([fixture guide](docs/developer-setup.md#e2e-fixtures-what-rebuilds-where)).
   CI asks for the `fixture-update` label when more than five fixture paths

@@ -37,6 +37,7 @@
   "render_collage": "Create a collage",
   "add_text": "Add text to a photo",
   "edit_asset": "Create an edited version",
+  "get_edit_recipe": "Read a saved edit",
   "apply_frame": "Add frames to photos",
   "repaint_asset": "Repaint a photo with AI"
 }

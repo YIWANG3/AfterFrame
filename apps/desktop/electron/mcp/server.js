@@ -12,6 +12,9 @@ const path = require("node:path");
 const { requireCatalogPath } = require("../ipc/guard");
 const { createTools, describeTool } = require("./tools");
 const { createRawEditSource } = require("../rawEditSource");
+const { capabilitiesHere } = require("../capabilities");
+const { personalLogosIn } = require("../ipc/frameTemplates");
+const { createGivenRecipe } = require("./givenRecipe");
 const { mimeForExport } = require("../../shared/formats.mjs");
 
 const DEFAULT_PORT = 41706;
@@ -36,6 +39,7 @@ Domain model:
 Working style:
 - "These photos" / "this one" → call get_selection (the user's live selection in the app window).
 - Creative output (collages, frames/EXIF watermarks, text/sticker composites) → render_collage / apply_frame / edit_asset render with the app's own pipeline, and so does add_text. All of them need the app's window open: without one they are refused before anything is read or written; ask the user to open it. Check get_editor_capabilities for valid template/font ids first. Results land in the catalog like any user export. show_in_app with view "editor"/"collage" hands unfinished work to the user.
+- An edit AfterFrame saved can be changed later, also one the user made: get_edit_recipe on the saved file reads it, edit_asset with that recipe, changed, and the same asset_id draws it again on the original (rebased: true). "Another crop", "fix the caption", "without the sticker" on a finished picture → that, not a second edit over the first. apply_frame on such a file replaces its frame. get_asset edit_source says whether a file is one, and of which photo.
 - For a single text block, use add_text. Its size is a fraction of the photo's height (edit_asset uses width), and stroke_width is in pixels.
 - For visual subjects without captions, search_assets semantic takes a Chinese or English scene description and ranks up to 100 images using the optional local index. Results are approximate.
 - Locating photos by description → search_assets free-text matches filename, camera, AI caption, tags, OCR. If results are ambiguous, view_assets and look. Annotation coverage determines text-search quality — annotate_assets fills it.
@@ -94,6 +98,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   // Through the import pipeline (../pipeline.js): behind an import already
   // running, an agent's waits its turn instead of being turned away.
   const startImportTask = (options) => services.pipeline.startImport(options);
+  const capabilities = () => capabilitiesHere(host.platform, host.nativeBin);
   const deps = {
     // The agent ↔ app window bridge.
     revealAssetsInApp: agentBridge.revealAssetsInApp,
@@ -113,6 +118,10 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     // last, after all of them; they are still read at call time.
     startAnnotationTask: (...args) => services.annotation.startAnnotationTask(...args),
     processAndSave: (...args) => services.saveFile.processAndSave(...args),
+    prepareEditRecipe: async (request) => services.editRecipes.prepareEditRecipe(request),
+    getEditRecipe: async (assetId) => services.editRecipes.getEditRecipe(assetId),
+    // What this computer can draw, as the renderer has it (main.js app:capabilities).
+    capabilities,
     // The JPEG media:// shows for a HEIF / PSD / TIFF, which crop_assets cuts
     // from when sharp can't read the original (./saveGeometry.js).
     transcodeToJpeg: host.transcodeToJpeg,
@@ -121,6 +130,14 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   };
 
   const requireCatalog = () => requireCatalogPath(getCatalogState);
+
+  const readGivenRecipe = createGivenRecipe({
+    catalogPath: requireCatalog,
+    capabilities,
+    isAllowed: (file) => host.media.isAllowedMediaPathLoaded(file),
+    personalLogos: () => personalLogosIn(host.getUserDataPath()),
+    luts: () => services.luts ?? null,
+  });
 
   async function resolvePreviewPaths(assetId) {
     const cached = previewPathCache.get(assetId);
@@ -185,9 +202,22 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
   // The file an agent's edit reads an asset's pixels from: for a RAW, the picture
   // the editor edits (../rawEditSource.js), its HD preview made first where missing.
   const rawSource = createRawEditSource({ commands, getUserDataPath: host.getUserDataPath, addAllowedMediaDir: host.media?.addAllowedMediaDir });
-  const editSourceFor = (detail) => rawSource.editSourceFor(detail, {
-    withHd: async (raw) => (await withRawHdPreviews([raw.asset_id], [raw]))[0],
-  });
+  // `version`: which one of the asset's own file it is, asked before that is read. What is
+  // written over the file meanwhile is another photo than the edit is of (its recipe).
+  // `neutral`: of a RAW, the render a LUT is for, never the camera's own picture; only for an
+  // edit that was made on it (docs/lut-plan.md).
+  const editSourceFor = async (detail, { neutral = false } = {}) => {
+    const version = (await host.heldOriginals?.versionOf(detail?.image_path)) ?? null;
+    if (neutral && detail?.asset_type === "raw") {
+      const render = await rawSource.rawEditSource({ path: detail.image_path, hdPath: detail.image_preview_hd_path, neutral: true });
+      if (!render?.full) throw new Error(`${detail.image_path}: the RAW could not be rendered for its LUT (${render?.error ?? "its file is not on disk"})`);
+      return { path: render.path, source: "full-render", neutral: true, version };
+    }
+    const edit = await rawSource.editSourceFor(detail, {
+      withHd: async (raw) => (await withRawHdPreviews([raw.asset_id], [raw]))[0],
+    });
+    return { ...edit, version };
+  };
 
   // ---- Tool definitions: ./tools/*.js ---------------------------------------
 
@@ -196,7 +226,7 @@ function createMcpServer(host, { port = DEFAULT_PORT, name = "afterframe" } = {}
     startImportTask, formatJobStatus, registerRoots,
     requireCatalog, derivedOutputDir,
     rememberPreview, forgetPreview: (assetId) => previewPathCache.delete(assetId),
-    resolvePreviewPaths, withRawHdPreviews, editSourceFor,
+    resolvePreviewPaths, withRawHdPreviews, editSourceFor, readGivenRecipe,
   });
 
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));

@@ -200,6 +200,13 @@ describe("what a save of a document puts in the file", () => {
     }
   });
 
+  it("is another of another picture of the photo, where it says which it is of", () => {
+    expect(sameOutput(outputOf({ ...opened, rendition: null }), UNEDITED)).toBe(true);
+    const neutral = outputOf({ ...opened, rendition: "raw-neutral" });
+    expect(sameOutput(neutral, outputOf({ ...opened, rendition: "raw-neutral" }))).toBe(true);
+    expect(sameOutput(neutral, outputOf({ ...opened, rendition: "raw-hd" }))).toBe(false);
+  });
+
   it("is another when the camera's logo is another, which the document is not", () => {
     const edit = framed("bar-id");
     const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });

@@ -620,8 +620,39 @@ for (const strict of [false, true]) {
       expect(editor.edit).toBe(editor.editRef.current);
       expect(editor.layoutRef.current).toEqual(editor.layout);
       expect(editor.offBoardRef.current).toEqual(editor.offBoard);
-      expect(refs).toHaveLength(11);
+      expect(refs).toHaveLength(12);
       for (const key of refs) expect(editor[key]).toBe(before[key]);
+    });
+
+    it("of an edit that was saved is that, opened again, and gives what the file is made of, as opened and as it is", () => {
+      const TURNED = { ...HALF, quarterTurns: 1 };
+      run((h) => {
+        h.record(TURNED);
+        h.commitLayers(() => TEXT);
+      });
+      const saved = structuredClone(editor.edit.doc);
+      run((h) => {
+        h.end();
+        h.reopen(saved, photo(S1, "/moved.jpg"));
+      });
+      expect([editor.editorState, editor.layers, editor.historyIndex, editor.history.length]).toEqual([TURNED, TEXT, 0, 1]);
+      expect(imagesOf(editor.edit)[0][0]).toBe("/moved.jpg");
+      expect(editor.baseSnapshotRef.current).toEqual(TURNED);
+      expect(editor.untouchedRef.current).toEqual(BASE_STATE);
+      const asSaved = editor.partsNow();
+      expect(asSaved).toEqual({
+        doc: editor.edit.doc, state: TURNED, layers: TEXT, depthFeather: editor.depthFeatherRef.current,
+        layout: editor.layoutRef.current, offBoard: editor.offBoardRef.current,
+      });
+      run((h) => h.commitLayers(() => []));
+      expect(editor.partsNow().layers).toEqual([]);
+      expect(editor.partsNow({ asOpened: true })).toEqual(asSaved);
+      run((h) => {
+        h.end();
+        h.reopen(saved, photo(OTHER_SHAPE), { resetsCrop: true });
+      });
+      expect(editor.editorState).toMatchObject({ quarterTurns: 0, crop: BASE_STATE.crop });
+      expect(editor.layers).toHaveLength(1);
     });
 
     it("renders what it was before as what it was, and nothing for a write of nothing", () => {

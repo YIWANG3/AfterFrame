@@ -3,7 +3,7 @@ import { DEFAULT_GEOMETRY, createImageLayer, createInstance, createTextLayer, de
 import { makeFrames } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createStickerLayer } from "../textState";
-import { blobKeysOf, createBlobStore } from "./blobStore";
+import { blobKeysOf, createBlobStore, holdBlobs } from "./blobStore";
 import { addAttached, boardOf, photoOf, removeNode, setNodeFields } from "./commands";
 import { createEditHistory } from "./editHistory";
 import { attachedFromLegacy, legacyFromAttached } from "./legacyLayers";
@@ -57,6 +57,18 @@ describe("a blob store", () => {
     expect(blobs.size()).toBe(0);
     expect(blobs.get(dog)).toBe(undefined);
     expect([cat, dog, owl, again]).not.toContain(blobs.put(pixels("dog")));
+  });
+
+  it("is held for a save with the pixels of its nodes, whatever is let go of meanwhile", () => {
+    const blobs = createBlobStore();
+    const nodes = [nodeOf(sticker("cut out", pixels("cat")), blobs), nodeOf(handwriting("written", pixels("inked")), blobs)];
+    const [cat, inked, other] = ["cat", "inked", "other"].map((what) => blobs.put(pixels(what)));
+    const held = holdBlobs(blobs, nodes);
+    blobs.prune(new Set());
+    expect([cat, inked, other].map(held.get)).toEqual([pixels("cat"), pixels("inked"), undefined]);
+    // The store it is of all the same, for what is put in it while it is drawn.
+    expect(held.get(held.put(pixels("new")))).toBe(pixels("new"));
+    expect(blobs.size()).toBe(1);
   });
 
   it("brings the layers of the editor back", () => {

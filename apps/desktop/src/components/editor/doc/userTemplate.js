@@ -23,9 +23,10 @@ const PIXELS_LEFT_OUT = { get: () => "data:" };
  *   id, name: the template's
  *   measure: as resolveArtboard's env has it
  *   exif: the photo's. Its own camera is saved as "auto": the next photo gets its own
+ *   stickers: the sticker library, as templateFromLayers has it
  * @returns {{ template: object, skipped: number }} as templateFromLayers
  */
-export function userTemplateFromArtboard(doc, layout, { id, name, measure, exif = {} }) {
+export function userTemplateFromArtboard(doc, layout, { id, name, measure, exif = {}, stickers = [] }) {
   const [board] = doc.artboards;
   const photo = board.children.find((node) => node.id === board.driver);
   const { geometry, source } = photo;
@@ -41,5 +42,5 @@ export function userTemplateFromArtboard(doc, layout, { id, name, measure, exif 
   const geom = outputGeometry({ fullW: s2.w, fullH: s2.h, crop: normalizedCrop, pad: layout.pad });
   const own = canvas.mockup && pickMockupId(exif, { portrait: s3.h > s3.w * 1.02 });
   const mockup = canvas.mockup && { ...canvas.mockup, id: canvas.mockup.id === own ? "auto" : canvas.mockup.id };
-  return templateFromLayers({ id, name, layers: layers.filter((layer) => !attached.has(layer.id)), geom, ...canvas, mockup, measure });
+  return templateFromLayers({ id, name, layers: layers.filter((layer) => !attached.has(layer.id)), geom, ...canvas, mockup, measure, stickers });
 }

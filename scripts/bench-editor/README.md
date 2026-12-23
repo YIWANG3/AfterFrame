@@ -77,6 +77,12 @@ ONLY=type-stage,layers-drag-10 REPS=5 node scripts/bench-editor/layers.js
   - 每次另报手势刚结束时的计数：`duringRasters`、`duringLayerDraws`、`duringOcclusionBuilds`、`duringPieceRasters`、`duringStandInRasters`、`duringWindowDraws`，`duringAtMs` 是这时离最后一个滚轮或指针事件多少 ms（一块要视图停 150 ms 才做，小于 150 就说明停下以后做的不在里面；底图的 `draws` 本来就只数手势里的）；开头和结尾看得见的是不是同一批节点（`sameSeen`、`seen`）；视口那张画布在不在（`window`）、这一次最后画它的主线程毫秒数（`windowMs`，这一次画过才有）。平移的两段照别的滚轮段报停下后的三样（`afterStop`），拖动的报 `settledMs`（从最后一个指针事件到画好）。
   - 这三段在别的段之后跑：从这里起每个滚轮和指针事件多一个记时间的监听（`noteInput`）。
 
+```bash
+STEM=p24 REPS=6 SECTIONS=save,open,library node scripts/bench-editor/recipes.js
+```
+
+存 recipe（`docs/edit-document.md` 第 9 节）多花的时间。`save` 是三种编辑（`EDITS=cut,framed,pictures`：只裁剪、边框加文字、库贴纸加手写字）的另存为、覆盖原图，和从原图再次编辑以后覆盖存出来的文件（带 recipe 和不带各一半，两次两次地换），每次另报收素材（`prepare`）、写文件（`write`）、写完到登记之间等 recipe（`gap`）、登记（`register`）和其中 sidecar 自己的毫秒数（`sidecar`）；`open` 是选中一张按 E，详情已经在、还不在，和从原图打开存出来的文件；`library` 是把图库重新打开到准备好、到第一页。每种先跑一次不算，再跑 `REPS` 次加中位；要和之前比，`BENCH_EDITOR_APP=<另一个检出>/apps/desktop` 用同一个脚本量那边构建好的 App（没有 recipe 的版本也行），按 A B B A 轮着启动。
+
 `pause`、`wiggle`、`cost`、`openRow`、`closeEd`、`memory` 在 `lib.js` 里，`deep.js` 和 `layers.js` 共用。
 
 帧间隔用 `requestAnimationFrame` 采样，长任务用 `longtask` 和 `long-animation-frame`。每次输入的主线程时间是整段操作的 `TaskDuration` 除以事件数，不是单帧数字，只有 `deep.js` 量得出（`interaction.js`、`extra-layers-frame.js` 只给帧间隔和长任务）。CPU 限速只模拟慢的 CPU，GPU 不变。

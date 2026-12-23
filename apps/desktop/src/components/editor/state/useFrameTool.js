@@ -5,6 +5,7 @@
 // useFrameResources.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import api from "../../../api";
 import { testHooks } from "../../../testHooks";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { builtInBrandMarks, builtInModelMarks, cameraNamesFor, modelKeyFor, normalizeMake } from "../render/frameLogos";
@@ -20,9 +21,17 @@ import { createFrameResources } from "../doc/frameResources";
 import { thumbnailKey } from "../doc/thumbnailDoc";
 import { userTemplateFromArtboard } from "../doc/userTemplate";
 import { stableHash } from "../../../../shared/editGeometry.mjs";
+import { picturesToKeep } from "../../../../shared/editRecipe.mjs";
 import { frameLoaders } from "./frameLoaders";
 import { drawThumbnails } from "./frameThumbnails";
 import { cameraLabel, ensureFrameFontsLoaded } from "./useFrameResources";
+
+// The sticker library, for a document with pictures a recipe kept (one that was opened):
+// a template cannot have those.
+async function stickersFor(doc) {
+  const hasKept = picturesToKeep(doc).some(({ ref }) => ref.kind === "asset");
+  return hasKept && api.has("stickerList") ? api.stickerList() : [];
+}
 
 // `plain` is the content as it is seen (usePlainLayer): what a thumbnail frames.
 // `resources` is useFrameResources's. `doc`: the edit's document, whose all a thumbnail
@@ -207,7 +216,8 @@ export function useFrameTool({
   async function saveTemplate(name, { doc, layout, measure }) {
     if (!transformedPreview) return null;
     const id = `${USER_TEMPLATE_PREFIX}${crypto.randomUUID()}`;
-    const { template, skipped } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos) });
+    const stickers = await stickersFor(doc);
+    const { template, skipped } = userTemplateFromArtboard(doc, layout, { id, name, measure, exif: labelledExif(exif, logos), stickers });
     await persistTemplates([template, ...userTemplates]);
     return { template, skipped };
   }

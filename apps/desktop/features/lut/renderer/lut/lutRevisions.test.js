@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The LUT files: id → { text, revision }, read as the main process reads them.
+// The LUT files: id → { text, revision, hash }, read as the main process reads them.
 const disk = new Map();
 const readLut = vi.fn(async (id) => disk.get(id) ?? { error: "missing" });
 vi.mock("../../../../src/api", () => ({ default: { readLut: (id) => readLut(id) } }));
@@ -12,7 +12,7 @@ vi.mock("../../../../src/api", () => ({ default: { readLut: (id) => readLut(id) 
 const flat = (...rgb) => `LUT_3D_SIZE 2\n${`${rgb.join(" ")}\n`.repeat(8)}`;
 const TABLES = { blue: flat(0, 0, 1), green: flat(0, 1, 0), red: flat(1, 0, 0) };
 const NAMES = { "0,0,255": "blue", "0,255,0": "green", "255,0,0": "red", "128,128,128": "ungraded" };
-const put = (id, table, revision) => disk.set(id, { text: TABLES[table], revision });
+const put = (id, table, revision) => disk.set(id, { text: TABLES[table], revision, hash: `sha1 of ${table}` });
 
 // A worker with a module of its own. `self` is one for all of them here, so whatever they do
 // is done one after another, each with its own scope there.
@@ -110,6 +110,16 @@ describe("a LUT's file replaced in place", () => {
     // The version it read is there for whoever asks for it next.
     expect(await save("look", "v2")).toBe("green green green green");
     expect(readLut).toHaveBeenCalledTimes(1);
+  });
+
+  it("before the library knows, says which of the two a save is by: for the file's recipe", async () => {
+    const saved = async () => [await pool.hashOfGrade("look", "v1"), await save("look", "v1")];
+    put("look", "blue", "v1");
+    await preview("look", "v1");
+    put("look", "green", "v2");
+    expect(await saved()).toEqual(["sha1 of blue", "blue blue blue blue"]); // its text is still here
+    await passBy(6);
+    expect(await saved()).toEqual(["sha1 of green", "green green green green"]);
   });
 
   it("while a save is graded by the one before: it goes on by that one, in a worker that let its table go too", async () => {

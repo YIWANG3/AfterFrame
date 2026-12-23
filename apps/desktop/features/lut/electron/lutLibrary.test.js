@@ -3,7 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const crypto = require("node:crypto");
 const { createLutLibrary, lutId } = require("./lutLibrary");
+
+const sha1 = (text) => crypto.createHash("sha1").update(text).digest("hex");
 
 function cube(n, f = (r, g, b) => [r, g, b], header = "") {
   const rows = [];
@@ -272,7 +275,7 @@ test("a LUT's revision is of its file as it is: another one however the file is 
     const { id, path: own, revision: first } = await listed();
     const seen = new Set([first]);
     // The same: read again, listed again.
-    assert.deepEqual(await library.read(id), { text: colour(0, 0, 1), revision: first });
+    assert.deepEqual(await library.read(id), { text: colour(0, 0, 1), revision: first, hash: sha1(colour(0, 0, 1)) });
     assert.equal((await listed()).revision, first);
 
     const before = fs.statSync(own);
@@ -281,7 +284,7 @@ test("a LUT's revision is of its file as it is: another one however the file is 
       assert.equal(lut.id, id, how);
       assert.ok(!seen.has(lut.revision), how);
       seen.add(lut.revision);
-      assert.deepEqual(await library.read(id), { text, revision: lut.revision }, how);
+      assert.deepEqual(await library.read(id), { text, revision: lut.revision, hash: sha1(text) }, how);
     };
     // Written over, as long as it was. (Later than one tick of the coarsest clock.)
     const tick = () => new Promise((resolve) => { setTimeout(resolve, 20); });
@@ -301,6 +304,33 @@ test("a LUT's revision is of its file as it is: another one however the file is 
     // Of another size.
     fs.writeFileSync(own, cube(2));
     await isAnother(cube(2), "another size");
+  } finally {
+    cleanup();
+  }
+});
+
+// What a saved edit was graded with, on another computer or after it was moved.
+test("the library's own LUT is found by what is in it, a folder's of the user's is not", async () => {
+  const { dir, library, write, cleanup } = setup();
+  try {
+    const look = cube(3, () => [0, 0, 1]);
+    const theirs = cube(3, () => [0, 1, 0]);
+    await library.importPaths([write("in/Look.cube", look)]);
+    write("folder/Theirs.cube", theirs);
+    await library.addFolder(path.join(dir, "folder"));
+    const { luts } = await library.list();
+    const own = luts.find(({ name }) => name === "Look");
+    assert.equal(await library.idOfHash(sha1(look)), own.id);
+    const moved = path.join(path.dirname(own.path), "Another name.cube");
+    fs.renameSync(own.path, moved);
+    fs.utimesSync(moved, 1_766_361_600, 1_766_361_600);
+    assert.equal(await library.idOfHash(sha1(look)), lutId(moved));
+    assert.equal(await library.idOfHash(sha1(theirs)), null);
+    assert.equal(luts.length, 2, "and the folder's is in the list");
+    // Another content at the same size and date, which the index takes for the old one.
+    fs.writeFileSync(moved, cube(3, () => [1, 0, 0]));
+    fs.utimesSync(moved, 1_766_361_600, 1_766_361_600);
+    assert.equal(await library.idOfHash(sha1(look)), null);
   } finally {
     cleanup();
   }
@@ -330,7 +360,7 @@ test("a LUT read while its file is written comes whole, with the revision of wha
     };
     const read = await library.read(id);
     fs.promises.open = open;
-    assert.equal(read.text, fresh);
+    assert.deepEqual([read.text, read.hash], [fresh, sha1(fresh)]);
     assert.equal(read.revision, (await library.list()).luts[0].revision);
   } finally {
     fs.promises.open = open;
