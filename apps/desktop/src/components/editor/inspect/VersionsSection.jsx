@@ -15,7 +15,7 @@ const isAway = ({ state }) => state === "missing" || state === "offline";
 
 /**
  * @param {object} props
- *   rows: the versions, the original first: { sid, via, number, inUse, size: { w, h } or null,
+ *   rows: the versions, the original first, then the newest first: { sid, via, number, inUse, size: { w, h } or null,
  *     state: "ready" | "preparing" | "missing" | "offline" | "notInLibrary" | "changed",
  *     canUse }. In place of its size, one that is not ready says what it is
  *   onUse(sid): the one pressed, to be put in use. The one in use too: pressed while another

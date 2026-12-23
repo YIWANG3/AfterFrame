@@ -50,22 +50,43 @@ describe("which picture the photo is drawn from", () => {
   it("is itself in a document that has no other", () => {
     const doc = docOf();
     expect([sourceIdOf(doc), isOnOriginal(doc), sourceEntry(doc)]).toEqual([ORIGINAL, true, doc.sources.s1]);
-    expect(sourceRowsOf(doc)).toEqual([{ sid: "s1", via: null, number: 1, inUse: true, path: "/a.jpg", assetId: 1, job: null }]);
+    expect(sourceRowsOf(doc)).toEqual([{ sid: "s1", via: null, number: 1, inUse: true, path: "/a.jpg", assetId: 1, job: null, at: null }]);
     expect(sourceEntry(doc, "s2")).toBeUndefined();
   });
 
-  it("is one of those it can be, each a row, numbered by how it was made", () => {
+  it("is one of those it can be, each a row, the newest first, numbered by how it was made from the first on", () => {
     let doc = taken(docOf(), "s2", 1, { job: "j1" });
     doc = taken(doc, "s3", 1, { via: "flatten" });
     doc = used(taken(doc, "s5", PHOTO), "s2");
     expect(sourceRowsOf(doc).map(({ sid, via, number, inUse, path, job }) => [sid, via, number, inUse, path, job])).toEqual([
       ["s1", null, 1, false, "/a.jpg", null],
-      ["s2", "repaint", 1, true, "/s2.png", "j1"],
-      ["s3", "flatten", 1, false, "/s3.png", null],
       ["s5", "repaint", 2, false, "/s5.png", null],
+      ["s3", "flatten", 1, false, "/s3.png", null],
+      ["s2", "repaint", 1, true, "/s2.png", "j1"],
     ]);
     expect(isOnOriginal(doc)).toBe(false);
     expect(sourceEntry(doc)).toEqual({ assetId: 7, path: "/s2.png", rendition: "original", fingerprint: null, orientation: 1, s1Aspect: 1 });
+  });
+});
+
+describe("the order of what was made of the photo", () => {
+  const sidsOf = (...ats) => {
+    const doc = ats.reduce((now, at, i) => taken(now, `s${i + 2}`, 1, { at }), docOf());
+    return sourceRowsOf(doc).map(({ sid }) => sid);
+  };
+
+  // A repaint only the library had is one of the edit's from when it is used on.
+  it("goes by when each was made, whatever the edit had first", () => {
+    expect(sidsOf("2026-12-23T09:00:00.000Z", "2026-12-23T08:59:59.000Z", "2026-12-23T09:00:01.000Z")).toEqual(["s1", "s4", "s2", "s3"]);
+  });
+
+  // The library tells the second, and a repaint of the same is after what it was asked for over.
+  it("is the later in the edit first where they are of one second", () => {
+    expect(sidsOf("2026-12-23T09:00:00.700Z", "2026-12-23T09:00:00.000Z")).toEqual(["s1", "s3", "s2"]);
+  });
+
+  it("has one nobody knows the time of last", () => {
+    expect(sidsOf("2026-12-23T09:00:00.000Z", null, "2026-12-23T08:00:00.000Z", "one day")).toEqual(["s1", "s2", "s4", "s5", "s3"]);
   });
 });
 

@@ -385,7 +385,7 @@ describe("the edit that goes on over a new version", () => {
     const part = partOf(h);
     expect([inFile(part), sourceIdOf(part.doc)]).toEqual([["b"], "s2"]);
     expect(flatten(h, { w: 3600, h: 2000 }, part)).toBe("s3");
-    expect(sourceRowsOf(h.live.doc).map(({ number }) => number)).toEqual([1, 1, 2]);
+    expect(sourceRowsOf(h.live.doc).map(({ sid, number }) => [sid, number])).toEqual([["s1", 1], ["s3", 2], ["s2", 1]]);
   });
 
   // A crop is told to be four panels wide with some slack, which a whole photo has not.

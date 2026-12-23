@@ -186,6 +186,7 @@ export const aiMethods = {
         prompt: r.prompt, provider: r.provider, model: r.model,
         temperature: r.temperature, aspect_ratio: r.aspect_ratio,
         resolution: r.resolution, created_at: r.created_at,
+        finished_at: r.created_at, // a row is made as the repaint is there
       }));
   },
 };

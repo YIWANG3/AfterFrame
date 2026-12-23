@@ -899,7 +899,7 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
         # have renamed or moved the file since.
         job = connection.execute(
             """
-            SELECT job_id, payload_json, result_json, created_at
+            SELECT job_id, payload_json, result_json, created_at, updated_at
             FROM jobs
             WHERE job_type = 'ai_repaint' AND status = 'succeeded'
               AND json_extract(result_json, '$.asset_id') = ?
@@ -920,6 +920,7 @@ def list_repaint_history(connection: sqlite3.Connection, asset_path: str, *, cat
                 "aspect_ratio": payload.get("aspect_ratio"),
                 "resolution": payload.get("image_size"),
                 "created_at": job["created_at"],
+                "finished_at": job["updated_at"],  # nothing writes a job that is done
             })
         results.append(entry)
     return results

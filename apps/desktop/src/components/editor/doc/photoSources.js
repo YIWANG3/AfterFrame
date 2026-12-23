@@ -26,20 +26,31 @@ export const isOnOriginal = (doc) => sourceIdOf(doc) === ORIGINAL;
  *  rendition, fingerprint, orientation, s1Aspect }. Undefined for one it does not have. */
 export const sourceEntry = (doc, sid = sourceIdOf(doc)) => doc.sources[sid];
 
+// To the second, which is all the library knows of a repaint. Nobody knows of one: before all.
+const secondOf = ({ at }) => Math.floor(Date.parse(at) / 1000) || 0;
+
+/** What was made of the photo ([{ at, … }], `at` an ISO string or null) as its versions are
+ *  listed, wherever they are: the newest first, by when each was made. Those of one second stay
+ *  in the order they are in. */
+export const newestFirst = (rows) => [...rows].sort((a, b) => secondOf(b) - secondOf(a));
+
 /**
- * What the photo can be drawn from, the photo itself first, then what was made of it in the
- * order it was: [{ sid, via, number, inUse, path, assetId, job }].
+ * What the photo can be drawn from, the photo itself first, then what was made of it, the newest
+ * first: [{ sid, via, number, inUse, path, assetId, job, at }].
  *   via: how it was made, "repaint" or "flatten"; null for the photo itself
- *   number: which of those made that way it is, from 1
+ *   number: which of those made that way it is, from 1, in the order the edit got them: it keeps
+ *     its name when one that was made before it is used for the first time
+ *   at: when it was made, an ISO string; null where nobody knows, and for the photo itself
  */
 export function sourceRowsOf(doc) {
   const made = {};
   const inUse = sourceIdOf(doc);
-  return [{ source: { sid: ORIGINAL }, via: null, job: null }, ...versionsOf(doc)].map(({ source: { sid }, via, job = null }) => {
+  const [original, ...later] = [{ source: { sid: ORIGINAL }, via: null }, ...versionsOf(doc)].map(({ source: { sid }, via, job = null, at = null }) => {
     const { path, assetId } = sourceEntry(doc, sid);
     made[via] = (made[via] ?? 0) + 1;
-    return { sid, via, number: made[via], inUse: sid === inUse, path, assetId, job };
+    return { sid, via, number: made[via], inUse: sid === inUse, path, assetId, job, at };
   });
+  return [original, ...newestFirst(later.reverse())];
 }
 
 // ── The same edit on a picture of another shape ──────────────────────────────
@@ -211,7 +222,7 @@ const nameOf = (sid) => ({ kind: "source", sid });
  *   sid: its name, one no picture of this opening had (editHistory.newSid)
  *   source: { assetId, path, s1Aspect }: the file, and its width over its height
  *   via: "repaint" or "flatten"
- *   at: when, as an ISO string
+ *   at: when it was made, as an ISO string, or null where nobody knows
  *   job: the job that made it, or null
  */
 export function addSource(doc, { sid, source, via, at, job = null }) {

@@ -214,6 +214,7 @@ async function openVersions() {
   await expect(ctx.window.locator("[data-editor-panel='image'] [data-version]").first()).toBeVisible();
 }
 const versionRow = (sid) => ctx.window.locator(`[data-editor-panel='image'] [data-version='${sid}']`);
+const versionsListed = () => ctx.window.locator("[data-editor-panel='image'] [data-version]").evaluateAll((rows) => rows.map((row) => row.dataset.version));
 const useVersion = (sid) => versionRow(sid).getByTestId("version-use").click();
 
 // A LUT that swaps red and blue, so that a picture without it is told from one with it, and how
@@ -529,20 +530,33 @@ test("the photo goes back to its original and on to its repaint again from both 
   await ctx.window.getByTestId("compare-close").click();
 });
 
-test("a repaint of the photo that only the library has is put in use from its list", async () => {
+test("repaints of the photo that only the library has are put in use from its list, which has the newest first and stays as it is", async () => {
   const photo = await photoFor("wharf");
   await openEdited(photo);
-  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }));
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: BLUE }), "the first");
+  await ctx.window.waitForTimeout(1100); // the library has the time of each to the second
+  await repainted(await repaintPicture({ width: 1536, height: 1024, ground: RED }), "the second");
   await closeEditor(ctx.window);
   await openEditorOn(ctx.window, photo, "ai");
   expect(await sidsNow()).toEqual(["s1"]);
-  const row = aiPanel().getByTestId("repaint-version").nth(1);
-  await row.click();
+  const rows = aiPanel().getByTestId("repaint-version");
+  const made = (await repaintsOf(photo)).map(({ output_path: file }) => path.basename(file));
+  await expect(rows).toContainText(["Original", ...made]);
+  await rows.nth(1).click();
   await expect.poll(sidNow).toBe("s2");
-  await expect(row).toHaveAttribute("aria-pressed", "true");
-  await expect(aiPanel().getByTestId("repaint-version")).toHaveCount(2);
-  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+  expect(near(await call("sampleSourcePixel"), RED)).toBe(true);
   expect(await stepsNow()).toEqual([1, 2]);
+  await expect(rows).toContainText(["Original", "Repaint 1", made[1]]);
+
+  // The one that was made first is the last also where it is used after the other.
+  await rows.nth(2).click();
+  await expect.poll(sidNow).toBe("s3");
+  expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
+  await openVersions();
+  expect(await versionsListed()).toEqual(["s1", "s2", "s3"]);
 });
 
 test("a crop of a ratio keeps it on a picture of another shape, and is the one it was on the way back", async () => {
@@ -643,7 +657,7 @@ test("of five repaints the first is let go of, and is there again for an undo", 
     expect(near(await call("sampleSourcePixel"), ground)).toBe(true);
   }
   await openVersions();
-  await expect(ctx.window.locator("[data-version]")).toHaveCount(6);
+  expect(await versionsListed()).toEqual(["s1", "s6", "s5", "s4", "s3", "s2"]); // the newest first
   expect(await ctx.window.locator("[data-version]").evaluateAll((rows) => rows.map((row) => row.dataset.versionState))).toEqual(Array(6).fill("ready"));
   for (const ground of [...grounds.slice(0, -1)].reverse()) {
     await call("undo");

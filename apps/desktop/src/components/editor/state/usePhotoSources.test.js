@@ -155,7 +155,7 @@ describe("what is said of a picture", () => {
 
   it("is of each there is, its size of the file, once the edit has begun", async () => {
     expect(host.result.rows).toEqual([
-      { sid: "s1", via: null, number: 1, inUse: true, path: PHOTO, assetId: "photo", job: null, size: S1, state: "ready", canUse: true },
+      { sid: "s1", via: null, number: 1, inUse: true, path: PHOTO, assetId: "photo", job: null, at: null, size: S1, state: "ready", canUse: true },
     ]);
     const sid = await taken("a", { w: 1500, h: 1000 });
     expect(rowOf(sid)).toMatchObject({ via: "repaint", inUse: true, path: "/a.png", size: { w: 1500, h: 1000 }, state: "ready" });
@@ -204,7 +204,7 @@ describe("one the user picks", () => {
     expect([rowOf(a).state, rowOf(b).state, inUse(), at(), used.is]).toEqual(["preparing", "ready", "/b.png", [2, 3], "waiting"]);
     await read();
     expect([rowOf(a).state, rowOf(a).inUse, inUse(), at(), used.is]).toEqual(["ready", true, "/a.png", [3, 4], true]);
-    expect(host.result.rows.map(({ sid }) => sid)).toEqual(["s1", a, b]);
+    expect(host.result.rows.map(({ sid }) => sid)).toEqual(["s1", b, a]); // where they were
     does(() => edits.undo());
     expect(inUse()).toBe("/b.png");
   });
@@ -456,7 +456,22 @@ describe("one the user picks", () => {
       await read("/old.png");
       await read("/older.png");
       expect([first.is, second.is, inUse(), at()]).toEqual([false, true, "/older.png", [3, 4]]);
-      expect(host.result.rows.map(({ assetId }) => assetId)).toEqual(["photo", "a", "b", "older"]);
+      expect(host.result.rows.map(({ assetId }) => assetId)).toEqual(["photo", "older", "b", "a"]);
+    });
+
+    it("is as old as the library says, and one that came by itself is of when it came", async () => {
+      const old = "2001-12-20T08:00:00.000Z";
+      void host.result.use(repaint("old", { at: old }));
+      await tick();
+      await read("/old.png");
+      vi.setSystemTime(new Date("2101-12-23T12:00:00.500Z"));
+      void host.result.take(repaint("new"));
+      vi.setSystemTime(new Date("2101-12-23T13:00:00.000Z")); // it had to wait
+      reads["/new.png"].read();
+      await tick();
+      expect(host.result.rows.map(({ assetId, number, at: when }) => [assetId, number, when])).toEqual([
+        ["photo", 1, null], ["new", 4, "2101-12-23T12:00:00.500Z"], ["b", 2, expect.any(String)], ["a", 1, expect.any(String)], ["old", 3, old],
+      ]);
     });
 
     // The photo itself may have none either: one that is not in the library.

@@ -397,12 +397,21 @@ test("a repaint that is done once the edit went on from a new version changes no
   expect(near(await call("sampleSourcePixel"), BLUE)).toBe(true);
   expect(await stepsNow()).toEqual([5, 6]);
 
+  // Listed over the new version, which was made before it, in Properties and in the AI panel.
+  await call("selectLayers", ["photo"]);
+  await openTool(ctx.window, "inspect");
+  const listed = ctx.window.locator("[data-editor-panel='image'] [data-version]");
+  await expect(listed).toHaveCount(3);
+  expect(await listed.evaluateAll((rows) => rows.map((row) => row.dataset.version))).toEqual(["s1", "s3", "s2"]);
+  await openTool(ctx.window, "ai");
+  const names = ["Original", "Repaint 1", "New version 1"];
+  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version")).toContainText(names);
+
   // Undone, the edit has none of it, and it is one of the photo's repaints in the library.
   await call("undo");
   expect(await editNow()).toEqual({ sid: "s2", at: [4, 6], texts: ["one", "two"] });
   const [{ output_path: made }] = await ctx.window.evaluate((p) => window.mediaWorkspace.listRepaintHistory(p), photo);
-  await openTool(ctx.window, "ai");
-  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version").filter({ hasText: path.basename(made) })).toHaveCount(1);
+  await expect(ctx.window.locator("[data-editor-panel='ai']").getByTestId("repaint-version")).toContainText(["Original", path.basename(made), "New version 1"]);
 });
 
 test("an edit on a new version is opened again on it, and a file says whose camera it is of for as long as one that knows is there", async () => {

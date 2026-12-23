@@ -293,7 +293,7 @@ describe("a repaint started elsewhere", () => {
 
 describe("the versions", () => {
   const original = { sid: "s1", name: "Original", via: null, inUse: false, path: "/photos/shot.arw", assetId: "shot", state: "ready", canUse: true };
-  const repainted = { sid: "s2", name: "Repaint 1", via: "repaint", inUse: true, path: "/photos/r1.png", assetId: "r1", state: "ready", canUse: true };
+  const repainted = { sid: "s2", name: "Repaint 1", via: "repaint", inUse: true, path: "/photos/r1.png", assetId: "r1", at: "2026-12-23T08:00:00.000Z", state: "ready", canUse: true };
   const row = (name) => versionButtons().find((node) => textOf(node).startsWith(name));
 
   it("are not listed while there is only the original", async () => {
@@ -302,14 +302,14 @@ describe("the versions", () => {
   });
 
   it("puts the original, one of the edit or one only the library has in use by a press", async () => {
-    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", job_id: "j0", output_path: "/photos/older.png" }]);
+    api.listRepaintHistory.mockResolvedValue([{ asset_id: "r0", job_id: "j0", output_path: "/photos/older.png", finished_at: "2026-12-22 08:00:00" }]);
     await show({ versions: [original, repainted] });
     expect(versionButtons().map((node) => [textOf(node), propsOf(node)["aria-pressed"]])).toEqual([
       ["Original", false], ["Repaint 1versionState.inUse", true], ["older.png", false],
     ]);
     await press(row("Original"));
     await press(row("older.png"));
-    expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png" }]]);
+    expect(editor.onUse.mock.calls).toEqual([[{ sid: "s1" }], [{ jobId: "j0", assetId: "r0", path: "/photos/older.png", at: "2026-12-22T08:00:00.000Z" }]]);
   });
 
   it("keeps a repaint's row, and the keys' focus on it, as it becomes one of the edit", async () => {
@@ -365,7 +365,7 @@ describe("the versions", () => {
   it("compares each but the original with it, by buttons that are always there", async () => {
     const onCompareChange = vi.fn();
     const gone = { ...repainted, sid: "s3", name: "Repaint 2", assetId: "r2", path: "/photos/r2.png", inUse: false, state: "missing", canUse: false };
-    await show({ versions: [original, repainted, gone], onCompareChange });
+    await show({ versions: [original, gone, repainted], onCompareChange });
     const compares = () => buttons().filter((node) => ["compareSide", "compareTopBottom", "exitCompare"].includes(node.attributes.title));
     expect(compares()).toHaveLength(4);
     for (const button of compares()) expect(propsOf(button).className).not.toContain("opacity-0");
@@ -377,7 +377,7 @@ describe("the versions", () => {
     await press(stack);
     expect(onCompareChange.mock.calls).toEqual([[{ afterPath: "/photos/r1.png", layout: "side" }], [{ afterPath: "/photos/r1.png", layout: "stack" }]]);
 
-    await show({ versions: [original, repainted, gone], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
+    await show({ versions: [original, gone, repainted], onCompareChange, compareState: { afterPath: "/photos/r1.png", layout: "side" } });
     await press(compares().find((node) => node.attributes.title === "exitCompare"));
     expect(onCompareChange).toHaveBeenLastCalledWith(null);
 

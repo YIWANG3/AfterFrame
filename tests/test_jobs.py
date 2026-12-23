@@ -480,6 +480,16 @@ class AiRepaintOriginTest(unittest.TestCase):
             [(second, second_job, "cold"), (first, first_job, "warm")],
         )
 
+    def test_a_repaint_says_when_it_was_asked_for_and_when_it_was_there(self) -> None:
+        # The app lists it among the photo's other versions by when it was made: one that was
+        # asked for before a new version was saved, and came after it, is the newer.
+        photo = register_image_file(self.connection, self.catalog, self.source)["asset_id"]
+        job, _version = self._repaint("a.jpg", origin=self.source, origin_asset_id=photo)
+        times = ("2026-12-23 08:00:00", "2026-12-23 08:03:20")
+        self.connection.execute("UPDATE jobs SET created_at = ?, updated_at = ? WHERE job_id = ?", (*times, job))
+        [entry] = list_repaint_history(self.connection, str(self.source.resolve()))
+        self.assertEqual((entry["created_at"], entry["finished_at"]), times)
+
     def test_a_raw_lists_the_repaints_made_from_it(self) -> None:
         from media_workspace.reverse_lookup import index_raw_file
 

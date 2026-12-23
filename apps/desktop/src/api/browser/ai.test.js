@@ -61,6 +61,7 @@ it("a repaint made from a version is listed under the photo it is of, the newest
     [second.jobId, newer.asset_id, "colder"],
     [first.jobId, result.asset_id, "warmer"],
   ]);
+  expect(history[0].finished_at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/); // as the desktop's library tells it
   expect(await aiMethods.listRepaintHistory(result.output_path)).toEqual([]);
 });
 

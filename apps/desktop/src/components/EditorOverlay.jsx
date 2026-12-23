@@ -1320,7 +1320,7 @@ export default function EditorOverlay({
 
   // What the AI Repaint panel's list is pressed on: one of them, or a repaint of the photo that
   // only the library has.
-  const pickVersion = ({ sid: of, jobId, assetId, path }) => photoSources.use(of ?? { path, assetId, make: withRepaint(jobId) });
+  const pickVersion = ({ sid: of, jobId, assetId, path, at }) => photoSources.use(of ?? { path, assetId, at, make: withRepaint(jobId) });
   // A repaint asked for there is what the photo is drawn from once it is done. Where the edit
   // was made into a new file meanwhile, that is what it goes on as: the repaint has none of it.
   // Then the edit stays as it is, it is said that the repaint is ready, and it can be used from
@@ -1333,7 +1333,7 @@ export default function EditorOverlay({
   async function takeRepaint({ jobId, assetId, path }) {
     onSaveComplete?.(path);
     const { stay } = original;
-    const repaint = { path, assetId, make: withRepaint(jobId) };
+    const repaint = { path, assetId, at: new Date().toISOString(), make: withRepaint(jobId) };
     const before = flattenedRef.current.get(jobId);
     const became = await photoSources.take({
       ...repaint, make: (doc, made) => (flattensOf(doc) > before ? doc : repaint.make(doc, made)),

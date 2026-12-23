@@ -86,7 +86,7 @@ const isAway = ({ state }) => state === "missing" || state === "offline";
 /**
  * @param {object} props
  *   rows: versionRows's
- *   onUse({ sid } | { jobId, assetId, path }): put a version of the edit in
+ *   onUse({ sid } | { jobId, assetId, path, at }): put a version of the edit in
  *     use, or a repaint only the library has; its promise resolves when that is
  *     done, or given up. The one in use too: pressed while another is on its
  *     way, it is to be kept
@@ -101,9 +101,9 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
   // An edit on a repaint is opened without its original, which each is compared with.
   const originalIsAway = rows.some((row) => !row.via && isAway(row));
 
-  async function use({ key, sid, job, assetId, path, inUse }) {
+  async function use({ key, sid, job, assetId, path, at, inUse }) {
     setPressed(inUse ? null : key);
-    await onUse(sid ? { sid } : { jobId: job, assetId, path });
+    await onUse(sid ? { sid } : { jobId: job, assetId, path, at });
     setPressed((current) => (current === key ? null : current));
   }
 

@@ -77,10 +77,11 @@ export function rowStateOf({ isAsked, isGone, isHeld, stored }) {
  *     that of the one in use, which drops a pick on its way and is no step; or, as take's, one
  *     the edit does not have yet
  *   drop(): a pick on its way is not wanted any more
- *   take({ path, assetId, make }) → Promise: "taken"; and with nothing changed "offered", where
+ *   take({ path, assetId, at, make }) → Promise: "taken"; and with nothing changed "offered", where
  *     it is not to be used by itself, "left" where the photo was closed first, "unreadable".
  *     make(doc, { sid, source, at }): the document with the photo drawn from it (photoSources.
- *     takeSource), or `doc` itself where it is not to be: asked once it can be, more than once
+ *     takeSource), or `doc` itself where it is not to be: asked once it can be, more than once.
+ *     at: when it was made, an ISO string, or null where nobody knows; now where it is left out
  *   Neither rejects.
  *   pathOf(sid, doc): the file one of them is read from; of the document there is, without `doc`
  */
@@ -227,7 +228,7 @@ export function usePhotoSources(o) {
 
   // One it has not, by a name of its own and `make`. Where it has one of the same photo of the
   // library, that one is switched to: there is one row of each. `before`: what it comes after.
-  function add({ path: file, assetId, make }, { isWanted, isFree, before = async () => {} }) {
+  function add({ path: file, assetId, at = new Date().toISOString(), make }, { isWanted, isFree, before = async () => {} }) {
     const { pictures: held } = latest.current;
     const reading = held.hold(file); // from now on, whatever it comes after
     return held.using(file, (async () => {
@@ -238,7 +239,7 @@ export function usePhotoSources(o) {
       const { size } = picture;
       const sid = latest.current.edits.newSid();
       know(sid, picture);
-      const made = { sid, source: { assetId, path: file, s1Aspect: size.w / size.h }, at: new Date().toISOString() };
+      const made = { sid, source: { assetId, path: file, s1Aspect: size.w / size.h }, at };
       const isDone = await put({
         picture, isWanted, isFree,
         make(now) {
