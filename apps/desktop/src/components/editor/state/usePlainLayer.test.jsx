@@ -287,6 +287,37 @@ describe("the colours of pictures that come and go", () => {
     expect(copies.asked).toBe(4 * 6);
   });
 
+  it("of one that is left while they are read are kept for when it is back", async () => {
+    const [one, two] = three({ lut: true });
+    let go;
+    copies.hold = new Promise((resolve) => { go = resolve; });
+    await first(one);
+    await first(two);
+    await act(async () => go());
+    expect(await first(one)).toBe(true);
+    expect(copies.asked).toBe(4);
+  });
+
+  it("of one are not let go of for another's, however many LUTs are gone through on that", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one);
+    for (let n = 0; n < 25; n += 1) await first(two, { gradedRevision: `lut ${n}` });
+    expect(await first(one, { gradedRevision: "1" })).toBe(true);
+  });
+
+  it("are all there of one prepared again and again, as the LUT goes on changing", async () => {
+    const [one, two] = three({ lut: true });
+    await first(one);
+    await act(async () => {
+      for (let n = 0; n < 25; n += 1) {
+        const under = { ...turnedOf(two), grade: { ...turnedOf(two).grade, revision: `lut ${n}` } };
+        expect(await plain.prepare(under, edit())).toBe(true);
+        expect(plain.isReady(under, edit())).toBe(true);
+      }
+    });
+    expect(copies.asked).toBe(2 + 26); // the one without the LUT once
+  });
+
   it("are read before it is shown, and there as it comes, the same as if read then", async () => {
     const [one, two] = three({ lut: true });
     await first(one, { strength: 0.5 });
