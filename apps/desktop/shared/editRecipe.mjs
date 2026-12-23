@@ -283,8 +283,9 @@ function assetsIn(doc) {
  *   render: route ("sharp", "canvas"), app: its version, maskKeys: { [sid]: { renditionKey,
  *     modelKey } } where the save used a depth field, else null: a text whose depth was
  *     cleared is drawn in front, and is again when it is opened
- *   provenance: via ("editor", "mcp"), batchId: a set's, derivedFrom: the asset an agent
- *     named where the photo is another one's
+ *   provenance: via ("editor"; "agent": edit_asset, add_text and apply_frame; "crop":
+ *     crop_assets), batchId: null, until edits are made in batches, derivedFrom: the asset
+ *     an agent named where the photo is another one's
  */
 export function createRecipe({ doc, file, render = {}, provenance = {} }) {
   return {
