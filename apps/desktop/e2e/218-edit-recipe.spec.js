@@ -635,6 +635,7 @@ const agentVersion = (id, text) => callToolOk(ctx.mcpPort, "edit_asset", { asset
 async function show(file, texts) {
   expect(await callToolOk(ctx.mcpPort, "show_in_app", { asset_ids: [await assetOf(file)], view: "editor" }))
     .toMatchObject({ opened: "editor", editing: texts.length ? "original" : "file" });
+  await waitForEditor(ctx.window);
   await expect.poll(async () => textsOf(await rendered())).toEqual(texts);
 }
 

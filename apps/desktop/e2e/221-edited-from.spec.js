@@ -357,7 +357,7 @@ test("an original on a drive that is not connected is offline, not missing", asy
 
 // The document that is open: the photo it is of, and its crop.
 async function openedOf() {
-  await waitForEditor(w());
+  await waitForEditor(w(), { preview: true }); // there is a document before, of no photo
   const { sources, artboards } = await call("getDocument");
   return { photo: sources.s1.assetId, crop: artboards[0].children.find(({ id }) => id === "photo").geometry.crop };
 }
