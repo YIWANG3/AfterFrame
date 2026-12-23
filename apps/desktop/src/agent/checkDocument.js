@@ -7,6 +7,7 @@ import { walkNodes } from "../../shared/editDocument.mjs";
 import { PHOTO_ID } from "../../shared/editRecipe.mjs";
 import { isOffBoard } from "../components/editor/doc/boardLayers";
 import { frameOf } from "../components/editor/doc/frameCommands";
+import { isShownIn } from "../components/editor/doc/nodeTree";
 import { mockupById } from "../components/editor/mockups";
 
 // Read by its six digits (canvasHelpers.hexToRgba): any other word is no colour there, and
@@ -66,7 +67,8 @@ export function checkDocument(doc) {
 }
 
 /**
- * The texts and pictures of a document that are shown and of which nothing is seen.
+ * The texts and pictures of a document that are shown, as every group they are in is, and of
+ * which nothing is seen.
  * @param {object} layout  frameEnv.settle's
  * @returns {Array<{ id, why }>}  why: "empty", no words on this photo; "noLogo", its camera's,
  *   which has none; "outside", nowhere on the picture. electron/mcp/tools/render.js has the
@@ -74,8 +76,8 @@ export function checkDocument(doc) {
  */
 export function unseenIn(doc, layout) {
   const unseen = [];
-  walkNodes(doc, ({ id, type, text, visible }) => {
-    if (!visible || id === PHOTO_ID || (type !== "text" && type !== "image")) return;
+  walkNodes(doc, ({ id, type, text }) => {
+    if (id === PHOTO_ID || (type !== "text" && type !== "image") || !isShownIn(doc, id)) return;
     const why = type === "text" && !(layout.texts[id] ?? text).trim() ? "empty"
       : layout.logos[id] === null ? "noLogo"
         : isOffBoard(layout, id) ? "outside" : null;

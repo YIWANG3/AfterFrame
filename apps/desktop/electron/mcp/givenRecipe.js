@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { migrateDoc, validateDoc, walkNodes } = require("../../shared/editDocument.mjs");
 const {
-  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, mapPictures, readRecipe,
+  FRAME_ID, MAX_RECIPE_BYTES, PHOTO_ID, SOURCE_ID, isAnyBehind, mapPictures, readRecipe,
 } = require("../../shared/editRecipe.mjs");
 const { findLut, isWhole, lutOf, placedIn, withLut } = require("../editRecipes");
 const { withTypedWords } = require("./boundWords");
@@ -114,8 +114,6 @@ const faintLayers = (doc) => {
   return ids;
 };
 
-const isBehind = (doc) => doc.artboards[0].children[0].children.some(({ visible, occlusion }) => visible && occlusion && occlusion.z < 1);
-
 /**
  * @param {object} deps
  *   catalogPath() → the open library; capabilities() → this computer's flags
@@ -201,7 +199,7 @@ function createGivenRecipe({ catalogPath, capabilities, isAllowed, personalLogos
     const notes = [
       faint.length > 0 && `An opacity is counted from 0 to 100, and that of ${faint.join(", ")} is 1: next to nothing of it is seen.`,
       isAnother && "The LUT's file is another one than when the recipe was stored: it is drawn with today's.",
-      !needsDepth && isBehind(doc) && "The file this recipe is of was drawn without the photo's depth, so what is behind the subject is drawn in front. Pass the recipe's doc alone to have it behind.",
+      !needsDepth && isAnyBehind(doc) && "The file this recipe is of was drawn without the photo's depth, so what is behind the subject is drawn in front. Pass the recipe's doc alone to have it behind.",
       !isAlone && value.file?.slice && "The recipe is of one panel of a split photo: this is the whole picture.",
     ].filter(Boolean);
     return {

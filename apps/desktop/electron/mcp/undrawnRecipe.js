@@ -5,7 +5,7 @@
 
 const { BUILTIN_FRAME_FORMAT, USER_FRAME_FORMAT, walkNodes } = require("../../shared/editDocument.mjs");
 const { PHOTO_ID } = require("../../shared/editRecipe.mjs");
-const { FILL } = require("./recipeWords");
+const { FILL, NESTED } = require("./recipeWords");
 
 const WHERE = "a layer is put there by its anchor on the photo, by its place on the artboard";
 const SOURCE = "a picture is its source: { kind: \"file\", path }";
@@ -22,6 +22,10 @@ const SWITCHES = {
   shadow: "a shadow is shadow: true, with shadowColor, shadowX, shadowY, shadowBlur and shadowOpacity",
 };
 const LOGOS = ["brand-logo", "personal-logo"];
+// Where all is that is on the photo, in a group too: the photo is the first on the artboard.
+const ON_PHOTO = "artboards[0].children[0].children";
+// All a group has. Where it is, how large and how it looks is what is in it.
+const OF_A_GROUP = ["id", "type", "kind", "name", "visible", "locked", "opacity", "blend", "children"];
 
 const isOf = (holder, key) => holder[key] !== undefined && holder[key] !== null;
 
@@ -45,7 +49,7 @@ const isPercent = (value) => typeof value === "number" && (value === 0 || value 
 // A photo has one LUT, over all of it; nothing else is graded. A logo on the photo is drawn
 // of its pixels alone: only on the artboard is one found for it. On the photo a picture's
 // width and height are not looked at, and one that says no size has none.
-function pictureUndrawn(node, parent) {
+function pictureUndrawn(node, isOnPhoto) {
   const isPhoto = node.id === PHOTO_ID;
   const extra = node.adjustments.findIndex((item, i) => !isPhoto || i > 0 || item.mask);
   if (extra >= 0) return { field: `adjustments[${extra}]`, why: "a photo has one LUT, over all of it, and nothing else has any" };
@@ -53,11 +57,19 @@ function pictureUndrawn(node, parent) {
     if (node.visible && node.opacity === 100) return null;
     return { field: node.visible ? "opacity" : "visible", why: "the photo itself is always there, and drawn full" };
   }
-  const isOnPhoto = parent.type === "image";
+  if (node.children?.length) return { field: "children", why: NESTED };
   if (isOnPhoto && LOGOS.includes(node.source.kind) && !node.pixels) return { field: "pixels", why: "a logo on the photo is drawn of its pixels" };
   const sizes = isOnPhoto ? [node.scale] : [node.width, node.scale, node.height];
   return sizes.some((size) => size > 0) ? null
     : { field: null, why: "a picture has a size: its scale on the photo, its width or height on the artboard" };
+}
+
+// Another thing it is given it would be drawn without, and one with nothing in it is nothing
+// that is drawn.
+function groupUndrawn(group) {
+  const other = Object.keys(group).find((key) => isOf(group, key) && !OF_A_GROUP.includes(key));
+  if (other) return { field: other, why: "a group has an opacity and may be hidden, and nothing else of its own: all else is said of each layer in it" };
+  return group.children.length ? null : { field: "children", why: "a group has a layer in it, or there is no group" };
 }
 
 // The elements of a frame's template: { [key]: whether it is a wash } (resolveInstance.js).
@@ -90,10 +102,11 @@ function undrawnIn(doc, raw) {
   if (fill?.kind === "gradient" && !isOf(fill, "gradient")) at("artboards[0]", { field: "fill.gradient", why: FILL });
   const wordless = new Set();
   walkNodes(raw, (node, { path }) => { if (node.type === "text" && !isOf(node, "text") && !isOf(node, "bind")) wordless.add(path); });
-  walkNodes(doc, (node, { parent, path }) => {
+  walkNodes(doc, (node, { path }) => {
+    if (node.type === "group") at(path, groupUndrawn(node));
     at(path, fieldUndrawn(node, { isWash: node.type === "shape" }));
     if (wordless.has(path)) at(path, { field: "text", why: "a text has its words here" });
-    if (node.type === "image") at(path, pictureUndrawn(node, parent));
+    if (node.type === "image") at(path, pictureUndrawn(node, path.startsWith(ON_PHOTO)));
     if (node.type === "instance") at(path, overrideUndrawn(node, doc.components[node.component]));
   });
   return found;

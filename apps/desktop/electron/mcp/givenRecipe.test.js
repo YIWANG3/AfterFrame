@@ -246,6 +246,13 @@ test("a group, on the photo or on the artboard, is no layer this version has", a
   }
 });
 
+test("a picture beside the photo with a layer in it is refused: that would be left out", async (t) => {
+  const { read, star } = computer(t);
+  const picture = { type: "image", height: 0.1, source: { kind: "file", path: star } };
+  assert.equal(await why(read(onBoard({ ...picture, children: [] }))), null);
+  assert.equal(await why(read(onBoard({ ...picture, children: [words()] }))), "recipe.artboards[0].children[3].children: only the photo and a group have layers in them");
+});
+
 test("a recipe that isn't one is refused, with what one is", async (t) => {
   const { read } = computer(t);
   const what = "a recipe is get_edit_recipe's `recipe`, or the `doc` in it alone";
@@ -450,11 +457,20 @@ test("no refusal is a bare word of the code's", async (t) => {
     withWords({ anchor: undefined }), withWords({ anchor: { u: "left", v: 0 } }), onBoard({ type: "text", text: "x", place: undefined }), withWords({ id: undefined }),
     withWords({ type: "sticker" }), withWords({ occlusion: { mask: "depth", z: 4 } }), withWords({ blend: "multiply" }), withWords({ bind: { content: "{iso}", from: "photo" } }),
     withWords({ bind: { exif: { fields: ["speed"] }, from: "photo" } }), withWords({ visible: "yes" }), { ...example(), artboards: [] },
+    onBoard({ type: "group", kind: "stack" }), onBoard({ type: "group", kind: "clip" }), withWords({ type: "group", text: undefined, occlusion: { mask: "depth", z: 0.4 } }),
+    onBoard({ type: "group", opacity: 101 }), withWords({ children: [words({ id: "in" })] }),
   ].map((doc) => why(read(doc))));
   for (const refusal of refusals) assert.match(refusal, /^recipe[^ ]*: .{12,} \([a-z0-9-]+\)$/);
   assert.match(refusals[0], /anchor: \{ u, v \}/);
   assert.match(refusals[2], /place: \{ h: \{ edge, d \}/);
   assert.match(refusals[6], /blend is "normal"/);
   assert.match(refusals[7], /\{lens_model\}.*focal, aperture, shutter, iso/);
+  // Of a group.
+  const [stack, clip, behind, opaque, nested] = refusals.slice(11);
+  const at = "recipe.artboards[0].children";
+  for (const [refusal, code] of [[stack, "unknown-group"], [clip, "clip-size"]]) assert.equal(refusal, `${at}[3]: a group's kind is "group": it is as large as what is in it, and cuts nothing off (${code})`);
+  assert.match(behind, /children\[1\]\.occlusion: only a layer on the photo can be behind its subject; of a group each layer in it can, not the group: .*\(occlusion\)$/);
+  assert.equal(opaque, `${at}[3].opacity: an opacity is a number from 0 to 100 (bad-number)`);
+  assert.equal(nested, `${at}[0].children[1].children: only the photo and a group have layers in them (attached-children)`);
   assert.equal(said("a-code-of-tomorrow"), "it is not as get_edit_recipe gives it (a-code-of-tomorrow)");
 });

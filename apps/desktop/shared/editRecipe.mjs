@@ -490,3 +490,10 @@ export function readOnlyKind({ reason }) {
   if (reason === "unreadable") return reason;
   return ["no-executor", "mask-unavailable"].includes(reason) ? "unsupported" : "newer";
 }
+
+const isBehind = ({ type, visible, children, occlusion }) => visible && (type === "group" ? children.some(isBehind) : !!occlusion && occlusion.z < 1);
+
+/** Whether something is shown behind the photo's subject, in a group on the photo too: what
+ *  its depth has to be there for.
+ *  @param {object} doc  as readRecipe gives it */
+export const isAnyBehind = (doc) => doc.artboards[0].children[0].children.some(isBehind);

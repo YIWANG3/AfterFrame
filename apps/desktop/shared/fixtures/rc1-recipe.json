@@ -1,0 +1,420 @@
+{
+ "recipe": {
+  "kind": "afterframe.edit-recipe",
+  "v": 1,
+  "doc": {
+   "sources": {
+    "s1": {
+     "assetId": "photo",
+     "path": "/photos/photo.jpg",
+     "rendition": "original",
+     "fingerprint": {
+      "size": 70308,
+      "mtimeMs": 1798009428639,
+      "quick": "4d7665a8cb8f95469b7aea9276fc580a1f1bd726"
+     },
+     "orientation": 1,
+     "s1Aspect": 1.5
+    }
+   },
+   "components": {
+    "builtin:bar-full@1": {
+     "id": "bar-full",
+     "version": 1,
+     "name": "信息条 · 全信息",
+     "origin": "builtin",
+     "format": "frame-builtin@1",
+     "def": {
+      "id": "bar-full",
+      "version": 1,
+      "name": "信息条 · 全信息",
+      "family": "bar",
+      "canvas": {
+       "pad": {
+        "bottom": 0.138
+       },
+       "bg": {
+        "type": "solid",
+        "color": "#ffffff"
+       }
+      },
+      "elements": [
+       {
+        "key": "model",
+        "type": "text",
+        "content": "{camera_model}",
+        "group": "info",
+        "anchor": {
+         "region": "bottom",
+         "h": "left",
+         "v": "center",
+         "inset": 0.05
+        },
+        "style": {
+         "font": "grotesk",
+         "weight": 400,
+         "size": 0.022,
+         "color": "#1a1a1a"
+        }
+       },
+       {
+        "key": "lens",
+        "type": "text",
+        "content": "{lens_model}",
+        "group": "info",
+        "anchor": {
+         "region": "bottom",
+         "h": "left",
+         "v": "center",
+         "inset": 0.05
+        },
+        "style": {
+         "font": "grotesk",
+         "weight": 400,
+         "size": 0.0155,
+         "color": "#9a9a9a"
+        }
+       },
+       {
+        "key": "logo",
+        "type": "logo",
+        "variant": "symbol",
+        "anchor": {
+         "region": "bottom",
+         "h": "right",
+         "v": "top",
+         "inset": 0.05
+        },
+        "style": {
+         "size": 0.05
+        }
+       },
+       {
+        "key": "exif",
+        "type": "exif",
+        "fields": [
+         "focal",
+         "aperture",
+         "shutter",
+         "iso"
+        ],
+        "anchor": {
+         "region": "bottom",
+         "h": "right",
+         "v": "bottom",
+         "inset": 0.05
+        },
+        "style": {
+         "font": "grotesk",
+         "weight": 400,
+         "size": 0.0145,
+         "color": "#8a8a8a"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "artboards": [
+    {
+     "id": "artboard",
+     "name": "photo.jpg",
+     "driver": "photo",
+     "fill": {
+      "color": "#ffffff",
+      "kind": "solid"
+     },
+     "size": {
+      "mode": "hug",
+      "target": "photo",
+      "pad": {
+       "top": 0,
+       "right": 0,
+       "bottom": 0.20700000000000002,
+       "left": 0
+      },
+      "aspect": null
+     },
+     "children": [
+      {
+       "id": "photo",
+       "source": {
+        "kind": "source",
+        "sid": "s1"
+       },
+       "geometry": {
+        "orient": {
+         "q": 0,
+         "flop": true
+        },
+        "angle": 2,
+        "crop": {
+         "cx": 0.495,
+         "cy": 0.49,
+         "w": 0.75,
+         "h": 0.78
+        },
+        "aspect": "free",
+        "customAspect": null,
+        "overflow": false,
+        "warp": null
+       },
+       "children": [
+        {
+         "id": "wash",
+         "mode": "gradient",
+         "opacity": 60,
+         "coverage": 0.5,
+         "edge": "bottom",
+         "gradient": {
+          "angle": 180,
+          "stops": [
+           {
+            "color": "#0a1a30",
+            "opacity": 0,
+            "pos": 0
+           },
+           {
+            "color": "#0a1a30",
+            "opacity": 1,
+            "pos": 1
+           }
+          ]
+         },
+         "name": null,
+         "visible": true,
+         "locked": false,
+         "blend": "normal",
+         "type": "shape",
+         "shape": "wash",
+         "rotation": 0
+        },
+        {
+         "id": "layer-0",
+         "fontFamily": "Plus Jakarta Sans",
+         "fontSize": 172.79999999999998,
+         "bold": true,
+         "fontWeight": 700,
+         "italic": false,
+         "underline": false,
+         "strikethrough": false,
+         "tracking": 0,
+         "lineHeight": 1.2,
+         "textCase": "none",
+         "align": "center",
+         "fillEnabled": true,
+         "fillMode": "solid",
+         "fillColor": "#fff4d6",
+         "fillOpacity": 100,
+         "gradientFrom": "#ffffff",
+         "gradientFromOpacity": 100,
+         "gradientTo": "#d2a05a",
+         "gradientToOpacity": 100,
+         "gradientAngle": 90,
+         "opacity": 80,
+         "strokeEnabled": true,
+         "strokeColor": "#20304a",
+         "strokeWidth": 3,
+         "bgMode": "none",
+         "bgColor": "#000000",
+         "bgOpacity": 80,
+         "bgPadTop": 15,
+         "bgPadRight": 25,
+         "bgPadBottom": 15,
+         "bgPadLeft": 25,
+         "shadow": true,
+         "shadowX": 4,
+         "shadowY": 6,
+         "shadowBlur": 8,
+         "shadowColor": "#000000",
+         "shadowOpacity": 50,
+         "glow": false,
+         "glowColor": "#ffd76a",
+         "glowBlur": 24,
+         "glowOpacity": 80,
+         "glowIntensity": 2,
+         "rotation": -6,
+         "preset": null,
+         "name": null,
+         "text": "HARBOUR",
+         "bind": null,
+         "anchor": {
+          "u": 0.5834442616966822,
+          "v": 0.344017569326167
+         },
+         "occlusion": null,
+         "visible": true,
+         "locked": false,
+         "blend": "normal",
+         "type": "text",
+         "autoColor": false
+        },
+        {
+         "id": "layer-1",
+         "scale": 0.14,
+         "rotation": 12,
+         "opacity": 100,
+         "shadow": false,
+         "shadowX": 0,
+         "shadowY": 8,
+         "shadowBlur": 20,
+         "shadowColor": "#000000",
+         "shadowOpacity": 60,
+         "outlineWidth": 0,
+         "outlineColor": "#ffffff",
+         "outlineOpacity": 100,
+         "glow": false,
+         "glowColor": "#ffd76a",
+         "glowBlur": 24,
+         "glowOpacity": 80,
+         "glowIntensity": 2,
+         "name": null,
+         "source": {
+          "kind": "asset",
+          "sha1": "6d351a8e7a3cc1348679bb20332b506614f4b53a",
+          "ext": "png"
+         },
+         "natural": {
+          "w": 48,
+          "h": 32
+         },
+         "anchor": {
+          "u": 0.3370758904942991,
+          "v": 0.6112831820786134
+         },
+         "occlusion": null,
+         "visible": true,
+         "locked": false,
+         "blend": "normal",
+         "type": "image",
+         "sourceVersions": [],
+         "geometry": {
+          "orient": {
+           "q": 0,
+           "flop": false
+          },
+          "angle": 0,
+          "crop": {
+           "cx": 0.5,
+           "cy": 0.5,
+           "w": 1,
+           "h": 1
+          },
+          "aspect": "free",
+          "customAspect": null,
+          "overflow": false,
+          "warp": null
+         },
+         "fit": "crop",
+         "process": 1,
+         "adjustments": [],
+         "masks": [],
+         "style": null
+        }
+       ],
+       "name": null,
+       "visible": true,
+       "locked": false,
+       "opacity": 100,
+       "blend": "normal",
+       "type": "image",
+       "rotation": 0,
+       "sourceVersions": [],
+       "fit": "crop",
+       "process": 1,
+       "adjustments": [],
+       "masks": [],
+       "style": null
+      },
+      {
+       "id": "frame",
+       "component": "builtin:bar-full@1",
+       "slots": {
+        "photo": "photo"
+       },
+       "params": {},
+       "name": null,
+       "visible": true,
+       "locked": false,
+       "opacity": 100,
+       "blend": "normal",
+       "type": "instance",
+       "overrides": {},
+       "hidden": []
+      },
+      {
+       "id": "sig",
+       "name": "Signed",
+       "text": "pier 7",
+       "place": {
+        "h": {
+         "edge": "center",
+         "d": 0
+        },
+        "v": {
+         "edge": "bottom",
+         "d": 0.05
+        },
+        "of": "parent"
+       },
+       "fontFamily": "Caveat",
+       "fontWeight": 700,
+       "fontSize": 70,
+       "fillColor": "#b0442c",
+       "align": "center",
+       "visible": true,
+       "locked": false,
+       "opacity": 100,
+       "blend": "normal",
+       "type": "text",
+       "rotation": 0,
+       "bind": null,
+       "autoColor": false
+      }
+     ],
+     "slices": null,
+     "export": {
+      "scale": {
+       "mode": "native"
+      }
+     }
+    }
+   ],
+   "schema": "afterframe.edit",
+   "version": 2,
+   "encode": {
+    "format": null,
+    "quality": 92
+   }
+  },
+  "file": {
+   "format": "jpeg",
+   "quality": 92,
+   "width": 900,
+   "height": 753,
+   "fingerprint": {
+    "size": 54034,
+    "mtimeMs": 1798009431049,
+    "quick": "563ad09293ca5b4f0f080e144c93717968129d2d"
+   },
+   "slice": null
+  },
+  "render": {
+   "route": "canvas",
+   "app": "0.5.31",
+   "maskKeys": null
+  },
+  "provenance": {
+   "via": "editor",
+   "batchId": null,
+   "derivedFrom": null,
+   "at": "2026-12-23T07:03:51.051Z"
+  },
+  "assets": [
+   "6d351a8e7a3cc1348679bb20332b506614f4b53a.png"
+  ]
+ },
+ "pictures": {
+  "6d351a8e7a3cc1348679bb20332b506614f4b53a.png": "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAMAAABjCgsuAAAAA1BMVEX/zAB+rZF1AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFklEQVQ4jWNgGAWjYBSMglEwChgwAAAGIAAB3kzjHAAAAABJRU5ErkJggg=="
+ }
+}
