@@ -817,6 +817,15 @@ describe("hasCameraLogo", () => {
     expect(hasCameraLogo(edit.doc)).toBe(false);
     edit.add(ownLogo());
     expect(hasCameraLogo(edit.doc)).toBe(true);
+    expect(hasCameraLogo(gathered(gathered(edit.doc, ["cam"], createGroup({ id: "h", visible: false })), ["h"], createGroup({ id: "g" })))).toBe(true);
+  });
+
+  it("is one attached to the photo, in a group there too: it goes by the camera there as well", () => {
+    const logo = { id: "cam", type: "image", source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, anchor: { u: 0.5, v: 0.5 }, width: 0.1 };
+    const attach = (node) => addAttached(bare(), { layerId: PHOTO_ID, node });
+    expect(hasCameraLogo(attach(logo))).toBe(true);
+    expect(hasCameraLogo(gathered(attach(logo), ["cam"], createGroup({ id: "g" })))).toBe(true);
+    expect(hasCameraLogo(attach({ ...logo, source: { kind: "personal-logo", key: "me" } }))).toBe(false);
   });
 });
 

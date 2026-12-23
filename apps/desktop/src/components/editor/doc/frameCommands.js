@@ -16,7 +16,7 @@ import { pinsAt } from "./boxes";
 import { addAttached, boardOf, isTaken, patchBoard, patchPhoto, photoOf, removeNode, setBoardChildren, setNodeFields } from "./commands";
 import { componentId, templateOfComponent } from "./components";
 import { FRAME_ID, fillFromLegacy } from "./legacy";
-import { placeIn, withChildren } from "./nodeTree";
+import { leavesOn, placeIn, withChildren } from "./nodeTree";
 import { logoRefOfPicture, pictureFromLegacy, pictureFromTemplate } from "./pictures";
 import { cameraLogoKeys, elementKeys, resolveInstance } from "./resolveInstance";
 
@@ -250,14 +250,14 @@ export function withCameraPad(out, doc, { head = null, exif } = {}) {
 
 const nearPads = (a, b) => EDGES.every((edge) => Math.abs(a[edge] - b[edge]) <= 1e-9);
 
-/** Whether there is a camera's logo on the artboard: one of the template's elements that
- *  is not deleted, or one of the user's own, whether or not the photo's camera has a
- *  picture for it now. Hidden or not: it is there again once it is shown, and one put in
- *  meanwhile would be one too many then. */
+/** Whether there is a camera's logo: one of the template's elements that is not deleted, or
+ *  one of the user's own, on the artboard or attached to the photo, in a group or not, whether
+ *  or not the photo's camera has a picture for it now. Hidden or not: it is there again once it
+ *  is shown, and one put in meanwhile would be one too many then. */
 export function hasCameraLogo(doc) {
   const frame = frameOf(doc);
   const ofTemplate = frame && cameraLogoKeys(frame, componentOf(doc, frame)).some((key) => !frame.hidden.includes(key));
-  return !!ofTemplate || placedOf(doc).some(({ source }) => source?.kind === "brand-logo");
+  return !!ofTemplate || [...leavesOn(doc, "board"), ...leavesOn(doc, "photo")].some(({ source }) => source?.kind === "brand-logo");
 }
 
 // ── The template's elements ──────────────────────────────────────────────────

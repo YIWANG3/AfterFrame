@@ -4,7 +4,7 @@
 // the document but for the template on it (thumbnailKey).
 
 import { affine, geometryFromLegacy, makeFrames, stableHash } from "../../../../shared/editGeometry.mjs";
-import { boardOf, photoOf } from "./commands";
+import { boardOf, mapAttached, photoOf } from "./commands";
 import { frameOf, ownCanvas } from "./frameCommands";
 import { scaledNodeSizes } from "./nodeSizes";
 
@@ -31,7 +31,7 @@ export function thumbnailBase(doc, small) {
     const [u, v] = toSeen([node.anchor.u, node.anchor.v]);
     return { ...node, anchor: { ...node.anchor, u, v }, ...scaledNodeSizes(node, k) };
   };
-  const seen = { ...photo, geometry: UPRIGHT, adjustments: [], children: photo.children.map(moved) };
+  const seen = { ...photoOf(mapAttached(doc, moved)), geometry: UPRIGHT, adjustments: [] };
   const board = boardOf(doc);
   return {
     ...doc,
