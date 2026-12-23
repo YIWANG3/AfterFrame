@@ -334,6 +334,8 @@ test("a document has the layers the editor has, its frame by the name the editor
     [(doc) => { frameOf(doc).id = "mark"; }, "artboards[0].children[1]", "frame"],
     [(doc) => { doc.artboards[0].children = doc.artboards[0].children.filter((layer) => layer !== frameOf(doc)); node(doc, "cat").id = FRAME_ID; }, "artboards[0].children[0].children[4]", "frame"],
     [(doc) => { doc.artboards[0].children.push(copy(GROUP)); }, "artboards[0].children[6]", "layer"],
+    // One on the photo, with what was on it in it.
+    [(doc) => { node(doc, "photo").children = [createGroup({ id: "group", children: node(doc, "photo").children })]; }, "artboards[0].children[0].children[0]", "layer"],
     [(doc) => { doc.artboards[0].children.push(createShapeLayer({ id: "wash" })); }, "artboards[0].children[6]", "layer"],
   ];
   for (const [change, at, code] of cases) {

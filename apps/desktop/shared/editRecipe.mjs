@@ -372,11 +372,12 @@ function docProblem(doc, { given = false } = {}) {
   const photo = board.children.find(({ id }) => id === PHOTO_ID);
   if (board.size.mode !== "hug" || board.driver !== PHOTO_ID || photo.source?.kind !== "source") return invalid("artboards[0].driver", "photo");
   // Over it pictures, texts and one frame, by its name and nothing else by that: the editor
-  // has no other layer. A group is sound, and nothing makes one yet (U3).
+  // has no other layer. A group is sound, on the photo as well as on the artboard, and
+  // nothing draws one yet (U3).
   let other = null;
   walkNodes(doc, ({ id, type }, { parent, path }) => {
     if ((type === "instance") !== (id === FRAME_ID)) other ??= invalid(path, "frame");
-    else if (parent === board && !["image", "text", "instance"].includes(type)) other ??= invalid(path, "layer");
+    else if (type === "group" || (parent === board && !["image", "text", "instance"].includes(type))) other ??= invalid(path, "layer");
   });
   if (other) return other;
   const bad = badMember(doc.sources[SOURCE_ID], SOURCE_MEMBERS);

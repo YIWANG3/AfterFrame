@@ -7,7 +7,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { USER_FRAME_FORMAT, createImageLayer, findNode, validateDoc } = require("../../shared/editDocument.mjs");
+const { USER_FRAME_FORMAT, createGroup, createImageLayer, findNode, validateDoc } = require("../../shared/editDocument.mjs");
 const { MAX_RECIPE_BYTES, assetPathOf } = require("../../shared/editRecipe.mjs");
 const { withKnownWords, withTypedWords } = require("./boundWords");
 const { createGivenRecipe } = require("./givenRecipe");
@@ -233,6 +233,17 @@ test("what this version, or this computer, does not draw is refused, with where 
   const noLut = example();
   photoIn(noLut).adjustments = [];
   assert.equal(await why(computer(t, { capabilities: { depth: false } }).read(envelope(noLut))), `recipe.${at}.children[0].occlusion: this computer can't work out how deep the photo is (mask-unavailable)`);
+});
+
+test("a group, on the photo or on the artboard, is no layer this version has", async (t) => {
+  const { read } = computer(t);
+  const onPhoto = example();
+  photoIn(onPhoto).children = [createGroup({ id: "g", children: photoIn(onPhoto).children })];
+  const onTheBoard = example();
+  onTheBoard.artboards[0].children[2] = createGroup({ id: "g", children: [onTheBoard.artboards[0].children[2]] });
+  for (const [doc, at] of [[onPhoto, "children[0].children[0]"], [onTheBoard, "children[2]"]]) {
+    assert.equal(await why(read(doc)), `recipe.artboards[0].${at}: a layer over the photo is a text, an image or the frame (layer)`);
+  }
 });
 
 test("a recipe that isn't one is refused, with what one is", async (t) => {
