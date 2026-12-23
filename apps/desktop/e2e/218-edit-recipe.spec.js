@@ -81,7 +81,8 @@ const editorButton = (name) => ctx.window.locator("[data-layer='editor']").getBy
 const overwriteButton = () => editorButton("Overwrite");
 const question = () => ctx.window.locator("[data-layer='confirm']");
 const toastWith = (hasText) => ctx.window.getByTestId("toast-card").filter({ hasText });
-const cardOf = (name) => ctx.window.locator(`[data-gallery-item='true'][data-image-path$='${name}']`);
+// A backslash in a CSS string starts an escape: a name in a folder has one on Windows.
+const cardOf = (name) => ctx.window.locator(`[data-gallery-item='true'][data-image-path$='${name.replace(/[\\']/g, "\\$&")}']`);
 const rendered = async () => {
   await call("waitForRender");
   return call("getState");
@@ -858,19 +859,20 @@ async function putHalfWay() {
 }
 
 test("what was saved with the depth cleared is in front of the photo when it is opened again", async () => {
+  // Without a depth engine there is no slider to put a layer behind the subject, and an edit
+  // that has one is not drawn (executors/index.js) but opens as its file (editRecipe.mjs).
+  test.skip(lacks("depth"), "this build has no scene depth");
   test.setTimeout(120_000);
   await openPhoto("bay.jpg");
   await waitForEditor(ctx.window, { preview: true });
   await putHalfWay();
-  if (!lacks("depth")) {
-    // Near on the right: half of the sticker is behind it.
-    const ramp = Buffer.from(Array.from({ length: 64 * 64 }, (_, i) => (i % 64) * 4));
-    await call("loadTestDepth", `data:image/png;base64,${(await sharp(ramp, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer()).toString("base64")}`);
-    await openTool(ctx.window, "image");
-    await expect(depthButton(/Depth ready/)).toBeVisible();
-    await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
-    await expect(depthButton(/Generate scene depth/)).toBeVisible();
-  }
+  // Near on the right: half of the sticker is behind it.
+  const ramp = Buffer.from(Array.from({ length: 64 * 64 }, (_, i) => (i % 64) * 4));
+  await call("loadTestDepth", `data:image/png;base64,${(await sharp(ramp, { raw: { width: 64, height: 64, channels: 1 } }).png().toBuffer()).toString("base64")}`);
+  await openTool(ctx.window, "image");
+  await expect(depthButton(/Depth ready/)).toBeVisible();
+  await ctx.window.locator("[data-editor-section='Scene Depth']").getByRole("button", { name: "Clear" }).click();
+  await expect(depthButton(/Generate scene depth/)).toBeVisible();
   await saveAs("bay-post.jpg");
   expect((await rowOf(inDir("bay-post.jpg"))).recipe.render.maskKeys).toBeNull();
   await closeEditor(ctx.window);
