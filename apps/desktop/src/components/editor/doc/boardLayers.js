@@ -10,6 +10,7 @@ import { applyTextCase } from "../textState";
 import { boxAbout, nodeSize, pinsAt } from "./boxes";
 import { boardOf as boardBox, centreOnBoard, legacyFromAttached, legacyFromNode, withLaidOutWords } from "./legacyLayers";
 import { pictureShapeOf } from "./layout";
+import { leavesOn, shownLeaves } from "./nodeTree";
 import { logoPicture, pictureFromLegacy } from "./pictures";
 
 // ── Reading ──────────────────────────────────────────────────────────────────
@@ -17,18 +18,19 @@ import { logoPicture, pictureFromLegacy } from "./pictures";
 /**
  * What is on an artboard, but for its photo and what is attached to that, as v1 layers in
  * the order they are drawn: { onPhoto, onBoard }, what a template has on the photo, which
- * is under what is attached to it, and what is over it. One that is not shown (an element
- * by its override), and a logo this photo's camera has none of, is no layer, and neither
- * is what today's tools have nothing like. Whose a layer is, the template's or the user's,
- * is where its node is: an element's id is its instance's and its key (`frame/model`).
+ * is under what is attached to it, and what is over it. What is in a group is there each by
+ * itself, and the group is no layer. One that is not shown (an element by its override, or
+ * what is in a group that is not), and a logo this photo's camera has none of, is no layer,
+ * and neither is what today's tools have nothing like. Whose a layer is, the template's or
+ * the user's, is where its node is: an element's id is its instance's and its key
+ * (`frame/model`).
  * @param {object} frames  makeFrames() of the photo, at any size
  * @param {object} layout  resolveArtboard's
  */
 export function layersOnBoard(doc, frames, layout, blobs) {
   const onPhoto = [];
   const onBoard = [];
-  for (const node of doc.artboards[0].children) {
-    if (!node.visible) continue;
+  for (const node of shownLeaves(doc.artboards[0].children)) {
     if (node.type === "instance") {
       for (const part of layout.resolved[node.id]) {
         if (part.visible !== false) (part.place ? onBoard : onPhoto).push(legacyFromNode(part, frames, layout, { blobs }));
@@ -66,7 +68,8 @@ export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize
 /** The ids of what the user moved wholly off the artboard: nothing of it is drawn, and a save
  *  leaves it out (R2's question 8). What the artboard holds, by its box there (isOffBoard);
  *  what is attached to the photo, by its box where the layout has one, else where the photo
- *  puts it (isAttachedOffBoard), which `measure` is needed for. A template's element is the
+ *  puts it (isAttachedOffBoard), which `measure` is needed for. What is in a group goes each
+ *  by itself: the others in it may be on the artboard. A template's element is the
  *  template's, wherever it is.
  * @param {object} ctx
  *   frames: makeFrames() of the photo, at any size; layout: resolveArtboard's of the
@@ -75,10 +78,8 @@ export function isAttachedOffBoard(layer, { frames, layout, measure, pictureSize
  *   sticker's picture's size as decoded, by which it is the shape it is drawn in
  *   (pictureShapeOf) */
 export function offBoardIds(doc, { frames, layout, measure, blobs, pictureSize }) {
-  const board = doc.artboards[0];
-  const photo = board.children.find(({ id }) => id === board.driver);
-  const placed = board.children.filter((node) => isLayer(node) && isOffBoard(layout, node.id));
-  const attached = (photo?.children ?? []).filter((node) => (layout.boxes[node.id]
+  const placed = leavesOn(doc, "board").filter((node) => isLayer(node) && isOffBoard(layout, node.id));
+  const attached = leavesOn(doc, "photo").filter((node) => (layout.boxes[node.id]
     ? isOffBoard(layout, node.id)
     : isAttachedOffBoard(legacyFromAttached(withLaidOutWords(node, layout.texts), frames, { blobs }), { frames, layout, measure, pictureSize, blobs })));
   return [...placed, ...attached].map(({ id }) => id);

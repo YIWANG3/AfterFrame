@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGroup } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { setExportScale } from "../doc/artboardCommands";
+import { boardOf, setBoardChildren, setNodeFields } from "../doc/commands";
 import { setHidden } from "../doc/frameCommands";
+import { gathered } from "../doc/nodeTree";
 import { savedScaleOf } from "../render/renderPlan";
 import { framed, openBoard, ownText } from "../doc/testing/boardEdit";
 import { EXIF, envOf, logoOfNeed, stubbedDocument } from "../doc/testing/todaysFrame";
 import { createTransition } from "../doc/transition";
-import { savedEdit } from "../render/saveArgs";
+import { savedEdit, savedGroups } from "../render/saveArgs";
 import { UNEDITED, outputOf, sameOutput } from "./savedOutput";
 
 const CAMERA = { id: "sony-a7-iv", fit: "fill", rotation: "auto", layout: "screen" };
@@ -151,6 +154,74 @@ describe("what a save of a document puts in the file", () => {
     const margins = outputOfDoc(edit);
     expect(sameOutput(outputOfDoc(edit.add(ownText({ y: 3 }))), margins)).toBe(true);
     expect(sameOutput(outputOfDoc(edit.change("mine", { y: 1.3 })), margins)).toBe(false);
+  });
+
+  // On the photo `a`, `b` and in a group in theirs `c`; in the margin `d`, and `off` wholly off it.
+  describe("with groups", () => {
+    const flat = () => openBoard().margins({ bottom: 0.3 })
+      .attach(ownText({ id: "a", x: 0.2, y: 0.5 })).attach(ownText({ id: "b", x: 0.5, y: 0.5 })).attach(ownText({ id: "c", x: 0.8, y: 0.5 }))
+      .add(ownText({ id: "d" }), ownText({ id: "off", y: 3 }));
+    const grouped = (g, h) => (doc) => gathered(gathered(doc, ["c"], createGroup({ id: "h", ...h })), ["a", "b", "h"], createGroup({ id: "g", ...g }));
+    const grouping = (edit, isAgain) => {
+      const transition = createTransition({ s1, blobs: edit.blobs, env: () => env });
+      const { doc } = edit;
+      const offBoard = transition.offBoardOf(doc);
+      return outputOf(savedEdit({
+        state: transition.state(doc), layers: transition.layers(doc), groups: savedGroups(doc, { offBoard, isAgain }), depthFeather: 0.3, layout: transition.layoutOf(doc), offBoard,
+      }));
+    };
+    const same = (one, other, { isAgain = false } = {}) => sameOutput(grouping(flat().run(one), isAgain), grouping(flat().run(other), isAgain));
+    const none = (doc) => doc;
+    const fields = (id, patch) => (doc) => setNodeFields(grouped()(doc), id, patch);
+
+    it("is the same grouped or not, as long as no group is seen through: named, locked, one in another or empty", () => {
+      expect(same(none, grouped())).toBe(true);
+      expect(same(none, grouped({ name: "Sky", locked: true }))).toBe(true);
+      expect(same(none, (doc) => gathered(doc, ["d"], createGroup({ id: "k" })))).toBe(true);
+      expect(grouping(flat(), false).groups).toBe(null);
+      expect(grouping(flat().run(grouped()), false).groups).toBe(null);
+    });
+
+    it("is another with one that is seen through, or has something else in it", () => {
+      const half = grouped({ opacity: 50 });
+      expect(same(none, half)).toBe(false);
+      expect(same(half, half)).toBe(true);
+      expect(same(half, grouped({ opacity: 50, name: "Sky", locked: true }))).toBe(true);
+      expect(same(half, grouped({ opacity: 40 }))).toBe(false);
+      expect(same(half, grouped({}, { opacity: 50 }))).toBe(false);
+      expect(same(half, (doc) => gathered(doc, ["a", "b"], createGroup({ id: "g", opacity: 50 })))).toBe(false);
+      // Each of its own opacity is something else where they are over one another.
+      expect(same(half, (doc) => ["a", "b", "c"].reduce((now, id) => setNodeFields(now, id, { opacity: 50 }), doc))).toBe(false);
+    });
+
+    it("counts nothing of a group that draws nothing: hidden, in a hidden one, empty, or with all in it hidden or off the artboard", () => {
+      const without = (doc) => setNodeFields(doc, "c", { visible: false });
+      expect(same(without, grouped({}, { opacity: 50, visible: false }))).toBe(true);
+      expect(same(without, (doc) => without(grouped({}, { opacity: 50 })(doc)))).toBe(true);
+      expect(grouping(flat().run(grouped({ visible: false, opacity: 50 }, { opacity: 50 })), false).groups).toBe(null);
+      expect(same(none, (doc) => gathered(doc, ["off"], createGroup({ id: "k", opacity: 50 })))).toBe(true);
+      expect(same(none, (doc) => setBoardChildren(doc, [...boardOf(doc).children, createGroup({ id: "k", opacity: 50 })]))).toBe(true);
+    });
+
+    // An edit made again from its original is kept with its file as it is grouped.
+    it("is another of an edit made again from its original, however it is grouped or its groups are called, locked or hidden", () => {
+      const again = { isAgain: true };
+      expect(same(none, none, again)).toBe(true);
+      expect(same(grouped(), grouped(), again)).toBe(true);
+      expect(same(none, grouped(), again)).toBe(false);
+      expect(same(grouped(), (doc) => gathered(doc, ["a", "b", "c"], createGroup({ id: "g" })), again)).toBe(false);
+      for (const patch of [{ name: "Sky" }, { locked: true }, { opacity: 50 }, { visible: false }]) expect(same(grouped(), fields("g", patch), again), JSON.stringify(patch)).toBe(false);
+      // The name of a group that is not seen, and what is hidden in one, too.
+      const hidden = fields("h", { visible: false });
+      const without = (doc) => setNodeFields(grouped()(doc), "c", { visible: false });
+      expect(same(without, (doc) => setNodeFields(without(doc), "h", { visible: false }), again)).toBe(false);
+      const off = (ids) => (doc) => gathered(doc, ids, createGroup({ id: "k" }));
+      expect(same(off(["d"]), off(["d", "off"]), again)).toBe(false);
+      expect(same(hidden, (doc) => setNodeFields(hidden(doc), "h", { name: "Sky" }), again)).toBe(false);
+      expect(same((doc) => gathered(setNodeFields(doc, "b", { visible: false }), ["a", "b"], createGroup({ id: "g" })), (doc) => gathered(setNodeFields(doc, "b", { visible: false }), ["a"], createGroup({ id: "g" })), again)).toBe(false);
+      // Made again as it was, by another id.
+      expect(same(grouped(), (doc) => gathered(gathered(doc, ["c"], createGroup({ id: "other" })), ["a", "b", "other"], createGroup({ id: "another" })), again)).toBe(true);
+    });
   });
 
   // U2: the size it is saved at, as it is saved (renderPlan.savedScaleOf), which EditorOverlay

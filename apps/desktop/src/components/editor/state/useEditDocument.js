@@ -219,5 +219,6 @@ export function useEditDocument(view, { envRef = NOTHING_LAID_OUT, measureRef = 
     canCopy: (ids) => edits.copiesOf(ids).length > 0,
     getCopiedLayers: () => edits.copiedLayers,
     getCopiedOnBoard: () => edits.copiedOnBoard,
+    getCopiedTrees: () => edits.copiedTrees,
   };
 }

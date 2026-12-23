@@ -271,6 +271,7 @@
     "deleteMessage": "Photos already framed with it stay as they are.",
     "templateSaved": "Saved as template",
     "templateSkipped": "{{count}} layer(s) exist only as pixels (a handwriting sticker) and were left out",
+    "templateOnPhoto": "{{count}} layer(s) on the photo were left out. Detach them from the photo to keep them in the template",
     "templateFailed": "Could not save the template",
     "placeLogo": "Put in the frame",
     "dropLogo": "Drop to add as my logo",

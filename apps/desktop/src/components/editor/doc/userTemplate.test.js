@@ -1,16 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createImageLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
+import { createGroup, createImageLayer, createShapeLayer, createTextLayer } from "../../../../shared/editDocument.mjs";
 import { affine } from "../../../../shared/editGeometry.mjs";
 import { FRAME_TEMPLATES } from "../frameTemplates";
 import { outputGeometry, templateFromLayers } from "../frameUserTemplates";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
-import { addAttached, patchBoard, photoOf } from "./commands";
+import { addAttached, patchBoard, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { withColors } from "./frameColors";
 import { addPlaced, applyTemplate, placedOf, setHidden } from "./frameCommands";
 import { resolveArtboard } from "./layout";
 import { docFromLegacy, fillFromLegacy } from "./legacy";
+import { gathered } from "./nodeTree";
 import { photoDoc } from "./photoDoc";
 import {
   EXIF, SHAPES, differences, envOf, measure, s1Of, savedTemplate, stubbedDocument, todaysBuiltin, todaysUser, withLogoShadow,
@@ -120,6 +121,40 @@ describe("a template saved of a document", () => {
       { type: "text", text: "Tokyo", sizeS: { fontSize: expect.closeTo(48 / 1920, 9) }, pin: { h: { edge: "left", d: expect.closeTo(0.1, 9) }, v: { edge: "bottom", d: expect.closeTo(0.05, 9) } } },
       { type: "sticker", stickerPath: "/cat.png", heightS: expect.closeTo(0.1, 9), pin: { h: { edge: "right" }, v: { edge: "bottom" } } },
     ]);
+  });
+
+  // On the artboard `a` and `b`, on the photo `c`, `d` and a wash.
+  const place = { h: { edge: "left", d: 0.1 }, v: { edge: "bottom", d: 0.05 }, of: "parent" };
+  const edited = () => photoDoc({
+    s1: { w: 3, h: 2 },
+    photo: { children: [
+      createShapeLayer({ id: "wash" }),
+      ...["c", "d"].map((id) => createTextLayer({ id, text: id, fontFamily: "Inter", fontSize: 40, anchor: { u: 0.5, v: 0.5 } })),
+    ] },
+    artboard: { children: ["a", "b"].map((id) => createTextLayer({ id, text: id, fontFamily: "Inter", fontSize: 48, opacity: 80, bgMode: "solid", bgOpacity: 60, place })) },
+    size: { pad: { bottom: 0.3 } },
+  });
+  const save = (doc) => userTemplateFromArtboard(doc, resolveArtboard(doc, envOf(CANON)), given);
+  const group = (ids, more) => (doc) => gathered(doc, ids, createGroup(more));
+
+  it("has no groups: what is in one is in it by itself, as it is seen, and nothing of a hidden one", () => {
+    const doc = edited();
+    const saved = save(doc);
+    expect(save(group(["a", "b"], { id: "g" })(doc))).toEqual(saved);
+    expect(save(group(["a", "h"], { id: "g", opacity: 50 })(group(["b"], { id: "h", opacity: 1 })(doc))).template).toEqual({
+      ...saved.template, layers: [[40, 30], [1, 1]].map(([opacity, bgOpacity], i) => ({ ...saved.template.layers[i], opacity, bgOpacity })),
+    });
+    expect(save(group(["a", "h"], { id: "g" })(group(["b"], { id: "h", visible: false })(doc))).template.layers).toEqual(saved.template.layers.slice(0, 1));
+  });
+
+  it("says how many layers that are seen it has nothing of because they are on the photo, in a group or not: no wash, which could be nowhere else", () => {
+    const doc = edited();
+    expect(save(doc)).toMatchObject({ leftOnPhoto: 2, skipped: 0 });
+    const inGroup = group(["c", "d"], { id: "g" })(doc);
+    expect([save(inGroup).leftOnPhoto, save(inGroup).template.layers]).toEqual([2, save(doc).template.layers]);
+    expect(save(setNodeFields(doc, "c", { visible: false })).leftOnPhoto).toBe(1);
+    expect(save(setNodeFields(inGroup, "g", { visible: false })).leftOnPhoto).toBe(0);
+    expect(save(photoDoc({ s1: { w: 3, h: 2 } })).leftOnPhoto).toBe(0);
   });
 
   it("a text goes by its width at the size the layout measures it at, whatever the photo's shape", () => {

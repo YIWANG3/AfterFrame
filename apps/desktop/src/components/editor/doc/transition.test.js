@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
+import { createGroup, createTextLayer, deepFreeze, docEquals, validateDoc, valueEquals } from "../../../../shared/editDocument.mjs";
 import { d4FromLegacy, geometryFromLegacy, makeFrames } from "../../../../shared/editGeometry.mjs";
 import { BASE_STATE, cloneState } from "../state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../textState";
@@ -7,6 +7,7 @@ import { createBlobStore } from "./blobStore";
 import { addAttached, boardOf, patchBoard, patchPhoto, photoOf, removeNode, reorderChildren, setBoardChildren, setGeometry, setNodeFields } from "./commands";
 import { frameOf, placedOf, withCameraPad } from "./frameCommands";
 import { docFromLegacy, legacyFromDoc } from "./legacy";
+import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { PHOTO_ID } from "./photoDoc";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
 import { createBoardLayers } from "./boardTransition";
@@ -643,6 +644,125 @@ describe("what is hidden", () => {
     const out = T.writeLayers(doc, withLayer(T.layers(doc), "c", { text: "C" }));
     expect(photoOf(out).masks).toBe(photoOf(doc).masks);
     expect(photoOf(out).masks).toHaveLength(1);
+  });
+});
+
+// What the tools read of what is in a group, and where a write of it goes.
+describe("what is in a group", () => {
+  // On the photo `a`, `g` with `b` and in `h` in it `c`, and `d`; on the artboard a camera, `e`,
+  // `k` with `f`, and `i`. `g` and `k` say more of themselves than a group that was just made.
+  const start = (patch) => {
+    const layers = [text("a"), sticker("b", pixels("cat")), text("c", { zPosition: 0.4 }), text("d"), framed(text("e")), framed(text("f")), framed(text("i"))];
+    const { T, doc: made } = open({ state: { canvas: CANVAS }, layers });
+    const grouped = [[["c"], { id: "h" }], [["b", "h"], { id: "g", name: "Sky", opacity: 40 }], [["f"], { id: "k", opacity: 50, locked: true }]]
+      .reduce((doc, [ids, group]) => gathered(doc, ids, createGroup({ ...group, ...patch?.[group.id] })), made);
+    return { T, flat: made, doc: deepFreeze(grouped) };
+  };
+  const ON_PHOTO = ["a", ["g", ["b", ["h", ["c"]]]], "d"];
+  const ON_BOARD = ["frame", "e", ["k", ["f"]], "i"];
+  const treeOf = (nodes) => nodes.map(({ id, type, children }) => (type === "group" ? [id, treeOf(children)] : id));
+  const treesOf = (doc) => [photoOf(doc).children, boardOf(doc).children.filter(({ id }) => id !== PHOTO_ID)].map(treeOf);
+  const groupIn = (doc, id) => (({ children: _children, ...own }) => own)(placeIn(doc, id).node);
+
+  it("is read as it would be out of it, in the order it is drawn, and is where it was", () => {
+    const { T, doc, flat } = start();
+    expect(treesOf(doc)).toEqual([ON_PHOTO, ON_BOARD]);
+    expect(idsOf(T.layers(doc))).toEqual(["a", "b", "c", "d", "e", "f", "i"]);
+    expect(T.layers(doc)).toEqual(T.layers(flat));
+    expect(T.layers(doc)).toBe(T.layers(doc));
+    for (const head of [null, doc, flat]) {
+      expect(T.writeLayers(doc, T.layers(doc), head)).toBe(doc);
+      expect(T.writeLayers(doc, cloneLayers(T.layers(doc)), head)).toBe(doc);
+    }
+  });
+
+  it("is written where it is, with what else is there left alone", () => {
+    const { T, doc, flat } = start();
+    for (const id of ["b", "c", "f"]) {
+      const given = withLayer(T.layers(doc), id, { rotation: 30 });
+      const out = T.writeLayers(doc, given, doc);
+      expect(treesOf(out)).toEqual([ON_PHOTO, ON_BOARD]);
+      expect(T.layers(out)).toEqual(given);
+      // What it is out of the group, the same write makes it.
+      expect(placeIn(out, id).node).toEqual(placeIn(T.writeLayers(flat, withLayer(T.layers(flat), id, { rotation: 30 })), id).node);
+      for (const other of ["a", "b", "c", "d", "e", "f", "i"].filter((one) => one !== id)) expect(placeIn(out, other).node).toBe(placeIn(doc, other).node);
+      for (const group of ["g", "h", "k"]) expect(groupIn(out, group)).toEqual(groupIn(doc, group));
+    }
+  });
+
+  it("stays in it, on the side it is on, wherever it is moved", () => {
+    const { T, doc } = start();
+    const sent = (id, at) => T.writeLayers(doc, withLayer(T.layers(doc), id, at), doc);
+    // Out of a group these go to the other side, off the photo and back onto it.
+    expect(placeIn(sent("a", { x: 0.5, y: 1.2 }), "a").side).toBe("board");
+    for (const id of ["b", "c"]) expect(treesOf(sent(id, { x: 0.5, y: 1.2 }))).toEqual([ON_PHOTO, ON_BOARD]);
+    expect(treesOf(sent("f", { x: 0.5, y: 0.5 }))).toEqual([ON_PHOTO, ON_BOARD]);
+  });
+
+  it("is no part of the order: the others go around the group, which stays above what it was above", () => {
+    const { T, doc } = start();
+    const byId = new Map(T.layers(doc).map((layer) => [layer.id, layer]));
+    const given = (ids) => treesOf(T.writeLayers(doc, [...ids].map((id) => byId.get(id) ?? text(id)), doc));
+    expect(given("dcbaife")).toEqual([["d", "a", ON_PHOTO[1]], ["frame", "i", "e", ON_BOARD[2]]]);
+    expect(given("bcadfei")).toEqual([ON_PHOTO, ON_BOARD]);
+    expect(given("bcadnfei")).toEqual([[...ON_PHOTO, "n"], ON_BOARD]);
+    expect(given("bcdfi")).toEqual([[ON_PHOTO[1], "d"], ["frame", ON_BOARD[2], "i"]]);
+  });
+
+  it("is taken away with its layer, and the groups that leaves empty with it, but no other", () => {
+    const { T, doc: made } = start();
+    const doc = deepFreeze(withChildren(made, "g", [...childrenOf(made, "g"), createGroup({ id: "empty" })]));
+    const without = (...ids) => T.writeLayers(doc, T.layers(doc).filter(({ id }) => !ids.includes(id)), doc);
+    expect(treesOf(without("b"))).toEqual([["a", ["g", [["h", ["c"]], ["empty", []]]], "d"], ON_BOARD]);
+    expect(treesOf(without("c", "f"))).toEqual([["a", ["g", ["b", ["empty", []]]], "d"], ["frame", "e", "i"]]);
+    expect(treesOf(T.writeLayers(made, T.layers(made).filter(({ id }) => !["b", "c"].includes(id)), made))).toEqual([["a", "d"], ON_BOARD]);
+    // With the last of them behind the subject the depth mask goes too.
+    expect(photoOf(doc).masks).toHaveLength(1);
+    expect(photoOf(without("c")).masks).toEqual([]);
+    expect(photoOf(without("b")).masks).toBe(photoOf(doc).masks);
+  });
+
+  it("is not read in a hidden group, nor written or taken away, whatever is given", () => {
+    const { T, doc } = start({ h: { visible: false }, k: { visible: false } });
+    expect(idsOf(T.layers(doc))).toEqual(["a", "b", "d", "e", "i"]);
+    const stale = T.layers(start().doc);
+    for (const given of [stale, [], T.layers(doc), withLayer(stale, "c", { text: "C", x: 0.5, y: 1.2 }), withLayer(stale, "f", { text: "F" })]) {
+      const out = T.writeLayers(doc, given, doc);
+      for (const id of ["h", "k"]) expect(placeIn(out, id).node).toBe(placeIn(doc, id).node);
+      expect(idsOf(T.layers(out))).toEqual(idsOf(given).filter((id) => !["c", "f"].includes(id)));
+    }
+  });
+
+  it("no layer is a group, or named as one: one given by its id is nothing, and a new one is named past it", () => {
+    const { T, doc } = start();
+    const layers = T.layers(doc);
+    for (const id of ["g", "h", "k"]) {
+      expect(T.writeLayers(doc, [...layers, text(id)], doc)).toBe(doc);
+      expect(T.writeLayers(doc, [...layers, text(id)], doc, { onBoard: [id] })).toBe(doc);
+    }
+    const named = deepFreeze(gathered(doc, ["a"], createGroup({ id: "legacy-4" })));
+    const out = T.writeLayers(named, [...T.layers(named), text(undefined)], named);
+    expect(idsOf(photoOf(out).children)).toEqual(["legacy-4", "g", "d", "legacy-5"]);
+  });
+
+  it("is the head's own again, moved and moved back, or as it was written before", () => {
+    const { T, doc } = start();
+    for (const id of ["b", "c", "f"]) {
+      const layers = T.layers(doc);
+      const away = T.writeLayers(doc, withLayer(layers, id, { x: 0.44, rotation: 5 }), doc);
+      const back = T.writeLayers(away, cloneLayers(layers), doc);
+      expect(placeIn(back, id).node).toBe(placeIn(doc, id).node);
+      expect(docEquals(back, doc)).toBe(true);
+    }
+  });
+
+  it("the head has in a hidden group is the head's own, shown, once it is gone and written again", () => {
+    const { T, doc: shown } = start();
+    const { doc: head } = start({ h: { visible: false } });
+    const live = deepFreeze(removeNode(head, "h"));
+    const out = T.writeLayers(live, T.layers(shown), head);
+    expect(T.layers(out)).toEqual(T.layers(shown));
+    expect(placeIn(out, "c")).toMatchObject({ groups: [], node: placeIn(head, "c").node });
   });
 });
 

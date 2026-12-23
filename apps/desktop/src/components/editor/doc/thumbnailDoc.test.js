@@ -3,7 +3,7 @@
 // one set of thumbnails is told from another by all of the edit but the template on it.
 
 import { describe, expect, it } from "vitest";
-import { validateDoc } from "../../../../shared/editDocument.mjs";
+import { createGroup, validateDoc } from "../../../../shared/editDocument.mjs";
 import { affine, geometryFromLegacy } from "../../../../shared/editGeometry.mjs";
 import { photoPoint } from "../../../testing/photoPoint";
 import { boardOf, mapAttached, patchBoard, patchPhoto, photoOf } from "./commands";
@@ -11,6 +11,7 @@ import { builtin, framed, openBoard, ownText } from "./testing/boardEdit";
 import { EXIF, envOf } from "./testing/todaysFrame";
 import { resolveArtboard } from "./layout";
 import { adjustmentsFromLegacy } from "./legacy";
+import { gathered, placeIn } from "./nodeTree";
 import { thumbnailBase, thumbnailDepth, thumbnailKey } from "./thumbnailDoc";
 
 const env = envOf(EXIF["Canon R5"]);
@@ -49,6 +50,15 @@ describe("a thumbnail's document", () => {
     expect(before).toHaveLength(8);
     after.forEach((at, i) => expect(at, `corner ${i >> 1}`).toBeCloseTo(before[i], 9));
     expect(photoOf(base).children[0].rotation).toBe(photoOf(doc).children[0].rotation);
+  });
+
+  it("has what is in a group on the photo there too, with the group as it is", () => {
+    const edit = edited();
+    const flat = thumbnailBase(edit.doc, SMALL);
+    const { doc } = edit.run((d) => gathered(gathered(d, ["words"], createGroup({ id: "h" })), ["h"], createGroup({ id: "g", opacity: 50 })));
+    const base = thumbnailBase(doc, SMALL);
+    expect(placeIn(base, "words")).toMatchObject({ groups: ["g", "h"], node: photoOf(flat).children[0] });
+    expect(photoOf(base).children[0]).toMatchObject({ id: "g", opacity: 50 });
   });
 
   it("has the artboard and what is on it as they are", () => {

@@ -269,6 +269,7 @@
     "deleteMessage": "已经用它加过边框的照片不受影响。",
     "templateSaved": "已存为模板",
     "templateSkipped": "{{count}} 个图层只有像素（比如手写贴纸），没有存进模板",
+    "templateOnPhoto": "{{count}} 个图层在照片上，没有存进模板。先「从照片分离」再存就会留下",
     "templateFailed": "模板没能保存",
     "placeLogo": "放进边框",
     "dropLogo": "松开，导入为我的 logo",

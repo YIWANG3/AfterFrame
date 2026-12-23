@@ -14,6 +14,7 @@ import {
   placedOf, removeFrame, replaceOnBoard, restoreAll, restoreElement, setHidden, setMockup, setOverride, unitOf, withCameraPad, withUsedComponents,
 } from "./frameCommands";
 import { resolveArtboard } from "./layout";
+import { gathered, placeIn } from "./nodeTree";
 import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { builtin, framed, openBoard, ownLogo, ownSticker, ownText, userTemplate } from "./testing/boardEdit";
 import { EXIF, SCREEN, envOf, stubbedDocument } from "./testing/todaysFrame";
@@ -816,6 +817,15 @@ describe("hasCameraLogo", () => {
     expect(hasCameraLogo(edit.doc)).toBe(false);
     edit.add(ownLogo());
     expect(hasCameraLogo(edit.doc)).toBe(true);
+    expect(hasCameraLogo(gathered(gathered(edit.doc, ["cam"], createGroup({ id: "h", visible: false })), ["h"], createGroup({ id: "g" })))).toBe(true);
+  });
+
+  it("is one attached to the photo, in a group there too: it goes by the camera there as well", () => {
+    const logo = { id: "cam", type: "image", source: { kind: "brand-logo", logoRef: { variant: "wordmark" }, bind: "driver" }, anchor: { u: 0.5, v: 0.5 }, width: 0.1 };
+    const attach = (node) => addAttached(bare(), { layerId: PHOTO_ID, node });
+    expect(hasCameraLogo(attach(logo))).toBe(true);
+    expect(hasCameraLogo(gathered(attach(logo), ["cam"], createGroup({ id: "g" })))).toBe(true);
+    expect(hasCameraLogo(attach({ ...logo, source: { kind: "personal-logo", key: "me" } }))).toBe(false);
   });
 });
 
@@ -848,6 +858,16 @@ describe("what is the user's own on the artboard", () => {
     const other = text("a", { text: "other" });
     expect(placedOf(replaceOnBoard(doc, other))).toEqual([other, placedOf(doc)[1]]);
     expect(replaceOnBoard(doc, placedOf(doc)[0])).toBe(doc);
+  });
+
+  it("replaceOnBoard puts another in its place in a group too, and none where there is none of its id", () => {
+    const doc = gathered(gathered(withOwn(bare(), "a", "b"), ["b"], createGroup({ id: "h" })), ["h"], createGroup({ id: "g" }));
+    const other = text("b", { text: "other" });
+    const out = replaceOnBoard(doc, other);
+    expect(placeIn(out, "b")).toMatchObject({ node: other, groups: ["g", "h"] });
+    expect(placeIn(out, "a").node).toBe(placeIn(doc, "a").node);
+    expect(replaceOnBoard(doc, placeIn(doc, "b").node)).toBe(doc);
+    for (const id of ["c", "artboard"]) expect(replaceOnBoard(doc, text(id)), id).toBe(doc);
   });
 
   it("is the very same over a turn, a mirror, another camera, margins, a template and none", () => {
