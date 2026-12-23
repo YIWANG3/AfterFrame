@@ -83,3 +83,246 @@ test("a failed write never runs the HEIC decoder twice or leaves a lossless temp
   assert.equal(calls, 1);
   assert.deepEqual(await fs.readdir(path.dirname(opts.source)), ["photo.heic"]);
 });
+
+const { photoSize, validSize } = require("../shared/photoSize.mjs");
+const edge = (px) => ({ mode: "edge", edge: px });
+const box = (width, height) => ({ mode: "box", width, height });
+const percent = (value) => ({ mode: "percent", percent: value });
+
+test("size rules round once from upright pixels, never enlarging or rounding below one", async (t) => {
+  const { file, request, write } = await fixture(t);
+  for (const [i, [width, height, size, w, h]] of [
+    [6000, 4000, edge(2048), 2048, 1365], [4000, 6000, edge(2048), 1365, 2048],
+    [6000, 4000, box(1080, 1350), 1080, 720], [800, 600, edge(1280), 800, 600],
+    [4033, 3025, percent(50), 2017, 1513], [1, 200, percent(10), 1, 20], [50, 50, percent(29), 15, 15],
+  ].entries()) {
+    assert.deepEqual(photoSize({ width, height }, size), { width: w, height: h });
+    const name = i + ".jpg";
+    await sharp({ create: { width, height, channels: 3, background: "#3860aa" } }).jpeg().toFile(file(name));
+    const result = await write(await request(name, { size }));
+    const output = await sharp(result.path).metadata();
+    assert.deepEqual([output.width, output.height], [w, h]);
+  }
+});
+
+test("reject invalid size rules before decoding, including extraneous forms sent over IPC", async (t) => {
+  const { request, write } = await fixture(t);
+  for (const size of [null, {}, { mode: "fill" }, edge(0), edge(-10), edge(Infinity), edge(2 ** 53), edge(2.1),
+    box(1), box("1", 2), percent(0), percent(101), percent(NaN)]) {
+    assert.equal(validSize(size), false);
+    await assert.rejects(write(await request("missing.jpg", { size })), /Invalid photo size/);
+  }
+});
+
+test("fit an upright portrait in a box with its alpha and orientation intact", async (t) => {
+  const { file, request, write, inspectBatch } = await fixture(t);
+  for (const orientation of [6, 8]) {
+    const name = orientation + ".png";
+    await solid("#ff331180").withMetadata({ orientation }).png().toFile(file(name));
+    const [row] = await inspectBatch([file(name)]);
+    assert.deepEqual([row.width, row.height], [24, 40]);
+    for (const format of ["jpeg", "png", "webp"]) {
+      const result = await write(await request(name, { format, size: box(10, 30) }));
+      const output = await sharp(result.path).metadata();
+      assert.deepEqual([output.width, output.height, output.orientation, output.hasAlpha], [10, 17, 1, format !== "jpeg"]);
+    }
+  }
+});
+
+const { fitPhoto } = require("./photoCompression");
+const { limitBytes, validCompression } = require("../shared/photoCompression.mjs");
+const limit = (bytes, floor = 70, shrink = false) => ({ mode: "limit", bytes, floor, shrink });
+const real = path.join(__dirname, "../e2e/fixtures/real-images/0Y1A6707-9.jpg");
+
+test("decimal limits use whole bytes, rejecting invalid combinations at the IPC boundary", async (t) => {
+  assert.equal(limitBytes("500", "KB"), 500000);
+  assert.equal(limitBytes(".5000019", "MB"), 500001);
+  assert.equal(limitBytes("1.001", "KB"), 1001);
+  for (const text of ["", "-2", "0", "1e5", "Infinity", ".0001", "9007199254741"]) assert.equal(limitBytes(text, "KB"), null);
+  assert.equal(validCompression("png", limit(500)), false);
+  assert.equal(validCompression("jpeg", { mode: "quality", quality: 80, optimize: true }), false);
+  assert.equal(validCompression("png", { mode: "png", optimize: true, quality: 80 }), false);
+  const { request, write } = await fixture(t);
+  for (const compression of [limit(0), limit(5, 101), limit(5, 55, 1), { mode: "png", optimize: true }, { mode: "quality", quality: 1.2 }]) {
+    await assert.rejects(write(await request("bad.jpg", { compression })), /compression/);
+  }
+});
+
+test("search trusts actual bytes at the boundary and honours the floor, size and cancellation limits", async () => {
+  const original = { width: 2000, height: 1250 };
+  const run = (render, compression = limit(500000), cancelled = () => false) =>
+    fitPhoto({ original, target: original, compression, render, cancelled });
+  for (const bytes of [499999, 500000, 500001]) {
+    const result = await run(() => Buffer.alloc(bytes));
+    assert.equal(result.bytes, bytes);
+    assert.equal(result.problem, bytes <= 500000 ? undefined : "limit");
+    if (result.problem) assert.equal(result.data, undefined);
+  }
+  const tried = [];
+  const result = await run((dim, q) => {
+    tried.push(q);
+    return Buffer.alloc(q === 85 || q <= 80 ? 499 : 501);
+  }, limit(500, 70));
+  assert.equal(result.quality, 85);
+  assert.equal(result.data.length, 499);
+  assert.ok(tried.length <= 9 && Math.min(...tried) >= 70);
+  const edges = [];
+  const miss = await run((dim) => {
+    edges.push(dim.width);
+    return Buffer.alloc(501);
+  }, limit(500, 1, true));
+  assert.equal(miss.problem, "limit");
+  assert.equal(edges.at(-1), 320);
+  assert.equal(new Set(edges).size, 4);
+  assert.ok(edges.length <= 36);
+  let encodes = 0;
+  const cancelled = await run(() => { encodes++; return Buffer.alloc(501); }, limit(500), () => encodes > 0);
+  assert.deepEqual(cancelled, { problem: "cancelled" });
+  assert.equal(encodes, 1);
+});
+
+test("a copy must match the request, and the cap includes all metadata on the final file", async (t) => {
+  const { file, request, write } = await fixture(t);
+  const source = file("input.jpg");
+  await sharp(real).resize(680).withMetadata().withExifMerge({ IFD0: { Artist: "Test Author" } }).jpeg({ quality: 93 }).toFile(source);
+  const before = await fs.readFile(source);
+  const copy = await write(await request("input.jpg", { compression: limit(before.length) }));
+  assert.equal(copy.copied, true);
+  assert.deepEqual(await fs.readFile(copy.path), before);
+  const fixed = await write(await request("input.jpg", { compression: { mode: "quality", quality: 50 } }));
+  assert.ok(fixed.bytes < before.length);
+  const options = await request("input.jpg", { format: "webp", size: edge(350) });
+  const q100 = await write({ ...options, compression: { mode: "quality", quality: 100 } });
+  const exact = await write({ ...options, compression: limit(q100.bytes, 100) });
+  assert.equal(exact.bytes, q100.bytes);
+  assert.equal(exact.width, 350);
+  assert.deepEqual((await sharp(exact.path).metadata()).format, "webp");
+  const miss = await write({ ...options, compression: limit(q100.bytes - 1, 100) });
+  assert.equal(miss.problem, "limit");
+  assert.equal(miss.bytes, q100.bytes);
+  assert.equal(miss.path, undefined);
+  const minimum = await write(await request("input.jpg", { size: edge(320), quality: 50 }));
+  assert.ok(minimum.bytes < fixed.bytes);
+  const smaller = await write(await request("input.jpg", { compression: limit(minimum.bytes, 50, true) }));
+  assert.ok(smaller.path && smaller.width < 680 && smaller.bytes <= minimum.bytes);
+  assert.deepEqual(await fs.readFile(source), before);
+});
+
+test("PNG optimization keeps transparent RGB, alpha and the profile and never increases file size", async (t) => {
+  const { file, request, write } = await fixture(t);
+  const source = file("alpha.png");
+  const samples = Buffer.from([72, 16, 185, 0, 15, 228, 63, 128, 39, 35, 185, 255]);
+  await sharp(Buffer.concat(Array(4096).fill(samples)), { raw: { width: 192, height: 64, channels: 4 } })
+    .withMetadata().png({ compressionLevel: 0 }).toFile(source);
+  const compression = { mode: "png", optimize: true };
+  const output = await write(await request("alpha.png", { format: "png", compression }));
+  assert.ok(output.bytes < (await fs.stat(source)).size);
+  const a = sharp(source);
+  const b = sharp(output.path);
+  assert.deepEqual((await a.metadata()).icc, (await b.metadata()).icc);
+  assert.deepEqual(await a.raw().toBuffer(), await b.raw().toBuffer());
+  const again = await write(await request(path.basename(output.path), { format: "png", compression }));
+  assert.ok(again.bytes <= output.bytes);
+});
+
+test("cancelling the active export prevents publishing even the first candidate", async (t) => {
+  const { file, request, write, cancel } = await fixture(t, {
+    encodeCopy: async (...args) => {
+      const pipeline = await encodeCopy(...args);
+      cancel("test");
+      return pipeline;
+    },
+  });
+  await solid("#dd6611").png().toFile(file("cancel.png"));
+  const opts = await request("cancel.png", { id: "test", compression: limit(1000) });
+  assert.deepEqual(await write(opts), { problem: "cancelled" });
+  assert.deepEqual(await fs.readdir(opts.folder), ["cancel.png"]);
+});
+
+test("the one preview is the delivered buffer for all three formats, with no staging in the destination", async (t) => {
+  let encodes = 0;
+  const { file, request, preview, write } = await fixture(t, {
+    encodeCopy: (...args) => { encodes++; return encodeCopy(...args); },
+  });
+  await solid("#ff331180").png().toFile(file("sample.png"));
+  const folder = file("delivery");
+  await fs.mkdir(folder);
+  for (const format of ["jpeg", "webp", "png"]) {
+    const options = await request("sample.png", { format, id: "show-" + format });
+    const sample = await preview(options, 1);
+    assert.equal(sample.before.bytes, (await fs.stat(file("sample.png"))).size);
+    assert.equal(sample.after.bytes, sample.after.data.length);
+    assert.equal((await sharp(sample.after.data).metadata()).hasAlpha, format !== "jpeg");
+    const calls = encodes;
+    const pathOut = file("delivery/sample." + (format === "jpeg" ? "jpg" : format));
+    await assert.rejects(fs.stat(pathOut), { code: "ENOENT" });
+    const saved = await write({ ...options, folder, id: "save", previewId: options.id }, 1);
+    assert.equal(saved.path, pathOut);
+    assert.deepEqual(await fs.readFile(saved.path), sample.after.data);
+    assert.equal(encodes, calls);
+  }
+  assert.equal(encodes, 3);
+});
+
+test("different settings, windows, libraries, cancellation and a replaced original invalidate the sample", async (t) => {
+  let encodes = 0;
+  let catalog = "one";
+  const { file, request, preview, write, cancel, clearPreview, isCurrent } = await fixture(t, {
+    getCatalogState: () => ({ currentCatalogPath: catalog }),
+    encodeCopy: (...args) => { encodes++; return encodeCopy(...args); },
+  });
+  await solid("#4499ff").png().toFile(file("a.png"));
+  const options = await request("a.png", { id: "sample" });
+  const save = { ...options, id: "write", previewId: options.id };
+  for (const [change, owner, extra] of [
+    [() => {}, 2, {}], [() => {}, 1, { quality: 36 }], [() => cancel("sample"), 1, {}],
+    [() => clearPreview(1), 1, {}], [() => { catalog = "two"; }, 1, {}],
+  ]) {
+    await preview(options, 1);
+    const count = encodes;
+    change();
+    assert.ok((await write({ ...save, ...extra }, owner)).path);
+    assert.equal(encodes, count + 1);
+  }
+  await preview(options, 1);
+  const before = await fs.readFile(file("a.png"));
+  assert.equal(await isCurrent("sample", 1), true);
+  assert.equal(await isCurrent("sample", 2), false);
+  await fs.writeFile(file("other.png"), before);
+  await fs.rename(file("other.png"), file("a.png"));
+  assert.equal(await isCurrent("sample", 1), false);
+  assert.deepEqual(await write(save, 1), { problem: "changed" });
+});
+
+test("a superseded preview never wins and a failed size limit stays preview-only", async (t) => {
+  let encodes = 0;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  const { file, request, preview, write } = await fixture(t, {
+    encodeCopy: async (...args) => {
+      if (++encodes === 1) { started(); await held; }
+      return encodeCopy(...args);
+    },
+  });
+  await solid("#112233").png().toFile(file("a.png"));
+  const options = await request("a.png");
+  const first = preview({ ...options, id: "old", quality: 30 });
+  await entered;
+  const middle = preview({ ...options, id: "middle", quality: 90 });
+  const latest = preview({ ...options, id: "latest", quality: 77 });
+  release();
+  assert.equal((await first).problem, "cancelled");
+  assert.equal((await middle).problem, "cancelled");
+  assert.equal((await latest).after.quality, 77);
+  assert.equal(encodes, 2);
+  const capped = { ...options, compression: limit(1) };
+  const miss = await preview({ ...capped, id: "over" });
+  assert.equal(miss.after.problem, "limit");
+  assert.equal(miss.after.data.length, miss.after.bytes);
+  const refused = await write({ ...capped, previewId: "over" });
+  assert.equal(refused.problem, "limit");
+  assert.equal(refused.data, undefined);
+  assert.deepEqual(await fs.readdir(options.folder), ["a.png"]);
+});

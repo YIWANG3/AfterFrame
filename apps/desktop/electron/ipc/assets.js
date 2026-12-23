@@ -20,7 +20,21 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     transcodeImage: commands.transcodeImage, encodeCopy: (...args) => services.saveFile.encodeCopy(...args),
   });
   ipcMain.handle("workspace:inspect-photo-export", (_event, sources) => photos.inspectBatch(sources));
-  ipcMain.handle("workspace:export-photo-copy", (_event, options) => photos.write(options));
+  ipcMain.handle("workspace:measure-photo-export", (_event, options) => photos.measure(options));
+  const windows = new WeakSet();
+  ipcMain.handle("workspace:preview-photo-export", ({ sender }, options) => {
+    const owner = sender.id;
+    if (!windows.has(sender)) {
+      windows.add(sender);
+      sender.once("destroyed", () => photos.clearPreview(owner));
+      sender.on("render-process-gone", () => photos.clearPreview(owner));
+      sender.on("did-start-loading", () => photos.clearPreview(owner));
+    }
+    return photos.preview(options, owner);
+  });
+  ipcMain.handle("workspace:export-photo-copy", ({ sender }, options) => photos.write(options, sender.id));
+  ipcMain.handle("workspace:is-photo-preview-current", ({ sender }, id) => photos.isCurrent(id, sender.id));
+  ipcMain.handle("workspace:cancel-photo-export", (_event, id) => photos.cancel(id));
   const exporter = collectionExporter({
     getCatalogState, commands, rawEditSource, processAndSave: (opts) => services.saveFile.processAndSave(opts),
   });
@@ -252,6 +266,7 @@ function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, n
     files: payload?.permanent ? payload?.files : null,
     trashItem: (file) => shell.trashItem(file),
   }));
+  return { clearPhotoPreview: () => photos.clearPreview() };
 }
 
 module.exports = { register };
