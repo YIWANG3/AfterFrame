@@ -154,6 +154,30 @@
     "more": "显示更多"
   },
   "exportPhotos": {
+    "preview": {
+      "title": "照片预览",
+      "open": "试一张",
+      "hide": "收起预览",
+      "previous": "上一张",
+      "next": "下一张",
+      "original": "原图",
+      "output": "成品",
+      "showOriginal": "查看原图",
+      "showOutput": "查看成品",
+      "fit": "适合窗口",
+      "pan": "按成品的 100% 显示。拖动或按方向键可同步查看两张图的同一区域。",
+      "single": "尺寸和大小仅代表当前照片。",
+      "over": "仅供预览，本张超过上限。",
+      "fits": "本张符合大小限制。",
+      "invalid": "请先检查导出设置。",
+      "loading": "正在生成预览…",
+      "failed": "无法预览此照片，请尝试其他照片。",
+      "error": {
+        "changed": "原件已更改，请重新打开导出窗口。",
+        "missing": "原件缺失或离线。",
+        "previewLarge": "此照片过大，无法在内存中对比。仍可正常导出。"
+      }
+    },
     "compress": {
       "label": "压缩",
       "fixed": "固定质量",
