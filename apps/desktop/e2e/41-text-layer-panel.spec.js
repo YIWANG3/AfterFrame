@@ -341,6 +341,18 @@ test("a press on another text closes the font dropdown: the font looked at stays
   await expect(search).toHaveCount(0);
   await expect.poll(async () => (await layerById(other)).fontFamily).toBe(fontFamily);
   expect((await state()).selectedIds).toEqual([other]);
+
+  // And it is of that text alone: closed once another is selected with no press, from the keyboard.
+  await ctx.window.getByTestId("font-select").click();
+  await search.fill("Playfair");
+  await search.press("ArrowDown");
+  await expect.poll(async () => (await layerById(other)).fontFamily).toContain("Playfair");
+  await ctx.window.evaluate((x) => window.__afterframeTest.selectLayers([x]), first);
+  await expect(search).toHaveCount(0);
+  await ctx.window.keyboard.press("Escape");
+  await expect.poll(async () => (await state()).selectedIds).toEqual([]);
+  expect((await layerById(first)).fontFamily).toBe(looked);
+
   await ctx.window.evaluate((x) => window.__afterframeTest.deleteLayer(x), other);
   await expect.poll(() => layerById(other)).toBeUndefined();
 });
