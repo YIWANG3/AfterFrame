@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
+import { createGroup, createShapeLayer, deepFreeze, docEquals, validateDoc } from "../../../../shared/editDocument.mjs";
 import { BASE_STATE } from "../state/editorStateModel";
 import { createDefaultLayer, createStickerLayer } from "../textState";
-import { boardOf, featherOf, patchFeather, photoOf, setNodeFields } from "./commands";
+import { addAttached, boardOf, featherOf, patchFeather, photoOf, setNodeFields } from "./commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./components";
 import { createEditHistory } from "./editHistory";
 import { frameOf, placedOf, removeFrame, setHidden } from "./frameCommands";
 import {
-  canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+  canRename, deleteNodes, deletesOf, hidesOf, kindOf, locksOf, moveSiblings, orderSiblings, renameNode, setLocked, setOpacity, setShown, stepSiblings,
+  toggleLocked, toggleShown,
 } from "./layerCommands";
+import { childrenOf, gathered, placeIn, withChildren } from "./nodeTree";
 import { EXIF, envOf, savedTemplate } from "./testing/todaysFrame";
 
 const ENV = { ...envOf(EXIF["Canon R5"]), version: 1 };
@@ -37,12 +39,31 @@ const nodeIn = (doc, id) => [...photoOf(doc).children, ...boardOf(doc).children]
 const sound = (doc) => expect(validateDoc(doc)).toEqual([]);
 const NONE = ["photo", "artboard", "nothing", "frame/nothing/"];
 
+// The same with groups: on the photo `g1` with `a` and `g2` (`s`) in it, under `b`; on the
+// artboard `g3` with `own` and `mine` in it, over the template's instance.
+function groupedDoc(options) {
+  const inGroup = (doc, ids, id, more) => gathered(doc, ids, createGroup({ id, ...more }));
+  let doc = inGroup(docOf(options), ["s"], "g2");
+  doc = inGroup(inGroup(doc, ["a", "g2"], "g1"), ["own", "mine"], "g3");
+  sound(doc);
+  return deepFreeze(doc);
+}
+const childIds = (doc, parentId) => idsOf(childrenOf(doc, parentId));
+const nodeAt = (doc, id) => placeIn(doc, id).node;
+
 describe("kindOf", () => {
   it("names what each row is of", () => {
     const doc = docOf();
     const kinds = ["artboard", "photo", "a", "s", "frame", "frame/model", "own", "nope"].map((id) => kindOf(doc, id));
     expect(kinds).toEqual(["artboard", "photo", "attached", "attached", "instance", "element", "placed", null]);
     expect(kindOf(docOf({ template: null }), "frame/model")).toBe(null);
+  });
+
+  it("names what is in groups by the side it is on, and a group on either", () => {
+    const doc = groupedDoc();
+    expect(["a", "s", "b", "own", "mine", "g1", "g2", "g3", "frame"].map((id) => kindOf(doc, id))).toEqual([
+      "attached", "attached", "attached", "placed", "placed", "group", "group", "group", "instance",
+    ]);
   });
 
   it("an element is one its template has, the app's or the user's", () => {
@@ -87,6 +108,18 @@ describe.each([
     const back = command(out, ["frame/lens", "frame/model"], unset);
     expect(Object.keys(frameOf(back).overrides)).toEqual(Object.keys(frameOf(doc).overrides));
     expect(docEquals(back, doc)).toBe(true);
+  });
+
+  it("of a group is the group's: what is in it keeps its own", () => {
+    const doc = groupedDoc();
+    for (const id of ["g1", "g2", "g3", "s", "mine"]) {
+      const out = command(doc, [id], set);
+      expect(nodeAt(out, id)[field]).toBe(set);
+      for (const other of ["a", "g1", "g2", "g3", "s", "own", "mine"].filter((it) => it !== id)) expect(nodeAt(out, other)[field]).toBe(unset);
+      sound(out);
+      expect(docEquals(command(out, [id], unset), doc)).toBe(true);
+    }
+    expect(command(doc, ["g1", "g3"], unset)).toBe(doc);
   });
 
   it("with its instance an element has no say of its own, whichever comes first", () => {
@@ -146,6 +179,13 @@ describe("toggleShown, toggleLocked", () => {
     expect(hidesOf(doc, ["frame/lens"])).toBe(false);
   });
 
+  it("of a group go by the group, not by what is in it", () => {
+    const doc = setLocked(setShown(groupedDoc(), ["a"], false), ["a"], true);
+    expect([hidesOf(doc, ["g1"]), locksOf(doc, ["g1"]), hidesOf(doc, ["a"]), locksOf(doc, ["a"])]).toEqual([true, true, false, false]);
+    expect(nodeAt(toggleShown(doc, ["g1"]), "g1").visible).toBe(false);
+    expect(nodeAt(toggleLocked(doc, ["g1"]), "a")).toBe(nodeAt(doc, "a"));
+  });
+
   it("of the photo and the artboard are nothing: they skip them among others", () => {
     const doc = docOf();
     for (const toggle of [toggleShown, toggleLocked]) expect(toggle(doc, ["photo", "artboard", "nothing"])).toBe(doc);
@@ -155,10 +195,49 @@ describe("toggleShown, toggleLocked", () => {
   });
 });
 
+describe("setOpacity", () => {
+  it("of a layer and a group is its own, of an element its override's", () => {
+    const doc = groupedDoc();
+    const out = setOpacity(doc, ["a", "g1", "mine", "g3", "frame/model"], 40);
+    expect(["a", "g1", "mine", "g3"].map((id) => nodeAt(out, id).opacity)).toEqual([40, 40, 40, 40]);
+    expect(frameOf(out).overrides.model).toEqual({ opacity: 40 });
+    // What else is in a group is seen through with it, and stays as it is.
+    for (const id of ["s", "g2", "own", "b"]) expect(nodeAt(out, id).opacity).toBe(100);
+    sound(out);
+    expect(setOpacity(out, ["a", "g1", "mine", "g3", "frame/model"], 40)).toBe(out);
+  });
+
+  it("of a wash, of what is hidden or locked, and of an element chosen with its instance", () => {
+    const wash = createShapeLayer({ id: "w", mode: "solid", color: "#000000", gradient: null, edge: "bottom", coverage: 1 });
+    const doc = setLocked(setShown(addAttached(docOf(), { layerId: "photo", node: wash }), ["a"], false), ["b"], true);
+    const out = setOpacity(doc, ["w", "a", "b", "frame", "frame/lens"], 0);
+    expect(["w", "a", "b"].map((id) => nodeAt(out, id).opacity)).toEqual([0, 0, 0]);
+    expect([frameOf(out).opacity, frameOf(out).overrides.lens]).toEqual([frameOf(doc).opacity, { opacity: 0 }]);
+    sound(out);
+  });
+
+  it("is a whole percent at least where it is more than none", () => {
+    const doc = groupedDoc();
+    expect([0.5, 0.001, 1, 1.5, 99.9].map((value) => nodeAt(setOpacity(doc, ["g1"], value), "g1").opacity)).toEqual([1, 1, 1, 1.5, 99.9]);
+  });
+
+  it("of the photo, the artboard, the instance, and what is not there, is nothing", () => {
+    const doc = docOf();
+    expect(setOpacity(doc, [...NONE, "frame"], 40)).toBe(doc);
+    expect(setOpacity(doc, ["a", "own"], 100)).toBe(doc);
+    for (const value of [-1, 101, Number.NaN, "40", null]) expect(() => setOpacity(doc, ["a"], value)).toThrow(RangeError);
+  });
+});
+
 describe("canRename, deletesOf", () => {
   it("the photo and every node can be named, not an element or the artboard", () => {
     const doc = docOf();
     expect(["photo", "a", "own", "frame", "frame/model", "artboard", "nothing"].map((id) => canRename(doc, id))).toEqual([true, true, true, true, false, false, false]);
+  });
+
+  it("a group can be named and deleted, and what is in it", () => {
+    const doc = groupedDoc();
+    for (const id of ["g1", "g2", "s", "g3", "mine"]) expect([canRename(doc, id), deletesOf(doc, [id])]).toEqual([true, true]);
   });
 
   it("a Delete takes something away where one of them is a node or an element", () => {
@@ -178,6 +257,17 @@ describe("renameNode", () => {
       for (const none of ["", "   ", null, undefined]) expect(docEquals(renameNode(out, id, none), doc)).toBe(true);
     }
     expect(renameNode(doc, "a", "")).toBe(doc);
+  });
+
+  it("names a group, and what is in one", () => {
+    const doc = groupedDoc();
+    for (const id of ["g1", "g2", "a", "g3", "own"]) {
+      const out = renameNode(doc, id, " Title ");
+      expect(nodeAt(out, id).name).toBe("Title");
+      sound(out);
+      for (const none of ["", "  ", null]) expect(docEquals(renameNode(out, id, none), doc)).toBe(true);
+    }
+    expect(renameNode(doc, "g1", " ")).toBe(doc);
   });
 
   it("not an element, the artboard, or what is not there", () => {
@@ -211,9 +301,59 @@ describe("orderSiblings", () => {
     }
   });
 
+  it("what is in a group, on either side", () => {
+    const doc = groupedDoc();
+    expect(childIds(orderSiblings(doc, "g1", ["g2", "a"]), "g1")).toEqual(["g2", "a"]);
+    expect(childIds(orderSiblings(doc, "g3", ["mine", "own"]), "g3")).toEqual(["mine", "own"]);
+    expect(orderSiblings(doc, "g1", ["a", "g2"])).toBe(doc);
+    for (const ids of [["a"], ["a", "s"], ["a", "g2", "b"]]) expect(() => orderSiblings(doc, "g1", ids)).toThrow(RangeError);
+  });
+
   it("not a template's elements, which are in its order", () => {
     const doc = docOf();
     expect(orderSiblings(doc, "frame", ["frame/lens", "frame/model"])).toBe(doc);
+  });
+});
+
+describe("moveSiblings", () => {
+  const moved = (doc, ids, parentId, above) => {
+    const out = moveSiblings(doc, ids, { parentId, above });
+    sound(out);
+    return childIds(out, parentId);
+  };
+
+  it("puts them right over one of the others, in the order they are drawn, or under them all", () => {
+    const doc = docOf();
+    expect(moved(doc, ["b", "a"], "photo", "s")).toEqual(["s", "a", "b"]);
+    expect(moved(doc, ["a"], "photo", "s")).toEqual(["s", "a", "b"]);
+    expect(moved(doc, ["b"], "photo", null)).toEqual(["b", "a", "s"]);
+    expect(moved(doc, ["mine"], "artboard", "frame")).toEqual(["photo", "frame", "mine", "own"]);
+    // Under them all on the artboard is over its photo.
+    for (const under of [null, "photo"]) expect(moved(doc, ["mine", "own"], "artboard", under)).toEqual(["photo", "own", "mine", "frame"]);
+  });
+
+  it("over one that moves itself is over the next under it that does not", () => {
+    const doc = docOf();
+    expect(moved(doc, ["a", "b"], "photo", "b")).toEqual(["s", "a", "b"]);
+    expect(moved(doc, ["a", "s"], "photo", "s")).toEqual(["a", "s", "b"]);
+    expect(moveSiblings(doc, ["a", "s"], { parentId: "photo", above: "s" })).toBe(doc);
+  });
+
+  it("in a group, and a group among the others", () => {
+    const doc = groupedDoc();
+    expect(moved(doc, ["a"], "g1", "g2")).toEqual(["g2", "a"]);
+    expect(moved(doc, ["mine"], "g3", null)).toEqual(["mine", "own"]);
+    expect(moved(doc, ["g1"], "photo", "b")).toEqual(["b", "g1"]);
+    expect(moved(doc, ["g3"], "artboard", null)).toEqual(["photo", "g3", "frame"]);
+  });
+
+  it("only what is in it: nothing comes in or leaves, and where there is no such place nothing moves", () => {
+    const doc = groupedDoc();
+    for (const [ids, to] of [
+      [["b"], { parentId: "g1", above: "a" }], [["a"], { parentId: "photo", above: "b" }], [["a"], { parentId: "g1", above: "b" }],
+      [["photo"], { parentId: "artboard", above: "g3" }], [["frame/lens"], { parentId: "frame", above: null }], [["a"], { parentId: "nothing", above: null }],
+      [["g2"], { parentId: "g1", above: "a" }], [[], { parentId: "photo", above: null }],
+    ]) expect(moveSiblings(doc, ids, to)).toBe(doc);
   });
 });
 
@@ -243,6 +383,19 @@ describe("stepSiblings", () => {
     const both = stepSiblings(doc, ["a", "own"], 1);
     expect([attachedIds(both), boardIds(both)]).toEqual([["s", "a", "b"], ["photo", "frame", "mine", "own"]]);
     sound(both);
+  });
+
+  it("a group among the others, and what is in one among what is in it: it does not leave it", () => {
+    const doc = groupedDoc();
+    expect(childIds(stepSiblings(doc, ["g1"], 1), "photo")).toEqual(["b", "g1"]);
+    expect(childIds(stepSiblings(doc, ["g3"], -1), "artboard")).toEqual(["photo", "g3", "frame"]);
+    expect(childIds(stepSiblings(doc, ["a"], 1), "g1")).toEqual(["g2", "a"]);
+    const both = stepSiblings(doc, ["a", "mine"], 1);
+    expect([childIds(both, "g1"), childIds(both, "g3")]).toEqual([["g2", "a"], ["own", "mine"]]);
+    sound(both);
+    for (const [id, by] of [["a", -1], ["g2", 1], ["s", 1], ["s", -1], ["mine", 1], ["own", -1], ["g1", -1], ["g3", 1]]) {
+      expect(stepSiblings(doc, [id], by)).toBe(doc);
+    }
   });
 
   it("not the photo, the artboard, an element, or what is not there", () => {
@@ -286,6 +439,37 @@ describe("deleteNodes", () => {
     const doc = docOf();
     expect(deleteNodes(doc, NONE)).toBe(doc);
     expect(deleteNodes(doc, [])).toBe(doc);
+  });
+
+  it("takes away a group with what is in it, and one that is left with nothing", () => {
+    const doc = groupedDoc();
+    const without = (ids) => {
+      const out = deleteNodes(doc, ids);
+      sound(out);
+      return out;
+    };
+    expect(childIds(without(["g1"]), "photo")).toEqual(["b"]);
+    expect(childIds(without(["g3"]), "artboard")).toEqual(["photo", "frame"]);
+    expect(childIds(without(["s"]), "g1")).toEqual(["a"]);
+    // The ones around it go too, once there is nothing else in them.
+    expect(childIds(without(["s", "a"]), "photo")).toEqual(["b"]);
+    expect(childIds(without(["mine", "own"]), "artboard")).toEqual(["photo", "frame"]);
+    // One in a group that goes as well is not looked for after it.
+    expect(docEquals(without(["s", "g1", "a"]), without(["g1"]))).toBe(true);
+    expect(childIds(without(["frame", "own"]), "g3")).toEqual(["mine"]);
+  });
+
+  it("leaves a group that had nothing in it", () => {
+    const doc = deepFreeze(withChildren(groupedDoc(), "g2", []));
+    expect(childIds(deleteNodes(doc, ["b"]), "g1")).toEqual(["a", "g2"]);
+    expect(childIds(deleteNodes(doc, ["a"]), "g1")).toEqual(["g2"]);
+    expect(childIds(deleteNodes(doc, ["g2"]), "g1")).toEqual(["a"]);
+  });
+
+  it("takes the depth mask with the last layer behind the subject, in a group too", () => {
+    const doc = groupedDoc();
+    for (const ids of [["s"], ["g2"], ["b"], ["g3"]]) expect(photoOf(deleteNodes(doc, ids)).masks).toBe(photoOf(doc).masks);
+    for (const ids of [["a"], ["g1"]]) expect(photoOf(deleteNodes(doc, ids)).masks).toEqual([]);
   });
 
   it("takes the depth mask with the last layer behind the subject, but not a softness that was set", () => {
