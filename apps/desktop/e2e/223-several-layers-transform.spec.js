@@ -5,7 +5,8 @@
 // all of it snap to what stays, never to one another. What the user put on the artboard and
 // drags wholly onto the photo is the photo's from then on. One box about all of it, with a
 // handle at each corner and one to turn it, scales it from the corner across and turns it round
-// its middle, strokes and shadows and all, and the file has it as the stage does.
+// its middle, strokes and shadows and all, and the file has it as the stage does. The panels
+// line them up and make them as opaque, a group as one of them.
 //
 // A group is put in by loadDocument, as the user's ⌘G would make it.
 
@@ -14,7 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { test, expect } = require("@playwright/test");
-const { launchApp, atCiWindow, closeApp, openEditorOn, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
+const { launchApp, atCiWindow, closeApp, openEditorOn, openTool, closeEditor, dismissToasts, expectSoundDocument } = require("./helpers/app");
 
 // libvips keeps the files it read open; Windows can't replace an open file.
 sharp.cache(false);
@@ -633,6 +634,114 @@ test("turned by its handle all of it goes round the middle of the box, as far as
   for (const [id, got] of [["a", red], ["b", blue]]) expectBox(got, await boxOf(id), `${id}, in the file as on the stage`, 1.5);
   await step(() => press("ControlOrMeta+z"), -1);
   expect(await nodesNow()).toEqual(was);
+});
+
+// ── Lined up, and seen through ───────────────────────────────────────────────
+
+const alignBy = (how) => window().locator(`[data-align="${how}"]`).click();
+const edgesOf = (box) => ({ left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height });
+
+// Two layers by themselves are 162's.
+test("a group is lined up as one, by the edges of what is seen of it, what is locked or hidden in it too; three are spread with the same gap between them", async () => {
+  await open();
+  await put(square("a", "red", { x: 0.45, y: 0.2 }), square("b", "red", { x: 0.6, y: 0.35 }), square("c", "red", { x: 0.3, y: 0.3 }), words("t", { x: 0.3, y: 0.6 }), square("wide", "blue", { x: 0.85, y: 0.8, scale: 0.16 }));
+  await grouped("g", ["a", "b", "c"]);
+  const from = await placesOf(["a", "b", "c", "t", "wide"]);
+  await edited((doc) => {
+    const [, b, c] = photoIn(doc).children.find((node) => node.id === "g").children;
+    b.locked = true;
+    c.visible = false;
+  });
+  await call("selectLayers", ["g", "t"]);
+  const [seen, t] = [edgesOf(await boxRound(["a", "b"])), edgesOf(await boxOf("t"))];
+  expect(seen.left - t.left, "the text is to the left of it").toBeGreaterThan(40);
+  await step(() => alignBy("left"));
+  expect(Math.abs(edgesOf(await boxRound(["a", "b"])).left - t.left), "their left edges").toBeLessThan(SAME_PX);
+  // All of it by the same way, what is hidden as well.
+  await edited((doc) => { photoIn(doc).children.find((node) => node.id === "g").children[2].visible = true; });
+  const way = wayOf(from, await placesOf(["a", "b", "c", "t", "wide"]));
+  for (const id of ["a", "b", "c"]) expectWay(way[id], [t.left - seen.left, 0], id);
+  for (const id of ["t", "wide"]) expectWay(way[id], [0, 0], id);
+  await step(() => press("ControlOrMeta+z"), -1);
+  await step(() => press("ControlOrMeta+z"), -1);
+
+  await call("selectLayers", ["g", "t", "wide"]);
+  const last = edgesOf(await boxOf("wide"));
+  await step(() => alignBy("distributeV"));
+  const [g, text, wide] = [edgesOf(await boxRound(["a", "b"])), edgesOf(await boxOf("t")), edgesOf(await boxOf("wide"))];
+  expect(text.top - g.bottom, "a gap").toBeGreaterThan(20);
+  expect(Math.abs((text.top - g.bottom) - (wide.top - text.bottom)), "and the other").toBeLessThan(SAME_PX);
+  expectWay([g.top, wide.top], [seen.top, last.top], "the ones at the ends stay");
+});
+
+test("lined up with what is in the margin, one on the photo is the artboard's from then on; one on the artboard lined up onto the photo stays the artboard's", async () => {
+  await open();
+  await withMargin();
+  await put(square("on", "red", { x: 0.3, y: 0.7 }), own(square("own", "blue", { x: 0.6, y: 1.2, scale: 0.12 })));
+  await call("selectLayers", ["on", "own"]);
+  const from = await placesOf(["on", "own"]);
+  await step(() => alignBy("top"));
+  let nodes = await nodesNow();
+  expect([nodes.on.side, nodes.own.side]).toEqual(["photo", "board"]);
+  expect(Math.abs((await boxOf("own")).y - (await boxOf("on")).y), "their upper edges").toBeLessThan(SAME_PX);
+  await step(() => press("ControlOrMeta+z"), -1);
+
+  await step(() => alignBy("bottom"));
+  nodes = await nodesNow();
+  expect([nodes.on.side, nodes.own.side]).toEqual(["board", "board"]);
+  const [on, below] = [edgesOf(await boxOf("on")), edgesOf(await boxOf("own"))];
+  expect(Math.abs(on.bottom - below.bottom), "their lower edges").toBeLessThan(SAME_PX);
+  await step(() => press("ControlOrMeta+z"), -1);
+  expect((await nodesNow()).on.side).toBe("photo");
+  const way = wayOf(from, await placesOf(["on", "own"]));
+  for (const id of ["on", "own"]) expectWay(way[id], [0, 0], `${id}, undone`);
+});
+
+// Of layers by themselves, in Text, Frame and Properties, it is 162's.
+test("a group is as opaque as it is set to with what is selected beside it, locked or not, what is in it as it was; no panel has anything of one layer for it, by itself or with a text", async () => {
+  await open();
+  await put(square("a", "red", { x: 0.25, y: 0.3 }), square("b", "red", { x: 0.35, y: 0.3 }), square("c", "blue", { x: 0.6, y: 0.6 }), words("t", { x: 0.5, y: 0.8 }));
+  await grouped("g", ["a", "b"], { opacity: 60 });
+  await edited((doc) => { Object.assign(photoIn(doc).children.find((node) => node.id === "c"), { locked: true, opacity: 30 }); });
+  const field = () => window().getByTestId("selection-opacity-input");
+  const opacities = async () => { const { g, a, b, c, t } = await nodesNow(); return [g, a, b, c, t].map(({ opacity }) => opacity); };
+  await call("selectLayers", ["g", "c"]);
+  await expect(field()).toHaveValue("");
+  await expect(field()).toHaveAttribute("placeholder", "Mixed");
+  await step(async () => {
+    await field().fill("50");
+    await field().press("Enter");
+  });
+  await expect(field()).toHaveValue("50");
+  expect(await opacities()).toEqual([50, 100, 100, 50, 100]);
+  // Half of it, half of the grey under it: in the file, and in what the stage draws.
+  const file = path.join(tmp, `${saves += 1}.png`);
+  await call("saveAs", file);
+  await dismissToasts(window());
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (const [[x, y], colour] of [[[0.25, 0.3], [255, 0, 0]], [[0.35, 0.3], [255, 0, 0]], [[0.6, 0.6], [0, 0, 255]]]) {
+    const at = (Math.floor(y * info.height) * info.width + Math.floor(x * info.width)) * 3;
+    const pixel = [...data.subarray(at, at + 3)];
+    expect(pixel.every((v, i) => Math.abs(v - (colour[i] + GREY[i]) / 2) < 6), `${pixel}`).toBe(true);
+  }
+  await step(() => press("ControlOrMeta+z"), -1);
+  expect(await opacities()).toEqual([60, 100, 100, 30, 100]);
+
+  // Nothing of one layer: it would be of one in the group, or of the text beside it, alone.
+  const ofOne = () => window().locator("[data-editor-section='Font'], [data-editor-section='Content']");
+  for (const tool of ["text", "frame", "inspect"]) {
+    await openTool(window(), tool);
+    await call("selectLayers", ["t"]);
+    await expect(ofOne(), tool).toHaveCount(2);
+    await call("selectLayers", ["g"]);
+    await expect(field(), tool).toHaveValue("60");
+    await expect(ofOne(), tool).toHaveCount(0);
+    await expect(window().locator("[data-align]"), `${tool}: nothing to line it up with`).toHaveCount(0);
+    await call("selectLayers", ["g", "t"]);
+    await expect(field(), tool).toHaveAttribute("placeholder", "Mixed");
+    await expect(ofOne(), tool).toHaveCount(0);
+    await expect(window().locator("[data-align]"), tool).toHaveCount(8);
+  }
 });
 
 test("with the photo or the artboard among what is selected there are no handles, and only the rest is dragged", async () => {
