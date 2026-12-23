@@ -564,7 +564,7 @@ html.electron.platform-darwin:not(.fs) .fixed.inset-0[data-layer="overlay"] > .c
 .fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button { border-radius: 999px; height: 24px; padding: 0 12px; }
 .fixed.inset-0[data-layer="overlay"] > .h-10 .rounded-\[7px\].bg-app > button.bg-panel2 { background: var(--fill-3); }
 
-/* ───────── 5 · 工具栏:浮在内容之上,控件各自成玻璃胶囊;网格顶部让位,照片从胶囊底下穿过 ───────── */
+/* ───────── 5 · 工具栏:浮在内容之上,网格顶部让位 ───────── */
 .noise-overlay > .grid > section.bg-app { position: relative; }
 .noise-overlay > .grid > section.bg-app > .app-toolbar { position: absolute; top: 0; left: 0; right: 0; z-index: 50; pointer-events: none; }
 .noise-overlay > .grid > section.bg-app > .app-toolbar > * { pointer-events: auto; }
@@ -599,12 +599,12 @@ section.bg-app .library-view:has(> .flex-wrap.border-b) [data-testid="gallery-sc
 }
 .noise-overlay > .grid > section.bg-app > .flex-wrap.border-b > .filter-bar-scroll::-webkit-scrollbar { display: none; }
 .noise-overlay > .grid > section.bg-app > .flex-wrap.border-b > .filter-bar-scroll > * { flex-shrink: 0; }
-/* 滚动容器让位:仅工具栏 48;开着筛选行再加 40 */
+/* 留出工具栏与筛选行的空间。地图画布从控件下方开始,避免盖住可点击的标记。 */
 section.bg-app [data-testid="gallery-scroll"] { padding-top: 60px !important; }
 section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"] { padding-top: 100px !important; }
-section.bg-app:has(> .app-toolbar) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 48px; }
-/* 地图展开时网格不再位于工具栏 / 筛选行之下,顶部让位归零(留 8px 与地图分隔),否则地图下方空出一整块;
-   顶部滚动渐进模糊此时会落在地图上,一并关掉 */
+section.bg-app:has(> .gallery-toolbar) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 52px; }
+section.bg-app:has(> [data-filter-bar]) [data-testid="map-drawer"][data-expanded="true"] { padding-top: 94px; }
+/* 地图展开时网格移到地图下方,留 8px 与地图分隔。 */
 section.bg-app:has([data-testid="map-drawer"][data-expanded="true"]) [data-testid="gallery-scroll"] { padding-top: 8px !important; }
 [data-testid="workspace-split"]:has(> [data-testid="map-drawer"][data-expanded="true"])::before { display: none; }
 /* 滚动条轨道从工具栏(及筛选行)下方开始,不从窗口顶部起(WebKit 支持给 track 设 margin 缩短轨道两端) */
@@ -629,7 +629,31 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 34%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 34%, transparent 100%);
   animation: app-edge-in linear both; animation-timeline: --grid; animation-range: 0 80px; }
 
-.app-toolbar { background: transparent; height: 48px; gap: 6px; padding: 0 12px; }
+/* Idle gallery controls share one backing. Bring it in before the first
+   thumbnail reaches either row, then feather below the last control. */
+.gallery-toolbar ~ [data-testid="workspace-split"] { --tools-bottom: 52px; }
+[data-filter-bar] ~ [data-testid="workspace-split"],
+[data-testid="workspace-split"]:has(> [data-filter-bar]) { --tools-bottom: 86px; }
+.gallery-toolbar ~ [data-testid="workspace-split"]::before,
+[data-testid="workspace-split"]:has(> [data-filter-bar])::before {
+  /* Let the tint fall off sooner than the blur so the first visible
+     caption fades smoothly into the gallery below the buttons. */
+  height: min(150px, calc(var(--tools-bottom) + 72px));
+  background: linear-gradient(rgb(var(--chrome-bg) / .88) var(--tools-bottom), transparent calc(var(--tools-bottom) + 40px));
+  --tools-mask: linear-gradient(#000 var(--tools-bottom), transparent);
+  -webkit-mask-image: var(--tools-mask); mask-image: var(--tools-mask);
+  animation-range: 0 16px;
+}
+/* The folder trail starts closer to the controls than the thumbnails do. */
+[data-testid="workspace-split"]:has(> [data-filter-bar])::before { animation-range: 0 6px; }
+@supports not (animation-timeline: scroll()) {
+  .gallery-toolbar ~ [data-testid="workspace-split"]::before,
+  [data-testid="workspace-split"]:has(> [data-filter-bar])::before {
+    animation: none; opacity: 1; height: var(--tools-bottom);
+  }
+}
+
+.app-toolbar { background: transparent; height: 52px; gap: 6px; padding: 0 12px; }
 .app-toolbar .truncate.font-semibold { font-size: 15px; font-weight: 680; letter-spacing: -.2px; }
 /* 图标钮 / 分组 → 胶囊 */
 .app-toolbar button.rounded-md { border-radius: 999px; }
@@ -638,13 +662,17 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar > .toolbar-thumbsize,
 .app-toolbar > :is(label, .toolbar-search),
 .app-toolbar > .relative:not(.min-w-0) {
-  border-radius: 999px; background: var(--glass);
-  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-  height: 34px; padding: 0 3px; align-items: center;
+  border-radius: 999px; height: 34px; padding: 0 3px; align-items: center;
 }
+/* Preserve the other library views' chrome and the search field. */
+.library-toolbar > :is(.toolbar-modes, .toolbar-group, .toolbar-thumbsize, .relative:not(.min-w-0)),
+.library-toolbar > button,
+.library-toolbar .toolbar-title-action, .app-toolbar > :is(label, .toolbar-search) {
+  background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+}
+.gallery-toolbar > .toolbar-search { background: var(--fill); }
 /* Keep display on the layout groups under the container queries' control. */
 .app-toolbar > :is(label, .toolbar-search), .app-toolbar > .relative:not(.min-w-0) { display: flex; }
-.app-toolbar { height: 52px; }
 .app-toolbar button.rounded-md, .app-toolbar button.h-8 { height: 28px; min-width: 28px; border-radius: 999px; }
 .app-toolbar button.w-8 { width: 28px; }
 .app-toolbar > .toolbar-modes button { padding-left: 10px; padding-right: 10px; }
@@ -652,7 +680,7 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 /* 分组胶囊(布局 / 地图):内部按钮 28 高、全圆角,高亮态与外壳同心 */
 .app-toolbar > .toolbar-modes, .app-toolbar > .toolbar-group { padding: 0 3px; gap: 2px; }
 .app-toolbar > .toolbar-modes button, .app-toolbar > .toolbar-group button { height: 28px; min-width: 28px; border-radius: 999px; padding-left: 8px; padding-right: 8px; }
-.app-toolbar > .toolbar-modes button:hover, .app-toolbar > .toolbar-group button:hover, .app-toolbar button.rounded-md:hover { background: var(--fill-2); }
+.app-toolbar > .toolbar-modes button:where(:hover), .app-toolbar > .toolbar-group button:where(:hover), .app-toolbar button.rounded-md:where(:hover) { background: var(--fill-2); }
 /* The manager's tabs read as the title: no pill, the skin's title type. */
 .app-toolbar [role="tablist"] button { height: auto; min-width: 0; border-radius: 0; background: transparent; }
 /* 单按钮的胶囊(排序 / 筛选 / 后台活动 / 加号):外壳不留内边距,按钮撑满,发丝边与填充重合 */
@@ -674,21 +702,38 @@ section.bg-app:has(> .flex-wrap.border-b) [data-testid="gallery-scroll"]::-webki
 .app-toolbar > :is(label, .toolbar-search):focus-within { box-shadow: inset 0 0 0 1px var(--fill-3); }
 .app-toolbar button[class*="border-border"] { background: transparent; border-color: transparent; border-radius: 999px; }
 .app-toolbar .bg-selected { background: var(--fill-3); }
-/* 单独的图标钮(刷新等)也上胶囊玻璃 */
-.app-toolbar > button, .app-toolbar .toolbar-title-action { height: 34px; width: 34px; min-width: 34px; border-radius: 999px; background: var(--glass); backdrop-filter: var(--blur); }
+.app-toolbar > button, .app-toolbar .toolbar-title-action { height: 34px; width: 34px; min-width: 34px; border-radius: 999px; }
+.gallery-toolbar button:is(.bg-selected, [aria-expanded="true"], [aria-pressed="true"]) {
+  background: var(--fill-3); color: rgb(var(--text-color));
+}
 /* 筛选计数徽标:accent 白底黑字 */
 .app-toolbar .bg-accent.text-black { color: rgb(var(--accent-ink)); }
 
-/* ───────── 6 · 筛选行:透明底、无底线;chip 胶囊无描边 ───────── */
-.flex-wrap.border-b[class*="bg-chrome"] { background: transparent; border-color: transparent; padding: 4px 12px 10px; }
-/* 栏右侧的动作芯片(清除 / 存为智能收藏)与筛选芯片同一副玻璃胶囊;同一个 ACTION_CHIP 在弹层里挨着字段时保持 6px、无玻璃 */
-.flex-wrap.border-b button.rounded-md.border, .flex-wrap.border-b .filter-bar-actions > button.border { border-radius: 999px; border-color: transparent; background: var(--glass); backdrop-filter: var(--blur); height: 28px; color: rgb(var(--text-color)); }
-.flex-wrap.border-b button.rounded-md.border:hover, .flex-wrap.border-b .filter-bar-actions > button.border:hover { background: linear-gradient(var(--fill-2), var(--fill-2)), var(--glass); }
-.flex-wrap.border-b button.rounded-md.border[class*="bg-accent"] { background: rgb(var(--accent-color)); color: rgb(var(--accent-ink)); }
-.flex-wrap.border-b button.rounded-md.border[class*="bg-accent"] svg { color: rgb(var(--accent-ink)); }
-.flex-wrap.border-b button.rounded-md.border[class*="bg-accent"]:hover { background: linear-gradient(rgb(var(--accent-ink) / 0.1), rgb(var(--accent-ink) / 0.1)), rgb(var(--accent-color)); }
-.flex-wrap.border-b .rounded-md.border[class*="bg-app"] { border-color: transparent; background: var(--glass); backdrop-filter: var(--blur); border-radius: 999px; }
-.flex-wrap.border-b .text-muted2 { color: rgb(var(--muted-text)); }
+/* ───────── 6 · 筛选行。仅浮动栏,不改条件组对话框和弹层里的按钮。 ───────── */
+[data-filter-bar] { background: transparent; border-color: transparent; padding: 4px 12px 10px; }
+[data-filter-bar] .filter-bar-scroll .rounded-md.border,
+[data-filter-bar] .filter-bar-actions > button.rounded.border {
+  height: 28px; border-radius: 999px; border-color: transparent; background: transparent;
+  color: color-mix(in srgb, rgb(var(--muted-text)) 72%, rgb(var(--text-color)));
+}
+[data-filter-bar] .filter-bar-actions { border-left: 1px solid var(--fill-3); padding-left: 4px; }
+[data-filter-bar] .filter-bar-scroll :is(div, span).rounded-md.border > button {
+  height: 100%; border-radius: 999px;
+}
+[data-filter-bar] .filter-bar-scroll :is(div, span).rounded-md.border > button:where(:enabled:hover),
+[data-filter-bar] .filter-bar-scroll button.rounded-md.border:where(:enabled:hover, [aria-expanded="true"]),
+[data-filter-bar] .filter-bar-actions > button.rounded.border:enabled:hover {
+  background: var(--fill-2); color: rgb(var(--text-color));
+}
+[data-filter-bar] .filter-bar-scroll .rounded-md.border > button[aria-pressed="true"],
+[data-filter-bar] .filter-bar-scroll .rounded-md.border[data-filter-active="true"] {
+  background: var(--fill-3); color: rgb(var(--text-color)); font-weight: 500;
+}
+[data-filter-bar] .filter-marker { display: block; }
+[data-filter-bar] .text-muted2 { color: rgb(var(--muted-text)); }
+/* Keep the focus indicator inside the clipped, horizontally scrolling row. */
+[data-filter-bar] button:focus-visible { outline-offset: -2px; }
+.filter-bar-scroll { scroll-padding-right: 28px; }
 
 /* ───────── 7 · 网格:缩略图去描边,选中留单色环;网格底透明 ───────── */
 [data-testid="gallery-scroll"] { background: transparent; }
@@ -852,6 +897,12 @@ aside.border-l .border-accent\/50 { border-color: transparent; }
 .fixed.inset-0[data-settings-overlay] button.border[class*="bg-app"] { border-color: transparent; background: var(--fill-2); color: rgb(var(--text-color)); }
 .fixed.inset-0[data-settings-overlay] button.border[class*="bg-app"]:hover { background: var(--fill-3); border-color: transparent; }
 .fixed.inset-0[data-settings-overlay] button.border-accent.bg-accent { border-color: transparent; color: rgb(var(--accent-ink)); }
+/* Give text-only actions a quiet cue. At the end of a row, align the
+   icon action's label with the switches without shrinking its hit area. */
+.settings-action:not(:has(svg)) { background: var(--fill); }
+.settings-action:enabled:hover { background: var(--fill-2); }
+.settings-action:enabled:active { background: var(--fill-3); }
+.settings-actions > .settings-action:last-child:has(svg) { margin-right: -12px; }
 /* 子卡(服务商 / 模型行):深色用 fill,浅色用白底,与灰卡拉开;组件通过 --sub-card 取 */
 :root { --sub-card: var(--fill); }
 :root[data-theme="light"] { --sub-card: rgb(255 255 255 / 0.85); }

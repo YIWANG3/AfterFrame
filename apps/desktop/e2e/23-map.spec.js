@@ -56,6 +56,18 @@ test.describe("Map drawer", () => {
       .poll(async () => drawer.evaluate((el) => el.getBoundingClientRect().height), { timeout: 15_000 })
       .toBeGreaterThan(200);
     await expect(window.locator(".photo-map-stage[data-map-ready='true']")).toBeVisible({ timeout: 30_000 });
+    await expect(window.getByTestId("map-toggle")).toHaveAttribute("aria-expanded", "true");
+    // The map, including markers against its top edge, starts below the
+    // toolbar. Opening filters gives the canvas a second row of clearance.
+    const filters = window.getByRole("button", { name: "Filters", exact: true });
+    for (const row of [".gallery-toolbar", "[data-filter-bar]"]) {
+      if (row === "[data-filter-bar]") await filters.click();
+      await expect(window.locator(row)).toBeVisible();
+      await expect.poll(() => window.locator(".photo-map-stage").evaluate((stage, selector) =>
+        stage.getBoundingClientRect().top - document.querySelector(selector).getBoundingClientRect().bottom, row)).toBeGreaterThanOrEqual(-1);
+    }
+    await filters.click();
+    await expect(window.locator("[data-filter-bar]")).toBeHidden();
 
     // Ready means a real WebGL frame, not merely that the HTML controls have
     // mounted over a black/zero-sized canvas.

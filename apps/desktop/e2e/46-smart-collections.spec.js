@@ -65,17 +65,17 @@ test("Clear and the smart collection actions stay put while the facets scroll", 
   const scrollBox = await scroller.boundingBox();
   expect(after.x + after.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
   expect(after.x).toBeGreaterThanOrEqual(scrollBox.x + scrollBox.width - 1);
-  // The bar floats over the photos: the actions need a surface of their own,
-  // like the facet chips, or they vanish against an image.
-  // Resting colours only: the pointer is still where the star was clicked, and
-  // once a filter is active Clear appears right there, hovered. Move it off
-  // the bar and let the colour transition settle.
+  // Clear, Save and idle facets now share the gallery scroll edge. At this
+  // width Clear can land under the pointer just after the click.
   await window.mouse.move(4, 4);
-  const surface = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const chip = await surface(scroller.getByRole("button", { name: "Camera", exact: true }));
-  expect(chip).not.toBe("rgba(0, 0, 0, 0)");
-  await expect.poll(() => surface(actions.getByRole("button", { name: /^Clear/ }))).toBe(chip);
-  await expect.poll(() => surface(actions.getByRole("button", { name: "Save as smart collection" }))).toBe(chip);
+  const clear = actions.getByRole("button", { name: /^Clear/ });
+  const save = actions.getByRole("button", { name: "Save as smart collection" });
+  const idle = scroller.getByRole("button", { name: "Camera", exact: true });
+  const transparent = "rgba(0, 0, 0, 0)";
+  for (const button of [idle, clear, save]) await expect(button).toHaveCSS("background-color", transparent);
+  await save.hover();
+  await expect(save).not.toHaveCSS("background-color", transparent);
+  await window.mouse.move(4, 4);
   if (process.env.AF_SHOT) {
     await window.evaluate(() => { document.documentElement.dataset.theme = "light"; document.querySelector("[data-testid='gallery-scroll']").scrollTop = 140; });
     await window.waitForTimeout(300);
@@ -83,7 +83,21 @@ test("Clear and the smart collection actions stay put while the facets scroll", 
     await window.evaluate(() => { document.documentElement.dataset.theme = "dark"; document.querySelector("[data-testid='gallery-scroll']").scrollTop = 0; });
   }
 
-  await actions.getByRole("button", { name: /^Clear/ }).click();
+  // At narrow widths native Tab navigation can stop midway through a label.
+  // The entire control and its focus ring must sit outside the fade.
+  await scroller.locator('[data-facet-chip="date"] button').focus();
+  await window.keyboard.press("Tab");
+  await expect(idle).toBeFocused();
+  await expect(idle).toHaveCSS("outline-style", "solid");
+  await expect.poll(() => idle.evaluate((button) => {
+    const row = button.closest("[data-filter-scroll]");
+    const bounds = row.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    const fade = row.dataset.more ? 28 : 0;
+    return rect.left >= bounds.left - 1 && rect.right <= bounds.right - fade + 1;
+  })).toBe(true);
+
+  await clear.click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900));
 });
 

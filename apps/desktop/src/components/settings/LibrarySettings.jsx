@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, FolderInput, FolderPlus, Trash2, Palette } from "lucide-react";
+import { Cpu, FolderOpen, FolderInput, FolderPlus, RefreshCw, Trash2, Palette } from "lucide-react";
 import api from "../../api";
 import { AdvancedOptions } from "../../ui";
 import { baseName, fileName } from "../../utils/format";
@@ -61,7 +61,7 @@ function ColorAnalysisRow() {
       <SecondaryButton onClick={() => start(false)} disabled={!status || status.running || !(status.missing > 0 || status.stale)}>
         <span className="inline-flex items-center gap-1.5"><Palette className="h-3.5 w-3.5" />{t("library.colorsAnalyzeMissing")}</span>
       </SecondaryButton>
-      <SecondaryButton onClick={() => start(true)} disabled={!status || status.running || total === 0}>
+      <SecondaryButton icon={RefreshCw} onClick={() => start(true)} disabled={!status || status.running || total === 0}>
         {t("library.colorsReanalyze")}
       </SecondaryButton>
     </FieldRow>
@@ -267,7 +267,7 @@ export default function LibrarySettings({ onModels, info, summary, onSwitchCatal
           <ColorAnalysisRow />
           {catalogPath && api.has("semanticStatus") && (
             <FieldRow label={t("semantic.title")}>
-              <SecondaryButton onClick={onModels}>{t("models.manage")}</SecondaryButton>
+              <SecondaryButton icon={Cpu} onClick={onModels}>{t("models.manage")}</SecondaryButton>
             </FieldRow>
           )}
         </Group>

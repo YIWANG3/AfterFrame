@@ -23,7 +23,12 @@ test("library shortcut lists only supported models and leaves optional files unt
     await expect(galleryCards(w).first()).toBeVisible();
     await w.keyboard.press("ControlOrMeta+,");
     await nav(w, "Library").click();
-    await button(w, "Manage models").click();
+    const manage = button(w, "Manage models");
+    await w.mouse.move(4, 4);
+    await expect(manage).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await manage.hover();
+    await expect(manage).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await manage.click();
     const clip = w.getByTestId("semantic-model");
     await expect(clip).toBeVisible();
     await expect(clip.getByRole("button", { name: /Search by description/ })).toHaveAttribute("aria-expanded", "false");
@@ -32,7 +37,14 @@ test("library shortcut lists only supported models and leaves optional files unt
     if (!lacks("people")) {
       await expect(w.getByTestId("face-model")).toContainText("ArcFace R100");
       await expect(pets).toContainText("DINOv2 Small · 40 MB");
-      await expect(button(pets, "Download model")).toBeEnabled();
+      const download = button(pets, "Download model");
+      await expect(download).toBeEnabled();
+      await w.mouse.move(4, 4);
+      await expect(download).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(download.locator("svg.lucide-download")).toBeVisible();
+      await download.hover();
+      await expect(download).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await w.mouse.move(4, 4);
       await expect(w.getByTestId("depth-model")).toContainText("Depth Anything V2 Small");
     } else {
       await expect(pets).toHaveCount(0);

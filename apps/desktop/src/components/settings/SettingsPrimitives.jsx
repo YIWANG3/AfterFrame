@@ -60,7 +60,7 @@ export function FieldRow({ label, hint, children, stack = false, ...rest }) {
         {label && <div className="text-[12px] text-text">{label}</div>}
         {hint && <div className="mt-1 text-[11px] leading-snug text-muted2">{hint}</div>}
       </div>
-      <div className="flex shrink-0 items-center self-center gap-2">{children}</div>
+      <div className="settings-actions flex shrink-0 items-center self-center gap-2">{children}</div>
     </div>
   );
 }
@@ -125,19 +125,21 @@ export function PrimaryButton({ onClick, children, disabled }) {
   );
 }
 
-export function SecondaryButton({ onClick, children, disabled, className = "" }) {
+// Row actions keep their full hit area. An icon or a subtle surface
+// distinguishes them from the noninteractive status text in the same column.
+export function SecondaryButton({ onClick, children, disabled, className = "", icon: Icon }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       className={[
-        "inline-flex h-7 items-center justify-center rounded-md border border-border bg-app px-3 text-[11px] leading-none text-text",
-        "transition-colors hover:bg-hover hover:text-text",
+        "settings-action inline-flex h-7 items-center justify-center rounded-md border border-transparent px-3 text-[11px] font-medium leading-none text-text transition-colors",
         disabled ? "cursor-not-allowed opacity-50" : "",
         className,
       ].join(" ")}
     >
+      {Icon && <Icon aria-hidden="true" className="mr-2 h-3.5 w-3.5 shrink-0" />}
       {children}
     </button>
   );
