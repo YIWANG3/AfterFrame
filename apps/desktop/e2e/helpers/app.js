@@ -248,6 +248,9 @@ async function launchApp({ testName = "e2e", withCatalog = true, noCatalog = fal
   const env = {
     ...process.env,
     AFTERFRAME_USER_DATA: userDataDir,
+    // Run English fixtures on any host. Locale specs can supply another OS
+    // language without seeding a manual preference in the test profile.
+    AFTERFRAME_E2E_SYSTEM_LANGUAGE: "en-US",
     AFTERFRAME_MCP_PORT: String(mcpPort),
     // Settings → Integrations' one-click agent setup reads and writes agent
     // configs (~/.claude.json, ~/.codex, ~/.cursor) here, never in the real home.

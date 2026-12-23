@@ -68,6 +68,9 @@ function createCatalogState({
   const scratchCatalogPath = isPackaged ? null : path.join(rootDir, "data", "ui-import-scratch.afcatalog");
 
   let current = resolveInitialCatalogPath({ env, configuredCatalogPath, rootDir, readAppSettings, scratchCatalogPath });
+  // Snapshot before a first change of language writes settings. A returning
+  // user's catalog may simply be on a drive that isn't connected today.
+  const firstRun = !current && Object.keys(readAppSettings()).length === 0;
 
   // The bundled demo library lives under userData — app-owned, apart from
   // real catalogs (see openSampleCatalog in sampleCatalog.js).
@@ -108,6 +111,7 @@ function createCatalogState({
     info: () => ({
       rootDir,
       catalogPath: current,
+      firstRun,
       scratchCatalogPath,
       sidecarSrc,
       isSampleCatalog: isSample(),
