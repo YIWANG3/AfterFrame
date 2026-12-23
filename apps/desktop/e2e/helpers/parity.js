@@ -203,6 +203,6 @@ function over([r, g, b, a], backdrop) {
 }
 
 module.exports = {
-  writeBlocks, blockMarks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw,
+  DISCS, writeBlocks, blockMarks, writeTranslucent, writeGradient, previewRaw, fileRaw, resizedRaw,
   gridDiff, laplacianRms, discShift, over, meanDiff, markCentroids, EDGE_BAND,
 };
