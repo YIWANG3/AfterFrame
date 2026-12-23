@@ -71,14 +71,14 @@ class SoftContext {
     this.stack = [];
     this.path = [];
     Object.assign(this, {
-      matrix: IDENTITY, clips: [], fillStyle: "#000000", globalCompositeOperation: "source-over",
+      matrix: IDENTITY, clips: [], fillStyle: "#000000", globalAlpha: 1, globalCompositeOperation: "source-over",
       imageSmoothingEnabled: true, imageSmoothingQuality: "low",
     });
   }
 
   save() {
-    const { matrix, clips, fillStyle, globalCompositeOperation, imageSmoothingEnabled, imageSmoothingQuality } = this;
-    this.stack.push({ matrix, clips, fillStyle, globalCompositeOperation, imageSmoothingEnabled, imageSmoothingQuality });
+    const { matrix, clips, fillStyle, globalAlpha, globalCompositeOperation, imageSmoothingEnabled, imageSmoothingQuality } = this;
+    this.stack.push({ matrix, clips, fillStyle, globalAlpha, globalCompositeOperation, imageSmoothingEnabled, imageSmoothingQuality });
   }
 
   restore() {
@@ -153,7 +153,7 @@ class SoftContext {
         if (!share) continue;
         const color = colorAt(x + 0.5, y + 0.5);
         const i = (y * width + x) * 4;
-        const alpha = (color[3] / 255) * share;
+        const alpha = (color[3] / 255) * share * this.globalAlpha;
         const under = pixels[i + 3] / 255;
         if (this.globalCompositeOperation === "destination-out") {
           pixels[i + 3] = under * (1 - alpha) * 255;
