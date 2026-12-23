@@ -1,10 +1,14 @@
 // Overwrite: the editor's edit written back over the file it opened. The file
 // is replaced in one step (../atomicReplace.js), from the copy of it the
 // editor holds meanwhile (../heldOriginals.js), so a second overwrite starts
-// from the original's pixels again.
+// from the original's pixels again. A saved file that is edited again from the
+// photo it was made of is replaced the same way, by what a Save As of that edit
+// would write (`from`).
 
 const fs = require("node:fs");
 const { replaceFile } = require("../atomicReplace");
+const { writtenAs } = require("../editRecipes");
+const { within } = require("../within");
 const { DEFAULT_QUALITY } = require("../../shared/saveQuality.mjs");
 
 // The catalog can be busy for a while (an import writes to it). Asked again
@@ -14,13 +18,6 @@ const REFRESH_PAUSES_MS = [2_000, 10_000, 30_000];
 const ANSWER_AFTER_MS = 20_000;
 
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-
-// What `work` answers, or null when it takes longer than that.
-function within(ms, work) {
-  let timer;
-  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
-}
 
 // Two names for one file: a link, or another case on a disk that doesn't tell
 // them apart. False when one isn't there.
@@ -72,37 +69,64 @@ function register({
 
   ipcMain.handle("workspace:release-original", (_event, id) => heldOriginals.release(id));
 
-  // Pixels and metadata come from the copy, the format from the file being replaced.
-  // `quality`: what a lossy file is encoded at.
-  async function render(held, { bytes, transform, original, quality = DEFAULT_QUALITY } = {}) {
-    if (original) return fs.promises.readFile(held.copy);
+  // Pixels and metadata come from the copy, or from `from`'s files, the format from the
+  // file being replaced. `quality`: what a lossy file is encoded at.
+  async function render(held, { bytes, transform, original, from = null, quality = DEFAULT_QUALITY } = {}) {
+    if (original) {
+      // The copy is the saved file, not the photo without its edit.
+      if (from) throw new Error("A file edited from its original can't be put back as it was opened");
+      return fs.promises.readFile(held.copy);
+    }
     if (bytes) {
-      return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), held.copy, { quality });
+      return encodeImageWithSourceMetadata(held.target, Buffer.from(bytes), from?.path ?? held.copy, {
+        quality, ...(from ? { ofAnotherFile: true, exifPath: from.metadataPath ?? null } : null),
+      });
     }
     if (!transform) throw new Error("Nothing to write");
     const { quarterTurns, freeAngle, flipX, flipY, crop, lattice } = transform;
-    const pipeline = await services.saveFile.encodeRegion(
-      { sourcePath: held.copy, quarterTurns, freeAngle, flipX, flipY, crop, lattice, quality, keepSource: true },
-      held.format,
-    );
+    const region = { quarterTurns, freeAngle, flipX, flipY, crop, lattice, quality };
+    const pipeline = await (from
+      ? services.saveFile.encodeCopy({ ...region, sourcePath: from.path, metadataPath: from.metadataPath }, held.format)
+      : services.saveFile.encodeRegion({ ...region, sourcePath: held.copy, keepSource: true }, held.format));
     return pipeline.toBuffer();
   }
 
-  // The catalog's record brought up to date; null when that can't be done.
-  async function refresh(held) {
+  // `from`'s photo is still the one the editor loaded: the RAW, where the pixels are a
+  // render of it.
+  async function assertFrom({ path, metadataPath, version }) {
+    await heldOriginals.assertIs(metadataPath ?? path, version);
+    if (metadataPath && !(await heldOriginals.versionOf(path))) throw new Error(`Not a picture of this library: ${path}`);
+  }
+
+  // The catalog's record brought up to date, and the recipe with it; null when that can't
+  // be done. A file has one refresh waiting, its newest overwrite's: an older one that was
+  // turned away stops asking, or its recipe would come after the newer, and answers what
+  // that one does.
+  const waiting = new Map(); // target → { asWas, newer }
+
+  function refresh(held, editRecipe) {
+    const older = waiting.get(held.target);
+    // The file as the catalog has read it: before the first overwrite it has not taken in.
+    const own = { asWas: older ? older.asWas : held.takenIn ? null : held.copy, newer: null };
+    waiting.set(held.target, own);
+    const refreshing = ask(held, own, editRecipe).finally(() => { if (waiting.get(held.target) === own) waiting.delete(held.target); });
+    if (older) older.newer = refreshing;
+    return refreshing;
+  }
+
+  async function ask(held, own, editRecipe) {
     const path = catalog.path();
     for (let i = 0; ; i += 1) {
       try {
-        const taken = await commands.refreshOverwritten(held.original, {
-          asWas: held.takenIn ? null : held.copy, patient: i > 0,
-        });
+        const taken = await commands.refreshOverwritten(held.original, { asWas: own.asWas, patient: i > 0, editRecipe });
         held.takenIn = true;
-        return taken;
+        return own.newer ?? taken;
       } catch (err) {
         console.warn("[overwrite] the catalog was not refreshed:", err?.message || err);
       }
+      if (!own.newer && i < refreshPausesMs.length) await pause(refreshPausesMs[i]);
+      if (own.newer) return own.newer;
       if (i >= refreshPausesMs.length) return null;
-      await pause(refreshPausesMs[i]);
       if (catalog.path() !== path) return null; // another library is open
     }
   }
@@ -111,27 +135,44 @@ function register({
   // here); { transform }, what the fast path renders ({ quarterTurns, freeAngle,
   // flipX, flipY, crop, lattice }); either with the `quality` a lossy file is
   // encoded at, DEFAULT_QUALITY where none is given; or { original: true }, the
-  // file as it was opened, byte for byte.
-  // → { path, catalog }: `catalog` null when it still has the photo as it was.
+  // file as it was opened, byte for byte. With the first two:
+  //   from: { path, metadataPath, version }, where the file is one that was saved, edited
+  //     again from its photo: read from there and not from the copy, and written as a Save
+  //     As of the edit is. path: the pixels; metadataPath: the RAW they are a render of,
+  //     where they are; version: what file-version answered of the photo (that RAW)
+  //     before the editor loaded it
+  //   recipe: the edit (shared/editRecipe.mjs createRecipe), to be the file's in the
+  //     catalog; its `file` is filled in here with what was written
+  // → { path, catalog, fingerprint, width, height }: `catalog` null when it still has the
+  // photo as it was, else the refresh's answer; the rest, what was written.
   ipcMain.handle("workspace:overwrite-original", (_event, id, edit) => orRefused(async () => {
-    const { held, takenIn } = await heldOriginals.inTurn(id, async (hold) => {
+    const from = edit?.from ?? null;
+    const { held, takenIn, written } = await heldOriginals.inTurn(id, async (hold) => {
+      if (from) await assertFrom(from);
       const output = await render(hold, edit);
       // From here to the end of the refresh: the folder watcher and the grid,
       // which read a changed file as a new one, leave this one to it.
       const done = heldOriginals.startTakingIn(hold);
       try {
-        await replaceFile(hold.target, output, { beforeRename: () => heldOriginals.assertAsLeft(hold) });
+        await replaceFile(hold.target, output, {
+          beforeRename: async () => {
+            await heldOriginals.assertAsLeft(hold);
+            if (from) await assertFrom(from); // read whole meanwhile
+          },
+        });
+        const now = await writtenAs(hold.target);
         await heldOriginals.noteWritten(hold);
+        return { held: hold, takenIn: done, written: now };
       } catch (err) {
         done();
         throw err;
       }
-      return { held: hold, takenIn: done };
     });
+    const editRecipe = edit?.recipe ? { ...edit.recipe, file: { ...edit.recipe.file, ...written } } : null;
 
     // The photo is saved whatever comes of this.
     let answered = false;
-    const refreshing = refresh(held).then((taken) => {
+    const refreshing = refresh(held, editRecipe).then((taken) => {
       takenIn();
       if (answered && taken?.asset_id) agentBridge.broadcastCatalogChanged("assets", { reason: "overwrite", ids: [taken.asset_id] });
       return taken;
@@ -139,7 +180,7 @@ function register({
     heldOriginals.keepFor(held, refreshing);
     const taken = await within(answerAfterMs, refreshing);
     answered = true;
-    return { path: held.original, catalog: taken ?? null };
+    return { path: held.original, catalog: taken ?? null, ...written };
   }));
 }
 

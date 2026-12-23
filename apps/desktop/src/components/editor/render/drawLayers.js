@@ -1,13 +1,14 @@
 // Layer renderer — turns layer state (text + sticker) into pixels on a canvas
 // context. Pure: takes everything it needs as args, no React, no globals
-// (loadLayerFonts, which a caller awaits before drawing, reads document.fonts,
-// and layerDrawer's loadLayerPictures loads pictures).
+// (loadLayerFonts, which a caller awaits before drawing, and missingFonts read
+// document.fonts, and layerDrawer's loadLayerPictures loads pictures).
 // The render plan's canvas executor draws a document's nodes with it (drawables.js,
 // executors/canvas2d.js): the saves and the Frame panel's thumbnails. Each layer is drawn
 // in layerRaster.js's three steps, one after the other (R5's C2). A text's or a sticker's
 // picture past what a canvas draws is drawn as the part of it that lands on the canvas, or
 // not at all (layerCut.js): never as a canvas that draws nothing.
 
+import { fontFamilyAvailable } from "../fontFamilies";
 import { applyTextCase } from "../textState";
 import { beginLayer, drawWash, fileCutOf, finishLayer, layerFont, pictureOf, rasterLayer } from "./layerRaster";
 import { isEmptyCut } from "./layerCut";
@@ -24,16 +25,21 @@ export { TEXT_RENDERING, lineBaselines } from "./layerRaster";
  * @param {number} canvasHeight - in destination pixels
  * @param {Array} layersToRender
  * @param {Map<string, HTMLImageElement>} stickerImageCache - pre-loaded sticker images keyed by path
+ * @returns {Array} the stickers left out, their picture not there
  */
 export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRender, stickerImageCache) {
   const target = { width: canvasWidth, height: canvasHeight };
+  const leftOut = [];
   for (const layer of layersToRender) {
     if (layer.type === "overlay") {
       drawWash(ctx, layer, canvasWidth, canvasHeight);
       continue;
     }
     const picture = layer.type === "sticker" ? pictureOf(layer, stickerImageCache) : null;
-    if (layer.type === "sticker" && !picture) continue;
+    if (layer.type === "sticker" && !picture) {
+      leftOut.push(layer);
+      continue;
+    }
     const px = layer.x * canvasWidth;
     const py = layer.y * canvasHeight;
     // Past what a canvas draws, the part that lands on the target; none of it there,
@@ -52,23 +58,51 @@ export function drawLayersOnCanvas(ctx, canvasWidth, canvasHeight, layersToRende
     const raster = rasterLayer(layer, canvasWidth, { ...head, pictures: stickerImageCache, press: false, cut });
     finishLayer(ctx, raster, layer, px, py, { release: true, pressCut: true });
   }
+  return leftOut;
 }
 
 /** drawLayersOnCanvas for a save that may be drawn later: with the stickers'
  *  pictures as they are now. One leaves the cache with the last layer that
  *  shows it (useStickerImageCache), and the save may still have that layer. One
  *  that was just added, or whose layer an undo brought back, may not be in the
- *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures). */
+ *  cache yet, or not loaded: what is drawn is waited for (loadLayerPictures).
+ *  missing() is what all of it so far was drawn without: { stickers: the ids of
+ *  those left out }. */
 export function layerDrawer(stickerImageCache) {
   const pictures = new Map(stickerImageCache);
+  const leftOut = new Set(); // by their ids: a layer is drawn once for each strip or slice
   return {
     loadLayerPictures: (layers) => loadStickers(layers, pictures),
-    drawLayersToCtx: (ctx, width, height, layers) => drawLayersOnCanvas(ctx, width, height, layers, pictures),
+    drawLayersToCtx(ctx, width, height, layers) {
+      for (const { id } of drawLayersOnCanvas(ctx, width, height, layers, pictures)) leftOut.add(id);
+    },
+    missing: () => ({ stickers: [...leftOut] }),
   };
 }
 
 // What drawLayersOnCanvas draws as text: every layer but overlays and stickers.
 const isDrawnAsText = (layer) => layer?.type !== "overlay" && layer?.type !== "sticker";
+
+/**
+ * The font families these texts are in that are not here, each once: a text in one is drawn
+ * in another font. Of the computer's own fonts it goes by the last listing
+ * (fontFamilies.loadSystemFontFamilies): before there is any, none is missing.
+ * @param {Array} layers  as loadLayerFonts takes them
+ * @returns {string[]}
+ */
+export function missingFonts(layers) {
+  const families = new Set(layers.filter(isDrawnAsText).map(({ fontFamily }) => fontFamily));
+  const unlisted = [...families].filter((family) => family && !fontFamilyAvailable(family));
+  if (!unlisted.length) return [];
+  // The frames' fonts are the page's, and in no list.
+  const onPage = new Set();
+  const fonts = typeof document !== "undefined" ? document.fonts : null;
+  fonts?.forEach?.((face) => onPage.add(plainName(face.family)));
+  return unlisted.filter((family) => !onPage.has(plainName(family)));
+}
+
+// A page's face has its family's name as its stylesheet wrote it, quotes and all.
+const plainName = (family) => family.replace(/["']/g, "").toLowerCase();
 
 /**
  * Load the font faces the text layers need, for their own characters, before

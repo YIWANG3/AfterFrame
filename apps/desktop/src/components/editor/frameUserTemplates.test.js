@@ -71,6 +71,21 @@ describe("user frame templates", () => {
     expect(JSON.stringify(template)).not.toContain("data:");
   });
 
+  // Of an edit that was opened: its pictures are the recipe's, in edit-assets.
+  it("has the library's sticker for a recipe's picture of the same bytes, and none for one it has not", () => {
+    const [cat, ink, me] = ["c", "d", "e"].map((c) => c.repeat(40));
+    const kept = (sha) => `/library/edit-assets/${sha.slice(0, 2)}/${sha}.png`;
+    const sticker = { ...handwriting, id: "s3", stickerPath: kept(cat) };
+    const mine = { ...logo, id: "s4", stickerPath: kept(me), logoRef: { source: "personal", id: "me", color: "#fff", asset: { kind: "asset", sha1: me, ext: "png", path: kept(me) }, tintable: true } };
+    const made = (layers, stickers) => templateFromLayers({ id: "user:1", name: "Bar", layers, geom: landscape, pad: PAD, bg: null, measure, stickers });
+    const library = [{ id: "f".repeat(40), path: "/stickers/other.png" }, { id: cat, path: `/stickers/${cat}.png` }];
+    const { template, skipped } = made([sticker, { ...sticker, stickerPath: kept(ink) }, mine], library);
+    expect(skipped).toBe(1);
+    expect(template).toEqual(made([{ ...sticker, stickerPath: library[1].path }, { ...mine, logoRef: { source: "personal", id: "me", color: "#fff" } }]).template);
+    expect(JSON.stringify(template)).not.toContain("edit-assets");
+    expect(made([sticker]).skipped).toBe(1);
+  });
+
   it("puts the layers back where they were on the photo it was saved from", () => {
     const layers = layersFromTemplate(save().template, { geom: landscape, exif, profile: {}, measure, logoFor: () => ({ src: "x", naturalWidth: 200, naturalHeight: 100 }) });
     const expected = [model, logo, caption].map((l) => ({

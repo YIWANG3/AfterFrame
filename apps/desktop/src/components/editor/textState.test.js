@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, fontWeightOf, hasFill, PRESETS, pickTextStyle, TEXT_STYLE_KEYS, toggledFill, toggledStroke,
-  withDrawnFill, withStoredFill,
+  applyPreset, applyTextCase, createDefaultLayer, createOverlayLayer, createStickerLayer, fontWeightOf, hasFill, PRESETS, pickTextStyle, skipIdsOf, TEXT_STYLE_KEYS,
+  toggledFill, toggledStroke, withDrawnFill, withStoredFill,
 } from "./textState";
 
 describe("a text layer's remembered style", () => {
@@ -115,6 +115,19 @@ describe("an overlay layer", () => {
 });
 
 // R5's C4b (audit R5D-15): one rule for the weight a text is drawn in.
+describe("a new layer's id", () => {
+  it("is none that a document that was opened has, wherever it has it", () => {
+    const n = Number(createDefaultLayer().id.replace("text-", ""));
+    const photo = { id: "photo", children: [{ id: `text-${n + 1}` }, { id: "legacy-900" }, { id: `my-text-${n + 90}` }] };
+    // More digits than a number has: an agent's.
+    const doc = { artboards: [{ children: [photo, { id: `sticker-${n + 5}` }, { id: "overlay-99999999999999999999" }] }] };
+    skipIdsOf(doc);
+    expect([createDefaultLayer(), createStickerLayer({}), createOverlayLayer()].map(({ id }) => id)).toEqual([`text-${n + 6}`, `sticker-${n + 7}`, `overlay-${n + 8}`]);
+    skipIdsOf(doc);
+    expect(createDefaultLayer().id).toBe(`text-${n + 9}`);
+  });
+});
+
 describe("fontWeightOf", () => {
   it("is the text's own weight, or bold's 700 and else 400 where it says none", () => {
     expect([{ fontWeight: 300, bold: true }, { bold: true }, { bold: false }, {}].map(fontWeightOf)).toEqual([300, 700, 400, 400]);

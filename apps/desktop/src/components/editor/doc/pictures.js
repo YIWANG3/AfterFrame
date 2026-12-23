@@ -4,6 +4,7 @@
 // renderers draw from that (the way back reads it).
 
 import { HANDWRITING_MATTE } from "../../../../shared/editDocument.mjs";
+import { refOfText } from "../../../../shared/editRecipe.mjs";
 import { isPersonalLogoRef } from "../render/personalLogos";
 
 export function pictureFromLegacy(layer, blobs) {
@@ -22,7 +23,7 @@ function pictureOf({ logoRef, handwriting }, pixels) {
   if (handwriting) {
     const { fill, refImagePath, ...made } = handwriting;
     return {
-      source: { kind: "file", path: made.rawPath },
+      source: refOfText(made.rawPath),
       pixels,
       matte: { kind: "luminance", ...HANDWRITING_MATTE },
       ...(fill ? { tint: { fill } } : null),
@@ -33,13 +34,16 @@ function pictureOf({ logoRef, handwriting }, pixels) {
   return { source: pixels };
 }
 
-/** A logo's source and tint. */
+/** A logo's source and tint. One of the user's comes with the picture a recipe kept of it,
+ *  if any: another computer has no logo of that key. */
 export function logoPicture({ color, ...ref }) {
   return {
-    source: isPersonalLogoRef(ref) ? { kind: "personal-logo", key: ref.id } : { kind: "brand-logo", logoRef: ref, bind: "driver" },
+    source: isPersonalLogoRef(ref) ? { kind: "personal-logo", key: ref.id, ...keptOf(ref) } : { kind: "brand-logo", logoRef: ref, bind: "driver" },
     ...(color ? { tint: { color } } : null),
   };
 }
+
+const keptOf = ({ asset, tintable }) => ({ ...(asset ? { asset } : null), ...(tintable === undefined ? null : { tintable }) });
 
 /** Is this picture handwriting: drawn of the ink cut out of its source, not of that? */
 export const isHandwriting = ({ generation }) => generation?.kind === "handwriting";
@@ -47,7 +51,7 @@ export const isHandwriting = ({ generation }) => generation?.kind === "handwriti
 /** And back: the logoRef of an image that is one, else null. */
 export function logoRefOfPicture({ source, tint }) {
   const color = tint?.color ?? null;
-  if (source?.kind === "personal-logo") return { source: "personal", id: source.key, color };
+  if (source?.kind === "personal-logo") return { source: "personal", id: source.key, color, ...keptOf(source) };
   return source?.kind === "brand-logo" ? { ...source.logoRef, color } : null;
 }
 
@@ -63,10 +67,13 @@ export function pictureToLegacy({ source, pixels = source, tint, generation }, b
   return picture;
 }
 
-// A sticker of the library is kept under its hash (features/sticker/electron/
-// stickers.js); any other path is a file. The path stays with it: there is
-// nothing to look an id up in yet.
+// A picture a recipe kept is an asset, though its name is a hash as a library sticker's
+// is. A sticker of the library is kept under its hash (features/sticker/electron/
+// stickers.js); any other path is a file. The path stays with it: there is nothing to
+// look an id up in yet.
 function fileRef(stickerPath) {
+  const ref = refOfText(stickerPath);
+  if (ref.kind === "asset") return ref;
   const inLibrary = /(?:^|[\\/])([0-9a-f]{40})\.png$/.exec(stickerPath || "");
-  return inLibrary ? { kind: "library", id: inLibrary[1], path: stickerPath } : { kind: "file", path: stickerPath };
+  return inLibrary ? { kind: "library", id: inLibrary[1], path: stickerPath } : ref;
 }

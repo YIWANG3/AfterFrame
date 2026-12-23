@@ -23,7 +23,7 @@ AfterFrame is an Electron app with a Python sidecar process:
 - **IPC**: Electron main ↔ renderer via `ipcMain.handle` / `ipcRenderer.invoke`
 - **Sidecar communication**: JSON over stdout, one CLI invocation per request
 
-The catalog (`.afcatalog` directory) is the primary data object. It contains the SQLite database, preview caches, job logs, and derived artifacts. Source images are never copied — the catalog stores references to files on disk.
+The catalog (`.afcatalog` directory) is the primary data object. It contains the SQLite database, preview caches, job logs, derived artifacts, and `edit-assets/`: the stickers, handwriting and logos that saved edits use, each under the hash of its content. Those are not a cache, nothing can make them again. Source images are never copied — the catalog stores references to files on disk.
 
 ## Quick start
 

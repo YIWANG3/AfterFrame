@@ -10,6 +10,7 @@
 
 import { DEFAULT_FEATHER, createInstance, createShapeLayer, isSoundId } from "../../../../shared/editDocument.mjs";
 import { geometryFromLegacy, legacyFromGeometry, makeFrames } from "../../../../shared/editGeometry.mjs";
+import { FRAME_ID } from "../../../../shared/editRecipe.mjs";
 import { canvasActive, hasPad } from "../imageMath";
 import { isOverlayLayer } from "../layerStack";
 import { normalizeScrim } from "../render/canvasHelpers";
@@ -25,7 +26,7 @@ import { PHOTO_ID, photoDoc } from "./photoDoc";
 import { isWholeCrop } from "./slices";
 
 /** A template's instance on the artboard. */
-export const FRAME_ID = "frame";
+export { FRAME_ID };
 const LUT_ID = "lut";
 const SCRIM_ID = "scrim";
 
@@ -200,16 +201,19 @@ export function withOwnIds(layers, reserved, prefix = null, avoid = []) {
   });
 }
 
-// The file's hash is only worked out for a recipe that is saved.
+// The file's hash is only worked out for a recipe that is saved. One that was opened has it,
+// and keeps it as its strength changes: the LUT is found by it where its id is another's.
 export function adjustmentsFromLegacy(lut) {
   if (!lut) return [];
-  const { id, name, strength } = lut;
-  return [{ id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash: null, input: "display" } }];
+  const { id, name, strength, hash = null } = lut;
+  return [{ id: LUT_ID, kind: "lut", v: 1, enabled: true, mask: null, strength, lut: { id, name, hash, input: "display" } }];
 }
 
 export function lutToLegacy(adjustments) {
-  const lut = adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
-  return lut ? { id: lut.lut.id, name: lut.lut.name, strength: lut.strength } : null;
+  const found = adjustments.find((item) => item.kind === "lut" && item.enabled && item.lut);
+  if (!found) return null;
+  const { id, name, hash } = found.lut;
+  return { id, name, strength: found.strength, ...(hash ? { hash } : null) };
 }
 
 // `mockup` is the template's, and `scrim` today's old one, which a document has as a

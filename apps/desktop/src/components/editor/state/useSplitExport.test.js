@@ -60,7 +60,7 @@ function mount(patch = {}) {
     return {
       original,
       ...useSplitExport({
-        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
         buildSave: () => {
           edits.push(edit);
           return edit;
@@ -74,6 +74,15 @@ function mount(patch = {}) {
 }
 
 describe("a split export", () => {
+  it("of a panel that was saved goes beside its set, and asks nothing", async () => {
+    api.exportSetTargets.mockImplementation(async ({ dir, folder, names, keepBoth }) => ({
+      paths: names.map((name) => `${dir}/${folder}${keepBoth ? " 2" : ""}/${name}`), existing: keepBoth ? [] : ["one"], unreplaceable: [],
+    }));
+    const files = await mount({ keepsBoth: true }).result.exportSplit({ outputDir: "/out", subfolder: true });
+    expect(files.map(({ path }) => path)).toEqual(["/out/a_split 2/a_split_01.jpg", "/out/a_split 2/a_split_02.jpg"]);
+    expect(dialog.choose).not.toHaveBeenCalled();
+  });
+
   it("writes the slices of the edit as it is once it has come, where the panels go, and joins the folder", async () => {
     const host = mount();
     const pressed = edit;
@@ -127,7 +136,7 @@ describe("a split export", () => {
     const host = effectHost(({ owner, buildSave }) => {
       const original = useHeldOriginal(owner);
       return useSplitExport({
-        saveBasePath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
+        originPath: PHOTO, original, ready: (...args) => ready(...args), writeSlices: (...args) => writeSlices(...args),
         buildSave, getWindows: () => WINDOWS, t,
       });
     }, { owner: "a", buildSave: () => preview });
@@ -162,10 +171,25 @@ describe("a split export", () => {
   });
 
   it("is not where it may not be", async () => {
-    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { saveBasePath: null }]) {
+    for (const patch of [{ getWindows: () => null }, { getWindows: () => WINDOWS.slice(0, 1) }, { originPath: null }]) {
       expect(await mount(patch).result.exportSplit({ outputDir: "/out" })).toBe(null);
     }
     expect(ready).not.toHaveBeenCalled();
+  });
+
+  it("says in its one message what there is to say of the panels, where they can be found", async () => {
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: false, reason: "too_large" } }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { unregistered: true }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    writeSlices = vi.fn(async (save, slices) => madeOf(slices, { recipe: { stored: true } }));
+    await mount().result.exportSplit({ outputDir: "/out", subfolder: false });
+    expect(toasts.map(({ title, message }) => [title, message])).toEqual([
+      ['split.done {"count":2}', "overlay.savedWithoutRecipe overlay.notStored.too_large"],
+      ['split.done {"count":2}', "overlay.savedNotInLibrary"],
+      ['split.done {"count":2}', "/out"],
+    ]);
+    expect(toasts[0].actions).toHaveLength(1);
   });
 
   it("drawn smaller says each panel's size, and why", async () => {

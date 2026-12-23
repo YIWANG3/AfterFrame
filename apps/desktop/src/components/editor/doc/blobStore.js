@@ -42,6 +42,16 @@ export function createBlobStore() {
   };
 }
 
+/**
+ * A store that still has the pixels of `nodes` once `blobs` has let go of them: what a save
+ * takes, which may be written long after the edit it is of was undone (a split export asks
+ * where to first).
+ */
+export function holdBlobs(blobs, nodes) {
+  const held = new Map([...blobKeysOf(nodes)].map((key) => [key, blobs.get(key)]));
+  return { put: blobs.put, get: (key) => held.get(key) ?? blobs.get(key) };
+}
+
 const known = new WeakMap(); // array of nodes → its keys
 
 /**

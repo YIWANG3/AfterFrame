@@ -53,6 +53,8 @@ const BACKGROUND_COMMANDS = new Set([
   "read-image-metadata",
   "transcode-image",
   "export-assets",
+  // Every file in edit-assets looked at, once a library is opened.
+  "gc-edit-assets",
   // Remote services.
   "annotate-asset",
   "annotation-test-connection",

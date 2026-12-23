@@ -62,8 +62,8 @@ export function onLutReplaced(listener) {
   return () => replacedListeners.delete(listener);
 }
 
-// Readings of LUT files, most recently used last: key → Promise<{ key, text }>, `key` of the
-// version that was read.
+// Readings of LUT files, most recently used last: key → Promise<{ key, text, hash }>, `key` of
+// the version that was read, `hash` of what was in it.
 const texts = new Map();
 function readingOf(id, revision) {
   const asked = keyOf(id, revision);
@@ -71,7 +71,7 @@ function readingOf(id, revision) {
   if (!p) {
     p = api.readLut(id).then((res) => {
       if (typeof res?.text !== "string") throw new LutError(res?.error || "unreadable");
-      const reading = { key: keyOf(id, res.revision ?? revision), text: res.text };
+      const reading = { key: keyOf(id, res.revision ?? revision), text: res.text, hash: res.hash ?? null };
       if (reading.key !== asked) {
         // Another version than asked for: kept as what it is.
         if (texts.get(asked) === p) {
@@ -316,6 +316,12 @@ export async function gradeCanvas(source, id, strength = 1, { parallel = 1, save
   }
   return canvas;
 }
+
+/**
+ * The hash of the LUT a save is graded by that starts now (gradeCanvas): of the reading of its
+ * file it takes, kept from before the file was replaced or not. `revision` as gradePixels's.
+ */
+export const hashOfGrade = (id, revision = null) => readingOf(id, revision).then(({ hash }) => hash);
 
 // The editor closed: stop the workers and drop every cache (their parsed
 // tables are megabytes each). The next use starts them again. Work under way

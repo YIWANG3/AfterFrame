@@ -6,7 +6,8 @@
 // counted written over, through a temporary file, never through a link), Keep Both
 // (the whole set under one free name: a "pano_split 2" folder, or "collage_01 2.jpg",
 // "collage_02 2.jpg" …) or Cancel. An export preset never writes over a file: its set
-// takes the free name unasked.
+// takes the free name unasked, and so does one that is made again of a panel that was
+// saved (`keepsBoth`).
 //
 // Replace writes the set's own names. Files of an earlier, larger set (its _09 and
 // _10 where this one has 8) are left as they are: nothing the export does not write
@@ -27,6 +28,7 @@ const CANCELLED = null;
  *   dir: the folder the files go into, or holds their own folder; folder: that folder's
  *   name ("" none); names: the files', in order
  *   preset: the export preset, or null (the tool's defaults)
+ *   keepsBoth: whether it is Keep Both without a question where names are taken
  *   t: a translator
  * @returns {Promise<{ paths: string[], output: object } | null>} where each file goes,
  *   and how it is written (saveImage's / processAndSavePanels's `unique`, or `replace`:
@@ -35,7 +37,7 @@ const CANCELLED = null;
  *   without a preset; a preset's is prepare-export-directory's); null where the user
  *   cancelled. Throws where Replace would write over a link, a folder or a locked file.
  */
-export async function claimExportSet({ dir, folder = "", names, preset = null, t }) {
+export async function claimExportSet({ dir, folder = "", names, preset = null, keepsBoth = false, t }) {
   const fresh = { unique: true, ...(preset ? null : { create: true }) };
   // The browser downloads them, and a download never replaces a file. A main process
   // older than this (a dev window's, not restarted) is not asked, and writes them never
@@ -50,7 +52,7 @@ export async function claimExportSet({ dir, folder = "", names, preset = null, t
   const found = await api.exportSetTargets(request);
   if (!found.existing.length) return { paths: found.paths, output: fresh };
 
-  const choice = preset ? "keep" : await choose({
+  const choice = preset || keepsBoth ? "keep" : await choose({
     title: t("exports.clashTitle", { ns: "settings" }),
     message: t("exports.clashMessage", { ns: "settings", count: found.existing.length, folder: fileName(folder || dir) || dir }),
     choices: [

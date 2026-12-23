@@ -125,8 +125,9 @@ export default function LayersPanel({
   const openRef = useRef(null);
   const keysButtonRef = useRef(false);
 
-  // Collapsed, or in the Split tool, nothing is being named and there is no menu.
-  const idle = !shown || frozen;
+  // Collapsed, in the Split tool, or until the next edit begins (its layers can have the
+  // same ids), nothing is being named and there is no menu.
+  const idle = !shown || frozen || !doc;
   useEffect(() => {
     if (!idle) return;
     setRenaming(null);

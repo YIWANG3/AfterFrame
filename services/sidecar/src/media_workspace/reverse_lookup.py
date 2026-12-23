@@ -34,7 +34,7 @@ from .db import (
 )
 from .db.maintenance import claim_moved_original
 from .db.raw_pairs import pair_asset
-from .file_types import is_ignored_path
+from .file_types import in_catalog_pictures, is_ignored_path
 from .metadata import (
     camera_stem_token,
     extract_image_candidate,
@@ -1311,7 +1311,8 @@ def _files_under(
     minutes at 0% before the import indexed one. Like rglob, a symlinked
     folder is not walked into, a symlinked file counts, and a folder that
     can't be listed is passed over; with `strict`, not when its drive went
-    (iter_image_files)."""
+    (iter_image_files). A catalog's own pictures are not listed at all: there
+    is a preview for each of its photos."""
     files: list[Path] = []
     pending = [folder]
     while pending:
@@ -1327,7 +1328,8 @@ def _files_under(
         for entry in listed:
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
+                    if not in_catalog_pictures(Path(entry.path)):
+                        pending.append(Path(entry.path))
                 elif entry.is_file():
                     entry_path = Path(entry.path)
                     files.append(entry_path)

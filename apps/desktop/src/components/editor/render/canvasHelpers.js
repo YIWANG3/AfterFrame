@@ -374,12 +374,15 @@ export function cutRotatedCrop(source, rect, angleDeg = 0, attrs) {
   return canvas;
 }
 
+/** A name that says already that it is an edited copy's, with its number or without. */
+export const EDITED_STEM = /_edited(?: \d+)?$/;
+
 export function deriveEditedFileName(sourcePath, preferredExt = null) {
   const originalName = fileName(sourcePath || "image.jpg");
   const dotIndex = originalName.lastIndexOf(".");
   const stem = dotIndex > 0 ? originalName.slice(0, dotIndex) : originalName;
   const ext = preferredExt || exportExtension(originalName);
-  return `${stem}_edited.${ext}`;
+  return `${stem.replace(EDITED_STEM, "")}_edited.${ext}`;
 }
 
 export function replaceFileName(targetPath, nextFileName) {

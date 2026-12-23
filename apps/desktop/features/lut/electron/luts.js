@@ -8,7 +8,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { createLutLibrary } = require("./lutLibrary");
 
-function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSettings, getMainWindow }) {
+function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSettings, getMainWindow, services }) {
   const base = path.join(app.getPath("userData"), "afterframe");
   const library = createLutLibrary({
     libraryDir: path.join(base, "luts"),
@@ -16,6 +16,9 @@ function register({ app, ipcMain, dialog, shell, readAppSettings, updateAppSetti
     readFolders: () => readAppSettings()?.lutFolders || [],
     writeFolders: (lutFolders) => updateAppSettings((s) => ({ ...s, lutFolders })),
   });
+
+  // For the edits that are saved with one of its LUTs (electron/editRecipes.js).
+  services.set("luts", library);
 
   const parent = () => getMainWindow?.() || undefined;
 

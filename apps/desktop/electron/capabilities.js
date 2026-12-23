@@ -18,6 +18,8 @@
 // now, sticker extraction is macOS-only and needs its helper, see their
 // manifests. The table below is for the features that have not moved yet;
 // the two must not overlap (capabilities.test.js).
+const fs = require("node:fs");
+const path = require("node:path");
 const { capabilitiesFromFeatures } = require("./features");
 
 const MAC_HELPERS = { depth: "compute-depth", people: "people-worker" };
@@ -33,4 +35,8 @@ function desktopCapabilities(platform, { hasHelper = () => true } = {}) {
   return { ...capabilitiesFromFeatures(platform, { hasHelper }), ...handWrittenCapabilities(platform, hasHelper) };
 }
 
-module.exports = { desktopCapabilities, MAC_HELPERS };
+/** Those of this computer, by the helpers that are in `nativeBin`: the one answer the
+ *  renderer opens an edit by (main.js) and an agent's recipe is refused by (mcp/server.js). */
+const capabilitiesHere = (platform, nativeBin) => desktopCapabilities(platform, { hasHelper: (name) => fs.existsSync(path.join(nativeBin, name)) });
+
+module.exports = { desktopCapabilities, capabilitiesHere, MAC_HELPERS };

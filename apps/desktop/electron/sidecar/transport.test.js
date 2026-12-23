@@ -4,8 +4,15 @@ const test = require("node:test");
 const { PassThrough } = require("node:stream");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
+const fs = require("node:fs");
 const os = require("node:os");
+const path = require("node:path");
 const { createSidecarTransport, devPython } = require("./transport");
+const { createSidecarCommands } = require("./commands");
+const { createRecipeFiles } = require("../editRecipes");
+const EXAMPLES = require("../../shared/fixtures/edit-document.json");
+const { findNode } = require("../../shared/editDocument.mjs");
+const { createRecipe } = require("../../shared/editRecipe.mjs");
 
 function harness() {
   const children = [];
@@ -45,6 +52,35 @@ test("reset waits for resident exit, blocks new requests, and never retries old 
   assert.equal(await fresh, "new catalog");
   transport.stopResident();
   children[1].emit("close");
+});
+
+// The process that is to read a recipe can die with the request; a new one is then given
+// the same command (callAsync), and the same file.
+test("a recipe's file is there for the process that takes over, and gone once that is done", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "af-recipe-files-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const recipeFiles = createRecipeFiles({ dir });
+  const waiting = () => fs.readdirSync(dir, { recursive: true }).filter((name) => name.endsWith(".json"));
+  const { transport, children } = harness();
+  const commands = createSidecarCommands(transport.callJsonAsync, transport.callJsonOneShot, transport.callAsync, undefined, recipeFiles);
+  const doc = structuredClone(EXAMPLES.framed);
+  doc.sources.s1.fingerprint = null;
+  findNode(doc, "photo").node.children.splice(1);
+  const recipe = createRecipe({ doc, file: { format: "jpeg", quality: 92, width: 60, height: 40, fingerprint: { size: 3, mtimeMs: 1, quick: "0".repeat(40) } } });
+
+  const registering = commands.quickRegister({ imagePath: "/b.jpg", editRecipe: recipe });
+  while (!children.length) await new Promise(setImmediate);
+  await new Promise((resolve) => { setTimeout(resolve, 20); }); // time enough to take it away
+  assert.equal(waiting().length, 1);
+  children[0].emit("exit", 1);
+  children[0].emit("close", 1);
+  while (children.length < 2) await new Promise(setImmediate);
+  assert.equal(waiting().length, 1, "the second process has it to read");
+  children[1].stdout.write('{"asset_id":"a1","edit_recipe":{"stored":true}}');
+  children[1].stdout.end();
+  children[1].emit("close", 0);
+  assert.deepEqual(await registering, { asset_id: "a1", edit_recipe: { stored: true } });
+  assert.deepEqual(waiting(), []);
 });
 
 test("reset also drains an already-running one-shot fallback", async () => {

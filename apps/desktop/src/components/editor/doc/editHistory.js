@@ -10,7 +10,7 @@ import { DEFAULT_FEATHER, docEquals, validateDoc, valueEquals } from "../../../.
 import { dropEditedSources } from "../frameUserTemplates";
 import { BASE_STATE, cropEquals } from "../state/editorStateModel";
 import { blobKeysOf, createBlobStore } from "./blobStore";
-import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode } from "./commands";
+import { boardOf, featherOf, mapAttached, patchBoard, patchFeather, photoOf, removeNode, setGeometry } from "./commands";
 import { applyTemplate, frameOf, removeFrame, setMockup } from "./frameCommands";
 import { docFromLegacy } from "./legacy";
 import { keepSlices, slicesAsRead, sliceInputsOf } from "./slices";
@@ -60,6 +60,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
   let steps = []; // [{ doc, cropView }]
   let index = -1;
   let baseline = null; // { doc }
+  let untouched = null; // { doc }: the baseline, or of an edit opened again the photo before it
   let pending = null; // the signature of a run of edits that is no step yet
   let problems = []; // [{ code, path }]
   let copied = []; // [{ layer, node, onBoard }]; the node of one on the photo there is, or null
@@ -254,8 +255,10 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     get feather() { return featherOf(live.doc); },
     get steps() { return steps; },
     get index() { return index; },
-    /** What the photo was opened with, for Edited and the crop panel's Reset. */
+    /** What the photo was opened with, for Edited; null while nothing is open. */
     get baseline() { return baseline; },
+    /** The photo with nothing done to it, for the crop panel's Reset. */
+    get untouched() { return untouched; },
     /** What validateDoc had to say of the steps that were made. */
     get problems() { return problems; },
     get blobs() { return blobs; },
@@ -274,6 +277,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
     end() {
       pending = null;
       baseline = null;
+      untouched = null;
       problems = [];
       copied = copied.map(({ layer, onBoard }) => ({ layer, node: null, onBoard })); // another photo gets the numbers
       fromPhoto.clear();
@@ -318,11 +322,33 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
       blank = of({ doc: blank }, given.slices).doc;
       live = { ...of(live, opening ? photo.slices : undefined), transition };
       baseline = baseline && of(baseline);
+      untouched = untouched && of(untouched);
       steps = steps.map((at) => of(at));
     },
 
     setBaseline(state) {
       baseline = { doc: transition.writeState(blank, state) };
+      untouched = baseline;
+    },
+
+    /**
+     * An edit that was saved, opened again on the photo there is by now (setPhoto): its
+     * document is the first step, and what is not Edited.
+     * @param {object} doc  with its pictures where they are on this computer. Which photo it
+     *   is of is the photo's to say, which can have moved or be another file of the library.
+     *   Without slices of its own it has those the photo is opened with
+     * @param {object} options
+     *   resetsCrop: the turns and the crop are left out. What is attached to the photo stays
+     *     at its points of it
+     */
+    open(doc, { resetsCrop = false } = {}) {
+      const { slices } = boardOf(doc);
+      const opened = { ...patchBoard(doc, { slices: slices ?? boardOf(blank).slices }), sources: blank.sources };
+      setLive(resetsCrop ? setGeometry(opened, photoOf(blank).geometry) : opened);
+      baseline = { doc: live.doc };
+      untouched = { doc: blank };
+      zoomTo({ zoom: 1 });
+      push();
     },
 
     apply,
@@ -432,6 +458,7 @@ export function createEditHistory(cropView, { env: given = () => NO_ENV } = {}) 
         return { ...at, doc: transition.writeState(mapAttached(at.doc, mapNode, before), map(stateOf(at)), before, { carried: true }) };
       };
       baseline = baseline && mapped(baseline, null);
+      untouched = untouched && mapped(untouched, null);
       // Each with the one before it at hand: what they share, they go on sharing.
       let before = null;
       setSteps(steps.map((at) => {

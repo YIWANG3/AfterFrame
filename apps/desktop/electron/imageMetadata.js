@@ -158,9 +158,11 @@ async function writeImageWithSourceMetadata(readSourceMetadata, targetPath, outp
 
 // The same image as bytes, for replacing the source itself. Nothing else has
 // the source's metadata then, so a source that can't be read is an error and
-// not a photo without its EXIF.
+// not a photo without its EXIF. `ofAnotherFile`: another file is replaced, and what
+// is written is what writeImageWithSourceMetadata writes, `exifPath` and all.
 async function encodeImageWithSourceMetadata(readSourceMetadata, targetPath, outputBuffer, sourceMetadataPath, options) {
-  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { strict: true });
+  const { ofAnotherFile = false, exifPath = null } = options ?? {};
+  const parts = await readSourceParts(readSourceMetadata, sourceMetadataPath, { strict: !ofAnotherFile, exifPath });
   const { bytes, pipeline } = await prepareImage(exportFormatForTarget(targetPath), outputBuffer, parts, options);
   return bytes || pipeline.toBuffer();
 }

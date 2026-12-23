@@ -15,6 +15,7 @@
 // keeps its `logoRef` (symbol / wordmark, colour) and is matched to the new
 // photo's camera. Its pixels, a data: URL, are never stored.
 
+import { refOfText } from "../../../shared/editRecipe.mjs";
 import { formatExif, resolveTokens } from "./render/frameRender";
 import { layerSize, sizeFieldsOf } from "./layerSizeFields";
 import { clonePhotoStyle } from "./photoStyle";
@@ -129,6 +130,21 @@ export function textBox(layer, fontPx, measure) {
   return { w, h: fontPx * (layer.lineHeight || 1.2) * lines };
 }
 
+// Where a template has a sticker's picture, or null where it cannot have it: not pixels in a
+// data: URL, nor a file of edit-assets, which is cleared of what no recipe names. The
+// library's sticker of the same bytes, whose id is their sha1, is what that was made of.
+function lastingPath(stickerPath, stickers) {
+  const { kind, sha1 } = refOfText(stickerPath);
+  if (kind === "asset") return stickers.find(({ id }) => id === sha1)?.path ?? null;
+  return String(stickerPath || "").startsWith("data:") ? null : stickerPath;
+}
+
+// A logo is found again for each photo, by the user's own logos too: what a recipe kept of
+// one of those is the recipe's.
+function lastingLogo({ asset: _asset, tintable: _tintable, ...logoRef }) {
+  return logoRef;
+}
+
 /**
  * The editor's current look → a user template.
  * @param {object} args
@@ -137,10 +153,13 @@ export function textBox(layer, fontPx, measure) {
  * @param {object} args.pad      canvas margins (short-edge fractions)
  * @param {object} args.bg       canvas background
  * @param {(text: string, font: object) => number} args.measure  rendered text width in px
- * @returns {{ template: object, skipped: number }} skipped: stickers that exist only as
- *   pixels in a data: URL (a handwriting sticker) and cannot travel in a template
+ * @param {Array}  args.stickers the sticker library (api.stickerList), for a sticker whose
+ *   picture is a recipe's (edit-assets)
+ * @returns {{ template: object, skipped: number }} skipped: stickers that cannot travel in
+ *   a template: pixels in a data: URL (a handwriting sticker), and a recipe's picture the
+ *   library has none of
  */
-export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure }) {
+export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = null, photo = null, mockup = null, measure, stickers = [] }) {
   const g = geom;
   const saved = [];
   let skipped = 0;
@@ -155,19 +174,20 @@ export function templateFromLayers({ id, name, layers, geom, pad, bg, aspect = n
     const cx = x * g.fullW - g.cropX + g.left;
     const cy = y * g.fullH - g.cropY + g.top;
     if (layer.type === "sticker") {
-      if (!layer.logoRef && String(layer.stickerPath || "").startsWith("data:")) {
+      const { scale, stickerPath: path, naturalWidth, naturalHeight, ...style } = rest;
+      const stickerPath = lastingPath(path, stickers);
+      if (!layer.logoRef && stickerPath === null) {
         skipped += 1;
         continue;
       }
-      const { scale, stickerPath, naturalWidth, naturalHeight, ...style } = rest;
       const widthPx = (scale ?? 0.4) * g.fullW;
       const aspect = naturalWidth && naturalHeight ? naturalWidth / naturalHeight : 1;
       const heightPx = widthPx / aspect;
       const { ew, eh } = extent(widthPx, heightPx, layer.rotation);
       saved.push({
         ...style,
-        // A logo is found again for each photo; a library sticker is a file.
-        ...(layer.logoRef ? {} : { stickerPath, naturalWidth, naturalHeight }),
+        // A library sticker is a file.
+        ...(layer.logoRef ? { logoRef: lastingLogo(layer.logoRef) } : { stickerPath, naturalWidth, naturalHeight }),
         heightS: heightPx / g.short,
         sizeS: sizesInShorts(layer, g),
         pin: { h: pinAxis(cx, ew / 2, g.outW, g.short, ["left", "right"]), v: pinAxis(cy, eh / 2, g.outH, g.short, ["top", "bottom"]) },

@@ -14,6 +14,7 @@ import FaceCrop from "./FaceCrop";
 import FaceMenu from "./FaceMenu";
 import NamePersonPopover from "./NamePersonPopover";
 import PersonPickerPopover from "./PersonPickerPopover";
+import EditedFrom from "./inspector/EditedFrom";
 import { DetailRow, Section } from "./inspector/InspectorPrimitives";
 import { folderName } from "./diskFolderTree";
 
@@ -183,7 +184,7 @@ function ignoreSelectionClick(event) {
   }
 }
 
-export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast }) {
+export default function Inspector({ variant = "panel", detail, onOpenFolder, onRatingChange, onFlagChange, onDescriptionChange, onAnnotated, onReadText, onRemoveText, readingText, onSelectAsset, onTagFilter, onColorFilter, onRelinked, onRawSourceChanged, onOpenPersonGroup, onPeopleChanged, onJumpToLocation, onLocationChanged, onAudition, pushToast, editedFrom, onEdit }) {
   const { t } = useTranslation("inspector");
   const [relinking, setRelinking] = useState(false);
   const [decidingSource, setDecidingSource] = useState(false);
@@ -236,16 +237,17 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
     }
   }
 
-  async function handleRelink() {
-    if (!detail?.asset_id || relinking) return;
+  // The photo shown, or the original it was made from.
+  async function handleRelink(assetId) {
+    if (!assetId || relinking) return;
     setRelinking(true);
     try {
-      let res = await api.relinkAsset({ assetId: detail.asset_id });
+      let res = await api.relinkAsset({ assetId });
       if (res?.status === "fingerprint_mismatch") {
         const proceed = window.confirm(t("missing.mismatchConfirm"));
         if (!proceed) return;
         res = await api.relinkAsset({
-          assetId: detail.asset_id,
+          assetId,
           newPath: res.candidate_path,
           force: true,
         });
@@ -642,7 +644,7 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 <button
                   type="button"
                   disabled={relinking}
-                  onClick={handleRelink}
+                  onClick={() => void handleRelink(detail.asset_id)}
                   className="mt-2 inline-flex items-center gap-1 rounded-md bg-[#EF9F27] px-2.5 py-1 text-[11px] font-medium text-[#412402] transition-opacity hover:opacity-90 disabled:opacity-60"
                 >
                   <Link2 className="h-3 w-3" />
@@ -650,6 +652,18 @@ export default function Inspector({ variant = "panel", detail, onOpenFolder, onR
                 </button>
               </div>
             </div>
+          ) : null}
+
+          {editedFrom ? (
+            <EditedFrom
+              key={detail.asset_id}
+              source={detail.edit_source}
+              state={editedFrom}
+              relinking={relinking}
+              onSelect={onSelectAsset}
+              onEdit={(options) => onEdit(detail, options)}
+              onRelink={() => void handleRelink(detail.edit_source.asset_id)}
+            />
           ) : null}
 
           {lightbox ? (

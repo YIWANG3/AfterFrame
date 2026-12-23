@@ -102,19 +102,20 @@ function createSampleCatalog({ catalog, source, transport, commands, startImport
     }
     try { await commands.splitSharedAssets(); } catch (_) { /* best-effort */ }
     try { await commands.repairResourceSets(); } catch (_) { /* best-effort */ }
-    if (catalog.isSample()) {
-      const repaired = await repairLegacySamplePreviews({
-        catalogPath: catalog.path(), source, transport, commands, getCatalogPath: catalog.path,
-      });
-      if (repaired) {
-        const originals = sampleOriginalNames(source)
-          .map((name) => path.join(catalog.samplePath(), "photos", name)).filter((file) => fs.existsSync(file));
-        if (originals.length) {
-          // Resume an interrupted sample import without resurrecting originals
-          // the user deliberately removed from this catalog.
-          const { jobId } = await startImportTask({ mode: "processed_only", imageDirs: originals, auto: true });
-          return jobId;
-        }
+    const repaired = catalog.isSample() && await repairLegacySamplePreviews({
+      catalogPath: catalog.path(), source, transport, commands, getCatalogPath: catalog.path,
+    });
+    // Not waited for: it looks at every file of edit-assets. After the repair, which stops
+    // the sidecar.
+    commands.gcEditAssets().catch((err) => console.warn("[edit-assets] not cleaned up:", err?.message || err));
+    if (repaired) {
+      const originals = sampleOriginalNames(source)
+        .map((name) => path.join(catalog.samplePath(), "photos", name)).filter((file) => fs.existsSync(file));
+      if (originals.length) {
+        // Resume an interrupted sample import without resurrecting originals
+        // the user deliberately removed from this catalog.
+        const { jobId } = await startImportTask({ mode: "processed_only", imageDirs: originals, auto: true });
+        return jobId;
       }
     }
     return null;

@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import CatalogPaths
-from .db import list_assets_for_preview, upsert_image_asset
+from .db import STALE_PREVIEW, list_assets_for_preview, mark_previews_stale, store_edit_recipe, upsert_image_asset
+from .file_types import is_ignored_path
 from .metadata import extract_image_candidate, read_metadata
 from .preview_service import PreviewService
 from .reverse_lookup import iter_image_files, resolve_image_batch, unchanged_asset_id
@@ -76,11 +77,13 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
     change? The folder reports more than new and rewritten files: AirDrop, a
     Finder tag or opening the photo in another app only writes its extended
     attributes. Dropped: a file the catalog holds as it is on disk (present,
-    same size and mtime: what the importer itself compares), and one the
-    user removed that hasn't been rewritten since (the auto import skips it
-    the same way). A photo as it was whose XMP sidecar appeared, changed or
-    went (Lightroom re-rating a RAW writes only the sidecar) has changed
-    too. The rest, unreadable paths included, are the import's to decide.
+    same size and mtime: what the importer itself compares), one the user
+    removed that hasn't been rewritten since (the auto import skips it the
+    same way), and one no import takes (is_ignored_path): a preview, say, that
+    another catalog in the folder writes. A photo as it was whose XMP sidecar
+    appeared, changed or went (Lightroom re-rating a RAW writes only the
+    sidecar) has changed too. The rest, unreadable paths included, are the
+    import's to decide.
 
     `present_asset_ids` are the dropped files the catalog holds. Browsing
     stats files live and leaves exists_on_disk alone, so a photo moved out
@@ -92,6 +95,9 @@ def changed_media(connection: sqlite3.Connection, paths: list[str]) -> dict[str,
     for given in paths:
         try:
             path = Path(given).resolve()
+            if is_ignored_path(path):
+                unchanged += 1
+                continue
             stat = path.stat()
         except OSError:
             changed.append(given)
@@ -125,7 +131,7 @@ def _remake_previews(
     hd_paths = [
         Path(row["canonical_path"])
         for row in list_assets_for_preview(connection, kind="preview-hd", paths=paths)
-        if row["existing_relative_path"] and row["existing_status"] == "ready"
+        if row["existing_relative_path"] and row["existing_status"] in ("ready", STALE_PREVIEW)
     ]
     if not hd_paths:
         return preview_result, dict(_NO_PREVIEWS)
@@ -193,14 +199,22 @@ def _shot_of(stored: dict[str, Any], file_size: int | None, as_was: Path | None)
 
 
 def refresh_overwritten(
-    connection: sqlite3.Connection, catalog: CatalogPaths, path: Path, as_was: Path | None = None
+    connection: sqlite3.Connection,
+    catalog: CatalogPaths,
+    path: Path,
+    as_was: Path | None = None,
+    edit_recipe_file: Path | None = None,
 ) -> dict[str, Any]:
     """Take in a photo the editor wrote back over its own file: the record's
     size, dimensions, fingerprint and time, and its previews. Unlike a
     re-import, nothing is matched, linked or paired again and the rating
     stays where the new file lost it: it is the same photo, edited. A file
     the catalog doesn't hold (removed meanwhile) is not added. `as_was`: a
-    copy of the file before it was overwritten, its size and time too."""
+    copy of the file before it was overwritten, its size and time too.
+    `edit_recipe_file`: what it was saved from this time, where it was edited
+    again from its original; `edit_recipe` then says whether that was stored
+    (store_edit_recipe). Without one the recipe it has stays as it is, of the
+    file it was: so does the old one where the new one can't be stored."""
     catalogued = _catalogued_path(connection, path)
     if catalogued is None:
         return {"status": "not_in_catalog", "asset_id": None}
@@ -227,7 +241,11 @@ def refresh_overwritten(
     upsert_image_asset(connection, candidate, commit=False)
     if candidate.rating is None:
         connection.execute("UPDATE assets SET app_rating = ? WHERE asset_id = ?", (row["app_rating"], row["asset_id"]))
+    mark_previews_stale(connection, row["asset_id"])
     connection.commit()
+    edit_recipe = store_edit_recipe(
+        connection, row["asset_id"], path, edit_recipe_file, keep_old=True,
+    ) if edit_recipe_file else None
 
     preview_result, preview_hd_result = _remake_previews(connection, catalog, [path])
     return {
@@ -238,4 +256,5 @@ def refresh_overwritten(
         "file_size": candidate.file_size,
         "preview": preview_result,
         "preview_hd": preview_hd_result,
+        **({"edit_recipe": edit_recipe} if edit_recipe else {}),
     }

@@ -9,7 +9,7 @@ import { deleteNodes, setShown } from "./doc/layerCommands";
 import { shownView } from "./doc/testing/shownView";
 import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
-import { createDefaultLayer, createStickerLayer, PRESETS } from "./textState";
+import { createDefaultLayer, createStickerLayer, PRESETS, skipIdsOf } from "./textState";
 import { layerSources } from "../../../features/index.js";
 import HandwritingModal from "./handwriting/HandwritingModal";
 import { inspectedOf } from "./inspect/inspected";
@@ -209,6 +209,36 @@ describe("the colour of a handwriting, whose picture has to be read first", () =
     edits.record(BASE_STATE);
     await read();
     expect([edits.layers, at(), edits.isEdited(edits.live)]).toEqual([[], [0, 1], false]);
+  });
+
+  // Two recipes, each made in a session of its own, whose ids begin again: both have an "h".
+  describe("with another document opened that has a layer of the same id", () => {
+    const inkOf = (rawPath) => ({ ...HANDWRITING, stickerPath: "data:next", handwriting: { ...HANDWRITING.handwriting, rawPath } });
+    const open = (sticker) => {
+      edits.end();
+      edits.setPhoto({ s1: { w: 900, h: 900 }, source: null });
+      edits.record(BASE_STATE);
+      edits.commitLayers([sticker]);
+      skipIdsOf(edits.live.doc);
+    };
+
+    it.each([["another ink", "/next.png"], ["the same ink, another file saved of the same edit", "/raw.png"]])("is nothing on %s", async (_, rawPath) => {
+      pick({ color: "#ff0000" });
+      open(inkOf(rawPath));
+      const before = at();
+      await read();
+      expect([edits.layers, at(), matte.encoded]).toEqual([[inkOf(rawPath)], before, 0]);
+    });
+
+    it("is what is picked there, of that ink", async () => {
+      pick({ color: "#ff0000" });
+      open(inkOf("/next.png"));
+      pick({ opacity: 0.5 });
+      expect(matte.asked.map((url) => /raw|next/.exec(url)[0])).toEqual(["raw", "next"]);
+      await read();
+      expect(layer("h")).toEqual({ ...inkOf("/next.png"), stickerPath: "data:solid,#ffffff,50", handwriting: { ...HANDWRITING.handwriting, rawPath: "/next.png", fill: { ...WHITE, opacity: 50 } } });
+      expect(matte.encoded).toBe(1);
+    });
   });
 
   it("goes on from the colour there is by then", async () => {

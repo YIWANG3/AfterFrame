@@ -108,6 +108,7 @@
   "deleteDetail": "原始文件不会被删除,仅移除图库记录。",
   "deleteDetailMade_one": "原始文件不会被删除。AfterFrame 在图库里生成的那 1 个（编辑、拼图、边框）会移到废纸篓。",
   "deleteDetailMade_other": "原始文件不会被删除。AfterFrame 在图库里生成的那 {{count}} 个（编辑、拼图、边框）会移到废纸篓。",
+  "deleteDetailEdited_other": "{{count}} 个编辑过的版本暂时不能从原图再次编辑，把原图加回图库就恢复。",
   "remove": "移除",
   "cancel": "取消",
   "diskDeleteTitle": "从磁盘删除",

@@ -24,6 +24,7 @@ import { bool, intIn, oneOf } from "./utils/prefs";
 import useSelection from "./hooks/useSelection";
 import useAgentBridge from "./hooks/useAgentBridge";
 import useAssetActions from "./hooks/useAssetActions";
+import useEditedFrom from "./hooks/useEditedFrom";
 import usePickList from "./hooks/usePickList";
 import useCatalogCatchUp from "./hooks/useCatalogCatchUp";
 import useMapDrawer, { GALLERY_MIN_HEIGHT, MAP_HANDLE_HEIGHT, MAP_MIN_HEIGHT, defaultMapHeight } from "./hooks/useMapDrawer";
@@ -38,6 +39,8 @@ import useLightboxPaging from "./hooks/useLightboxPaging";
 import useSlideshow from "./hooks/useSlideshow";
 import useTagShortcuts from "./hooks/useTagShortcuts";
 import EditorOverlay from "./components/EditorOverlay";
+import { OPENING_TOASTS, toastOf } from "./components/editor/openRecipe";
+import { useEditorOpening } from "./components/editor/state/useEditorOpening";
 import QuickJump from "./components/QuickJump";
 import SettingsOverlay from "./components/SettingsOverlay";
 import useUpdateNotice from "./hooks/useUpdateNotice";
@@ -86,7 +89,7 @@ import WindowTitleBar from "./components/WindowTitleBar";
 import { shouldIgnoreKey } from "./components/editor/keys";
 import { testHooks } from "./testHooks";
 import { BUTTON_LIKE, POINTER_FOCUS_ATTR } from "./ui/buttonLike";
-import { keyOwner, keyPressesControl, setAppShortcuts, useLayer } from "./ui/layers";
+import { keyOwner, keyPressesControl, setAppShortcuts, useLayer, watchLayers } from "./ui/layers";
 import { Z } from "./ui";
 import useDiskFolders from "./hooks/useDiskFolders";
 import useCollectionTransfer from "./hooks/useCollectionTransfer";
@@ -142,7 +145,7 @@ setAppShortcuts((event) => !!matchShortcut(event, ["global"]));
 export default function App() {
   // Toasts must exist before useWorkspace so menu actions (e.g. Verify Files)
   // can report their result.
-  const { toasts, pushToast, dismissToast, updateToast } = useToasts();
+  const { toasts, pushToast, dismissToast, dismissToasts, updateToast } = useToasts();
   const { t } = useTranslation("app");
   const { t: tNav } = useTranslation("nav");
   const { t: tInspector } = useTranslation("inspector");
@@ -219,8 +222,14 @@ export default function App() {
   useLayer(drawerOpen, { kind: "popover", z: Z.drawer, onEscape: closeDrawer });
   useBackCloses(drawerOpen, closeDrawer);
   useBackCloses(touch && lightboxOpen, () => closeLightbox());
-  const [editorItem, setEditorItem] = useState(null);
+  const editorOpening = useEditorOpening();
+  const editorItem = editorOpening.editing?.item ?? null;
+  const setEditorItem = editorOpening.setItem;
   useBackCloses(touch && !!editorItem, () => setEditorItem(null));
+  // What was said of the edit that was open is not of what is there after it.
+  useEffect(() => {
+    if (!editorItem) dismissToasts(Object.values(OPENING_TOASTS));
+  }, [editorItem, dismissToasts]);
   editorOpenRef.current = !!editorItem;
   // The folder the editor was opened from (null in any other view): what it
   // saves can join that folder, so it is taken at open time, like the collage's.
@@ -477,8 +486,8 @@ export default function App() {
   // e2e launchers' flag only. They are merged into what EditorOverlay puts there: its effects
   // run before this one.
   useEffect(() => {
-    testHooks()?.installApp({ editorItem, setEditorItem, setEditorSourceId, workspaceRef });
-  }, [editorItem]);
+    testHooks()?.installApp({ editorItem, setEditorItem, setEditorSourceId, workspaceRef, openEditor: (...args) => openEditorRef.current(...args) });
+  }, [editorItem, setEditorItem]);
   // The feature modules' library views: App holds each one's state for as
   // long as it runs (its useView hook, called by name), and the active one,
   // if any, takes the centre pane, the inspector and the Lightbox's items.
@@ -993,8 +1002,8 @@ export default function App() {
       case "editor": {
         if (!items[0]) throw new Error("asset not found in the current gallery view");
         if (items[0].asset_type === "video") throw new Error("cannot edit a video");
-        await openEditor(items[0]);
-        return { opened: "editor", asset_id: items[0].asset_id };
+        const { opened, editing, reason } = await openEditor(items[0]);
+        return { opened: opened ? "editor" : null, asset_id: items[0].asset_id, editing, reason };
       }
       case "collage": {
         if (items.length < 2) throw new Error("collage view needs at least 2 asset_ids");
@@ -1511,40 +1520,62 @@ export default function App() {
   }
 
 
-  async function openEditor(target) {
-    if (phoneLayout.phone) return;
-    let nextItem =
+  // The row of what the editor is asked to open.
+  function editorRow(target) {
+    const item =
       typeof target === "string"
         // The gallery context menu passes image_path; the lightbox passes an
         // asset_id. itemById is keyed by asset_id, so fall back to a path match.
         ? itemById.get(target) || [...itemById.values()].find((it) => it.image_path === target)
         // Merged over the catalog's copy, not replaced by it: the lightbox
-        // passes the RAW HD preview it made on demand (preview_hd_path).
+        // passes the RAW HD preview it made on demand (preview_hd_path). The
+        // Inspector passes a detail, which may be of no photo of the grid.
         : target?.asset_id
           ? { ...itemById.get(target.asset_id), ...target }
           : itemById.get(workspace.selectedAssetId);
-    if (nextItem?.indexed) {
-      const [full] = await workspace.completeRows([nextItem]);
-      if (full && nextItem.preview_hd_path) full.preview_hd_path = nextItem.preview_hd_path;
-      nextItem = full;
-    }
-    if (!nextItem) return;
-    // The image editor (crop/text/stickers/repaint) doesn't apply to video.
-    if (nextItem.asset_type === "video" || nextItem.asset_type === "audio") return;
-    // Decision (a): no full-quality editing on a missing original — the editor
-    // would have only the downscaled preview to work from. Send them to relink.
-    if (nextItem.exists_on_disk === false) {
-      pushToast?.({
+    if (!item?.indexed) return item;
+    return workspace.completeRows([item]).then(([full]) => {
+      if (full && item.preview_hd_path) full.preview_hd_path = item.preview_hd_path;
+      return full;
+    });
+  }
+
+  // Where the user is, by the latest render. The editor opens once it is known what of a photo
+  // it opens, which can take the library a while: not over another photo, another view or
+  // something that was opened meanwhile.
+  const placeRef = useRef(null);
+  placeRef.current = [workspace.selectedAssetId, lightboxOpen, viewMode];
+  function watchPlace() {
+    const place = placeRef.current;
+    const hasOpened = watchLayers();
+    return () => !hasOpened() && place.every((part, i) => part === placeRef.current[i]);
+  }
+
+  /**
+   * Opens the editor on a photo (its path, its id or a row of it; the one selected by
+   * default), once it is known what of it: `from` "original", the photo it was saved from
+   * with that edit on it, or "file", itself; by default the first, where neither has
+   * changed since. Resolves to useEditorOpening's { opened, editing, reason }.
+   */
+  async function openEditor(target, { from } = {}) {
+    if (phoneLayout.phone) return { opened: false, editing: null, reason: "unavailable" };
+    return editorOpening.open({
+      find: () => editorRow(target), from, shownDetail: workspace.detail, isWanted: watchPlace(),
+      onOpen: (isAnother) => {
+        setEditorSourceId(workspace.activeCollectionId || null);
+        if (isAnother) dismissToasts(Object.values(OPENING_TOASTS)); // of the edit it opens over
+      },
+      onMissing: () => pushToast?.({
         title: t("missingTitle"),
         message: t("missingMsg"),
         ttl: 6000,
         tone: "error",
-      });
-      return;
-    }
-    setEditorSourceId(workspace.activeCollectionId || null);
-    setEditorItem(nextItem);
+      }),
+      onSay: (says) => pushToast?.(toastOf(says, (key, values) => t(key, { ns: "editor", ...values }))),
+    });
   }
+  const openEditorRef = useRef(null);
+  openEditorRef.current = openEditor;
 
   async function handleCompare(assetIds) {
     if (assetIds?.length !== 2) return;
@@ -1623,7 +1654,7 @@ export default function App() {
       setProofMode(false);
       setEditorItem(null);
     }
-  }, [workspace.selectedAssetId]);
+  }, [workspace.selectedAssetId, setEditorItem]);
 
   // An overwrite can take the photo being edited out of the view. The editor
   // keeps it; a lightbox behind the editor would show another photo than the
@@ -1872,11 +1903,20 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // The photo the lightbox shows: the selected one. One picked that is not among the rows yet
+  // (the original's name in the details, outside the search) has the one before stay until it
+  // is, not the first of the rows.
+  const shownInLightboxRef = useRef(null);
+  if (selectedIndex >= 0) shownInLightboxRef.current = workspace.selectedAssetId;
+  const lightboxIndex = selectedIndex >= 0 || !lightboxOpen ? selectedIndex
+    : currentItems.findIndex(({ asset_id: id }) => id === shownInLightboxRef.current);
+
   const closeLightbox = () => {
     setProofMode(false);
     setLightboxOpen(false);
   };
   // The selected photo's details: the grid's right pane, and the lightbox's.
+  const editedFrom = useEditedFrom(workspace.detail);
   const inspectorProps = {
     detail: workspace.detail,
     // The gallery's row, not the detail: the player compares the two.
@@ -1915,6 +1955,8 @@ export default function App() {
       workspace.setFilters(filtersWith(workspace.filters, "color", hex));
       setShowFilters(true);
     },
+    editedFrom,
+    onEdit: openEditor,
   };
 
   return (
@@ -2399,7 +2441,7 @@ export default function App() {
         onAudition={(item) => audioPlayer.current?.audition(item)}
         open={lightboxOpen}
         items={featureView ? featureViewState.lightboxItems : show?.items ?? currentItems}
-        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(selectedIndex, 0)}
+        currentIndex={featureView ? featureViewState.lightboxIndex : show?.index ?? Math.max(lightboxIndex, 0)}
         slideshow={show}
         deferDetail={paging.deferDetail}
         onStartSlideshow={canPlaySlideshow ? () => startSlideshow(selectedIds, workspace.selectedAssetId) : undefined}
@@ -2414,6 +2456,7 @@ export default function App() {
           if (how === "copied") pushToast({ title: t("passOn.copied"), message: t("passOn.copiedHint"), ttl: 6000 });
           else if (how === "failed") pushToast({ title: t("passOn.failed"), message: window.location.href, tone: "error", ttl: 12_000 });
         } : undefined}
+        onLeave={editorOpening.drop}
         onClose={closeLightbox}
         closeRef={requestLightboxClose}
         onEscape={proofMode && !featureView ? () => setProofMode(false) : undefined}
@@ -2431,6 +2474,7 @@ export default function App() {
         )}
         infoOpen={lightboxInfo}
         onToggleInfo={() => setLightboxInfo((current) => !current)}
+        editedFrom={editedFrom}
       />
       <SettingsOverlay
         tagShortcuts={tagShortcuts}
@@ -2529,13 +2573,15 @@ export default function App() {
       <EditorOverlay
         open={!!editorItem}
         item={editorItem}
+        source={editorOpening.editing?.source}
+        recipe={editorOpening.editing?.recipe}
         collections={workspace.collections}
         sourceCollectionId={editorSourceId}
         onAddToCollection={workspace.addToCollection}
         catalogKey={activeCatalogPath}
         onClose={() => setEditorItem(null)}
         pushToast={pushToast}
-        onSaveComplete={async (savePath) => {
+        onSaveComplete={async (savePath, notice) => {
           // preserveView keeps the user's selection and scroll depth; without it
           // the refresh only refetches page 1 and selection jumps to the first asset.
           await workspace.refreshAll?.({ preserveView: true });
@@ -2545,8 +2591,8 @@ export default function App() {
           if (savePath) {
             pushToast({
               key: "saved",
-              title: t("saved"),
-              message: toastPathLabel(savePath),
+              title: notice?.title ?? t("saved"),
+              message: notice?.message ?? toastPathLabel(savePath),
               ttl: 20_000,
               actions: api.has("revealPath") ? [{
                 label: t("showInFinder"),

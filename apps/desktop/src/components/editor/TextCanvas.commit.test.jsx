@@ -75,4 +75,19 @@ describe("TextCanvas tells the layer canvas", () => {
     listeners.pointerup(pointer([760, 324]));
     expect(onResizingChange.mock.calls).toEqual([["t"], [null]]);
   });
+
+  it("nothing more of a drag held as it is taken down: another document can have that id", () => {
+    const [onPatch, onLayersCommit] = [vi.fn(), vi.fn()];
+    const canvas = host({ onPatch, onLayersCommit });
+    const at = ([clientX, clientY]) => ({ clientX, clientY, stopPropagation() {}, preventDefault() {} });
+    const stops = effects.passive.map((run) => run()).filter(Boolean);
+    layerProps(canvas).onDragStart(at([600, 300]), "move");
+    listeners.pointermove(at([640, 320]));
+    expect(onPatch).toHaveBeenCalledTimes(1);
+    for (const stop of stops) stop();
+    listeners.pointermove(at([700, 340]));
+    expect(onPatch).toHaveBeenCalledTimes(1);
+    listeners.pointerup(at([700, 340]));
+    expect([onLayersCommit.mock.calls.length, Object.keys(listeners)]).toEqual([1, []]);
+  });
 });

@@ -312,8 +312,9 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
 
   it("stays without one once it is cleared, for whichever picture of the photo, until one is made", async () => {
     const host = await withField(RAW, "preview.png");
+    expect(host.result.cleared).toBe(false);
     host.result.clear();
-    expect(shown(host)).toBe(null);
+    expect([shown(host), host.result.cleared]).toEqual([null, true]);
     host.render(NEUTRAL);
     await answer("lookup", { outputPath: "/maps/neutral.png" });
     await decode();
@@ -323,7 +324,7 @@ describe.each([["", false], [" in StrictMode", true]])("useSceneDepth%s", (_, st
     void host.result.compute();
     await answer("lookup", { outputPath: "/maps/neutral.png" });
     expect(asked).toEqual([]);
-    expect(shown(host)).toBe(url("neutral.png"));
+    expect([shown(host), host.result.cleared]).toEqual([url("neutral.png"), false]);
   });
 
   it("does not come back by itself on another photo's account, nor when cleared while it is worked out", async () => {
