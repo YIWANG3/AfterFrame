@@ -375,6 +375,64 @@ test("a template is a row, closed; open, its elements, which can't be dragged; o
   await expect(window().locator("[data-frame-layers-hint]")).toHaveCount(0);
 });
 
+test("a group is a row, closed; open, what is in it, a level in; its keys open and close it, what is selected in it opens it", async () => {
+  await open();
+  await step(() => call("setTestLayers", ["a", "b", "c"].map((id, i) => square(id, "red", { fromPreset: true, x: 0.2 + 0.2 * i, scale: 0.1 }))));
+  const doc = await call("getDocument");
+  const [board] = doc.artboards;
+  const [photoNode, a, b, c] = board.children;
+  board.children = [photoNode, { id: "g", type: "group", kind: "group", name: null, visible: true, locked: false, opacity: 100, blend: "normal", children: [a, b] }, c];
+  await step(() => call("loadDocument", doc));
+  const expanded = () => rowOf("g").getAttribute("aria-expanded");
+  expect(await rowIds()).toEqual(["artboard", "c", "g", "photo"]);
+  await expect(labelOf("g")).toHaveText("Group");
+  expect(await expanded()).toBe("false");
+
+  await rowOf("g").getByRole("button", { name: "Expand", exact: true }).click();
+  await expect.poll(rowIds).toEqual(["artboard", "c", "g", "b", "a", "photo"]);
+  await expect(rowOf("a")).toHaveAttribute("aria-level", "3");
+  expect(await selected(), "its arrow selects nothing").toEqual([]);
+
+  // ← closes it, → opens it and goes in, ← goes back to it.
+  await call("selectLayers", ["g"]);
+  await expect(rowOf("g")).toHaveAttribute("tabindex", "0");
+  await collapseButton().focus();
+  await press("Tab");
+  expect(await focusedRow()).toBe("g");
+  await press("ArrowLeft");
+  await expect.poll(expanded).toBe("false");
+  await press("ArrowRight");
+  await expect.poll(expanded).toBe("true");
+  await press("ArrowRight");
+  await expect.poll(async () => [await focusedRow(), await selected()]).toEqual(["b", ["b"]]);
+  await press("ArrowLeft");
+  await expect.poll(focusedRow).toBe("g");
+  await press("ArrowLeft");
+  await expect.poll(expanded).toBe("false");
+
+  await call("selectLayers", ["a"]);
+  await expect.poll(expanded).toBe("true");
+  await expect(rowOf("a")).toHaveAttribute("aria-selected", "true");
+
+  // Dragged, a row changes places in it, and neither leaves it nor comes into it.
+  const childIds = async () => (await nodeNow("g")).children.map(({ id }) => id);
+  let line;
+  await step(async () => { line = await dragRow("a", "b", "above"); });
+  expect([line, await childIds()]).toEqual(["above", ["b", "a"]]);
+  await noStep(async () => {
+    for (const [from, to, half] of [["a", "c", "above"], ["c", "b", "above"], ["c", "g", "below"], ["g", "a", "above"]]) {
+      expect(await dragRow(from, to, half), `${from} onto the ${half} half of ${to}`).toBeNull();
+    }
+  });
+
+  // Locked, it locks what is in it: that has no lock of its own to press.
+  const lock = (id) => rowOf(id).getByTestId("layer-lock");
+  await step(() => lock("g").click());
+  for (const id of ["a", "b"]) await expect(lock(id)).toBeDisabled();
+  await expect(lock("a")).toHaveAttribute("aria-pressed", "true");
+  await expect(lock("c")).toBeEnabled();
+});
+
 test("the wheel over the rows scrolls them, and moves nothing of the photo", async () => {
   await open();
   const many = Array.from({ length: 40 }, (_, i) => square(`sq${i}`, i % 2 ? "red" : "blue", { x: 0.05 + i * 0.022, scale: 0.04 }));
@@ -1205,6 +1263,16 @@ test("from the keys, collapsing and opening the panel hand the focus between its
   // And on: ↓ goes from there.
   await press("ArrowUp");
   await expect.poll(focusedRow).toBe("photo");
+
+  // Something else still selected: the keys go to that, not to the next one, and nothing more
+  // is selected.
+  await step(() => call("setTestLayers", [square("low", "red", { x: 0.3 }), square("high", "red", { x: 0.7 })]));
+  await press("ArrowDown");
+  await expect.poll(focusedRow).toBe("high");
+  await call("selectLayers", ["photo", "high"]);
+  s = await step(() => press("Delete"));
+  expect(s.attachedLayers).toEqual(["low"]);
+  await expect.poll(async () => [await focusedRow(), await selected()]).toEqual(["photo", ["photo"]]);
 });
 
 test("in CI's window the panel is beside the stage: the angle ruler, Space and a drag, a sticker's box are of the stage; a larger UI collapses it, its button opens it", async () => {

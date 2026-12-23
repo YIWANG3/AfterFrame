@@ -42,6 +42,25 @@ describe("Properties' panels", () => {
     expect(footer({ panel: "instance" })).toEqual(["text.reset", "icon", "icon"]);
   });
 
+  it("of the instance has a button to detach all of it where there is one to have, greyed where it can't be: its title says why, where there is something to say", () => {
+    const button = (detachFrame) => {
+      const [{ props }] = one({ panel: "instance", artboard: { ...ARTBOARD, ...(detachFrame && { detachFrame }) } }, InstanceInspector);
+      return elementsOf(hookHost(InstanceInspector, props).tree.props.children[0].props.action).find((el) => el.props["data-testid"] === "instance-detach-all")?.props;
+    };
+    expect(button(null)).toBeUndefined();
+    const onDetach = vi.fn();
+    const can = button({ onDetach, reason: null });
+    expect([can.disabled, can.title]).toEqual([false, undefined]);
+    can.onClick({ type: "click" });
+    expect(onDetach.mock.calls).toEqual([[]]);
+    for (const [reason, title] of [["camera", "layers.menu.reason.camera"], ["notLaidOut", undefined]]) {
+      const props = button({ onDetach, reason });
+      expect([props.disabled, props.title], reason).toEqual([true, title]);
+      // One the pointer goes through has no title to show.
+      expect(props.className).not.toContain("pointer-events-none");
+    }
+  });
+
   it("of the photo is its own, with Undo and Redo alone", () => {
     expect(one({ panel: "image" }, ImageInspector)[0].props).toEqual(IMAGE);
     expect(footer({ panel: "image" })).toEqual(["icon", "icon"]);

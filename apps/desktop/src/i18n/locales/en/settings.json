@@ -635,6 +635,8 @@
         "saveAs": "Save As…",
         "bringForward": "Bring Forward",
         "sendBackward": "Send Backward",
+        "group": "Group layers",
+        "ungroup": "Ungroup",
         "toggleVisible": "Show or Hide",
         "toggleLock": "Lock or Unlock"
       }

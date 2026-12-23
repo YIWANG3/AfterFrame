@@ -35,7 +35,7 @@ import { boardOf, photoOf, setOcclusion } from "./editor/doc/commands";
 import { componentFromBuiltin, componentFromUserTemplate } from "./editor/doc/components";
 import { applyTemplate as withTemplate, componentOf, frameOf, photoBgPatch, setMockup as withMockup } from "./editor/doc/frameCommands";
 import {
-  deletable, deleteNodes, kindOf, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
+  deletable, deleteNodes, kindOf, moveSiblings, orderSiblings, renameNode, setLocked, setShown, stepSiblings, toggleLocked, toggleShown,
 } from "./editor/doc/layerCommands";
 import { cameraOf, isNativeScale } from "./editor/doc/layout";
 import { FRAME_ID } from "./editor/doc/legacy";
@@ -2179,7 +2179,7 @@ export default function EditorOverlay({
           onShow={(id) => toggleRows(toggleShown, [id])}
           onLock={(id) => toggleRows(toggleLocked, [id])}
           onRename={(id, name) => layersCommand((doc) => renameNode(doc, id, name))}
-          onOrder={(parentId, ids) => layersCommand((doc) => orderSiblings(doc, parentId, ids))}
+          onMove={(ids, to) => layersCommand((doc) => moveSiblings(doc, ids, to))}
           onAction={layerMenuAction}
           canPaste={() => getCopiedLayers().length > 0}
           canCopy={canCopy}
