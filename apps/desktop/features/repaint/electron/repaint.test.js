@@ -113,17 +113,23 @@ test("the picker opens in the folder it was last used in, and remembers the new 
   assert.equal(gone.calls[0][0].defaultPath, undefined);
 });
 
-test("repaint_asset: an agent's repaint is of the photo it named, answered as before", async () => {
+test("repaint_asset: made from the picture the editor edits the photo from, of the photo that was named", async () => {
   const started = [];
   const [tool] = mcpTools({
     requireCatalog: () => {},
-    commands: { assetDetail: async ({ assetId }) => ({ image_path: `/photos/${assetId}.jpg` }) },
+    commands: { assetDetail: async ({ assetId }) => ({ asset_id: assetId, image_path: `/photos/${assetId}` }) },
+    // A RAW's is a render of it: what opens as a picture in the RAW itself can be its thumbnail.
+    editSourceFor: async ({ image_path: file }) => ({ path: file.endsWith(".dng") ? `/renders/${path.basename(file)}.jpg` : file }),
     deps: {
       activeRepaintProvider: () => ({ provider: { id: "p", type: "openai", name: "Mine" }, model: "m" }),
-      startAiRepaintTask: async (options) => { started.push(options); return { jobId: "r1", status: "queued", origin: { assetId: "image_1" } }; },
+      startAiRepaintTask: async (options) => { started.push(options); return { jobId: "r1", status: "queued", origin: { assetId: "a.jpg" } }; },
     },
   });
-  const answer = await tool.handler({ asset_id: "image_1", prompt: "warmer" });
-  assert.deepEqual([started[0].sourcePath, started[0].originAssetId], ["/photos/image_1.jpg", "image_1"]);
+  const answer = await tool.handler({ asset_id: "a.jpg", prompt: "warmer" });
   assert.deepEqual(Object.keys(answer), ["job_id", "status", "provider", "note"]);
+  await tool.handler({ asset_id: "b.dng", prompt: "warmer", reference_asset_ids: ["a.jpg", "c.dng"], reference_paths: ["/refs/d.jpg"] });
+  assert.deepEqual(started.map(({ sourcePath, outputBasePath, originAssetId, referencePaths }) => [sourcePath, outputBasePath, originAssetId, referencePaths]), [
+    ["/photos/a.jpg", "/photos/a.jpg", "a.jpg", []],
+    ["/renders/b.dng.jpg", "/photos/b.dng", "b.dng", ["/photos/a.jpg", "/renders/c.dng.jpg", "/refs/d.jpg"]],
+  ]);
 });
