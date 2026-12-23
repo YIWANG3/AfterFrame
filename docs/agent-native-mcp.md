@@ -57,7 +57,7 @@ Agent 交来的配方一律不信（`electron/mcp/givenRecipe.js`）。读照片
 
 渲染端在 `src/agent/layerDocument.js`（把一份文档配齐要用的东西再存）和 `src/agent/reframe.js`（能不能换边框、怎么换），能不能打开的判断和编辑器共用 `openRecipe`。
 
-> 状态：2026-12-23 U3（#U3，docs/edit-document.md 9.5、第 11 节 U3）：工具没有增减。`edit_asset` 的 `recipe` 和 `get_edit_recipe` 给的配方里可以有组，照片上和旁边都行；以前有组的配方报错。【行为变】图层留着另一侧的位置、照片以外的图片里放了图层，`edit_asset` 报错，以前不报。改了主进程，拉下来后要重启 dev。
+> 状态：2026-12-23 U3（#721，docs/edit-document.md 9.5、第 11 节 U3）：工具没有增减。`edit_asset` 的 `recipe` 和 `get_edit_recipe` 给的配方里可以有组，照片上和旁边都行；以前有组的配方报错。【行为变】图层留着另一侧的位置、照片以外的图片里放了图层，`edit_asset` 报错，以前不报。改了主进程，拉下来后要重启 dev。
 
 > 状态：2026-12-22 RC1 的第二个 PR（docs/edit-document.md 第 9 节、第 11 节 RC1）：41 tools。新增 `get_edit_recipe`；`edit_asset` 加 `recipe`；`get_asset` 多了 `edit_source`。【行为变】`apply_frame` 用在有配方的成品上是换边框，以前是在旧边框外面再加一层；以前存的成品没有配方，还是再加一层。【行为变】`show_in_app` 的 `editor` 多了 `editing` 和 `reason`，有配方的成品打开的是原片。细节见上面「已保存的编辑，读回来再改」。改了主进程，拉下来后要重启 dev。
 
