@@ -10,6 +10,7 @@ import { localFileUrl } from "../../../src/utils/format";
 // The editor tool (manifest `editorTool`).
 export const Panel = lazy(() => import("./StickerPanel.jsx"));
 export { useStickerTool as useTool } from "./useStickerTool";
+// What the panel's onPlace is given, as the node of a layer.
 export { cutoutNode } from "./cutoutLayer";
 export { default as Overlay } from "./StickerRegionOverlay.jsx";
 export const icon = Cannabis;

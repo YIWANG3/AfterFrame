@@ -139,16 +139,18 @@ describe("where a found subject goes", () => {
   });
 
   it("is smaller only where no canvas is that large, and as wide on the photo", () => {
-    const s1 = { w: 30000, h: 20000 };
-    const { geometry, plan: first } = found({ s1 });
-    const all = { bbox: { x: 0, y: 0, ...first.size }, width: first.size.w, height: first.size.h };
-    const { plan, scale, anchor } = placementOf({ plan: first, geometry, instance: all });
-    expect(fitsCanvas(s1, CANVAS_LIMIT)).toBe(false);
-    expect(fitsCanvas(plan.size, CANVAS_LIMIT)).toBe(true);
-    expect(plan.size.w).toBeGreaterThan(20000);
-    expect(scale).toBeCloseTo(1, 9);
-    expect(anchor.u).toBeCloseTo(0.5, 9);
-    expect(anchor.v).toBeCloseTo(0.5, 9);
+    // The last two: their whole px round up past the limit at the size that comes to it.
+    for (const s1 of [{ w: 30000, h: 20000 }, { w: 51710, h: 9181 }, { w: 20156, h: 25846 }]) {
+      const { geometry, plan: first } = found({ s1 });
+      const all = { bbox: { x: 0, y: 0, ...first.size }, width: first.size.w, height: first.size.h };
+      const { plan, scale, anchor } = placementOf({ plan: first, geometry, instance: all });
+      expect(fitsCanvas(s1, CANVAS_LIMIT)).toBe(false);
+      expect(fitsCanvas(plan.size, CANVAS_LIMIT)).toBe(true);
+      expect(plan.size.w * plan.size.h).toBeGreaterThan(CANVAS_LIMIT.area * 0.995);
+      expect(scale).toBeCloseTo(1, 9);
+      expect(anchor.u).toBeCloseTo(0.5, 9);
+      expect(anchor.v).toBeCloseTo(0.5, 9);
+    }
   });
 });
 

@@ -229,7 +229,6 @@ function CreateNew({
   const { t } = useTranslation("sticker");
   const [phase, setPhase] = useState("idle"); // idle | detecting | preview | placing | saving
   const busy = phase === "placing" || phase === "saving";
-  const [, setScratchDir] = useState(null);
   const [instances, setInstances] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
   // The outline is remembered for the next cut-out (utils/prefs.js).
@@ -240,26 +239,27 @@ function CreateNew({
   // What the instances were found in (renderInput's), for where they are on the photo.
   const lookedAtRef = useRef(null);
   const placeRef = useRef(null);
-  const lutRef = useRef(null);
-  lutRef.current = lut;
+  // As it is by the time a subject's pixels are there.
+  const nowRef = useRef(null);
+  nowRef.current = { name, lut, grader, onPlace };
 
   // When detection produces instances, prefill the name with the source stem
-  // (no extension) — but only if the user hasn't typed one yet.
+  // (no extension), numbered where there are several — but only if the user
+  // hasn't typed one yet.
+  const prefilledRef = useRef("");
   useEffect(() => {
-    if (instances.length === 0 || name) return;
+    if (instances.length === 0 || (name && name !== prefilledRef.current)) return;
     const base = (sourceLabel || fileName(sourcePath) || "").replace(/\.[^.]+$/, "");
-    if (instances.length > 1) {
-      setName(`${base} ${activeIdx + 1}`);
-    } else {
-      setName(base);
-    }
+    prefilledRef.current = instances.length > 1 ? `${base} ${activeIdx + 1}` : base;
+    setName(prefilledRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instances.length, activeIdx]);
 
   // Still on screen? Both steps of a detection take a while, and what comes
-  // back after the panel went is nobody's.
+  // back after the panel went is nobody's. As soon as it went: an effect that is
+  // not a layout effect is undone a task later, and it can come back in between.
   const aliveRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
@@ -299,7 +299,6 @@ function CreateNew({
       const { source, geometry, plan } = input;
       lookedAtRef.current = { source, geometry, plan };
       previousScratchRef.current = result.scratchDir;
-      setScratchDir(result.scratchDir);
       setInstances(result.instances || []);
       setActiveIdx(0);
       if (!result.instances?.length) {
@@ -330,11 +329,11 @@ function CreateNew({
       let cut;
       let gradedBy;
       do {
-        gradedBy = lutRef.current;
-        cut = await cutoutPixels({ ...lookedAtRef.current, instance, grade: grader(gradedBy) });
+        gradedBy = nowRef.current.lut;
+        cut = await cutoutPixels({ ...lookedAtRef.current, instance, grade: nowRef.current.grader(gradedBy) });
         if (!aliveRef.current) return;
-      } while (!lutEquals(gradedBy, lutRef.current));
-      onPlace({ ...cut, name: name.trim() || t("cutoutName") }, placeRef.current);
+      } while (!lutEquals(gradedBy, nowRef.current.lut));
+      nowRef.current.onPlace({ ...cut, name: nowRef.current.name.trim() || t("cutoutName") }, placeRef.current);
     } catch (err) {
       if (!aliveRef.current) return; // its PNG went with the panel
       console.error("[StickerPanel] placing failed", err);
@@ -344,11 +343,14 @@ function CreateNew({
   }
 
   async function handleSave() {
-    if (!instances.length) return;
     const inst = instances[activeIdx];
     if (!inst) return;
     setPhase("saving");
     setError(null);
+    // The folder of its PNG is the save's until it is over: the panel can go meanwhile (the
+    // tool left, a turn undone), and the sticker is saved all the same.
+    const scratchDir = previousScratchRef.current;
+    previousScratchRef.current = null;
     try {
       // As large as the file, outline and all (the main process reads it off the file).
       const { bytes, width, height } = await bakeOutline(inst.absolutePath, outline);
@@ -364,17 +366,20 @@ function CreateNew({
         outlineColor: outline.color,
       });
       // Reset state for next extraction
-      if (previousScratchRef.current) {
-        api.stickerCleanupScratch(previousScratchRef.current);
-        previousScratchRef.current = null;
-      }
-      setScratchDir(null);
+      api.stickerCleanupScratch(scratchDir);
       setInstances([]);
       setName("");
       setPhase("idle");
       onSaved(entry);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (!aliveRef.current) {
+        api.stickerCleanupScratch(scratchDir);
+        pushToast?.({ title: t("saveFailed"), message, ttl: 6000 });
+        return;
+      }
+      previousScratchRef.current = scratchDir; // to be tried again
+      setError(message);
       setPhase("preview");
     }
   }

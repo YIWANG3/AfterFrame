@@ -64,8 +64,14 @@ export function placementOf({ plan, geometry, instance: { bbox, width, height } 
   const size = { w: Math.ceil(box.x + box.w - ON_PIXEL) - left, h: Math.ceil(box.y + box.h - ON_PIXEL) - top };
 
   const [cx, cy] = affine.apply(affine.mul(M("S1", "S2n"), affine.invert(saved)), [left + size.w / 2, top + size.h / 2]);
-  const maxEdge = fitsCanvas(size, CANVAS_LIMIT) ? Infinity : Math.floor(Math.max(size.w, size.h) * fitFactor(size, CANVAS_LIMIT));
-  const again = regionPlanOf({ geometry, region: { cx, cy, w: size.w / s2.w, h: size.h / s2.h }, s1, maxEdge });
+  const region = { cx, cy, w: size.w / s2.w, h: size.h / s2.h };
+  const planOf = (maxEdge) => regionPlanOf({ geometry, region, s1, maxEdge });
+  let again = planOf(Infinity);
+  // Past what a canvas draws, so much smaller, and a little more where its whole px round up
+  // past it.
+  for (let k = fitFactor(size, CANVAS_LIMIT); !fitsCanvas(again.size, CANVAS_LIMIT); k *= 0.999) {
+    again = planOf(Math.max(size.w, size.h) * k);
+  }
 
   const toPhoto = affine.invert(again.ops[0].source.matrix);
   const [x, y] = affine.apply(toPhoto, [again.size.w / 2, again.size.h / 2]);

@@ -35,6 +35,7 @@
   "cutoutName": "Cut-out",
   "saveSticker": "Save sticker",
   "saving": "Saving…",
+  "saveFailed": "Could not save the sticker",
   "savedTitle": "Sticker saved",
   "savedMsg": "Added to sticker library",
   "view": {

@@ -35,6 +35,7 @@
   "cutoutName": "抠图",
   "saveSticker": "保存贴纸",
   "saving": "正在保存…",
+  "saveFailed": "贴纸没能保存",
   "savedTitle": "贴纸已保存",
   "savedMsg": "已添加到贴纸库",
   "view": {
