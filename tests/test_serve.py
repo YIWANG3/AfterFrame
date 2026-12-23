@@ -98,6 +98,8 @@ class ServeProtocolTest(unittest.TestCase):
             exif = Image.Exif()
             exif[0x010F] = "TestMake"
             exif[0x0110] = "TestCam X1"
+            exif[0x013B] = "Test Author"
+            exif[0x8298] = "2026 Test Author"
             Image.new("RGB", (8, 6), "gray").save(source, exif=exif)
 
             catalog = Path(temp_dir) / "demo.afcatalog"
@@ -119,6 +121,7 @@ class ServeProtocolTest(unittest.TestCase):
                 meta = json.loads(resp["stdout"])
                 self.assertEqual(meta["camera_make"], "TestMake")
                 self.assertEqual(meta["camera_model"], "TestCam X1")
+                self.assertEqual((meta["artist"], meta["copyright"]), ("Test Author", "2026 Test Author"))
                 self.assertIn("gps_latitude", meta)
                 self.assertFalse(catalog.exists())
             finally:

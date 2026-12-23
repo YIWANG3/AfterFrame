@@ -7,7 +7,8 @@ const sharp = require("sharp");
 const exifr = require("exifr");
 
 const { createImageMetadataWriter } = require("./imageMetadata");
-const { buildExifPayload } = require("./exif");
+const { buildExifPayload, withExifBlock, withExifText } = require("./exif");
+const { openExif } = require("./exifBlock");
 const { MARKER, readJpegHeader } = require("./jpegSegments");
 
 const XMP = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>'
@@ -55,10 +56,71 @@ test("an edited export carries the source's EXIF (from the sidecar) and XMP", as
   assert.match(xmp.toString("utf8"), /xmp:Rating="4"/);
 });
 
-test("EXIF survives a source sharp cannot open (HEIC, most RAW)", async (t) => {
+const AUTHOR = { artist: "林晓", copyright: "© 2026 林晓" };
+
+// A photo as a camera and its owner leave it: turned, a thumbnail's worth of fields the
+// sidecar does not read, an author in Chinese.
+async function photographed(file, format = "jpeg") {
+  const exif = {
+    IFD0: { Make: "TestMake", ImageDescription: "Street", ImageWidth: "6000", ImageLength: "4000" },
+    IFD2: { BodySerialNumber: "0123456789", OffsetTimeOriginal: "-05:00", SubSecTimeOriginal: "123", ExposureBiasValue: "-2/3", MeteringMode: "5", FocalLengthIn35mmFilm: "35" },
+  };
+  const plain = await sharp({ create: { width: 60, height: 40, channels: 3, background: "#404040" } })
+    .withMetadata({ orientation: 6 }).withExifMerge(exif).withXmp(XMP).jpeg().toBuffer();
+  const signed = await withExifBlock(plain, withExifText((await sharp(plain).metadata()).exif, AUTHOR));
+  await sharp(signed).keepMetadata()[format]().toFile(file);
+}
+
+// What the file at `file` (or its bytes) has of it: the words in its EXIF, and what a
+// viewer goes by.
+async function expectPhotographed(file, name) {
+  const { exif, orientation, width, height } = await sharp(Buffer.isBuffer(file) ? file : fs.readFileSync(file)).metadata();
+  for (const words of ["TestMake", "Street", "0123456789", "-05:00", "123", `${AUTHOR.artist}\0`, `${AUTHOR.copyright}\0`]) {
+    assert.ok(exif.includes(Buffer.from(words)), `${name}: ${words}`);
+  }
+  assert.equal(orientation, 1, name);
+  // The TIFF by itself: exifr reads no PNG's or WebP's chunk.
+  const read = await exifr.parse(openExif(exif).tiff, { translateValues: false });
+  assert.deepEqual([read.ExposureCompensation, read.MeteringMode, read.FocalLengthIn35mmFormat], [-2 / 3, 5, 35], name);
+  assert.deepEqual([read.ExifImageWidth, read.ExifImageHeight, read.ImageWidth, read.ImageHeight], [width, height, undefined, undefined], name);
+}
+
+// The author was lost with every text and frame: only the fields the sidecar reads were written.
+test("a save and an overwrite keep the author, the copyright and the fields the sidecar does not read", async (t) => {
+  const dir = tempDir(t);
+  const { writeImageWithSourceMetadata, encodeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => SOURCE_FIELDS });
+  const canvas = await canvasJpeg();
+  for (const from of ["jpeg", "png", "webp"]) {
+    const source = path.join(dir, `source.${from}`);
+    await photographed(source, from);
+    for (const [to, render] of [["jpg", canvas], ["jpg", await editedPixels()], ["png", await editedPixels()], ["webp", await editedPixels()]]) {
+      const target = path.join(dir, `${from}.${to}`);
+      await writeImageWithSourceMetadata(target, render, source, { quality: 92 });
+      await expectPhotographed(target, `${from} → ${to}`);
+      await expectPhotographed(await encodeImageWithSourceMetadata(target, render, source, { quality: 92 }), `${from} overwritten as ${to}`);
+    }
+    // Still the renderer's own pixels: the metadata is spliced in front of them.
+    await writeImageWithSourceMetadata(path.join(dir, "spliced.jpg"), canvas, source, { quality: 92 });
+    assert.ok(pixelData(fs.readFileSync(path.join(dir, "spliced.jpg"))).equals(pixelData(canvas)), from);
+  }
+});
+
+test("a RAW's author, which only the sidecar reads, keeps its letters", async (t) => {
+  const dir = tempDir(t);
+  const rendition = await sourceWithXmp(dir);
+  const { writeImageWithSourceMetadata } = createImageMetadataWriter({ readSourceMetadata: async () => ({ ...SOURCE_FIELDS, ...AUTHOR }) });
+  for (const to of ["jpg", "png", "webp"]) {
+    const target = path.join(dir, `raw.${to}`);
+    await writeImageWithSourceMetadata(target, await editedPixels(), rendition, { exifPath: path.join(dir, "IMG_0001.dng") });
+    const { exif } = await sharp(fs.readFileSync(target)).metadata();
+    for (const words of ["TestCam X1", `${AUTHOR.artist}\0`, `${AUTHOR.copyright}\0`]) assert.ok(exif.includes(Buffer.from(words)), `${to}: ${words}`);
+  }
+});
+
+test("EXIF survives a source sharp cannot open (most RAW)", async (t) => {
   t.mock.method(console, "warn", () => {});
   const dir = tempDir(t);
-  const sourcePath = path.join(dir, "IMG_0001.HEIC");
+  const sourcePath = path.join(dir, "IMG_0001.CR3");
   fs.writeFileSync(sourcePath, Buffer.from("not an image sharp can decode"));
   const { writeImageWithSourceMetadata } = createImageMetadataWriter({
     readSourceMetadata: async () => SOURCE_FIELDS,

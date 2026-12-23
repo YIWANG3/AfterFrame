@@ -3,6 +3,8 @@
 // ICC profile to the JPEG the renderer already encoded, instead of decoding it
 // and encoding it a second time (imageMetadata.js). Pure functions on Buffers.
 
+const { openExif } = require("./exifBlock");
+
 const MARKER = {
   SOI: 0xd8,
   EOI: 0xd9,
@@ -72,6 +74,19 @@ function replaceAppSegments(jpeg, header, appSegments) {
   return Buffer.concat([jpeg.subarray(0, 2), ...appSegments, ...kept, jpeg.subarray(header.scanStart)]);
 }
 
+// The JPEG with `block` (exifBlock.js) for its EXIF, in place of its own; null for
+// anything else, and for a block longer than a segment holds.
+function withJpegExif(jpeg, block) {
+  const header = readJpegHeader(jpeg);
+  // A PNG's or a WebP's block may be the bare TIFF.
+  const payload = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), openExif(block).tiff]);
+  const length = payload.length + 2;
+  if (!header || length > 0xffff) return null;
+  const exif = Buffer.from([0xff, MARKER.APP1, length >> 8, length & 255]);
+  const others = header.segments.filter((segment) => !(segment.marker === MARKER.APP1 && startsWith(segment.payload, "Exif\0\0")));
+  return Buffer.concat([jpeg.subarray(0, 2), exif, payload, ...others.map(({ bytes }) => bytes), jpeg.subarray(header.scanStart)]);
+}
+
 // The profile's description ('desc' in v2 profiles, a 'mluc' in v4) names sRGB.
 // Chrome's canvas profile and libvips's own both say exactly "sRGB".
 function iccDescribesSrgb(icc) {
@@ -117,21 +132,10 @@ function iccDescribesSrgb(icc) {
 // walked or doesn't hold both tags.
 function setExifPixelDimensions(payload, width, height) {
   if (!startsWith(payload, "Exif\0\0")) return false;
-  const tiff = payload.subarray(6);
-  if (tiff.length < 8) return false;
-  const order = tiff.toString("latin1", 0, 2);
-  if (order !== "II" && order !== "MM") return false;
-  const le = order === "II";
-  const u16 = (o) => (le ? tiff.readUInt16LE(o) : tiff.readUInt16BE(o));
-  const u32 = (o) => (le ? tiff.readUInt32LE(o) : tiff.readUInt32BE(o));
-  const entries = (offset) => {
-    if (offset + 2 > tiff.length) return null;
-    const count = u16(offset);
-    if (offset + 2 + count * 12 > tiff.length) return null;
-    return Array.from({ length: count }, (_, e) => offset + 2 + e * 12);
-  };
-  const ifd0 = entries(u32(4));
-  const pointer = ifd0?.find((entry) => u16(entry) === 0x8769);
+  const exif = openExif(payload);
+  if (!exif) return false;
+  const { u16, u32, set16, set32, entries } = exif;
+  const pointer = entries(exif.ifd0)?.find((entry) => u16(entry) === 0x8769);
   const exifIfd = pointer != null ? entries(u32(pointer + 8)) : null;
   if (!exifIfd) return false;
   let set = 0;
@@ -141,15 +145,9 @@ function setExifPixelDimensions(payload, width, height) {
     const value = tag === 0xa002 ? width : height;
     const type = u16(entry + 2);
     if (u32(entry + 4) !== 1) return false;
-    if (type === 4) {
-      if (le) tiff.writeUInt32LE(value, entry + 8);
-      else tiff.writeUInt32BE(value, entry + 8);
-    } else if (type === 3 && value <= 0xffff) {
-      if (le) tiff.writeUInt16LE(value, entry + 8);
-      else tiff.writeUInt16BE(value, entry + 8);
-    } else {
-      return false;
-    }
+    if (type === 4) set32(value, entry + 8);
+    else if (type === 3 && value <= 0xffff) set16(value, entry + 8);
+    else return false;
     set++;
   }
   return set === 2;
@@ -160,6 +158,7 @@ module.exports = {
   readJpegHeader,
   hasOnlyCanvasSegments,
   replaceAppSegments,
+  withJpegExif,
   iccDescribesSrgb,
   setExifPixelDimensions,
 };

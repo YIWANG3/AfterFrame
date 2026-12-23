@@ -1006,6 +1006,8 @@ def _cmd_read_image_metadata(args) -> int:
         "lens_model": meta.lens_model,
         "lens_make": meta.lens_make,
         "software": meta.software,
+        "artist": meta.artist,
+        "copyright": meta.copyright,
         "iso": meta.iso,
         "aperture": meta.aperture,
         "shutter_speed": meta.shutter_speed,

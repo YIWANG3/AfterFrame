@@ -23,8 +23,8 @@ const { cropBox } = require("./cropGeometry");
 
 // processAndSave(options) → { path, width, height }; sizeOf(path) → { w, h }, the
 // picture upright, or sharp's error; transcodeToJpeg(path) → the render's path
-// or null (it logs its own failure); readSourceExif(path) → the original's EXIF
-// for sharp's withExif, or null (../exif.js). `request` is cropRequest's,
+// or null (it logs its own failure); readSourceExif(path) → the original's EXIF,
+// or null (../exif.js). `request` is cropRequest's,
 // `options` the rest of processAndSave's: the files and the quality. What comes
 // of it is processAndSave's, with `source: "transcode"` where it was cut from
 // the render: crop_assets says so.
