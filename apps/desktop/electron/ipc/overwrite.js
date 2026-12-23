@@ -91,11 +91,13 @@ function register({
     return pipeline.toBuffer();
   }
 
-  // `from`'s photo is still the one the editor loaded: the RAW, where the pixels are a
-  // render of it.
-  async function assertFrom({ path, metadataPath, version }) {
-    await heldOriginals.assertIs(metadataPath ?? path, version);
-    if (metadataPath && !(await heldOriginals.versionOf(path))) throw new Error(`Not a picture of this library: ${path}`);
+  // `from`'s files are still the ones the editor knows. The app's own picture of a RAW gets
+  // another date whenever it is used, and its version is null: that it is there is all there
+  // is to ask, and the RAW is held to its own.
+  async function assertFrom({ path, version, metadataPath, metadataVersion }) {
+    if (metadataPath) await heldOriginals.assertIs(metadataPath, metadataVersion);
+    if (!metadataPath || version !== null) await heldOriginals.assertIs(path, version);
+    else if (!(await heldOriginals.versionOf(path))) throw new Error(`Not a picture of this library: ${path}`);
   }
 
   // The catalog's record brought up to date, and the recipe with it; null when that can't
@@ -136,11 +138,12 @@ function register({
   // flipX, flipY, crop, lattice }); either with the `quality` a lossy file is
   // encoded at, DEFAULT_QUALITY where none is given; or { original: true }, the
   // file as it was opened, byte for byte. With the first two:
-  //   from: { path, metadataPath, version }, where the file is one that was saved, edited
-  //     again from its photo: read from there and not from the copy, and written as a Save
-  //     As of the edit is. path: the pixels; metadataPath: the RAW they are a render of,
-  //     where they are; version: what file-version answered of the photo (that RAW)
-  //     before the editor loaded it
+  //   from: { path, version, metadataPath, metadataVersion }, where the file is one that was
+  //     saved, edited again from its photo: read from there and not from the copy, and
+  //     written as a Save As of the edit is. path: the pixels; metadataPath: whose EXIF it
+  //     has, where that is another file: the RAW they are a render of, the photo they are a
+  //     repaint of; version, metadataVersion: what file-version answered of each before the
+  //     editor loaded it, `version` null for a RAW's render
   //   recipe: the edit (shared/editRecipe.mjs createRecipe), to be the file's in the
   //     catalog; its `file` is filled in here with what was written
   // → { path, catalog, fingerprint, width, height }: `catalog` null when it still has the

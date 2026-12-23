@@ -10,9 +10,11 @@
 // margins and a template are drawn into them as Save As draws them.
 // canExportSplit keeps every way in (the button, Enter, the e2e backdoor) to the
 // same conditions. `original` is useHeldOriginal's: after an overwrite the photo's
-// pixels are the copy, which has to outlive the export. Panels of the same names
-// there already (an earlier export, or any file): the user chooses Replace, Keep Both
-// or Cancel first, once for the set (exports/exportSet.js).
+// pixels are the copy, which has to outlive the export, and so has the picture the photo
+// is drawn from (`usingPicture`): the editor can be closed meanwhile. Panels of the same
+// names there already (an earlier export, or any file): the user chooses Replace, Keep Both
+// or Cancel first, once for the set (exports/exportSet.js); one that the photo is drawn
+// from is not replaced.
 
 import { useRef, useState } from "react";
 import api from "../../../api";
@@ -67,13 +69,15 @@ export function splitPanelSet(originPath, outputDir, subfolder, count, preset = 
 /**
  * @param {object} options
  *   originPath: the source's own file (useOpening.js, filesOf); original: useHeldOriginal's
- *   ready(on, message), writeSlices(save, slices): useEditorSave's
- *   buildSave(): the document as it is and what it is drawn with (EditorOverlay's)
+ *   ready(on, message), whyNotTo(path), usingPicture(save, work), writeSlices(save, slices):
+ *     useEditorSave's
+ *   buildSave(): the edit as it is, to be written later (useEditorSave's takeEdit)
  *   getWindows(): the panels there are now
  *   keepsBoth: the panels are made again of one that was saved, beside its set
  */
 export function useSplitExport({
-  originPath, original, ready, writeSlices, buildSave, getWindows, pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
+  originPath, original, ready, whyNotTo, usingPicture, writeSlices, buildSave, getWindows,
+  pushToast, t, onSaveComplete, joinFolder, preset = null, keepsBoth = false,
 }) {
   const [choosing, setChoosing] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -85,17 +89,20 @@ export function useSplitExport({
   buildSaveRef.current = buildSave;
 
   // Resolves to the saved panel descriptors, or null when nothing was exported.
-  async function runExport({ outputDir, subfolder = true } = {}) {
-    if (!originPath || exportingRef.current) return null;
-    if (!canExportSplit({ windows: getWindows(), exporting: false })) return null;
-    // Exporting first, so that a second press while this one waits is none; then the
-    // edit as it was pressed on, for an editor closed meanwhile.
+  async function exportSplit(options) {
+    if (!originPath || !canExportSplit({ windows: getWindows(), exporting: exportingRef.current })) return null;
+    // The edit as it was pressed on, for an editor closed meanwhile.
+    const pressed = buildSave();
+    return original.using(usingPicture(pressed, runExport(pressed, options)));
+  }
+
+  async function runExport(pressed, { outputDir, subfolder = true } = {}) {
+    // Exporting first, so that a second press while this one waits is none.
     exportingRef.current = true;
     testHooks()?.splitExported(null);
     setExporting(true);
     try {
       const on = original.stay;
-      const pressed = buildSave();
       // Of the edit as it is once what it is drawn with has come; as it was pressed on where
       // the editor was closed meanwhile; none where that took too long, which is said.
       let save = pressed;
@@ -117,6 +124,10 @@ export function useSplitExport({
       const claimed = await claimExportSet({ ...set, preset, keepsBoth, t });
       if (!claimed) return null;
       const savePaths = claimed.paths;
+      for (const path of claimed.output.replace ?? []) {
+        const why = await whyNotTo(path);
+        if (why) throw new Error(why);
+      }
       setProgress({ done: 0, total: count });
       const made = await writeSlices(save, { savePaths, onProgress: (done) => setProgress({ done, total: count }) }, {
         ...exportOptions(preset, true), ...claimed.output,
@@ -159,5 +170,5 @@ export function useSplitExport({
     }
   }
 
-  return { exporting, choosing, progress, exportSplit: (options) => original.using(runExport(options)) };
+  return { exporting, choosing, progress, exportSplit };
 }

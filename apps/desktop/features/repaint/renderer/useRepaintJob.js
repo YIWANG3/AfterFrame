@@ -48,7 +48,7 @@ export function useRepaintJob({ originAssetId, followed, onStarted, onResult, on
       const job = await api.startAiRepaint({ ...options, originAssetId });
       if (!job.alreadyRunning) {
         startedHere.current.add(job.jobId);
-        onStarted?.({ jobId: job.jobId });
+        onStarted({ jobId: job.jobId });
       }
       follow(job);
     } catch (reason) {
@@ -76,7 +76,7 @@ export function useRepaintJob({ originAssetId, followed, onStarted, onResult, on
     if (whose === "other") return;
     if (status === "failed") setError(reason || "");
     onEnd();
-    if (whose === "here" && status === "succeeded") onResult?.({ jobId, assetId: result.asset_id, path: result.output_path });
+    if (whose === "here" && status === "succeeded") onResult({ jobId, assetId: result.asset_id, path: result.output_path });
   });
   useEffect(() => {
     if (!running) return undefined;

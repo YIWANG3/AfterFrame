@@ -23,13 +23,15 @@
       "cmyk": "这是一张 CMYK 图片，覆盖后颜色会转成 RGB。请用另存为。",
       "size": "这次导出比原图小，覆盖会把照片变小。请用另存为。",
       "outputChanged": "这个文件后来又改过，请用另存为。",
-      "sourceChanged": "原图后来换过，请用另存为。",
+      "sourceChanged": "这次编辑用的图后来换过，请用另存为。",
+      "version": "照片现在用的是另一个版本，请用另存为。",
       "missing": "有图片找不到了，请用另存为。",
       "slice": "这是切图里的一张，请重新导出，或者用另存为。"
     },
     "overwriteNotInLibrary": "照片已覆盖",
     "overwriteNotInLibraryMsg": "图库暂时没能更新，可能还会显示原来的样子。",
     "pickedOriginal": "这是原图，请换个名字。",
+    "pickedVersion": "这张照片正在用那个文件，请换个名字。",
     "pickedOutput": "这个文件不能覆盖，请换个名字。",
     "reedit": {
       "outputChanged": "这个文件后来的改动不在这次编辑里，只能另存为。",
@@ -70,6 +72,9 @@
     },
     "savedSmaller": "已存为 {{w}} × {{h}}",
     "savedSmallerMsg": "照片太大，带这些编辑时没法按原尺寸画。",
+    "savedNotUsed": "已存为 {{name}}，当前编辑没有改用它。",
+    "savedWithoutCameraData": "已保存，但没有相机信息",
+    "savedWithoutCameraDataMsg": "找不到原图的文件，读不到相机信息。",
     "savedWithoutRecipe": "已保存，但以后不能从原图再次编辑。",
     "notStored": {
       "too_large": "编辑内容太多，存不下。",
@@ -419,6 +424,10 @@
     "exportLongEdge": "长边 {{px}}",
     "exportCustom": "自定义",
     "exportLarger": "比照片大"
+  },
+  "newVersion": {
+    "nothing": "照片上没有可存的改动",
+    "tooLarge": "照片太大，没法按原尺寸保存"
   },
   "image": {
     "lut": "LUT",
