@@ -49,6 +49,11 @@ function sidOf(doc) {
  *   active: the Frame tool is open
  *   doc: the edit's document as it is now
  *   sourceImage: the picture the edit is of, whose size a document is exported at
+ *   sids: the versions of the photo the edit's document may come to show (its sources, and
+ *     those of its history), besides the one it does. They have the photo's own EXIF: a
+ *     document that goes to one of them is laid out at once with what its frame says
+ *   sizes: { [sid]: { w, h } }, the size of the picture each of them is shown with;
+ *     `sourceImage`'s for the one there is, where it has none here
  *   blobs: the edit's blob store
  *   plain: usePlainLayer's, the photo as it is seen; whenGraded: useLutTool's
  *   envRef: { current }, set to `env` as soon as it is known in a render: the edit's
@@ -79,7 +84,7 @@ function sidOf(doc) {
  *   tried: the `make` laid out, if one is
  */
 export function useLayoutEnv({
-  open, item, itemKey, active, doc, sourceImage, blobs = null, plain, whenGraded, envRef = null, layoutOf = null,
+  open, item, itemKey, active, doc, sourceImage, sids = [], sizes = {}, blobs = null, plain, whenGraded, envRef = null, layoutOf = null,
 }) {
   // Another photo, and the same one opened again: nothing is known of it. The editor
   // stays mounted while it is closed, so a time it is open is counted.
@@ -117,13 +122,15 @@ export function useLayoutEnv({
 
   // ── The env ────────────────────────────────────────────────────────────────
   const sid = sidOf(laid ?? doc);
-  const { width, height } = getSourceDimensions(sourceImage);
+  const { width: w, height: h } = getSourceDimensions(sourceImage);
+  const all = sid ? [...new Set([...sids, sid])] : [];
+  const sized = Object.fromEntries(all.map((of) => [of, sizes[of] ?? (of === sid ? { w, h } : null)]));
   const logoImage = useCallback((need) => frame.get("logos", need), [frame]);
   const pictureSize = useCallback((source) => naturalSize(frame.get("stickers", source)), [frame]);
   const partsWith = (registry, exifAs) => envOf({
-    sid, exif, labelled: exifAs, profile, logos: registry, size: { w: width, h: height }, logoImage, pictureSize, samples,
+    sizes: sized, exif, labelled: exifAs, profile, logos: registry, logoImage, pictureSize, samples,
   });
-  const parts = useMemo(() => partsWith(logos, labelled), [sid, labelled, profile, logos, width, height, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parts = useMemo(() => partsWith(logos, labelled), [JSON.stringify(sized), labelled, profile, logos, logoImage, pictureSize, samples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picture came, or a font a text is in (every width measured before its font had is
   // measured again). Fonts that nobody waited for are told by the page, later. One that
