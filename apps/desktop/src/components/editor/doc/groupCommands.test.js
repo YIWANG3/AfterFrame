@@ -19,7 +19,7 @@ const cornersOf = (doc, id) => resolveArtboard(doc, FULL).boxes[id].quad;
 function onPhoto({ doc, blobs }, ...ids) {
   return { doc: sound(attachToImage(doc, ids, contextOf(doc, blobs))), blobs };
 }
-const grouped = ({ doc, blobs }, ids, id = "g", more = {}) => sound(groupNodes(doc, ids, contextOf(doc, blobs), { id, ...more }));
+const grouped = ({ doc, blobs }, ids, id = "g") => sound(groupNodes(doc, ids, contextOf(doc, blobs), { id }));
 
 describe("groupNodes", () => {
   it("puts them where the lowest of them is, in the order they are drawn", () => {
@@ -35,9 +35,8 @@ describe("groupNodes", () => {
 
   it("one alone, and a group with others, or alone", () => {
     const edit = opened({ nodes: FIVE });
-    const one = grouped(edit, ["c"], "g1", { name: "Mine" });
+    const one = grouped(edit, ["c"], "g1");
     expect(boardTree(one)).toEqual(["a", "b", ["g1", ["c"]], "d", "e"]);
-    expect(nodeOf(one, "g1").name).toBe("Mine");
     const two = grouped({ ...edit, doc: one }, ["g1", "d"], "g2");
     expect(boardTree(two)).toEqual(["a", "b", ["g2", [["g1", ["c"]], "d"]], "e"]);
     expect(boardTree(grouped({ ...edit, doc: two }, ["g2"], "g3"))).toEqual(["a", "b", ["g3", [["g2", [["g1", ["c"]], "d"]]]], "e"]);

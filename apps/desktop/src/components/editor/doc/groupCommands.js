@@ -29,16 +29,16 @@ export function whyNotGrouped(doc, ids, ctx) {
  * These in a group of their own, where the lowest of them is, in the order they are drawn. Of
  * some on the photo and some on the artboard, those on the artboard are attached to the photo:
  * where they are seen, and in front of the subject, as they are.
- * @param {{ id, name }} group  its id (textState.newGroupId), and its name, null for none
+ * @param {{ id }} group  its id (textState.newGroupId)
  */
-export function groupNodes(doc, ids, ctx, { id, name = null }) {
+export function groupNodes(doc, ids, ctx, { id }) {
   if (whyNotGrouped(doc, ids, ctx)) return doc;
   if (!isSoundId(id) || isTaken(doc, id)) throw new RangeError(`Not an id of its own: ${id}`);
   const chosen = topmost(doc, ids);
   const { side } = lowestOf(doc, chosen);
   const others = chosen.filter((other) => placeIn(doc, other).side !== side);
   const here = withoutEmptyGroups(across(doc, others, side, ctx, { isBehindAgain: false }), doc);
-  return gathered(here, chosen, createGroup({ id, name }));
+  return gathered(here, chosen, createGroup({ id }));
 }
 
 // ── Out of it again ──────────────────────────────────────────────────────────

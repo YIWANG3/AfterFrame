@@ -209,10 +209,10 @@ export function withChildren(doc, parentId, children) {
   return rebuilt(doc, (now, { id }) => (id === parentId ? children : now));
 }
 
-/** Without the groups there is nothing in, nor those that leaves with nothing. `before`: a
- *  document; those that were empty there already stay. */
-export function withoutEmptyGroups(doc, before = null) {
-  const wasEmpty = (id) => !!before && childrenOf(before, id)?.length === 0;
+/** Without the groups there is nothing in, nor those that leaves with nothing. Those that were
+ *  empty already in the document `before` stay. */
+export function withoutEmptyGroups(doc, before) {
+  const wasEmpty = (id) => childrenOf(before, id)?.length === 0;
   return rebuilt(doc, (nodes) => nodes.filter((node) => !isGroup(node) || node.children.length > 0 || wasEmpty(node.id)));
 }
 

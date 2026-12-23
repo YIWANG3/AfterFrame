@@ -204,9 +204,9 @@ describe("other children", () => {
   });
 
   it("a group with nothing left in it goes, and the one that leaves with nothing", () => {
-    expect(withoutEmptyGroups(DOC)).toBe(DOC);
+    expect(withoutEmptyGroups(DOC, DOC)).toBe(DOC);
     const doc = docOf({ photo: [group("g1", [group("g2", [])]), on("a")], artboard: [group("g3", [group("g4", []), beside("own")])] });
-    const next = withoutEmptyGroups(doc);
+    const next = withoutEmptyGroups(doc, DOC); // where there was something in each
     expect([photoTree(next), boardTree(next)]).toEqual([["a"], [["g3", ["own"]]]]);
     // Those that had nothing in them before stay as they were.
     const without = withChildren(doc, "g3", [nodeOf(doc, "g4")]);
