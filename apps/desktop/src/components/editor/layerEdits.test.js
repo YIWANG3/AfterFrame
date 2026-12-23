@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createEditHistory } from "./doc/editHistory";
 import { shownView } from "./doc/testing/shownView";
-import { addLayers, patchLayers, removeLayers } from "./layerEdits";
+import { addLayers, patchLayers } from "./layerEdits";
 import { BASE_STATE } from "./state/editorStateModel";
 import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "./textState";
 
@@ -128,14 +128,6 @@ describe("new layers", () => {
   });
 });
 
-describe("removed layers", () => {
-  it("leave the others as they were, and are nothing where they are no more", () => {
-    expect(removeLayers(STORED, ["s", "gone"])).toEqual([TEXT, WASH]);
-    expect(removeLayers(STORED, new Set(["t", "o"]))[0]).toBe(STICKER);
-    expect(removeLayers(STORED, ["gone"])).toBe(STORED);
-  });
-});
-
 // What a drag began with can be another edit by the time of its next move.
 describe("a patch that was made before another edit", () => {
   const begin = () => {
@@ -155,7 +147,7 @@ describe("a patch that was made before another edit", () => {
       edits.commitLayers(patchLayers(edits.layers, { s: { x: 0.9 }, t: { text: "Nara" } }, view));
       edits.undo();
     }],
-    ["another layer that was taken out", (edits) => edits.commitLayers(removeLayers(edits.layers, ["s"]))],
+    ["another layer that was taken out", (edits) => edits.commitLayers(edits.layers.filter(({ id }) => id !== "s"))],
   ])("leaves all that is not its own as it is after %s", (what, edit) => {
     const edits = begin();
     edits.applyLayers(patchLayers(edits.layers, { t: { x: 0.4 } }, view, edits.headLayers));

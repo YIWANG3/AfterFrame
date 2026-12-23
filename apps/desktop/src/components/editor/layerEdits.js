@@ -54,9 +54,3 @@ export function addLayers(stored, layers, view, at = null) {
   const added = view.fromDisplay(layers);
   return [...stored, ...(at ? added.map((layer) => ({ ...layer, ...at })) : added)];
 }
-
-export function removeLayers(stored, ids) {
-  const gone = new Set(ids);
-  const left = stored.filter(({ id }) => !gone.has(id));
-  return left.length === stored.length ? stored : left;
-}
