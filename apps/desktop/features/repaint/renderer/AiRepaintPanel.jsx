@@ -245,8 +245,8 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  *     render, of a photo that is being overwritten the copy as it was); null
  *     while there is none
  *   outputBasePath, originAssetId: the photo's own file and its id, whichever
- *     version is in use: the repaint is a version of it and goes beside it
- *   historyPath: the photo whose repaints are listed
+ *     version is in use: the repaint is a version of it and goes beside it, and
+ *     its repaints are listed
  *   versions: what the edit has of the photo, the original first (versionRows.js)
  *   onUse, compareState, onCompareChange: RepaintVersions's
  *   onStarted, onResult, followed: useRepaintJob's
@@ -256,7 +256,7 @@ function EditStyleModal({ title, draft, onChange, onSave, onClose }) {
  *     finish after the editor is closed
  */
 export default function AiRepaintPanel({
-  inputPath, outputBasePath, historyPath = outputBasePath, originAssetId, versions = [], onUse, onCompareChange, compareState,
+  inputPath, outputBasePath, originAssetId, versions, onUse, onCompareChange, compareState,
   onStarted, onResult, followed, folder, addToFolder, onAddToFolderChange, targetCollectionId,
 }) {
   const { t } = useTranslation("repaint");
@@ -326,11 +326,11 @@ export default function AiRepaintPanel({
 
   useEffect(() => {
     let live = true;
-    api.listRepaintHistory(historyPath).then((rows) => {
+    api.listRepaintHistory(outputBasePath).then((rows) => {
       if (live) setRepaints(rows);
     }, () => { /* not known now: what is listed stays */ });
     return () => { live = false; };
-  }, [historyPath, timesListed]);
+  }, [outputBasePath, timesListed]);
   const rows = useMemo(() => versionRows(versions, repaints), [versions, repaints]);
 
   function persistStyles(nextStyles) {

@@ -103,7 +103,7 @@ export default function RepaintVersions({ rows, onUse, compareState, onCompareCh
 
   async function use({ key, sid, job, assetId, path, inUse }) {
     setPressed(inUse ? null : key);
-    await onUse?.(sid ? { sid } : { jobId: job, assetId, path });
+    await onUse(sid ? { sid } : { jobId: job, assetId, path });
     setPressed((current) => (current === key ? null : current));
   }
 
