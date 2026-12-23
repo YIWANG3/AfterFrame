@@ -54,8 +54,8 @@ function reachesPast(node, ctx) {
 
 // ── The edit the file is saved of ────────────────────────────────────────────
 
-const isUncut = ({ orient, angle, crop }) => isWholeCrop(crop) && !angle && !orient.q && !orient.flop;
-const isGraded = ({ adjustments }) => adjustments.some(({ enabled, strength }) => enabled && strength > 0);
+const isAsItsFile = ({ geometry: { orient, angle, crop }, adjustments }) => isWholeCrop(crop) && !angle && !orient.q && !orient.flop
+  && !adjustments.some(({ enabled, strength }) => enabled && strength > 0);
 const isShown = (node) => shownLeaves([node]).length > 0;
 
 // The photo's masks, where something of `nodes`, hidden or not, goes by one: the depth one is
@@ -72,42 +72,50 @@ function countToKeep(doc, layout) {
   return left.count === count ? null : count;
 }
 
+/** Why there is no new version to be made of the photo, or null, by what is known without
+ *  laying it out: a key of editor.json's `newVersion`. That all there is on it reaches past it
+ *  is flattenedPart's to tell.
+ *  @param {object} picture  the one it is drawn from (useEditorImage's), smaller than its file
+ *    where that is too large to be decoded: a file drawn of it would be smaller too */
+export function whyNoVersion(doc, picture) {
+  const photo = photoOf(doc);
+  if (isAsItsFile(photo) && !photo.children.some(isShown)) return "nothing";
+  return picture?.downsampled ? "tooLarge" : null;
+}
+
 /**
  * The photo with what is attached to it, alone on an artboard of its own size, and what of the
  * edit stays as it is. Null where there is nothing to make one picture of: the photo is as it is
  * on its file, and nothing that is shown would go into it.
- * @param {object} ctx  the history's (editHistory.contextOf), of `doc`
- * @returns {{ doc, photo, live, count } | null}
- *   doc: the edit the file is saved of. What is attached to the photo and hidden is in it too,
- *     as hidden, so that the file's own recipe has it: it goes nowhere else
+ * @param {function} contextOf  the history's (editHistory.contextOf)
+ * @returns {{ doc, layout, photo, live, count } | null}
+ *   doc: the edit the file is saved of, and its layout. What is attached to the photo and hidden
+ *     is in it too, as hidden, so that the file's own recipe has it: it goes nowhere else
  *   photo: the photo's node, which onFlattened is of: for the caller to tell whether it is still
  *     that one by the time the file is there
  *   live: the ids of the photo's children that stay on it, the lowest one that reaches past it
  *     onto the artboard and those over that
  *   count: how many slices the artboard is to go on having where it would not by itself, or null
  */
-export function flattenedPart(doc, ctx) {
+export function flattenedPart(doc, contextOf) {
+  const ctx = contextOf(doc);
   const photo = photoOf(doc);
   const board = boardOf(doc);
   const shown = photo.children.filter(isShown);
   const hasRoom = Object.values(ctx.layout.pad).some((margin) => margin > 0);
   const lowest = hasRoom ? shown.findIndex((node) => shownLeaves([node]).some((leaf) => reachesPast(leaf, ctx))) : -1;
   const live = lowest < 0 ? [] : shown.slice(lowest).map(({ id }) => id);
-  if (isUncut(photo.geometry) && !isGraded(photo) && live.length === shown.length) return null;
+  if (isAsItsFile(photo) && live.length === shown.length) return null;
 
   const children = photo.children.filter(({ id }) => !live.includes(id));
-  return {
-    doc: createDoc({
-      sources: doc.sources,
-      artboards: [createArtboard({
-        id: board.id, name: board.name, driver: photo.id,
-        children: [{ ...photo, style: null, masks: masksFor(photo, children), children }], // the style is the frame's
-      })],
-    }),
-    photo,
-    live,
-    count: countToKeep(doc, ctx.layout),
-  };
+  const part = createDoc({
+    sources: doc.sources,
+    artboards: [createArtboard({
+      id: board.id, name: board.name, driver: photo.id,
+      children: [{ ...photo, style: null, masks: masksFor(photo, children), children }], // the style is the frame's
+    })],
+  });
+  return { doc: part, layout: contextOf(part).layout, photo, live, count: countToKeep(doc, ctx.layout) };
 }
 
 // ── The edit that goes on ────────────────────────────────────────────────────

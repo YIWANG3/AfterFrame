@@ -15,7 +15,7 @@ import { createDefaultLayer, createOverlayLayer, createStickerLayer } from "../t
 import { boardOf, patchBoard, patchFeather, patchPhoto, photoOf, setOcclusion } from "./commands";
 import { componentFromBuiltin } from "./components";
 import { createEditHistory } from "./editHistory";
-import { flattenedPart, onFlattened } from "./flattened";
+import { flattenedPart, onFlattened, whyNoVersion } from "./flattened";
 import { frameOf } from "./frameCommands";
 import { setShown } from "./layerCommands";
 import { adjustmentsFromLegacy } from "./legacy";
@@ -70,10 +70,10 @@ function flattenedEntry(entry, dress) {
   const at = (shape) => createTransition({ s1: shape, blobs, env: () => env });
   const before = at(s1);
   const doc = deepFreeze(dress(entry, before));
-  const part = flattenedPart(doc, before.contextOf(doc));
+  const part = flattenedPart(doc, before.contextOf);
   if (!part) return null;
   const whole = planned(doc, before.layoutOf(doc), s1, { blobs, env });
-  const file = planned(part.doc, before.layoutOf(part.doc), s1, { blobs, env });
+  const file = planned(part.doc, part.layout, s1, { blobs, env });
   const s2 = file.size;
   const next = before.writeSource(doc, (from) => onFlattened(from, { sid: "s2", source: { ...FILE, s1Aspect: s2.w / s2.h }, at: AT, ...part }), doc);
   return { doc, part, blobs, whole, file, next, after: planned(next, at({ w: s2.w / s2.h, h: 1 }).layoutOf(next), s2, { blobs, env }) };
@@ -146,7 +146,7 @@ function opened({ state, layers = [], slices = null } = {}) {
   if (layers.length) h.commitLayers(layers);
   return h;
 }
-const partOf = (h, doc = h.live.doc) => flattenedPart(doc, h.contextOf(doc));
+const partOf = (h, doc = h.live.doc) => flattenedPart(doc, h.contextOf);
 // The file is there, `w` × `h` px, and the photo is drawn from it.
 function flatten(h, { w, h: height } = S1, part = partOf(h)) {
   const sid = h.newSid();
@@ -167,6 +167,17 @@ describe("what a new version is made of", () => {
     expect(partOf(hidden)).toBe(null);
     // All there is on it reaches past it, and would stay.
     expect(partOf(opened({ state: { canvas: { pad: PAD } }, layers: [text("a", { y: 1 })] }))).toBe(null);
+  });
+
+  // What greys the button, which nothing is laid out for: what it lets through is told by the press.
+  it("is known to be nothing without laying it out, but where all of it reaches past the photo", () => {
+    const why = (edit, picture = {}) => whyNoVersion(opened(edit).live.doc, picture);
+    expect(why()).toBe("nothing");
+    expect(why({ state: { canvas: { pad: PAD } } })).toBe("nothing");
+    expect(why({ state: { quarterTurns: 1 } })).toBe(null);
+    expect(why({ layers: [text("a", { y: 1 })], state: { canvas: { pad: PAD } } })).toBe(null);
+    expect(why({ state: { lut: LUT } }, { downsampled: true })).toBe("tooLarge");
+    expect(why({}, { downsampled: true })).toBe("nothing");
   });
 
   it.each([

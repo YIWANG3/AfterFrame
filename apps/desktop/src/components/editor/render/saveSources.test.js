@@ -90,7 +90,7 @@ async function saved(h, doc, picture) {
 async function flattened(h) {
   const { doc } = h.live;
   const before = await saved(h, doc, photo());
-  const part = flattenedPart(doc, h.contextOf(doc));
+  const part = flattenedPart(doc, h.contextOf);
   const version = await saved(h, part.doc, photo());
   const source = { assetId: 2, path: "/photos/photo_edited.png", s1Aspect: version.width / version.height };
   h.changeSource((from) => onFlattened(from, { sid: "s2", source, at: "2026-12-23T09:00:00.000Z", ...part }));
