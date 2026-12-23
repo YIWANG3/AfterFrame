@@ -242,6 +242,7 @@ export default function App() {
   const [exportCollection, setExportCollection] = useState(null);
   const onExportTree = api.has("planCollectionExport") ? setExportCollection : null;
   const [exportItems, setExportItems] = useState(null);
+  if (exportItems && exportItems.catalog !== workspace.info?.catalogPath) setExportItems(null);
   // The photos "Add Tags…" is open for (null when it's closed).
   const [tagDialog, setTagDialog] = useState(null); // { ids, mode: "add" | "remove" }
   const [jumpCatalog, setJumpCatalog] = useState(null);
@@ -1635,7 +1636,7 @@ export default function App() {
     const photos = ids.map((id) => itemById.get(id)).filter((item) => item && item.asset_type !== "video" && item.asset_type !== "audio");
     if (photos.length) {
       const full = await workspace.completeRows(photos);
-      if (full.length) setExportItems(full);
+      if (full.length) setExportItems({ catalog: workspace.info?.catalogPath, photos: full });
     }
     else if (ids.length) pushToast({ title: t("exportPhotos.noPhotos"), ttl: 4000 });
   }
@@ -2493,7 +2494,7 @@ export default function App() {
         <CollectionExportDialog collection={exportCollection} onClose={() => setExportCollection(null)} />
       )}
       {exportItems && (
-        <ExportPhotosDialog items={exportItems} onClose={() => setExportItems(null)} pushToast={pushToast} />
+        <ExportPhotosDialog items={exportItems.photos} onClose={() => setExportItems(null)} pushToast={pushToast} />
       )}
       {tagDialog && (
         <TagBatchDialog

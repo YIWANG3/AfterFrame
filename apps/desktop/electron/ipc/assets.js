@@ -5,15 +5,22 @@ const { withCatalog } = require("./guard");
 const { removeFromLibrary } = require("../derivedFiles");
 const { deleteFromDisk } = require("../deleteFromDisk");
 const { collectionExporter } = require("../collectionExport");
+const { createPhotoExporter } = require("../photoExport");
 const { transferFiles } = require("../fileTransfer");
 const { createRevealer } = require("../revealFiles");
 const { selectInExplorer } = require("../revealWindows");
 const originals = require("../media/originalFiles");
 
-function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
+function register({ ipcMain, services, shell, dialog, BrowserWindow, platform, nativeBin, commands, media: { addAllowedMediaDir, isAllowedMediaPathLoaded }, catalog: { state: getCatalogState }, getUserDataPath, t }) {
   const fs = require("node:fs");
   const path = require("node:path");
   const { rawEditSource } = require("../rawEditSource").createRawEditSource({ commands, getUserDataPath, addAllowedMediaDir });
+  const photos = createPhotoExporter({
+    getCatalogState, getUserDataPath, rawEditSource, isAllowed: isAllowedMediaPathLoaded,
+    transcodeImage: commands.transcodeImage, encodeCopy: (...args) => services.saveFile.encodeCopy(...args),
+  });
+  ipcMain.handle("workspace:inspect-photo-export", (_event, sources) => photos.inspectBatch(sources));
+  ipcMain.handle("workspace:export-photo-copy", (_event, options) => photos.write(options));
   const exporter = collectionExporter({
     getCatalogState, commands, rawEditSource, processAndSave: (opts) => services.saveFile.processAndSave(opts),
   });

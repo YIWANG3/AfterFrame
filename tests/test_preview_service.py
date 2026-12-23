@@ -305,6 +305,31 @@ class PillowPreviewTest(unittest.TestCase):
             self.assertTrue(target.is_file())
             self.assertFalse(catalog.exists())
 
+    def test_export_transcode_keeps_pixels_metadata_and_rejects_multiple_frames(self) -> None:
+        register_heif()
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "pixels.png"
+
+            def decode(source: Path) -> dict:
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = cli.main(["transcode-image", "--source", str(source), "--output", str(target),
+                                     "--catalog", str(Path(folder) / "unused.afcatalog"), "--export-png"])
+                self.assertEqual(code, 0)
+                return json.loads(out.getvalue())
+
+            multi = Path(folder) / "pages.tiff"
+            Image.new("RGB", (4, 3)).save(multi, save_all=True, append_images=[Image.new("RGB", (4, 3), "red")])
+            self.assertEqual(decode(multi), {"problem": "multiple"})
+            self.assertFalse(target.exists())
+            self.assertEqual(decode(HEIC_FIXTURE), {"output": str(target)})
+            with Image.open(HEIC_FIXTURE) as source, Image.open(target) as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertEqual(image.size, source.size)
+                self.assertEqual(image.tobytes(), source.tobytes())
+                self.assertEqual(image.getexif()[272], source.getexif()[272])
+                self.assertEqual(image.info["icc_profile"], source.info["icc_profile"])
+
     def test_a_failed_transcode_leaves_nothing_behind(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "broken.heic"
